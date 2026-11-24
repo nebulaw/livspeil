@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 Livspeil contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[package]
+name = "livspeil-graph"
+description = "Networks, nodes, links, type checking and the cook scheduler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[features]
+# Serde derives for ids, links and snapshots (journals, documents).
+serde = ["dep:serde", "uuid/serde", "livspeil-node-api/serde", "livspeil-params/serde"]
+
+[dependencies]
+livspeil-node-api = { path = "../livspeil-node-api" }
+livspeil-params = { path = "../livspeil-params" }
+serde = { version = "1", features = ["derive"], optional = true }
+uuid = { version = "1", features = ["v7"] }
+
+[dev-dependencies]
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
+livspeil-nodes-core = { path = "../livspeil-nodes-core" }
+livspeil-testkit = { path = "../livspeil-testkit" }
+
+[[bench]]
+name = "cook"
+harness = false
+
+[lints]
+workspace = true
