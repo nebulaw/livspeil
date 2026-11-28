@@ -6,7 +6,7 @@ Design specs for Livspeil:
 - [`livspeil-ui-spec-v0.md`](livspeil-ui-spec-v0.md) (Livspeil UI toolkit and design system, Phase 1; formerly Livkit)
 - [`livspeil-ui-frame-pipeline.md`](livspeil-ui-frame-pipeline.md) (retained frame pipeline, D65)
 - [`livspeil-dream-spec-v0.md`](livspeil-dream-spec-v0.md) (Dream Mode app, first slice)
-- [`livspeil-viewport-spec-v0.md`](livspeil-viewport-spec-v0.md) (3D viewport in Dream Mode; proposed)
+- [`livspeil-viewport-spec-v0.md`](livspeil-viewport-spec-v0.md) (3D viewport in Dream Mode; accepted)
 
 Project documents live in `docs/`:
 

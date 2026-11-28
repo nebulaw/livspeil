@@ -5,8 +5,8 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Livspeil 3D viewport (v0)
 
-Status: **proposed** (2026-11-29). Nothing here is built. Section 9 lists
-what has to be decided. Roadmap P2.
+Status: **accepted** (2026-11-29, D71–D75). Nothing here is built yet.
+Roadmap P2.
 
 ## 1. What it is for
 
@@ -115,13 +115,41 @@ crates depend on neither it nor Bevy.
 
 ## 6. In Dream Mode
 
-- The viewport is beside the node canvas, with a splitter between them; it
-  can be hidden.
+### 6.1 Panes
+
+The window is laid out like Houdini's build desktop: the picture is the
+large pane, the parameters and the network are stacked on the right, and the
+transport runs along the bottom.
+
+```
+┌ toolbar: room, edit and file buttons ───────────────────┐
+│ Scene view                    │ Parameters              │
+│                               │ (the inspector)         │
+│                               ├─────────────────────────┤
+│                               │ Network                 │
+│                               │ (the node canvas)       │
+├───────────────────────────────┴─────────────────────────┤
+│ Playbar: rewind, play/pause, step · frame · time        │
+└─────────────────────────────────────────────────────────┘
+```
+
+- Every pane has a header with its name and its own buttons.
+- Splitters resize the panes; a double press restores a splitter.
+- **Maximize**: Ctrl+B gives the pane under the pointer the whole window
+  between toolbar and playbar, and back.
+- The transport moves from the toolbar to the playbar.
+- Shortcuts act in the pane they belong to: Shift+A and Delete in the
+  network, view controls in the scene view.
+- Not yet: dragging panes elsewhere, tabs of several panes in one place,
+  saved desktops. Pane sizes are not remembered between runs.
+
+### 6.2 The scene view
+
 - Orbit with a drag, pan with Shift+drag, zoom by scrolling; **Frame all**.
   This view camera is the app's, not the room's, and is not saved. **Room
   camera** looks through the room's camera node instead.
-- Selecting and moving objects in the viewport is not part of this.
-- If the GPU cannot run Bevy, the app says so where the viewport would be
+- Selecting and moving objects in the view is not part of this.
+- If the GPU cannot run Bevy, the app says so where the picture would be
   and everything else works.
 
 ## 7. Slices
@@ -130,19 +158,25 @@ One pull request each.
 
 - **V0: spike.** Throwaway code, kept on its branch: a lit cube rendered by
   Bevy on the host's device and shown in the Dream window. Measured on the
-  owner's machine: it works at all; frame time at 1280×720 and 2560×1440;
-  start-up time; release binary size; clean build time and disk. The device
-  features and limits Bevy needs are written down: the host now asks for
-  WebGL-level limits, which will not be enough. This answers whether
-  section 3 holds before anything depends on it.
-- **V1: Surface** in `livspeil-ui-*`, with a host option for the device
+  owner's machine: frame time at 1280×720 and 2560×1440, start-up time,
+  release binary size, clean build time and disk. The device features and
+  limits Bevy needs are written down: the host now asks for WebGL-level
+  limits, which will not be enough.
+
+  **Pass mark**: Bevy runs on the shared device without workarounds that
+  fight its design; the simple scene holds 144 fps at 2560×1440; the owner
+  accepts start-up time, size and build time. If it fails, the viewport is
+  drawn by a small renderer of our own on wgpu, behind the interface of
+  section 5.
+- **V1: panes** (section 6.1) in Dream Mode, with an empty scene view.
+- **V2: Surface** in `livspeil-ui-*`, with a host option for the device
   features and limits an app needs. The CPU reference renderer draws a
   placeholder, so goldens stay deterministic.
-- **V2: scene values and nodes** in the kernel, headless. `livspeil cook`
+- **V3: scene values and nodes** in the kernel, headless. `livspeil cook`
   prints a scene. A new example room.
-- **V3: the viewport** in Dream Mode with `livspeil-world`.
+- **V4: the viewport** in Dream Mode with `livspeil-world`.
 
-V2 does not depend on V0 or V1.
+V1 and V3 do not depend on the others.
 
 ## 8. Testing
 
@@ -155,19 +189,20 @@ V2 does not depend on V0 or V1.
 - UI: `Surface` goldens with the placeholder; headless app tests that the
   viewport asks for a frame only when it should.
 
-## 9. To decide
+## 9. Decided (2026-11-29)
 
-1. **How Bevy and the UI meet** (section 3). Proposed: Bevy off screen on
-   the UI's device, the app owns the loop.
-2. **How a room describes a scene** (section 4). Proposed: `Scene` values.
-3. **Rust version.** Proposed: raise the workspace minimum to 1.97.1.
-   Alternative: keep 1.95 for the kernel and UI and leave the Bevy crates
-   out of that CI job, which keeps two versions to look after for crates
-   that no outside user depends on yet.
-4. **First vocabulary** (the tables in section 4): is anything needed from
-   the start that is missing, such as importing glTF models? Proposed: not
-   yet; shapes first, models after.
-5. **Order.** Proposed: V0 first, since it is the part that could fail.
+1. Bevy renders off screen on the UI's device; the app owns the loop (D71).
+2. Rooms describe scenes with `Scene` values made by nodes (D72).
+3. The workspace minimum is raised to Rust 1.97.1 when Bevy comes in (D73).
+4. Shapes first; importing glTF models comes later (D74).
+5. Panes as in section 6.1 (D75). The spike comes first.
+
+Alternatives to Bevy considered: a renderer of our own on wgpu (the
+fallback, section 7), Fyrox (renders with OpenGL, so it cannot share the
+device), rend3 (archived), Filament and Godot through bindings, and
+three.js (needs a browser or JavaScript engine inside the app). Bevy is
+chosen for what the World will need later: models, materials, shadows,
+animation. Only `livspeil-world` knows it.
 
 ## 10. Risks
 
