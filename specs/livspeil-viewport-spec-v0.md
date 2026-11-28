@@ -1,0 +1,218 @@
+<!--
+SPDX-FileCopyrightText: 2026 Livspeil contributors
+SPDX-License-Identifier: CC-BY-4.0
+-->
+
+# Livspeil 3D viewport (v0)
+
+Status: **accepted** (2026-11-29, D71–D75). Nothing here is built yet.
+Roadmap P2.
+
+## 1. What it is for
+
+Dream Mode edits a graph; it does not yet show the room the graph describes.
+The viewport shows it: a 3D picture beside the node canvas that changes as
+nodes are edited and as the clock runs.
+
+Done when a room built in the app shows objects lit by a sun that moves
+through the day and a lamp whose colour and strength its nodes drive.
+
+## 2. What exists and what is missing
+
+- The kernel reserves the port types `Geometry`, `Material` and `Scene`
+  (kernel spec, section 4), but no value carries them. Nothing can say what
+  is in a room.
+- The kernel spec reserves "a Bevy adapter mapping cooked `Scene` outputs to
+  ECS" (section 11). D11: Bevy, pinned, behind our interface.
+- The UI spec names a `Surface` primitive and a `Viewport` widget; neither
+  is built. Its Bevy host (the UI drawn as a node of Bevy's render graph) is
+  meant for the World of the OS and is not built.
+- `core.sky.sun_direction` already gives a unit vector with +y up, +x east
+  and +z south, which is a right-handed, y-up frame, as Bevy's is.
+- Bevy 0.20.1 (2026-10-28) uses wgpu 30, as Livspeil UI does. It needs Rust
+  1.97.1; the workspace's minimum is 1.95, and CI checks the whole workspace
+  with it.
+
+## 3. How Bevy and the UI meet
+
+**The app keeps its window and loop. Bevy renders off screen into a
+texture on the UI's GPU device, and the UI draws that texture.**
+
+- Bevy is given the host's instance, adapter, device and queue
+  (`RenderCreation::manual`), so nothing is copied between devices.
+- It runs without its window, input, UI and audio plugins and without
+  pipelined rendering. The app calls it only when the picture must change.
+- Livspeil UI gets a `Surface`: an element showing an external texture,
+  clipped and composited like any other. It knows nothing about Bevy.
+
+Why not the UI spec's way (the UI inside Bevy's frame): the editor would
+then run on Bevy's loop and schedule, every UI frame would cost a Bevy
+frame, and an app with no 3D view would still need Bevy. The UI's retained
+frame pipeline (D65) stays as it is this way. The World, where a scene fills
+the screen behind windows, is a different program and can still use the
+other way.
+
+**A frame is rendered** when the cooked scene changed, the view camera
+moved, the viewport changed size, or the clock is playing. Otherwise the
+last texture is shown and nothing is drawn.
+
+## 4. How a room says what is in it
+
+**Scenes are values, made by nodes.** A `Scene` value is an immutable,
+cheap-to-clone description in plain data: no Bevy types, so the kernel stays
+headless and a scene can be checked in a test or printed by the CLI.
+
+A scene is a list of items:
+
+| Item | Fields |
+|---|---|
+| object | shape (box, sphere, plane, cylinder) with its size; transform; material (base colour, roughness, metallic, emissive colour and strength) |
+| sun | direction towards the sun, colour, illuminance in lux |
+| point light | position, colour, power in lumens, range |
+| camera | position, target, vertical field of view |
+| environment | background colour, ambient colour and strength |
+
+New nodes (each with its spec file and golden cases, as any node):
+
+| Node | In | Out |
+|---|---|---|
+| `core.scene.shape` | kind, size, position, rotation, scale, colour, roughness, metallic, emissive, emissive strength | scene |
+| `core.scene.sun` | direction, colour, illuminance | scene |
+| `core.scene.point_light` | position, colour, power, range | scene |
+| `core.scene.camera` | position, target, fov | scene |
+| `core.scene.environment` | background, ambient colour, ambient strength | scene |
+| `core.scene.merge` | four scenes, each optional | scene |
+
+- Units: metres, degrees, lux, lumens. Colours are OKLCH like every Livspeil
+  colour; the adapter converts them.
+- A root `core.output` of type `Scene` is what the viewport shows. With
+  several, they are merged in node order. With none, the viewport says so.
+- `merge` takes a fixed number of inputs because a node's ports are fixed
+  and an input takes one link. Larger scenes chain merges. A variable number
+  of inputs is a kernel change of its own and is not part of this.
+- `Scene` values are only computed. They are never static values in a
+  document, so the room format does not change. Scripts and WASM packages
+  cannot read or make them yet.
+- A scene is bounded (a fixed maximum number of items) so that a graph
+  cannot ask for unlimited memory; past it, the node reports an error.
+
+Rejected: nodes that name an engine object and set its properties (nodes
+must be pure), and a fixed scene whose lamp is driven by an output of a
+certain name (it would show only what the code already knows).
+
+## 5. The adapter
+
+New crate `crates/livspeil-world` (GPL-3.0-or-later): cooked scene in,
+picture out. It depends on Bevy and the scene data; the kernel and the UI
+crates depend on neither it nor Bevy.
+
+- It keeps one engine entity per scene item and updates what differs, so a
+  moving sun changes one transform and does not rebuild the scene. Items are
+  matched by their place in the list and their kind.
+- Meshes and materials are shared between equal items.
+- Its interface is ours (D11): set the scene, set the view camera, set the
+  size, render into this texture. Bevy types do not leave the crate.
+
+## 6. In Dream Mode
+
+### 6.1 Panes
+
+The window is laid out like Houdini's build desktop: the picture is the
+large pane, the parameters and the network are stacked on the right, and the
+transport runs along the bottom.
+
+```
+┌ toolbar: room, edit and file buttons ───────────────────┐
+│ Scene view                    │ Parameters              │
+│                               │ (the inspector)         │
+│                               ├─────────────────────────┤
+│                               │ Network                 │
+│                               │ (the node canvas)       │
+├───────────────────────────────┴─────────────────────────┤
+│ Playbar: rewind, play/pause, step · frame · time        │
+└─────────────────────────────────────────────────────────┘
+```
+
+- Every pane has a header with its name and its own buttons.
+- Splitters resize the panes; a double press restores a splitter.
+- **Maximize**: Ctrl+B gives the pane under the pointer the whole window
+  between toolbar and playbar, and back.
+- The transport moves from the toolbar to the playbar.
+- Shortcuts act in the pane they belong to: Shift+A and Delete in the
+  network, view controls in the scene view.
+- Not yet: dragging panes elsewhere, tabs of several panes in one place,
+  saved desktops. Pane sizes are not remembered between runs.
+
+### 6.2 The scene view
+
+- Orbit with a drag, pan with Shift+drag, zoom by scrolling; **Frame all**.
+  This view camera is the app's, not the room's, and is not saved. **Room
+  camera** looks through the room's camera node instead.
+- Selecting and moving objects in the view is not part of this.
+- If the GPU cannot run Bevy, the app says so where the picture would be
+  and everything else works.
+
+## 7. Slices
+
+One pull request each.
+
+- **V0: spike.** Throwaway code, kept on its branch: a lit cube rendered by
+  Bevy on the host's device and shown in the Dream window. Measured on the
+  owner's machine: frame time at 1280×720 and 2560×1440, start-up time,
+  release binary size, clean build time and disk. The device features and
+  limits Bevy needs are written down: the host now asks for WebGL-level
+  limits, which will not be enough.
+
+  **Pass mark**: Bevy runs on the shared device without workarounds that
+  fight its design; the simple scene holds 144 fps at 2560×1440; the owner
+  accepts start-up time, size and build time. If it fails, the viewport is
+  drawn by a small renderer of our own on wgpu, behind the interface of
+  section 5.
+- **V1: panes** (section 6.1) in Dream Mode, with an empty scene view.
+- **V2: Surface** in `livspeil-ui-*`, with a host option for the device
+  features and limits an app needs. The CPU reference renderer draws a
+  placeholder, so goldens stay deterministic.
+- **V3: scene values and nodes** in the kernel, headless. `livspeil cook`
+  prints a scene. A new example room.
+- **V4: the viewport** in Dream Mode with `livspeil-world`.
+
+V1 and V3 do not depend on the others.
+
+## 8. Testing
+
+- Scene nodes: golden cases; invalid inputs; the item limit.
+- Adapter: tests of the engine's entities after setting and changing scenes,
+  without a GPU, including that an unchanged item is not touched.
+- Rendering: a test on a real GPU, run locally, checking coarse properties
+  (the lamp's side is brighter, its colour dominates). CI has no GPU, so
+  pixels are not goldens.
+- UI: `Surface` goldens with the placeholder; headless app tests that the
+  viewport asks for a frame only when it should.
+
+## 9. Decided (2026-11-29)
+
+1. Bevy renders off screen on the UI's device; the app owns the loop (D71).
+2. Rooms describe scenes with `Scene` values made by nodes (D72).
+3. The workspace minimum is raised to Rust 1.97.1 when Bevy comes in (D73).
+4. Shapes first; importing glTF models comes later (D74).
+5. Panes as in section 6.1 (D75). The spike comes first.
+
+Alternatives to Bevy considered: a renderer of our own on wgpu (the
+fallback, section 7), Fyrox (renders with OpenGL, so it cannot share the
+device), rend3 (archived), Filament and Godot through bindings, and
+three.js (needs a browser or JavaScript engine inside the app). Bevy is
+chosen for what the World will need later: models, materials, shadows,
+animation. Only `livspeil-world` knows it.
+
+## 10. Risks
+
+- Sharing a device is a path fewer Bevy users take; Bevy sets its own
+  device callbacks, which may conflict with the host's handling of errors
+  and device loss. V0 must show it.
+- Bevy's releases change its API often; one pinned version, one crate that
+  touches it.
+- Build time, binary size and disk grow a lot; unmeasured until V0.
+- Older GPUs (D19) may not run it, or only in reduced form. The Intel iGPU
+  laptop is still unmeasured.
+- Rendering on the UI thread can delay the editor in a heavy scene. Moving
+  it off the thread waits for a scene that needs it.
