@@ -28,6 +28,7 @@ allow = [
   "BSL-1.0",             # permissive, FSF-free, GPL/MPL-compatible; clipboard-win (arboard on Windows)
   "Unicode-3.0",
   "CC0-1.0",
+  "MIT-0",               # MIT without the notice requirement; Bevy dependencies (D76)
 ]
 
 [bans]

@@ -5,7 +5,8 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Livspeil 3D viewport (v0)
 
-Status: **accepted** (2026-11-29, D71–D75). Nothing here is built yet.
+Status: **accepted** (2026-11-29, D71–D76). The spike (V0) passed (section
+7.1); nothing of the viewport itself is built yet.
 Roadmap P2.
 
 ## 1. What it is for
@@ -178,6 +179,45 @@ One pull request each.
 
 V1 and V3 do not depend on the others.
 
+### 7.1 V0 result: passed (2026-11-29)
+
+Branch `spike/bevy-viewport` (throwaway, not merged). Bevy 0.20.1 on the
+owner's machine (RTX 5070 Ti, Vulkan). The scene: a ground plane, a spinning
+cube, a sun and a point light, both with shadows.
+
+| Measure | Result |
+|---|---|
+| Frame, off screen, waited for, 1280×720 | median 2.5 ms, p99 4.5 ms |
+| Frame, off screen, waited for, 2560×1440 | median 2.7 ms, p99 3.4–3.9 ms (144 fps allows 6.9 ms) |
+| Resize and the next frame | 2.5–3.5 ms |
+| Start to first frame | 0.2 s; 0.6 s on the first run |
+| Memory added | about 250 MB |
+| Dream binary, unstripped | 31 MB to 134 MB (82 MB stripped) |
+| Clean release build of the spike, 12 threads | 156 s |
+| Packages in `Cargo.lock` | 542 to 709 |
+
+In the Dream window the owner saw a good frame rate (no figures recorded) and
+accepted the cost. No workaround against Bevy's design was needed.
+
+What the adapter and the host must do:
+
+- Bevy features: `std`, `async_executor`, `multi_threaded`, `bevy_asset`,
+  `bevy_log`, `3d_api`, `bevy_render`, `bevy_core_pipeline`, `bevy_pbr`.
+- Plugins: no primary window and no exit when none; synchronous pipeline
+  compilation; `PipelinedRenderingPlugin` and `LogPlugin` off.
+- The host asks for at least wgpu's default limits. Its present
+  `downlevel_defaults` gives validation errors. With the default limits some
+  effects (SSAO) stay off. Experimental features are never requested.
+- Bevy takes over the device's error and device-lost callbacks, and its
+  default handler quits the app on any GPU error, the UI's included. The
+  adapter installs its own `RenderErrorHandler`, and the host stays in charge
+  of what an error means.
+- The picture is a texture of ours (`ManualTextureViews`), `Rgba8UnormSrgb`
+  with an `Rgba8Unorm` view.
+
+Not verified: OpenGL and older GPUs (creating the device failed before Bevy
+was involved), the Intel iGPU, and a scene of real size.
+
 ## 8. Testing
 
 - Scene nodes: golden cases; invalid inputs; the item limit.
@@ -196,6 +236,7 @@ V1 and V3 do not depend on the others.
 3. The workspace minimum is raised to Rust 1.97.1 when Bevy comes in (D73).
 4. Shapes first; importing glTF models comes later (D74).
 5. Panes as in section 6.1 (D75). The spike comes first.
+6. MIT-0, which Bevy's dependencies use, is allowed for dependencies (D76).
 
 Alternatives to Bevy considered: a renderer of our own on wgpu (the
 fallback, section 7), Fyrox (renders with OpenGL, so it cannot share the
@@ -206,12 +247,12 @@ animation. Only `livspeil-world` knows it.
 
 ## 10. Risks
 
-- Sharing a device is a path fewer Bevy users take; Bevy sets its own
-  device callbacks, which may conflict with the host's handling of errors
-  and device loss. V0 must show it.
+- Sharing a device is a path fewer Bevy users take, and Bevy sets its own
+  device callbacks (section 7.1). Device loss with Bevy on the device is
+  untested.
 - Bevy's releases change its API often; one pinned version, one crate that
   touches it.
-- Build time, binary size and disk grow a lot; unmeasured until V0.
+- Build time, binary size and disk grow a lot (section 7.1).
 - Older GPUs (D19) may not run it, or only in reduced form. The Intel iGPU
   laptop is still unmeasured.
 - Rendering on the UI thread can delay the editor in a heavy scene. Moving
