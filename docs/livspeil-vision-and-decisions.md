@@ -5,10 +5,10 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Livspeil: Vision, Decisions, Roadmap (hub)
 
-Status: living doc. Rev 16 (2026-11-29). This repository copy is the source of truth. Details live in the specs:
+Status: living doc. Rev 17 (2026-11-29). This repository copy is the source of truth. Details live in the specs:
 - `livspeil-kernel-spec-v0.md` (kernel as built, v0.3)
 - `livspeil-dream-spec-v0.md` (Dream Mode app, first slice)
-- `livspeil-viewport-spec-v0.md` (3D viewport; proposed)
+- `livspeil-viewport-spec-v0.md` (3D viewport; accepted)
 - `livspeil-ui-spec-v0.md` (UI toolkit and design system; formerly `livkit-spec-v0.md`; section 12 option (b), scripted Charm views, is deferred by D38)
 - `repo-conventions-and-licensing.md` (repo layout, CI, agent workflow)
 - `licensing-and-contributions.md` (complete license and CLA summary, Rev 2; DCO dropped by D42; not in this repository, see `docs/licensing.md`)
@@ -110,6 +110,11 @@ Round 15 (2026-11-28)
 - D68 When the Floor is built, it has to be good enough to replace Hyprland: the owner will run it instead and keep working from it.
 - D69 The Dream Mode first slice is accepted. Node positions are kernel data edited by commands (undo, journal), not app state. Live values appear in the inspector only; the app is `livspeil-dream`.
 - D70 Rooms are kept in `~/Livspeil` by default (`LIVSPEIL_ROOMS` moves it).
+- D71 The 3D viewport is Bevy (D11) rendering off screen on the UI's GPU device; the app keeps its window and loop (`specs/livspeil-viewport-spec-v0.md`). A spike with a pass mark comes first; the fallback is a renderer of our own on wgpu.
+- D72 Rooms describe their 3D scene with `Scene` values made by nodes.
+- D73 The workspace minimum Rust version rises to 1.97.1 when Bevy comes in.
+- D74 The viewport starts with simple shapes; glTF import comes later.
+- D75 Dream Mode is laid out in panes after Houdini: scene view large, parameters and network stacked on the right, playbar below.
 
 ## Architecture overview
 - **Floor**: Smithay compositor (windows, input, outputs, XWayland, layer-shell, titlebars, shadows, rounded masks, blur, window tokens).
@@ -160,7 +165,7 @@ All `crates/livspeil-ui-*` are MPL-2.0 and testable headlessly (CPU reference ra
 ## Roadmap
 - P0 Foundations: done.
 - P1 Livspeil UI + gallery (Linux and macOS): frame pipeline P3 and P5 postponed (D67). At 2000 nodes a frame costs 0.6–0.9 ms of CPU except with the whole graph in view (1.5 ms). Then: damage tracking and blur caching (after the iGPU measurement), node delete/unlink/keyboard navigation, screen-reader verification on Linux (Orca) and macOS (VoiceOver), real-window check on macOS. Visual design polish comes late (D66).
-- P2 Dream Mode app, **current focus**. Built (`specs/livspeil-dream-spec-v0.md`, DM1–DM4): node editor and inspector on the real kernel graph, building rooms, saving and opening them. Next: the 3D viewport (Bevy), proposed in `specs/livspeil-viewport-spec-v0.md`. Then entering subnets and making Charms, dashed `ch()`/`out()` wires, timeline, glTF import, lighting; Black Room.
+- P2 Dream Mode app, **current focus**. Built (`specs/livspeil-dream-spec-v0.md`, DM1–DM4): node editor and inspector on the real kernel graph, building rooms, saving and opening them. Next: the 3D viewport (`specs/livspeil-viewport-spec-v0.md`, accepted). Then entering subnets and making Charms, dashed `ch()`/`out()` wires, timeline, glTF import, lighting; Black Room.
 - P3 Linux OS pieces: Floor spike and build (a daily replacement for Hyprland, D68), layer-shell host for Livspeil UI, world protocol, tokens, blur, titlebars, menubar.
 - P4 Integration, tiers, calm governor, Safe scene; Room publishing and license checks.
 - P5 The Room in Dream Mode; ISO, installer, updates; Charm/Room store (free licenses only).
@@ -187,8 +192,7 @@ All `crates/livspeil-ui-*` are MPL-2.0 and testable headlessly (CPU reference ra
 18. Upstream Taffy 0.16 bugs worked around locally; re-check on each Taffy upgrade and report upstream.
 19. Usage limits interrupt parallel agents; mitigated by small tracks, resuming agents, and committing early.
 
-## Open questions, round 16
-0. The 3D viewport: the five points in section 9 of `specs/livspeil-viewport-spec-v0.md`.
+## Open questions, round 15
 1. What must the Floor do before it can replace Hyprland (D68)? To be specified when it starts. A first list: native and XWayland apps (terminal, browser, editor), keyboard layouts and shortcuts, multiple monitors at their refresh rate, NVIDIA, clipboard, screen lock, screenshots and screen sharing, notifications, and always a way back to Hyprland. Its TTY build has never set a display mode.
 2. When is the Intel iGPU laptop measured? P3, P5 and the iGPU budget wait for it.
 3. When is the screen-reader pass (Orca, VoiceOver)? Accessibility is built and has never been heard.
