@@ -94,6 +94,28 @@ pub struct IconRun {
     pub color: Color,
 }
 
+/// Names a picture an element shows that something else draws (a 3D view, a
+/// video). The app chooses the number; the host asks for the picture of
+/// each id it paints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SurfaceId(pub u64);
+
+/// An external picture filling an element ([`SurfaceId`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceRun {
+    /// The element that painted it.
+    pub element: ElementId,
+    /// Bounds; the picture fills them.
+    pub rect: Rect,
+    /// Corner radii that cut it.
+    pub radii: Corners,
+    /// Which picture.
+    pub surface: SurfaceId,
+    /// Drawn where there is no picture (none yet, or a renderer without
+    /// one).
+    pub placeholder: Color,
+}
+
 /// One paint command. Push/Pop pairs nest.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PaintCmd {
@@ -120,6 +142,8 @@ pub enum PaintCmd {
     Text(TextRun),
     /// Draw an icon.
     Icon(IconRun),
+    /// Show an external picture.
+    Surface(SurfaceRun),
     /// Stroke a wire (cubic Bézier).
     Wire(crate::wire::Wire),
 }
@@ -242,6 +266,18 @@ impl Scene {
                         i.name,
                         color(i.color)
                     );
+                }
+                PaintCmd::Surface(s) => {
+                    let _ = write!(
+                        out,
+                        "surface {} {} id={}",
+                        name(s.element),
+                        s.rect,
+                        s.surface.0
+                    );
+                    if !s.radii.is_zero() {
+                        let _ = write!(out, " r={}", num(s.radii.top_left));
+                    }
                 }
                 PaintCmd::Wire(w) => {
                     let p = |p: livspeil_ui_layout::Point| format!("{},{}", num(p.x), num(p.y));
@@ -367,6 +403,15 @@ fn paint_node(
             border,
             shadow,
             material,
+        }));
+    }
+    if let Some(surface) = node.surface {
+        cmds.push(PaintCmd::Surface(SurfaceRun {
+            element: id,
+            rect: node.bounds,
+            radii: v.radii,
+            surface,
+            placeholder: input.theme.colors().surface[1],
         }));
     }
     if let Some(t) = &node.text {

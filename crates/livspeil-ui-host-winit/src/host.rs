@@ -26,13 +26,15 @@ use crate::hud::{HudOptions, banner_commands, hud_commands};
 use crate::input::{InputTranslator, KeyInput};
 use crate::options::FrameDriver;
 use crate::options::{
-    ActionHook, CloseHook, HostOptions, SurfaceOptions, Titlebar, WindowOptions, surface_config,
+    ActionHook, CloseHook, HostOptions, SurfaceOptions, Surfaces, Titlebar, WindowOptions,
+    surface_config,
 };
 use crate::pacing::{FrameTimes, Pacer, Wake};
 use crate::platform::{
     Clipboard, ImeState, SystemClipboard, WindowAction, cursor_icon, service_clipboard,
     window_action,
 };
+use crate::surfaces::{DeviceNeeds, SurfaceGpu, device_request};
 use crate::widget_platform::{
     CaretBlink, apply_config_event, role_cursor, scene_without, text_focus,
 };
@@ -151,6 +153,7 @@ pub struct Host<R> {
     hud: Option<Hud>,
     driver: Option<FrameDriver>,
     close_requested: Option<CloseHook>,
+    surfaces: Option<Surfaces>,
     /// The driver finished: exit at the end of the event batch.
     quit: bool,
     /// Length of the scene before the HUD overlay was appended to it.
@@ -267,6 +270,7 @@ impl<R: SceneRenderer> Host<R> {
             hud: options.frame_hud.map(Hud::new),
             driver: options.driver,
             close_requested: options.close_requested,
+            surfaces: options.surfaces,
             quit: false,
             overlay_from: None,
         }
@@ -361,10 +365,16 @@ impl<R: SceneRenderer> Host<R> {
         }))
         .map_err(|e| HostError::NoAdapter(e.to_string()))?;
         let adapter_info = adapter.get_info();
+        let needs = self
+            .surfaces
+            .as_ref()
+            .map_or_else(DeviceNeeds::default, |s| s.0.needs());
+        let (required_features, required_limits) =
+            device_request(adapter.features(), &adapter.limits(), &needs);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("livspeil-ui-host-winit"),
-            required_features: adapter.features() & livspeil_ui_render::GPU_TIMER_FEATURES,
-            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            required_features,
+            required_limits,
             ..Default::default()
         }))
         .map_err(|e| HostError::Device(e.to_string()))?;
@@ -432,6 +442,14 @@ impl<R: SceneRenderer> Host<R> {
         log::info!("surface: {}", report.lines().join("; "));
         if size.width > 0 && size.height > 0 {
             surface.configure(&device, &config);
+        }
+        if let Some(source) = &mut self.surfaces {
+            source.0.attach(&SurfaceGpu {
+                instance: &instance,
+                adapter: &adapter,
+                device: &device,
+                queue: &queue,
+            });
         }
         Ok(Gfx {
             surface,
@@ -617,7 +635,12 @@ impl<R: SceneRenderer> Host<R> {
             scale: self.translator.scale() as f32,
         };
         self.renderer.set_gpu_timing(measuring);
-        if let Err(e) = self.renderer.render(&gfx.gpu, &target, scene) {
+        let (app, surfaces) = (&self.app, &mut self.surfaces);
+        let mut pictures = |request| surfaces.as_mut()?.0.picture(app, request);
+        if let Err(e) = self
+            .renderer
+            .render_with_surfaces(&gfx.gpu, &target, scene, &mut pictures)
+        {
             log::error!("{e}");
         }
         let timings = self.renderer.take_timings();

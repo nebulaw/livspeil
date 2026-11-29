@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Every primitive family, in one instanced pipeline: sprites (glyphs and
-// icons), SDF quads, analytic shadows, cubic Bezier curves, and the
-// backdrop composite. The per-record math is mirrored by src/shade.rs (the
+// icons), SDF quads, analytic shadows, cubic Bezier curves, the backdrop
+// composite and external surfaces. The per-record math is mirrored by src/shade.rs (the
 // CPU reference); keep both in step.
 //
 // Data (src/record.rs): each instance is one u32, a family tag and the slot
@@ -18,6 +18,7 @@ const FAMILY_QUAD: u32 = 1u;
 const FAMILY_SHADOW: u32 = 2u;
 const FAMILY_CURVE: u32 = 3u;
 const FAMILY_BACKDROP: u32 = 4u;
+const FAMILY_SURFACE: u32 = 5u;
 
 const FILL_SOLID: u32 = 1u;
 const FILL_LINEAR: u32 = 2u;
@@ -78,6 +79,17 @@ struct CurveRecord {
     window: u32,          // segments to search on either side
 }
 
+struct SurfaceRecord {
+    rect: vec4<f32>,
+    ext: vec4<f32>,
+    exps: vec4<f32>,
+    fill: vec4<f32>,      // the placeholder
+    prop: u32,
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
+}
+
 struct BackdropRecord {
     rect: vec4<f32>,
     ext: vec4<f32>,
@@ -113,6 +125,10 @@ struct Globals {
 @group(0) @binding(2) var<storage, read> properties: array<Property>;
 @group(1) @binding(0) var blur_tex: texture_2d<f32>;
 @group(1) @binding(1) var blur_sampler: sampler;
+// The same slots in the surface pipeline (never used by one entry point):
+// the external picture, gamma-encoded sRGB, premultiplied.
+@group(1) @binding(0) var surface_tex: texture_2d<f32>;
+@group(1) @binding(1) var surface_sampler: sampler;
 // R8 coverage atlas for sprites; read with textureLoad.
 @group(2) @binding(0) var glyph_atlas: texture_2d<f32>;
 
@@ -153,6 +169,14 @@ fn load_curve(at: u32) -> CurveRecord {
     return CurveRecord(
         slot_f(at), slot_f(at + 1u), slot_f(at + 2u),
         t.x, bitcast<f32>(t.y), t.z, t.w,
+    );
+}
+
+fn load_surface(at: u32) -> SurfaceRecord {
+    let t = records[at + 4u];
+    return SurfaceRecord(
+        slot_f(at), slot_f(at + 1u), slot_f(at + 2u), slot_f(at + 3u),
+        t.x, t.y, t.z, t.w,
     );
 }
 
@@ -260,6 +284,11 @@ fn vs_main(@builtin(vertex_index) vi: u32, @location(0) instance: u32) -> VsOut 
             let r = load_shadow(at);
             prop_index = r.prop;
             bounds = shadow_bounds(r, properties[r.prop]);
+        }
+        case FAMILY_SURFACE: {
+            let r = load_surface(at);
+            prop_index = r.prop;
+            bounds = shape_bounds(r.rect, properties[r.prop]);
         }
         case FAMILY_BACKDROP: {
             let r = load_backdrop(at);
@@ -518,6 +547,12 @@ fn shade_quad(q: QuadRecord, px: vec2<f32>) -> vec4<f32> {
     return c * visibility(prop, px);
 }
 
+fn placeholder_quad(s: SurfaceRecord) -> QuadRecord {
+    return QuadRecord(
+        s.rect, s.ext, s.exps, s.fill, vec4(0.0), s.prop, FILL_SOLID, 0.0, 0u,
+    );
+}
+
 // The stroke covering this pixel, if this segment's box is the one that
 // draws it: the segment nearest to the pixel, the lowest index among equals.
 // Every box over a pixel computes the same nearest segment, so it is drawn
@@ -608,6 +643,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         case FAMILY_QUAD: { return shade_quad(load_quad(at), px); }
         case FAMILY_SHADOW: { return shade_shadow(load_shadow(at), px); }
         case FAMILY_CURVE: { return shade_curve(load_curve(at), in.segment, px); }
+        // A surface without a texture.
+        case FAMILY_SURFACE: { return shade_quad(placeholder_quad(load_surface(at)), px); }
         default: { return vec4(0.0); }
     }
 }
@@ -656,4 +693,16 @@ fn fs_backdrop(in: VsOut) -> @location(0) vec4<f32> {
     let n = (bayer(px) / 255.0 + noise(px) * grain) * c.w;
     c = vec4(c.xyz + vec3(n), c.w);
     return c * visibility(prop, px);
+}
+
+@fragment
+fn fs_surface(in: VsOut) -> @location(0) vec4<f32> {
+    let s = load_surface(in.instance & OFFSET_MASK);
+    let prop = properties[s.prop];
+    let px = in.position.xy;
+    let p = local_pos(prop, px);
+    let uv = clamp((p - s.rect.xy) / max(s.rect.zw, vec2(1e-6)), vec2(0.0), vec2(1.0));
+    // Level 0 explicitly: there is one, and no derivatives are needed.
+    let c = textureSampleLevel(surface_tex, surface_sampler, uv, 0.0);
+    return c * (coverage(sd_shape(p, s.rect, s.ext, s.exps), prop.ppu) * visibility(prop, px));
 }

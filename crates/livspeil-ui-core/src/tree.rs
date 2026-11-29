@@ -258,6 +258,7 @@ pub(crate) struct Node {
     pub(crate) hit_test: bool,
     pub(crate) semantics: Option<Box<crate::semantics::Semantics>>,
     pub(crate) wires: Vec<crate::wire::Wire>,
+    pub(crate) surface: Option<crate::paint::SurfaceId>,
     /// Absolute untransformed layout bounds.
     pub(crate) bounds: Rect,
     pub(crate) anims: NodeAnims,
@@ -414,6 +415,7 @@ pub(crate) fn reconcile(
         hit_test,
         semantics,
         wires,
+        surface,
     } = el;
     let mut icon = None;
     let text = match kind {
@@ -482,6 +484,7 @@ pub(crate) fn reconcile(
         node.hit_test = hit_test;
         node.semantics = semantics;
         node.wires = wires;
+        node.surface = surface;
         let layout = node.layout;
         tree.attach(id, old_layer, layer);
         layout
@@ -510,6 +513,7 @@ pub(crate) fn reconcile(
                 hit_test,
                 semantics,
                 wires,
+                surface,
                 bounds: Rect::ZERO,
                 anims,
                 hovered: false,
