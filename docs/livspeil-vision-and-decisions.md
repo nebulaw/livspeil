@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Livspeil: Vision, Decisions, Roadmap (hub)
 
-Status: living doc. Rev 18 (2026-11-29). This repository copy is the source of truth. Details live in the specs:
+Status: living doc. Rev 19 (2026-11-29). This repository copy is the source of truth. Details live in the specs:
 - `livspeil-kernel-spec-v0.md` (kernel as built, v0.3)
 - `livspeil-dream-spec-v0.md` (Dream Mode app, first slice)
 - `livspeil-viewport-spec-v0.md` (3D viewport; accepted)
@@ -116,6 +116,7 @@ Round 15 (2026-11-28)
 - D74 The viewport starts with simple shapes; glTF import comes later.
 - D75 Dream Mode is laid out in panes after Houdini: scene view large, parameters and network stacked on the right, playbar below.
 - D76 The viewport spike passed (viewport spec, section 7.1): the viewport is Bevy. MIT-0 is allowed for dependencies.
+- D77 While the product is in development, work goes straight to `main`: no pull requests, and the `CI` and `Licenses` workflows are disabled on GitHub (they delayed every change). The local checks are the gate. This is temporary; see "Before production".
 
 ## Architecture overview
 - **Floor**: Smithay compositor (windows, input, outputs, XWayland, layer-shell, titlebars, shadows, rounded masks, blur, window tokens).
@@ -162,6 +163,15 @@ All `crates/livspeil-ui-*` are MPL-2.0 and testable headlessly (CPU reference ra
   - P4 (#53), before P3: the node canvas applies model changes per node; cards are views on layers; views can own what they create.
   - On the owner's machine (500 nodes, release, 144 Hz): pan went from 108 to 144 fps and dragging a node from 99 to 144 fps (`docs/benchmarks.md`).
   - Postponed (D67): P3 (paint fragments, retained GPU buffers) and P5 (damage, blur caching).
+
+## Before production
+What D77 switched off, to be turned on again before going to production:
+
+1. `gh workflow enable CI -R nebulaw/livspeil` and `gh workflow enable Licenses -R nebulaw/livspeil`, then push and fix what they find. Until then nothing checks macOS, the minimum Rust version (1.97.1), the latest stable Rust, REUSE headers (`reuse` is not installed on the owner's machine) or `cargo deny` on a clean machine.
+2. Return to one pull request per change, merged by the owner (`docs/claude-code-playbook.md`).
+3. Consider branch protection on `main` requiring those checks.
+
+The `CLA` workflow stayed on.
 
 ## Roadmap
 - P0 Foundations: done.
