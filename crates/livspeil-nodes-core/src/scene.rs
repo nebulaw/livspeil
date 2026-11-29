@@ -65,8 +65,9 @@ fn one(item: SceneItem) -> Result<Vec<Value>, NodeError> {
     Ok(vec![Value::Scene(scene)])
 }
 
+/// A node type whose spec is what `$spec` returns.
 macro_rules! node {
-    ($(#[$doc:meta])* $name:ident, $spec:expr) => {
+    ($(#[$doc:meta])* $name:ident, $spec:ident) => {
         $(#[$doc])*
         #[derive(Debug)]
         pub struct $name {
@@ -76,7 +77,7 @@ macro_rules! node {
         impl $name {
             #[must_use]
             pub fn new() -> Self {
-                $name { spec: $spec }
+                $name { spec: $spec() }
             }
         }
 
@@ -88,6 +89,33 @@ macro_rules! node {
     };
 }
 
+fn shape_spec() -> NodeSpec {
+    NodeSpec::new(
+        "core.scene.shape",
+        1,
+        "An object: a shape, where it is and its material",
+    )
+    .input(
+        "kind",
+        PortType::String,
+        Some(Value::String("box".to_owned())),
+    )
+    .input("size", PortType::Vec3, Some(Value::Vec3([1.0; 3])))
+    .input("position", PortType::Vec3, Some(Value::Vec3([0.0; 3])))
+    .input("rotation", PortType::Vec3, Some(Value::Vec3([0.0; 3])))
+    .input("scale", PortType::Vec3, Some(Value::Vec3([1.0; 3])))
+    .input("color", PortType::Color, Some(Value::Color(WHITE)))
+    .input("roughness", PortType::Float, Some(Value::Float(0.5)))
+    .input("metallic", PortType::Float, Some(Value::Float(0.0)))
+    .input("emissive", PortType::Color, Some(Value::Color(WHITE)))
+    .input(
+        "emissive_strength",
+        PortType::Float,
+        Some(Value::Float(0.0)),
+    )
+    .output("scene", PortType::Scene)
+}
+
 node!(
     /// `core.scene.shape@1`: one object.
     ///
@@ -96,18 +124,7 @@ node!(
     /// width `x` and depth `z`; a cylinder's diameter `x` and height `y`.
     /// What a kind reads must be above 0.
     SceneShape,
-    NodeSpec::new("core.scene.shape", 1, "An object: a shape, where it is and its material")
-        .input("kind", PortType::String, Some(Value::String("box".to_owned())))
-        .input("size", PortType::Vec3, Some(Value::Vec3([1.0; 3])))
-        .input("position", PortType::Vec3, Some(Value::Vec3([0.0; 3])))
-        .input("rotation", PortType::Vec3, Some(Value::Vec3([0.0; 3])))
-        .input("scale", PortType::Vec3, Some(Value::Vec3([1.0; 3])))
-        .input("color", PortType::Color, Some(Value::Color(WHITE)))
-        .input("roughness", PortType::Float, Some(Value::Float(0.5)))
-        .input("metallic", PortType::Float, Some(Value::Float(0.0)))
-        .input("emissive", PortType::Color, Some(Value::Color(WHITE)))
-        .input("emissive_strength", PortType::Float, Some(Value::Float(0.0)))
-        .output("scene", PortType::Scene)
+    shape_spec
 );
 
 fn shape(kind: &str, size: [f64; 3]) -> Result<Shape, NodeError> {
@@ -162,20 +179,32 @@ impl NodeImpl for SceneShape {
     }
 }
 
+fn sun_spec() -> NodeSpec {
+    NodeSpec::new(
+        "core.scene.sun",
+        1,
+        "A sun: the direction towards it, color and lux",
+    )
+    .input(
+        "direction",
+        PortType::Vec3,
+        Some(Value::Vec3([0.0, 1.0, 0.0])),
+    )
+    .input(
+        "color",
+        PortType::Color,
+        Some(Value::Color([0.98, 0.02, 90.0, 1.0])),
+    )
+    .input("illuminance", PortType::Float, Some(Value::Float(10_000.0)))
+    .output("scene", PortType::Scene)
+}
+
 node!(
     /// `core.scene.sun@1`: a sun. `direction` points **towards** it and is
     /// normalized, so `core.sky.sun_direction` can feed it. A sun below
     /// the horizon is still a sun: what it lights is the renderer's matter.
     SceneSun,
-    NodeSpec::new("core.scene.sun", 1, "A sun: the direction towards it, color and lux")
-        .input("direction", PortType::Vec3, Some(Value::Vec3([0.0, 1.0, 0.0])))
-        .input(
-            "color",
-            PortType::Color,
-            Some(Value::Color([0.98, 0.02, 90.0, 1.0])),
-        )
-        .input("illuminance", PortType::Float, Some(Value::Float(10_000.0)))
-        .output("scene", PortType::Scene)
+    sun_spec
 );
 
 impl NodeImpl for SceneSun {
@@ -197,16 +226,17 @@ impl NodeImpl for SceneSun {
     }
 }
 
-node!(
-    /// `core.scene.point_light@1`: a lamp. `power` is in lumens, `range`
-    /// (above 0) in metres.
-    ScenePointLight,
+fn point_light_spec() -> NodeSpec {
     NodeSpec::new(
         "core.scene.point_light",
         1,
         "A lamp: position, color, lumens and range",
     )
-    .input("position", PortType::Vec3, Some(Value::Vec3([0.0, 2.0, 0.0])))
+    .input(
+        "position",
+        PortType::Vec3,
+        Some(Value::Vec3([0.0, 2.0, 0.0])),
+    )
     .input(
         "color",
         PortType::Color,
@@ -215,6 +245,13 @@ node!(
     .input("power", PortType::Float, Some(Value::Float(800.0)))
     .input("range", PortType::Float, Some(Value::Float(20.0)))
     .output("scene", PortType::Scene)
+}
+
+node!(
+    /// `core.scene.point_light@1`: a lamp. `power` is in lumens, `range`
+    /// (above 0) in metres.
+    ScenePointLight,
+    point_light_spec
 );
 
 impl NodeImpl for ScenePointLight {
@@ -236,20 +273,28 @@ impl NodeImpl for ScenePointLight {
     }
 }
 
-node!(
-    /// `core.scene.camera@1`: where the room is meant to be seen from.
-    /// `fov` is the vertical field of view in degrees, above 0 and below
-    /// 180; `target` must not be the camera's own place.
-    SceneCameraNode,
+fn camera_spec() -> NodeSpec {
     NodeSpec::new(
         "core.scene.camera",
         1,
         "A camera: position, target and field of view",
     )
-    .input("position", PortType::Vec3, Some(Value::Vec3([4.0, 3.0, 6.0])))
+    .input(
+        "position",
+        PortType::Vec3,
+        Some(Value::Vec3([4.0, 3.0, 6.0])),
+    )
     .input("target", PortType::Vec3, Some(Value::Vec3([0.0, 0.5, 0.0])))
     .input("fov", PortType::Float, Some(Value::Float(45.0)))
     .output("scene", PortType::Scene)
+}
+
+node!(
+    /// `core.scene.camera@1`: where the room is meant to be seen from.
+    /// `fov` is the vertical field of view in degrees, above 0 and below
+    /// 180; `target` must not be the camera's own place.
+    SceneCameraNode,
+    camera_spec
 );
 
 impl NodeImpl for SceneCameraNode {
@@ -278,10 +323,7 @@ impl NodeImpl for SceneCameraNode {
     }
 }
 
-node!(
-    /// `core.scene.environment@1`: the color behind the scene and the light
-    /// from all sides (`ambient_strength` in cd/m²).
-    SceneEnvironment,
+fn environment_spec() -> NodeSpec {
     NodeSpec::new(
         "core.scene.environment",
         1,
@@ -297,8 +339,19 @@ node!(
         PortType::Color,
         Some(Value::Color([0.9, 0.02, 250.0, 1.0])),
     )
-    .input("ambient_strength", PortType::Float, Some(Value::Float(80.0)))
+    .input(
+        "ambient_strength",
+        PortType::Float,
+        Some(Value::Float(80.0)),
+    )
     .output("scene", PortType::Scene)
+}
+
+node!(
+    /// `core.scene.environment@1`: the color behind the scene and the light
+    /// from all sides (`ambient_strength` in cd/m²).
+    SceneEnvironment,
+    environment_spec
 );
 
 impl NodeImpl for SceneEnvironment {
@@ -315,21 +368,23 @@ impl NodeImpl for SceneEnvironment {
     }
 }
 
+fn merge_spec() -> NodeSpec {
+    ["a", "b", "c", "d"]
+        .into_iter()
+        .fold(
+            NodeSpec::new("core.scene.merge", 1, "Put up to four scenes together"),
+            |spec, name| spec.input(name, PortType::Scene, Some(Value::Scene(Scene::default()))),
+        )
+        .output("scene", PortType::Scene)
+}
+
 node!(
     /// `core.scene.merge@1`: the items of `a`, `b`, `c` and `d`, in that
     /// order. Unconnected inputs are empty; chain merges for more. More
     /// than [`livspeil_node_api::scene::MAX_SCENE_ITEMS`] items is an
     /// error.
     SceneMerge,
-    ["a", "b", "c", "d"]
-        .into_iter()
-        .fold(
-            NodeSpec::new("core.scene.merge", 1, "Put up to four scenes together"),
-            |spec, name| {
-                spec.input(name, PortType::Scene, Some(Value::Scene(Scene::default())))
-            },
-        )
-        .output("scene", PortType::Scene)
+    merge_spec
 );
 
 impl NodeImpl for SceneMerge {
