@@ -8,9 +8,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use livspeil_dream::app::{Mounted, mount};
+use livspeil_dream::scene_view::{Look, SCENE_SURFACE};
 use livspeil_dream::session::Session;
 use livspeil_node_api::Value;
-use livspeil_ui_core::{App, ElementId, Keystroke, TestHost, WindowRequest};
+use livspeil_ui_core::{App, ElementId, Keystroke, PaintCmd, TestHost, WindowRequest};
 use livspeil_ui_layout::{Point, Size, Vec2};
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
 use livspeil_ui_render::{AtlasStore, Color, DisplayList, FrameOptions, encode, render_cpu_with};
@@ -102,6 +103,8 @@ impl Fx {
         self.h.step();
         let scene = self.h.scene().expect("a frame").clone();
         let mut list = DisplayList::new();
+        // As the window paints: labels have a pixel for layout's rounding.
+        self.bridge.text.width_slack = 1.0;
         let atlas = self.bridge.paint_scene(&scene, 1.0, &mut list).unwrap();
         let options = FrameOptions {
             width: self.size.width as u32,
@@ -900,4 +903,87 @@ fn a_scene_is_built_from_the_list() {
     f.add("scene.merge");
     assert!(f.text().contains("not connected"), "{}", f.text());
     assert!(f.h.app.find("field:a").is_none());
+}
+
+fn look(f: &Fx) -> Look {
+    let room = f.m.editor.read(&f.h.app).room();
+    f.m.view3d.read(&f.h.app).look(room)
+}
+
+fn eye(f: &Fx) -> [f64; 3] {
+    let editor = f.m.editor.read(&f.h.app);
+    let scene = editor.session().scene().unwrap().unwrap();
+    f.m.view3d
+        .read(&f.h.app)
+        .viewpoint(editor.room(), &scene)
+        .eye
+}
+
+fn painted_surfaces(f: &Fx) -> usize {
+    let scene = f.h.scene().expect("a frame");
+    let is_surface =
+        |c: &&PaintCmd| matches!(c, PaintCmd::Surface(s) if s.surface == SCENE_SURFACE);
+    scene.commands.iter().filter(is_surface).count()
+}
+
+#[test]
+fn the_scene_view_shows_a_surface_for_a_room_with_a_scene() {
+    let f = open("sun-and-lamp.room");
+    assert!(f.text().contains("Add output.scene"), "{}", f.text());
+    assert_eq!(painted_surfaces(&f), 0);
+
+    let mut f = open("lit-room.room");
+    assert_eq!(painted_surfaces(&f), 1);
+    assert_eq!(
+        f.m.editor
+            .read(&f.h.app)
+            .session()
+            .scene()
+            .unwrap()
+            .unwrap()
+            .len(),
+        8
+    );
+    f.golden("lit-room");
+    // Another pane maximized: no picture is asked for.
+    let over = f.in_network(100.0, 100.0);
+    f.h.pointer_move(over.x, over.y);
+    f.shortcut("ctrl-b");
+    assert_eq!(painted_surfaces(&f), 0);
+}
+
+#[test]
+fn the_eye_is_the_room_camera_until_the_view_is_dragged_scrolled_or_framed() {
+    let mut f = open("lit-room.room");
+    let camera = [4.0, 3.0, 5.0];
+    assert_eq!((look(&f), eye(&f)), (Look::Room, camera));
+    let middle = f.center("scene-view");
+
+    f.drag(middle, Point::new(middle.x + 80.0, middle.y));
+    assert_ne!(look(&f), Look::Room);
+    let turned = eye(&f);
+    // Turned about the target, at the same height.
+    assert!((turned[1] - camera[1]).abs() < 1e-9, "{turned:?}");
+    assert!((turned[0] - camera[0]).abs() > 1.0, "{turned:?}");
+
+    f.click("button:Room camera");
+    assert_eq!((look(&f), eye(&f)), (Look::Room, camera));
+
+    f.h.scroll(middle.x, middle.y, Vec2::new(0.0, 100.0));
+    f.h.run_until_idle(200);
+    assert!(eye(&f)[0] < camera[0], "nearer: {:?}", eye(&f));
+
+    f.click("button:Room camera");
+    f.click("frame-scene");
+    assert_ne!(eye(&f), camera);
+    // The keys, with the keyboard in the picture.
+    f.click("button:Room camera");
+    f.h.click(middle.x, middle.y);
+    f.shortcut("f");
+    assert_ne!(look(&f), Look::Room);
+
+    // Another room starts with its own camera.
+    f.shortcut("ctrl-n");
+    assert_eq!(look(&f), Look::Room);
+    assert!(f.text().contains("Add output.scene"), "{}", f.text());
 }

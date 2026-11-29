@@ -83,7 +83,7 @@ Round 11
 - D50 Node specs: Rust `NodeSpec` is the source of truth, mirrored by `specs/<id>.node.toml` (generated header + hand-written description and `[[tests]]`), verified by a test, refreshed with `cargo xtask node-specs`.
 Round 12
 - D51 The owner now develops on Linux (moved back from macOS). macOS stays a supported, CI-tested platform; the desktop host must be first-class on Linux (Wayland and X11) as well as macOS.
-- D52 MSRV is Rust 1.95; CI runs latest stable plus an exact-MSRV job. wasmtime stays on the 48.x LTS line.
+- D52 MSRV is Rust 1.95 (raised to 1.97.1 by D73); CI runs latest stable plus an exact-MSRV job. wasmtime stays on the 48.x LTS line.
 - D53 BSL-1.0 is an allowed dependency license in `deny.toml` (needed by arboard's platform crates). Accepted by default; revisit if a policy reason appears.
 - D54 Text stack: Parley 0.13 with skrifa/zeno rasterization; layout on Taffy 0.16 with our own workarounds for two upstream bugs (`docs/known-issues.md`); accessibility via AccessKit 0.25; desktop host on winit 0.30.
 - D55 The repo ships a shared Claude Code setup (`.claude/`: permissions, `implementer` and `reviewer` agents, `/start-round`, `/land-branch`, `/fix-ci`) and `docs/claude-code-playbook.md`, so any Claude Code session reproduces the workflow.
@@ -166,7 +166,7 @@ All `crates/livspeil-ui-*` are MPL-2.0 and testable headlessly (CPU reference ra
 ## Roadmap
 - P0 Foundations: done.
 - P1 Livspeil UI + gallery (Linux and macOS): frame pipeline P3 and P5 postponed (D67). At 2000 nodes a frame costs 0.6–0.9 ms of CPU except with the whole graph in view (1.5 ms). Then: damage tracking and blur caching (after the iGPU measurement), node delete/unlink/keyboard navigation, screen-reader verification on Linux (Orca) and macOS (VoiceOver), real-window check on macOS. Visual design polish comes late (D66).
-- P2 Dream Mode app, **current focus**. Built (`specs/livspeil-dream-spec-v0.md`, DM1–DM4): node editor and inspector on the real kernel graph, building rooms, saving and opening them. Next: the 3D viewport (`specs/livspeil-viewport-spec-v0.md`, accepted; its Bevy spike passed; the panes, surfaces and scene nodes are built). Then entering subnets and making Charms, dashed `ch()`/`out()` wires, timeline, glTF import, lighting; Black Room.
+- P2 Dream Mode app, **current focus**. Built (`specs/livspeil-dream-spec-v0.md`, DM1–DM4): node editor and inspector on the real kernel graph, building rooms, saving and opening them; and the 3D viewport (`specs/livspeil-viewport-spec-v0.md`, V0–V4: Bevy behind `livspeil-world`). Next: entering subnets and making Charms, dashed `ch()`/`out()` wires, timeline, glTF import, lighting; Black Room.
 - P3 Linux OS pieces: Floor spike and build (a daily replacement for Hyprland, D68), layer-shell host for Livspeil UI, world protocol, tokens, blur, titlebars, menubar.
 - P4 Integration, tiers, calm governor, Safe scene; Room publishing and license checks.
 - P5 The Room in Dream Mode; ISO, installer, updates; Charm/Room store (free licenses only).

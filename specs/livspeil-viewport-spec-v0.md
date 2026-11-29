@@ -6,8 +6,7 @@ SPDX-License-Identifier: CC-BY-4.0
 # Livspeil 3D viewport (v0)
 
 Status: **accepted** (2026-11-29, D71–D76). The spike (V0) passed (section
-7.1), the panes (V1), surfaces (V2) and the scene nodes (V3) are built; the
-scene view is still empty.
+7.1) and all four slices, V1 to V4, are built (section 7.2).
 Roadmap P2.
 
 ## 1. What it is for
@@ -185,7 +184,7 @@ One pull request each.
   "Surfaces").
 - **V3: scene values and nodes** in the kernel, headless. `livspeil cook`
   prints a scene. A new example room. Built: `examples/lit-room.room`.
-- **V4: the viewport** in Dream Mode with `livspeil-world`.
+- **V4: the viewport** in Dream Mode with `livspeil-world`. Built.
 
 V1 and V3 do not depend on the others.
 
@@ -228,6 +227,29 @@ What the adapter and the host must do:
 Not verified: OpenGL and older GPUs (creating the device failed before Bevy
 was involved), the Intel iGPU, and a scene of real size.
 
+### 7.2 As built (V4)
+
+- `livspeil-world` is a `Stage`: give it a scene, a viewpoint and a size,
+  and take the picture. It draws only when one of them changed, and until
+  shaders still being made are ready, then rests.
+- Rooms are looked at with one fixed exposure (EV100 8). Light amounts are
+  physical, so a lamp that reads well at night needs tens of thousands of
+  lumens. Exposure is not yet part of a room.
+- What glows (emissive strength above 0) casts no shadow, so a bulb does not
+  shut in the lamp inside it. The first sun and the first four point lights
+  cast shadows.
+- The last camera item is the room camera; the last environment item is the
+  surroundings. Without a camera the view starts at a default viewpoint.
+- Scene view: drag orbits, Shift or middle drag pans, scrolling zooms, F or
+  Home frames all; dragging takes over from the room camera, and the header
+  button returns to it. Opening another room returns to its camera.
+- The engine starts with the first picture, so a window without a scene
+  does not pay for it.
+- With the lit room playing on the owner's machine (RTX 5070 Ti, release
+  build, waited for): a frame takes 1.9 ms median and 2.9 ms p99 at
+  1408×1280, 2.1 and 2.7 ms at 2560×1440.
+- Not verified: a GPU other than that one, device loss, macOS drawing.
+
 ## 8. Testing
 
 - Scene nodes: golden cases; invalid inputs; the item limit.
@@ -235,7 +257,10 @@ was involved), the Intel iGPU, and a scene of real size.
   without a GPU, including that an unchanged item is not touched.
 - Rendering: a test on a real GPU, run locally, checking coarse properties
   (the lamp's side is brighter, its colour dominates). CI has no GPU, so
-  pixels are not goldens.
+  pixels are not goldens: those tests skip there.
+  `cargo test -p livspeil-world --test render -- --ignored` writes pictures
+  of the example room to `target/shots/`; Dream's `viewport` test writes
+  the whole window's.
 - UI: `Surface` goldens with the placeholder; headless app tests that the
   viewport asks for a frame only when it should.
 

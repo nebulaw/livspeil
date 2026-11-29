@@ -143,7 +143,7 @@ can focus on context and tasks.
 - **Fix causes.** A flaky crash in CI is investigated (the lavapipe GPU
   test segfault was parallel device creation), not just re-run.
 - **CI runs newer Rust than you.** CI uses latest stable plus an MSRV
-  job on exactly 1.95; new clippy lints appear there first.
+  job on exactly 1.97.1; new clippy lints appear there first.
 
 ## 6. Talking to the lead
 
