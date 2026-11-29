@@ -294,13 +294,18 @@ Rooms are kept in `~/Livspeil` (set `LIVSPEIL_ROOMS` to move it): **Open**
 (Ctrl+O) lists them and also takes a typed path, and "save as" puts a name
 given alone there.
 
+The window has a scene view (empty so far) on the left, the selected node's
+parameters over the node network on the right, and the transport along the
+bottom. Drag the lines between panes to resize them; Ctrl+B maximizes the
+pane under the pointer.
+
 Press **Play**, select a node (`lamp_color` shows its color change through a
 simulated day), pan with middle drag or two fingers and zoom with Ctrl+scroll.
 `--select=NAME` and `--play` start that way.
 
 **Add** (or Shift+A on the canvas) opens a searchable list of node types;
 Delete removes the selected nodes. Edit by dragging nodes and wires (drag off
-a linked input to remove its link), and in the inspector: type a value,
+a linked input to remove its link), and in the parameters: type a value,
 `=expression`, or nothing for the default, then Enter. Ctrl+Z and
 Ctrl+Shift+Z undo and redo. Ctrl+S saves into the room file, Ctrl+Shift+S
 saves as a new room folder, Ctrl+N starts a new room

@@ -59,6 +59,8 @@ const SHRINK: f32 = 2.0;
 const ZOOM_TASK: &str = "zoom";
 /// Key of the frame task that applies model changes.
 const SYNC_TASK: &str = "sync";
+/// The minimap is shown in views this many times as wide and high as it is.
+const MINIMAP_ROOM: f32 = 3.0;
 /// Zoom factor per wheel line.
 const WHEEL_ZOOM: f32 = 1.15;
 /// Zoom exponent per pixel of a ctrl/pinch scroll.
@@ -293,7 +295,8 @@ impl<M: NodeGraphModel> NodeCanvas<M> {
         self
     }
 
-    /// Show the minimap (default true).
+    /// Show the minimap in views large enough for it, at least three times
+    /// its width and height (default true).
     #[must_use]
     pub fn minimap(mut self, on: bool) -> Self {
         self.show_minimap = on;
@@ -1127,7 +1130,10 @@ impl<M: NodeGraphModel> Render for NodeCanvas<M> {
         }
 
         // Minimap.
-        if self.show_minimap && !cache.nodes.is_empty() {
+        // In a small view it would hide more of the graph than it helps with.
+        let room = size.width >= MINIMAP.width * MINIMAP_ROOM
+            && size.height >= MINIMAP.height * MINIMAP_ROOM;
+        if self.show_minimap && room && !cache.nodes.is_empty() {
             let mini = match self.minimap {
                 Some(m) => m,
                 None => {

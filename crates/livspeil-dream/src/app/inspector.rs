@@ -13,7 +13,6 @@ use livspeil_ui_layout::style::LengthPercentageAuto;
 use livspeil_ui_theme::{Color, Theme};
 use livspeil_ui_widgets::{Env, TextField, Toggle};
 
-use super::INSPECTOR_WIDTH;
 use crate::canvas::Editor;
 use crate::edit::{self, Entry};
 use crate::inspect::{Inspection, Source, written_value};
@@ -172,7 +171,7 @@ impl Inspector {
                 let editor = self.editor;
                 let view = cx.new_view(
                     TextField::new(&self.env, name)
-                        .width(INSPECTOR_WIDTH - 2.0 * PADDING)
+                        .fill()
                         .name("field:name")
                         .label("Node name")
                         .on_submit(move |name, app| {
@@ -227,7 +226,7 @@ impl Inspector {
                 let (target, ty) = (port.clone(), port.ty);
                 let view = cx.new_view(
                     TextField::new(&self.env, &text)
-                        .width(INSPECTOR_WIDTH - 2.0 * PADDING)
+                        .fill()
                         .name(format!("field:{}", port.name))
                         .label(port.name.clone())
                         .placeholder(placeholder(source))
@@ -314,23 +313,11 @@ impl Render for Inspector {
         let colors = theme.colors();
         let editor = self.editor.read(cx);
         let session = editor.session();
-        let message = editor.message().map(str::to_owned);
         let empty = session.nodes().is_empty();
         let selected = session.selected().and_then(|i| session.nodes().get(i));
         let selected = selected.cloned().zip(session.inspection().cloned());
         self.follow(cx, selected.as_ref().map(|(node, _)| node.id));
-        let mut root = div().key("inspected").flex_col().w_full();
-        if let Some(message) = message {
-            root = root.child(
-                line(message, 12.0, colors.danger)
-                    .key("message")
-                    .name("message")
-                    .style(|s| {
-                        s.margin.top = LengthPercentageAuto::length(PADDING);
-                        s.margin.left = LengthPercentageAuto::length(PADDING);
-                    }),
-            );
-        }
+        let root = div().key("inspected").flex_col().w_full();
         match selected {
             Some((node, inspection)) => {
                 root.child(self.panel(cx, &theme, &node.inputs, node.id, &inspection))

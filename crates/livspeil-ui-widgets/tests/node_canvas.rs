@@ -1105,3 +1105,11 @@ fn delete_removes_the_selected_nodes_and_their_links() {
     f.h.run_until_idle(100);
     assert!(titles(&f).is_empty());
 }
+
+#[test]
+fn a_small_view_has_no_minimap() {
+    let small = fixture_with(DemoGraph::sample(), Size::new(576.0, 360.0));
+    assert!(small.h.app.find("minimap").is_none());
+    let large = fixture_with(DemoGraph::sample(), Size::new(900.0, 600.0));
+    assert!(large.h.app.find("minimap").is_some());
+}

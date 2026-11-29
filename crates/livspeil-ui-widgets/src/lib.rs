@@ -12,7 +12,7 @@
 //! - Views with editing or popup state: [`Slider`], [`NumberField`],
 //!   [`TextField`], [`Select`].
 //! - Containers and chrome: [`ScrollView`] / [`VirtualList`], [`Panel`],
-//!   [`DockView`], [`Menu`] / [`MenuBar`] / [`ContextMenu`], [`Titlebar`].
+//!   [`DockView`], [`PaneView`], [`Menu`] / [`MenuBar`] / [`ContextMenu`], [`Titlebar`].
 //! - [`NodeCanvas`]: the node editor over any [`NodeGraphModel`].
 //! - [`Picker`]: a searchable list in a dialog.
 //! - [`Env`] holds fonts, the clipboard and focus tracking, and installs the
@@ -71,6 +71,7 @@ mod label;
 mod menu;
 mod node_canvas;
 mod number_field;
+mod panes;
 mod picker;
 mod popover;
 mod scroll;
@@ -107,6 +108,7 @@ pub use node_canvas::{
     rect_from, rubber_select,
 };
 pub use number_field::{NumberField, Scrub, scrub_precision};
+pub use panes::{Pane, PaneView};
 pub use picker::{Picker, PickerItem, search as search_items, searching};
 pub use popover::{POPOVER_GAP, POPOVER_MARGIN, Placement, Popover, place_popover};
 pub use scroll::{
