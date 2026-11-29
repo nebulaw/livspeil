@@ -216,6 +216,15 @@ impl Inspector {
                 .render(theme)
                 .key("toggle");
         }
+        // Nothing to type: only a node makes one.
+        if port.ty == PortType::Scene {
+            return line(
+                "not connected".to_owned(),
+                12.0,
+                theme.colors().text_secondary,
+            )
+            .key("unconnected");
+        }
         let text = field_text(source);
         let field = match self.inputs.get_mut(&port.name) {
             Some(field) => {

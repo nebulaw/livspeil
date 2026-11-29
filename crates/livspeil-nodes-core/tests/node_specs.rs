@@ -29,6 +29,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use livspeil_node_api::scene::{
+    Environment, Material, PointLight, Scene, SceneCamera, SceneItem, SceneObject, Shape, Sun,
+    Transform,
+};
 use livspeil_node_api::{
     CookContext, Curve, CurveExtrapolation, CurveInterpolation, CurveKey, CurveTangent, Event,
     EventCall, EventTrigger, NodeError, NodeImpl, NodeSpec, PortType, SystemContext, Table,
@@ -300,6 +304,20 @@ fn encode(value: &Value) -> Option<String> {
             format!("{{ columns = [{}] }}", columns.join(", "))
         }
         Value::Curve(c) => encode_curve(c),
+        Value::Scene(s) => {
+            let items = s
+                .items()
+                .iter()
+                .map(|item| {
+                    let mut out = format!("{{ item = {}", quote(item.kind()));
+                    for (name, v) in item.fields() {
+                        let _ = write!(out, ", {name} = {}", encode(&v)?);
+                    }
+                    Some(out + " }")
+                })
+                .collect::<Option<Vec<_>>>()?;
+            format!("[{}]", items.join(", "))
+        }
         _ => return None,
     })
 }
@@ -572,6 +590,97 @@ fn decode_curve(v: &toml::Value) -> Result<Curve, String> {
         ))
 }
 
+/// A field of a scene item written in a spec.
+fn field(item: &toml::value::Table, name: &str, ty: PortType) -> Result<Value, String> {
+    let v = item
+        .get(name)
+        .ok_or_else(|| format!("a scene item needs '{name}'"))?;
+    decode(ty, v)
+}
+
+fn decode_item(v: &toml::Value) -> Result<SceneItem, String> {
+    let t = v.as_table().ok_or("a scene item is a table")?;
+    let vec3 = |name: &str| match field(t, name, PortType::Vec3)? {
+        Value::Vec3(v) => Ok::<_, String>(v),
+        _ => Err(format!("'{name}' is a Vec3")),
+    };
+    let color = |name: &str| match field(t, name, PortType::Color)? {
+        Value::Color(v) => Ok::<_, String>(v),
+        _ => Err(format!("'{name}' is a Color")),
+    };
+    let float = |name: &str| {
+        field(t, name, PortType::Float)?
+            .as_float()
+            .ok_or_else(|| format!("'{name}' is a Float"))
+    };
+    let text = |name: &str| {
+        t.get(name)
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| format!("a scene item needs '{name}'"))
+    };
+    Ok(match text("item")? {
+        "object" => SceneItem::Object(SceneObject {
+            shape: match text("shape")? {
+                "box" => Shape::Box {
+                    size: vec3("size")?,
+                },
+                "sphere" => Shape::Sphere {
+                    radius: float("radius")?,
+                },
+                "plane" => match field(t, "size", PortType::Vec2)? {
+                    Value::Vec2(size) => Shape::Plane { size },
+                    _ => return Err("'size' is a Vec2".to_owned()),
+                },
+                "cylinder" => Shape::Cylinder {
+                    radius: float("radius")?,
+                    height: float("height")?,
+                },
+                other => return Err(format!("unknown shape {other:?}")),
+            },
+            transform: Transform {
+                position: vec3("position")?,
+                rotation: vec3("rotation")?,
+                scale: vec3("scale")?,
+            },
+            material: Material {
+                color: color("color")?,
+                roughness: float("roughness")?,
+                metallic: float("metallic")?,
+                emissive: color("emissive")?,
+                emissive_strength: float("emissive_strength")?,
+            },
+        }),
+        "sun" => SceneItem::Sun(Sun {
+            direction: vec3("direction")?,
+            color: color("color")?,
+            illuminance: float("illuminance")?,
+        }),
+        "point_light" => SceneItem::PointLight(PointLight {
+            position: vec3("position")?,
+            color: color("color")?,
+            power: float("power")?,
+            range: float("range")?,
+        }),
+        "camera" => SceneItem::Camera(SceneCamera {
+            position: vec3("position")?,
+            target: vec3("target")?,
+            fov: float("fov")?,
+        }),
+        "environment" => SceneItem::Environment(Environment {
+            background: color("background")?,
+            ambient: color("ambient")?,
+            ambient_strength: float("ambient_strength")?,
+        }),
+        other => return Err(format!("unknown scene item {other:?}")),
+    })
+}
+
+fn decode_scene(v: &toml::Value) -> Result<Scene, String> {
+    let items = v.as_array().ok_or("a Scene is a list of items")?;
+    let items = items.iter().map(decode_item).collect::<Result<_, _>>()?;
+    Scene::new(items).map_err(|e| e.to_string())
+}
+
 /// Decode a TOML value as a value of port type `ty`.
 fn decode(ty: PortType, v: &toml::Value) -> Result<Value, String> {
     let wrong = || format!("expected a {ty}, got a {}", type_name(v));
@@ -586,6 +695,7 @@ fn decode(ty: PortType, v: &toml::Value) -> Result<Value, String> {
         PortType::Color => Value::Color(fixed(v, ty)?),
         PortType::Table => Value::Table(decode_table(v)?),
         PortType::Curve => Value::Curve(Arc::new(decode_curve(v)?)),
+        PortType::Scene => Value::Scene(decode_scene(v)?),
         other => {
             return Err(format!(
                 "{other} values cannot be written in node specs yet"
@@ -615,6 +725,18 @@ fn values_close(a: &Value, b: &Value, tolerance: f64) -> bool {
     match (a, b) {
         (Value::Float(x), Value::Float(y)) => float_close(*x, *y, tolerance),
         (Value::Vec2(x), Value::Vec2(y)) => floats_close(x, y, tolerance),
+        (Value::Scene(x), Value::Scene(y)) => {
+            x.len() == y.len()
+                && x.items().iter().zip(y.items()).all(|(a, b)| {
+                    let (fa, fb) = (a.fields(), b.fields());
+                    a.kind() == b.kind()
+                        && fa.len() == fb.len()
+                        && fa
+                            .iter()
+                            .zip(&fb)
+                            .all(|((n, v), (m, w))| n == m && values_close(v, w, tolerance))
+                })
+        }
         (Value::Vec3(x), Value::Vec3(y)) => floats_close(x, y, tolerance),
         (Value::Vec4(x), Value::Vec4(y)) | (Value::Color(x), Value::Color(y)) => {
             floats_close(x, y, tolerance)
@@ -1416,6 +1538,7 @@ Values are written by port type:
 | `Color` | OKLCH plus alpha, `[l, c, h, alpha]` (alpha may be left out: 1.0) | `[0.7, 0.1, 250.0, 1.0]` |
 | `Table` | `{ columns = [{ name, type, values = [...] }, ...] }` | `{ columns = [{ name = "name", type = "String", values = ["a", "b"] }] }` |
 | `Curve` | `{ type?, keys = [{ position, value, interpolation?, tangent? }, ...], pre?, post? }` | `{ keys = [{ position = 0.0, value = 0.0 }, { position = 1.0, value = 1.0 }] }` |
+| `Scene` | `[{ item, <every field of the item> }, ...]`; `item` is `object` (with `shape` and its sizes), `sun`, `point_light`, `camera` or `environment` | `[{ item = "camera", position = [4.0, 3.0, 6.0], target = [0.0, 0.0, 0.0], fov = 45.0 }]` |
 
 Curve keys: `interpolation` is `"linear"` (default), `"step"`, `"bezier"`
 or `{ spring = { frequency = 2.0, damping = 0.3 } }`; `tangent` is

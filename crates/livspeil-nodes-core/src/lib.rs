@@ -24,6 +24,8 @@
 //! - **color** (`core.color.*`): `mix`, `compose`, `gradient` (three fixed
 //!   stops).
 //! - **text** (`core.text.*`): `format`.
+//! - **scene** (`core.scene.*`): `shape`, `sun`, `point_light`, `camera`,
+//!   `environment`, `merge`; what a room shows.
 //! - **structure**: `core.subnet`, `core.subnet.input` and `core.output`
 //!   (subnets, Charm interfaces and explicit sinks; M0.7), `core.charm`
 //!   (instances of shared Charm definitions; M0.16).
@@ -59,6 +61,7 @@ mod color;
 mod curve;
 mod event;
 mod fs;
+mod scene;
 mod sky;
 mod structure;
 mod table;
@@ -78,6 +81,9 @@ pub use vector::{Compose3, Decompose3, Dot3, Length3, Normalize3, dot3, length3,
 pub use color::{
     CHROMA_EPSILON, ColorCompose, ColorGradient, ColorMix, gradient3, lab_to_lch, lch_to_lab,
     mix_oklch,
+};
+pub use scene::{
+    SceneCameraNode, SceneEnvironment, SceneMerge, ScenePointLight, SceneShape, SceneSun,
 };
 pub use sky::{
     AZIMUTH_EPSILON, AZIMUTH_SEAM_EPSILON, SunDirection, SunPosition, declination_degrees,
@@ -151,6 +157,12 @@ pub fn register_all(registry: &mut NodeRegistry) -> Result<(), RegistryError> {
     registry.register(Arc::new(Lerp2::new()))?;
     registry.register(Arc::new(Ramp2::new()))?;
     registry.register(Arc::new(TableGetValue::new()))?;
+    registry.register(Arc::new(SceneShape::new()))?;
+    registry.register(Arc::new(SceneSun::new()))?;
+    registry.register(Arc::new(ScenePointLight::new()))?;
+    registry.register(Arc::new(SceneCameraNode::new()))?;
+    registry.register(Arc::new(SceneEnvironment::new()))?;
+    registry.register(Arc::new(SceneMerge::new()))?;
     Ok(())
 }
 
@@ -470,6 +482,6 @@ mod tests {
                 instances += 1;
             }
         }
-        assert_eq!(instances, 10 + 5 + 5 + 10);
+        assert_eq!(instances, 11 + 5 + 5 + 11);
     }
 }
