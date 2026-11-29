@@ -185,3 +185,16 @@ above their minimum.
 
 Remove the ignores when an `accesskit_unix` release builds on zbus 6.
 
+## Bevy takes over the device's error callbacks
+
+**What happens.** Bevy, given a device to render with, installs its own
+uncaptured-error and device-lost callbacks, replacing any the owner had, and
+by default quits the application on any GPU error, whoever caused it (Bevy
+0.20.1).
+
+**Workaround.** `livspeil-world` installs a `RenderErrorHandler` that records
+the error and carries on; Dream logs it. Errors are seen when the engine next
+draws.
+
+**Revisit** when Bevy lets an app that shares its device keep the callbacks.
+

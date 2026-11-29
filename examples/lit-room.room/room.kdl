@@ -42,8 +42,8 @@ room "Lit Room" format=1 min-tier="T1" {
     }
     node "lamp_power" type="core.math.remap@1" id="0193b100-5c00-7000-8000-00000000000a" {
       input "clamp" #true
-      input "out_max" 100.0
-      input "out_min" 1200.0
+      input "out_max" 2000.0
+      input "out_min" 40000.0
     }
     node "sky_color" type="core.color.gradient@1" id="0193b100-5c00-7000-8000-00000000000b" {
       input "c0" (color)"oklch(0.18 0.04 265.0 1.0)"
@@ -88,16 +88,23 @@ room "Lit Room" format=1 min-tier="T1" {
     node "lights" type="core.scene.merge@1" id="0193b100-5c00-7000-8000-000000000015"
     node "room" type="core.scene.merge@1" id="0193b100-5c00-7000-8000-000000000016"
     node "scene" type="core.output@1" id="0193b100-5c00-7000-8000-000000000017" port-type="Scene"
+    node "dusk" type="core.math.remap@1" id="0193b100-5c00-7000-8000-000000000019" {
+      input "clamp" #true
+      input "out_max" 120.0
+      input "out_min" 8.0
+    }
     link from="ball.scene" to="solids.c"
     link from="block.scene" to="solids.b"
     link from="bulb.scene" to="solids.d"
     link from="camera.scene" to="lights.c"
     link from="clock.time" to="day_seconds.a"
     link from="day_seconds.out" to="time_of_day.seconds"
+    link from="daylight.out" to="dusk.x"
     link from="daylight.out" to="lamp_color.t"
     link from="daylight.out" to="lamp_power.x"
     link from="daylight.out" to="sky_color.t"
     link from="daylight.out" to="sun_lux.x"
+    link from="dusk.out" to="environment.ambient_strength"
     link from="environment.scene" to="lights.d"
     link from="floor.scene" to="solids.a"
     link from="lamp.scene" to="lights.b"
@@ -125,6 +132,7 @@ room "Lit Room" format=1 min-tier="T1" {
     node "clock" x=0.0 y=640.0
     node "day_seconds" x=240.0 y=640.0
     node "daylight" x=960.0 y=740.0
+    node "dusk" x=1200.0 y=1800.0
     node "environment" x=1560.0 y=1480.0
     node "floor" x=1560.0 y=-900.0
     node "lamp" x=1560.0 y=990.0

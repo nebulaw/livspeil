@@ -227,8 +227,8 @@ with no imports, on wasmtime 48 LTS. Every call runs in a fresh instance
 with fuel, memory and stack limits and canonical NaNs. Ports: Float, Int,
 Bool, Vec2/3/4, Color, String. Ids are namespaced outside `core.*`.
 
-**Planned**: `livspeil-world`, a Bevy adapter drawing cooked `Scene`
-outputs (viewport spec, V4).
+`livspeil-world` (GPL, outside the kernel) draws cooked `Scene` outputs
+with Bevy (viewport spec).
 
 ## 12. Testing
 

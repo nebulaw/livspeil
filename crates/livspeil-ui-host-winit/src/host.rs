@@ -635,7 +635,7 @@ impl<R: SceneRenderer> Host<R> {
             scale: self.translator.scale() as f32,
         };
         self.renderer.set_gpu_timing(measuring);
-        let (app, surfaces) = (&self.app, &mut self.surfaces);
+        let (app, surfaces) = (&mut self.app, &mut self.surfaces);
         let mut pictures = |request| surfaces.as_mut()?.0.picture(app, request);
         if let Err(e) = self
             .renderer
@@ -662,7 +662,8 @@ impl<R: SceneRenderer> Host<R> {
         if suboptimal {
             self.reconfigure();
         }
-        self.request_next(needs_next);
+        // A surface source may have asked for another.
+        self.request_next(needs_next || self.app.needs_frame());
     }
 
     fn hud_action(&mut self, key: HudKey) {

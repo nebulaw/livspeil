@@ -82,7 +82,7 @@ with different parameters, printed through four `core.output` nodes.
 [`examples/lit-room.room`](examples/lit-room.room/room.kdl) describes a room
 to look at: shapes, a sun that crosses the sky, a lamp, a camera and the
 surroundings, merged into a `Scene` output (`core.scene.*`), which `cook`
-prints item by item. Drawing it comes next
+prints item by item and Dream Mode draws in its scene view
 (`specs/livspeil-viewport-spec-v0.md`).
 
 File-system nodes (`core.fs.list_dir`) see the room package (or
@@ -300,10 +300,14 @@ Rooms are kept in `~/Livspeil` (set `LIVSPEIL_ROOMS` to move it): **Open**
 (Ctrl+O) lists them and also takes a typed path, and "save as" puts a name
 given alone there.
 
-The window has a scene view (empty so far) on the left, the selected node's
+The window has a 3D scene view on the left, the selected node's
 parameters over the node network on the right, and the transport along the
 bottom. Drag the lines between panes to resize them; Ctrl+B maximizes the
 pane under the pointer.
+
+In the scene view, drag to orbit, Shift+drag to pan and scroll to zoom; **F**
+frames everything and **Room camera** returns to the room's own. Try it with
+`examples/lit-room.room`.
 
 Press **Play**, select a node (`lamp_color` shows its color change through a
 simulated day), pan with middle drag or two fingers and zoom with Ctrl+scroll.

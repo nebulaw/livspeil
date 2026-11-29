@@ -56,6 +56,7 @@ pub struct Editor {
     log: ChangeLog,
     /// Why the last edit or save was refused.
     message: Option<String>,
+    room: u64,
 }
 
 /// The kernel bounds positions well inside `f32`.
@@ -110,6 +111,7 @@ impl Editor {
             links: Vec::new(),
             log: ChangeLog::new(),
             message: None,
+            room: 0,
         };
         editor.sync();
         editor
@@ -117,6 +119,7 @@ impl Editor {
 
     /// Edit `session` instead.
     pub fn open(&mut self, session: Session) {
+        self.room += 1;
         self.arranged = arranged(&session, self.metrics);
         self.session = session;
         // Canvas ids are never given twice, even to another room's nodes.
@@ -142,6 +145,13 @@ impl Editor {
     /// Say why something the person asked for did not happen.
     pub fn report(&mut self, message: Option<String>) {
         self.message = message;
+    }
+
+    /// A number for the room being edited: another after each
+    /// [`Editor::open`].
+    #[must_use]
+    pub fn room(&self) -> u64 {
+        self.room
     }
 
     /// The session.
