@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 Livspeil contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Node spec (kernel spec, section 9). The keys and ports above the first
+# [[tests]] are generated from the Rust NodeSpec by `cargo xtask node-specs`
+# and checked by crates/livspeil-nodes-core/tests/node_specs.rs; only
+# `description` and the [[tests]] are hand-written. Format: docs/nodes.md.
+
+id = "core.scene.environment"
+version = 1
+summary = "The surroundings: background and ambient light"
+time_dependent = false
+reads_system = false
+description = '''
+What is around everything: the color behind the scene, and light from all
+sides with its luminance in cd/m² (clamped to 0 and up).
+'''
+
+[[inputs]]
+name = "background"
+type = "Color"
+default = [0.25, 0.03, 250.0, 1.0]
+
+[[inputs]]
+name = "ambient"
+type = "Color"
+default = [0.9, 0.02, 250.0, 1.0]
+
+[[inputs]]
+name = "ambient_strength"
+type = "Float"
+default = 80.0
+
+[[outputs]]
+name = "scene"
+type = "Scene"
+
+[[tests]]
+name = "defaults"
+expect = { scene = [{ item = "environment", background = [0.25, 0.03, 250.0, 1.0], ambient = [0.9, 0.02, 250.0, 1.0], ambient_strength = 80.0 }] }
+
+[[tests]]
+name = "the strength does not go below 0"
+inputs = { ambient_strength = -1.0 }
+expect = { scene = [{ item = "environment", background = [0.25, 0.03, 250.0, 1.0], ambient = [0.9, 0.02, 250.0, 1.0], ambient_strength = 0.0 }] }

@@ -5,7 +5,7 @@
 //! what each output is now.
 
 use livspeil_graph::{Cooker, Graph, NodeId};
-use livspeil_node_api::Value;
+use livspeil_node_api::{Scene, SceneItem, Value};
 
 use crate::shown::{Port, Shown};
 
@@ -155,6 +155,25 @@ fn numbers(v: &[f64]) -> String {
     v.iter().map(|&x| number(x)).collect::<Vec<_>>().join("  ")
 }
 
+/// What is in a scene: its items by name, or how many there are.
+fn written_scene(scene: &Scene) -> String {
+    /// The most items named one by one.
+    const NAMED: usize = 6;
+    match scene.len() {
+        0 => "empty scene".to_owned(),
+        n if n > NAMED => format!("scene of {n} items"),
+        _ => scene
+            .items()
+            .iter()
+            .map(|item| match item {
+                SceneItem::Object(o) => o.shape.name(),
+                other => other.kind(),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
 /// A value as the inspector writes it.
 #[must_use]
 pub fn written_value(value: &Value) -> String {
@@ -169,6 +188,7 @@ pub fn written_value(value: &Value) -> String {
         Value::String(s) => format!("{s:?}"),
         Value::Table(_) => "table".to_owned(),
         Value::Curve(_) => "curve".to_owned(),
+        Value::Scene(scene) => written_scene(scene),
         Value::Event => "event".to_owned(),
         _ => value.port_type().name().to_owned(),
     }

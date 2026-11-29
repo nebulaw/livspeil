@@ -6,7 +6,8 @@ SPDX-License-Identifier: CC-BY-4.0
 # Livspeil 3D viewport (v0)
 
 Status: **accepted** (2026-11-29, D71–D76). The spike (V0) passed (section
-7.1) and the panes (V1) are built; the scene view is still empty.
+7.1), the panes (V1) and the scene nodes (V3) are built; the scene view is
+still empty.
 Roadmap P2.
 
 ## 1. What it is for
@@ -84,10 +85,13 @@ New nodes (each with its spec file and golden cases, as any node):
 | `core.scene.environment` | background, ambient colour, ambient strength | scene |
 | `core.scene.merge` | four scenes, each optional | scene |
 
-- Units: metres, degrees, lux, lumens. Colours are OKLCH like every Livspeil
-  colour; the adapter converts them.
+- Units: metres, degrees, lux, lumens, and cd/m² for the ambient light.
+  Colours are OKLCH like every Livspeil colour; the adapter converts them.
+- A shape's `size` is read by kind: a box's edges; a sphere's diameter `x`; a
+  plane's width `x` and depth `z`; a cylinder's diameter `x` and height `y`.
 - A root `core.output` of type `Scene` is what the viewport shows. With
   several, they are merged in node order. With none, the viewport says so.
+  The app's node list offers it as `output.scene`.
 - `merge` takes a fixed number of inputs because a node's ports are fixed
   and an input takes one link. Larger scenes chain merges. A variable number
   of inputs is a kernel change of its own and is not part of this.
@@ -179,7 +183,7 @@ One pull request each.
   features and limits an app needs. The CPU reference renderer draws a
   placeholder, so goldens stay deterministic.
 - **V3: scene values and nodes** in the kernel, headless. `livspeil cook`
-  prints a scene. A new example room.
+  prints a scene. A new example room. Built: `examples/lit-room.room`.
 - **V4: the viewport** in Dream Mode with `livspeil-world`.
 
 V1 and V3 do not depend on the others.

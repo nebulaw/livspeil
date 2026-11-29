@@ -113,6 +113,7 @@ Values are written by port type:
 | `Color` | OKLCH plus alpha, `[l, c, h, alpha]` (alpha may be left out: 1.0) | `[0.7, 0.1, 250.0, 1.0]` |
 | `Table` | `{ columns = [{ name, type, values = [...] }, ...] }` | `{ columns = [{ name = "name", type = "String", values = ["a", "b"] }] }` |
 | `Curve` | `{ type?, keys = [{ position, value, interpolation?, tangent? }, ...], pre?, post? }` | `{ keys = [{ position = 0.0, value = 0.0 }, { position = 1.0, value = 1.0 }] }` |
+| `Scene` | `[{ item, <every field of the item> }, ...]`; `item` is `object` (with `shape` and its sizes), `sun`, `point_light`, `camera` or `environment` | `[{ item = "camera", position = [4.0, 3.0, 6.0], target = [0.0, 0.0, 0.0], fov = 45.0 }]` |
 
 Curve keys: `interpolation` is `"linear"` (default), `"step"`, `"bezier"`
 or `{ spring = { frequency = 2.0, damping = 0.3 } }`; `tangent` is
@@ -133,7 +134,7 @@ inputs list no default: in value cooking they carry the placeholder
 
 ## Node index
 
-55 nodes. *time* marks nodes re-cooked every frame, *system* nodes that read the host system.
+61 nodes. *time* marks nodes re-cooked every frame, *system* nodes that read the host system.
 
 | Node | Summary | Inputs | Outputs | Tests |
 |---|---|---|---|---|
@@ -175,6 +176,12 @@ inputs list no default: in value cooking they carry the placeholder
 | [`core.math.sub@1`](#coremathsub1) | Subtract b from a | `a: Float = 0.0`<br>`b: Float = 0.0` | `out: Float` | 3 |
 | [`core.math.wrap@1`](#coremathwrap1) | Wrap x into [min, max) (bounds are swapped if reversed) | `x: Float = 0.0`<br>`min: Float = 0.0`<br>`max: Float = 1.0` | `out: Float` | 5 |
 | [`core.output@1`](#coreoutput1) | An output of the enclosing subnet, or a sink of the root network | `value: Float = 0.0` | `value: Float` | 2 |
+| [`core.scene.camera@1`](#corescenecamera1) | A camera: position, target and field of view | `position: Vec3 = [4.0, 3.0, 6.0]`<br>`target: Vec3 = [0.0, 0.5, 0.0]`<br>`fov: Float = 45.0` | `scene: Scene` | 3 |
+| [`core.scene.environment@1`](#coresceneenvironment1) | The surroundings: background and ambient light | `background: Color = [0.25, 0.03, 250.0, 1.0]`<br>`ambient: Color = [0.9, 0.02, 250.0, 1.0]`<br>`ambient_strength: Float = 80.0` | `scene: Scene` | 2 |
+| [`core.scene.merge@1`](#corescenemerge1) | Put up to four scenes together | `a: Scene = []`<br>`b: Scene = []`<br>`c: Scene = []`<br>`d: Scene = []` | `scene: Scene` | 2 |
+| [`core.scene.point_light@1`](#corescenepoint_light1) | A lamp: position, color, lumens and range | `position: Vec3 = [0.0, 2.0, 0.0]`<br>`color: Color = [0.85, 0.12, 70.0, 1.0]`<br>`power: Float = 800.0`<br>`range: Float = 20.0` | `scene: Scene` | 3 |
+| [`core.scene.shape@1`](#coresceneshape1) | An object: a shape, where it is and its material | `kind: String = "box"`<br>`size: Vec3 = [1.0, 1.0, 1.0]`<br>`position: Vec3 = [0.0, 0.0, 0.0]`<br>`rotation: Vec3 = [0.0, 0.0, 0.0]`<br>`scale: Vec3 = [1.0, 1.0, 1.0]`<br>`color: Color = [0.8, 0.0, 0.0, 1.0]`<br>`roughness: Float = 0.5`<br>`metallic: Float = 0.0`<br>`emissive: Color = [0.8, 0.0, 0.0, 1.0]`<br>`emissive_strength: Float = 0.0` | `scene: Scene` | 8 |
+| [`core.scene.sun@1`](#corescenesun1) | A sun: the direction towards it, color and lux | `direction: Vec3 = [0.0, 1.0, 0.0]`<br>`color: Color = [0.98, 0.02, 90.0, 1.0]`<br>`illuminance: Float = 10000.0` | `scene: Scene` | 3 |
 | [`core.sky.sun_direction@1`](#coreskysun_direction1) | Sun direction (y up, x east, z south), elevation and azimuth from day, solar time and latitude | `day_of_year: Float = 172.0`<br>`solar_hour: Float = 12.0`<br>`latitude: Float = 41.7` | `direction: Vec3`<br>`elevation: Float`<br>`azimuth: Float` | 5 |
 | [`core.subnet.input@1`](#coresubnetinput1) | An input port of the enclosing subnet | `value: Float = 0.0` | `value: Float` | 2 |
 | [`core.subnet@1`](#coresubnet1) | A node that contains a network (a Charm when it has metadata) | none | none | 1 |
@@ -588,6 +595,67 @@ its output `value` is read outside). In the root network it marks a sink:
 `core.subnet.input`; cooking copies the input to the output.
 
 Spec: [`core.output.node.toml`](../crates/livspeil-nodes-core/specs/core.output.node.toml)
+
+### core.scene.camera@1
+
+A camera: position, target and field of view
+
+Where the room is meant to be seen from: the eye, what it looks at and the
+vertical field of view in degrees (above 0, below 180).
+
+Spec: [`core.scene.camera.node.toml`](../crates/livspeil-nodes-core/specs/core.scene.camera.node.toml)
+
+### core.scene.environment@1
+
+The surroundings: background and ambient light
+
+What is around everything: the color behind the scene, and light from all
+sides with its luminance in cd/m² (clamped to 0 and up).
+
+Spec: [`core.scene.environment.node.toml`](../crates/livspeil-nodes-core/specs/core.scene.environment.node.toml)
+
+### core.scene.merge@1
+
+Put up to four scenes together
+
+The items of `a`, `b`, `c` and `d`, in that order; unconnected inputs are
+empty. Chain merges for more. A scene holds at most 1024 items; more is an
+error.
+
+Spec: [`core.scene.merge.node.toml`](../crates/livspeil-nodes-core/specs/core.scene.merge.node.toml)
+
+### core.scene.point_light@1
+
+A lamp: position, color, lumens and range
+
+A lamp shining in every direction. `power` is in lumens (clamped to 0 and
+up), `range` in metres, above 0.
+
+Spec: [`core.scene.point_light.node.toml`](../crates/livspeil-nodes-core/specs/core.scene.point_light.node.toml)
+
+### core.scene.shape@1
+
+An object: a shape, where it is and its material
+
+One object: a `box`, `sphere`, `plane` or `cylinder`, where it is and its
+material. `size` is read by kind: a box's edges; a sphere's diameter `x`; a
+plane's width `x` and depth `z`; a cylinder's diameter `x` and height `y`.
+What a kind reads must be above 0. `rotation` is degrees about x, y and z in
+that order; `roughness` and `metallic` are clamped to `[0, 1]`,
+`emissive_strength` to 0 and up. The frame is +y up, +x east, +z south, in
+metres.
+
+Spec: [`core.scene.shape.node.toml`](../crates/livspeil-nodes-core/specs/core.scene.shape.node.toml)
+
+### core.scene.sun@1
+
+A sun: the direction towards it, color and lux
+
+A sun: a light from far away. `direction` points towards it and is
+normalized, so `core.sky.sun_direction` can feed it; a direction of no
+length is an error. `illuminance` is in lux, clamped to 0 and up.
+
+Spec: [`core.scene.sun.node.toml`](../crates/livspeil-nodes-core/specs/core.scene.sun.node.toml)
 
 ### core.sky.sun_direction@1
 

@@ -1,0 +1,145 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: CC0-1.0
+
+// A room with something to see: a floor, a block, a ball and a lamp, under
+// a sun that crosses the sky in ten seconds (`day_seconds.b` simulated
+// seconds per real one, from 06:00). By day the sun lights it; at night the
+// lamp does, warmer and stronger. `scene` is what the room shows:
+// `livspeil cook` prints it.
+
+room "Lit Room" format=1 min-tier="T1" {
+  network "/" {
+    node "clock" type="core.time.clock@1" id="0193b100-5c00-7000-8000-000000000001"
+    node "day_seconds" type="core.math.mul@1" id="0193b100-5c00-7000-8000-000000000002" {
+      input "b" 8640.0
+    }
+    node "time_of_day" type="core.time.timeofday@1" id="0193b100-5c00-7000-8000-000000000003" {
+      input "offset" 6.0
+    }
+    node "sky" type="core.sky.sun_direction@1" id="0193b100-5c00-7000-8000-000000000004" {
+      input "day_of_year" 172.0
+      input "latitude" 41.7
+    }
+    node "sunrise" type="core.math.smoothstep@1" id="0193b100-5c00-7000-8000-000000000005" {
+      input "edge0" 5.0
+      input "edge1" 8.0
+    }
+    node "sunset" type="core.math.smoothstep@1" id="0193b100-5c00-7000-8000-000000000006" {
+      input "edge0" 17.0
+      input "edge1" 20.0
+    }
+    node "daylight" type="core.math.sub@1" id="0193b100-5c00-7000-8000-000000000007"
+    node "sun_lux" type="core.math.remap@1" id="0193b100-5c00-7000-8000-000000000008" {
+      input "clamp" #true
+      input "out_max" 10000.0
+      input "out_min" 0.0
+    }
+    node "lamp_color" type="core.color.gradient@1" id="0193b100-5c00-7000-8000-000000000009" {
+      input "c0" (color)"oklch(0.72 0.15 55.0 1.0)"
+      input "c1" (color)"oklch(0.8 0.12 65.0 1.0)"
+      input "c2" (color)"oklch(0.95 0.03 95.0 1.0)"
+      input "p1" 0.4
+    }
+    node "lamp_power" type="core.math.remap@1" id="0193b100-5c00-7000-8000-00000000000a" {
+      input "clamp" #true
+      input "out_max" 100.0
+      input "out_min" 1200.0
+    }
+    node "sky_color" type="core.color.gradient@1" id="0193b100-5c00-7000-8000-00000000000b" {
+      input "c0" (color)"oklch(0.18 0.04 265.0 1.0)"
+      input "c1" (color)"oklch(0.55 0.08 40.0 1.0)"
+      input "c2" (color)"oklch(0.78 0.07 235.0 1.0)"
+      input "p1" 0.35
+    }
+    node "floor" type="core.scene.shape@1" id="0193b100-5c00-7000-8000-00000000000c" {
+      input "color" (color)"oklch(0.55 0.02 80.0 1.0)"
+      input "kind" "plane"
+      input "roughness" 0.9
+      input "size" (vec3)"8.0 1.0 8.0"
+    }
+    node "block" type="core.scene.shape@1" id="0193b100-5c00-7000-8000-00000000000d" {
+      input "color" (color)"oklch(0.6 0.12 250.0 1.0)"
+      input "position" (vec3)"0.0 0.5 0.0"
+      input "rotation" (vec3)"0.0 30.0 0.0"
+    }
+    node "ball" type="core.scene.shape@1" id="0193b100-5c00-7000-8000-00000000000e" {
+      input "color" (color)"oklch(0.65 0.16 25.0 1.0)"
+      input "kind" "sphere"
+      input "metallic" 0.6
+      input "position" (vec3)"1.5 0.4 0.6"
+      input "roughness" 0.3
+      input "size" (vec3)"0.8 0.8 0.8"
+    }
+    node "sun" type="core.scene.sun@1" id="0193b100-5c00-7000-8000-00000000000f"
+    node "lamp" type="core.scene.point_light@1" id="0193b100-5c00-7000-8000-000000000010" {
+      input "position" (vec3)"-1.2 1.6 0.8"
+    }
+    node "bulb" type="core.scene.shape@1" id="0193b100-5c00-7000-8000-000000000011" {
+      input "emissive_strength" 4.0
+      input "kind" "sphere"
+      input "position" (vec3)"-1.2 1.6 0.8"
+      input "size" (vec3)"0.2 0.2 0.2"
+    }
+    node "camera" type="core.scene.camera@1" id="0193b100-5c00-7000-8000-000000000012" {
+      input "position" (vec3)"4.0 3.0 5.0"
+    }
+    node "environment" type="core.scene.environment@1" id="0193b100-5c00-7000-8000-000000000013"
+    node "solids" type="core.scene.merge@1" id="0193b100-5c00-7000-8000-000000000014"
+    node "lights" type="core.scene.merge@1" id="0193b100-5c00-7000-8000-000000000015"
+    node "room" type="core.scene.merge@1" id="0193b100-5c00-7000-8000-000000000016"
+    node "scene" type="core.output@1" id="0193b100-5c00-7000-8000-000000000017" port-type="Scene"
+    link from="ball.scene" to="solids.c"
+    link from="block.scene" to="solids.b"
+    link from="bulb.scene" to="solids.d"
+    link from="camera.scene" to="lights.c"
+    link from="clock.time" to="day_seconds.a"
+    link from="day_seconds.out" to="time_of_day.seconds"
+    link from="daylight.out" to="lamp_color.t"
+    link from="daylight.out" to="lamp_power.x"
+    link from="daylight.out" to="sky_color.t"
+    link from="daylight.out" to="sun_lux.x"
+    link from="environment.scene" to="lights.d"
+    link from="floor.scene" to="solids.a"
+    link from="lamp.scene" to="lights.b"
+    link from="lamp_color.out" to="bulb.emissive"
+    link from="lamp_color.out" to="lamp.color"
+    link from="lamp_power.out" to="lamp.power"
+    link from="lights.scene" to="room.b"
+    link from="room.scene" to="scene.value"
+    link from="sky.direction" to="sun.direction"
+    link from="sky_color.out" to="environment.background"
+    link from="solids.scene" to="room.a"
+    link from="sun.scene" to="lights.a"
+    link from="sun_lux.out" to="sun.illuminance"
+    link from="sunrise.out" to="daylight.a"
+    link from="sunset.out" to="daylight.b"
+    link from="time_of_day.hour" to="sky.solar_hour"
+    link from="time_of_day.hour" to="sunrise.x"
+    link from="time_of_day.hour" to="sunset.x"
+  }
+  meta {
+    node "ball" x=1560.0 y=-60.0
+    node "block" x=1560.0 y=-480.0
+    node "bulb" x=1560.0 y=360.0
+    node "camera" x=1560.0 y=1250.0
+    node "clock" x=0.0 y=640.0
+    node "day_seconds" x=240.0 y=640.0
+    node "daylight" x=960.0 y=740.0
+    node "environment" x=1560.0 y=1480.0
+    node "floor" x=1560.0 y=-900.0
+    node "lamp" x=1560.0 y=990.0
+    node "lamp_color" x=1200.0 y=780.0
+    node "lamp_power" x=1200.0 y=1100.0
+    node "lights" x=1880.0 y=1000.0
+    node "room" x=2160.0 y=360.0
+    node "scene" x=2420.0 y=360.0
+    node "sky" x=720.0 y=380.0
+    node "sky_color" x=1200.0 y=1480.0
+    node "solids" x=1880.0 y=-300.0
+    node "sun" x=1560.0 y=780.0
+    node "sun_lux" x=1200.0 y=420.0
+    node "sunrise" x=720.0 y=640.0
+    node "sunset" x=720.0 y=900.0
+    node "time_of_day" x=480.0 y=640.0
+  }
+}

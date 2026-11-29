@@ -79,6 +79,12 @@ Charms (M0.7, M0.16): a shared "Daylight" Charm definition (hour in, lamp
 color and intensity out, two promoted parameters) used by two instances
 with different parameters, printed through four `core.output` nodes.
 
+[`examples/lit-room.room`](examples/lit-room.room/room.kdl) describes a room
+to look at: shapes, a sun that crosses the sky, a lamp, a camera and the
+surroundings, merged into a `Scene` output (`core.scene.*`), which `cook`
+prints item by item. Drawing it comes next
+(`specs/livspeil-viewport-spec-v0.md`).
+
 File-system nodes (`core.fs.list_dir`) see the room package (or
 `--fs-root DIR`) and nothing outside it. A run lists each folder once (a
 snapshot); with `--watch-fs` the listed folders are checked every frame and
