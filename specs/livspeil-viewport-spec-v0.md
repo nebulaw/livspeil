@@ -6,7 +6,7 @@ SPDX-License-Identifier: CC-BY-4.0
 # Livspeil 3D viewport (v0)
 
 Status: **accepted** (2026-11-29, D71–D76). The spike (V0) passed (section
-7.1); nothing of the viewport itself is built yet.
+7.1) and the panes (V1) are built; the scene view is still empty.
 Roadmap P2.
 
 ## 1. What it is for
@@ -135,10 +135,14 @@ transport runs along the bottom.
 ```
 
 - Every pane has a header with its name and its own buttons.
-- Splitters resize the panes; a double press restores a splitter.
-- **Maximize**: Ctrl+B gives the pane under the pointer the whole window
-  between toolbar and playbar, and back.
-- The transport moves from the toolbar to the playbar.
+- Splitters resize the panes; a double press restores a splitter. Focused,
+  the arrow keys move it and Enter restores it. Panes keep their proportions
+  when the window is resized.
+- **Maximize**: Ctrl+B, or the button in a pane's header, gives the pane
+  (with Ctrl+B, the one under the pointer) the whole window between toolbar
+  and playbar, and back.
+- The transport moves from the toolbar to the playbar, and what last went
+  wrong is shown there, so a maximized pane does not hide it.
 - Shortcuts act in the pane they belong to: Shift+A and Delete in the
   network, view controls in the scene view.
 - Not yet: dragging panes elsewhere, tabs of several panes in one place,
@@ -170,6 +174,7 @@ One pull request each.
   drawn by a small renderer of our own on wgpu, behind the interface of
   section 5.
 - **V1: panes** (section 6.1) in Dream Mode, with an empty scene view.
+  Built.
 - **V2: Surface** in `livspeil-ui-*`, with a host option for the device
   features and limits an app needs. The CPU reference renderer draws a
   placeholder, so goldens stay deterministic.

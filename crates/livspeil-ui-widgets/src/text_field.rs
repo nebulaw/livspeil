@@ -70,7 +70,8 @@ pub struct TextField {
     tb: TextBox,
     placeholder: Option<SharedString>,
     label: Option<SharedString>,
-    width: f32,
+    /// `None`: as wide as what it is in.
+    width: Option<f32>,
     disabled: bool,
     on_change: Option<TextFn>,
     on_submit: Option<TextFn>,
@@ -95,7 +96,7 @@ impl TextField {
             tb: TextBox::new(env, &crate::text_box::single_line(text), 13.0, false),
             placeholder: None,
             label: None,
-            width: 200.0,
+            width: Some(200.0),
             disabled: false,
             on_change: None,
             on_submit: None,
@@ -120,7 +121,14 @@ impl TextField {
     /// Width.
     #[must_use]
     pub fn width(mut self, w: f32) -> Self {
-        self.width = w;
+        self.width = Some(w);
+        self
+    }
+
+    /// Be as wide as what the field is in, instead of a fixed width.
+    #[must_use]
+    pub fn fill(mut self) -> Self {
+        self.width = None;
         self
     }
 
@@ -254,15 +262,25 @@ impl Render for TextField {
         }
         let (height, pad) = (m.height, m.pad_x);
         self.tb.refresh(&self.env, m.font);
-        self.tb.keep_caret_visible(self.width - 2.0 * pad);
+        // A field that fills knows its width once it has been laid out.
+        let width = self.width.or_else(|| {
+            let laid_out = cx.bounds(cx.find(&name)?)?;
+            Some(laid_out.width)
+        });
+        if let Some(width) = width {
+            self.tb.keep_caret_visible(width - 2.0 * pad);
+        }
         let border = if focused {
             theme.accent()
         } else {
             style::hairline(&theme)
         };
-        let mut el = div()
-            .name(name)
-            .size(self.width, height)
+        let el = div().name(name);
+        let el = match self.width {
+            Some(width) => el.size(width, height),
+            None => el.w_full().h(height),
+        };
+        let mut el = el
             .rounded(m.radius)
             .bg(c.surface[1])
             .border(1.0, border)

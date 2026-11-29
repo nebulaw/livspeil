@@ -1,31 +1,32 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The window: a bar of transport, edit and file buttons, the node canvas
-//! and the inspector.
+//! The window: a bar of edit and file buttons, the panes (scene view,
+//! parameters, network) and the playbar.
 
 mod add;
 mod files;
 mod inspector;
 mod open;
+mod playbar;
+mod toolbar;
+mod workspace;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use livspeil_ui_core::{
-    App, Element, Keymap, Keystroke, Model, Render, View, ViewContext, div, text,
-};
-use livspeil_ui_layout::style::{Dimension, LengthPercentageAuto};
-use livspeil_ui_widgets::{Button, CardMetrics, Env, NodeCanvas, Picker, ScrollView};
+use livspeil_ui_core::{App, Element, Keymap, Keystroke, Model, Render, View, ViewContext, div};
+use livspeil_ui_layout::style::LengthPercentageAuto;
+use livspeil_ui_widgets::keymap::actions::MAXIMIZE_PANE;
+use livspeil_ui_widgets::{CardMetrics, Env, NodeCanvas, PaneView, Picker, ScrollView};
 
 use crate::canvas::Editor;
 use crate::session::Session;
 use files::{Files, Then};
 use inspector::Inspector;
+use playbar::Playbar;
+use toolbar::Toolbar;
 
-/// Width of the inspector.
-pub const INSPECTOR_WIDTH: f32 = 340.0;
-const TOOLBAR_HEIGHT: f32 = 44.0;
 const ADD: &str = "dream.add";
 const NEW: &str = "dream.new";
 const OPEN: &str = "dream.open";
@@ -44,6 +45,8 @@ pub struct Mounted {
     pub editor: Model<Editor>,
     /// The node canvas.
     pub canvas: View<NodeCanvas<Editor>>,
+    /// The scene view, parameters and network panes.
+    pub panes: View<PaneView>,
     files: Files,
 }
 
@@ -133,140 +136,21 @@ pub fn set_playing(editor: Model<Editor>, app: &mut App, playing: bool) {
     }
 }
 
-/// The bar of buttons and the clock.
-struct Toolbar {
-    editor: Model<Editor>,
-    picker: Picker,
-    rooms: Picker,
-    files: Files,
-}
-
-impl Render for Toolbar {
-    fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
-        let theme = cx.theme().clone();
-        let (editor, picker, files) = (self.editor, self.picker, self.files);
-        let rooms = self.rooms;
-        let session = editor.read(cx).session();
-        let has_file = session.path().is_some();
-        let (playing, frame, time) = (session.playing(), session.frame(), session.time());
-        let (dirty, can_undo, can_redo) = (session.dirty(), session.can_undo(), session.can_redo());
-        let name = if dirty {
-            format!("{} — unsaved", session.name())
-        } else {
-            session.name().to_owned()
-        };
-        let button = |label: &str| Button::new(label.to_owned());
-        let muted = |content: String, key: &str| {
-            text(content)
-                .key(key.to_owned())
-                .font_size(13.0)
-                .text_color(theme.colors().text_secondary)
-        };
-        div()
-            .name("toolbar")
-            .w_full()
-            .h(TOOLBAR_HEIGHT)
-            .flex_row()
-            .items_center()
-            .gap(8.0)
-            .px(12.0)
-            .bg(theme.colors().surface[1])
-            .child(
-                button(if playing { "Pause" } else { "Play" })
-                    .primary()
-                    .on_click(move |_, cx| set_playing(editor, cx, !playing))
-                    .render(&theme)
-                    .key("play"),
-            )
-            .child(
-                button("Step")
-                    .disabled(playing)
-                    .on_click(move |_, cx| change(editor, cx, |e| e.change(Session::step)))
-                    .render(&theme)
-                    .key("step"),
-            )
-            .child(
-                button("Rewind")
-                    .on_click(move |_, cx| change(editor, cx, |e| e.change(Session::rewind)))
-                    .render(&theme)
-                    .key("rewind"),
-            )
-            .child(muted(format!("frame {frame}   {time:.2} s"), "clock"))
-            .child(
-                button("Add")
-                    .on_click(move |_, cx| picker.open(cx))
-                    .render(&theme)
-                    .key("add"),
-            )
-            .child(div().key("space").grow())
-            // The first to give up room in a narrow window.
-            .child(
-                div()
-                    .key("name")
-                    .clip()
-                    .style(|s| {
-                        s.flex_shrink = 1.0;
-                        s.min_size.width = LengthPercentageAuto::length(0.0);
-                    })
-                    .child(muted(name, "room").h(16.0)),
-            )
-            .child(
-                button("Undo")
-                    .disabled(!can_undo)
-                    .on_click(move |_, cx| undo(editor, cx))
-                    .render(&theme)
-                    .key("undo"),
-            )
-            .child(
-                button("Redo")
-                    .disabled(!can_redo)
-                    .on_click(move |_, cx| redo(editor, cx))
-                    .render(&theme)
-                    .key("redo"),
-            )
-            .child(
-                button("New")
-                    .on_click(move |_, cx| files.new_room(cx))
-                    .render(&theme)
-                    .key("new"),
-            )
-            .child(
-                button("Open")
-                    .on_click(move |_, cx| rooms.open(cx))
-                    .render(&theme)
-                    .key("open"),
-            )
-            .child(
-                button("Save")
-                    .disabled(!dirty && has_file)
-                    .on_click(move |_, cx| files.save(cx, Then::Stay))
-                    .render(&theme)
-                    .key("save"),
-            )
-            .child(
-                button("Save as")
-                    .on_click(move |_, cx| files.save_as(cx))
-                    .render(&theme)
-                    .key("save-as"),
-            )
-    }
-}
-
 struct Window {
     editor: Model<Editor>,
     picker: Picker,
     rooms: Picker,
     files: Files,
     toolbar: View<Toolbar>,
-    canvas: View<NodeCanvas<Editor>>,
-    inspector: View<ScrollView>,
+    panes: View<PaneView>,
+    playbar: View<Playbar>,
 }
 
 impl Render for Window {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let colors = cx.theme().colors();
         let (editor, picker, files) = (self.editor, self.picker, self.files);
-        let rooms = self.rooms;
+        let (rooms, panes) = (self.rooms, self.panes);
         div()
             .name("dream")
             .w_full()
@@ -282,34 +166,21 @@ impl Render for Window {
             .on_action(OPEN, move |cx| rooms.open(cx))
             .on_action(SAVE, move |cx| files.save(cx, Then::Stay))
             .on_action(SAVE_AS, move |cx| files.save_as(cx))
+            // From outside the panes: the one under the pointer.
+            .on_action(MAXIMIZE_PANE, move |cx| {
+                PaneView::toggle_maximize(panes, cx);
+            })
             .child(Element::view(&self.toolbar).key("toolbar"))
             .child(
                 div()
-                    .key("content")
+                    .key("panes")
                     .w_full()
                     .grow()
-                    .flex_row()
+                    .flex_col()
                     .style(|s| s.min_size.height = LengthPercentageAuto::length(0.0))
-                    .child(
-                        div()
-                            .key("canvas")
-                            .grow()
-                            .h_full()
-                            .child(Element::view(&self.canvas)),
-                    )
-                    .child(
-                        div()
-                            .key("inspector")
-                            .name("inspector")
-                            .h_full()
-                            .style(|s| {
-                                s.size.width = Dimension::length(INSPECTOR_WIDTH);
-                                s.flex_shrink = 0.0;
-                            })
-                            .bg(colors.surface[1])
-                            .child(Element::view(&self.inspector)),
-                    ),
+                    .child(Element::view(&panes)),
             )
+            .child(Element::view(&self.playbar).key("playbar"))
     }
 }
 
@@ -368,12 +239,8 @@ pub fn mount(app: &mut App, env: &Env, session: Session, folder: PathBuf) -> Mou
             app.set_window_title(title);
         }
     });
-    let toolbar = app.new_view(Toolbar {
-        editor,
-        picker,
-        rooms,
-        files,
-    });
+    let toolbar = app.new_view(Toolbar::new(editor, rooms, files));
+    let playbar = app.new_view(Playbar::new(editor));
     let inspected = app.new_view(Inspector::new(env, editor));
     let inspector = app.new_view(
         ScrollView::new(env, move |_, _| Element::view(&inspected))
@@ -381,14 +248,15 @@ pub fn mount(app: &mut App, env: &Env, session: Session, folder: PathBuf) -> Mou
             .label("Inspector")
             .focusable(false),
     );
+    let panes = app.new_view(workspace::panes(env, picker, canvas, inspector));
     let window = app.new_view(Window {
         editor,
         picker,
         rooms,
         files,
         toolbar,
-        canvas,
-        inspector,
+        panes,
+        playbar,
     });
     let root = env.root(app, window);
     app.set_root(root);
@@ -408,6 +276,7 @@ pub fn mount(app: &mut App, env: &Env, session: Session, folder: PathBuf) -> Mou
     Mounted {
         editor,
         canvas,
+        panes,
         files,
     }
 }
