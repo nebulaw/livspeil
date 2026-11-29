@@ -10,7 +10,8 @@
 //! all GPU work. The host also applies the app's platform requests: cursor
 //! shape, IME enablement and candidate window position, clipboard
 //! copy/paste and window requests (move, zoom, minimize from a custom
-//! titlebar), and polls config files for hot reload when asked to.
+//! titlebar), and polls config files for hot reload when asked to. A
+//! [`SurfaceSource`] draws pictures that elements show, on the same device.
 //!
 //! ```no_run
 //! use livspeil_ui_core::{App, Scene};
@@ -43,6 +44,7 @@ pub mod pacing;
 mod paint_renderer;
 mod platform;
 mod renderer;
+mod surfaces;
 pub mod widget_platform;
 
 pub use accessibility::Accessibility;
@@ -50,11 +52,12 @@ pub use error::HostError;
 pub use gpu_info::{FormatReport, GpuReport, gpu_info};
 pub use host::{Host, HostEvent, run};
 pub use hud::HudOptions;
+pub use livspeil_ui_render::SurfaceRequest;
 pub use livspeil_ui_render::{BlurPath, BlurSupport};
 pub use options::FrameDriver;
 pub use options::{
     ActionHook, CloseHook, FRAME_LATENCY_ENV, HostOptions, PRESENT_MODE_ENV, SurfaceOptions,
-    Titlebar, WindowOptions, parse_present_mode, pick_format, surface_config,
+    Surfaces, Titlebar, WindowOptions, parse_present_mode, pick_format, surface_config,
 };
 #[cfg(feature = "widgets")]
 pub use paint_renderer::{PaintRenderer, clear_color, widen_text_runs, without_backdrops};
@@ -62,7 +65,8 @@ pub use platform::{
     Clipboard, ImeState, MemoryClipboard, SystemClipboard, WindowAction, cursor_icon,
     service_clipboard, window_action,
 };
-pub use renderer::{RenderTarget, RenderTimings, SceneRenderer};
+pub use renderer::{Pictures, RenderTarget, RenderTimings, SceneRenderer};
+pub use surfaces::{DeviceNeeds, SurfaceGpu, SurfaceSource};
 #[cfg(feature = "widgets")]
 pub use widget_platform::WidgetClipboard;
 

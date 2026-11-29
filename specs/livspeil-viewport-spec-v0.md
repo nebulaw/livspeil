@@ -6,8 +6,8 @@ SPDX-License-Identifier: CC-BY-4.0
 # Livspeil 3D viewport (v0)
 
 Status: **accepted** (2026-11-29, D71–D76). The spike (V0) passed (section
-7.1), the panes (V1) and the scene nodes (V3) are built; the scene view is
-still empty.
+7.1), the panes (V1), surfaces (V2) and the scene nodes (V3) are built; the
+scene view is still empty.
 Roadmap P2.
 
 ## 1. What it is for
@@ -181,7 +181,8 @@ One pull request each.
   Built.
 - **V2: Surface** in `livspeil-ui-*`, with a host option for the device
   features and limits an app needs. The CPU reference renderer draws a
-  placeholder, so goldens stay deterministic.
+  placeholder, so goldens stay deterministic. Built (`docs/ui-host.md`,
+  "Surfaces").
 - **V3: scene values and nodes** in the kernel, headless. `livspeil cook`
   prints a scene. A new example room. Built: `examples/lit-room.room`.
 - **V4: the viewport** in Dream Mode with `livspeil-world`.

@@ -257,6 +257,7 @@ pub fn scene_without(scene: &Scene, element: ElementId) -> Scene {
                 PaintCmd::Quad(q) => q.element != element,
                 PaintCmd::Text(t) => t.element != element,
                 PaintCmd::Icon(i) => i.element != element,
+                PaintCmd::Surface(s) => s.element != element,
                 _ => true,
             })
             .cloned()

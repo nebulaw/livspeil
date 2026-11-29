@@ -189,6 +189,9 @@ pub struct Renderer {
     format: wgpu::TextureFormat,
     primitive_pipeline: wgpu::RenderPipeline,
     backdrop_pipeline: wgpu::RenderPipeline,
+    surface_pipeline: wgpu::RenderPipeline,
+    /// The textures of the surfaces, by id.
+    surfaces: HashMap<u64, GpuSurface>,
     down_pipeline: wgpu::RenderPipeline,
     up_pipeline: wgpu::RenderPipeline,
     globals_layout: wgpu::BindGroupLayout,
@@ -211,6 +214,13 @@ pub struct Renderer {
     atlas_layout: wgpu::BindGroupLayout,
     atlases: HashMap<u32, GpuAtlas>,
     empty_atlas: wgpu::BindGroup,
+}
+
+/// A surface's texture, bound for drawing.
+#[derive(Debug)]
+struct GpuSurface {
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
 }
 
 /// One R8 coverage atlas on the GPU.
@@ -501,6 +511,16 @@ impl Renderer {
             Some(premul),
             &instance_buffers,
         );
+        let surface_pipeline = pipeline(
+            "surface",
+            &[Some(&globals_layout), Some(&texture_layout)],
+            &primitive_module,
+            "vs_main",
+            "fs_surface",
+            format,
+            Some(premul),
+            &instance_buffers,
+        );
         // Everything blur needs is built inside a validation scope: a
         // device that rejects it must not take the whole UI down (D63).
         let blur_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -594,6 +614,8 @@ impl Renderer {
             format,
             primitive_pipeline,
             backdrop_pipeline,
+            surface_pipeline,
+            surfaces: HashMap::new(),
             down_pipeline,
             up_pipeline,
             globals_layout,
@@ -666,6 +688,43 @@ impl Renderer {
             },
         );
         Ok(())
+    }
+
+    /// The textures to draw surfaces from, by id, replacing those given
+    /// before: a surface left out is drawn as its placeholder, and its
+    /// texture let go. Each view is of a filterable float format that
+    /// holds gamma-encoded sRGB with premultiplied alpha (`Rgba8Unorm`, or
+    /// such a view of an sRGB texture), in a texture with
+    /// `TEXTURE_BINDING` usage. Its size is best the one the frame asks for
+    /// ([`Frame::surfaces`]); otherwise it is scaled to fit.
+    pub fn set_surfaces(
+        &mut self,
+        device: &wgpu::Device,
+        views: impl IntoIterator<Item = (u64, wgpu::TextureView)>,
+    ) {
+        let mut before = std::mem::take(&mut self.surfaces);
+        for (id, view) in views {
+            // The same picture as last frame keeps its binding.
+            let kept = before.remove(&id).filter(|s| s.view == view);
+            let surface = kept.unwrap_or_else(|| GpuSurface {
+                bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("surface"),
+                    layout: &self.texture_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                    ],
+                }),
+                view,
+            });
+            self.surfaces.insert(id, surface);
+        }
     }
 
     /// Applies several atlas updates in order.
@@ -980,6 +1039,22 @@ impl Renderer {
                         pass.draw(0..*vertices, *start..*end);
                         i += 1;
                     }
+                }
+                Op::Surface { instance, request } => {
+                    let mut pass = target_pass(&mut enc, &target_view, load, "surface");
+                    load = wgpu::LoadOp::Load;
+                    pass.set_bind_group(0, &globals_bg, &[]);
+                    pass.set_vertex_buffer(0, instances.slice(..));
+                    if let Some(surface) = self.surfaces.get(&request.id) {
+                        pass.set_pipeline(&self.surface_pipeline);
+                        pass.set_bind_group(1, &surface.bind_group, &[]);
+                    } else {
+                        // The placeholder, as the primitive pipeline draws it.
+                        pass.set_pipeline(&self.primitive_pipeline);
+                        pass.set_bind_group(2, &self.empty_atlas, &[]);
+                    }
+                    pass.draw(0..6, *instance..*instance + 1);
+                    i += 1;
                 }
                 Op::Backdrop { instance, blur } => {
                     if blur.is_some() {

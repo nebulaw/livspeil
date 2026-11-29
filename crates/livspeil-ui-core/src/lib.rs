@@ -82,7 +82,8 @@ pub use input::{
 pub use keymap::{Binding, KEYMAP_FILE, Keymap, actions};
 pub use layer::Layer;
 pub use paint::{
-    Border, Fill, IconRun, PaintCmd, PaintStats, Painter, Quad, RecordingPainter, Scene, TextRun,
+    Border, Fill, IconRun, PaintCmd, PaintStats, Painter, Quad, RecordingPainter, Scene, SurfaceId,
+    SurfaceRun, TextRun,
 };
 pub use platform::{CursorShape, TextInputState};
 pub use semantics::{

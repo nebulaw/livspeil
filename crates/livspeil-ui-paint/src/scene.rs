@@ -3,13 +3,13 @@
 
 //! `Scene` (core paint commands) to `DisplayList` (render primitives).
 
-use livspeil_ui_core::{Border, Fill, IconRun, PaintCmd, Quad, Scene, TextRun, Wire};
+use livspeil_ui_core::{Border, Fill, IconRun, PaintCmd, Quad, Scene, SurfaceRun, TextRun, Wire};
 use livspeil_ui_icons::{IconId, MAX_ICON_PX};
 use livspeil_ui_layout::{Corners, Point, Rect as LRect, Transform2D};
 use livspeil_ui_render::{
     Affine, Backdrop, BorderWidth, Color, CornerStyle, Curve as RCurve, DisplayList, Fill as RFill,
-    GlyphSprite, GradientStop, Highlight, HighlightKind, Quad as RQuad, Radii, Rect,
-    Shadow as RShadow,
+    GlyphSprite, GradientStop, Highlight, HighlightKind, Primitive, Quad as RQuad, Radii, Rect,
+    Shadow as RShadow, Surface as RSurface,
 };
 use livspeil_ui_text::{TextError, TextStyle};
 use livspeil_ui_theme::{MaterialRecipe, Shadow, ShadowLayer};
@@ -175,6 +175,7 @@ pub(crate) fn convert(
             PaintCmd::Quad(q) => quad(q, &st, layer, list),
             PaintCmd::Text(t) => text_run(t, &st, text, scale, layer, list)?,
             PaintCmd::Wire(w) => wire(w, &st, layer, list),
+            PaintCmd::Surface(s) => surface(s, &st, layer, list),
             PaintCmd::Icon(i) => icon_run(i, &st, text, scale, layer, list)?,
         }
     }
@@ -190,6 +191,22 @@ enum Kind {
     Transform,
     Opacity,
     Clip,
+}
+
+fn surface(s: &SurfaceRun, st: &State, layer: i32, list: &mut DisplayList) {
+    list.push(
+        layer,
+        Primitive::Surface(RSurface {
+            id: s.surface.0,
+            rect: rect(s.rect),
+            radii: radii(s.radii),
+            corners: CornerStyle::Continuous,
+            placeholder: color(s.placeholder),
+            clip: st.clip,
+            opacity: st.opacity,
+            transform: st.transform,
+        }),
+    );
 }
 
 fn quad(q: &Quad, st: &State, layer: i32, list: &mut DisplayList) {

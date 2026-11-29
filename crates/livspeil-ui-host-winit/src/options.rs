@@ -3,6 +3,7 @@
 
 //! Window and surface options, and the surface configuration they imply.
 
+use crate::SurfaceSource;
 use std::time::Duration;
 
 use livspeil_ui_core::App;
@@ -161,6 +162,15 @@ impl std::fmt::Debug for CloseHook {
     }
 }
 
+/// A boxed [`SurfaceSource`].
+pub struct Surfaces(pub Box<dyn SurfaceSource>);
+
+impl std::fmt::Debug for Surfaces {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Surfaces")
+    }
+}
+
 /// Drives the app from the host's frame loop, for scripted measurements:
 /// called before each frame with the time since the host started, it changes
 /// whatever it likes and returns `false` to close the app. While a driver is
@@ -215,6 +225,9 @@ pub struct HostOptions {
     pub driver: Option<FrameDriver>,
     /// See [`CloseHook`]; `None` closes when asked.
     pub close_requested: Option<CloseHook>,
+    /// Draws the pictures of surfaces; without one they show their
+    /// placeholder.
+    pub surfaces: Option<Surfaces>,
 }
 
 impl Default for HostOptions {
@@ -230,6 +243,7 @@ impl Default for HostOptions {
             frame_hud: None,
             driver: None,
             close_requested: None,
+            surfaces: None,
         }
     }
 }
@@ -287,6 +301,13 @@ impl HostOptions {
         f: impl FnMut(&mut livspeil_ui_core::App) -> bool + 'static,
     ) -> Self {
         self.close_requested = Some(CloseHook(Box::new(f)));
+        self
+    }
+
+    /// Draw the pictures of surfaces with `source`.
+    #[must_use]
+    pub fn surfaces(mut self, source: impl SurfaceSource + 'static) -> Self {
+        self.surfaces = Some(Surfaces(Box::new(source)));
         self
     }
 

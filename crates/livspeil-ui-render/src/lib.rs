@@ -77,8 +77,8 @@ pub use color::{Color, linear_to_srgb, oklab_to_srgb, srgb_to_linear};
 pub use cpu::{render_cpu, render_cpu_with};
 pub use curve::{CURVE_TOLERANCE_PX, MAX_CURVE_SEGMENTS};
 pub use encode::{
-    BlurPlan, Frame, FrameOptions, MAX_BLUR_LEVELS, Op, TEXT_GAMMA, corner_params, encode,
-    encode_into, kawase_params, level_size,
+    BlurPlan, Frame, FrameOptions, MAX_BLUR_LEVELS, MAX_SURFACE_SIZE, Op, SurfaceRequest,
+    TEXT_GAMMA, corner_params, encode, encode_into, kawase_params, level_size,
 };
 pub use geom::{Affine, Rect};
 pub use gpu::{GpuContext, Renderer, TARGET_FORMAT};
@@ -87,7 +87,7 @@ pub use image::RgbaImage;
 pub use list::{
     Backdrop, Border, BorderWidth, CornerStyle, Curve, DisplayList, Fill, GlyphSprite, Glyphs,
     GradientStop, Highlight, HighlightKind, Image, Item, MAX_GRADIENT_STOPS, Primitive, Quad,
-    Radii, Shadow,
+    Radii, Shadow, Surface,
 };
 pub use record::{Family, InstanceRef, PROPERTY_BYTES, SLOT_BYTES, Slot};
 pub use support::{BlurPath, BlurSupport, choose_blur_path};

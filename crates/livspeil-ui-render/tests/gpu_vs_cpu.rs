@@ -7,8 +7,8 @@
 use livspeil_ui_render::{
     Affine, AtlasStore, AtlasUpdate, Backdrop, Border, Color, CornerStyle, Curve, DisplayList,
     Fill, FrameOptions, GlyphSprite, Glyphs, GpuContext, GradientStop, Highlight, HighlightKind,
-    Op, Quad, Radii, Rect, RenderError, Renderer, RgbaImage, Shadow, TARGET_FORMAT, encode,
-    render_cpu, render_cpu_with,
+    Op, Quad, Radii, Rect, RenderError, Renderer, RgbaImage, Shadow, Surface, SurfaceRequest,
+    TARGET_FORMAT, encode, render_cpu, render_cpu_with,
 };
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -115,6 +115,19 @@ fn mixed_list() -> DisplayList {
         }
         list.add(q);
     }
+    // A surface nobody draws, rounded, turned, clipped and faded: the
+    // placeholder, under a backdrop.
+    list.add(Surface {
+        radii: Radii::all(9.0),
+        opacity: 0.8,
+        clip: Some(Rect::new(0.0, 40.0, 140.0, 70.0)),
+        transform: Affine::rotate_about(0.15, 80.0, 60.0),
+        ..Surface::new(
+            1,
+            Rect::new(40.0, 35.0, 70.0, 50.0),
+            Color::oklch(0.7, 0.1, 150.0),
+        )
+    });
     // Backdrop touching the edge of the target, rotated.
     list.add(Backdrop {
         radii: Radii {
@@ -329,7 +342,7 @@ fn glyphs_gpu_matches_cpu() {
             .iter()
             .map(|op| match op {
                 Op::Draw { atlas, .. } => *atlas,
-                Op::Backdrop { .. } => None,
+                Op::Backdrop { .. } | Op::Surface { .. } => None,
             })
             .collect();
         assert_eq!(draws, vec![Some(0), Some(7)]);
@@ -531,4 +544,88 @@ fn curves_gpu_matches_cpu() {
             "scale {scale}: {over} pixels differ"
         );
     }
+}
+
+/// A texture of one color, as an app that draws a surface would supply it.
+fn painted(ctx: &GpuContext, [r, g, b]: [u8; 3]) -> wgpu::TextureView {
+    let size = wgpu::Extent3d {
+        width: 2,
+        height: 2,
+        depth_or_array_layers: 1,
+    };
+    let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("painted"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    ctx.queue.write_texture(
+        texture.as_image_copy(),
+        &[r, g, b, 255].repeat(4),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(8),
+            rows_per_image: Some(2),
+        },
+        size,
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+#[test]
+fn a_surface_shows_its_texture_in_its_shape_and_its_placeholder_without() {
+    let mut list = DisplayList::new();
+    let surface = Surface {
+        radii: Radii::all(10.0),
+        corners: CornerStyle::Circular,
+        ..Surface::new(5, Rect::new(8.0, 8.0, 40.0, 30.0), Color::WHITE)
+    };
+    list.add(surface);
+    // On top of it, drawn after it.
+    list.add(Quad::new(Rect::new(20.0, 16.0, 8.0, 8.0), Color::BLACK));
+    let options = FrameOptions {
+        width: 128,
+        height: 96,
+        scale: 2.0,
+        clear: Color::BLACK,
+    };
+    let frame = encode(&list, options).unwrap();
+    // The size to render it at, one pixel of the target to one of it.
+    assert_eq!(
+        frame.surfaces().collect::<Vec<_>>(),
+        [SurfaceRequest {
+            id: 5,
+            width: 80,
+            height: 60
+        }]
+    );
+    let white = [255, 255, 255, 255];
+    let black = [0, 0, 0, 255];
+    let cpu = render_cpu(&frame);
+    assert_eq!(cpu.pixel(24, 60), Some(white));
+    assert_eq!(cpu.pixel(48, 40), Some(black), "the quad over it");
+
+    let Some((_gpu, ctx, mut renderer)) = gpu() else {
+        return;
+    };
+    let red = painted(&ctx, [200, 30, 10]);
+    renderer.set_surfaces(&ctx.device, [(5, red)]);
+    let image = ctx.render_to_image(&mut renderer, &frame).unwrap();
+    let shown = [200, 30, 10, 255];
+    assert_eq!(image.pixel(24, 60), Some(shown));
+    assert_eq!(image.pixel(80, 66), Some(shown));
+    assert_eq!(image.pixel(92, 72), Some(black), "outside the far corner");
+    assert_eq!(image.pixel(48, 40), Some(black), "the quad over it");
+    assert_eq!(image.pixel(17, 17), Some(black), "outside the corner");
+    assert_eq!(image.pixel(10, 10), Some(black), "outside the surface");
+
+    // Another id's texture is not it.
+    let other = painted(&ctx, [0, 255, 0]);
+    renderer.set_surfaces(&ctx.device, [(6, other)]);
+    let image = ctx.render_to_image(&mut renderer, &frame).unwrap();
+    assert_eq!(image.pixel(24, 60), Some(white));
 }
