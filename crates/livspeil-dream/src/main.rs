@@ -98,6 +98,7 @@ fn main() -> ExitCode {
     let focus = env.clone();
     let options = HostOptions::default()
         .title(title)
+        .surfaces(mounted.surfaces())
         .size(1280.0, 800.0)
         .min_size(860.0, 500.0)
         // Accessibility actions can move focus: let text fields know.

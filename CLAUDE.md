@@ -3,7 +3,7 @@
 Guidance for AI coding agents working in this repository.
 
 ## What this is
-Livspeil: an Arch-based OS whose desktop is a user-authored scene (Dream Mode edits it, Live Mode uses it), built from Charms (typed-port node graphs). This repo contains the Phase 0 headless kernel (`livspeil-node-api`, `-graph`, `-params`, `-doc`, `-cmd`, `-nodes-core`, `-script`, `-wasm-host`, `-cli`) and the Phase 1 UI crates (`crates/livspeil-ui-*`: core, layout, theme, render, text, icons, paint, widgets, a11y, shot, host-winit, gallery; see `README.md`), and the Linux-only Floor spike `livspeil-floor` (GPL research code). Design specs are in `specs/`; component docs in `docs/`. Vision, numbered decisions, roadmap, risks and open questions are in `docs/livspeil-vision-and-decisions.md`; read it before planning work.
+Livspeil: an Arch-based OS whose desktop is a user-authored scene (Dream Mode edits it, Live Mode uses it), built from Charms (typed-port node graphs). This repo contains the Phase 0 headless kernel (`livspeil-node-api`, `-graph`, `-params`, `-doc`, `-cmd`, `-nodes-core`, `-script`, `-wasm-host`, `-cli`) and the Phase 1 UI crates (`crates/livspeil-ui-*`: core, layout, theme, render, text, icons, paint, widgets, a11y, shot, host-winit, gallery; see `README.md`), the Linux-only Floor spike `livspeil-floor` (GPL research code), the Dream Mode app `livspeil-dream`, and `livspeil-world`, which draws scenes with Bevy and is the only crate that knows it. Design specs are in `specs/`; component docs in `docs/`. Vision, numbered decisions, roadmap, risks and open questions are in `docs/livspeil-vision-and-decisions.md`; read it before planning work.
 
 ## Hard rules
 - The kernel crates never depend on Bevy, wgpu, Wayland, or any UI crate. Keep them headless and cross-platform (macOS and Linux).
@@ -27,7 +27,7 @@ Read `docs/claude-code-playbook.md`. In short: one milestone per branch and PR; 
 - Export `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0` in worktrees to save disk.
 - For UI changes, open the golden PNGs you produced and look at them; tests passing is not enough.
 - Every report and PR body says what was not verified (no display, no GPU, no screen reader).
-- Develop on Linux or macOS. CI runs latest stable on both, plus an MSRV job on Rust 1.95.
+- Develop on Linux or macOS. CI runs latest stable on both, plus an MSRV job on Rust 1.97.1.
 - Never resolve `Cargo.lock` conflicts by hand; take main's lock and let cargo update it.
 
 ## Conventions

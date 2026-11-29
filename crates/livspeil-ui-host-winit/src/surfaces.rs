@@ -55,8 +55,10 @@ pub trait SurfaceSource {
     /// returning. The view is as
     /// [`Renderer::set_surfaces`](livspeil_ui_render::Renderer::set_surfaces)
     /// requires; return the same one while the picture's texture is the
-    /// same.
-    fn picture(&mut self, app: &App, request: SurfaceRequest) -> Option<wgpu::TextureView>;
+    /// same. A picture not complete yet asks for another frame
+    /// ([`App::request_frame`]); what changes the app here shows from the
+    /// next frame.
+    fn picture(&mut self, app: &mut App, request: SurfaceRequest) -> Option<wgpu::TextureView>;
 }
 
 /// The features and limits to request: the UI's, and what a source needs as

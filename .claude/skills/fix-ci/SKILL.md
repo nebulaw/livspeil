@@ -19,7 +19,7 @@ Fix CI on PR #$ARGUMENTS.
 4. Classify and fix the cause:
    - **New lint or rustfmt** (CI runs latest stable, newer than local):
      fix the code; never `allow` a lint without a reason in a comment.
-   - **MSRV job** (Rust 1.95): an API newer than the MSRV; use an older
+   - **MSRV job** (Rust 1.97.1): an API newer than the MSRV; use an older
      equivalent.
    - **Platform-only** (macOS temp dirs, libm float digits, Linux system
      packages): make the test robust or add the package to both CI jobs.
