@@ -7,6 +7,7 @@ Design specs for Livspeil:
 - [`livspeil-ui-frame-pipeline.md`](livspeil-ui-frame-pipeline.md) (retained frame pipeline, D65)
 - [`livspeil-dream-spec-v0.md`](livspeil-dream-spec-v0.md) (Dream Mode app, first slice)
 - [`livspeil-viewport-spec-v0.md`](livspeil-viewport-spec-v0.md) (3D viewport in Dream Mode; accepted)
+- [`livspeil-subnets-spec-v0.md`](livspeil-subnets-spec-v0.md) (subnets and Charms in Dream Mode; proposed)
 
 Project documents live in `docs/`:
 
