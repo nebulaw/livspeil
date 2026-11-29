@@ -11,14 +11,16 @@ use livspeil_dream::app::{Mounted, mount};
 use livspeil_dream::session::Session;
 use livspeil_node_api::Value;
 use livspeil_ui_core::{App, ElementId, Keystroke, TestHost, WindowRequest};
-use livspeil_ui_layout::{Point, Size};
+use livspeil_ui_layout::{Point, Size, Vec2};
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
 use livspeil_ui_render::{AtlasStore, Color, DisplayList, FrameOptions, encode, render_cpu_with};
 use livspeil_ui_shot::{Tolerance, compare, read_png, shots_dir, write_png};
 use livspeil_ui_text::FontSystem;
-use livspeil_ui_widgets::Env;
+use livspeil_ui_widgets::{Env, NodeCanvas};
 
 const SIZE: Size = Size::new(1280.0, 720.0);
+/// Room in the network for a whole graph of full-sized cards.
+const LARGE: Size = Size::new(2400.0, 1300.0);
 /// Numbers the rooms folders of the windows.
 static FOLDERS: AtomicUsize = AtomicUsize::new(0);
 
@@ -29,6 +31,7 @@ struct Fx {
     bridge: PaintBridge,
     /// The bridge sends each glyph once: keep what it sent.
     atlases: AtlasStore,
+    size: Size,
     m: Mounted,
 }
 
@@ -49,7 +52,30 @@ impl Fx {
             .unwrap_or_else(|| panic!("no element {name}\n{}", self.h.app.dump_tree()))
     }
 
+    /// Scroll the parameters until `name`, one of theirs, is in view.
+    fn reveal(&mut self, name: &str) {
+        if !(name.starts_with("field:") || name == "toggle") {
+            return;
+        }
+        for _ in 0..200 {
+            let area = self.h.app.visual_bounds(self.find("inspector")).unwrap();
+            let b = self.h.app.visual_bounds(self.find(name)).unwrap();
+            let by = if b.bottom() > area.bottom() {
+                -40.0
+            } else if b.y < area.y {
+                40.0
+            } else {
+                return;
+            };
+            let at = area.center();
+            self.h.scroll(at.x, at.y, Vec2::new(0.0, by));
+            self.h.run_until_idle(200);
+        }
+        panic!("{name} never came into view");
+    }
+
     fn click(&mut self, name: &str) {
+        self.reveal(name);
         let b = self.h.app.visual_bounds(self.find(name)).unwrap();
         // A card is clicked on its header.
         let y = if name.starts_with("node:") {
@@ -78,8 +104,8 @@ impl Fx {
         let mut list = DisplayList::new();
         let atlas = self.bridge.paint_scene(&scene, 1.0, &mut list).unwrap();
         let options = FrameOptions {
-            width: SIZE.width as u32,
-            height: SIZE.height as u32,
+            width: self.size.width as u32,
+            height: self.size.height as u32,
             scale: 1.0,
             clear: Color::BLACK,
         };
@@ -125,7 +151,8 @@ fn clicking_a_node_inspects_it() {
     f.find("swatch");
     f.golden("sun-and-lamp-inspected");
     // Clicking empty canvas clears it.
-    f.h.click(20.0, 690.0);
+    let empty = f.in_network(20.0, 280.0);
+    f.h.click(empty.x, empty.y);
     f.h.run_until_idle(200);
     assert!(f.m.editor.read(&f.h.app).session().inspection().is_none());
     assert!(f.text().contains("Select a node"));
@@ -175,6 +202,10 @@ fn a_room_with_a_charm_and_events_opens_and_plays() {
 }
 
 fn mounted(session: Session) -> Fx {
+    mounted_sized(session, SIZE)
+}
+
+fn mounted_sized(session: Session, size: Size) -> Fx {
     let bridge = PaintBridge::new(PaintFonts::test());
     let mut app = App::new();
     app.set_text_measurer(bridge.text.measurer());
@@ -184,13 +215,14 @@ fn mounted(session: Session) -> Fx {
         FOLDERS.fetch_add(1, Ordering::Relaxed)
     ));
     let m = mount(&mut app, &env, session, rooms.0.clone());
-    let mut h = TestHost::new(app, SIZE);
+    let mut h = TestHost::new(app, size);
     h.run_until_idle(200);
     Fx {
         rooms,
         h,
         bridge,
         atlases: AtlasStore::new(),
+        size,
         m,
     }
 }
@@ -251,6 +283,12 @@ impl Fx {
 
     fn center(&self, name: &str) -> Point {
         self.h.app.visual_bounds(self.find(name)).unwrap().center()
+    }
+
+    /// A window position, `x` and `y` from the network's corner.
+    fn in_network(&self, x: f32, y: f32) -> Point {
+        let canvas = self.h.app.visual_bounds(self.find("node-canvas")).unwrap();
+        Point::new(canvas.x + x, canvas.y + y)
     }
 
     fn drag(&mut self, from: Point, to: Point) {
@@ -342,7 +380,8 @@ fn the_canvas_moves_connects_and_disconnects() {
     // `daylight.a` comes from sunrise: drag its link off onto nothing.
     assert_eq!(f.linked("daylight", "a").as_deref(), Some("sunrise.out"));
     let a = f.port("daylight", "in", 0);
-    f.drag(a, Point::new(a.x, 600.0));
+    let nothing = f.in_network(60.0, 300.0);
+    f.drag(a, nothing);
     assert_eq!(f.linked("daylight", "a"), None);
     f.shortcut("ctrl-z");
     assert_eq!(f.linked("daylight", "a").as_deref(), Some("sunrise.out"));
@@ -435,9 +474,10 @@ impl Fx {
         Point::new(b.center().x, b.y + 6.0)
     }
 
-    /// Drag a node by its header until its header is at `to`.
-    fn place(&mut self, node: &str, to: Point) {
-        let from = self.card(node);
+    /// Drag a node by its header until its header is at `(x, y)` in the
+    /// network.
+    fn place(&mut self, node: &str, x: f32, y: f32) {
+        let (from, to) = (self.card(node), self.in_network(x, y));
         self.drag(from, to);
     }
 
@@ -525,7 +565,7 @@ fn a_node_read_by_an_expression_is_not_deleted_alone() {
     let mut f = untitled();
     f.add("math.add");
     f.add("math.mul");
-    f.place("mul", Point::new(600.0, 500.0));
+    f.place("mul", 300.0, 240.0);
     f.click("node:mul");
     f.enter("field:a", "=ch(\"add/a\")");
     f.click("node:add");
@@ -563,7 +603,7 @@ fn meaning(session: &Session) -> Vec<String> {
 #[test]
 fn sun_and_lamp_can_be_rebuilt_from_an_empty_room() {
     let dir = Dir::new("rebuild");
-    let mut f = untitled();
+    let mut f = mounted_sized(Session::untitled().unwrap(), LARGE);
     // (type searched for, name, where its header goes)
     let nodes = [
         ("time.clock", "clock", (110.0, 300.0)),
@@ -581,7 +621,7 @@ fn sun_and_lamp_can_be_rebuilt_from_an_empty_room() {
         f.enter("field:name", name);
         assert!(f.session().find(name).is_some(), "{query} as {name}");
         // Naming left the keyboard in the field: move, which does not.
-        f.place(name, Point::new(x, y));
+        f.place(name, x, y - 44.0);
     }
     let values: &[(&str, &[(&str, &str)])] = &[
         ("day_seconds", &[("b", "8640")]),
@@ -796,4 +836,50 @@ fn rooms_are_opened_from_the_list_and_by_path() {
     f.shortcut("enter");
     assert!(f.text().contains("room.kdl"), "{}", f.text());
     assert!(f.session().path().unwrap().starts_with(&examples));
+}
+
+#[test]
+fn a_maximized_network_keeps_the_playbar_and_its_shortcuts() {
+    let mut f = untitled();
+    let maximized = |f: &Fx| f.m.panes.read(&f.h.app).maximized().map(str::to_owned);
+    // Over the network, with the keyboard anywhere.
+    let over = f.in_network(100.0, 100.0);
+    f.h.pointer_move(over.x, over.y);
+    f.shortcut("ctrl-b");
+    assert_eq!(maximized(&f).as_deref(), Some("network"));
+    assert!(f.h.app.find("scene-view").is_none() && f.h.app.find("inspector").is_none());
+    let canvas = f.h.app.bounds(f.find("node-canvas")).unwrap();
+    assert!(canvas.width > SIZE.width - 4.0, "{canvas:?}");
+    f.add("time.clock");
+    assert!(f.session().find("clock").is_some());
+    f.click("button:Step");
+    assert_eq!(f.frame(), 1);
+    f.golden("network-maximized");
+
+    f.shortcut("ctrl-b");
+    assert_eq!(maximized(&f), None);
+    f.find("scene-view");
+    // The node made meanwhile is in the inspector that came back.
+    assert!(f.text().contains("time.clock@1"), "{}", f.text());
+}
+
+#[test]
+fn the_panes_buttons_add_and_frame() {
+    let mut f = untitled();
+    f.click("button:Add");
+    f.h.type_text("time.clock");
+    f.h.run_until_idle(200);
+    f.shortcut("enter");
+    assert!(f.session().find("clock").is_some());
+    let view = f.m.canvas;
+    let in_view = |f: &Fx| {
+        let canvas = f.h.app.bounds(f.find("node-canvas")).unwrap();
+        let card = f.h.app.visual_bounds(f.find("node:clock"));
+        card.is_some_and(|c| canvas.contains(c.center()))
+    };
+    NodeCanvas::pan_by(view, &mut f.h.app, Vec2::new(-5000.0, 0.0));
+    f.h.run_until_idle(200);
+    assert!(f.h.app.find("node:clock").is_none() || !in_view(&f));
+    f.click("button:Frame all");
+    assert!(in_view(&f), "{}", f.text());
 }

@@ -74,7 +74,7 @@ Done when `sun-and-lamp.room` can be rebuilt from an empty room in the app.
 
 Built; a test rebuilds it through the window.
 
-- **Add**: the toolbar's button, or Shift+A on the canvas (Space, held,
+- **Add**: the network pane's button, or Shift+A on the canvas (Space, held,
   pans there). The latest version of every type that can be in the root
   network, except Charm instances and empty subnets. The node goes to the
   middle of the view, named after its type (`add`, `add2`), selected.
@@ -103,6 +103,13 @@ Built; a test rebuilds it through the window.
 
 Built. Rooms named on the command line are still relative to where the app
 was started.
+
+### Layout
+
+Since the viewport's V1 the window is a Houdini-like set of panes (scene
+view, parameters, network) between a toolbar and a playbar
+(`livspeil-viewport-spec-v0.md`, section 6.1). The inspector described above
+is the Parameters pane, and the transport is in the playbar.
 
 ### Not in these slices
 

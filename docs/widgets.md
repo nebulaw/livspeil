@@ -136,6 +136,7 @@ lays out only its own subtree when something inside changes. One placed by
 | `ScrollView`, `VirtualList` | view | ScrollView (ScrollView); virtual rows in a List | context `ScrollView`: arrows a line, Page Up/Down a page, Home/End |
 | `Panel` | builder | Panel (Group, named by the title) | — |
 | `DockView` | view | splitters: Splitter (Separator, numeric size) | — |
+| `PaneView` | view over a `SplitTree` of `Pane`s | panes: Panel; splitters: Splitter (Separator, numeric share) | Ctrl/Cmd+B maximize; context `Splitter`: arrows move, Enter restores |
 | `Menu` / `ContextMenu` | data + `MenuPopup` view | Menu with MenuItem / MenuItemCheckBox / Separator parts | context `Menu`, see below; Shift+F10 opens a context menu |
 | `MenuBar` | view | MenuBar with MenuItem titles (MenuBar; MenuItem, expanded) | F10 focuses, Left/Right, Down/Enter open; Alt+letter |
 | `Titlebar` | builder | Titlebar (Toolbar) | — |
@@ -300,7 +301,8 @@ label (`show_value`).
 
 ### TextField
 
-Single line, backed by `livspeil_ui_text::Editor` and laid out with
+200 px wide unless `width` says otherwise; `fill` makes it as wide as what
+it is in. Single line, backed by `livspeil_ui_text::Editor` and laid out with
 `livspeil-ui-text` for caret and hit testing.
 
 | Keys (context `TextField`) | Action |
@@ -399,6 +401,26 @@ what leaves the center its minimum; a double press resets the initial size.
 the Large spring (scope `panels`; instant under Reduce Motion) while the
 content keeps its size and slides out.
 
+### PaneView
+
+`PaneView::new(env, tree)` divides an area into titled panes. The tree is a
+`livspeil_ui_layout::SplitTree`: `SplitNode::row` / `column` (the first
+part's share) over `SplitNode::leaf(pane, min_size)`. Flexbox lays it out,
+so there is no frame of lag, shares survive resizing and minimums hold.
+
+- `Pane::new(id, title, content)`; `.actions(..)` adds header buttons and
+  `.focus_target(name)` names what takes the keyboard when the pane is
+  maximized. Ids are unique in the window (`pane:<id>`).
+- A splitter follows the pointer within the minimums; a double press
+  restores it. Focused, arrows move it by 2% and Enter restores it.
+- Maximizing (header button, or `panes.maximize` on the pane under the
+  pointer; `PaneView::set_maximized` / `toggle_maximize`) builds only that
+  pane, under the same element keys, so it and its views keep their state.
+  An app that takes the shortcut from outside the view handles
+  `panes.maximize` itself.
+
+Not yet: dragging panes elsewhere, tabs, saved layouts.
+
 ### Menus
 
 `Menu::new().item(MenuItem::new("Save").action("app.save"))
@@ -496,7 +518,8 @@ it. Without it every change reads the whole graph again.
   view leaves it, the level of detail or the view size changes, zooming in
   leaves it more than twice as wide as needed, a node enters or leaves it,
   or the graph's structure changes. Cards outside the view are not painted.
-- The Glass minimap (bottom right, click or drag to move the view) draws its
+- The Glass minimap (bottom right, click or drag to move the view) is shown
+  in views at least three times its width and height. It draws its
   nodes in a child view with one layer frame per node: it renders only when
   nodes are added or removed or the selection changes.
 - Changes: each card is a view on a layer of its own, and the wires are a
