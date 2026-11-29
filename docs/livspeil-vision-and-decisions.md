@@ -166,7 +166,7 @@ All `crates/livspeil-ui-*` are MPL-2.0 and testable headlessly (CPU reference ra
 ## Roadmap
 - P0 Foundations: done.
 - P1 Livspeil UI + gallery (Linux and macOS): frame pipeline P3 and P5 postponed (D67). At 2000 nodes a frame costs 0.6–0.9 ms of CPU except with the whole graph in view (1.5 ms). Then: damage tracking and blur caching (after the iGPU measurement), node delete/unlink/keyboard navigation, screen-reader verification on Linux (Orca) and macOS (VoiceOver), real-window check on macOS. Visual design polish comes late (D66).
-- P2 Dream Mode app, **current focus**. Built (`specs/livspeil-dream-spec-v0.md`, DM1–DM4): node editor and inspector on the real kernel graph, building rooms, saving and opening them. Next: the 3D viewport (`specs/livspeil-viewport-spec-v0.md`, accepted; its Bevy spike passed and the panes and scene nodes are built). Then entering subnets and making Charms, dashed `ch()`/`out()` wires, timeline, glTF import, lighting; Black Room.
+- P2 Dream Mode app, **current focus**. Built (`specs/livspeil-dream-spec-v0.md`, DM1–DM4): node editor and inspector on the real kernel graph, building rooms, saving and opening them. Next: the 3D viewport (`specs/livspeil-viewport-spec-v0.md`, accepted; its Bevy spike passed; the panes, surfaces and scene nodes are built). Then entering subnets and making Charms, dashed `ch()`/`out()` wires, timeline, glTF import, lighting; Black Room.
 - P3 Linux OS pieces: Floor spike and build (a daily replacement for Hyprland, D68), layer-shell host for Livspeil UI, world protocol, tokens, blur, titlebars, menubar.
 - P4 Integration, tiers, calm governor, Safe scene; Room publishing and license checks.
 - P5 The Room in Dream Mode; ISO, installer, updates; Charm/Room store (free licenses only).

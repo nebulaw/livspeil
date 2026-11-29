@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use livspeil_ui_core::Scene;
-use livspeil_ui_render::GpuContext;
+use livspeil_ui_render::{GpuContext, SurfaceRequest};
 
 use crate::HostError;
 
@@ -53,6 +53,9 @@ pub struct RenderTimings {
     pub gpu: Option<Duration>,
 }
 
+/// The picture of a surface a frame shows, if there is one.
+pub type Pictures<'a> = dyn FnMut(SurfaceRequest) -> Option<wgpu::TextureView> + 'a;
+
 /// Draws a [`Scene`] into a surface texture.
 ///
 /// The host never inspects the scene: it decides *when* to draw and hands
@@ -71,6 +74,22 @@ pub trait SceneRenderer {
         target: &RenderTarget<'_>,
         scene: &Scene,
     ) -> Result<(), HostError>;
+
+    /// [`SceneRenderer::render`], showing the pictures of the scene's
+    /// surfaces. The default draws none of them.
+    ///
+    /// # Errors
+    /// As [`SceneRenderer::render`].
+    fn render_with_surfaces(
+        &mut self,
+        gpu: &GpuContext,
+        target: &RenderTarget<'_>,
+        scene: &Scene,
+        pictures: &mut Pictures<'_>,
+    ) -> Result<(), HostError> {
+        let _ = pictures;
+        self.render(gpu, target, scene)
+    }
 
     /// Turn GPU timing on or off (it costs a little, so the host asks only
     /// while measuring). The default ignores it and reports no GPU time.
@@ -93,6 +112,21 @@ impl<R: SceneRenderer + ?Sized> SceneRenderer for Box<R> {
         scene: &Scene,
     ) -> Result<(), HostError> {
         (**self).render(gpu, target, scene)
+    }
+
+    fn render_with_surfaces(
+        &mut self,
+        gpu: &GpuContext,
+        target: &RenderTarget<'_>,
+        scene: &Scene,
+        pictures: &mut Pictures<'_>,
+    ) -> Result<(), HostError> {
+        (**self).render_with_surfaces(gpu, target, scene, pictures)
+    }
+
+    // Left to the default, a boxed renderer would never be timed.
+    fn set_gpu_timing(&mut self, on: bool) {
+        (**self).set_gpu_timing(on);
     }
 
     fn take_timings(&mut self) -> RenderTimings {

@@ -12,7 +12,7 @@ use livspeil_ui_theme::Theme;
 
 use std::time::Instant;
 
-use crate::{HostError, RenderTarget, RenderTimings, SceneRenderer};
+use crate::{HostError, Pictures, RenderTarget, RenderTimings, SceneRenderer};
 
 /// Observer of blur path changes.
 type BlurObserver = Box<dyn FnMut(&render::BlurPath)>;
@@ -174,6 +174,16 @@ impl SceneRenderer for PaintRenderer {
         target: &RenderTarget<'_>,
         scene: &Scene,
     ) -> Result<(), HostError> {
+        self.render_with_surfaces(gpu, target, scene, &mut |_| None)
+    }
+
+    fn render_with_surfaces(
+        &mut self,
+        gpu: &render::GpuContext,
+        target: &RenderTarget<'_>,
+        scene: &Scene,
+        pictures: &mut Pictures<'_>,
+    ) -> Result<(), HostError> {
         if self.renderer.as_ref().map(|(f, _)| *f) != Some(target.format) {
             self.renderer = Some((
                 target.format,
@@ -230,11 +240,19 @@ impl SceneRenderer for PaintRenderer {
             &mut self.frame,
         )?;
         let t2 = Instant::now();
+        // Drawn before the frame that shows them; their time is their own.
+        let views: Vec<_> = self
+            .frame
+            .surfaces()
+            .filter_map(|request| Some((request.id, pictures(request)?)))
+            .collect();
+        renderer.set_surfaces(&gpu.device, views);
+        let t3 = Instant::now();
         renderer.render(&gpu.device, &gpu.queue, &self.frame, target.texture)?;
         self.timings = RenderTimings {
             paint: t1 - t0,
             encode: t2 - t1,
-            submit: t2.elapsed(),
+            submit: t3.elapsed(),
             items: self.list.items.len(),
             instances: self.frame.instances.len(),
             draw_calls: self.frame.draw_calls(),
@@ -292,5 +310,116 @@ mod tests {
             )
             .clear()
         );
+    }
+
+    #[test]
+    fn a_surface_is_asked_for_at_its_size_and_shown() {
+        use livspeil_ui_core::{PaintCmd, SurfaceId, SurfaceRun, div};
+        use livspeil_ui_layout::{Corners, Rect};
+
+        let gpu = match render::GpuContext::headless() {
+            Ok(gpu) => gpu,
+            Err(e) => {
+                eprintln!("SKIPPING GPU test: {e}");
+                return;
+            }
+        };
+        // An element to paint it.
+        let mut app = App::new();
+        struct One;
+        impl livspeil_ui_core::Render for One {
+            fn render(
+                &mut self,
+                _: &mut livspeil_ui_core::ViewContext<'_, Self>,
+            ) -> livspeil_ui_core::Element {
+                div().size(20.0, 20.0).surface(SurfaceId(3))
+            }
+        }
+        let view = app.new_view(One);
+        app.set_root(view);
+        app.set_viewport(livspeil_ui_layout::Size::new(32.0, 32.0));
+        let scene = app.draw_frame(0.0).scene;
+        assert!(scene.commands.iter().any(|c| matches!(
+            c,
+            PaintCmd::Surface(SurfaceRun { surface: SurfaceId(3), rect, radii, .. })
+                if *rect == Rect::new(0.0, 0.0, 20.0, 20.0) && *radii == Corners::default()
+        )));
+
+        let size = wgpu::Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        };
+        let texture = |usage| {
+            gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let target = texture(
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+        );
+        let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        // The source's picture: cleared to green.
+        let picture =
+            texture(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING)
+                .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut asked = Vec::new();
+        let mut pictures = |request: render::SurfaceRequest| {
+            asked.push(request);
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &picture,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::GREEN),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            }));
+            gpu.queue.submit([encoder.finish()]);
+            Some(picture.clone())
+        };
+        let mut renderer = PaintRenderer::new(
+            PaintBridge::new(livspeil_ui_paint::FontSystem::test()),
+            render::Color::BLACK,
+        );
+        renderer
+            .render_with_surfaces(
+                &gpu,
+                &RenderTarget {
+                    texture: &target,
+                    view: &target_view,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: target.usage(),
+                    size_px: (64, 64),
+                    scale: 2.0,
+                },
+                &scene,
+                &mut pictures,
+            )
+            .unwrap();
+        assert_eq!(
+            asked,
+            [render::SurfaceRequest {
+                id: 3,
+                width: 40,
+                height: 40
+            }]
+        );
+        let image = gpu.read_texture(&target, 64, 64).unwrap();
+        assert_eq!(image.pixel(20, 20), Some([0, 255, 0, 255]));
+        assert_eq!(image.pixel(50, 50), Some([0, 0, 0, 255]));
     }
 }

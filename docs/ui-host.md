@@ -101,6 +101,33 @@ supports it; blur works either way (see "Backdrop blur paths"). The renderer sub
 skipped. External renderers report failures as
 `HostError::Renderer(Box<dyn Error>)`, or as `HostError::Render(RenderError)`.
 
+## Surfaces
+
+An element can show a picture the UI does not draw, such as a 3D view:
+`div().surface(SurfaceId(1))`. It fills the element above its background,
+cut by its corner radii, and is clipped, faded and transformed like the
+rest; one id is for one element.
+
+The pictures come from a `SurfaceSource` (`HostOptions::surfaces`):
+
+- `needs()` names device features and limits beyond the UI's. They are
+  requested as far as the adapter has them, so the source checks the device
+  it gets. Experimental features are never requested.
+- `attach(gpu)` hands over the instance, adapter, device and queue whenever
+  a device is made.
+- `picture(app, request)` is asked while a frame is drawn, for each surface
+  it shows, with the size in physical pixels. It renders on the host's
+  device if its picture is out of date, submits, and returns a view
+  (filterable float holding gamma-encoded sRGB, premultiplied: `Rgba8Unorm`
+  or such a view of an sRGB texture). `None` leaves the placeholder.
+
+Nothing is copied between devices. A picture that changes while the UI does
+not needs `App::request_frame`. Without a source, on the CPU reference and
+so in goldens, a surface is a flat placeholder.
+
+The host leaves the device's error and device-lost callbacks alone; a source
+that installs its own owns what they then mean for the UI too.
+
 ## Input
 
 `input::InputTranslator` maps winit events to core `InputEvent`s. It is

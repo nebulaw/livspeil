@@ -219,6 +219,19 @@ record! {
 }
 
 record! {
+    /// An external picture in a rounded rectangle.
+    SurfaceRecord, slots = 5 {
+        rect: [f32; 4],
+        ext: [f32; 4],
+        exps: [f32; 4],
+        /// The placeholder, premultiplied sRGB.
+        fill: [f32; 4],
+        prop: u32,
+        pad: [u32; 3],
+    }
+}
+
+record! {
     /// A blurred, tinted region.
     BackdropRecord, slots = 7 {
         rect: [f32; 4],
@@ -276,6 +289,8 @@ pub enum Family {
     Curve,
     /// A backdrop composite: 112 bytes.
     Backdrop,
+    /// An external picture: 80 bytes.
+    Surface,
 }
 
 impl Family {
@@ -288,6 +303,7 @@ impl Family {
             Family::Shadow => ShadowRecord::SLOTS,
             Family::Curve => CurveRecord::SLOTS,
             Family::Backdrop => BackdropRecord::SLOTS,
+            Family::Surface => SurfaceRecord::SLOTS,
         };
         slots * SLOT_BYTES
     }
@@ -327,6 +343,7 @@ impl InstanceRef {
             Family::Shadow => 2,
             Family::Curve => 3,
             Family::Backdrop => 4,
+            Family::Surface => 5,
         };
         (tag << OFFSET_BITS) | (self.slot & OFFSET_MASK)
     }
@@ -340,6 +357,7 @@ impl InstanceRef {
             2 => Family::Shadow,
             3 => Family::Curve,
             4 => Family::Backdrop,
+            5 => Family::Surface,
             _ => return None,
         };
         Some(InstanceRef {
@@ -401,6 +419,7 @@ mod tests {
         assert_eq!(Family::Shadow.record_bytes(), 96);
         assert_eq!(Family::Curve.record_bytes(), 64);
         assert_eq!(Family::Backdrop.record_bytes(), 112);
+        assert_eq!(Family::Surface.record_bytes(), 80);
         assert_eq!(PROPERTY_BYTES, 80);
     }
 
@@ -412,6 +431,7 @@ mod tests {
             Family::Shadow,
             Family::Curve,
             Family::Backdrop,
+            Family::Surface,
         ] {
             for slot in [0, 1, MAX_SLOT as u32] {
                 let r = InstanceRef { family, slot };
@@ -465,6 +485,7 @@ mod tests {
         );
         check("ShadowRecord", ShadowRecord::LAYOUT, ShadowRecord::SLOTS);
         check("CurveRecord", CurveRecord::LAYOUT, CurveRecord::SLOTS);
+        check("SurfaceRecord", SurfaceRecord::LAYOUT, SurfaceRecord::SLOTS);
         check(
             "BackdropRecord",
             BackdropRecord::LAYOUT,
@@ -500,6 +521,7 @@ mod tests {
             ("FAMILY_SHADOW", Family::Shadow),
             ("FAMILY_CURVE", Family::Curve),
             ("FAMILY_BACKDROP", Family::Backdrop),
+            ("FAMILY_SURFACE", Family::Surface),
         ] {
             let tag = InstanceRef { family, slot: 0 }.pack() >> OFFSET_BITS;
             check(name, tag.into());

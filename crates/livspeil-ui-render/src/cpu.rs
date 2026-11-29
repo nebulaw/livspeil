@@ -16,7 +16,7 @@ use crate::encode::{BlurPlan, Frame, Op, level_size};
 use crate::image::RgbaImage;
 use crate::record::{
     BackdropRecord, CurveRecord, Family, GradientRecord, Property, QuadRecord, ShadowRecord,
-    SpriteRecord, fill_kind,
+    SpriteRecord, SurfaceRecord, fill_kind,
 };
 use crate::shade;
 
@@ -88,6 +88,10 @@ pub fn render_cpu_with(frame: &Frame, atlases: &AtlasStore) -> RgbaImage {
                 for i in *start..*end {
                     draw(&mut img, frame, i as usize, tex);
                 }
+            }
+            // No textures here: the placeholder, as on a GPU without one.
+            Op::Surface { instance, .. } => {
+                draw(&mut img, frame, *instance as usize, None);
             }
             Op::Backdrop { instance, blur } => {
                 let Some((record, prop)) = frame
@@ -182,6 +186,27 @@ fn draw(img: &mut RgbaImage, frame: &Frame, i: usize, tex: Option<&R8Texture>) {
             if let Some(prop) = property(frame, curve.prop) {
                 raster_curve(img, &curve, &prop, scale);
             }
+        }
+        Family::Surface => {
+            let Some(surface) = SurfaceRecord::read(records, at) else {
+                return;
+            };
+            let Some(prop) = property(frame, surface.prop) else {
+                return;
+            };
+            let quad = QuadRecord {
+                rect: surface.rect,
+                ext: surface.ext,
+                exps: surface.exps,
+                fill: surface.fill,
+                prop: surface.prop,
+                flags: fill_kind::SOLID,
+                ..QuadRecord::default()
+            };
+            let bounds = shade::shape_bounds(quad.rect, &prop);
+            raster(img, &prop, bounds, scale, |px| {
+                shade::shade_quad(&quad, None, &prop, px, scale)
+            });
         }
         Family::Backdrop => {}
     }

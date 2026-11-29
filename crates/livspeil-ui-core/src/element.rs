@@ -285,6 +285,7 @@ pub struct Element {
     pub(crate) hit_test: bool,
     pub(crate) semantics: Option<Box<crate::semantics::Semantics>>,
     pub(crate) wires: Vec<crate::wire::Wire>,
+    pub(crate) surface: Option<crate::paint::SurfaceId>,
 }
 
 /// A container element.
@@ -361,6 +362,7 @@ impl Element {
             hit_test: true,
             semantics: None,
             wires: Vec::new(),
+            surface: None,
         }
     }
 
@@ -735,6 +737,14 @@ impl Element {
     #[must_use]
     pub fn hit_test(mut self, on: bool) -> Self {
         self.hit_test = on;
+        self
+    }
+
+    /// Show the external picture `id` filling the element, above its
+    /// background and below its children, cut by its corner radii.
+    #[must_use]
+    pub fn surface(mut self, id: crate::paint::SurfaceId) -> Self {
+        self.surface = Some(id);
         self
     }
 
