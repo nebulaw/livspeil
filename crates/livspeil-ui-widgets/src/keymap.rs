@@ -29,6 +29,9 @@ pub mod actions {
     pub const CONTEXT_MENU: &str = "menu.context";
     /// Delete the selected nodes (Delete, Backspace in a node canvas).
     pub const DELETE_NODES: &str = "canvas.delete";
+    /// Give the pane under the pointer the whole of its pane view, or show
+    /// all panes again (Ctrl+B).
+    pub const MAXIMIZE_PANE: &str = "panes.maximize";
     /// Close the selected tab (Delete, Backspace in a closable tab bar).
     pub const CLOSE_TAB: &str = "tabs.close";
     /// Fine step up (number field, ×0.1).
@@ -92,6 +95,8 @@ pub mod actions {
 pub const WIDGET_KEYMAP: &str = r#"
 [bindings]
 "f10" = "menu.focus_bar"
+"ctrl-b" = "panes.maximize"
+"cmd-b" = "panes.maximize"
 "shift-f10" = "menu.context"
 
 [contexts.Menu]
@@ -101,6 +106,12 @@ pub const WIDGET_KEYMAP: &str = r#"
 "end" = "ui.last"
 "right" = "menu.right"
 "left" = "menu.left"
+
+[contexts.Splitter]
+"left" = "ui.decrement"
+"up" = "ui.decrement"
+"right" = "ui.increment"
+"down" = "ui.increment"
 
 [contexts.NodeCanvas]
 "delete" = "canvas.delete"
