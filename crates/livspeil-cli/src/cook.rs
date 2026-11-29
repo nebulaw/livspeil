@@ -791,6 +791,21 @@ fn text_value(value: &Value, p: Precision) -> String {
                 .collect();
             format!("curve({})", keys.join(" "))
         }
+        Value::Scene(scene) => {
+            let items: Vec<String> = scene
+                .items()
+                .iter()
+                .map(|item| {
+                    let fields: Vec<String> = item
+                        .fields()
+                        .iter()
+                        .map(|(name, v)| format!("{name}={}", text_value(v, p)))
+                        .collect();
+                    format!("{}({})", item.kind(), fields.join(" "))
+                })
+                .collect();
+            format!("scene[{}]", items.join("; "))
+        }
         other => format!("<unsupported {}>", other.port_type()),
     }
 }
@@ -842,6 +857,21 @@ fn json_parts(value: &Value, p: Precision) -> (&'static str, String) {
                 .map(|k| json_list(&[k.position, k.value], p))
                 .collect();
             ("curve", format!("[{}]", keys.join(",")))
+        }
+        Value::Scene(scene) => {
+            let items: Vec<String> = scene
+                .items()
+                .iter()
+                .map(|item| {
+                    let fields: String = item
+                        .fields()
+                        .iter()
+                        .map(|(name, v)| format!(",\"{name}\":{}", json_parts(v, p).1))
+                        .collect();
+                    format!("{{\"item\":\"{}\"{fields}}}", item.kind())
+                })
+                .collect();
+            ("scene", format!("[{}]", items.join(",")))
         }
         other => ("unsupported", json_string(other.port_type().name())),
     }

@@ -130,7 +130,7 @@ Round 15 (2026-11-28)
 
 ## Kernel as built (P0, complete)
 Crates: `livspeil-node-api` (MPL-2.0), `livspeil-graph`, `livspeil-params`, `livspeil-cmd`, `livspeil-doc`, `livspeil-nodes-core` (nodes with `*.node.toml` specs), `livspeil-script` (out-of-process script workers + Python SDK), `livspeil-wasm-host` (sandboxed WASM node packages, wasmtime 48 LTS), `livspeil-cli` (`validate`, `fmt`, `cook`, `diff`, `assets`, `run`), `livspeil-testkit`.
-- Values: Float, Int, Bool, Vec2/3/4, Color (OKLCH), String, Table, Curve (typed: float, colour, vector); polymorphic ports; Event ports with payloads.
+- Values: Float, Int, Bool, Vec2/3/4, Color (OKLCH), String, Table, Curve (typed: float, colour, vector), Scene (D72); polymorphic ports; Event ports with payloads.
 - Inputs: link > expression (`ch()` inputs, `out()` outputs, `$F/$T/$DT`) > animation > static > default.
 - Structure: subnets, Charm interfaces, promotion, metadata, `core.output`; shared Charm definitions with per-instance parameters (M0.16).
 - Scheduler: push-based dirty marking with edit epochs, per-cooker validation, cached evaluation order, dense slots, early cutoff, contained failures; event ticks with per-cooker state.
@@ -166,7 +166,7 @@ All `crates/livspeil-ui-*` are MPL-2.0 and testable headlessly (CPU reference ra
 ## Roadmap
 - P0 Foundations: done.
 - P1 Livspeil UI + gallery (Linux and macOS): frame pipeline P3 and P5 postponed (D67). At 2000 nodes a frame costs 0.6–0.9 ms of CPU except with the whole graph in view (1.5 ms). Then: damage tracking and blur caching (after the iGPU measurement), node delete/unlink/keyboard navigation, screen-reader verification on Linux (Orca) and macOS (VoiceOver), real-window check on macOS. Visual design polish comes late (D66).
-- P2 Dream Mode app, **current focus**. Built (`specs/livspeil-dream-spec-v0.md`, DM1–DM4): node editor and inspector on the real kernel graph, building rooms, saving and opening them. Next: the 3D viewport (`specs/livspeil-viewport-spec-v0.md`, accepted; its Bevy spike passed and the panes are built). Then entering subnets and making Charms, dashed `ch()`/`out()` wires, timeline, glTF import, lighting; Black Room.
+- P2 Dream Mode app, **current focus**. Built (`specs/livspeil-dream-spec-v0.md`, DM1–DM4): node editor and inspector on the real kernel graph, building rooms, saving and opening them. Next: the 3D viewport (`specs/livspeil-viewport-spec-v0.md`, accepted; its Bevy spike passed and the panes and scene nodes are built). Then entering subnets and making Charms, dashed `ch()`/`out()` wires, timeline, glTF import, lighting; Black Room.
 - P3 Linux OS pieces: Floor spike and build (a daily replacement for Hyprland, D68), layer-shell host for Livspeil UI, world protocol, tokens, blur, titlebars, menubar.
 - P4 Integration, tiers, calm governor, Safe scene; Room publishing and license checks.
 - P5 The Room in Dream Mode; ISO, installer, updates; Charm/Room store (free licenses only).

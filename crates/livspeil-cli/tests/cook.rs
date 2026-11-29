@@ -403,3 +403,34 @@ fn sinks_and_paths_with_subnets() {
          frame=0 time=0.000000 s/in.value=1.500000\n"
     );
 }
+
+/// The lit room: its `core.output` is a scene, printed whole.
+#[test]
+fn lit_room_scene_golden() {
+    let room = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lit-room.room");
+    let room = room.to_str().unwrap();
+    let args = [
+        "cook",
+        room,
+        "--frames",
+        "300",
+        "--every",
+        "150",
+        "--precision",
+        "3",
+    ];
+    let out = ok(&args);
+    assert_eq!(out.lines().count(), 2);
+    assert!(
+        out.lines()
+            .all(|l| l.contains("scene.value=scene[object(shape=\"plane\""))
+    );
+    assert_golden(&golden_dir(), "lit-room.text", &out);
+
+    let json = ok(&[&args[..], &["--format", "jsonl"]].concat());
+    for line in json.lines() {
+        let value: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert!(line.contains(r#""scene":[{"item":"object""#), "{line}");
+        assert!(value.is_object());
+    }
+}

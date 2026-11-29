@@ -46,7 +46,7 @@ pub(super) fn picker(
     Picker::new(app, env, "add", "Add a node", source, move |item, app| {
         // Labels are unique among the types.
         if let Some(chosen) = types.iter().find(|t| t.label == *item.label) {
-            add(&env_of, editor, canvas, app, &chosen.id);
+            add(&env_of, editor, canvas, app, chosen);
         }
     })
 }
@@ -73,19 +73,20 @@ fn place(editor: Model<Editor>, canvas: View<NodeCanvas<Editor>>, app: &App) -> 
     at
 }
 
-/// Add a node of `type_id` and select it.
+/// Add a node of `kind` and select it.
 fn add(
     env: &Env,
     editor: Model<Editor>,
     canvas: View<NodeCanvas<Editor>>,
     app: &mut App,
-    type_id: &str,
+    kind: &NodeType,
 ) {
     let at = place(editor, canvas, app);
     let mut added = None;
     change(editor, app, |e| {
         e.edit(|s| {
-            added = Some(s.add(type_id, [f64::from(at.x), f64::from(at.y)])?);
+            let at = [f64::from(at.x), f64::from(at.y)];
+            added = Some(s.add_typed(&kind.id, kind.port_type, at)?);
             Ok(())
         });
     });

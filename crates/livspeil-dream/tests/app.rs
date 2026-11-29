@@ -883,3 +883,21 @@ fn the_panes_buttons_add_and_frame() {
     f.click("button:Frame all");
     assert!(in_view(&f), "{}", f.text());
 }
+
+#[test]
+fn a_scene_is_built_from_the_list() {
+    let mut f = mounted_sized(Session::untitled().unwrap(), LARGE);
+    f.add("scene.shape");
+    f.place("shape", 100.0, 100.0);
+    f.add("output.scene");
+    f.place("output", 600.0, 100.0);
+    f.connect("shape.scene", "output.value");
+    f.click("node:output");
+    let shown = f.text();
+    assert!(shown.contains("Scene") && shown.contains("box"), "{shown}");
+
+    // A scene input has nothing to type into.
+    f.add("scene.merge");
+    assert!(f.text().contains("not connected"), "{}", f.text());
+    assert!(f.h.app.find("field:a").is_none());
+}

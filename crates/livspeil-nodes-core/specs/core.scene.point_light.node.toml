@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 Livspeil contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Node spec (kernel spec, section 9). The keys and ports above the first
+# [[tests]] are generated from the Rust NodeSpec by `cargo xtask node-specs`
+# and checked by crates/livspeil-nodes-core/tests/node_specs.rs; only
+# `description` and the [[tests]] are hand-written. Format: docs/nodes.md.
+
+id = "core.scene.point_light"
+version = 1
+summary = "A lamp: position, color, lumens and range"
+time_dependent = false
+reads_system = false
+description = '''
+A lamp shining in every direction. `power` is in lumens (clamped to 0 and
+up), `range` in metres, above 0.
+'''
+
+[[inputs]]
+name = "position"
+type = "Vec3"
+default = [0.0, 2.0, 0.0]
+
+[[inputs]]
+name = "color"
+type = "Color"
+default = [0.85, 0.12, 70.0, 1.0]
+
+[[inputs]]
+name = "power"
+type = "Float"
+default = 800.0
+
+[[inputs]]
+name = "range"
+type = "Float"
+default = 20.0
+
+[[outputs]]
+name = "scene"
+type = "Scene"
+
+[[tests]]
+name = "defaults"
+expect = { scene = [{ item = "point_light", position = [0.0, 2.0, 0.0], color = [0.85, 0.12, 70.0, 1.0], power = 800.0, range = 20.0 }] }
+
+[[tests]]
+name = "power does not go below 0"
+inputs = { power = -5.0 }
+expect = { scene = [{ item = "point_light", position = [0.0, 2.0, 0.0], color = [0.85, 0.12, 70.0, 1.0], power = 0.0, range = 20.0 }] }
+
+[[tests]]
+inputs = { range = 0.0 }
+expect_error = { port = "range" }

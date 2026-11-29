@@ -33,6 +33,9 @@
 //! (`Vec2`, `Vec3`, `Vec4` and `Color` keys, [`TypedCurveKey`]). See the
 //! [`types`] and [`curve`] modules.
 //!
+//! The viewport adds scenes: [`Value::Scene`] ([`Scene`], plain data saying
+//! what a room shows); see the [`scene`] module.
+//!
 //! Cargo feature `serde` (off by default) derives `Serialize` and
 //! `Deserialize` for [`PortType`] and [`Value`]. It adds derives only, so
 //! node authors who do not need it pay nothing. Values use serde's default
@@ -44,6 +47,7 @@ use std::sync::Arc;
 
 pub mod curve;
 pub mod event;
+pub mod scene;
 pub mod system;
 pub mod table;
 pub mod types;
@@ -53,6 +57,7 @@ pub use curve::{
     TypedCurveKey, TypedCurveTangent,
 };
 pub use event::{Event, EventCall, EventTrigger};
+pub use scene::{Scene, SceneError, SceneItem};
 pub use system::{DirEntry, FileSystem, FsError, FsPath, SystemContext, SystemHost};
 pub use table::{Table, TableColumn, TableError};
 pub use types::{
@@ -175,6 +180,9 @@ pub enum Value {
     Table(Table),
     /// A curve; cheap to clone.
     Curve(Arc<Curve>),
+    /// What a room shows; cheap to clone. Only computed by nodes, never
+    /// stored in a document.
+    Scene(Scene),
     /// What an `Event` port carries in value cooking: nothing. Events
     /// themselves travel through the events phase (see [`event`]).
     Event,
@@ -195,13 +203,15 @@ impl Value {
             Value::String(_) => PortType::String,
             Value::Table(_) => PortType::Table,
             Value::Curve(_) => PortType::Curve,
+            Value::Scene(_) => PortType::Scene,
             Value::Event => PortType::Event,
         }
     }
 
     /// The zero value of a port type, if this version of the API can
     /// represent it. A `Table`'s zero is the empty table (no columns), a
-    /// `Curve`'s the constant curve 0, an `Event`'s the placeholder
+    /// `Curve`'s the constant curve 0, a `Scene`'s the empty scene, an
+    /// `Event`'s the placeholder
     /// [`Value::Event`].
     #[must_use]
     pub fn zero(ty: PortType) -> Option<Value> {
@@ -216,6 +226,7 @@ impl Value {
             PortType::String => Value::String(String::new()),
             PortType::Table => Value::Table(Table::empty()),
             PortType::Curve => Value::Curve(Arc::new(Curve::constant(0.0))),
+            PortType::Scene => Value::Scene(Scene::default()),
             PortType::Event => Value::Event,
             _ => return None,
         })
@@ -250,6 +261,15 @@ impl Value {
     pub fn as_table(&self) -> Option<&Table> {
         match self {
             Value::Table(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The contained scene, if this is a `Scene`.
+    #[must_use]
+    pub fn as_scene(&self) -> Option<&Scene> {
+        match self {
+            Value::Scene(s) => Some(s),
             _ => None,
         }
     }
