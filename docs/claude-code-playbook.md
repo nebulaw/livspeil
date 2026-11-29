@@ -11,6 +11,12 @@ milestones in parallel git worktrees, and every change lands through a
 reviewed, CI-green pull request. Everything here works on your own Linux
 (or macOS) machine with Claude Code in the terminal.
 
+**For now (D77, until production)** changes go straight to `main` after the
+local checks, with no pull requests and with CI disabled; `CLAUDE.md` ("How
+work is organised") says what to run, and the hub doc's "Before production"
+how to switch it all back on. The rest of this page is the way of working to
+return to.
+
 The repository already carries the setup:
 
 | Path | What |
