@@ -14,8 +14,10 @@ use std::sync::Arc;
 
 use livspeil_cmd::{GroupId, History};
 use livspeil_doc::{DocError, Tier};
-use livspeil_graph::{Cooker, Graph, GraphSnapshot, NodeId};
-use livspeil_node_api::{CookContext, RegistryError, SystemHost, Value};
+use livspeil_graph::{Cooker, Graph, GraphSnapshot, NodeId, OUTPUT_TYPE};
+use livspeil_node_api::{
+    CookContext, PortType, RegistryError, Scene, SceneError, SystemHost, Value,
+};
 
 use self::files::File;
 use crate::inspect::{Inspection, inspect, output};
@@ -145,6 +147,30 @@ impl Session {
     #[must_use]
     pub fn results(&self) -> &[NodeResult] {
         &self.results
+    }
+
+    /// What the room shows: the scenes of the root outputs of type
+    /// `Scene`, joined in node order; one that failed adds nothing. `None`
+    /// without such an output.
+    #[must_use]
+    pub fn scene(&self) -> Option<Result<Scene, SceneError>> {
+        let outputs: Vec<&NodeResult> = self
+            .nodes
+            .iter()
+            .zip(&self.results)
+            .filter(|(node, _)| {
+                self.graph.node_type(node.id) == Some(OUTPUT_TYPE)
+                    && node.outputs.iter().any(|p| p.ty == PortType::Scene)
+            })
+            .map(|(_, result)| result)
+            .collect();
+        (!outputs.is_empty()).then(|| {
+            Scene::join(
+                outputs
+                    .iter()
+                    .filter_map(|r| r.outputs.first()?.as_ref()?.as_scene()),
+            )
+        })
     }
 
     /// The index of the node called `name`.

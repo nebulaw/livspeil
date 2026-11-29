@@ -119,7 +119,8 @@ The pictures come from a `SurfaceSource` (`HostOptions::surfaces`):
   it shows, with the size in physical pixels. It renders on the host's
   device if its picture is out of date, submits, and returns a view
   (filterable float holding gamma-encoded sRGB, premultiplied: `Rgba8Unorm`
-  or such a view of an sRGB texture). `None` leaves the placeholder.
+  or such a view of an sRGB texture). `None` leaves the placeholder. A
+  picture not complete yet asks for another frame.
 
 Nothing is copied between devices. A picture that changes while the UI does
 not needs `App::request_frame`. Without a source, on the CPU reference and

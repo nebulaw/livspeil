@@ -4,31 +4,23 @@
 //! The panes, laid out after Houdini: the scene view large, parameters
 //! over the network on its right.
 
-use livspeil_ui_core::{App, Element, View, div, text};
+use livspeil_ui_core::{App, Element, View, div};
 use livspeil_ui_layout::{Size, SplitNode, SplitTree};
 use livspeil_ui_widgets::{Button, Env, NodeCanvas, Pane, PaneView, Picker, ScrollView};
 
 use crate::canvas::Editor;
+use crate::scene_view::{Buttons, SceneView};
 
 /// The scene view's share of the width.
 const SCENE: f32 = 0.55;
 /// The parameters' share of the right column's height.
 const PARAMETERS: f32 = 0.45;
 
-/// Where the picture of the room will be.
-fn scene_view(app: &App) -> Element {
-    div()
-        .name("scene-view")
-        .w_full()
-        .h_full()
-        .items_center()
-        .justify_center()
-        .child(
-            text("No scene view yet.")
-                .key("empty")
-                .font_size(13.0)
-                .text_color(app.theme().colors().text_secondary),
-        )
+/// The scene view's two views.
+#[derive(Clone, Copy)]
+pub(super) struct Scene {
+    pub(super) view: View<SceneView>,
+    pub(super) buttons: View<Buttons>,
 }
 
 fn network_actions(app: &App, picker: Picker, canvas: View<NodeCanvas<Editor>>) -> Vec<Element> {
@@ -49,11 +41,16 @@ fn network_actions(app: &App, picker: Picker, canvas: View<NodeCanvas<Editor>>) 
 
 pub(super) fn panes(
     env: &Env,
+    scene: Scene,
     picker: Picker,
     canvas: View<NodeCanvas<Editor>>,
     inspector: View<ScrollView>,
 ) -> PaneView {
-    let scene = Pane::new("scene", "Scene view", scene_view);
+    let Scene { view, buttons } = scene;
+    let scene = Pane::new("scene", "Scene view", move |_| {
+        div().w_full().h_full().child(Element::view(&view))
+    })
+    .actions(move |_| vec![Element::view(&buttons).key("buttons")]);
     let parameters = Pane::new("parameters", "Parameters", move |_| {
         div()
             .name("inspector")
