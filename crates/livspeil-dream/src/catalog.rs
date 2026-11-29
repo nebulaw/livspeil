@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use livspeil_graph::{INPUT_TYPE, SUBNET_TYPE};
-use livspeil_node_api::NodeRegistry;
+use livspeil_graph::{INPUT_TYPE, OUTPUT_TYPE, SUBNET_TYPE};
+use livspeil_node_api::{NodeRegistry, PortType};
 use livspeil_nodes_core::register_all;
 
 use crate::session::OpenError;
@@ -24,6 +24,8 @@ pub struct NodeType {
     pub label: String,
     /// What it does.
     pub summary: &'static str,
+    /// The type its ports are given, for an output of one.
+    pub port_type: Option<PortType>,
 }
 
 /// The built-in node types.
@@ -39,7 +41,8 @@ pub fn registry() -> Result<Arc<NodeRegistry>, OpenError> {
 /// The types that can be added, in the order of their labels: the latest
 /// version of each. Left out are what cannot be in the root network
 /// (subnet inputs), instances, and empty subnets, which cannot be entered
-/// yet.
+/// yet. An output is a `Float` one unless asked otherwise, so the scene
+/// output, which the scene view shows, is listed on its own.
 #[must_use]
 pub fn node_types(registry: &NodeRegistry) -> Vec<NodeType> {
     let mut latest = BTreeMap::new();
@@ -56,14 +59,25 @@ pub fn node_types(registry: &NodeRegistry) -> Vec<NodeType> {
             *found = spec;
         }
     }
-    latest
+    let mut types: Vec<NodeType> = latest
         .into_values()
         .map(|spec| NodeType {
             id: spec.qualified_id(),
             label: spec.id.strip_prefix("core.").unwrap_or(spec.id).to_owned(),
             summary: spec.summary,
+            port_type: None,
         })
-        .collect()
+        .collect();
+    if registry.get(OUTPUT_TYPE).is_some() {
+        types.push(NodeType {
+            id: OUTPUT_TYPE.to_owned(),
+            label: "output.scene".to_owned(),
+            summary: "What the room shows",
+            port_type: Some(PortType::Scene),
+        });
+        types.sort_by(|a, b| a.label.cmp(&b.label));
+    }
+    types
 }
 
 /// What a new node of type `type_id` is called, before a number makes it

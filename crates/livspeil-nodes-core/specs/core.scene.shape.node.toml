@@ -1,0 +1,112 @@
+# SPDX-FileCopyrightText: 2026 Livspeil contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Node spec (kernel spec, section 9). The keys and ports above the first
+# [[tests]] are generated from the Rust NodeSpec by `cargo xtask node-specs`
+# and checked by crates/livspeil-nodes-core/tests/node_specs.rs; only
+# `description` and the [[tests]] are hand-written. Format: docs/nodes.md.
+
+id = "core.scene.shape"
+version = 1
+summary = "An object: a shape, where it is and its material"
+time_dependent = false
+reads_system = false
+description = '''
+One object: a `box`, `sphere`, `plane` or `cylinder`, where it is and its
+material. `size` is read by kind: a box's edges; a sphere's diameter `x`; a
+plane's width `x` and depth `z`; a cylinder's diameter `x` and height `y`.
+What a kind reads must be above 0. `rotation` is degrees about x, y and z in
+that order; `roughness` and `metallic` are clamped to `[0, 1]`,
+`emissive_strength` to 0 and up. The frame is +y up, +x east, +z south, in
+metres.
+'''
+
+[[inputs]]
+name = "kind"
+type = "String"
+default = "box"
+
+[[inputs]]
+name = "size"
+type = "Vec3"
+default = [1.0, 1.0, 1.0]
+
+[[inputs]]
+name = "position"
+type = "Vec3"
+default = [0.0, 0.0, 0.0]
+
+[[inputs]]
+name = "rotation"
+type = "Vec3"
+default = [0.0, 0.0, 0.0]
+
+[[inputs]]
+name = "scale"
+type = "Vec3"
+default = [1.0, 1.0, 1.0]
+
+[[inputs]]
+name = "color"
+type = "Color"
+default = [0.8, 0.0, 0.0, 1.0]
+
+[[inputs]]
+name = "roughness"
+type = "Float"
+default = 0.5
+
+[[inputs]]
+name = "metallic"
+type = "Float"
+default = 0.0
+
+[[inputs]]
+name = "emissive"
+type = "Color"
+default = [0.8, 0.0, 0.0, 1.0]
+
+[[inputs]]
+name = "emissive_strength"
+type = "Float"
+default = 0.0
+
+[[outputs]]
+name = "scene"
+type = "Scene"
+
+[[tests]]
+name = "defaults: a unit box"
+expect = { scene = [{ item = "object", shape = "box", size = [1.0, 1.0, 1.0], position = [0.0, 0.0, 0.0], rotation = [0.0, 0.0, 0.0], scale = [1.0, 1.0, 1.0], color = [0.8, 0.0, 0.0, 1.0], roughness = 0.5, metallic = 0.0, emissive = [0.8, 0.0, 0.0, 1.0], emissive_strength = 0.0 }] }
+
+[[tests]]
+name = "a sphere takes its diameter from x"
+inputs = { kind = "sphere", size = [3.0, 0.0, 0.0], position = [1.0, 2.0, 3.0] }
+expect = { scene = [{ item = "object", shape = "sphere", radius = 1.5, position = [1.0, 2.0, 3.0], rotation = [0.0, 0.0, 0.0], scale = [1.0, 1.0, 1.0], color = [0.8, 0.0, 0.0, 1.0], roughness = 0.5, metallic = 0.0, emissive = [0.8, 0.0, 0.0, 1.0], emissive_strength = 0.0 }] }
+
+[[tests]]
+name = "a plane does not read y"
+inputs = { kind = "plane", size = [10.0, 0.0, 4.0] }
+expect = { scene = [{ item = "object", shape = "plane", size = [10.0, 4.0], position = [0.0, 0.0, 0.0], rotation = [0.0, 0.0, 0.0], scale = [1.0, 1.0, 1.0], color = [0.8, 0.0, 0.0, 1.0], roughness = 0.5, metallic = 0.0, emissive = [0.8, 0.0, 0.0, 1.0], emissive_strength = 0.0 }] }
+
+[[tests]]
+name = "a cylinder"
+inputs = { kind = "cylinder", size = [1.0, 2.0, 0.0] }
+expect = { scene = [{ item = "object", shape = "cylinder", radius = 0.5, height = 2.0, position = [0.0, 0.0, 0.0], rotation = [0.0, 0.0, 0.0], scale = [1.0, 1.0, 1.0], color = [0.8, 0.0, 0.0, 1.0], roughness = 0.5, metallic = 0.0, emissive = [0.8, 0.0, 0.0, 1.0], emissive_strength = 0.0 }] }
+
+[[tests]]
+name = "material amounts are clamped"
+inputs = { roughness = 2.0, metallic = -1.0, emissive_strength = -3.0 }
+expect = { scene = [{ item = "object", shape = "box", size = [1.0, 1.0, 1.0], position = [0.0, 0.0, 0.0], rotation = [0.0, 0.0, 0.0], scale = [1.0, 1.0, 1.0], color = [0.8, 0.0, 0.0, 1.0], roughness = 1.0, metallic = 0.0, emissive = [0.8, 0.0, 0.0, 1.0], emissive_strength = 0.0 }] }
+
+[[tests]]
+inputs = { kind = "cone" }
+expect_error = { port = "kind", message = "cone" }
+
+[[tests]]
+inputs = { size = [1.0, 0.0, 1.0] }
+expect_error = { port = "size", message = "above 0" }
+
+[[tests]]
+inputs = { position = [nan, 0.0, 0.0] }
+expect_error = { port = "position" }

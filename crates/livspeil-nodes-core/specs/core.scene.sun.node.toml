@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 Livspeil contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Node spec (kernel spec, section 9). The keys and ports above the first
+# [[tests]] are generated from the Rust NodeSpec by `cargo xtask node-specs`
+# and checked by crates/livspeil-nodes-core/tests/node_specs.rs; only
+# `description` and the [[tests]] are hand-written. Format: docs/nodes.md.
+
+id = "core.scene.sun"
+version = 1
+summary = "A sun: the direction towards it, color and lux"
+time_dependent = false
+reads_system = false
+description = '''
+A sun: a light from far away. `direction` points towards it and is
+normalized, so `core.sky.sun_direction` can feed it; a direction of no
+length is an error. `illuminance` is in lux, clamped to 0 and up.
+'''
+
+[[inputs]]
+name = "direction"
+type = "Vec3"
+default = [0.0, 1.0, 0.0]
+
+[[inputs]]
+name = "color"
+type = "Color"
+default = [0.98, 0.02, 90.0, 1.0]
+
+[[inputs]]
+name = "illuminance"
+type = "Float"
+default = 10000.0
+
+[[outputs]]
+name = "scene"
+type = "Scene"
+
+[[tests]]
+name = "defaults: overhead"
+expect = { scene = [{ item = "sun", direction = [0.0, 1.0, 0.0], color = [0.98, 0.02, 90.0, 1.0], illuminance = 10000.0 }] }
+
+[[tests]]
+name = "the direction is normalized and lux do not go below 0"
+inputs = { direction = [0.0, 3.0, 4.0], illuminance = -1.0 }
+expect = { scene = [{ item = "sun", direction = [0.0, 0.6, 0.8], color = [0.98, 0.02, 90.0, 1.0], illuminance = 0.0 }] }
+tolerance = 1e-12
+
+[[tests]]
+inputs = { direction = [0.0, 0.0, 0.0] }
+expect_error = { port = "direction", message = "length" }

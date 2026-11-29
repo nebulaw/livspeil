@@ -267,7 +267,8 @@ fn every_listed_type_can_be_added_saved_and_reopened() {
     let mut s = Session::untitled().unwrap();
     for (i, t) in types.iter().enumerate() {
         let at = [(i % 8) as f64 * 240.0, (i / 8) as f64 * 200.0];
-        s.add(&t.id, at).unwrap_or_else(|e| panic!("{}: {e}", t.id));
+        s.add_typed(&t.id, t.port_type, at)
+            .unwrap_or_else(|e| panic!("{}: {e}", t.id));
     }
     assert_eq!(s.nodes().len(), types.len());
     s.step();

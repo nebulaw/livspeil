@@ -71,9 +71,14 @@ interface (`wit/livspeil-node.wit`).
 
 - `Value`: Float, Int, Bool, Vec2/3/4, Color (OKLCH + alpha), String, Table
   (typed columns; also used for lists), Curve (float, vector or color keys),
-  Event (a placeholder in value cooking).
-- `PortType` also reserves Enum, Text, Path, Image, Geometry, Material,
-  Scene and Window; no value carries them yet.
+  Scene, Event (a placeholder in value cooking).
+- A `Scene` is what a room shows: a list of items (object, sun, point light,
+  camera, environment) in plain data, validated when made, at most 1024
+  (`livspeil_node_api::scene`; D72). The frame is +y up, +x east, +z south,
+  in metres. Only nodes make one: it cannot be set on an input or stored in
+  a document.
+- `PortType` also reserves Enum, Text, Path, Image, Geometry, Material and
+  Window; no value carries them yet.
 - Only `Int -> Float` converts implicitly.
 - **Polymorphic ports**: a node type may declare type variables with a
   constraint class (`Numeric`, `Vector`, `Interpolable`, `Any`). Each
@@ -139,7 +144,7 @@ interface (`wit/livspeil-node.wit`).
 
 ## 8. Core nodes
 
-55 spec files; `docs/nodes.md` is the generated reference.
+61 spec files; `docs/nodes.md` is the generated reference.
 
 | Group | Nodes |
 |---|---|
@@ -151,6 +156,7 @@ interface (`wit/livspeil-node.wit`).
 | table, curve | count, column, get, get_value, filter_text, sort; ramp |
 | fs | list_dir (the only node that reads the system) |
 | event | every, on_change, counter, toggle, latch, gate, select |
+| scene | shape, sun, point_light, camera, environment, merge |
 | structure | core.subnet, core.subnet.input, core.output, core.charm |
 
 `core.logic.select`, `core.math.lerp` and `core.curve.ramp` have polymorphic
@@ -221,7 +227,8 @@ with no imports, on wasmtime 48 LTS. Every call runs in a fresh instance
 with fuel, memory and stack limits and canonical NaNs. Ports: Float, Int,
 Bool, Vec2/3/4, Color, String. Ids are namespaced outside `core.*`.
 
-**Reserved**: a Bevy adapter mapping cooked `Scene` outputs to ECS (P2).
+**Planned**: `livspeil-world`, a Bevy adapter drawing cooked `Scene`
+outputs (viewport spec, V4).
 
 ## 12. Testing
 

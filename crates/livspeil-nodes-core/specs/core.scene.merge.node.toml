@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 Livspeil contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Node spec (kernel spec, section 9). The keys and ports above the first
+# [[tests]] are generated from the Rust NodeSpec by `cargo xtask node-specs`
+# and checked by crates/livspeil-nodes-core/tests/node_specs.rs; only
+# `description` and the [[tests]] are hand-written. Format: docs/nodes.md.
+
+id = "core.scene.merge"
+version = 1
+summary = "Put up to four scenes together"
+time_dependent = false
+reads_system = false
+description = '''
+The items of `a`, `b`, `c` and `d`, in that order; unconnected inputs are
+empty. Chain merges for more. A scene holds at most 1024 items; more is an
+error.
+'''
+
+[[inputs]]
+name = "a"
+type = "Scene"
+default = []
+
+[[inputs]]
+name = "b"
+type = "Scene"
+default = []
+
+[[inputs]]
+name = "c"
+type = "Scene"
+default = []
+
+[[inputs]]
+name = "d"
+type = "Scene"
+default = []
+
+[[outputs]]
+name = "scene"
+type = "Scene"
+
+[[tests]]
+name = "nothing connected is an empty scene"
+expect = { scene = [] }
+
+[[tests]]
+name = "in input order, whatever is skipped"
+inputs = { b = [{ item = "camera", position = [1.0, 1.0, 1.0], target = [0.0, 0.0, 0.0], fov = 45.0 }], d = [{ item = "sun", direction = [0.0, 1.0, 0.0], color = [1.0, 0.0, 0.0, 1.0], illuminance = 1.0 }] }
+expect = { scene = [{ item = "camera", position = [1.0, 1.0, 1.0], target = [0.0, 0.0, 0.0], fov = 45.0 }, { item = "sun", direction = [0.0, 1.0, 0.0], color = [1.0, 0.0, 0.0, 1.0], illuminance = 1.0 }] }

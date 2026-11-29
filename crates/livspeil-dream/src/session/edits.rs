@@ -5,6 +5,7 @@
 
 use livspeil_cmd::{Command, GroupId, Origin, delete_nodes};
 use livspeil_graph::NodeId;
+use livspeil_node_api::PortType;
 
 use super::Session;
 use crate::catalog::short_name;
@@ -179,11 +180,30 @@ impl Session {
     /// # Errors
     /// Why it cannot be added.
     pub fn add(&mut self, type_id: &str, position: [f64; 2]) -> Result<NodeId, String> {
+        self.add_typed(type_id, None, position)
+    }
+
+    /// [`Session::add`], giving the ports of an output `port_type`.
+    ///
+    /// # Errors
+    /// Why it cannot be added.
+    pub fn add_typed(
+        &mut self,
+        type_id: &str,
+        port_type: Option<PortType>,
+        position: [f64; 2],
+    ) -> Result<NodeId, String> {
         let id = NodeId::new();
-        let create = Command::CreateNode {
-            id,
-            type_id: type_id.to_owned(),
-            name: self.free_name(short_name(type_id)),
+        let (type_id, name) = (type_id.to_owned(), self.free_name(short_name(type_id)));
+        let create = match port_type {
+            None => Command::CreateNode { id, type_id, name },
+            Some(_) => Command::CreateNodeIn {
+                id,
+                parent: None,
+                type_id,
+                name,
+                port_type,
+            },
         };
         let place = Command::SetPosition {
             node: id,

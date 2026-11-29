@@ -107,6 +107,8 @@ impl fmt::Display for PortDirection {
 pub enum GraphError {
     /// No node type with this qualified id is registered.
     UnknownNodeType(String),
+    /// Values of this type are only computed by nodes, not set.
+    ComputedOnly(PortType),
     /// The name is empty.
     EmptyName,
     /// Another node already has this name.
@@ -214,6 +216,9 @@ impl fmt::Display for GraphError {
                 port,
                 direction,
             } => write!(f, "node {node} has no {direction} port '{port}'"),
+            GraphError::ComputedOnly(ty) => {
+                write!(f, "a {ty} is made by nodes and cannot be set on an input")
+            }
             GraphError::TypeMismatch { expected, found } => {
                 write!(f, "type mismatch: expected {expected}, found {found}")
             }
@@ -856,6 +861,10 @@ impl Graph {
         let (index, ty) = self.input_port(node, port)?;
         self.check_sources_editable(node)?;
         let found = value.port_type();
+        // A document could not keep it.
+        if found == PortType::Scene {
+            return Err(GraphError::ComputedOnly(found));
+        }
         let poly = self.check_poly_source(node, index, SourceKind::Value, found)?;
         let ty = poly.unwrap_or(ty);
         let value = value.coerce(ty).ok_or(GraphError::TypeMismatch {

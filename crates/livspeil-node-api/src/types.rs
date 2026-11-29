@@ -59,7 +59,8 @@ pub enum TypeClass {
     /// `Color` (colors interpolate in OKLab).
     Interpolable,
     /// Every type a [`Value`] can hold except `Event`: `Float`, `Int`,
-    /// `Bool`, `Vec2`, `Vec3`, `Vec4`, `Color`, `String`, `Table`, `Curve`.
+    /// `Bool`, `Vec2`, `Vec3`, `Vec4`, `Color`, `String`, `Table`, `Curve`,
+    /// `Scene`.
     Any,
 }
 
@@ -519,7 +520,7 @@ mod tests {
         assert!(TypeClass::Interpolable.contains(PortType::Color));
         assert!(!TypeClass::Interpolable.contains(PortType::Int));
         let any: Vec<PortType> = TypeClass::Any.members().collect();
-        assert_eq!(any.len(), 10, "{any:?}");
+        assert_eq!(any.len(), 11, "{any:?}");
         assert!(!TypeClass::Any.contains(PortType::Text));
     }
 
