@@ -24,11 +24,11 @@ use crate::curve;
 use crate::geom::{Affine, Rect};
 use crate::list::{
     Backdrop, BorderWidth, CornerStyle, Curve, DisplayList, Fill, Glyphs, GradientStop,
-    HighlightKind, MAX_GRADIENT_STOPS, Primitive, Quad, Radii, Shadow,
+    HighlightKind, MAX_GRADIENT_STOPS, Primitive, Quad, Radii, Shadow, Surface,
 };
 use crate::record::{
     BackdropRecord, CurveRecord, Family, GradientRecord, InstanceRef, MAX_SLOT, PROPERTY_BYTES,
-    Property, QuadRecord, SLOT_BYTES, ShadowRecord, Slot, SpriteRecord, fill_kind,
+    Property, QuadRecord, SLOT_BYTES, ShadowRecord, Slot, SpriteRecord, SurfaceRecord, fill_kind,
 };
 use crate::shade;
 
@@ -64,6 +64,21 @@ pub struct BlurPlan {
     pub region: [u32; 4],
 }
 
+/// The most pixels a surface is asked for along one side.
+pub const MAX_SURFACE_SIZE: u32 = 16_384;
+
+/// A surface a frame shows, and the size in physical pixels its texture
+/// should have to be drawn one to one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurfaceRequest {
+    /// Which surface.
+    pub id: u64,
+    /// Width in physical pixels, at least 1.
+    pub width: u32,
+    /// Height in physical pixels, at least 1.
+    pub height: u32,
+}
+
 /// Deepest blur pyramid (1/64 resolution).
 pub const MAX_BLUR_LEVELS: u32 = 6;
 
@@ -82,6 +97,14 @@ pub enum Op {
         /// Vertices per instance: 6, or for a run of curves 6 times the
         /// most segments any of them has.
         vertices: u32,
+    },
+    /// Draw instance `instance` with the surface pipeline and the texture
+    /// of the requested surface, or as its placeholder without one.
+    Surface {
+        /// The surface's instance.
+        instance: u32,
+        /// What is shown, and how large.
+        request: SurfaceRequest,
     },
     /// Blur the target under a backdrop (if `blur` is set), then composite
     /// instance `instance` with the backdrop pipeline.
@@ -129,6 +152,14 @@ impl Frame {
         self.records.clear();
         self.properties.clear();
         self.ops.clear();
+    }
+
+    /// The surfaces the frame shows, in draw order.
+    pub fn surfaces(&self) -> impl Iterator<Item = SurfaceRequest> + '_ {
+        self.ops.iter().filter_map(|op| match op {
+            Op::Surface { request, .. } => Some(*request),
+            _ => None,
+        })
     }
 
     /// Number of draw calls the GPU backend issues (instanced draws plus
@@ -383,6 +414,7 @@ impl Encoder<'_> {
                 Primitive::Backdrop(b) => self.backdrop(index, b)?,
                 Primitive::Glyphs(g) => self.glyphs(index, g)?,
                 Primitive::Curve(c) => self.curve(index, c)?,
+                Primitive::Surface(s) => self.surface(index, s)?,
                 // Typed hook: images draw nothing yet.
                 Primitive::Image(_) => {}
             }
@@ -663,6 +695,46 @@ impl Encoder<'_> {
             }
             self.push_box(Family::Quad, record.to_slots());
         }
+        Ok(())
+    }
+
+    fn surface(&mut self, index: usize, s: &Surface) -> Result<(), RenderError> {
+        valid_rect(index, s.rect)?;
+        if !s.placeholder.to_array().iter().all(|v| v.is_finite()) {
+            return Err(invalid(index, "placeholder color is not finite"));
+        }
+        let Some(prop) = self.property(index, s.transform, s.clip, s.opacity)? else {
+            return Ok(());
+        };
+        let shape = Shape::new(s.rect, s.radii, s.corners);
+        let record = SurfaceRecord {
+            rect: shape.rect,
+            ext: shape.ext,
+            exps: shape.exps,
+            fill: self.colors.srgb_premul(s.placeholder),
+            prop: prop.index,
+            pad: [0; 3],
+        };
+        if !self.visible(
+            shade::shape_bounds(record.rect, &prop.data),
+            s.transform,
+            &prop,
+        ) {
+            return Ok(());
+        }
+        let side =
+            |units: f32| ((units * prop.data.ppu).round().max(1.0) as u32).min(MAX_SURFACE_SIZE);
+        let request = SurfaceRequest {
+            id: s.id,
+            width: side(s.rect.w),
+            height: side(s.rect.h),
+        };
+        // An op of its own: it binds its own texture.
+        self.flush();
+        let instance = self.frame.instances.len() as u32;
+        self.push(Family::Surface, record.to_slots());
+        self.frame.ops.push(Op::Surface { instance, request });
+        self.pending_start = self.frame.instances.len() as u32;
         Ok(())
     }
 
@@ -1036,7 +1108,7 @@ mod tests {
                     atlas,
                     vertices,
                 } => (start, end, atlas, vertices),
-                Op::Backdrop { .. } => panic!("no backdrops here"),
+                Op::Backdrop { .. } | Op::Surface { .. } => panic!("draws only here"),
             })
             .collect();
         let segments = (0..2)

@@ -381,6 +381,53 @@ impl Curve {
     }
 }
 
+/// A picture something else draws, filling a rounded rectangle. The
+/// renderer is given its texture by [`Renderer::set_surfaces`]; without one,
+/// and in the CPU reference, the placeholder color is drawn.
+///
+/// [`Renderer::set_surfaces`]: crate::Renderer::set_surfaces
+#[derive(Debug, Clone, PartialEq)]
+pub struct Surface {
+    /// Which texture.
+    pub id: u64,
+    /// Shape, in local coordinates; the texture covers it.
+    pub rect: Rect,
+    /// Corner radii.
+    pub radii: Radii,
+    /// Corner style.
+    pub corners: CornerStyle,
+    /// Drawn instead of a missing texture.
+    pub placeholder: Color,
+    /// Clip rectangle in logical screen coordinates.
+    pub clip: Option<Rect>,
+    /// Multiplies the picture's alpha.
+    pub opacity: f32,
+    /// Local-to-screen transform.
+    pub transform: Affine,
+}
+
+impl Surface {
+    /// An unrounded surface with no clip, full opacity and no transform.
+    pub fn new(id: u64, rect: Rect, placeholder: Color) -> Surface {
+        Surface {
+            id,
+            rect,
+            radii: Radii::default(),
+            corners: CornerStyle::default(),
+            placeholder,
+            clip: None,
+            opacity: 1.0,
+            transform: Affine::IDENTITY,
+        }
+    }
+}
+
+impl From<Surface> for Primitive {
+    fn from(s: Surface) -> Self {
+        Primitive::Surface(s)
+    }
+}
+
 /// An image or icon from a texture atlas. Placeholder: draws nothing yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Image {
@@ -407,6 +454,8 @@ pub enum Primitive {
     Glyphs(Glyphs),
     /// A stroked cubic Bezier.
     Curve(Curve),
+    /// An external picture.
+    Surface(Surface),
     /// An image (draws nothing yet).
     Image(Image),
 }
