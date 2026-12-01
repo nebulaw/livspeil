@@ -118,6 +118,11 @@ Round 15 (2026-11-28)
 - D76 The viewport spike passed (viewport spec, section 7.1): the viewport is Bevy. MIT-0 is allowed for dependencies.
 - D77 While the product is in development, work goes straight to `main`: no pull requests, and the `CI` and `Licenses` workflows are disabled on GitHub (they delayed every change). The local checks are the gate. Only the waiting is dropped: the quality bar is unchanged. REUSE is not checked meanwhile (new files still get SPDX headers). This lasts until the owner says to bring it back; see "Before production".
 - D78 Bevy is set aside for now: the work is a 2D editor of the workspace, not 3D rendering. `livspeil-world` and Dream's scene view are removed (last in commit `9cbd384`); Dream keeps the network, parameters and playbar. The `Scene` values and `core.scene.*` nodes stay in the kernel. Live Mode starts as its own app, `livspeil-live`, whose desktop is a black window and nothing else; what comes next is decided step by step by the owner.
+- D79 The desktop (`specs/livspeil-desk-spec-v0.md`) is system code, not a mock: a headless model (`livspeil-desk`) with commands, policy, layers and layouts, shown by `livspeil-live` now and by the Floor later. Clients are adversarial: they own their content and only ask.
+- D80 Floating (macOS-like) by default, Dwindle tiling (Hyprland) as an option, keyboard first. Layers, their order, grids and the Shell's placement and style are authorable; only the trusted band (lock screen, permission prompts, recording indicators) is fixed above everything.
+- D81 Window frames are drawn by the desktop, macOS-like, with two buttons on the right: arrange (click fills or restores, hover opens the arrange menu after 0.4 s) and close.
+- D82 The desktop modifier is Option in the app on macOS and Super on the Floor.
+- D83 One workspace by default, as on macOS; the person adds and removes more.
 
 ## Architecture overview
 - **Floor**: Smithay compositor (windows, input, outputs, XWayland, layer-shell, titlebars, shadows, rounded masks, blur, window tokens).

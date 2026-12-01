@@ -1,0 +1,243 @@
+<!--
+SPDX-FileCopyrightText: 2026 Livspeil contributors
+SPDX-License-Identifier: CC-BY-4.0
+-->
+
+# Livspeil desktop (v0)
+
+Status: **accepted** (2026-12-02, D79 to D83). Nothing here is built beyond
+the black window of D78. Roadmap P2, ahead of the Floor (P3).
+
+## 1. What it is for
+
+Live Mode is the desktop people use. It is built now, as an app
+(`livspeil-live`), so that it can be designed and lived with before the
+Floor exists. It is not a mock: the model, the policy, the layouts and the
+Shell built here are the ones the Floor will run. Only the backend changes.
+
+Done (for this spec) when, in the app, several windows can be opened,
+arranged by mouse and by keys, floated or tiled Hyprland-style with smooth
+motion, and placed by rules, all through one command bus that a client
+cannot misuse.
+
+## 2. Principles
+
+1. **Adversarial by default.** Every client is treated as hostile. It owns
+   its content and nothing else. It asks; the desktop's policy decides.
+2. **One model, many backends.** The desktop is a headless model with no
+   platform code. The app shows it in a winit window; the Floor will show it
+   on outputs with Wayland clients.
+3. **Every change is a command.** From the keys, the pointer, the Shell,
+   a client's request, a rule or (later) Dream Mode alike: one bus, with
+   the origin on each command, checked by policy, journaled.
+4. **Keyboard first.** Every action is a named command with a binding. The
+   pointer calls the same commands.
+5. **Fixed defaults, fluid everything.** Out of the box it behaves like
+   macOS. Layers, their order, grids, layouts and the Shell's placement and
+   style can all be authored. The one exception is the trusted band
+   (section 4).
+6. **Motion is part of the function.** Window moves are springs from
+   `motion.toml`, interruptible and retargetable, and they never re-render
+   a client.
+
+## 3. Where the code lives
+
+```
+livspeil-desk     headless model, commands, policy, layouts, rules.
+(GPL)             No UI, no platform. Tested like the kernel.
+      |
+Shell and chrome  window frames, the arrange menu, later the menubar and
+(Livspeil UI)     launcher: views that render the model and send commands.
+      |
+backend           livspeil-live: winit window, clients in process.
+                  livspeil-floor (later): Smithay, Wayland clients.
+```
+
+- `livspeil-desk` depends on no UI, windowing or GPU crate, like the
+  kernel crates. The Floor will depend on it.
+- The Shell and frames start inside `livspeil-live` and move to a crate of
+  their own when the Floor needs them.
+
+## 4. The model
+
+**Surfaces.** Anything the desktop shows: a window, a Shell panel, a popup.
+A surface has an id, an owner (a client), a role, the layer it is in, a
+rectangle, a state (floating, tiled, filled) and, for windows, a title and
+an app id.
+
+- Ids are unforgeable: generation-counted handles that the desktop hands
+  out. A stale or foreign id is refused, never reused silently.
+- A client can name only its own surfaces.
+
+**Layers.** An ordered stack of named layers, back to front. Each layer
+has a kind that says who may put surfaces in it and how they are placed:
+
+| Kind | Holds | Placed by |
+|---|---|---|
+| background | the desktop's backdrop (black now; the World later) | the desktop |
+| windows | application windows | the workspace's layout |
+| shell | menubar, launcher, panels | the Shell, anchored to edges |
+| overlay | notifications, transient system UI | the desktop |
+| user | anything an author adds | the author's grid or free placement |
+
+- The default stack is background, windows, shell, overlay.
+- Authors can add layers, reorder them, restyle them and put Shell pieces
+  in any of them. Several window layers are allowed (for example a pinned
+  layer above the normal one).
+- **The trusted band** sits above every layer and is not part of the
+  stack: lock screen, permission prompts, the indicator that an app is
+  recording. No author, scene or client can place anything above it,
+  restyle it or remove it. This is what makes the rest safe to open up.
+- On Linux the Floor maps these to wlr-layer-shell's background, bottom,
+  top and overlay for third-party Shell clients, and keeps its own layers
+  around them.
+
+**Workspaces.** Each has its own windows and its own layout. There is one
+by default, as on macOS; more are added and removed by the person (a
+command, a key, later the Shell). Removing one moves its windows to its
+neighbour. One output for now (the app window); several outputs come with
+the Floor.
+
+**Focus.** At most one window has the keyboard. Focus changes only by a
+user action, a rule, or the desktop closing the focused window. A client
+asking for focus gets an attention marker instead, never the focus.
+
+## 5. Commands and policy
+
+Every change is a command with an origin: `user`, `shell`, `client(id)`,
+`rule`, `author`.
+
+- Window commands: open, close, focus, raise, move, resize, fill,
+  restore, set state (float, tile), move to workspace, move to layer.
+- Layer and workspace commands: add, remove, reorder, switch.
+- **Client requests** are the only commands a client can send: set its
+  title and app id, ask for a size, ask for attention, close itself, open
+  a popup inside its own window. Everything else from a client is refused.
+- Policy runs before a command applies. Refusals are values (typed errors),
+  logged, and never crash the desktop.
+- Commands are journaled. Arrangement edits made in Dream Mode will be
+  undoable; focus changes in daily use are not undo steps.
+- A client that fails (panics, stops answering) is contained: its window
+  shows that it failed and can be closed. In the app, clients are our own
+  code in process; their boundary is message-shaped so they can move out of
+  process unchanged.
+
+## 6. Layouts
+
+A layout is a policy over one workspace: given its area, its windows and
+the focused one, it says where each window goes. Layouts are swappable
+behind one trait; adding one does not touch the core.
+
+- **Floating** (default): macOS behaviour. New windows open centred or
+  cascaded, keep their size, move and resize freely.
+- **Dwindle** (Hyprland's default): a new window splits the focused one's
+  space, alternating direction by aspect; resizing moves the split.
+  A window can be floated inside a tiled workspace and tiled back.
+- **Grid** (authored, later slice): named cells an author defines; windows
+  snap to cells, and rules assign them. Grids are data, not code.
+
+Changing layout or state animates every affected window with the `large`
+spring (`[overrides.windows]` in `motion.toml` already exists for this).
+Windows move as layers (frame pipeline 4.1): no client re-renders and no
+layout runs while they move.
+
+## 7. Window rules
+
+`~/.config/livspeil/desk/rules.toml`, strict like the other config files
+(an error names line and column; the last good rules stay), hot-reloaded:
+
+```toml
+[[rule]]
+match = { app_id = "terminal" }
+state = "tiled"
+workspace = 2
+
+[[rule]]
+match = { title = "Picture in picture" }
+state = "floating"
+size = [480, 270]
+layer = "pinned"
+```
+
+Rules run when a window opens and when its title or app id changes. A rule
+is a command with origin `rule`, checked by the same policy.
+
+## 8. Keys
+
+Every action is a keymap action in `keymap.toml`'s format, rebindable.
+`mod` is the desktop's modifier: Super on the Floor, Option in the app on
+macOS, where Cmd belongs to the system.
+
+| Action | Default |
+|---|---|
+| `desk.focus.left/right/up/down` | mod + arrows |
+| `desk.move.left/right/up/down` | mod + shift + arrows |
+| `desk.fill` (fill or restore) | mod + F |
+| `desk.float` (float or tile) | mod + V |
+| `desk.close` | mod + Q |
+| `desk.workspace.1..9` | mod + 1..9 (the first nine, if they exist) |
+| `desk.to_workspace.1..9` | mod + shift + 1..9 |
+| `desk.workspace.add` / `desk.workspace.remove` | mod + N / mod + shift + N |
+| `desk.workspace.next` / `desk.workspace.prev` | mod + ] / mod + [ |
+| `desk.layout.next` | mod + L |
+| `desk.cycle` / `desk.cycle_back` | mod + Tab / mod + shift + Tab |
+
+## 9. The window frame
+
+Drawn by the desktop, never by the client, so a client cannot imitate
+another's frame and every window looks alike.
+
+- macOS-like: continuous rounded corners, shadow, a title bar with the
+  title at the leading edge.
+- **Two buttons, on the right**: arrange, then close.
+  - **Arrange**: a click fills the window, a second click restores it.
+    Hovering for 0.4 s (configurable) opens the arrange menu, as macOS does on its green button:
+    fill, restore, left and right halves, quarters, centre, float or tile,
+    move to workspace. Every entry is a command with its key shown.
+  - **Close** asks the client to close. A client that does not answer in
+    time is offered to be closed by force.
+- Dragging the title bar moves the window; edges and corners resize it.
+  In a tiled workspace a drag swaps tiles, and a resize moves the split.
+- The focused window's frame is visibly distinct; one that asks for
+  attention is marked.
+
+## 10. Slices
+
+One piece of work each, on `main` when the checks pass.
+
+- **L1: one window.** `livspeil-desk` with surfaces, the default layers,
+  focus, the command bus and policy, tested headless. In the app, one
+  window with the frame of section 9 around an empty client: focus, move
+  by its title bar, raise, close, arrange click.
+- **L2: windows.** Several clients, stacking, keyboard focus and moving,
+  resizing, the arrange hover menu, a launcher key to open a test client.
+- **L3: dwindle and workspaces**, with the motion of section 6.
+- **L4: window rules.**
+- **L5: authored layers and grids** (section 4 and 6): adding and ordering
+  layers, defining grids, saved in a document Dream Mode will edit.
+- **L6: the Shell**: menubar first, then the launcher.
+
+The design system pass (`docs/design-critique.md`) runs alongside, on what
+these slices make visible.
+
+## 11. Testing
+
+- Core, headless: every command with its policy refusals; random command
+  sequences from random origins check the invariants: at most one focused
+  window and it exists; nothing is above the trusted band; a client's
+  command never changes another client's surface; stale ids are refused.
+- Layouts: dwindle and floating are pure functions, tested on their own.
+- App: `TestHost` flows (open, move, fill, close by pointer and by keys)
+  and goldens of the window, looked at.
+
+## 12. Decided (2026-12-02)
+
+1. The desktop model is system code reused by the Floor, not a mock (D79).
+2. Floating by default, Dwindle tiling as an option, keyboard first; layers,
+   their order, grids and the Shell are authorable, except the trusted band
+   (D80).
+3. The frame is drawn by the desktop, macOS-like, with two buttons on the
+   right: arrange (click fills or restores; hover opens the menu after
+   0.4 s, configurable) and close (D81).
+4. `mod` is Option in the app on macOS and Super on the Floor (D82).
+5. One workspace by default; the person adds and removes them (D83).
