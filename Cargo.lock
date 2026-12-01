@@ -2125,6 +2125,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "livspeil-desk"
+version = "0.0.0"
+
+[[package]]
 name = "livspeil-doc"
 version = "0.0.0"
 dependencies = [
@@ -2189,8 +2193,10 @@ dependencies = [
 name = "livspeil-live"
 version = "0.0.0"
 dependencies = [
+ "livspeil-desk",
  "livspeil-ui-core",
  "livspeil-ui-host-winit",
+ "livspeil-ui-layout",
  "livspeil-ui-paint",
  "livspeil-ui-theme",
 ]

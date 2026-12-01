@@ -31,7 +31,8 @@ Status: **Phase 0 (kernel) and Phase 1 (UI toolkit)**. This repository holds the
 | `crates/livspeil-ui-shot` | Headless screenshots of UI scenes and the golden-image diff harness |
 | `crates/livspeil-ui-host-winit` | Desktop host: winit window, wgpu surface and `PaintRenderer`, frame pacing, input, IME, cursors, clipboard and AccessKit (macOS first) |
 | `crates/livspeil-dream` | Dream Mode app, first slice: build or open a room, edit its graph and watch it run |
-| `crates/livspeil-live` | Live Mode as an app: the desktop in a window (for now black, nothing else) |
+| `crates/livspeil-desk` | The desktop as a headless model: layers, clients, surfaces, focus, commands and policy (`specs/livspeil-desk-spec-v0.md`) |
+| `crates/livspeil-live` | Live Mode as an app: the desktop in a window |
 | `crates/livspeil-ui-gallery` | Component gallery: every widget, material, the type scale and motion settings, live (app and headless pages) |
 | `sdk/python` | Python SDK for scripts (MPL-2.0, standard library only) |
 | `xtask` | Project automation (`cargo xtask check`) |
@@ -324,8 +325,11 @@ under another name first (Ctrl+Shift+S).
 cargo run --release -p livspeil-live
 ```
 
-A window with a black desktop and nothing else, the first step of Live Mode
-(D78).
+The desktop (`specs/livspeil-desk-spec-v0.md`) on a black backdrop, with
+one empty window. Drag its title bar to move it; a press anywhere on it
+focuses and raises it. On the right of the title bar, **arrange** fills the
+desktop with the window and restores it, and **close** closes it. Keys:
+Option+F (fill or restore) and Option+Q (close) on macOS, Super on Linux.
 
 ## Try the gallery
 

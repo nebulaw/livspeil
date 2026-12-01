@@ -1,36 +1,65 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `livspeil-live`: Live Mode in a window. For now the desktop is a black
-//! background and nothing else.
+//! `livspeil-live`: Live Mode in a window (`specs/livspeil-desk-spec-v0.md`).
+//! The desktop is the model of `livspeil-desk`, shown over a black
+//! backdrop, with one empty window to begin with.
+
+mod client;
+mod frame;
+mod keys;
+mod live;
+mod view;
 
 use std::process::ExitCode;
 
-use livspeil_ui_core::{App, Element, Render, ViewContext, div};
+use livspeil_desk::{Launch, Rect};
+use livspeil_ui_core::App;
 use livspeil_ui_host_winit::{HostOptions, PaintRenderer, Titlebar, run};
 use livspeil_ui_paint::{FontSystem, PaintBridge};
-use livspeil_ui_theme::Color;
 
-/// The desktop: black, filling the window.
-#[derive(Debug)]
-struct Desktop;
+use client::Blank;
+use live::Live;
+use view::DesktopView;
 
-impl Render for Desktop {
-    fn render(&mut self, _cx: &mut ViewContext<'_, Self>) -> Element {
-        div().name("desktop").w_full().h_full().bg(Color::BLACK)
-    }
-}
+const SIZE: (f32, f32) = (1280.0, 800.0);
 
 fn main() -> ExitCode {
     let mut app = App::new();
     let renderer = PaintRenderer::for_theme(PaintBridge::new(FontSystem::new()), app.theme());
-    let desktop = app.new_view(Desktop);
+    renderer.install_measurer(&mut app);
+    let mut keymap = app.keymap().clone();
+    keymap.extend(&keys::keymap());
+    app.set_keymap(keymap);
+
+    // On macOS the content goes under the native titlebar, whose buttons
+    // stay at the top left: the desktop keeps that strip free.
+    let inset = if cfg!(target_os = "macos") {
+        Titlebar::MACOS_INSET
+    } else {
+        0.0
+    };
+    let mut live = Live::new(Rect::new(0.0, inset, SIZE.0, SIZE.1 - inset));
+    if let Err(e) = live.launch(Launch::User, Box::new(Blank)) {
+        eprintln!("livspeil-live: {e}");
+    }
+    let live = app.new_model(live);
+    let desktop = app.new_view(DesktopView::new(live, inset));
     app.set_root(desktop);
-    // On macOS the content goes under the native titlebar and its title is
-    // hidden, so only the traffic lights are over the black.
+    // Once laid out, the desktop takes the keyboard so its keys work.
+    app.animate(desktop.id(), "focus", |app, _| {
+        let Some(root) = app.find("desktop") else {
+            return true;
+        };
+        if app.focused().is_none() {
+            app.focus(root);
+        }
+        false
+    });
+
     let options = HostOptions::default()
         .title("Livspeil")
-        .size(1280.0, 800.0)
+        .size(f64::from(SIZE.0), f64::from(SIZE.1))
         .titlebar(Titlebar::Hidden);
     match run(app, renderer, options) {
         Ok(()) => ExitCode::SUCCESS,

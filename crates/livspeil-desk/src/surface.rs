@@ -1,0 +1,110 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Surfaces: what the desktop shows for a client.
+
+use crate::geometry::Rect;
+use crate::id::{ClientId, SurfaceId};
+use crate::layer::LayerId;
+
+/// What a surface is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Role {
+    /// An application window, with a frame drawn by the desktop.
+    Window,
+}
+
+/// How a window is placed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WindowState {
+    /// Where it was put, at its own size.
+    Floating,
+    /// Filling the workspace; `restore` is where it was before.
+    Filled {
+        /// The rectangle it returns to.
+        restore: Rect,
+    },
+}
+
+/// A surface on the desktop.
+#[derive(Clone, Debug)]
+pub struct Surface {
+    pub(crate) id: SurfaceId,
+    pub(crate) owner: ClientId,
+    pub(crate) role: Role,
+    pub(crate) layer: LayerId,
+    pub(crate) rect: Rect,
+    pub(crate) state: WindowState,
+    pub(crate) title: String,
+    pub(crate) app_id: String,
+    pub(crate) attention: bool,
+    pub(crate) closing: bool,
+}
+
+impl Surface {
+    /// Its handle.
+    #[must_use]
+    pub fn id(&self) -> SurfaceId {
+        self.id
+    }
+
+    /// The client that shows it.
+    #[must_use]
+    pub fn owner(&self) -> ClientId {
+        self.owner
+    }
+
+    /// What it is for.
+    #[must_use]
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
+    /// The layer it is in.
+    #[must_use]
+    pub fn layer(&self) -> LayerId {
+        self.layer
+    }
+
+    /// Where it is, frame included, in output coordinates.
+    #[must_use]
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
+    /// How it is placed.
+    #[must_use]
+    pub fn state(&self) -> WindowState {
+        self.state
+    }
+
+    /// Whether it fills the workspace.
+    #[must_use]
+    pub fn is_filled(&self) -> bool {
+        matches!(self.state, WindowState::Filled { .. })
+    }
+
+    /// The title its client gave it.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// The application id its client gave it, for rules.
+    #[must_use]
+    pub fn app_id(&self) -> &str {
+        &self.app_id
+    }
+
+    /// Whether its client asked for attention since it last had focus.
+    #[must_use]
+    pub fn wants_attention(&self) -> bool {
+        self.attention
+    }
+
+    /// Whether its client was asked to close it and has not answered.
+    #[must_use]
+    pub fn is_closing(&self) -> bool {
+        self.closing
+    }
+}
