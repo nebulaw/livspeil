@@ -134,7 +134,12 @@ impl Toggle {
                     .key("thumb")
                     .absolute(Rect::new(inset, inset, thumb, thumb))
                     .rounded(thumb / 2.0)
-                    .bg(Color::WHITE)
+                    // Readable on any accent, light or dark.
+                    .bg(if self.on {
+                        style::on_color(fill).with_alpha(1.0)
+                    } else {
+                        Color::WHITE
+                    })
                     .translate(Vec2::new(if self.on { travel } else { 0.0 }, 0.0))
                     .transition(MotionClass::Micro)
                     .hit_test(false),
@@ -333,7 +338,7 @@ fn radio_indicator(theme: &Theme, selected: bool, disabled: bool) -> Element {
                 .key("dot")
                 .absolute(Rect::new((s - dot) / 2.0, (s - dot) / 2.0, dot, dot))
                 .rounded(dot / 2.0)
-                .bg(Color::WHITE)
+                .bg(style::on_color(accent).with_alpha(1.0))
                 .opacity(if selected { 1.0 } else { 0.0 })
                 .scale(if selected { 1.0 } else { 0.4 })
                 .transition(MotionClass::Micro)

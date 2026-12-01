@@ -123,6 +123,7 @@ Round 15 (2026-11-28)
 - D81 Window frames are drawn by the desktop, macOS-like, with two buttons on the right: arrange (click fills or restores, hover opens the arrange menu after 0.4 s) and close.
 - D82 The desktop modifier is Option in the app on macOS and Super on the Floor.
 - D83 One workspace by default, as on macOS; the person adds and removes more.
+- D84 Default colours are black or near black and never tinted: surfaces, windows, frames and the desktop use chroma 0 (D59), from pure black up only a few small steps. This rejects the lighter grey ramp proposed in `docs/design-critique.md`, item 1. The accent and the focus ring are neutral too: near white in dark, near black in light. Colour stays only for danger, warning and success, for port types in the node canvas, and for what authors choose.
 
 ## Architecture overview
 - **Floor**: Smithay compositor (windows, input, outputs, XWayland, layer-shell, titlebars, shadows, rounded masks, blur, window tokens).
