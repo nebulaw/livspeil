@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Livspeil contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[package]
+name = "livspeil-live"
+description = "Livspeil Live Mode, as an app: the desktop in a window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-or-later"
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+livspeil-ui-core = { path = "../livspeil-ui-core" }
+livspeil-ui-host-winit = { path = "../livspeil-ui-host-winit" }
+livspeil-ui-paint = { path = "../livspeil-ui-paint" }
+livspeil-ui-theme = { path = "../livspeil-ui-theme" }
+
+[lints]
+workspace = true
