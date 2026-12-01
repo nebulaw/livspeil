@@ -187,6 +187,8 @@ Remove the ignores when an `accesskit_unix` release builds on zbus 6.
 
 ## Bevy takes over the device's error callbacks
 
+(Kept for when Bevy returns: `livspeil-world` is removed by D78.)
+
 **What happens.** Bevy, given a device to render with, installs its own
 uncaptured-error and device-lost callbacks, replacing any the owner had, and
 by default quits the application on any GPU error, whoever caused it (Bevy

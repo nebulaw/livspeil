@@ -13,7 +13,6 @@
 //!   instance alike. No UI.
 //! - [`arrange`]: positions for nodes that have none. No UI.
 //! - [`canvas`]: the session as a node canvas model.
-//! - [`scene_view`]: the 3D picture of the room and where it is seen from.
 //! - [`app`]: the window's views.
 
 #![forbid(unsafe_code)]
@@ -25,7 +24,6 @@ pub mod catalog;
 pub mod edit;
 pub mod inspect;
 pub mod rooms;
-pub mod scene_view;
 pub mod session;
 pub mod shown;
 

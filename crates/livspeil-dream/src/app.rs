@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The window: a bar of edit and file buttons, the panes (scene view,
-//! parameters, network) and the playbar.
+//! The window: a bar of edit and file buttons, the panes (network and
+//! parameters) and the playbar.
 
 mod add;
 mod files;
@@ -21,7 +21,6 @@ use livspeil_ui_widgets::keymap::actions::MAXIMIZE_PANE;
 use livspeil_ui_widgets::{CardMetrics, Env, NodeCanvas, PaneView, Picker, ScrollView};
 
 use crate::canvas::Editor;
-use crate::scene_view::{self, Buttons, SceneSource, SceneView, View3d};
 use crate::session::Session;
 use files::{Files, Then};
 use inspector::Inspector;
@@ -46,20 +45,12 @@ pub struct Mounted {
     pub editor: Model<Editor>,
     /// The node canvas.
     pub canvas: View<NodeCanvas<Editor>>,
-    /// The scene view, parameters and network panes.
+    /// The network and parameters panes.
     pub panes: View<PaneView>,
-    /// Where the scene view looks from.
-    pub view3d: Model<View3d>,
     files: Files,
 }
 
 impl Mounted {
-    /// What draws the scene view's pictures, for the host.
-    #[must_use]
-    pub fn surfaces(&self) -> SceneSource {
-        SceneSource::new(self.editor, self.view3d)
-    }
-
     /// Whether the window may close now. With unsaved changes it may not:
     /// a dialog asks, and closes the window itself if so answered.
     pub fn may_close(&self, app: &mut App) -> bool {
@@ -73,11 +64,6 @@ pub fn keymap() -> Keymap {
     let mut km = Keymap::default();
     // The widget keymap binds undo and redo only inside text fields, which
     // keep their own: these reach the window from everywhere else.
-    for keys in ["f", "home"] {
-        if let Ok(k) = Keystroke::parse(keys) {
-            km.bind(k, scene_view::FRAME_ALL, Some(scene_view::CONTEXT));
-        }
-    }
     // Shift+A types an A elsewhere: only the canvas takes it. Space, held,
     // pans there.
     if let Ok(k) = Keystroke::parse("shift-a") {
@@ -262,12 +248,7 @@ pub fn mount(app: &mut App, env: &Env, session: Session, folder: PathBuf) -> Mou
             .label("Inspector")
             .focusable(false),
     );
-    let view3d = app.new_model(View3d::default());
-    let scene = workspace::Scene {
-        view: app.new_view(SceneView::new(editor, view3d)),
-        buttons: app.new_view(Buttons::new(editor, view3d)),
-    };
-    let panes = app.new_view(workspace::panes(env, scene, picker, canvas, inspector));
+    let panes = app.new_view(workspace::panes(env, picker, canvas, inspector));
     let window = app.new_view(Window {
         editor,
         picker,
@@ -296,7 +277,6 @@ pub fn mount(app: &mut App, env: &Env, session: Session, folder: PathBuf) -> Mou
         editor,
         canvas,
         panes,
-        view3d,
         files,
     }
 }

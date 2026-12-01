@@ -5,9 +5,11 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Livspeil 3D viewport (v0)
 
-Status: **accepted** (2026-11-29, D71–D76). The spike (V0) passed (section
-7.1) and all four slices, V1 to V4, are built (section 7.2).
-Roadmap P2.
+Status: **set aside** (D78, 2026-12-01). Accepted 2026-11-29 (D71–D76); the
+spike (V0) passed (section 7.1) and V1 to V4 were built (section 7.2). D78
+removed `livspeil-world` and Dream's scene view; they are in git history up
+to commit `9cbd384`. The `Surface` primitive (V2) and the scene nodes (V3)
+remain. Roadmap P2.
 
 ## 1. What it is for
 

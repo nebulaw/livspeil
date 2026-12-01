@@ -31,6 +31,7 @@ Status: **Phase 0 (kernel) and Phase 1 (UI toolkit)**. This repository holds the
 | `crates/livspeil-ui-shot` | Headless screenshots of UI scenes and the golden-image diff harness |
 | `crates/livspeil-ui-host-winit` | Desktop host: winit window, wgpu surface and `PaintRenderer`, frame pacing, input, IME, cursors, clipboard and AccessKit (macOS first) |
 | `crates/livspeil-dream` | Dream Mode app, first slice: build or open a room, edit its graph and watch it run |
+| `crates/livspeil-live` | Live Mode as an app: the desktop in a window (for now black, nothing else) |
 | `crates/livspeil-ui-gallery` | Component gallery: every widget, material, the type scale and motion settings, live (app and headless pages) |
 | `sdk/python` | Python SDK for scripts (MPL-2.0, standard library only) |
 | `xtask` | Project automation (`cargo xtask check`) |
@@ -82,8 +83,7 @@ with different parameters, printed through four `core.output` nodes.
 [`examples/lit-room.room`](examples/lit-room.room/room.kdl) describes a room
 to look at: shapes, a sun that crosses the sky, a lamp, a camera and the
 surroundings, merged into a `Scene` output (`core.scene.*`), which `cook`
-prints item by item and Dream Mode draws in its scene view
-(`specs/livspeil-viewport-spec-v0.md`).
+prints item by item (`specs/livspeil-viewport-spec-v0.md`).
 
 File-system nodes (`core.fs.list_dir`) see the room package (or
 `--fs-root DIR`) and nothing outside it. A run lists each folder once (a
@@ -300,14 +300,10 @@ Rooms are kept in `~/Livspeil` (set `LIVSPEIL_ROOMS` to move it): **Open**
 (Ctrl+O) lists them and also takes a typed path, and "save as" puts a name
 given alone there.
 
-The window has a 3D scene view on the left, the selected node's
-parameters over the node network on the right, and the transport along the
-bottom. Drag the lines between panes to resize them; Ctrl+B maximizes the
-pane under the pointer.
-
-In the scene view, drag to orbit, Shift+drag to pan and scroll to zoom; **F**
-frames everything and **Room camera** returns to the room's own. Try it with
-`examples/lit-room.room`.
+The window has the node network on the left, the selected node's
+parameters on the right, and the transport along the bottom. Drag the line
+between the panes to resize them; Ctrl+B maximizes the pane under the
+pointer. (The 3D scene view is set aside for now, D78.)
 
 Press **Play**, select a node (`lamp_color` shows its color change through a
 simulated day), pan with middle drag or two fingers and zoom with Ctrl+scroll.
@@ -321,6 +317,15 @@ Ctrl+Shift+Z undo and redo. Ctrl+S saves into the room file, Ctrl+Shift+S
 saves as a new room folder, Ctrl+N starts a new room
 (`specs/livspeil-dream-spec-v0.md`). Work on a copy of an example, or save it
 under another name first (Ctrl+Shift+S).
+
+## Try Live Mode
+
+```sh
+cargo run --release -p livspeil-live
+```
+
+A window with a black desktop and nothing else, the first step of Live Mode
+(D78).
 
 ## Try the gallery
 
