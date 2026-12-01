@@ -1,0 +1,63 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Why the desktop refused a change.
+
+use std::fmt;
+
+use crate::id::{ClientId, SurfaceId};
+
+/// A refused command or request. The desktop is unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The client is not connected (or its handle is stale).
+    UnknownClient(ClientId),
+    /// The surface does not exist (or its handle is stale).
+    UnknownSurface(SurfaceId),
+    /// The surface belongs to another client.
+    NotOwner {
+        /// Who asked.
+        client: ClientId,
+        /// What it named.
+        surface: SurfaceId,
+    },
+    /// The desktop already has as many clients as it allows.
+    TooManyClients,
+    /// The client already has as many surfaces as it may.
+    TooManySurfaces(ClientId),
+    /// A title or application id is longer than allowed.
+    TextTooLong {
+        /// Its length in bytes.
+        len: usize,
+        /// The limit.
+        max: usize,
+    },
+    /// A size or position that is not finite, or not above zero.
+    InvalidGeometry,
+    /// A filled window cannot be moved; restore it first.
+    Filled(SurfaceId),
+    /// No layer can take a window.
+    NoWindowLayer,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refused::UnknownClient(c) => write!(f, "{c} is not connected"),
+            Refused::UnknownSurface(s) => write!(f, "{s} does not exist"),
+            Refused::NotOwner { client, surface } => {
+                write!(f, "{surface} does not belong to {client}")
+            }
+            Refused::TooManyClients => write!(f, "too many clients"),
+            Refused::TooManySurfaces(c) => write!(f, "{c} has too many surfaces"),
+            Refused::TextTooLong { len, max } => {
+                write!(f, "text of {len} bytes is longer than {max}")
+            }
+            Refused::InvalidGeometry => write!(f, "size or position is not valid"),
+            Refused::Filled(s) => write!(f, "{s} fills the workspace"),
+            Refused::NoWindowLayer => write!(f, "no layer takes windows"),
+        }
+    }
+}
+
+impl std::error::Error for Refused {}

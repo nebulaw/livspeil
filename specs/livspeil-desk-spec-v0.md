@@ -208,7 +208,9 @@ One piece of work each, on `main` when the checks pass.
 - **L1: one window.** `livspeil-desk` with surfaces, the default layers,
   focus, the command bus and policy, tested headless. In the app, one
   window with the frame of section 9 around an empty client: focus, move
-  by its title bar, raise, close, arrange click.
+  by its title bar, raise, close, arrange click. Built: `livspeil-desk`,
+  and `livspeil-live` with the `Blank` client; mod+F and mod+Q too.
+  Not yet: resizing by edges (L2), the arrange menu (L2).
 - **L2: windows.** Several clients, stacking, keyboard focus and moving,
   resizing, the arrange hover menu, a launcher key to open a test client.
 - **L3: dwindle and workspaces**, with the motion of section 6.
