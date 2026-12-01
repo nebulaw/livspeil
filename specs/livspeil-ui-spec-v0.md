@@ -94,7 +94,7 @@ speed = 1.2
 - **Type** (Inter): 11, 12, 13, 15, 17, 22, 28; weights 400, 500, 600; Simple density uses 13/15 body, Pro density 12/13 with tighter rows.
 - **Row heights**: Simple 32, Pro 24.
 - **Icon sizes**: 14, 16, 20, 24.
-- **Color roles (dark-first, OKLCH)**: `surface.0..3` neutral (chroma 0): dark L ~0.10, 0.15, 0.19, 0.23; light #FAFAFA then L ~0.95, 0.92, 0.89 (D59, D62). `text.primary/secondary/tertiary` (high, 62%, 42% alpha), `accent` (adaptive from the scene/wallpaper, clamped for contrast), `danger`, `warning`, `success`, `focus-ring`.
+- **Color roles (dark-first, OKLCH)**: `surface.0..3` neutral (chroma 0): dark L ~0.10, 0.15, 0.19, 0.23; light #FAFAFA then L ~0.95, 0.92, 0.89 (D59, D62). `text.primary/secondary/tertiary` (high, 62%, 42% alpha), `accent` (neutral by D84: near white in dark, near black in light; clamped for contrast), `danger`, `warning`, `success`, `focus-ring`.
 - **Elevation** (shadow stacks): e1 `0 1 2` + low alpha; e2 `0 4 12` + `0 1 2`; e3 `0 12 32` + `0 2 6`; e4 `0 24 64` + `0 4 12`. Always two layers: ambient plus contact.
 
 ## 8. Materials

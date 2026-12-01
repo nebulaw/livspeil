@@ -157,11 +157,12 @@ impl ColorRoles {
             text_primary: text.with_alpha(0.92),
             text_secondary: text.with_alpha(0.62),
             text_tertiary: text.with_alpha(0.42),
-            accent: Color::oklch(0.68, 0.16, 255.0, 1.0),
+            // Neutral accent and focus: near white, no hue (D84).
+            accent: Color::oklch(0.90, 0.0, 0.0, 1.0),
             danger: Color::oklch(0.66, 0.20, 25.0, 1.0),
             warning: Color::oklch(0.80, 0.15, 80.0, 1.0),
             success: Color::oklch(0.72, 0.15, 150.0, 1.0),
-            focus_ring: Color::oklch(0.74, 0.15, 255.0, 0.9),
+            focus_ring: Color::oklch(0.92, 0.0, 0.0, 0.85),
         }
     }
 
@@ -180,11 +181,12 @@ impl ColorRoles {
             text_primary: text.with_alpha(0.90),
             text_secondary: text.with_alpha(0.62),
             text_tertiary: text.with_alpha(0.42),
-            accent: Color::oklch(0.56, 0.18, 255.0, 1.0),
+            // Neutral accent and focus: near black, no hue (D84).
+            accent: Color::oklch(0.22, 0.0, 0.0, 1.0),
             danger: Color::oklch(0.56, 0.21, 25.0, 1.0),
             warning: Color::oklch(0.68, 0.16, 70.0, 1.0),
             success: Color::oklch(0.58, 0.15, 150.0, 1.0),
-            focus_ring: Color::oklch(0.58, 0.17, 255.0, 0.9),
+            focus_ring: Color::oklch(0.25, 0.0, 0.0, 0.85),
         }
     }
 }

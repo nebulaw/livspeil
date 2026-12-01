@@ -11,7 +11,7 @@ transform [1 0 0 1 0 -80]
 pop
 transform [1 0 0 1 0 -144]
   quad toast 164,308 340x56 r=12 fill=oklch(0.92 0 0 / 0.5) border=1 oklch(1 0 0 / 0.06) shadow=E3 material=Glass blur=16
-  quad dot 176,332 8x8 r=4 fill=oklch(0.56 0.18 255 / 1)
+  quad dot 176,332 8x8 r=4 fill=oklch(0.22 0 0 / 1)
   text title 192,319 206x17 "Moved" size=13 weight=600 color=oklch(0.16 0 0 / 0.9)
   text message 192,336 206x17 "Moved 3 Charms to Kitchen" size=13 color=oklch(0.16 0 0 / 0.62)
   text label 426,328 29x17 "Undo" size=13 color=oklch(0.16 0 0 / 0.9)
