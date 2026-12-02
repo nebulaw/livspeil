@@ -16,8 +16,9 @@ pub(crate) const FLOAT: &str = "desk.float";
 /// Open a new window (a test client, until there is a launcher).
 pub(crate) const LAUNCH: &str = "desk.launch";
 
-/// The desktop modifier, as `keymap.toml` writes it.
-const MOD: &str = if cfg!(target_os = "macos") {
+/// The desktop modifier, as `keymap.toml` writes it: `alt` (Option) on
+/// macOS, `super` elsewhere.
+pub const MOD: &str = if cfg!(target_os = "macos") {
     "alt"
 } else {
     "super"

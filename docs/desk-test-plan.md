@@ -1,0 +1,251 @@
+<!--
+SPDX-FileCopyrightText: 2026 Livspeil contributors
+SPDX-License-Identifier: CC-BY-4.0
+-->
+
+# Desktop test plan
+
+Every case of the desktop (`specs/livspeil-desk-spec-v0.md`): what a person
+or a program does, and what must happen. Each case has an id. Cases A to J
+and Z are automated; the test of a case starts with its id
+(`a03_…`, `j12_…`). Section M is for the owner, in a real window, because
+it is about how it feels.
+
+Run all automated cases:
+
+```sh
+cargo test -p livspeil-desk -p livspeil-live
+PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper random search
+```
+
+| Where | What |
+|---|---|
+| `crates/livspeil-desk/tests/clients.rs` | A, B, C |
+| `crates/livspeil-desk/tests/placing.rs` | D, E, F |
+| `crates/livspeil-desk/tests/tiling.rs` | G, H |
+| `crates/livspeil-desk/tests/rules.rs` | I |
+| `crates/livspeil-desk/tests/invariants.rs` | Z |
+| `crates/livspeil-live/tests/app.rs` | J (the window, headless) |
+
+The area in the tests is 1200 by 800, so tiles lie inside
+(8, 8, 1184, 784) with 8 px gaps.
+
+## A. Starting and the screen
+
+| Id | Situation | Expected |
+|---|---|---|
+| A01 | The desktop starts | One floating workspace; layers background, windows, shell, overlay; nothing focused |
+| A02 | The first app opens a 600×400 window | Centred, focused, floating |
+| A03 | The screen gets smaller (a window resized, a monitor changed) | Floating windows stay reachable, filled ones fill the new area, tiles lay out again |
+| A04 | The backend reports a screen of no size, NaN or infinity | Refused; the area stays |
+| A05 | An app asks for 10×10 or 9000×9000 | 200×120 (the smallest), or the whole area |
+
+## B. Opening windows
+
+| Id | Situation | Expected |
+|---|---|---|
+| B01 | You open a terminal, then an editor | Each takes the focus as it opens |
+| B02 | A chat app opens a window by itself while you type | It asks for attention and does not take the focus; with nothing focused it may |
+| B03 | Two windows of the same size open | The second is 28 px down and right of the first |
+| B04 | An app you started opens a second window later | It asks for attention, never takes the focus |
+| B05 | An app asks for a window of NaN, 0, negative or infinite size | Refused, nothing is made, nothing journaled |
+| B06 | A title or app id of 257 bytes | Refused; 256 is fine |
+| B07 | An app opens a 65th window | Refused |
+| B08 | A 257th app connects | Refused |
+| B09 | A window opens on a tiled workspace | It is a tile |
+
+## C. Apps that misbehave
+
+| Id | Situation | Expected |
+|---|---|---|
+| C01 | An app tries to retitle, resize, mark or close another app's window (for example to make it read "Bank login") | Refused (`NotOwner`); the window is unchanged |
+| C02 | An app uses the handle of a window that closed after a new window took its slot | Refused; the new window has a different handle |
+| C03 | An app quits or crashes | Its windows go, the focus moves to the front window, its handle is refused after |
+| C04 | An app asks for attention again and again | Its window is marked; the focus never moves |
+| C05 | An app retitles its window 10,000 times at once | At most one change event per window per batch |
+| C06 | 3,000 changes in a session | The journal keeps the last 1,024 |
+| C07 | You close a window | Only its app is asked; the window stays, marked closing, until the app answers |
+| C08 | You force a window closed | It goes without asking |
+| C09 | An app asks for a size: floating, filled, tiled | Floating: fitted and kept reachable. Filled: kept for when it is restored. Tiled: ignored, the layout decides |
+| C10 | A command that is refused | Nothing changes, nothing is journaled, no events |
+
+## D. Focus and the stack
+
+| Id | Situation | Expected |
+|---|---|---|
+| D01 | You focus a window behind another | It comes to the front |
+| D02 | You close the focused window, then the others | The front window takes the focus each time; at the end nothing is focused |
+| D03 | mod+arrow with one window straight ahead and a nearer one at a slant | The one straight ahead |
+| D04 | mod+arrow towards nothing | The focus stays |
+| D05 | Apps open windows by themselves and you close the focused one | The front window takes the focus; shown windows are never left without it |
+| D06 | mod+Tab three times with three windows | Each comes forward in turn |
+| D07 | mod+Shift+Tab | The focused window goes to the back; the new front one takes the focus |
+| D08 | mod+Tab with one window | Nothing changes |
+| D09 | You focus a window that asked for attention | The mark goes |
+
+## E. Moving floating windows
+
+| Id | Situation | Expected |
+|---|---|---|
+| E01 | You drag a window far off any edge | 64 px stay on the screen sideways; the title bar stays on it |
+| E02 | Moving a filled or a tiled window; moving to NaN | Refused (`Filled`, `Tiled`, invalid) |
+| E03 | The preview of a move | Is exactly where the move ends |
+| E04 | Resized smaller than the smallest or larger than the screen | 200×120 at least, the area at most |
+| E05 | mod+Shift+arrows | 64 px each, stopping at the edge |
+| E06 | You resize a filled window | It floats at the new size |
+
+## F. Filling and arrangements
+
+| Id | Situation | Expected |
+|---|---|---|
+| F01 | Fill, then restore | The area; then back where it was |
+| F02 | Arrange clicked twice | Where it was |
+| F03 | Filling a window behind another | It comes to the front |
+| F04 | Left and right halves, the four quarters | Exact rectangles with 8 px gaps |
+| F05 | Centre | Its size, in the middle |
+| F06 | Centre on a filled window | Its size before filling, floating |
+| F07 | Arranging a tile | It floats there and the other tiles close up |
+| F08 | Fill a tile, then restore | It returns to its tile |
+
+## G. Tiling
+
+| Id | Situation | Expected |
+|---|---|---|
+| G01 | One window, mod+L | It fills the area inside the gaps |
+| G02 | Two windows on a wide screen | Side by side, 588 px each |
+| G03 | A third window with the right one focused | The right tile splits top and bottom |
+| G04 | You close a tile | Its neighbour takes the space back |
+| G05 | Swap | Two tiles trade places |
+| G06 | mod+Shift+arrow on a tile | It trades with the tile that way; towards nothing, nothing |
+| G07 | mod+V on a tile, then again | It floats at 80% where it was, in front; then it tiles back |
+| G08 | You drag a tile's inner edge | The split moves, the neighbour resizes |
+| G09 | You drag a split nearly to the edge | Each side keeps at least a tenth |
+| G10 | You drag a tile's outer edge | Nothing: no split is there |
+| G11 | The preview while resizing a tile | Is exactly what the resize does |
+| G12 | mod+L back to floating | Windows stay where the tiles were, floating |
+| G13 | A filled window when tiling starts, then restored | It goes to its own tile |
+| G14 | mod+V on a floating workspace | Nothing changes |
+| G15 | A floating window focused on a tiled workspace, then a new window | The new one splits the last tile |
+| G16 | Swapping a tile with a floating window | Refused |
+
+## H. Workspaces
+
+| Id | Situation | Expected |
+|---|---|---|
+| H01 | mod+N | A new empty workspace is shown; nothing is focused |
+| H02 | mod+Shift+N on the second; on the first | Its windows go to the neighbour before it (or after it, for the first) |
+| H03 | Removing the only workspace | Refused |
+| H04 | You leave a workspace and come back | The window you had focused has it again |
+| H05 | mod+] on the last, mod+[ on the first | It wraps around |
+| H06 | mod+Shift+2 | The window goes to workspace 2, you stay, the focus moves to the front window here |
+| H07 | Sending a window to a tiled workspace | It becomes a tile there; the tiles it left close up |
+| H08 | A workspace that does not exist | Refused |
+| H09 | A 33rd workspace | Refused |
+| H10 | Which window is under the pointer | Only shown windows, the front one first |
+| H11 | A window opens while workspace 2 is shown | On workspace 2 |
+| H12 | A tiled workspace removed into a floating one | Its windows float exactly where their tiles were |
+| H13 | Focusing a window on another workspace (a window list, an app switcher) | That workspace is shown |
+| H14 | A window from a hidden workspace sent to the shown, empty one | It takes the focus |
+
+## I. Window rules
+
+| Id | Situation | Expected |
+|---|---|---|
+| I01 | The documented `rules.toml`; an empty file | Read exactly; empty is no rules |
+| I02 | A misspelt key (`colour`, `app`) | An error at its line, naming it |
+| I03 | `state = "sideways"` | An error at line and column, listing floating, tiled, filled |
+| I04 | Sizes of 0, negative, 20000, NaN, three numbers | Errors at their line |
+| I05 | Workspace 0, 33, -1; 32 | Errors; 32 is fine |
+| I06 | A rule matching nothing, or with no `match` | An error |
+| I07 | 256 rules; 257 | Fine; an error |
+| I08 | Menu delay -1, 11, NaN; 0 | Errors; 0 opens it at once |
+| I09 | Patterns: `*`, `?`, empty, case, Georgian text, a pathological pattern | As documented, fast |
+| I10 | A rule for "browser" windows titled `*Meet*` | Only browser windows with Meet in the title |
+| I11 | Two rules for one window | Both apply; the later one wins where they differ |
+| I12 | A calculator that must float on a tiled workspace | It floats, centred at its size; the tiles ignore it |
+| I13 | A chat app sent to workspace 3 that does not exist | Workspaces 2 and 3 are made, not shown; the chat waits there asking for attention; your focus stays |
+| I14 | A video player that must fill | It fills |
+| I15 | A browser tab whose title becomes "Docs - …" | The rule applies once; while it keeps matching it does not move the window again; matching anew applies it again |
+| I16 | A rule for a layer that does not exist | Reported when the file is read; the rest of the rule applies |
+| I17 | A new rule for a window already open | It does not move |
+| I18 | What rules did | Journaled with origin `rule`, after the request that caused it, with the rules' positions |
+| I19 | `state = "tiled"` on a floating workspace | It floats |
+| I20 | `size = [600, 500]` | Centred at that size |
+| I21 | `workspace = 32` | Made up to 32 |
+| I22 | A rule for workspace 2 that you tiled by hand | The window is a tile there |
+
+## J. The window, driven headless
+
+| Id | Situation | Expected |
+|---|---|---|
+| J01 | Live Mode starts | One window, focused; the desktop has the keyboard |
+| J02 | Drag the title bar | It moves by exactly the drag, drawn where the desktop has it |
+| J03 | Drag far off the screen | Reachable |
+| J04 | Press arrange twice | Fills, then restores |
+| J05 | Press close | The app is asked, it closes, its fading copy goes |
+| J06 | Rest on arrange 0.25 s, then 0.55 s | No menu, then the menu |
+| J07 | Choose "Left half" | The left half |
+| J08 | The menu on a tiled workspace with two workspaces | Offers Float and Move to workspace |
+| J09 | mod+Enter, mod+Tab, mod+Ctrl+Left, mod+F twice, mod+Q | Opens, cycles, takes the left half, fills and restores, closes |
+| J10 | mod+L, mod+Shift+Left, mod+N, mod+1, mod+Shift+2, mod+V | Tiles, trades, adds, shows, sends, floats |
+| J11 | Drag the right edge out 100 px, then far in | 100 px wider; then the smallest width |
+| J12 | Drop a tile on another | They trade places |
+| J13 | Drag a tile's edge without releasing | The neighbour follows; release changes nothing |
+| J14 | Fill | It moves on a spring and ends exactly in place |
+| J15 | Open, then close | It grows in; its copy fades and goes |
+| J16 | mod+N, then mod+[ | Workspace 1 slides in from the left and ends in place |
+| J17 | Reduce Motion | Everything is in place at once; nothing fades |
+| J18 | Press a window behind another | It comes forward and takes the focus |
+| J19 | An app that crashes while drawing, or while asked to close | Its window says it stopped responding; one press of close closes it |
+| J20 | `rules.toml` changes, breaks, is removed | Applied; the last good rules stay; no rules |
+
+## Z. Guarantees under random use
+
+`z01`: random sequences (400 per run, 1 to 80 steps) of connecting,
+disconnecting, opening, requests from any client about any window, every
+command with random values (including NaN and infinity), stale and foreign
+handles, workspace changes and screen sizes. After every step:
+
+- the focus is on a shown window, and shown windows always have one;
+- every window is in exactly one layer, a window layer;
+- filled windows fill the area, tiles lie inside it and only on tiling
+  workspaces, floating windows are reachable and no larger than the area;
+- a request from one app never changes another app's title or app id,
+  and a retitle or attention request never moves another app's window;
+- a request about a window that is not the app's is refused; a command
+  naming a closed window is refused;
+- at most 32 workspaces, the journal within its limit, no duplicate change
+  events in a batch.
+
+What it found, now fixed (2026-12-03): focusing a window on a hidden
+workspace left the keyboard there (H13); a window sent to the shown empty
+workspace was left without focus (H14). Writing the cases found three
+more: removing a tiled workspace dropped the last window full size (H12),
+a size of three numbers was read as two (I04), and rules were journaled
+before the request that caused them (I18).
+
+## M. For the owner, in a real window
+
+These are about feel and look, which tests cannot judge. Run the release
+build: `cargo run --release -p livspeil-live`.
+
+| Id | Try | Look for |
+|---|---|---|
+| M01 | mod+F on a window, again, several times quickly | The spring: speed, a little overshoot, no jump when pressed mid-motion |
+| M02 | mod+Enter, mod+Q | Growing in and fading out read as one gesture, no flash |
+| M03 | Three workspaces, mod+] and mod+[ quickly | The slide direction matches the dots; no window shows on the wrong side |
+| M04 | Drag a window; hover each of the 8 edges and corners | Smooth drag; the right resize cursor on each |
+| M05 | Tile three windows, drag an inner edge slowly and fast | Neighbours follow the pointer without lag |
+| M06 | Rest on arrange | 0.4 s feels right; the menu sits under the button; the keys read correctly |
+| M07 | Every key of the README on your keyboard layout: Option+N, Option+[, Option+], Option+Shift+1..9 | Each works (Option makes dead keys and special characters on macOS) |
+| M08 | The top strip | The traffic lights never overlap a window title; the dots and layout label are readable |
+| M09 | Several windows | Frames are black or near black (D84); the focused one is clearly distinct |
+| M10 | Edit `rules.toml` while it runs, with a mistake, then fixed | The error appears in the terminal with its line; the fix applies without a restart |
+| M11 | 20 windows, tiled, then floating, then switching workspaces | Still smooth (release build) |
+| M12 | Resize the Live window itself | Windows refit, tiles relayout, nothing is lost off screen |
+| M13 | After any motion ends | Text is sharp: nothing stays scaled |
+| M14 | Trackpad and mouse | Drags and clicks behave the same |
+
+Not covered by anything yet: the GPU's pixels (tests check positions, not
+rendering), keys on Linux (Super), screen readers on the frame, and many
+windows' cost on a weak GPU.

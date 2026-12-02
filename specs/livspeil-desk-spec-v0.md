@@ -272,6 +272,9 @@ these slices make visible.
 
 ## 11. Testing
 
+Every case, automated and for the owner, is listed in
+`docs/desk-test-plan.md`; the tests carry its ids.
+
 - Core, headless: every command with its policy refusals; random command
   sequences from random origins check the invariants: at most one focused
   window and it exists; nothing is above the trusted band; a client's

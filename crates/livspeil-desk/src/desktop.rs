@@ -259,6 +259,7 @@ impl Desktop {
         for id in c.surfaces {
             self.remove_surface(id);
         }
+        self.settle_focus();
     }
 
     /// Where a floating window's corner ends up if moved to `to`: the
@@ -313,7 +314,13 @@ impl Desktop {
     pub fn command(&mut self, actor: Actor, command: Command) -> Result<(), Refused> {
         match command {
             Command::Focus(id) => {
-                self.window(id)?;
+                // A window on another workspace is shown there, as macOS
+                // does when an application is chosen.
+                let ws = self.window(id)?.workspace;
+                let index = self.index_of(ws);
+                if index != self.shown {
+                    self.show_workspace(index)?;
+                }
                 self.set_focus(Some(id));
             }
             Command::Raise(id) => {
@@ -392,7 +399,30 @@ impl Desktop {
             }
         }
         self.record(Origin::Actor(actor), Change::Command(command));
+        self.settle_focus();
         Ok(())
+    }
+
+    /// Keep the focus rule after any change: the focus is on a shown
+    /// window, and when windows are shown one of them has it (the front
+    /// one, if the focus had to move).
+    fn settle_focus(&mut self) {
+        let shown = self.shown_id();
+        let valid = self
+            .focus
+            .and_then(|f| self.surfaces.get(f))
+            .is_some_and(|s| s.workspace == shown);
+        if valid {
+            return;
+        }
+        let front = self.shown_windows().last().copied();
+        if front.is_some() || self.focus.is_some() {
+            self.focus = None;
+            match front {
+                Some(f) => self.set_focus(Some(f)),
+                None => self.emit(Event::Focus(None)),
+            }
+        }
     }
 
     /// Apply a request from `client`. A client may only name its own
@@ -401,12 +431,17 @@ impl Desktop {
         if self.clients.get(client).is_none() {
             return Err(Refused::UnknownClient(client));
         }
+        let mut opened = None;
         let reply = match &request {
             Request::OpenWindow {
                 title,
                 app_id,
                 size,
-            } => Reply::Opened(self.open_window(client, title, app_id, *size)?),
+            } => {
+                let (id, may_focus) = self.open_window(client, title, app_id, *size)?;
+                opened = Some((id, may_focus));
+                Reply::Opened(id)
+            }
             Request::SetTitle { surface, title } => {
                 check_text(title)?;
                 self.owned(client, *surface)?;
@@ -478,10 +513,16 @@ impl Desktop {
             _ => None,
         };
         self.record(Origin::Client(client), Change::Request(request));
+        // Rules follow the request that made them apply.
+        if let Some((id, may_focus)) = opened {
+            self.apply_rules(id);
+            self.focus_opened(id, may_focus);
+        }
         // A new title or application id can make other rules match.
         if let Some(surface) = renamed {
             self.apply_rules(surface);
         }
+        self.settle_focus();
         Ok(reply)
     }
 
@@ -491,7 +532,7 @@ impl Desktop {
         title: &str,
         app_id: &str,
         size: Size,
-    ) -> Result<SurfaceId, Refused> {
+    ) -> Result<(SurfaceId, bool), Refused> {
         check_text(title)?;
         check_text(app_id)?;
         if !size.is_valid() {
@@ -554,7 +595,12 @@ impl Desktop {
             self.relayout(self.shown);
         }
         self.emit(Event::Opened(id));
-        self.apply_rules(id);
+        Ok((id, may_focus))
+    }
+
+    /// Give a window that just opened (and had its rules applied) the
+    /// focus if it may take it and is shown; else it asks for attention.
+    fn focus_opened(&mut self, id: SurfaceId, may_focus: bool) {
         // A window a rule sent to another workspace waits there.
         let here = self
             .surfaces
@@ -565,7 +611,6 @@ impl Desktop {
         } else if let Some(s) = self.surfaces.get_mut(id) {
             s.attention = true;
         }
-        Ok(id)
     }
 
     /// Apply the rules that match window `id` and did not match it when
@@ -947,13 +992,26 @@ impl Desktop {
         // Its neighbour: the one before, or after for the first.
         let to = if gone == 0 { 1 } else { gone - 1 };
         let from = self.workspaces[gone].id;
-        let moving: Vec<SurfaceId> = self
+        // Where each was before any moved: tiles left behind would close up
+        // as the others go.
+        let moving: Vec<(SurfaceId, Rect)> = self
             .windows()
             .into_iter()
-            .filter(|&w| self.surfaces.get(w).is_some_and(|s| s.workspace == from))
+            .filter_map(|w| self.surfaces.get(w).filter(|s| s.workspace == from))
+            .map(|s| (s.id, s.rect))
             .collect();
-        for w in moving {
+        self.workspaces[gone].tiles.clear();
+        for &(w, _) in &moving {
             self.move_to(w, to);
+        }
+        for (w, was) in moving {
+            if self
+                .surfaces
+                .get(w)
+                .is_some_and(|s| s.state == WindowState::Floating)
+            {
+                self.set_rect(w, was, None);
+            }
         }
         self.show_workspace(to)?;
         self.workspaces.remove(gone);

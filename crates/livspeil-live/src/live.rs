@@ -186,5 +186,17 @@ impl Live {
             Event::Focus(_) | Event::Changed(_) | Event::Workspaces => return,
         };
         self.call(client, |c, out| c.event(event, out));
+        // A client that failed while asked to close cannot answer: the
+        // window goes now rather than at the next press.
+        if let ClientEvent::CloseRequested(surface) = event
+            && self
+                .clients
+                .get(&client)
+                .is_some_and(|s| s.failed.is_some())
+        {
+            let _ = self
+                .desktop
+                .command(Actor::User, Command::ForceClose(surface));
+        }
     }
 }
