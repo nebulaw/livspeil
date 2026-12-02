@@ -2127,6 +2127,10 @@ dependencies = [
 [[package]]
 name = "livspeil-desk"
 version = "0.0.0"
+dependencies = [
+ "serde",
+ "toml",
+]
 
 [[package]]
 name = "livspeil-doc"

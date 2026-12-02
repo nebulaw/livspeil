@@ -143,24 +143,38 @@ layout runs while they move.
 
 ## 7. Window rules
 
-`~/.config/livspeil/desk/rules.toml`, strict like the other config files
-(an error names line and column; the last good rules stay), hot-reloaded:
+`~/.config/livspeil/desk/rules.toml` (`$XDG_CONFIG_HOME/livspeil/desk/`
+if set), strict like the other config files (an error names line and
+column; the last good rules stay), hot-reloaded:
 
 ```toml
+arrange_menu_delay = 0.4    # seconds resting on arrange before its menu
+
 [[rule]]
 match = { app_id = "terminal" }
-state = "tiled"
-workspace = 2
+state = "tiled"             # floating | tiled | filled
+workspace = 2               # 1 to 32; missing ones are made, not shown
 
 [[rule]]
-match = { title = "Picture in picture" }
+match = { title = "Picture in picture*" }
 state = "floating"
-size = [480, 270]
-layer = "pinned"
+size = [480, 270]           # frame included
+layer = "pinned"            # a window layer by name (L5 makes more)
 ```
 
-Rules run when a window opens and when its title or app id changes. A rule
-is a command with origin `rule`, checked by the same policy.
+- `match` takes `app_id`, `title` or both; every key given must match.
+  Patterns are exact text where `*` is any run of characters and `?` one
+  character.
+- Every matching rule applies, in file order; a later one wins where it
+  says something else. At most 256 rules.
+- Rules run when a window opens and when its title or app id changes; a
+  change applies only the rules that did not match before, so a title that
+  keeps changing does not keep moving its window. They do not run on
+  windows already open when the file changes.
+- What a rule does is applied by the desktop as layer, workspace, size,
+  then placement, and journaled with origin `rule` and the rules' positions.
+  A window a rule sends to another workspace does not take the focus.
+- The parser and the matching are in `livspeil-desk`, for the Floor too.
 
 ## 8. Keys
 
@@ -245,7 +259,10 @@ One piece of work each, on `main` when the checks pass.
   resized every tile of its workspace is drawn where the resize would put
   it (`Desktop::placed_tiles`). The host gained a config hook
   (`HostOptions::on_config`) so an app can watch files of its own.
-- **L4: window rules.**
+- **L4: window rules.** Built as section 7. The arrange menu's delay is
+  read from the same file. The winit host's `on_config` hook delivers the
+  file; the app reads it once before its first window and then watches
+  it, with the UI's theme, motion and keymap files.
 - **L5: authored layers and grids** (section 4 and 6): adding and ordering
   layers, defining grids, saved in a document Dream Mode will edit.
 - **L6: the Shell**: menubar first, then the launcher.

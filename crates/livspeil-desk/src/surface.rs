@@ -45,6 +45,8 @@ pub struct Surface {
     pub(crate) app_id: String,
     pub(crate) attention: bool,
     pub(crate) closing: bool,
+    /// The rules that matched it when rules last ran on it.
+    pub(crate) ruled: Vec<usize>,
 }
 
 impl Surface {
