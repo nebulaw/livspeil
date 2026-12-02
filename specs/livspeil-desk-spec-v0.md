@@ -223,7 +223,23 @@ One piece of work each, on `main` when the checks pass.
   mod+Shift+Tab cycle; mod+Ctrl+Left/Right halves, mod+Ctrl+U/I/J/K
   quarters, mod+Ctrl+C centre (as Rectangle on macOS). The hover delay is
   fixed at 0.4 s until the desktop has a config file (L4).
+  Checked by the owner in a real window on macOS on 2026-12-02.
 - **L3: dwindle and workspaces**, with the motion of section 6.
+  Built: `Layout::Dwindle` per workspace (`dwindle.rs`: a tree of splits
+  across each box's longer side, 8 px gaps, ratios kept between 0.1 and
+  0.9); windows are `Floating`, `Tiled` or `Filled` (which remembers
+  whether to go back to its tile). Commands `Swap`, `ToggleFloat`,
+  `SetLayout`, `AddWorkspace`, `RemoveWorkspace` (its windows go to the
+  neighbour), `ShowWorkspace`, `StepWorkspace`, `ToWorkspace` (the window
+  goes, the focus stays). On a tiling workspace mod+Shift+arrows trade
+  tiles, dragging a tile onto another swaps them, and resizing a tile moves
+  the split that makes that side. Workspaces show as dots at the top with
+  the shown one's layout. Windows move on the `large` spring of the
+  `windows` motion scope: laid out at the new place at once, their layer
+  scaled and translated from where they were seen, so no client draws and
+  no layout runs while they move; Reduce Motion makes it instant.
+  Not yet: workspaces sliding in and out, windows opening and closing with
+  motion, a live split preview while resizing a tile.
 - **L4: window rules.**
 - **L5: authored layers and grids** (section 4 and 6): adding and ordering
   layers, defining grids, saved in a document Dream Mode will edit.

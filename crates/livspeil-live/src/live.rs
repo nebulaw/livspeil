@@ -176,7 +176,7 @@ impl Live {
                 (client, ClientEvent::CloseRequested(surface))
             }
             Event::Closed { client, surface } => (client, ClientEvent::Closed(surface)),
-            Event::Focus(_) | Event::Changed(_) => return,
+            Event::Focus(_) | Event::Changed(_) | Event::Workspaces => return,
         };
         self.call(client, |c, out| c.event(event, out));
     }

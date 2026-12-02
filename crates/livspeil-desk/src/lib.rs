@@ -24,11 +24,13 @@
 mod arrange;
 mod command;
 mod desktop;
+mod dwindle;
 mod error;
 mod geometry;
 mod id;
 mod layer;
 mod surface;
+mod workspace;
 
 pub use arrange::{Arrangement, Direction, GAP, place, toward};
 pub use command::{Actor, Change, Command, Entry, Event, Launch, Origin, Reply, Request};
@@ -38,3 +40,4 @@ pub use geometry::{Point, Rect, Size};
 pub use id::{ClientId, SurfaceId};
 pub use layer::{Layer, LayerId, LayerKind};
 pub use surface::{Role, Surface, WindowState};
+pub use workspace::{Layout, Workspace, WorkspaceId};

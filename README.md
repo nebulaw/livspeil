@@ -337,6 +337,15 @@ focus to the nearest window that way, mod+Shift+arrows move the window,
 mod+Tab and mod+Shift+Tab cycle, mod+Ctrl+Left/Right take a half,
 mod+Ctrl+U/I/J/K a quarter and mod+Ctrl+C the centre.
 
+Tiling and workspaces: mod+L switches the shown workspace between floating
+and tiled (Hyprland's dwindle: each new window splits the focused one),
+mod+V floats or tiles the focused window. On a tiled workspace,
+mod+Shift+arrows and dragging a tile onto another trade places, and
+resizing a tile moves its split. mod+N adds a workspace and shows it,
+mod+Shift+N removes the shown one, mod+1..9 and mod+[ / mod+] show one,
+mod+Shift+1..9 send the focused window there. The dots at the top are the
+workspaces. Windows move on the `windows` spring of `motion.toml`.
+
 ## Try the gallery
 
 ```sh

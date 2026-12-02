@@ -9,6 +9,7 @@
 use crate::arrange::{Arrangement, Direction};
 use crate::geometry::{Point, Rect, Size};
 use crate::id::{ClientId, SurfaceId};
+use crate::workspace::Layout;
 
 /// A trusted origin of commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -74,6 +75,30 @@ pub enum Command {
     Cycle {
         /// The other way round.
         back: bool,
+    },
+    /// Exchange two windows' tiles.
+    Swap(SurfaceId, SurfaceId),
+    /// Float a tiled window, or tile a floating one on a tiling workspace.
+    ToggleFloat(SurfaceId),
+    /// Give the shown workspace another layout.
+    SetLayout(Layout),
+    /// Add a workspace after the shown one and show it.
+    AddWorkspace,
+    /// Remove the shown workspace; its windows go to its neighbour.
+    RemoveWorkspace,
+    /// Show the workspace at this position (0 is the first).
+    ShowWorkspace(usize),
+    /// Show the next workspace, or with `back` the previous one.
+    StepWorkspace {
+        /// The other way round.
+        back: bool,
+    },
+    /// Send a window to the workspace at this position; it is not shown.
+    ToWorkspace {
+        /// The window.
+        surface: SurfaceId,
+        /// The workspace's position.
+        index: usize,
     },
     /// Fill the workspace with the window.
     Fill(SurfaceId),
@@ -170,6 +195,8 @@ pub enum Event {
     Focus(Option<SurfaceId>),
     /// A window's place, state, title or marks changed.
     Changed(SurfaceId),
+    /// Another workspace is shown, or workspaces were added or removed.
+    Workspaces,
 }
 
 /// What the journal keeps of a change.

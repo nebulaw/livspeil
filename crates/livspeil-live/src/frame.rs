@@ -5,7 +5,7 @@
 //! spec, section 9): a title bar with the title at the leading edge, two
 //! buttons on the right (arrange and close), and edges that resize.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -20,6 +20,7 @@ use livspeil_ui_widgets::{Env, Menu, MenuAnchor, MenuItem, open_menu, shortcut_f
 
 use crate::keys;
 use crate::live::Live;
+use crate::motion::Motion;
 use crate::view::DesktopView;
 
 /// Height of the title bar.
@@ -63,6 +64,13 @@ pub(crate) struct Shared {
     pub(crate) view: View<DesktopView>,
     pub(crate) env: Env,
     pub(crate) hover: Rc<Cell<Hover>>,
+    pub(crate) motion: Rc<RefCell<Motion>>,
+}
+
+/// Draw the desktop again (after a drag let a window go, so it moves to
+/// its place from where it was dropped).
+fn redraw(view: View<DesktopView>, app: &mut App) {
+    view.update(app, |_, cx| cx.notify());
 }
 
 /// The frame of `surface` at `rect` (where it is, or where a resize is
@@ -136,22 +144,47 @@ pub(crate) fn window(
             theme,
             move |cx| command(live, cx, Command::Close(id)),
         ));
-    // A filled window does not move; arrange restores it first.
-    let origin = surface.rect().origin();
+    // A filled window does not move; arrange restores it first. A tile
+    // follows the pointer and trades places with the tile it is dropped on.
+    let laid = surface.rect();
+    let tiled = surface.is_tiled();
+    let (view, motion) = (shared.view, shared.motion.clone());
     let title_bar = if filled {
         title_bar
     } else {
         title_bar.on_drag(move |ev, cx| {
-            let to = Point::new(origin.x + ev.total().x, origin.y + ev.total().y);
-            let to = live.read(cx).desktop().reachable(id, to).unwrap_or(origin);
+            let wanted = Point::new(laid.x + ev.total().x, laid.y + ev.total().y);
+            let to = if tiled {
+                wanted
+            } else {
+                let desktop = live.read(cx).desktop();
+                desktop.reachable(id, wanted).unwrap_or(laid.origin())
+            };
+            let seen = Rect::new(to.x, to.y, laid.width, laid.height);
             match ev.phase {
                 DragPhase::Start | DragPhase::Move => {
-                    let offset = Vec2::new(to.x - origin.x, to.y - origin.y);
+                    if ev.phase == DragPhase::Start {
+                        motion.borrow_mut().hold(cx, id);
+                    }
+                    let offset = Vec2::new(to.x - laid.x, to.y - laid.y);
                     layer.set_transform(cx, Transform2D::translate(offset));
                 }
                 DragPhase::End => {
+                    motion.borrow_mut().seen_at(id, seen);
                     layer.set_transform(cx, Transform2D::IDENTITY);
-                    command(live, cx, Command::Move { surface: id, to });
+                    if tiled {
+                        let at = Point::new(ev.position.x, ev.position.y);
+                        let desktop = live.read(cx).desktop();
+                        let other = desktop
+                            .window_at_except(at, id)
+                            .filter(|&o| desktop.surface(o).is_some_and(Surface::is_tiled));
+                        if let Some(other) = other {
+                            command(live, cx, Command::Swap(id, other));
+                        }
+                    } else {
+                        command(live, cx, Command::Move { surface: id, to });
+                    }
+                    redraw(view, cx);
                 }
             }
         })
@@ -277,6 +310,7 @@ fn handle(edge: Edge, size: livspeil_desk::Size, surface: &Surface, shared: &Sha
     let id = surface.id();
     let base = surface.rect();
     let (live, view) = (shared.live, shared.view);
+    let motion = shared.motion.clone();
     div()
         .key(edge.key)
         .name(format!("resize:{}", edge.key))
@@ -295,7 +329,9 @@ fn handle(edge: Edge, size: livspeil_desk::Size, surface: &Surface, shared: &Sha
                 }
                 DragPhase::End => {
                     view.update(cx, |v, _| v.preview_done());
+                    motion.borrow_mut().seen_at(id, rect);
                     command(live, cx, Command::Place { surface: id, rect });
+                    redraw(view, cx);
                 }
             }
         })
@@ -365,6 +401,13 @@ fn wait_for_menu(
 
 /// The arrange menu for the window `id`.
 fn arrange_menu(app: &App, live: Model<Live>, id: SurfaceId, filled: bool) -> Menu {
+    let desktop = live.read(app).desktop();
+    let tiled = desktop.surface(id).is_some_and(Surface::is_tiled);
+    let tiling = desktop
+        .workspaces()
+        .get(desktop.shown_workspace())
+        .is_some_and(|w| w.layout() == livspeil_desk::Layout::Dwindle);
+    let (count, shown) = (desktop.workspaces().len(), desktop.shown_workspace());
     let keymap = app.keymap().clone();
     let item = |label: &str, action: &str, command: Command| {
         let mut item = MenuItem::new(label.to_owned()).on_select(move |app| {
@@ -376,7 +419,7 @@ fn arrange_menu(app: &App, live: Model<Live>, id: SurfaceId, filled: bool) -> Me
         item
     };
     let arrange = |to: Arrangement| Command::Arrange { surface: id, to };
-    Menu::new()
+    let mut menu = Menu::new()
         .item(item(
             if filled { "Restore" } else { "Fill" },
             keys::FILL,
@@ -419,7 +462,24 @@ fn arrange_menu(app: &App, live: Model<Live>, id: SurfaceId, filled: bool) -> Me
             "Centre",
             "desk.arrange.centre",
             arrange(Arrangement::Centre),
-        ))
+        ));
+    if tiled || tiling {
+        menu = menu.separator().item(item(
+            if tiled { "Float" } else { "Tile" },
+            keys::FLOAT,
+            Command::ToggleFloat(id),
+        ));
+    }
+    if count > 1 {
+        let mut to = Menu::new();
+        for index in (0..count).filter(|&i| i != shown) {
+            let action = format!("desk.to_workspace.{}", index + 1);
+            let command = Command::ToWorkspace { surface: id, index };
+            to = to.item(item(&format!("Workspace {}", index + 1), &action, command));
+        }
+        menu = menu.separator().submenu("Move to workspace", to);
+    }
+    menu
 }
 
 /// A title bar button: `glyph` on a square that lights up under the
