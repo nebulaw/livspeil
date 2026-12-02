@@ -120,12 +120,15 @@ impl Layer {
         app.change_layer(self, |p| p.opacity = opacity)
     }
 
-    /// Replace the layout box of a **leaf** element with `frame`, relative
-    /// to its parent and snapped to whole logical pixels as layout does
-    /// (`None`: back to the layout box). For indicators that move and
-    /// resize without anything else depending on them: scrollbar thumbs, a
-    /// minimap's viewport frame. Elements with children ignore it. Returns
-    /// `false` if the layer is gone.
+    /// Replace the layout box of the element with `frame`, relative to its
+    /// parent and snapped to whole logical pixels as layout does (`None`:
+    /// back to its own style). A **leaf** takes it without any layout
+    /// running: indicators that move and resize without anything depending
+    /// on them (scrollbar thumbs, a minimap's viewport frame). An element
+    /// with children is positioned and sized there in layout, and its
+    /// subtree is laid out again, without any view rendering: a window
+    /// that grows keeps its title bar's size. Returns `false` if the layer
+    /// is gone.
     pub fn set_frame(self, app: &mut App, frame: Option<Rect>) -> bool {
         let snap = |v: f32| (v + 0.5).floor();
         let frame = frame.map(|r| Rect::new(snap(r.x), snap(r.y), snap(r.width), snap(r.height)));
@@ -206,7 +209,13 @@ impl App {
         for i in 0..self.tree.layered(layer).len() {
             let id = self.tree.layered(layer)[i];
             if before.frame != after.frame {
-                self.tree.update_bounds_from(&self.layers, id);
+                match self.tree.nodes.get(&id) {
+                    Some(n) if !n.children.is_empty() => {
+                        let style = crate::tree::framed_style(&n.style, after.frame);
+                        let _ = self.tree.layout.set_style(n.layout, &style);
+                    }
+                    _ => self.tree.update_bounds_from(&self.layers, id),
+                }
             }
             self.note_moved(id);
             self.paint_dirty = true;

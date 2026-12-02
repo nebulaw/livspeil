@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc c44fb90a1f96cd39fdf399827807e30c8a02014028ab3952ee3986d2cb161df7 # shrinks to ops = [Connect(false), Connect(false), Open(0, 1555.015, 2342.5388), Cmd(Add), Cmd(Focus(0))]
 cc 95ae916ad6c95cc8c4ec4b77f093b758c33b07e3c6f5e6cc8dacf66e50120bfc # shrinks to ops = [Connect(false), Connect(false), Open(0, 1758.1382, 344.2646), Cmd(Add), Cmd(Send(0, 81))]
+cc 39a9a78fbd1ed91b95b16a4495c29b402524ca25b0423390e779d0e990151bc0 # shrinks to ops = [Connect(false), Connect(true), Cmd(Layout(true)), Connect(false), Open(104, 1671.035, 374.4796), Open(25, 2290.9092, 1136.518), Connect(false), Open(0, 199.1612, 2799.9128), Area(100.0, 100.0), Cmd(Nudge(3, 13)), Connect(false), Connect(false), Connect(false), Connect(false), Connect(false), Connect(false), Cmd(Place(65, 0.0, 2381.1167, 0.0, 0.0)), Cmd(Float(0))]

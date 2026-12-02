@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! How windows move (desk spec, section 6). A window whose place changes is
-//! laid out at the new place at once; its layer then springs from where it
-//! was seen to there, scaled and translated. A window that opens grows in
-//! and fades in; one that closes shrinks and fades out. Nothing is rendered
-//! and no layout runs while they move, and no client is asked to draw.
+//! How windows move (desk spec, section 6). A window whose place or size
+//! changes springs there through its layer's frame: at each step it is laid
+//! out at the size it has then, so its title bar and buttons keep their
+//! size and only the window's own subtree is laid out. A window that opens
+//! zooms in and fades in; one that closes zooms out and fades out, scaled
+//! evenly. No view renders and no client is asked to draw while they move.
 
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::TAU;
@@ -35,6 +36,9 @@ struct Moving {
     offset: [f32; PARTS],
     velocity: [f32; PARTS],
     base_opacity: f32,
+    /// Shown by scaling the window evenly (opening and closing), rather
+    /// than by laying it out at each step.
+    zoom: bool,
 }
 
 impl Moving {
@@ -59,14 +63,23 @@ impl Moving {
     }
 
     fn show(&self, app: &mut App) {
-        self.layer.set_transform(app, self.transform());
+        if self.zoom {
+            self.layer.set_transform(app, self.transform());
+        } else {
+            self.layer.set_frame(app, Some(as_view(self.seen())));
+        }
         self.layer.set_opacity(app, self.opacity());
     }
 
     fn rest(&self, app: &mut App) {
         self.layer.set_transform(app, Transform2D::IDENTITY);
+        self.layer.set_frame(app, None);
         self.layer.set_opacity(app, self.base_opacity);
     }
+}
+
+fn as_view(r: Rect) -> livspeil_ui_layout::Rect {
+    livspeil_ui_layout::Rect::new(r.x, r.y, r.width, r.height)
 }
 
 /// `rect` scaled by [`SHRUNK`] about its centre.
@@ -135,10 +148,10 @@ impl Motion {
             .or_else(|| self.laid.get(&id).copied());
         self.laid.insert(id, rect);
         let moves = spring(app).is_some();
-        let (from, fade) = match before {
-            Some(b) if b != rect => (Some(b), 0.0),
-            None if first && opening => (Some(shrunk(rect)), -1.0),
-            _ => (None, 0.0),
+        let (from, fade, zoom) = match before {
+            Some(b) if b != rect => (Some(b), 0.0, false),
+            None if first && opening => (Some(shrunk(rect)), -1.0, true),
+            _ => (None, 0.0, false),
         };
         match from.filter(|_| moves) {
             Some(b) => {
@@ -156,7 +169,13 @@ impl Motion {
                     ],
                     velocity,
                     base_opacity: 1.0,
+                    zoom,
                 };
+                if let Some(old) = self.moving.get(&id)
+                    && old.zoom != zoom
+                {
+                    old.rest(app);
+                }
                 moving.show(app);
                 self.moving.insert(id, moving);
             }
@@ -165,6 +184,7 @@ impl Motion {
                     m.rest(app);
                 } else if !moves || first {
                     layer.set_transform(app, Transform2D::IDENTITY);
+                    layer.set_frame(app, None);
                     layer.set_opacity(app, 1.0);
                 }
             }
@@ -202,6 +222,7 @@ impl Motion {
             ],
             velocity: [0.0; PARTS],
             base_opacity: 0.0,
+            zoom: true,
         };
         moving.show(app);
         self.moving.insert(id, moving);

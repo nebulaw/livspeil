@@ -582,6 +582,7 @@ impl Desktop {
                 attention: false,
                 closing: false,
                 ruled: Vec::new(),
+                floated: (!tiling).then_some(Rect::from_parts(origin, size)),
             })
             .ok_or(Refused::TooManySurfaces(client))?;
         self.layers[layer].surfaces.push(id);
@@ -713,9 +714,16 @@ impl Desktop {
                 }
                 if self.surfaces.get(id).is_some_and(Surface::is_tiled) {
                     self.untile(id);
-                    let size = fit(size.unwrap_or(rect.size()), self.area);
-                    let centred = self.area.centre(size);
-                    self.set_rect(id, centred, Some(WindowState::Floating));
+                    // A size the rule gives is centred; else where it last
+                    // floated, or centred at its size.
+                    let centred = self
+                        .area
+                        .centre(fit(size.unwrap_or(rect.size()), self.area));
+                    let place = match size {
+                        Some(_) => centred,
+                        None => self.floated_place(id).unwrap_or(centred),
+                    };
+                    self.set_rect(id, place, Some(WindowState::Floating));
                 }
             }
             Placement::Tiled => {
@@ -874,18 +882,18 @@ impl Desktop {
         match state {
             WindowState::Filled { .. } => return Err(Refused::Filled(id)),
             WindowState::Tiled => {
-                // It floats where it was, a little smaller, so it reads as
-                // lifted off the tiles.
+                // It floats where it last floated; one that never did
+                // floats where its tile was, a little smaller, so it reads
+                // as lifted off the tiles.
                 self.untile(id);
                 let size = fit(Size::new(rect.width * 0.8, rect.height * 0.8), self.area);
-                let lifted = Rect::from_parts(
-                    Point::new(
-                        rect.x + (rect.width - size.width) / 2.0,
-                        rect.y + (rect.height - size.height) / 2.0,
-                    ),
-                    size,
+                let centred = Point::new(
+                    rect.x + (rect.width - size.width) / 2.0,
+                    rect.y + (rect.height - size.height) / 2.0,
                 );
-                self.set_rect(id, lifted, Some(WindowState::Floating));
+                let lifted = Rect::from_parts(keep_reachable(centred, size, self.area), size);
+                let place = self.floated_place(id).unwrap_or(lifted);
+                self.set_rect(id, place, Some(WindowState::Floating));
                 self.raise(id);
             }
             WindowState::Floating => {
@@ -952,7 +960,11 @@ impl Desktop {
                         continue;
                     };
                     match s.state {
-                        WindowState::Tiled => self.set_state(w, WindowState::Floating),
+                        // Back where it last floated, or where its tile was.
+                        WindowState::Tiled => {
+                            let place = self.floated_place(w).unwrap_or(s.rect);
+                            self.set_rect(w, place, Some(WindowState::Floating));
+                        }
                         WindowState::Filled { tiled: true, .. } => {
                             let restore = self.area.centre(fit(
                                 Size::new(self.area.width * 0.6, self.area.height * 0.6),
@@ -992,8 +1004,8 @@ impl Desktop {
         // Its neighbour: the one before, or after for the first.
         let to = if gone == 0 { 1 } else { gone - 1 };
         let from = self.workspaces[gone].id;
-        // Where each was before any moved: tiles left behind would close up
-        // as the others go.
+        // Its tiles are dropped first, so none closes up as the others go:
+        // each keeps its tile's place unless it floated before.
         let moving: Vec<(SurfaceId, Rect)> = self
             .windows()
             .into_iter()
@@ -1003,15 +1015,6 @@ impl Desktop {
         self.workspaces[gone].tiles.clear();
         for &(w, _) in &moving {
             self.move_to(w, to);
-        }
-        for (w, was) in moving {
-            if self
-                .surfaces
-                .get(w)
-                .is_some_and(|s| s.state == WindowState::Floating)
-            {
-                self.set_rect(w, was, None);
-            }
         }
         self.show_workspace(to)?;
         self.workspaces.remove(gone);
@@ -1080,6 +1083,7 @@ impl Desktop {
         if let Some(s) = self.surfaces.get_mut(id) {
             s.workspace = target;
         }
+        let was_tiled = state == WindowState::Tiled;
         let state = match (state, tiling) {
             (WindowState::Filled { restore, .. }, t) => WindowState::Filled { restore, tiled: t },
             (_, true) => WindowState::Tiled,
@@ -1089,7 +1093,12 @@ impl Desktop {
             let next_to = self.workspaces[index].last_focus;
             self.workspaces[index].tiles.insert(next_to, id);
         }
-        self.set_state(id, state);
+        match self.floated_place(id) {
+            Some(place) if was_tiled && state == WindowState::Floating => {
+                self.set_rect(id, place, Some(state));
+            }
+            _ => self.set_state(id, state),
+        }
         self.relayout(from);
         self.relayout(index);
     }
@@ -1266,11 +1275,32 @@ impl Desktop {
             return;
         };
         let state = state.unwrap_or(s.state);
+        // Whatever put it there, a floating window has a size that fits and
+        // stays within reach.
+        let rect = if state == WindowState::Floating {
+            let size = fit(rect.size(), self.area);
+            let rect = Rect::from_parts(keep_reachable(rect.origin(), size, self.area), size);
+            s.floated = Some(rect);
+            rect
+        } else {
+            rect
+        };
         if s.rect != rect || s.state != state {
             s.rect = rect;
             s.state = state;
             self.emit(Event::Changed(id));
         }
+    }
+
+    /// Where window `id` last floated, fitted to the area now and kept
+    /// reachable; `None` if it never floated.
+    fn floated_place(&self, id: SurfaceId) -> Option<Rect> {
+        let r = self.surfaces.get(id)?.floated?;
+        let size = fit(r.size(), self.area);
+        Some(Rect::from_parts(
+            keep_reachable(r.origin(), size, self.area),
+            size,
+        ))
     }
 
     fn raise(&mut self, id: SurfaceId) {

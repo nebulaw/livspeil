@@ -98,11 +98,11 @@ fn g06_a_nudge_trades_places_with_the_tile_that_way() {
 }
 
 #[test]
-fn g07_floating_a_tile_lifts_it_and_tiling_it_again_puts_it_back() {
+fn g07_a_tile_that_never_floated_lifts_off_and_tiles_back() {
     let mut d = desk();
+    tile(&mut d);
     let a = window(&mut d, "a", 400.0, 300.0);
     let b = window(&mut d, "b", 400.0, 300.0);
-    tile(&mut d);
     user(&mut d, Command::Focus(a));
     user(&mut d, Command::ToggleFloat(b));
     assert_eq!(state(&d, b), WindowState::Floating);
@@ -114,6 +114,23 @@ fn g07_floating_a_tile_lifts_it_and_tiling_it_again_puts_it_back() {
     assert_eq!(state(&d, b), WindowState::Tiled);
     assert_rect(&d, a, LEFT);
     assert_rect(&d, b, RIGHT);
+}
+
+#[test]
+fn g17_a_tile_that_floated_before_floats_where_it_was() {
+    let mut d = desk();
+    window(&mut d, "a", 400.0, 300.0);
+    let b = window(&mut d, "b", 400.0, 300.0);
+    user(
+        &mut d,
+        Command::Place {
+            surface: b,
+            rect: Rect::new(50.0, 60.0, 500.0, 350.0),
+        },
+    );
+    tile(&mut d);
+    user(&mut d, Command::ToggleFloat(b));
+    assert_rect(&d, b, Rect::new(50.0, 60.0, 500.0, 350.0));
 }
 
 #[test]
@@ -195,16 +212,26 @@ fn g11_the_resize_preview_is_what_the_resize_does() {
 }
 
 #[test]
-fn g12_back_to_floating_keeps_where_the_tiles_were() {
+fn g12_back_to_floating_returns_windows_where_they_floated() {
     let mut d = desk();
     let a = window(&mut d, "a", 400.0, 300.0);
     let b = window(&mut d, "b", 400.0, 300.0);
+    let (ra, rb) = (rect(&d, a), rect(&d, b));
     tile(&mut d);
     user(&mut d, Command::SetLayout(Layout::Floating));
     assert_eq!(
         (state(&d, a), state(&d, b)),
         (WindowState::Floating, WindowState::Floating)
     );
+    assert_rect(&d, a, ra);
+    assert_rect(&d, b, rb);
+
+    // Windows that never floated stay where their tiles were.
+    let mut d = desk();
+    tile(&mut d);
+    let a = window(&mut d, "a", 400.0, 300.0);
+    let b = window(&mut d, "b", 400.0, 300.0);
+    user(&mut d, Command::SetLayout(Layout::Floating));
     assert_rect(&d, a, LEFT);
     assert_rect(&d, b, RIGHT);
 }
@@ -444,15 +471,29 @@ fn h11_a_new_window_opens_on_the_shown_workspace() {
 
 #[test]
 fn h12_tiles_moved_to_a_floating_workspace_float_where_they_were() {
+    // Windows that floated before go back there.
     let mut d = desk();
     let a = window(&mut d, "a", 400.0, 300.0);
     user(&mut d, Command::AddWorkspace);
     let b = window(&mut d, "b", 400.0, 300.0);
-    let c = window(&mut d, "c", 400.0, 300.0);
+    let rb = rect(&d, b);
+    window(&mut d, "c", 400.0, 300.0);
     tile(&mut d);
     user(&mut d, Command::RemoveWorkspace);
     assert_eq!(shown(&d).len(), 3);
-    for w in [a, b, c] {
+    assert_eq!(state(&d, a), WindowState::Floating);
+    assert_rect(&d, b, rb);
+
+    // Windows born as tiles keep their tiles' places: none closes up as
+    // the others leave.
+    let mut d = desk();
+    window(&mut d, "a", 400.0, 300.0);
+    user(&mut d, Command::AddWorkspace);
+    tile(&mut d);
+    let b = window(&mut d, "b", 400.0, 300.0);
+    let c = window(&mut d, "c", 400.0, 300.0);
+    user(&mut d, Command::RemoveWorkspace);
+    for w in [b, c] {
         assert_eq!(state(&d, w), WindowState::Floating);
     }
     assert_rect(&d, b, LEFT);
