@@ -7,7 +7,7 @@ use crate::SurfaceSource;
 use std::time::Duration;
 
 use livspeil_ui_core::App;
-use livspeil_ui_theme::ConfigWatcher;
+use livspeil_ui_theme::{ConfigEvent, ConfigWatcher};
 
 use crate::HostError;
 use crate::hud::HudOptions;
@@ -162,6 +162,19 @@ impl std::fmt::Debug for CloseHook {
     }
 }
 
+/// Called with each config event before the host applies it, so an app
+/// can watch files of its own (registered on the [`ConfigWatcher`] as
+/// `ConfigKind::Raw`) and react to theirs.
+pub struct ConfigHook(pub Box<ConfigFn>);
+
+type ConfigFn = dyn FnMut(&mut livspeil_ui_core::App, &ConfigEvent);
+
+impl std::fmt::Debug for ConfigHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ConfigHook")
+    }
+}
+
 /// A boxed [`SurfaceSource`].
 pub struct Surfaces(pub Box<dyn SurfaceSource>);
 
@@ -209,6 +222,8 @@ pub struct HostOptions {
     pub config: Option<ConfigWatcher>,
     /// How often the config files are polled.
     pub config_poll_interval: Duration,
+    /// See [`ConfigHook`].
+    pub on_config: Option<ConfigHook>,
     /// Derive cursor shapes from the role of the element under the pointer
     /// when no handler asks for one (pointing hand for buttons, I-beam for
     /// text fields, east-west resize for sliders and scrub fields). On by
@@ -237,6 +252,7 @@ impl Default for HostOptions {
             surface: SurfaceOptions::default(),
             config: None,
             config_poll_interval: Duration::from_millis(500),
+            on_config: None,
             role_cursors: true,
             caret_blink: true,
             after_accessibility_action: None,
@@ -322,6 +338,16 @@ impl HostOptions {
     #[must_use]
     pub fn config(mut self, watcher: ConfigWatcher) -> Self {
         self.config = Some(watcher);
+        self
+    }
+
+    /// Show `f` each config event first (see [`ConfigHook`]).
+    #[must_use]
+    pub fn on_config(
+        mut self,
+        f: impl FnMut(&mut livspeil_ui_core::App, &ConfigEvent) + 'static,
+    ) -> Self {
+        self.on_config = Some(ConfigHook(Box::new(f)));
         self
     }
 }

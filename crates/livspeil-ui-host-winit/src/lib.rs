@@ -56,8 +56,9 @@ pub use livspeil_ui_render::SurfaceRequest;
 pub use livspeil_ui_render::{BlurPath, BlurSupport};
 pub use options::FrameDriver;
 pub use options::{
-    ActionHook, CloseHook, FRAME_LATENCY_ENV, HostOptions, PRESENT_MODE_ENV, SurfaceOptions,
-    Surfaces, Titlebar, WindowOptions, parse_present_mode, pick_format, surface_config,
+    ActionHook, CloseHook, ConfigHook, FRAME_LATENCY_ENV, HostOptions, PRESENT_MODE_ENV,
+    SurfaceOptions, Surfaces, Titlebar, WindowOptions, parse_present_mode, pick_format,
+    surface_config,
 };
 #[cfg(feature = "widgets")]
 pub use paint_renderer::{PaintRenderer, clear_color, widen_text_runs, without_backdrops};
