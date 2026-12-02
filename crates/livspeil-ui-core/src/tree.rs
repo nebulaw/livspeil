@@ -246,6 +246,9 @@ pub(crate) struct Node {
     pub(crate) view: Option<EntityId>,
     pub(crate) owner: EntityId,
     pub(crate) layout: LayoutNode,
+    /// The style the element declared, before a layer frame overrides its
+    /// position and size.
+    pub(crate) style: livspeil_ui_layout::Style,
     pub(crate) visual: Visual,
     pub(crate) handlers: Option<Rc<Handlers>>,
     pub(crate) tab_index: Option<i32>,
@@ -388,6 +391,26 @@ impl Tree {
     }
 }
 
+/// `style` with its position and size replaced by `frame` (relative to the
+/// parent), or `style` itself without one.
+pub(crate) fn framed_style(
+    style: &livspeil_ui_layout::Style,
+    frame: Option<Rect>,
+) -> livspeil_ui_layout::Style {
+    use livspeil_ui_layout::style::{Dimension, LengthPercentageAuto, Position};
+    let mut s = style.clone();
+    if let Some(f) = frame {
+        s.position = Position::Absolute;
+        s.inset.left = LengthPercentageAuto::length(f.x);
+        s.inset.top = LengthPercentageAuto::length(f.y);
+        s.inset.right = LengthPercentageAuto::auto();
+        s.inset.bottom = LengthPercentageAuto::auto();
+        s.size.width = Dimension::length(f.width);
+        s.size.height = Dimension::length(f.height);
+    }
+    s
+}
+
 /// Reconcile `el` into the node `id`. Returns the node's layout node, or
 /// `None` if nothing was mounted (a view that failed to render).
 pub(crate) fn reconcile(
@@ -458,8 +481,15 @@ pub(crate) fn reconcile(
         .map_or(Measure::None, |t| crate::text_measure::text_measure(app, t));
     let handlers = handlers.map(|h| Rc::new(*h));
 
+    // A layer frame on an element with children is its position and size
+    // in layout, so a re-render keeps it.
+    let frame = (!children.is_empty())
+        .then(|| app.layers.props(layer).frame)
+        .flatten();
+    let laid = framed_style(&style, frame);
     let layout = if let Some(node) = tree.nodes.get_mut(&id) {
-        let _ = tree.layout.set_style(node.layout, &style);
+        let _ = tree.layout.set_style(node.layout, &laid);
+        node.style = style;
         let _ = tree.layout.set_measure(node.layout, measure);
         if node.visual != visual {
             tree.visual_dirty.push(id);
@@ -489,7 +519,7 @@ pub(crate) fn reconcile(
         tree.attach(id, old_layer, layer);
         layout
     } else {
-        let layout = tree.layout.create(style, measure).ok()?;
+        let layout = tree.layout.create(laid, measure).ok()?;
         let anims = NodeAnims::at(Targets::resolve(&visual, false, false, false));
         tree.nodes.insert(
             id,
@@ -503,6 +533,7 @@ pub(crate) fn reconcile(
                 view: None,
                 owner,
                 layout,
+                style,
                 visual,
                 handlers,
                 tab_index,

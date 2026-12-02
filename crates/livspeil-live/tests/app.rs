@@ -504,3 +504,35 @@ fn j20_a_rules_file_change_applies_and_a_bad_one_is_ignored() {
     rules_changed(&mut f.h.app, live, &gone);
     assert!(f.desktop().rules().rules.is_empty());
 }
+
+#[test]
+fn j21_a_window_growing_or_shrinking_keeps_its_title_bar_size() {
+    let mut f = fx();
+    f.key("enter");
+    let check = |f: &Fx, what: &str| {
+        let window = f.seen(f.el("window:Window 2"));
+        let bar = f.seen(f.part("Window 2", &["title-bar"]));
+        assert!(
+            (bar.height - livspeil_live::TITLE_BAR).abs() < 0.5,
+            "{what}: the title bar is {bar:?}"
+        );
+        assert!(
+            (bar.width - window.width).abs() < 1.5,
+            "{what}: the title bar spans the window: {bar:?} in {window:?}"
+        );
+        window
+    };
+    f.h.key(&format!("{MOD}-f"));
+    f.h.step();
+    f.h.step();
+    let growing = check(&f, "growing");
+    assert!(growing.width < W - 1.0, "still moving: {growing:?}");
+    f.settle();
+    f.h.key(&format!("{MOD}-f"));
+    f.h.key(&format!("{MOD}-l"));
+    f.h.step();
+    f.h.step();
+    check(&f, "shrinking into a tile");
+    f.settle();
+    check(&f, "at rest");
+}

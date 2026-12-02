@@ -138,8 +138,19 @@ behind one trait; adding one does not touch the core.
 
 Changing layout or state animates every affected window with the `large`
 spring (`[overrides.windows]` in `motion.toml` already exists for this).
-Windows move as layers (frame pipeline 4.1): no client re-renders and no
-layout runs while they move.
+Windows move through their layers (frame pipeline 4.1): a window whose
+place or size changes is laid out at each step at the size it has then
+(its own subtree only, through the layer's frame), so its title bar and
+buttons keep their size; opening and closing zoom it evenly. No view
+renders and no client is asked to draw while windows move. (First built
+with a stretched picture; the owner saw title bars squash and balloon,
+2026-12-03.)
+
+A window remembers where it last floated. When it stops being a tile (its
+workspace goes back to floating, it is floated, a rule floats it, it moves
+to a floating workspace), it returns there; one that never floated stays
+where its tile was, or lifts off at 80%. Wherever a window ends up
+floating, its size fits the area and it stays within reach.
 
 ## 7. Window rules
 
@@ -269,6 +280,17 @@ One piece of work each, on `main` when the checks pass.
 
 The design system pass (`docs/design-critique.md`) runs alongside, on what
 these slices make visible.
+
+### Later, from the owner's notes (2026-12-03)
+
+- Stepping through workspaces wraps around; an option will turn the wrap
+  off.
+- Config errors (a broken `rules.toml`) are printed in the terminal; they
+  will become system notifications in the Shell's style.
+- A workspace holds any number of windows (only a client's own count is
+  limited, at 64). Many tiles get small; authored layers (L5) are to keep
+  windows at a usable size, for example by stacking or scrolling them on
+  a layer, rather than shrinking every tile.
 
 ## 11. Testing
 
