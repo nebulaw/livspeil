@@ -233,7 +233,7 @@ struct RawRule {
     #[serde(rename = "match")]
     matcher: Spanned<RawMatch>,
     state: Option<Placement>,
-    size: Option<Spanned<[f64; 2]>>,
+    size: Option<Spanned<Vec<f64>>>,
     workspace: Option<Spanned<i64>>,
     layer: Option<Spanned<String>>,
 }
@@ -284,8 +284,10 @@ impl Rules {
             }
             let size = match raw.size {
                 Some(s) => {
-                    let [w, h] = *s.get_ref();
                     let ok = |v: f64| v.is_finite() && v > 0.0 && v <= MAX_SIDE;
+                    let &[w, h] = s.get_ref().as_slice() else {
+                        return Err(err(s.span(), "a size is two numbers: [width, height]"));
+                    };
                     if !(ok(w) && ok(h)) {
                         return Err(err(
                             s.span(),
