@@ -62,6 +62,13 @@ impl Live {
         }
     }
 
+    /// Replace the window rules; returns what in them cannot apply.
+    pub fn set_rules(&mut self, rules: livspeil_desk::Rules) -> Vec<String> {
+        let problems = self.desktop.set_rules(rules);
+        self.pump();
+        problems
+    }
+
     /// Connect `client` and start it.
     pub fn launch(&mut self, launch: Launch, client: Box<dyn Client>) -> Result<ClientId, Refused> {
         let id = self.desktop.connect(launch)?;

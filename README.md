@@ -346,6 +346,22 @@ mod+Shift+N removes the shown one, mod+1..9 and mod+[ / mod+] show one,
 mod+Shift+1..9 send the focused window there. The dots at the top are the
 workspaces. Windows move on the `windows` spring of `motion.toml`.
 
+Window rules live in `~/.config/livspeil/desk/rules.toml` and are reloaded
+as you edit them (`specs/livspeil-desk-spec-v0.md`, section 7):
+
+```toml
+arrange_menu_delay = 0.4
+
+[[rule]]
+match = { title = "Window 2" }      # the second window you open
+state = "floating"
+size = [480, 270]
+
+[[rule]]
+match = { title = "Window 3" }
+workspace = 2                        # opens on workspace 2, made if needed
+```
+
 ## Try the gallery
 
 ```sh

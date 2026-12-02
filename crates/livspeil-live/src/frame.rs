@@ -7,7 +7,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
 
 use livspeil_desk::{Arrangement, Command, Point, Rect, Surface, SurfaceId};
 use livspeil_ui_core::{
@@ -27,8 +26,6 @@ use crate::view::DesktopView;
 pub const TITLE_BAR: f32 = 36.0;
 /// Side of a title bar button.
 const BUTTON: f32 = 24.0;
-/// How long the pointer rests on arrange before its menu opens (D81).
-const HOVER_DELAY: Duration = Duration::from_millis(400);
 /// Thickness of the resizing edges, inside the frame.
 const EDGE: f32 = 6.0;
 /// Side of the resizing corners.
@@ -393,7 +390,8 @@ fn wait_for_menu(
         }
         if shared.hover.get() == Hover::Waiting {
             waited += dt;
-            if waited >= HOVER_DELAY.as_secs_f32() {
+            let delay = shared.live.read(app).desktop().rules().arrange_menu_delay;
+            if waited >= delay.as_secs_f32() {
                 shared.hover.set(Hover::Opened);
                 if let Some(anchor) = app.visual_bounds(button) {
                     open_menu(

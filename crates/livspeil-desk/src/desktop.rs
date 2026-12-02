@@ -13,6 +13,7 @@ use crate::error::Refused;
 use crate::geometry::{Point, Rect, Size};
 use crate::id::{ClientId, Slab, SurfaceId};
 use crate::layer::{Layer, LayerId, LayerKind, default_stack};
+use crate::rules::{Actions, Placement, Rules};
 use crate::surface::{Role, Surface, WindowState};
 use crate::workspace::{Layout, Workspace, WorkspaceId};
 
@@ -65,6 +66,7 @@ pub struct Desktop {
     clients: Slab<ClientId, Client>,
     surfaces: Slab<SurfaceId, Surface>,
     focus: Option<SurfaceId>,
+    rules: Rules,
     events: VecDeque<Event>,
     journal: VecDeque<Entry>,
 }
@@ -96,6 +98,7 @@ impl Desktop {
             clients: Slab::default(),
             surfaces: Slab::default(),
             focus: None,
+            rules: Rules::default(),
             events: VecDeque::new(),
             journal: VecDeque::new(),
         }
@@ -136,6 +139,33 @@ impl Desktop {
             self.relayout(i);
         }
         Ok(())
+    }
+
+    /// The window rules.
+    #[must_use]
+    pub fn rules(&self) -> &Rules {
+        &self.rules
+    }
+
+    /// Replace the window rules. They apply to windows as they open and as
+    /// their titles and application ids change, not to windows already
+    /// open. Returns what in them cannot apply here (layers that do not
+    /// exist or hold no windows).
+    pub fn set_rules(&mut self, rules: Rules) -> Vec<String> {
+        let problems = rules
+            .rules
+            .iter()
+            .filter_map(|r| r.actions.layer.as_deref())
+            .filter(|name| {
+                !self
+                    .layers
+                    .iter()
+                    .any(|l| l.name == *name && l.kind == LayerKind::Windows)
+            })
+            .map(|name| format!("no window layer is called `{name}`"))
+            .collect();
+        self.rules = rules;
+        problems
     }
 
     /// The layers, from back to front.
@@ -443,7 +473,15 @@ impl Desktop {
                 Reply::Done
             }
         };
+        let renamed = match &request {
+            Request::SetTitle { surface, .. } | Request::SetAppId { surface, .. } => Some(*surface),
+            _ => None,
+        };
         self.record(Origin::Client(client), Change::Request(request));
+        // A new title or application id can make other rules match.
+        if let Some(surface) = renamed {
+            self.apply_rules(surface);
+        }
         Ok(reply)
     }
 
@@ -502,6 +540,7 @@ impl Desktop {
                 app_id: app_id.to_owned(),
                 attention: false,
                 closing: false,
+                ruled: Vec::new(),
             })
             .ok_or(Refused::TooManySurfaces(client))?;
         self.layers[layer].surfaces.push(id);
@@ -515,12 +554,179 @@ impl Desktop {
             self.relayout(self.shown);
         }
         self.emit(Event::Opened(id));
-        if may_focus {
+        self.apply_rules(id);
+        // A window a rule sent to another workspace waits there.
+        let here = self
+            .surfaces
+            .get(id)
+            .is_some_and(|s| s.workspace == self.shown_id());
+        if may_focus && here {
             self.set_focus(Some(id));
         } else if let Some(s) = self.surfaces.get_mut(id) {
             s.attention = true;
         }
         Ok(id)
+    }
+
+    /// Apply the rules that match window `id` and did not match it when
+    /// rules last ran on it.
+    fn apply_rules(&mut self, id: SurfaceId) {
+        let Some(s) = self.surfaces.get(id) else {
+            return;
+        };
+        let matching = self.rules.matching(&s.app_id, &s.title);
+        let new: Vec<usize> = matching
+            .iter()
+            .copied()
+            .filter(|i| !s.ruled.contains(i))
+            .collect();
+        if let Some(s) = self.surfaces.get_mut(id) {
+            s.ruled = matching;
+        }
+        if new.is_empty() {
+            return;
+        }
+        let actions = self.rules.actions(&new);
+        self.apply_actions(id, &actions);
+        self.record(
+            Origin::Actor(Actor::Rule),
+            Change::Rule {
+                surface: id,
+                rules: new,
+            },
+        );
+    }
+
+    /// Do what `a` asks for window `id`: its layer, workspace, size and
+    /// placement, in that order.
+    fn apply_actions(&mut self, id: SurfaceId, a: &Actions) {
+        if let Some(name) = &a.layer {
+            self.move_to_layer(id, name);
+        }
+        if let Some(index) = a.workspace {
+            self.ensure_workspaces(index + 1);
+            if index < self.workspaces.len() {
+                let on = self.surfaces.get(id).map(|s| s.workspace);
+                if on != Some(self.workspaces[index].id) {
+                    let was_focused = self.focus == Some(id);
+                    self.move_to(id, index);
+                    if was_focused {
+                        let front = self.shown_windows().last().copied();
+                        self.focus = None;
+                        match front {
+                            Some(f) => self.set_focus(Some(f)),
+                            None => self.emit(Event::Focus(None)),
+                        }
+                    }
+                    self.emit(Event::Workspaces);
+                }
+            }
+        }
+        if let Some(size) = a.size
+            && let Some(s) = self.surfaces.get(id)
+        {
+            let size = fit(size, self.area);
+            match s.state {
+                WindowState::Floating => {
+                    let rect = Rect::from_parts(
+                        keep_reachable(self.area.centre(size).origin(), size, self.area),
+                        size,
+                    );
+                    self.set_rect(id, rect, None);
+                }
+                // A filled window takes the size when it is restored.
+                WindowState::Filled { tiled: false, .. } => {
+                    let state = WindowState::Filled {
+                        restore: self.area.centre(size),
+                        tiled: false,
+                    };
+                    self.set_state(id, state);
+                }
+                // A tile's size is its layout's.
+                WindowState::Tiled | WindowState::Filled { tiled: true, .. } => {}
+            }
+        }
+        if let Some(placement) = a.state {
+            self.place_as(id, placement, a.size);
+        }
+    }
+
+    /// Make window `id` floating, a tile or filling, as a rule asks.
+    fn place_as(&mut self, id: SurfaceId, placement: Placement, size: Option<Size>) {
+        let Some(s) = self.surfaces.get(id) else {
+            return;
+        };
+        let (state, rect) = (s.state, s.rect);
+        let i = self.index_of(s.workspace);
+        match placement {
+            Placement::Filled => {
+                let _ = self.fill(id);
+            }
+            Placement::Floating => {
+                if matches!(state, WindowState::Filled { .. }) {
+                    let _ = self.restore(id);
+                }
+                if self.surfaces.get(id).is_some_and(Surface::is_tiled) {
+                    self.untile(id);
+                    let size = fit(size.unwrap_or(rect.size()), self.area);
+                    let centred = self.area.centre(size);
+                    self.set_rect(id, centred, Some(WindowState::Floating));
+                }
+            }
+            Placement::Tiled => {
+                if matches!(state, WindowState::Filled { .. }) {
+                    let _ = self.restore(id);
+                }
+                let floating = self
+                    .surfaces
+                    .get(id)
+                    .is_some_and(|s| s.state == WindowState::Floating);
+                if floating && self.workspaces[i].layout == Layout::Dwindle {
+                    let next_to = self.workspaces[i].last_focus;
+                    self.workspaces[i].tiles.insert(next_to, id);
+                    self.set_state(id, WindowState::Tiled);
+                    self.relayout(i);
+                }
+            }
+        }
+    }
+
+    /// Move window `id` to the window layer called `name`, at its front.
+    fn move_to_layer(&mut self, id: SurfaceId, name: &str) {
+        let Some(to) = self
+            .layers
+            .iter()
+            .position(|l| l.name == name && l.kind == LayerKind::Windows)
+        else {
+            return;
+        };
+        let Some(from) = self.surfaces.get(id).map(|s| s.layer) else {
+            return;
+        };
+        if self.layers[to].id == from {
+            return;
+        }
+        if let Some(l) = self.layers.iter_mut().find(|l| l.id == from) {
+            l.remove(id);
+        }
+        self.layers[to].surfaces.push(id);
+        let layer = self.layers[to].id;
+        if let Some(s) = self.surfaces.get_mut(id) {
+            s.layer = layer;
+        }
+        self.emit(Event::Changed(id));
+    }
+
+    /// Add workspaces at the end until there are `count` (within the
+    /// limit), without showing them.
+    fn ensure_workspaces(&mut self, count: usize) {
+        let count = count.min(limits::WORKSPACES);
+        while self.workspaces.len() < count {
+            let id = WorkspaceId(self.next_workspace);
+            self.next_workspace += 1;
+            self.workspaces.push(Workspace::new(id));
+            self.emit(Event::Workspaces);
+        }
     }
 
     fn place(&mut self, id: SurfaceId, rect: Rect) -> Result<(), Refused> {

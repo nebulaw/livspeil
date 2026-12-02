@@ -29,6 +29,7 @@ mod error;
 mod geometry;
 mod id;
 mod layer;
+mod rules;
 mod surface;
 mod workspace;
 
@@ -39,5 +40,8 @@ pub use error::Refused;
 pub use geometry::{Point, Rect, Size};
 pub use id::{ClientId, SurfaceId};
 pub use layer::{Layer, LayerId, LayerKind};
+pub use rules::{
+    ARRANGE_MENU_DELAY, Actions, Match, Pattern, Placement, RULES_FILE, Rule, Rules, RulesError,
+};
 pub use surface::{Role, Surface, WindowState};
 pub use workspace::{Layout, Workspace, WorkspaceId};

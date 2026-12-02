@@ -206,6 +206,13 @@ pub enum Change {
     Command(Command),
     /// A request.
     Request(Request),
+    /// Window rules applied to a window.
+    Rule {
+        /// The window.
+        surface: SurfaceId,
+        /// The positions of the rules, in `rules.toml` order.
+        rules: Vec<usize>,
+    },
 }
 
 /// One applied change and where it came from.
