@@ -328,8 +328,14 @@ cargo run --release -p livspeil-live
 The desktop (`specs/livspeil-desk-spec-v0.md`) on a black backdrop, with
 one empty window. Drag its title bar to move it; a press anywhere on it
 focuses and raises it. On the right of the title bar, **arrange** fills the
-desktop with the window and restores it, and **close** closes it. Keys:
-Option+F (fill or restore) and Option+Q (close) on macOS, Super on Linux.
+desktop with the window and restores it, and **close** closes it. Hovering arrange for 0.4 s opens the arrange menu (halves, quarters,
+centre). Edges and corners resize.
+
+Keys use Option on macOS and Super on Linux (`mod`): mod+Enter opens
+another window, mod+F fills or restores, mod+Q closes, mod+arrows move the
+focus to the nearest window that way, mod+Shift+arrows move the window,
+mod+Tab and mod+Shift+Tab cycle, mod+Ctrl+Left/Right take a half,
+mod+Ctrl+U/I/J/K a quarter and mod+Ctrl+C the centre.
 
 ## Try the gallery
 

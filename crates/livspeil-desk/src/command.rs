@@ -6,7 +6,8 @@
 //! Trusted actors send [`Command`]s; clients send only [`Request`]s. The
 //! two are separate types, so a client cannot express a command at all.
 
-use crate::geometry::{Point, Size};
+use crate::arrange::{Arrangement, Direction};
+use crate::geometry::{Point, Rect, Size};
 use crate::id::{ClientId, SurfaceId};
 
 /// A trusted origin of commands.
@@ -44,6 +45,35 @@ pub enum Command {
         surface: SurfaceId,
         /// Where its top-left corner goes.
         to: Point,
+    },
+    /// Put the window at `rect` (fitted and kept reachable), floating.
+    Place {
+        /// The window.
+        surface: SurfaceId,
+        /// Where it goes, frame included.
+        rect: Rect,
+    },
+    /// Put the window at an arrangement's place, floating.
+    Arrange {
+        /// The window.
+        surface: SurfaceId,
+        /// Where it goes.
+        to: Arrangement,
+    },
+    /// Move a floating window one step in a direction.
+    Nudge {
+        /// The window.
+        surface: SurfaceId,
+        /// Which way.
+        direction: Direction,
+    },
+    /// Focus the nearest window in a direction from the focused one.
+    FocusToward(Direction),
+    /// Focus the next window in the stack (the backmost comes forward), or
+    /// with `back`, send the focused one to the back.
+    Cycle {
+        /// The other way round.
+        back: bool,
     },
     /// Fill the workspace with the window.
     Fill(SurfaceId),

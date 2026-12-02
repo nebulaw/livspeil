@@ -2,24 +2,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The window frame, drawn by the desktop around a client's content (desk
-//! spec, section 9): a title bar with the title at the leading edge and two
-//! buttons on the right, arrange and close.
+//! spec, section 9): a title bar with the title at the leading edge, two
+//! buttons on the right (arrange and close), and edges that resize.
 
-use livspeil_desk::{Command, Point, Surface};
-use livspeil_ui_core::{DragPhase, Element, EventCx, Layer, Model, Role, Semantics, div, text};
-use livspeil_ui_layout::{Corners, Rect, Transform2D, Vec2};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use livspeil_desk::{Arrangement, Command, Point, Rect, Surface, SurfaceId};
+use livspeil_ui_core::{
+    App, CursorShape, DragPhase, Element, ElementId, EventCx, Layer, Model, Role, Semantics, View,
+    div, text,
+};
+use livspeil_ui_layout::{Corners, Transform2D, Vec2};
 use livspeil_ui_theme::{Color, Elevation, MotionClass, Theme};
+use livspeil_ui_widgets::{Env, Menu, MenuAnchor, MenuItem, open_menu, shortcut_for};
 
+use crate::keys;
 use crate::live::Live;
+use crate::view::DesktopView;
 
 /// Height of the title bar.
 pub const TITLE_BAR: f32 = 36.0;
 /// Side of a title bar button.
 const BUTTON: f32 = 24.0;
+/// How long the pointer rests on arrange before its menu opens (D81).
+const HOVER_DELAY: Duration = Duration::from_millis(400);
+/// Thickness of the resizing edges, inside the frame.
+const EDGE: f32 = 6.0;
+/// Side of the resizing corners.
+const CORNER: f32 = 14.0;
 
 /// Apply `command` and show the result.
-pub(crate) fn command(live: Model<Live>, cx: &mut EventCx<'_>, command: Command) {
-    live.update(cx, |l, mcx| {
+pub(crate) fn command(live: Model<Live>, app: &mut App, command: Command) {
+    live.update(app, |l, mcx| {
         if let Err(e) = l.command(command) {
             eprintln!("livspeil-live: {e}");
         }
@@ -27,30 +43,69 @@ pub(crate) fn command(live: Model<Live>, cx: &mut EventCx<'_>, command: Command)
     });
 }
 
-/// The frame of `surface`, with `content` inside. `layer` carries the
-/// window while it is dragged, so a move renders nothing until it ends.
+/// Where the arrange button's hover delay is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum Hover {
+    /// The pointer is not resting on an arrange button.
+    #[default]
+    Idle,
+    /// It rests on one; the menu opens when the delay is over.
+    Waiting,
+    /// The menu opened; it opens again only after the pointer leaves.
+    Opened,
+}
+
+/// What every frame shares: the desktop, the view that draws it, the
+/// widget environment and the arrange button's hover state.
+#[derive(Clone)]
+pub(crate) struct Shared {
+    pub(crate) live: Model<Live>,
+    pub(crate) view: View<DesktopView>,
+    pub(crate) env: Env,
+    pub(crate) hover: Rc<Cell<Hover>>,
+}
+
+/// The frame of `surface` at `rect` (where it is, or where a resize is
+/// taking it), with `content` inside. `layer` carries the window while it
+/// is dragged, so a move renders nothing until it ends.
 pub(crate) fn window(
     surface: &Surface,
+    rect: Rect,
     focused: bool,
     layer: Layer,
-    live: Model<Live>,
+    shared: &Shared,
     content: Element,
     theme: &Theme,
 ) -> Element {
     let colors = theme.colors();
-    let radius = theme.tokens.radii.window;
+    let live = shared.live;
     let id = surface.id();
-    let rect = surface.rect();
     let filled = surface.is_filled();
-    let radius = if filled { 0.0 } else { radius };
+    let radius = if filled {
+        0.0
+    } else {
+        theme.tokens.radii.window
+    };
     let hairline = Color::WHITE.with_alpha(if focused { 0.10 } else { 0.06 });
     let title_color = if focused {
         colors.text_primary
     } else {
         colors.text_tertiary
     };
-    let origin = rect.origin();
 
+    let arrange = button(
+        "Arrange",
+        arrange_glyph(colors.text_secondary),
+        theme,
+        move |cx| command(live, cx, Command::ToggleFill(id)),
+    )
+    .on_pointer_move({
+        let shared = shared.clone();
+        move |_, cx| {
+            let button = cx.element_id();
+            wait_for_menu(&shared, cx, id, filled, button);
+        }
+    });
     let title_bar = div()
         .key("title-bar")
         .name("title-bar")
@@ -59,8 +114,11 @@ pub(crate) fn window(
         .flex_row()
         .items_center()
         .gap(4.0)
-        .px(12.0)
-        .style(|s| s.padding.right = livspeil_ui_layout::style::LengthPercentage::length(6.0))
+        .style(|s| {
+            use livspeil_ui_layout::style::LengthPercentage;
+            s.padding.left = LengthPercentage::length(12.0);
+            s.padding.right = LengthPercentage::length(6.0);
+        })
         .child(
             text(surface.title().to_owned())
                 .key("title")
@@ -71,12 +129,7 @@ pub(crate) fn window(
                 .hit_test(false),
         )
         .child(div().key("space").grow().hit_test(false))
-        .child(button(
-            "Arrange",
-            arrange_glyph(colors.text_secondary),
-            theme,
-            move |cx| command(live, cx, Command::ToggleFill(id)),
-        ))
+        .child(arrange)
         .child(button(
             "Close",
             close_glyph(colors.text_secondary),
@@ -84,6 +137,7 @@ pub(crate) fn window(
             move |cx| command(live, cx, Command::Close(id)),
         ));
     // A filled window does not move; arrange restores it first.
+    let origin = surface.rect().origin();
     let title_bar = if filled {
         title_bar
     } else {
@@ -117,11 +171,16 @@ pub(crate) fn window(
         })
         .child(content);
 
-    div()
+    let mut frame = div()
         .key(format!("window-{id}"))
         .name(format!("window:{}", surface.title()))
         .layer(layer)
-        .absolute(Rect::new(rect.x, rect.y, rect.width, rect.height))
+        .absolute(livspeil_ui_layout::Rect::new(
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+        ))
         .flex_col()
         .rounded(radius)
         .bg(colors.surface[1])
@@ -135,7 +194,232 @@ pub(crate) fn window(
         .role(Role::Window)
         .semantics(|s: Semantics| s.label(surface.title().to_owned()))
         .child(title_bar)
-        .child(body)
+        .child(body);
+    if !filled {
+        for edge in EDGES {
+            frame = frame.child(handle(edge, rect.size(), surface, shared));
+        }
+    }
+    frame
+}
+
+/// Which sides of the window a resize handle moves.
+#[derive(Clone, Copy, Debug)]
+struct Edge {
+    key: &'static str,
+    left: bool,
+    right: bool,
+    top: bool,
+    bottom: bool,
+    cursor: CursorShape,
+}
+
+const fn edge(key: &'static str, sides: [bool; 4], cursor: CursorShape) -> Edge {
+    let [left, right, top, bottom] = sides;
+    Edge {
+        key,
+        left,
+        right,
+        top,
+        bottom,
+        cursor,
+    }
+}
+
+/// The handles, sides before corners so the corners are on top.
+const EDGES: [Edge; 8] = [
+    edge("left", [true, false, false, false], CursorShape::ResizeEw),
+    edge("right", [false, true, false, false], CursorShape::ResizeEw),
+    edge("top", [false, false, true, false], CursorShape::ResizeNs),
+    edge("bottom", [false, false, false, true], CursorShape::ResizeNs),
+    edge(
+        "top-left",
+        [true, false, true, false],
+        CursorShape::ResizeNwse,
+    ),
+    edge(
+        "bottom-right",
+        [false, true, false, true],
+        CursorShape::ResizeNwse,
+    ),
+    edge(
+        "top-right",
+        [false, true, true, false],
+        CursorShape::ResizeNesw,
+    ),
+    edge(
+        "bottom-left",
+        [true, false, false, true],
+        CursorShape::ResizeNesw,
+    ),
+];
+
+/// The resize handle for `edge` on a window of `size`. While dragged the
+/// window is drawn at the new size; one command places it at the end.
+fn handle(edge: Edge, size: livspeil_desk::Size, surface: &Surface, shared: &Shared) -> Element {
+    let (w, h) = (size.width, size.height);
+    let corner = (edge.left || edge.right) && (edge.top || edge.bottom);
+    let x = if edge.right {
+        w - if corner { CORNER } else { EDGE }
+    } else {
+        0.0
+    };
+    let y = if edge.bottom {
+        h - if corner { CORNER } else { EDGE }
+    } else {
+        0.0
+    };
+    let (hw, hh) = match (corner, edge.left || edge.right) {
+        (true, _) => (CORNER, CORNER),
+        (false, true) => (EDGE, h),
+        (false, false) => (w, EDGE),
+    };
+    let id = surface.id();
+    let base = surface.rect();
+    let (live, view) = (shared.live, shared.view);
+    div()
+        .key(edge.key)
+        .name(format!("resize:{}", edge.key))
+        .absolute(livspeil_ui_layout::Rect::new(x, y, hw, hh))
+        .cursor(edge.cursor)
+        .on_drag(move |ev, cx| {
+            let d = ev.total();
+            let rect = resized(base, edge, d.x, d.y);
+            let rect = live.read(cx).desktop().fitted(id, rect).unwrap_or(base);
+            match ev.phase {
+                DragPhase::Start | DragPhase::Move => {
+                    view.update(cx, |v, vcx| {
+                        v.preview(id, rect);
+                        vcx.notify();
+                    });
+                }
+                DragPhase::End => {
+                    view.update(cx, |v, _| v.preview_done());
+                    command(live, cx, Command::Place { surface: id, rect });
+                }
+            }
+        })
+}
+
+/// `base` with the sides of `edge` moved by `dx`, `dy`, never narrower or
+/// shorter than the smallest window: the opposite side stays put.
+fn resized(base: Rect, edge: Edge, dx: f32, dy: f32) -> Rect {
+    let min = livspeil_desk::limits::MIN_WINDOW;
+    let (mut left, mut right) = (base.x, base.right());
+    let (mut top, mut bottom) = (base.y, base.bottom());
+    if edge.left {
+        left = (left + dx).min(right - min.width);
+    }
+    if edge.right {
+        right = (right + dx).max(left + min.width);
+    }
+    if edge.top {
+        top = (top + dy).min(bottom - min.height);
+    }
+    if edge.bottom {
+        bottom = (bottom + dy).max(top + min.height);
+    }
+    Rect::new(left, top, right - left, bottom - top)
+}
+
+/// Start the arrange button's hover delay, unless it runs or its menu is
+/// already open for this hover.
+fn wait_for_menu(
+    shared: &Shared,
+    cx: &mut EventCx<'_>,
+    id: SurfaceId,
+    filled: bool,
+    button: ElementId,
+) {
+    if shared.hover.get() != Hover::Idle {
+        return;
+    }
+    shared.hover.set(Hover::Waiting);
+    let shared = shared.clone();
+    let mut waited = 0.0_f32;
+    let owner = shared.view.id();
+    cx.animate(owner, "arrange-hover", move |app, dt| {
+        if !app.is_hovered(button) {
+            shared.hover.set(Hover::Idle);
+            return false;
+        }
+        if shared.hover.get() == Hover::Waiting {
+            waited += dt;
+            if waited >= HOVER_DELAY.as_secs_f32() {
+                shared.hover.set(Hover::Opened);
+                if let Some(anchor) = app.visual_bounds(button) {
+                    open_menu(
+                        &shared.env,
+                        app,
+                        arrange_menu(app, shared.live, id, filled),
+                        MenuAnchor::Below(anchor),
+                    );
+                }
+            }
+        }
+        // Keep watching until the pointer leaves, so the menu opens once
+        // per hover.
+        true
+    });
+}
+
+/// The arrange menu for the window `id`.
+fn arrange_menu(app: &App, live: Model<Live>, id: SurfaceId, filled: bool) -> Menu {
+    let keymap = app.keymap().clone();
+    let item = |label: &str, action: &str, command: Command| {
+        let mut item = MenuItem::new(label.to_owned()).on_select(move |app| {
+            self::command(live, app, command);
+        });
+        if let Some(keys) = shortcut_for(&keymap, action) {
+            item = item.shortcut(keys);
+        }
+        item
+    };
+    let arrange = |to: Arrangement| Command::Arrange { surface: id, to };
+    Menu::new()
+        .item(item(
+            if filled { "Restore" } else { "Fill" },
+            keys::FILL,
+            Command::ToggleFill(id),
+        ))
+        .separator()
+        .item(item(
+            "Left half",
+            "desk.arrange.left",
+            arrange(Arrangement::LeftHalf),
+        ))
+        .item(item(
+            "Right half",
+            "desk.arrange.right",
+            arrange(Arrangement::RightHalf),
+        ))
+        .separator()
+        .item(item(
+            "Top left",
+            "desk.arrange.top_left",
+            arrange(Arrangement::TopLeft),
+        ))
+        .item(item(
+            "Top right",
+            "desk.arrange.top_right",
+            arrange(Arrangement::TopRight),
+        ))
+        .item(item(
+            "Bottom left",
+            "desk.arrange.bottom_left",
+            arrange(Arrangement::BottomLeft),
+        ))
+        .item(item(
+            "Bottom right",
+            "desk.arrange.bottom_right",
+            arrange(Arrangement::BottomRight),
+        ))
+        .separator()
+        .item(item(
+            "Centre",
+            "desk.arrange.centre",
+            arrange(Arrangement::Centre),
+        ))
 }
 
 /// A title bar button: `glyph` on a square that lights up under the
@@ -172,7 +456,7 @@ fn arrange_glyph(color: Color) -> Element {
 fn close_glyph(color: Color) -> Element {
     let stroke = |angle: f32| {
         div()
-            .absolute(Rect::new(-1.0, 5.25, 14.0, 1.5))
+            .absolute(livspeil_ui_layout::Rect::new(-1.0, 5.25, 14.0, 1.5))
             .rounded(0.75)
             .bg(color)
             .transform(Transform2D::rotate(angle))
