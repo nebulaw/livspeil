@@ -211,6 +211,8 @@ One piece of work each, on `main` when the checks pass.
   by its title bar, raise, close, arrange click. Built: `livspeil-desk`,
   and `livspeil-live` with the `Blank` client; mod+F and mod+Q too.
   Not yet: resizing by edges (L2), the arrange menu (L2).
+  Checked by the owner in a real window on macOS (M4) on 2026-12-02:
+  moving, focus, arrange, close and the keys work.
 - **L2: windows.** Several clients, stacking, keyboard focus and moving,
   resizing, the arrange hover menu, a launcher key to open a test client.
 - **L3: dwindle and workspaces**, with the motion of section 6.
