@@ -4,11 +4,11 @@
 //! The desktop as a view: the black backdrop and every window over it,
 //! back to front.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use livspeil_desk::{Launch, Rect, Surface, SurfaceId};
-use livspeil_ui_core::{App, Element, Model, Render, ViewContext, div};
+use livspeil_desk::{Launch, Layout, Rect, Surface, SurfaceId};
+use livspeil_ui_core::{App, Element, Model, Render, ViewContext, div, text};
 use livspeil_ui_theme::Color;
 use livspeil_ui_widgets::Env;
 
@@ -16,6 +16,7 @@ use crate::client::Blank;
 use crate::frame::{self, Hover, Shared, command};
 use crate::keys::{self, Act};
 use crate::live::Live;
+use crate::motion::Motion;
 
 /// The root view of Live Mode.
 pub(crate) struct DesktopView {
@@ -26,6 +27,7 @@ pub(crate) struct DesktopView {
     /// The window being resized and where the resize has it now.
     preview: Option<(SurfaceId, Rect)>,
     hover: Rc<Cell<Hover>>,
+    motion: Rc<RefCell<Motion>>,
     /// Windows opened with the launch key, for their titles.
     launched: Rc<Cell<u32>>,
 }
@@ -38,6 +40,7 @@ impl DesktopView {
             inset,
             preview: None,
             hover: Rc::default(),
+            motion: Rc::default(),
             launched: Rc::new(Cell::new(1)),
         }
     }
@@ -55,10 +58,7 @@ impl DesktopView {
 
 /// Do what `act` does, to the focused window if it is about one.
 fn run(live: Model<Live>, app: &mut App, act: Act) {
-    let cmd = match act {
-        Act::Desktop(cmd) => Some(cmd),
-        Act::Focused(make) => live.read(app).desktop().focus().map(make),
-    };
+    let cmd = act.command(live.read(app).desktop());
     if let Some(cmd) = cmd {
         command(live, app, cmd);
     }
@@ -89,15 +89,28 @@ impl Render for DesktopView {
         );
         // The workspace follows the window; this changes no view.
         live.update(cx, |l, _| l.set_area(area));
-        let (surfaces, focus): (Vec<Surface>, _) = {
+        let (surfaces, focus, workspaces, shown) = {
             let desktop = live.read(cx).desktop();
-            (desktop.stack().cloned().collect(), desktop.focus())
+            let surfaces: Vec<Surface> = desktop.stack().cloned().collect();
+            let workspaces: Vec<Layout> = desktop.workspaces().iter().map(|w| w.layout()).collect();
+            (
+                surfaces,
+                desktop.focus(),
+                workspaces,
+                desktop.shown_workspace(),
+            )
         };
+        {
+            let desktop = live.read(cx).desktop();
+            let alive = |id| desktop.surface(id).is_some();
+            self.motion.borrow_mut().keep(alive);
+        }
         let shared = Shared {
             live,
             view: cx.view(),
             env: self.env.clone(),
             hover: self.hover.clone(),
+            motion: self.motion.clone(),
         };
         let launched = self.launched.clone();
         let mut root = div()
@@ -111,6 +124,14 @@ impl Render for DesktopView {
         for &(action, _, act) in keys::ACTIONS {
             root = root.on_action(action, move |cx| run(live, cx, act));
         }
+        root = root.child(indicator(
+            &workspaces,
+            shown,
+            self.inset,
+            viewport.width,
+            &theme,
+        ));
+        let mut moving = false;
         for surface in surfaces {
             let id = surface.id();
             let rect = match self.preview {
@@ -118,6 +139,12 @@ impl Render for DesktopView {
                 _ => surface.rect(),
             };
             let layer = cx.layer(&format!("window-{id}"));
+            // A resize is drawn where it is; everything else moves to its
+            // new place from where it was seen.
+            if self.preview.is_some_and(|(p, _)| p == id) {
+                self.motion.borrow_mut().seen_at(id, rect);
+            }
+            moving |= self.motion.borrow_mut().lay(cx, id, rect, layer);
             let content = live.update(cx, |l, _| l.content(id, &theme));
             root = root.child(frame::window(
                 &surface,
@@ -129,6 +156,61 @@ impl Render for DesktopView {
                 &theme,
             ));
         }
+        if moving {
+            let motion = self.motion.clone();
+            let owner = cx.view().id();
+            cx.animate(owner, "windows", move |app, dt| {
+                motion.borrow_mut().step(app, dt)
+            });
+        }
         root
     }
+}
+
+/// The workspaces, as dots at the top: the shown one bright, and the
+/// layout of the shown one beside them.
+fn indicator(
+    workspaces: &[Layout],
+    shown: usize,
+    inset: f32,
+    width: f32,
+    theme: &livspeil_ui_theme::Theme,
+) -> Element {
+    let colors = theme.colors();
+    let height = inset.max(20.0);
+    let dots = workspaces.iter().enumerate().map(|(i, _)| {
+        div()
+            .key(format!("dot-{i}"))
+            .size(6.0, 6.0)
+            .rounded(3.0)
+            .bg(if i == shown {
+                colors.text_primary
+            } else {
+                colors.text_tertiary
+            })
+    });
+    let layout = match workspaces.get(shown) {
+        Some(Layout::Dwindle) => "Tiled",
+        _ => "Floating",
+    };
+    div()
+        .key("workspaces")
+        .name("workspaces")
+        .absolute(livspeil_ui_layout::Rect::new(0.0, 0.0, width, height))
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(6.0)
+        .hit_test(false)
+        .children(dots)
+        .child(
+            text(layout)
+                .key("layout")
+                .name("layout")
+                .font_size(11.0)
+                .text_color(colors.text_tertiary)
+                .style(|s| {
+                    s.margin.left = livspeil_ui_layout::style::LengthPercentageAuto::length(6.0)
+                }),
+        )
 }

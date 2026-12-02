@@ -6,6 +6,7 @@
 use crate::geometry::Rect;
 use crate::id::{ClientId, SurfaceId};
 use crate::layer::LayerId;
+use crate::workspace::WorkspaceId;
 
 /// What a surface is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -19,10 +20,14 @@ pub enum Role {
 pub enum WindowState {
     /// Where it was put, at its own size.
     Floating,
-    /// Filling the workspace; `restore` is where it was before.
+    /// A tile of its workspace's layout.
+    Tiled,
+    /// Filling the workspace.
     Filled {
-        /// The rectangle it returns to.
+        /// The rectangle a floating window returns to.
         restore: Rect,
+        /// Whether it returns to its tile instead.
+        tiled: bool,
     },
 }
 
@@ -33,6 +38,7 @@ pub struct Surface {
     pub(crate) owner: ClientId,
     pub(crate) role: Role,
     pub(crate) layer: LayerId,
+    pub(crate) workspace: WorkspaceId,
     pub(crate) rect: Rect,
     pub(crate) state: WindowState,
     pub(crate) title: String,
@@ -66,6 +72,12 @@ impl Surface {
         self.layer
     }
 
+    /// The workspace it is on.
+    #[must_use]
+    pub fn workspace(&self) -> WorkspaceId {
+        self.workspace
+    }
+
     /// Where it is, frame included, in output coordinates.
     #[must_use]
     pub fn rect(&self) -> Rect {
@@ -76,6 +88,12 @@ impl Surface {
     #[must_use]
     pub fn state(&self) -> WindowState {
         self.state
+    }
+
+    /// Whether it is a tile (and not filling the workspace).
+    #[must_use]
+    pub fn is_tiled(&self) -> bool {
+        self.state == WindowState::Tiled
     }
 
     /// Whether it fills the workspace.

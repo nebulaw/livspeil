@@ -1,18 +1,20 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The desktop: its layers, clients, surfaces and focus, changed only by
-//! commands and requests that policy has checked.
+//! The desktop: its layers, workspaces, clients, surfaces and focus,
+//! changed only by commands and requests that policy has checked.
 
 use std::collections::VecDeque;
 
-use crate::arrange::{self, Direction};
+use crate::arrange::{self, Direction, GAP};
 use crate::command::{Actor, Change, Command, Entry, Event, Launch, Origin, Reply, Request};
+use crate::dwindle::Side;
 use crate::error::Refused;
 use crate::geometry::{Point, Rect, Size};
 use crate::id::{ClientId, Slab, SurfaceId};
 use crate::layer::{Layer, LayerId, LayerKind, default_stack};
 use crate::surface::{Role, Surface, WindowState};
+use crate::workspace::{Layout, Workspace, WorkspaceId};
 
 /// Limits that keep one client from exhausting the desktop.
 pub mod limits {
@@ -34,9 +36,11 @@ pub mod limits {
     pub const KEEP_TITLE: f32 = 36.0;
     /// Journal entries kept; older ones are dropped.
     pub const JOURNAL: usize = 1024;
+    /// Workspaces at once.
+    pub const WORKSPACES: usize = 32;
 }
 
-/// How far one nudge moves a window.
+/// How far one nudge moves a floating window.
 const NUDGE: f32 = 64.0;
 /// Offset between windows opened one after another.
 const CASCADE: f32 = 28.0;
@@ -54,6 +58,10 @@ struct Client {
 pub struct Desktop {
     area: Rect,
     layers: Vec<Layer>,
+    workspaces: Vec<Workspace>,
+    /// The position of the shown workspace.
+    shown: usize,
+    next_workspace: u32,
     clients: Slab<ClientId, Client>,
     surfaces: Slab<SurfaceId, Surface>,
     focus: Option<SurfaceId>,
@@ -65,6 +73,8 @@ impl std::fmt::Debug for Desktop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Desktop")
             .field("area", &self.area)
+            .field("workspaces", &self.workspaces.len())
+            .field("shown", &self.shown)
             .field("clients", &self.clients.len())
             .field("surfaces", &self.surfaces.len())
             .field("focus", &self.focus)
@@ -73,12 +83,16 @@ impl std::fmt::Debug for Desktop {
 }
 
 impl Desktop {
-    /// An empty desktop whose workspace is `area`, with the default layers.
+    /// An empty desktop whose workspace is `area`, with the default layers
+    /// and one workspace.
     #[must_use]
     pub fn new(area: Rect) -> Self {
         Desktop {
             area,
             layers: default_stack(),
+            workspaces: vec![Workspace::new(WorkspaceId(0))],
+            shown: 0,
+            next_workspace: 1,
             clients: Slab::default(),
             surfaces: Slab::default(),
             focus: None,
@@ -87,14 +101,14 @@ impl Desktop {
         }
     }
 
-    /// The workspace windows are placed in.
+    /// The area windows are placed in.
     #[must_use]
     pub fn area(&self) -> Rect {
         self.area
     }
 
-    /// Change the workspace (the output was resized). Filled windows fill
-    /// the new one; floating windows are kept reachable.
+    /// Change the area (the output was resized). Tiles are laid out again,
+    /// filled windows fill the new area and floating ones stay reachable.
     pub fn set_area(&mut self, area: Rect) -> Result<(), Refused> {
         if !area.is_valid() {
             return Err(Refused::InvalidGeometry);
@@ -105,20 +119,21 @@ impl Desktop {
         self.area = area;
         let ids: Vec<SurfaceId> = self.surfaces.iter().map(|(id, _)| id).collect();
         for id in ids {
-            let Some(s) = self.surfaces.get_mut(id) else {
+            let Some(s) = self.surfaces.get(id) else {
                 continue;
             };
-            let rect = match s.state {
-                WindowState::Filled { .. } => area,
+            match s.state {
+                WindowState::Filled { .. } => self.set_rect(id, area, None),
                 WindowState::Floating => {
                     let size = fit(s.rect.size(), area);
-                    Rect::from_parts(keep_reachable(s.rect.origin(), size, area), size)
+                    let rect = Rect::from_parts(keep_reachable(s.rect.origin(), size, area), size);
+                    self.set_rect(id, rect, None);
                 }
-            };
-            if rect != s.rect {
-                s.rect = rect;
-                self.emit(Event::Changed(id));
+                WindowState::Tiled => {}
             }
+        }
+        for i in 0..self.workspaces.len() {
+            self.relayout(i);
         }
         Ok(())
     }
@@ -135,12 +150,27 @@ impl Desktop {
         self.layers.iter().find(|l| l.id == id)
     }
 
-    /// Every surface, from back to front.
+    /// The workspaces, in order.
+    #[must_use]
+    pub fn workspaces(&self) -> &[Workspace] {
+        &self.workspaces
+    }
+
+    /// The position of the shown workspace.
+    #[must_use]
+    pub fn shown_workspace(&self) -> usize {
+        self.shown
+    }
+
+    /// Every shown surface, from back to front: those on the shown
+    /// workspace.
     pub fn stack(&self) -> impl Iterator<Item = &Surface> {
+        let shown = self.shown_id();
         self.layers
             .iter()
             .flat_map(|l| l.surfaces.iter())
             .filter_map(|&id| self.surfaces.get(id))
+            .filter(move |s| s.workspace == shown)
     }
 
     /// The surface `id`, if it exists.
@@ -205,28 +235,42 @@ impl Desktop {
             .then(|| keep_reachable(to, s.rect.size(), self.area))
     }
 
-    /// Where a window would be put if placed at `rect`: the rectangle
-    /// [`Command::Place`] would give it. `None` for an unknown surface or a
-    /// rectangle that is not finite.
+    /// Where a floating window would be put if placed at `rect`: the
+    /// rectangle [`Command::Place`] would give it. `None` for an unknown
+    /// surface or a rectangle that is not finite.
     #[must_use]
     pub fn fitted(&self, surface: SurfaceId, rect: Rect) -> Option<Rect> {
         self.surfaces.get(surface)?;
-        (rect.origin().is_finite()
+        let finite = rect.origin().is_finite()
             && rect.size().width.is_finite()
-            && rect.size().height.is_finite())
-        .then(|| {
+            && rect.size().height.is_finite();
+        finite.then(|| {
             let size = fit(rect.size(), self.area);
             Rect::from_parts(keep_reachable(rect.origin(), size, self.area), size)
         })
     }
 
-    /// The windows of every window layer, from back to front.
-    fn windows(&self) -> Vec<SurfaceId> {
-        self.layers
-            .iter()
-            .filter(|l| l.kind == LayerKind::Windows)
-            .flat_map(|l| l.surfaces.iter().copied())
-            .collect()
+    /// The frontmost shown window at `point`.
+    #[must_use]
+    pub fn window_at(&self, point: Point) -> Option<SurfaceId> {
+        self.window_at_except(point, None)
+    }
+
+    /// The frontmost shown window at `point` other than `except`.
+    #[must_use]
+    pub fn window_at_except(
+        &self,
+        point: Point,
+        except: impl Into<Option<SurfaceId>>,
+    ) -> Option<SurfaceId> {
+        let except = except.into();
+        let inside = |r: Rect| {
+            point.x >= r.x && point.x < r.right() && point.y >= r.y && point.y < r.bottom()
+        };
+        self.shown_windows()
+            .into_iter()
+            .rev()
+            .find(|&id| Some(id) != except && self.surfaces.get(id).is_some_and(|s| inside(s.rect)))
     }
 
     /// Apply a command from a trusted actor.
@@ -242,8 +286,10 @@ impl Desktop {
             }
             Command::Move { surface, to } => {
                 let s = self.window(surface)?;
-                if s.is_filled() {
-                    return Err(Refused::Filled(surface));
+                match s.state {
+                    WindowState::Filled { .. } => return Err(Refused::Filled(surface)),
+                    WindowState::Tiled => return Err(Refused::Tiled(surface)),
+                    WindowState::Floating => {}
                 }
                 if !to.is_finite() {
                     return Err(Refused::InvalidGeometry);
@@ -252,34 +298,37 @@ impl Desktop {
                 let origin = keep_reachable(to, size, self.area);
                 self.set_rect(surface, Rect::from_parts(origin, size), None);
             }
-            Command::Place { surface, rect } => {
-                self.window(surface)?;
-                let rect = self.fitted(surface, rect).ok_or(Refused::InvalidGeometry)?;
-                self.set_rect(surface, rect, Some(WindowState::Floating));
-            }
+            Command::Place { surface, rect } => self.place(surface, rect)?,
             Command::Arrange { surface, to } => {
                 let s = self.window(surface)?;
                 let current = match s.state {
-                    WindowState::Filled { restore } => restore,
-                    WindowState::Floating => s.rect,
+                    WindowState::Filled { restore, .. } => restore,
+                    WindowState::Floating | WindowState::Tiled => s.rect,
                 };
                 let rect = arrange::place(to, current, self.area);
                 let rect = self.fitted(surface, rect).ok_or(Refused::InvalidGeometry)?;
+                self.untile(surface);
                 self.set_rect(surface, rect, Some(WindowState::Floating));
             }
-            Command::Nudge { surface, direction } => {
-                let s = self.window(surface)?;
-                if s.is_filled() {
-                    return Err(Refused::Filled(surface));
-                }
-                let step = direction.step(NUDGE);
-                let rect = s.rect;
-                let to = Point::new(rect.x + step.x, rect.y + step.y);
-                let origin = keep_reachable(to, rect.size(), self.area);
-                self.set_rect(surface, Rect::from_parts(origin, rect.size()), None);
-            }
+            Command::Nudge { surface, direction } => self.nudge(surface, direction)?,
             Command::FocusToward(direction) => self.focus_toward(direction),
             Command::Cycle { back } => self.cycle(back),
+            Command::Swap(a, b) => self.swap(a, b)?,
+            Command::ToggleFloat(id) => self.toggle_float(id)?,
+            Command::SetLayout(layout) => self.set_layout(layout),
+            Command::AddWorkspace => self.add_workspace()?,
+            Command::RemoveWorkspace => self.remove_workspace()?,
+            Command::ShowWorkspace(index) => self.show_workspace(index)?,
+            Command::StepWorkspace { back } => {
+                let n = self.workspaces.len();
+                let index = if back {
+                    (self.shown + n - 1) % n
+                } else {
+                    (self.shown + 1) % n
+                };
+                self.show_workspace(index)?;
+            }
+            Command::ToWorkspace { surface, index } => self.send_to_workspace(surface, index)?,
             Command::Fill(id) => self.fill(id)?,
             Command::Restore(id) => self.restore(id)?,
             Command::ToggleFill(id) => {
@@ -351,15 +400,24 @@ impl Desktop {
                         let origin = keep_reachable(s.rect.origin(), size, self.area);
                         self.set_rect(*surface, Rect::from_parts(origin, size), None);
                     }
-                    // Filled: the size applies when it is restored.
-                    WindowState::Filled { restore } => {
+                    // A filled floating window takes the size when it is
+                    // restored.
+                    WindowState::Filled {
+                        restore,
+                        tiled: false,
+                    } => {
                         let restore = Rect::from_parts(
                             keep_reachable(restore.origin(), size, self.area),
                             size,
                         );
-                        let state = WindowState::Filled { restore };
+                        let state = WindowState::Filled {
+                            restore,
+                            tiled: false,
+                        };
                         self.set_rect(*surface, self.area, Some(state));
                     }
+                    // A tile's size is its layout's.
+                    WindowState::Tiled | WindowState::Filled { tiled: true, .. } => {}
                 }
                 Reply::Done
             }
@@ -411,14 +469,15 @@ impl Desktop {
         let size = fit(size, self.area);
         // Each window opens a step down and right of the last, so none
         // hides another exactly.
-        let step = (self.layers[layer].surfaces.len() as f32) % CASCADE_STEPS * CASCADE;
+        let step = (self.shown_windows().len() as f32) % CASCADE_STEPS * CASCADE;
         let centred = self.area.centre(size);
         let origin = keep_reachable(
             Point::new(centred.x + step, centred.y + step),
             size,
             self.area,
         );
-        let layer_id = self.layers[layer].id;
+        let (layer_id, workspace) = (self.layers[layer].id, self.shown_id());
+        let tiling = self.workspaces[self.shown].layout == Layout::Dwindle;
         let id = self
             .surfaces
             .insert_with(|id| Surface {
@@ -426,8 +485,13 @@ impl Desktop {
                 owner: client,
                 role: Role::Window,
                 layer: layer_id,
+                workspace,
                 rect: Rect::from_parts(origin, size),
-                state: WindowState::Floating,
+                state: if tiling {
+                    WindowState::Tiled
+                } else {
+                    WindowState::Floating
+                },
                 title: title.to_owned(),
                 app_id: app_id.to_owned(),
                 attention: false,
@@ -439,6 +503,11 @@ impl Desktop {
             c.surfaces.push(id);
             c.may_focus = false;
         }
+        if tiling {
+            let next_to = self.focus;
+            self.workspaces[self.shown].tiles.insert(next_to, id);
+            self.relayout(self.shown);
+        }
         self.emit(Event::Opened(id));
         if may_focus {
             self.set_focus(Some(id));
@@ -448,8 +517,296 @@ impl Desktop {
         Ok(id)
     }
 
+    fn place(&mut self, id: SurfaceId, rect: Rect) -> Result<(), Refused> {
+        let s = self.window(id)?;
+        match s.state {
+            WindowState::Tiled => {
+                // A tile's sides are its splits: move those.
+                let (old, area) = (s.rect, self.area);
+                let i = self.index_of(s.workspace);
+                let tiles = &mut self.workspaces[i].tiles;
+                let sides = [
+                    (Side::Left, old.x, rect.x),
+                    (Side::Right, old.right(), rect.right()),
+                    (Side::Top, old.y, rect.y),
+                    (Side::Bottom, old.bottom(), rect.bottom()),
+                ];
+                for (side, was, now) in sides {
+                    if (was - now).abs() > 0.5 && now.is_finite() {
+                        tiles.move_side(area, GAP, id, side, now);
+                    }
+                }
+                self.relayout(i);
+            }
+            WindowState::Floating | WindowState::Filled { .. } => {
+                let rect = self.fitted(id, rect).ok_or(Refused::InvalidGeometry)?;
+                self.untile(id);
+                self.set_rect(id, rect, Some(WindowState::Floating));
+            }
+        }
+        Ok(())
+    }
+
+    fn nudge(&mut self, id: SurfaceId, direction: Direction) -> Result<(), Refused> {
+        let s = self.window(id)?;
+        match s.state {
+            WindowState::Filled { .. } => Err(Refused::Filled(id)),
+            // A tile trades places with its neighbour that way.
+            WindowState::Tiled => {
+                let from = s.rect;
+                let candidates = self
+                    .shown_windows()
+                    .into_iter()
+                    .filter(|&w| w != id)
+                    .filter_map(|w| self.surfaces.get(w).filter(|s| s.is_tiled()))
+                    .map(|s| (s.id, s.rect))
+                    .collect::<Vec<_>>();
+                if let Some(other) = arrange::toward(from, direction, candidates) {
+                    self.swap(id, other)?;
+                }
+                Ok(())
+            }
+            WindowState::Floating => {
+                let step = direction.step(NUDGE);
+                let rect = s.rect;
+                let to = Point::new(rect.x + step.x, rect.y + step.y);
+                let origin = keep_reachable(to, rect.size(), self.area);
+                self.set_rect(id, Rect::from_parts(origin, rect.size()), None);
+                Ok(())
+            }
+        }
+    }
+
+    fn swap(&mut self, a: SurfaceId, b: SurfaceId) -> Result<(), Refused> {
+        let (sa, sb) = (self.window(a)?, self.window(b)?);
+        if !sa.is_tiled() {
+            return Err(Refused::UnknownSurface(a));
+        }
+        if !sb.is_tiled() || sa.workspace != sb.workspace {
+            return Err(Refused::UnknownSurface(b));
+        }
+        let i = self.index_of(sa.workspace);
+        self.workspaces[i].tiles.swap(a, b);
+        self.relayout(i);
+        Ok(())
+    }
+
+    fn toggle_float(&mut self, id: SurfaceId) -> Result<(), Refused> {
+        let s = self.window(id)?;
+        let (state, workspace, rect) = (s.state, s.workspace, s.rect);
+        let i = self.index_of(workspace);
+        match state {
+            WindowState::Filled { .. } => return Err(Refused::Filled(id)),
+            WindowState::Tiled => {
+                // It floats where it was, a little smaller, so it reads as
+                // lifted off the tiles.
+                self.untile(id);
+                let size = fit(Size::new(rect.width * 0.8, rect.height * 0.8), self.area);
+                let lifted = Rect::from_parts(
+                    Point::new(
+                        rect.x + (rect.width - size.width) / 2.0,
+                        rect.y + (rect.height - size.height) / 2.0,
+                    ),
+                    size,
+                );
+                self.set_rect(id, lifted, Some(WindowState::Floating));
+                self.raise(id);
+            }
+            WindowState::Floating => {
+                if self.workspaces[i].layout != Layout::Dwindle {
+                    return Ok(());
+                }
+                let next_to = self.workspaces[i].last_focus.filter(|&f| f != id);
+                let next_to = if i == self.shown {
+                    self.focus.filter(|&f| f != id).or(next_to)
+                } else {
+                    next_to
+                };
+                self.workspaces[i].tiles.insert(next_to, id);
+                self.set_rect(id, rect, Some(WindowState::Tiled));
+                self.relayout(i);
+            }
+        }
+        Ok(())
+    }
+
+    fn set_layout(&mut self, layout: Layout) {
+        let i = self.shown;
+        if self.workspaces[i].layout == layout {
+            return;
+        }
+        self.workspaces[i].layout = layout;
+        let ws = self.workspaces[i].id;
+        // Back to front, so the front window ends up last.
+        let windows: Vec<SurfaceId> = self
+            .windows()
+            .into_iter()
+            .filter(|&w| self.surfaces.get(w).is_some_and(|s| s.workspace == ws))
+            .collect();
+        match layout {
+            Layout::Dwindle => {
+                for w in windows {
+                    let Some(state) = self.surfaces.get(w).map(|s| s.state) else {
+                        continue;
+                    };
+                    match state {
+                        WindowState::Floating => {
+                            self.workspaces[i].tiles.insert(None, w);
+                            self.set_state(w, WindowState::Tiled);
+                        }
+                        WindowState::Filled { restore, .. } => {
+                            self.workspaces[i].tiles.insert(None, w);
+                            self.set_state(
+                                w,
+                                WindowState::Filled {
+                                    restore,
+                                    tiled: true,
+                                },
+                            );
+                        }
+                        WindowState::Tiled => {}
+                    }
+                }
+                self.relayout(i);
+            }
+            Layout::Floating => {
+                self.workspaces[i].tiles.clear();
+                for w in windows {
+                    let Some(s) = self.surfaces.get(w) else {
+                        continue;
+                    };
+                    match s.state {
+                        WindowState::Tiled => self.set_state(w, WindowState::Floating),
+                        WindowState::Filled { tiled: true, .. } => {
+                            let restore = self.area.centre(fit(
+                                Size::new(self.area.width * 0.6, self.area.height * 0.6),
+                                self.area,
+                            ));
+                            self.set_state(
+                                w,
+                                WindowState::Filled {
+                                    restore,
+                                    tiled: false,
+                                },
+                            );
+                        }
+                        WindowState::Floating | WindowState::Filled { .. } => {}
+                    }
+                }
+            }
+        }
+        self.emit(Event::Workspaces);
+    }
+
+    fn add_workspace(&mut self) -> Result<(), Refused> {
+        if self.workspaces.len() >= limits::WORKSPACES {
+            return Err(Refused::TooManyWorkspaces);
+        }
+        let id = WorkspaceId(self.next_workspace);
+        self.next_workspace += 1;
+        self.workspaces.insert(self.shown + 1, Workspace::new(id));
+        self.show_workspace(self.shown + 1)
+    }
+
+    fn remove_workspace(&mut self) -> Result<(), Refused> {
+        if self.workspaces.len() <= 1 {
+            return Err(Refused::LastWorkspace);
+        }
+        let gone = self.shown;
+        // Its neighbour: the one before, or after for the first.
+        let to = if gone == 0 { 1 } else { gone - 1 };
+        let from = self.workspaces[gone].id;
+        let moving: Vec<SurfaceId> = self
+            .windows()
+            .into_iter()
+            .filter(|&w| self.surfaces.get(w).is_some_and(|s| s.workspace == from))
+            .collect();
+        for w in moving {
+            self.move_to(w, to);
+        }
+        self.show_workspace(to)?;
+        self.workspaces.remove(gone);
+        if self.shown > gone {
+            self.shown -= 1;
+        }
+        self.emit(Event::Workspaces);
+        Ok(())
+    }
+
+    fn show_workspace(&mut self, index: usize) -> Result<(), Refused> {
+        if index >= self.workspaces.len() {
+            return Err(Refused::UnknownWorkspace(index));
+        }
+        if index == self.shown {
+            return Ok(());
+        }
+        self.workspaces[self.shown].last_focus = self.focus;
+        self.shown = index;
+        let ws = self.workspaces[index].id;
+        let back = self.workspaces[index]
+            .last_focus
+            .filter(|&f| self.surfaces.get(f).is_some_and(|s| s.workspace == ws))
+            .or_else(|| self.shown_windows().last().copied());
+        self.focus = None;
+        match back {
+            Some(f) => self.set_focus(Some(f)),
+            None => self.emit(Event::Focus(None)),
+        }
+        self.emit(Event::Workspaces);
+        Ok(())
+    }
+
+    fn send_to_workspace(&mut self, id: SurfaceId, index: usize) -> Result<(), Refused> {
+        let s = self.window(id)?;
+        if index >= self.workspaces.len() {
+            return Err(Refused::UnknownWorkspace(index));
+        }
+        if self.workspaces[index].id == s.workspace {
+            return Ok(());
+        }
+        let was_focused = self.focus == Some(id);
+        self.move_to(id, index);
+        if was_focused {
+            let front = self.shown_windows().last().copied();
+            self.focus = None;
+            match front {
+                Some(f) => self.set_focus(Some(f)),
+                None => self.emit(Event::Focus(None)),
+            }
+        }
+        self.emit(Event::Workspaces);
+        Ok(())
+    }
+
+    /// Put window `id` on the workspace at `index`, tiled there if that
+    /// workspace tiles.
+    fn move_to(&mut self, id: SurfaceId, index: usize) {
+        let Some(s) = self.surfaces.get(id) else {
+            return;
+        };
+        let (state, from) = (s.state, self.index_of(s.workspace));
+        self.workspaces[from].tiles.remove(id);
+        let tiling = self.workspaces[index].layout == Layout::Dwindle;
+        let target = self.workspaces[index].id;
+        if let Some(s) = self.surfaces.get_mut(id) {
+            s.workspace = target;
+        }
+        let state = match (state, tiling) {
+            (WindowState::Filled { restore, .. }, t) => WindowState::Filled { restore, tiled: t },
+            (_, true) => WindowState::Tiled,
+            (_, false) => WindowState::Floating,
+        };
+        if tiling {
+            let next_to = self.workspaces[index].last_focus;
+            self.workspaces[index].tiles.insert(next_to, id);
+        }
+        self.set_state(id, state);
+        self.relayout(from);
+        self.relayout(index);
+    }
+
     fn focus_toward(&mut self, direction: Direction) {
-        let windows = self.windows();
+        let windows = self.shown_windows();
         let Some(from) = self.focus.and_then(|f| self.surfaces.get(f)) else {
             // Nothing focused: the front window takes it.
             if let Some(&front) = windows.last() {
@@ -468,7 +825,7 @@ impl Desktop {
     }
 
     fn cycle(&mut self, back: bool) {
-        let windows = self.windows();
+        let windows = self.shown_windows();
         if windows.len() < 2 {
             return;
         }
@@ -482,7 +839,7 @@ impl Desktop {
             {
                 self.emit(Event::Changed(f));
             }
-            let front = self.windows().last().copied();
+            let front = self.shown_windows().last().copied();
             self.set_focus(front);
         } else {
             let backmost = windows.first().copied();
@@ -492,21 +849,100 @@ impl Desktop {
 
     fn fill(&mut self, id: SurfaceId) -> Result<(), Refused> {
         let s = self.window(id)?;
-        if let WindowState::Floating = s.state {
-            let restore = s.rect;
-            self.set_rect(id, self.area, Some(WindowState::Filled { restore }));
-        }
+        let state = match s.state {
+            WindowState::Floating => WindowState::Filled {
+                restore: s.rect,
+                tiled: false,
+            },
+            WindowState::Tiled => WindowState::Filled {
+                restore: s.rect,
+                tiled: true,
+            },
+            WindowState::Filled { .. } => return Ok(()),
+        };
+        self.set_rect(id, self.area, Some(state));
+        self.raise(id);
         Ok(())
     }
 
     fn restore(&mut self, id: SurfaceId) -> Result<(), Refused> {
         let s = self.window(id)?;
-        if let WindowState::Filled { restore } = s.state {
-            let size = fit(restore.size(), self.area);
-            let rect = Rect::from_parts(keep_reachable(restore.origin(), size, self.area), size);
-            self.set_rect(id, rect, Some(WindowState::Floating));
+        match s.state {
+            WindowState::Filled {
+                restore,
+                tiled: false,
+            } => {
+                let size = fit(restore.size(), self.area);
+                let rect =
+                    Rect::from_parts(keep_reachable(restore.origin(), size, self.area), size);
+                self.set_rect(id, rect, Some(WindowState::Floating));
+            }
+            WindowState::Filled { tiled: true, .. } => {
+                let i = self.index_of(s.workspace);
+                self.set_state(id, WindowState::Tiled);
+                self.relayout(i);
+            }
+            WindowState::Floating | WindowState::Tiled => {}
         }
         Ok(())
+    }
+
+    /// Take `id` out of its workspace's tiles, if it is one.
+    fn untile(&mut self, id: SurfaceId) {
+        let Some(s) = self.surfaces.get(id) else {
+            return;
+        };
+        let i = self.index_of(s.workspace);
+        if self.workspaces[i].tiles.contains(id) {
+            self.workspaces[i].tiles.remove(id);
+            self.relayout(i);
+        }
+    }
+
+    /// Put the tiles of the workspace at `index` where its layout says.
+    fn relayout(&mut self, index: usize) {
+        let Some(ws) = self.workspaces.get(index) else {
+            return;
+        };
+        if ws.layout != Layout::Dwindle {
+            return;
+        }
+        for (id, rect) in ws.tiles.layout(self.area, GAP) {
+            if self.surfaces.get(id).is_some_and(Surface::is_tiled) {
+                self.set_rect(id, rect, None);
+            }
+        }
+    }
+
+    fn shown_id(&self) -> WorkspaceId {
+        self.workspaces[self.shown].id
+    }
+
+    /// The position of the workspace `id` (the shown one if it is gone,
+    /// which policy does not let happen).
+    fn index_of(&self, id: WorkspaceId) -> usize {
+        self.workspaces
+            .iter()
+            .position(|w| w.id == id)
+            .unwrap_or(self.shown)
+    }
+
+    /// The windows of every window layer, from back to front.
+    fn windows(&self) -> Vec<SurfaceId> {
+        self.layers
+            .iter()
+            .filter(|l| l.kind == LayerKind::Windows)
+            .flat_map(|l| l.surfaces.iter().copied())
+            .collect()
+    }
+
+    /// The windows on the shown workspace, from back to front.
+    fn shown_windows(&self) -> Vec<SurfaceId> {
+        let shown = self.shown_id();
+        self.windows()
+            .into_iter()
+            .filter(|&w| self.surfaces.get(w).is_some_and(|s| s.workspace == shown))
+            .collect()
     }
 
     /// The window `id`.
@@ -527,6 +963,12 @@ impl Desktop {
                 client,
                 surface: id,
             })
+        }
+    }
+
+    fn set_state(&mut self, id: SurfaceId, state: WindowState) {
+        if let Some(rect) = self.surfaces.get(id).map(|s| s.rect) {
+            self.set_rect(id, rect, Some(state));
         }
     }
 
@@ -580,18 +1022,21 @@ impl Desktop {
         if let Some(c) = self.clients.get_mut(s.owner) {
             c.surfaces.retain(|&x| x != id);
         }
+        let i = self.index_of(s.workspace);
+        self.workspaces[i].tiles.remove(id);
+        for ws in &mut self.workspaces {
+            if ws.last_focus == Some(id) {
+                ws.last_focus = None;
+            }
+        }
+        self.relayout(i);
         self.emit(Event::Closed {
             client: s.owner,
             surface: id,
         });
         if self.focus == Some(id) {
-            // The front window of the topmost window layer takes over.
-            let next = self
-                .layers
-                .iter()
-                .rev()
-                .filter(|l| l.kind == LayerKind::Windows)
-                .find_map(|l| l.surfaces.last().copied());
+            // The front window of the shown workspace takes over.
+            let next = self.shown_windows().last().copied();
             self.focus = None;
             match next {
                 Some(n) => self.set_focus(Some(n)),
@@ -603,7 +1048,8 @@ impl Desktop {
     fn emit(&mut self, event: Event) {
         // A burst of changes to one window is one event, so a client that
         // retitles in a loop cannot grow the queue without bound.
-        if matches!(event, Event::Changed(_)) && self.events.contains(&event) {
+        let coalesce = matches!(event, Event::Changed(_) | Event::Workspaces);
+        if coalesce && self.events.contains(&event) {
             return;
         }
         self.events.push_back(event);

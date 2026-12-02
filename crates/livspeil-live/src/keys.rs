@@ -4,13 +4,15 @@
 //! The desktop's keys (desk spec, section 8). `mod` is Option on macOS,
 //! where Cmd belongs to the system, and Super elsewhere (D82).
 
-use livspeil_desk::{Arrangement, Command, Direction, SurfaceId};
+use livspeil_desk::{Arrangement, Command, Desktop, Direction, SurfaceId};
 use livspeil_ui_core::{Keymap, Keystroke};
 
 /// Fill the focused window, or restore it.
 pub(crate) const FILL: &str = "desk.fill";
 /// Close the focused window.
 pub(crate) const CLOSE: &str = "desk.close";
+/// Float the focused window, or tile it.
+pub(crate) const FLOAT: &str = "desk.float";
 /// Open a new window (a test client, until there is a launcher).
 pub(crate) const LAUNCH: &str = "desk.launch";
 
@@ -21,137 +23,110 @@ const MOD: &str = if cfg!(target_os = "macos") {
     "super"
 };
 
-/// What a key does to the desktop, given the focused window (if any).
+/// What a key does to the desktop.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Act {
     /// A command about no window in particular.
     Desktop(Command),
     /// A command about the focused window.
     Focused(fn(SurfaceId) -> Command),
+    /// Move the focused window a step, or trade tiles that way.
+    Nudge(Direction),
+    /// Put the focused window at an arrangement's place.
+    Arrange(Arrangement),
+    /// Send the focused window to the workspace at this position.
+    ToWorkspace(usize),
+    /// Give the shown workspace its next layout.
+    NextLayout,
 }
+
+impl Act {
+    /// The command this is on `desktop` now, if there is one.
+    pub(crate) fn command(self, desktop: &Desktop) -> Option<Command> {
+        let focus = desktop.focus();
+        match self {
+            Act::Desktop(cmd) => Some(cmd),
+            Act::Focused(make) => focus.map(make),
+            Act::Nudge(direction) => focus.map(|surface| Command::Nudge { surface, direction }),
+            Act::Arrange(to) => focus.map(|surface| Command::Arrange { surface, to }),
+            Act::ToWorkspace(index) => focus.map(|surface| Command::ToWorkspace { surface, index }),
+            Act::NextLayout => {
+                let shown = desktop.workspaces().get(desktop.shown_workspace())?;
+                Some(Command::SetLayout(shown.layout().next()))
+            }
+        }
+    }
+}
+
+use Act::{Arrange, Desktop as D, Nudge, ToWorkspace};
+use Arrangement as A;
+use Direction::{Down, Left, Right, Up};
 
 /// Every desktop action: its name, its keys after `mod`, and what it does.
 pub(crate) const ACTIONS: &[(&str, &str, Act)] = &[
     (FILL, "f", Act::Focused(Command::ToggleFill)),
     (CLOSE, "q", Act::Focused(Command::Close)),
-    (
-        "desk.focus.left",
-        "left",
-        Act::Desktop(Command::FocusToward(Direction::Left)),
-    ),
-    (
-        "desk.focus.right",
-        "right",
-        Act::Desktop(Command::FocusToward(Direction::Right)),
-    ),
-    (
-        "desk.focus.up",
-        "up",
-        Act::Desktop(Command::FocusToward(Direction::Up)),
-    ),
-    (
-        "desk.focus.down",
-        "down",
-        Act::Desktop(Command::FocusToward(Direction::Down)),
-    ),
-    (
-        "desk.move.left",
-        "shift-left",
-        Act::Focused(|surface| Command::Nudge {
-            surface,
-            direction: Direction::Left,
-        }),
-    ),
-    (
-        "desk.move.right",
-        "shift-right",
-        Act::Focused(|surface| Command::Nudge {
-            surface,
-            direction: Direction::Right,
-        }),
-    ),
-    (
-        "desk.move.up",
-        "shift-up",
-        Act::Focused(|surface| Command::Nudge {
-            surface,
-            direction: Direction::Up,
-        }),
-    ),
-    (
-        "desk.move.down",
-        "shift-down",
-        Act::Focused(|surface| Command::Nudge {
-            surface,
-            direction: Direction::Down,
-        }),
-    ),
-    (
-        "desk.cycle",
-        "tab",
-        Act::Desktop(Command::Cycle { back: false }),
-    ),
+    (FLOAT, "v", Act::Focused(Command::ToggleFloat)),
+    ("desk.layout.next", "l", Act::NextLayout),
+    ("desk.focus.left", "left", D(Command::FocusToward(Left))),
+    ("desk.focus.right", "right", D(Command::FocusToward(Right))),
+    ("desk.focus.up", "up", D(Command::FocusToward(Up))),
+    ("desk.focus.down", "down", D(Command::FocusToward(Down))),
+    ("desk.move.left", "shift-left", Nudge(Left)),
+    ("desk.move.right", "shift-right", Nudge(Right)),
+    ("desk.move.up", "shift-up", Nudge(Up)),
+    ("desk.move.down", "shift-down", Nudge(Down)),
+    ("desk.cycle", "tab", D(Command::Cycle { back: false })),
     (
         "desk.cycle_back",
         "shift-tab",
-        Act::Desktop(Command::Cycle { back: true }),
+        D(Command::Cycle { back: true }),
     ),
-    (
-        "desk.arrange.left",
-        "ctrl-left",
-        Act::Focused(|surface| Command::Arrange {
-            surface,
-            to: Arrangement::LeftHalf,
-        }),
-    ),
-    (
-        "desk.arrange.right",
-        "ctrl-right",
-        Act::Focused(|surface| Command::Arrange {
-            surface,
-            to: Arrangement::RightHalf,
-        }),
-    ),
-    (
-        "desk.arrange.top_left",
-        "ctrl-u",
-        Act::Focused(|surface| Command::Arrange {
-            surface,
-            to: Arrangement::TopLeft,
-        }),
-    ),
-    (
-        "desk.arrange.top_right",
-        "ctrl-i",
-        Act::Focused(|surface| Command::Arrange {
-            surface,
-            to: Arrangement::TopRight,
-        }),
-    ),
-    (
-        "desk.arrange.bottom_left",
-        "ctrl-j",
-        Act::Focused(|surface| Command::Arrange {
-            surface,
-            to: Arrangement::BottomLeft,
-        }),
-    ),
+    ("desk.arrange.left", "ctrl-left", Arrange(A::LeftHalf)),
+    ("desk.arrange.right", "ctrl-right", Arrange(A::RightHalf)),
+    ("desk.arrange.top_left", "ctrl-u", Arrange(A::TopLeft)),
+    ("desk.arrange.top_right", "ctrl-i", Arrange(A::TopRight)),
+    ("desk.arrange.bottom_left", "ctrl-j", Arrange(A::BottomLeft)),
     (
         "desk.arrange.bottom_right",
         "ctrl-k",
-        Act::Focused(|surface| Command::Arrange {
-            surface,
-            to: Arrangement::BottomRight,
-        }),
+        Arrange(A::BottomRight),
+    ),
+    ("desk.arrange.centre", "ctrl-c", Arrange(A::Centre)),
+    ("desk.workspace.add", "n", D(Command::AddWorkspace)),
+    (
+        "desk.workspace.remove",
+        "shift-n",
+        D(Command::RemoveWorkspace),
     ),
     (
-        "desk.arrange.centre",
-        "ctrl-c",
-        Act::Focused(|surface| Command::Arrange {
-            surface,
-            to: Arrangement::Centre,
-        }),
+        "desk.workspace.next",
+        "]",
+        D(Command::StepWorkspace { back: false }),
     ),
+    (
+        "desk.workspace.prev",
+        "[",
+        D(Command::StepWorkspace { back: true }),
+    ),
+    ("desk.workspace.1", "1", D(Command::ShowWorkspace(0))),
+    ("desk.workspace.2", "2", D(Command::ShowWorkspace(1))),
+    ("desk.workspace.3", "3", D(Command::ShowWorkspace(2))),
+    ("desk.workspace.4", "4", D(Command::ShowWorkspace(3))),
+    ("desk.workspace.5", "5", D(Command::ShowWorkspace(4))),
+    ("desk.workspace.6", "6", D(Command::ShowWorkspace(5))),
+    ("desk.workspace.7", "7", D(Command::ShowWorkspace(6))),
+    ("desk.workspace.8", "8", D(Command::ShowWorkspace(7))),
+    ("desk.workspace.9", "9", D(Command::ShowWorkspace(8))),
+    ("desk.to_workspace.1", "shift-1", ToWorkspace(0)),
+    ("desk.to_workspace.2", "shift-2", ToWorkspace(1)),
+    ("desk.to_workspace.3", "shift-3", ToWorkspace(2)),
+    ("desk.to_workspace.4", "shift-4", ToWorkspace(3)),
+    ("desk.to_workspace.5", "shift-5", ToWorkspace(4)),
+    ("desk.to_workspace.6", "shift-6", ToWorkspace(5)),
+    ("desk.to_workspace.7", "shift-7", ToWorkspace(6)),
+    ("desk.to_workspace.8", "shift-8", ToWorkspace(7)),
+    ("desk.to_workspace.9", "shift-9", ToWorkspace(8)),
 ];
 
 /// The desktop's bindings.

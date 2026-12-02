@@ -9,6 +9,7 @@ mod client;
 mod frame;
 mod keys;
 mod live;
+mod motion;
 mod view;
 
 use std::process::ExitCode;

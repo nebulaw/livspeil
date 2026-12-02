@@ -36,6 +36,14 @@ pub enum Refused {
     InvalidGeometry,
     /// A filled window cannot be moved; restore it first.
     Filled(SurfaceId),
+    /// A tiled window is placed by its layout; float it first.
+    Tiled(SurfaceId),
+    /// There is no workspace at this position.
+    UnknownWorkspace(usize),
+    /// The last workspace cannot be removed.
+    LastWorkspace,
+    /// The desktop already has as many workspaces as it allows.
+    TooManyWorkspaces,
     /// No layer can take a window.
     NoWindowLayer,
 }
@@ -55,6 +63,10 @@ impl fmt::Display for Refused {
             }
             Refused::InvalidGeometry => write!(f, "size or position is not valid"),
             Refused::Filled(s) => write!(f, "{s} fills the workspace"),
+            Refused::Tiled(s) => write!(f, "{s} is tiled"),
+            Refused::UnknownWorkspace(i) => write!(f, "there is no workspace {}", i + 1),
+            Refused::LastWorkspace => write!(f, "the last workspace stays"),
+            Refused::TooManyWorkspaces => write!(f, "too many workspaces"),
             Refused::NoWindowLayer => write!(f, "no layer takes windows"),
         }
     }
