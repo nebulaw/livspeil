@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 
+use crate::arrange::{self, Direction};
 use crate::command::{Actor, Change, Command, Entry, Event, Launch, Origin, Reply, Request};
 use crate::error::Refused;
 use crate::geometry::{Point, Rect, Size};
@@ -35,6 +36,8 @@ pub mod limits {
     pub const JOURNAL: usize = 1024;
 }
 
+/// How far one nudge moves a window.
+const NUDGE: f32 = 64.0;
 /// Offset between windows opened one after another.
 const CASCADE: f32 = 28.0;
 /// Steps of the cascade before it starts over.
@@ -202,6 +205,30 @@ impl Desktop {
             .then(|| keep_reachable(to, s.rect.size(), self.area))
     }
 
+    /// Where a window would be put if placed at `rect`: the rectangle
+    /// [`Command::Place`] would give it. `None` for an unknown surface or a
+    /// rectangle that is not finite.
+    #[must_use]
+    pub fn fitted(&self, surface: SurfaceId, rect: Rect) -> Option<Rect> {
+        self.surfaces.get(surface)?;
+        (rect.origin().is_finite()
+            && rect.size().width.is_finite()
+            && rect.size().height.is_finite())
+        .then(|| {
+            let size = fit(rect.size(), self.area);
+            Rect::from_parts(keep_reachable(rect.origin(), size, self.area), size)
+        })
+    }
+
+    /// The windows of every window layer, from back to front.
+    fn windows(&self) -> Vec<SurfaceId> {
+        self.layers
+            .iter()
+            .filter(|l| l.kind == LayerKind::Windows)
+            .flat_map(|l| l.surfaces.iter().copied())
+            .collect()
+    }
+
     /// Apply a command from a trusted actor.
     pub fn command(&mut self, actor: Actor, command: Command) -> Result<(), Refused> {
         match command {
@@ -225,6 +252,34 @@ impl Desktop {
                 let origin = keep_reachable(to, size, self.area);
                 self.set_rect(surface, Rect::from_parts(origin, size), None);
             }
+            Command::Place { surface, rect } => {
+                self.window(surface)?;
+                let rect = self.fitted(surface, rect).ok_or(Refused::InvalidGeometry)?;
+                self.set_rect(surface, rect, Some(WindowState::Floating));
+            }
+            Command::Arrange { surface, to } => {
+                let s = self.window(surface)?;
+                let current = match s.state {
+                    WindowState::Filled { restore } => restore,
+                    WindowState::Floating => s.rect,
+                };
+                let rect = arrange::place(to, current, self.area);
+                let rect = self.fitted(surface, rect).ok_or(Refused::InvalidGeometry)?;
+                self.set_rect(surface, rect, Some(WindowState::Floating));
+            }
+            Command::Nudge { surface, direction } => {
+                let s = self.window(surface)?;
+                if s.is_filled() {
+                    return Err(Refused::Filled(surface));
+                }
+                let step = direction.step(NUDGE);
+                let rect = s.rect;
+                let to = Point::new(rect.x + step.x, rect.y + step.y);
+                let origin = keep_reachable(to, rect.size(), self.area);
+                self.set_rect(surface, Rect::from_parts(origin, rect.size()), None);
+            }
+            Command::FocusToward(direction) => self.focus_toward(direction),
+            Command::Cycle { back } => self.cycle(back),
             Command::Fill(id) => self.fill(id)?,
             Command::Restore(id) => self.restore(id)?,
             Command::ToggleFill(id) => {
@@ -391,6 +446,48 @@ impl Desktop {
             s.attention = true;
         }
         Ok(id)
+    }
+
+    fn focus_toward(&mut self, direction: Direction) {
+        let windows = self.windows();
+        let Some(from) = self.focus.and_then(|f| self.surfaces.get(f)) else {
+            // Nothing focused: the front window takes it.
+            if let Some(&front) = windows.last() {
+                self.set_focus(Some(front));
+            }
+            return;
+        };
+        let (from_id, from_rect) = (from.id, from.rect);
+        let candidates = windows
+            .iter()
+            .filter(|&&id| id != from_id)
+            .filter_map(|&id| self.surfaces.get(id).map(|s| (id, s.rect)));
+        if let Some(next) = arrange::toward(from_rect, direction, candidates) {
+            self.set_focus(Some(next));
+        }
+    }
+
+    fn cycle(&mut self, back: bool) {
+        let windows = self.windows();
+        if windows.len() < 2 {
+            return;
+        }
+        if back {
+            // The focused window goes to the back; the new front one
+            // takes the focus.
+            if let Some(f) = self.focus
+                && let Some(layer) = self.surfaces.get(f).map(|s| s.layer)
+                && let Some(l) = self.layers.iter_mut().find(|l| l.id == layer)
+                && l.lower(f)
+            {
+                self.emit(Event::Changed(f));
+            }
+            let front = self.windows().last().copied();
+            self.set_focus(front);
+        } else {
+            let backmost = windows.first().copied();
+            self.set_focus(backmost);
+        }
     }
 
     fn fill(&mut self, id: SurfaceId) -> Result<(), Refused> {

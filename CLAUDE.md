@@ -28,6 +28,7 @@ Read `docs/claude-code-playbook.md`. In short: one milestone per branch and PR; 
 
 - Export `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0` in worktrees to save disk.
 - For UI changes, open the golden PNGs you produced and look at them; tests passing is not enough.
+- Never drive or capture the owner's real desktop: no synthetic keys or clicks (osascript, System Events), no screen captures, not even of a region. Other apps and private content are there, and input can land in them. Look at UI through goldens and headless renders; for real-window behaviour, ask the owner to try it.
 - Every report and PR body says what was not verified (no display, no GPU, no screen reader).
 - Develop on Linux or macOS. CI runs latest stable on both, plus an MSRV job on Rust 1.97.1.
 - Never resolve `Cargo.lock` conflicts by hand; take main's lock and let cargo update it.

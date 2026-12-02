@@ -52,13 +52,24 @@ pub trait Client {
 }
 
 /// A client with one empty window, which closes when asked.
-#[derive(Debug, Default)]
-pub struct Blank;
+#[derive(Debug)]
+pub struct Blank {
+    title: String,
+}
+
+impl Blank {
+    /// A blank window titled `title`.
+    pub fn new(title: impl Into<String>) -> Self {
+        Blank {
+            title: title.into(),
+        }
+    }
+}
 
 impl Client for Blank {
     fn start(&mut self, out: &mut Outbox) {
         out.send(Request::OpenWindow {
-            title: "Window".to_owned(),
+            title: self.title.clone(),
             app_id: "livspeil.blank".to_owned(),
             size: Size::new(720.0, 460.0),
         });

@@ -215,6 +215,14 @@ One piece of work each, on `main` when the checks pass.
   moving, focus, arrange, close and the keys work.
 - **L2: windows.** Several clients, stacking, keyboard focus and moving,
   resizing, the arrange hover menu, a launcher key to open a test client.
+  Built: commands `Place`, `Arrange`, `Nudge`, `FocusToward`, `Cycle`;
+  arrangements (halves, quarters, centre, 8 px gaps) and the nearest window
+  in a direction are pure functions in `livspeil-desk`. A resize is drawn
+  as it goes and is one command when it ends. Keys: mod+Enter opens a
+  window; mod+arrows focus, mod+Shift+arrows move by 64 px, mod+Tab and
+  mod+Shift+Tab cycle; mod+Ctrl+Left/Right halves, mod+Ctrl+U/I/J/K
+  quarters, mod+Ctrl+C centre (as Rectangle on macOS). The hover delay is
+  fixed at 0.4 s until the desktop has a config file (L4).
 - **L3: dwindle and workspaces**, with the motion of section 6.
 - **L4: window rules.**
 - **L5: authored layers and grids** (section 4 and 6): adding and ordering

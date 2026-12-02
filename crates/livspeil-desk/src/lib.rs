@@ -21,6 +21,7 @@
 
 #![forbid(unsafe_code)]
 
+mod arrange;
 mod command;
 mod desktop;
 mod error;
@@ -29,6 +30,7 @@ mod id;
 mod layer;
 mod surface;
 
+pub use arrange::{Arrangement, Direction, GAP, place, toward};
 pub use command::{Actor, Change, Command, Entry, Event, Launch, Origin, Reply, Request};
 pub use desktop::{Desktop, limits};
 pub use error::Refused;

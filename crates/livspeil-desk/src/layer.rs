@@ -78,6 +78,17 @@ impl Layer {
         true
     }
 
+    /// Move `surface` to the back of this layer. Returns whether it is in
+    /// the layer.
+    pub(crate) fn lower(&mut self, surface: SurfaceId) -> bool {
+        let Some(i) = self.surfaces.iter().position(|&s| s == surface) else {
+            return false;
+        };
+        let s = self.surfaces.remove(i);
+        self.surfaces.insert(0, s);
+        true
+    }
+
     pub(crate) fn remove(&mut self, surface: SurfaceId) {
         self.surfaces.retain(|&s| s != surface);
     }
