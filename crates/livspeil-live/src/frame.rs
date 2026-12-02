@@ -75,11 +75,14 @@ fn redraw(view: View<DesktopView>, app: &mut App) {
 
 /// The frame of `surface` at `rect` (where it is, or where a resize is
 /// taking it), with `content` inside. `layer` carries the window while it
-/// is dragged, so a move renders nothing until it ends.
+/// is dragged, so a move renders nothing until it ends. Without
+/// `interactive` it only looks like the window (one on its way out).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn window(
     surface: &Surface,
     rect: Rect,
     focused: bool,
+    interactive: bool,
     layer: Layer,
     shared: &Shared,
     content: Element,
@@ -105,15 +108,19 @@ pub(crate) fn window(
         "Arrange",
         arrange_glyph(colors.text_secondary),
         theme,
-        move |cx| command(live, cx, Command::ToggleFill(id)),
-    )
-    .on_pointer_move({
+        interactive.then_some(move |cx: &mut EventCx<'_>| {
+            command(live, cx, Command::ToggleFill(id));
+        }),
+    );
+    let arrange = if interactive {
         let shared = shared.clone();
-        move |_, cx| {
+        arrange.on_pointer_move(move |_, cx| {
             let button = cx.element_id();
             wait_for_menu(&shared, cx, id, filled, button);
-        }
-    });
+        })
+    } else {
+        arrange
+    };
     let title_bar = div()
         .key("title-bar")
         .name("title-bar")
@@ -142,14 +149,16 @@ pub(crate) fn window(
             "Close",
             close_glyph(colors.text_secondary),
             theme,
-            move |cx| command(live, cx, Command::Close(id)),
+            interactive.then_some(move |cx: &mut EventCx<'_>| {
+                command(live, cx, Command::Close(id));
+            }),
         ));
     // A filled window does not move; arrange restores it first. A tile
     // follows the pointer and trades places with the tile it is dropped on.
     let laid = surface.rect();
     let tiled = surface.is_tiled();
     let (view, motion) = (shared.view, shared.motion.clone());
-    let title_bar = if filled {
+    let title_bar = if filled || !interactive {
         title_bar
     } else {
         title_bar.on_drag(move |ev, cx| {
@@ -223,11 +232,14 @@ pub(crate) fn window(
         } else {
             Elevation::E2
         })
-        .on_pointer_down(move |_, cx| command(live, cx, Command::Focus(id)))
         .role(Role::Window)
         .semantics(|s: Semantics| s.label(surface.title().to_owned()))
         .child(title_bar)
         .child(body);
+    if !interactive {
+        return frame;
+    }
+    frame = frame.on_pointer_down(move |_, cx| command(live, cx, Command::Focus(id)));
     if !filled {
         for edge in EDGES {
             frame = frame.child(handle(edge, rect.size(), surface, shared));
@@ -488,10 +500,10 @@ fn button(
     label: &'static str,
     glyph: Element,
     theme: &Theme,
-    on_click: impl Fn(&mut EventCx<'_>) + 'static,
+    on_click: Option<impl Fn(&mut EventCx<'_>) + 'static>,
 ) -> Element {
     let hover = theme.colors().surface[3];
-    div()
+    let el = div()
         .key(label)
         .name(format!("button:{label}"))
         .size(BUTTON, BUTTON)
@@ -499,12 +511,16 @@ fn button(
         .flex_row()
         .items_center()
         .justify_center()
-        .hover(|r| r.bg(hover))
-        .transition(MotionClass::Micro)
-        .on_click(move |_, cx| on_click(cx))
         .role(Role::Button)
         .semantics(|s: Semantics| s.label(label))
-        .child(glyph.hit_test(false))
+        .child(glyph.hit_test(false));
+    match on_click {
+        Some(f) => el
+            .hover(|r| r.bg(hover))
+            .transition(MotionClass::Micro)
+            .on_click(move |_, cx| f(cx)),
+        None => el,
+    }
 }
 
 /// A small window outline: the arrange button.

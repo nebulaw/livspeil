@@ -26,8 +26,8 @@ use crate::hud::{HudOptions, banner_commands, hud_commands};
 use crate::input::{InputTranslator, KeyInput};
 use crate::options::FrameDriver;
 use crate::options::{
-    ActionHook, CloseHook, HostOptions, SurfaceOptions, Surfaces, Titlebar, WindowOptions,
-    surface_config,
+    ActionHook, CloseHook, ConfigHook, HostOptions, SurfaceOptions, Surfaces, Titlebar,
+    WindowOptions, surface_config,
 };
 use crate::pacing::{FrameTimes, Pacer, Wake};
 use crate::platform::{
@@ -153,6 +153,7 @@ pub struct Host<R> {
     hud: Option<Hud>,
     driver: Option<FrameDriver>,
     close_requested: Option<CloseHook>,
+    on_config: Option<ConfigHook>,
     surfaces: Option<Surfaces>,
     /// The driver finished: exit at the end of the event batch.
     quit: bool,
@@ -270,6 +271,7 @@ impl<R: SceneRenderer> Host<R> {
             hud: options.frame_hud.map(Hud::new),
             driver: options.driver,
             close_requested: options.close_requested,
+            on_config: options.on_config,
             surfaces: options.surfaces,
             quit: false,
             overlay_from: None,
@@ -921,6 +923,9 @@ impl<R: SceneRenderer> Host<R> {
             return;
         };
         for event in watcher.poll_now() {
+            if let Some(hook) = &mut self.on_config {
+                (hook.0)(&mut self.app, &event);
+            }
             if let Err(e) = apply_config_event(&mut self.app, &self.base_keymap, event) {
                 log::warn!("config: {e}");
             }

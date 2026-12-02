@@ -238,8 +238,13 @@ One piece of work each, on `main` when the checks pass.
   `windows` motion scope: laid out at the new place at once, their layer
   scaled and translated from where they were seen, so no client draws and
   no layout runs while they move; Reduce Motion makes it instant.
-  Not yet: workspaces sliding in and out, windows opening and closing with
-  motion, a live split preview while resizing a tile.
+  Then: workspaces slide (the shown and the leaving one side by side on a
+  stage layer that springs one width, in the direction of their order);
+  a window that opens grows from 92% and fades in, one that closes or is
+  sent away shrinks to 92% and fades out as a still copy; while a tile is
+  resized every tile of its workspace is drawn where the resize would put
+  it (`Desktop::placed_tiles`). The host gained a config hook
+  (`HostOptions::on_config`) so an app can watch files of its own.
 - **L4: window rules.**
 - **L5: authored layers and grids** (section 4 and 6): adding and ordering
   layers, defining grids, saved in a document Dream Mode will edit.

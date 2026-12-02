@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 
 use crate::arrange::{self, Direction, GAP};
 use crate::command::{Actor, Change, Command, Entry, Event, Launch, Origin, Reply, Request};
-use crate::dwindle::Side;
+use crate::dwindle::{Dwindle, Side};
 use crate::error::Refused;
 use crate::geometry::{Point, Rect, Size};
 use crate::id::{ClientId, Slab, SurfaceId};
@@ -165,12 +165,18 @@ impl Desktop {
     /// Every shown surface, from back to front: those on the shown
     /// workspace.
     pub fn stack(&self) -> impl Iterator<Item = &Surface> {
-        let shown = self.shown_id();
+        self.stack_on(self.shown)
+    }
+
+    /// The surfaces on the workspace at `index`, from back to front (none
+    /// for a position past the last).
+    pub fn stack_on(&self, index: usize) -> impl Iterator<Item = &Surface> {
+        let ws = self.workspaces.get(index).map(|w| w.id);
         self.layers
             .iter()
             .flat_map(|l| l.surfaces.iter())
             .filter_map(|&id| self.surfaces.get(id))
-            .filter(move |s| s.workspace == shown)
+            .filter(move |s| Some(s.workspace) == ws)
     }
 
     /// The surface `id`, if it exists.
@@ -521,21 +527,9 @@ impl Desktop {
         let s = self.window(id)?;
         match s.state {
             WindowState::Tiled => {
-                // A tile's sides are its splits: move those.
-                let (old, area) = (s.rect, self.area);
                 let i = self.index_of(s.workspace);
-                let tiles = &mut self.workspaces[i].tiles;
-                let sides = [
-                    (Side::Left, old.x, rect.x),
-                    (Side::Right, old.right(), rect.right()),
-                    (Side::Top, old.y, rect.y),
-                    (Side::Bottom, old.bottom(), rect.bottom()),
-                ];
-                for (side, was, now) in sides {
-                    if (was - now).abs() > 0.5 && now.is_finite() {
-                        tiles.move_side(area, GAP, id, side, now);
-                    }
-                }
+                let tiles = self.resized_tiles(i, s.rect, id, rect);
+                self.workspaces[i].tiles = tiles;
                 self.relayout(i);
             }
             WindowState::Floating | WindowState::Filled { .. } => {
@@ -545,6 +539,37 @@ impl Desktop {
             }
         }
         Ok(())
+    }
+
+    /// Where every tile of its workspace would go if tile `surface` were
+    /// placed at `rect`: the layout [`Command::Place`] would give them.
+    /// `None` when `surface` is not a tile.
+    #[must_use]
+    pub fn placed_tiles(&self, surface: SurfaceId, rect: Rect) -> Option<Vec<(SurfaceId, Rect)>> {
+        let s = self.surfaces.get(surface).filter(|s| s.is_tiled())?;
+        let i = self.index_of(s.workspace);
+        Some(
+            self.resized_tiles(i, s.rect, surface, rect)
+                .layout(self.area, GAP),
+        )
+    }
+
+    /// The tiles of the workspace at `index` with tile `id`, now at `old`,
+    /// resized to `rect`: a tile's sides are its splits, so those move.
+    fn resized_tiles(&self, index: usize, old: Rect, id: SurfaceId, rect: Rect) -> Dwindle {
+        let mut tiles = self.workspaces[index].tiles.clone();
+        let sides = [
+            (Side::Left, old.x, rect.x),
+            (Side::Right, old.right(), rect.right()),
+            (Side::Top, old.y, rect.y),
+            (Side::Bottom, old.bottom(), rect.bottom()),
+        ];
+        for (side, was, now) in sides {
+            if (was - now).abs() > 0.5 && now.is_finite() {
+                tiles.move_side(self.area, GAP, id, side, now);
+            }
+        }
+        tiles
     }
 
     fn nudge(&mut self, id: SurfaceId, direction: Direction) -> Result<(), Refused> {
