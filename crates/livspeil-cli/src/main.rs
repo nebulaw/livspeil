@@ -65,7 +65,8 @@ COMMANDS:
                             \"script\"); nothing is written without --save
     wake [OPTIONS]          Start Live Mode, the desktop: runs the
                             livspeil-live program (next to this one, else
-                            on PATH) with the same options
+                            on PATH) with the same options (--nested
+                            --spawn CMD on Linux; livspeil wake --help)
 
 <path> is a room package directory (Name.room/) or its room.kdl file.
 

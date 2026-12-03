@@ -18,7 +18,7 @@ Status: **Phase 0 (kernel) and Phase 1 (UI toolkit)**. This repository holds the
 | `crates/livspeil-script` | Script worker host: out-of-process scripts, capabilities, limits (M0.14) |
 | `crates/livspeil-wasm-host` | Sandboxed WebAssembly node packages (third-party Charms in process) |
 | `crates/livspeil-cli` | `livspeil` headless command line (`validate`, `fmt`, `cook`, `diff`, `assets`, `run`) |
-| `crates/livspeil-floor` | The Floor, Livspeil's Wayland compositor (Smithay), Linux only: spike with a nested build and a bare-metal skeleton; see `docs/decisions/floor-renderer.md` (GPL-3.0-or-later) |
+| `crates/livspeil-floor` | The Floor, Livspeil's Wayland compositor (Smithay), Linux only: the protocol-only server behind `livspeil wake --nested` (`server`), and the spike with a nested build and a bare-metal skeleton; see `docs/decisions/floor-renderer.md` (GPL-3.0-or-later) |
 | `crates/livspeil-ui-core` | UI core: models, views, element diffing, input and focus, animation driver, frame loop, paint list (MPL-2.0, like every UI crate) |
 | `crates/livspeil-ui-layout` | Geometry, Taffy flex/grid/block layout over a retained tree, dock and infinite-canvas layouts |
 | `crates/livspeil-ui-theme` | Design tokens, materials, motion profiles, theme/motion config loading and hot reload |
@@ -377,6 +377,28 @@ size = [480, 270]
 match = { title = "Window 3" }
 workspace = 2                        # opens on workspace 2, made if needed
 ```
+
+### Nested: real apps (Linux)
+
+```sh
+cargo build --release -p livspeil-cli -p livspeil-live
+target/release/livspeil wake --nested --spawn foot
+# more than one: --spawn foot --spawn foot --spawn gtk4-demo
+```
+
+Live serves a Wayland socket of its own (the Floor, on a thread of its
+own) and prints `WAYLAND_DISPLAY=wayland-N`; `--spawn CMD` starts `CMD`
+on it, with the parent's display taken out of its environment. Other apps
+can join from any terminal with `WAYLAND_DISPLAY=wayland-N app`. Each app
+window is a Live window: Live draws its frame (server-side decorations),
+places it by the same rules, tiling and motion as the sample windows, and
+tells the app its size. The pointer over a window's content goes to its
+app (the title bar, buttons and edges stay Live's); keys go to the focused
+window, except Live's own (mod, which is Alt here, as above). Closing from
+Live asks the app, which may ask you first. Not yet: popups (menus of GTK
+apps close at once), the pictures of subsurfaces, the app's own cursor,
+clipboard, XWayland, scales other than 1, and GPU buffers (apps fall back
+to shared memory).
 
 ## Try the gallery
 

@@ -6,8 +6,8 @@ SPDX-License-Identifier: CC-BY-4.0
 # Desktop test plan
 
 Every case of the desktop (`specs/livspeil-desk-spec-v0.md`): what a person
-or a program does, and what must happen. Each case has an id. Cases A to J
-and Z are automated; the test of a case starts with its id
+or a program does, and what must happen. Each case has an id. Cases A to J,
+N and Z are automated; the test of a case starts with its id
 (`a03_…`, `j12_…`). Section M is for the owner, in a real window, because
 it is about how it feels.
 
@@ -15,6 +15,7 @@ Run all automated cases:
 
 ```sh
 cargo test -p livspeil-desk -p livspeil-live
+cargo test -p livspeil-floor --test server     # N, Linux only
 PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper random search
 ```
 
@@ -27,6 +28,8 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-desk/tests/invariants.rs` | Z                        |
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
 | `crates/livspeil-live/tests/goldens.rs`    | J50 (pictures)           |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N14 (the Floor)   |
+| `crates/livspeil-live/tests/nested.rs`     | N20 to N29 (nested Live) |
 
 The area in the tests is 1200 by 800, so tiles lie inside
 (8, 8, 1184, 784) with 8 px gaps.
@@ -261,6 +264,43 @@ can tell it from the window; workspace groups are `workspace:<n>`. J17 was
 rewritten with the owner's change to Reduce Motion (2026-12-03): before, it
 expected no fading at all.
 
+## N. Nested: real Wayland clients (Linux)
+
+Real clients (the Floor's test client, `floor-test-client`) over socket
+pairs, with the Floor's server on its own thread; for N20 to N29 Live's
+desktop and views run in a test host too. No display, GPU or compositor.
+
+| Id  | Situation                                                         | Expected                                                                                  |
+| --- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| N01 | A client maps a toplevel                                          | Opened with its title, app id and size, then its picture (RGBA, opaque); decorations are server side |
+| N02 | The client retitles its window                                    | Retitled                                                                                  |
+| N03 | Live configures it (size, activated, tiled), then filled          | The client is asked that size with those states, draws at it when its frame is done; then maximized, not activated |
+| N04 | Live closes it                                                    | `xdg_toplevel.close` reaches the client                                                   |
+| N05 | The client disconnects                                            | Its window is closed, then the client is reported gone                                   |
+| N06 | A frame showed the window                                         | Its frame callback is answered, not before                                               |
+| N07 | A buffer whose stride is shorter than its width                   | The client is cut off; the server takes the next client                                  |
+| N08 | A buffer wider than 8192                                          | The same                                                                                  |
+| N09 | A pool larger than its file                                       | The same                                                                                  |
+| N10 | The file shrinks under a buffer, then the buffer is committed     | The read fails; the same, and nothing panics                                             |
+| N11 | Keyboard focus to the window, keys with Shift, a stray release, focus taken | Enter, the keys with Shift held, the stray release dropped, leave; unfocusing an unknown window changes nothing |
+| N12 | Pointer motion, a click, a wheel step, leave                      | Enter at the content position, both button events, a scroll down, leave                  |
+| N13 | The server is dropped                                             | It says it stopped                                                                        |
+| N14 | Two commits before Live showed the first picture                  | Only the first is sent; after the frame, only the newest of the two                      |
+| N20 | A toplevel maps                                                   | A Live window with its title and app id, its size plus the 36 px title bar, focused       |
+| N21 | It retitles                                                       | The Live window's title changes                                                           |
+| N22 | Opened, filled, restored, tiled                                   | Configured to the content (rect without title bar) each time; activated; maximized when filled; tiled on a tiling workspace |
+| N23 | Close from Live                                                   | The client is asked; it does not agree, the window stays                                 |
+| N24 | One of two clients disconnects                                    | Its window closes; the other keeps the focus                                             |
+| N25 | A client commits a bad buffer                                     | It is cut off and its window closes; the other stays; new clients and sample windows still open |
+| N26 | Two windows; focus the first                                      | The keyboard and `activated` follow the desk's focus                                     |
+| N27 | A, Alt+B, Alt+F, Alt+Q on a Wayland window                        | A and Alt+B reach the client (with Alt); Alt+F fills and Alt+Q asks it to close, neither reaches it |
+| N28 | Click in the content, then move onto the title bar                | The client gets the click at content coordinates; leaving to the title bar is a pointer leave |
+| N29 | The host's picture source shows the window                        | The picture waits in the store at its size; showing it answers the frame callback        |
+
+Not automated: `xdg_activation` (attention), app id changes, unmapping and
+mapping again, the GPU upload itself (`Pictures` needs a device), and the
+cases of M28 to M35 with real apps.
+
 ## Z. Guarantees under random use
 
 `z01`: random sequences (400 per run, 1 to 80 steps) of connecting,
@@ -309,7 +349,8 @@ windows' tiles too. The desktop needed no change for it.
 ## M. For the owner, in a real window
 
 These are about feel and look, which tests cannot judge. Run the release
-build: `cargo run --release -p livspeil-live`.
+build: `cargo run --release -p livspeil-live` (M28 to M35:
+`cargo run --release -p livspeil-live -- --nested --spawn foot`, on Linux).
 
 | Id  | Try                                                                                              | Look for                                                                                | My tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | --- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -340,6 +381,14 @@ build: `cargo run --release -p livspeil-live`.
 | M25 | Several windows: focus one, then another                                                          | The edge and title brighten smoothly (Micro); no reflow of the title; buttons give a little when pressed |  |
 | M26 | Drag a tile over the others slowly                                                                | The target tile lights faintly and only that one; the dragged tile slightly see-through  |  |
 | M27 | Add workspaces up to 32; switch layouts                                                           | The dots stay centred and still; the label beside them; never under the traffic lights; "n / 32" when narrow |  |
+| M28 | Linux: `livspeil wake --nested --spawn foot`                                                      | `WAYLAND_DISPLAY=wayland-N` printed; foot opens in a Live frame, its own title in the bar, no second title bar |  |
+| M29 | Type in foot: letters, Shift, Ctrl+C, arrows, Alt+B; hold a key                                   | Everything arrives as typed; held keys repeat at foot's rate; Alt+F and Alt+Q still fill and close |  |
+| M30 | Click and select text in foot, scroll with wheel and trackpad, move the pointer onto the title bar | Selection follows the pointer, scrolling goes the right way, the title bar is Live's (drag moves the window) |  |
+| M31 | Resize foot by Live's edges and corners; fill it with Alt+F                                       | foot redraws at the new size after the resize ends; no stretched picture stays            |  |
+| M32 | `--spawn foot --spawn foot --spawn foot`, then Alt+L to tile                                      | Three tiles, each terminal sized to its tile; focus moves with Alt+arrows and the keyboard follows |  |
+| M33 | Close foot from Live's close button, and by typing `exit` in it                                   | Both close the window; the next one takes the focus                                       |  |
+| M34 | A GTK app: `--spawn gtk4-demo` or `--spawn gnome-text-editor`, if installed                       | It opens and takes input; its own header bar shows under Live's (GTK draws its own); menus close at once (popups are not shown yet) |  |
+| M35 | Kill a client (`pkill foot`) while Live runs                                                      | Its window closes; Live goes on                                                           |  |
 
 Follow-up to the notes above (2026-12-03):
 

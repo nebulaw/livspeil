@@ -366,7 +366,7 @@ another's frame and every window looks alike.
 
 One piece of work each, on `main` when the checks pass.
 
-- **N1: nested, real clients (next).** `livspeil wake --nested` on
+- **N1: nested, real clients.** `livspeil wake --nested` on
   Linux: the Floor serves a Wayland socket (protocol only, no renderer of
   its own) on a thread of its own; `--spawn CMD` starts clients with
   `WAYLAND_DISPLAY` set. Each `xdg_toplevel` is a Live window: opened,
@@ -378,6 +378,32 @@ One piece of work each, on `main` when the checks pass.
   Not yet: DMA-BUF (needs D88's crate), popups and subsurfaces beyond the
   minimum a terminal needs, clipboard between clients, XWayland,
   layer-shell, output scaling beyond one scale.
+  Built (2026-12-03): `livspeil_floor::server` speaks only messages with
+  Live (`FromFloor`: opened with title, app id, size and size limits,
+  retitled, app id, picture, attention, closed, disconnected, stopped;
+  `ToFloor`: configure with size, activated, maximized and tiled edges,
+  close, keyboard focus, pointer motion, leave, button and axis, keys
+  with modifiers, frame done, output size). It serves its own `wl_shm`:
+  pools must be regular files at least their size, buffers are checked
+  when made (at most 8192 a side) and read with `pread` on commit, never
+  mapped, cropped to the window geometry; a bad buffer disconnects the
+  client. A window has at most one picture on its way to Live and the
+  newest kept back until a frame shows it. In Live each Wayland client is
+  a `Client` (`nested.rs`) sending the same requests as a sample client;
+  clients now hear `Configure` (content size, focus, filled, tiled), may
+  be polled for outside messages, see the answers to their requests, and
+  may take keys and follow the pointer. The content is
+  `Element::surface`, uploaded by a `SurfaceSource` with
+  `queue.write_texture`; the host is woken by `Waker`. Keys go to the
+  client unless they are one of Live's desktop bindings; key events carry
+  the evdev scancode, and the modifiers come with each key (modifier keys
+  alone are not seen). Also not yet: popups are dismissed at once
+  (`popup_done`), the pictures of subsurfaces are not shown, the client's
+  cursor is not drawn, size limits are not applied, interactive move and
+  resize asked by the client (`xdg_toplevel.move`) are ignored, and a
+  client cannot fill or fullscreen itself (it is sent its current state).
+  Tested headless with real clients over socket pairs (plan, section N);
+  not yet tried by the owner with real apps (M28 to M35).
 
 - **L1: one window.** `livspeil-desk` with surfaces, the default layers,
   focus, the command bus and policy, tested headless. In the app, one
