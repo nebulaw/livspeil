@@ -74,9 +74,11 @@ pub struct TestClient {
     /// Frame callbacks the server answered.
     pub frames_done: u32,
     /// The keyboard: whether it is focused here, keys (evdev code,
-    /// pressed) and the depressed modifier mask.
+    /// pressed), the depressed modifier mask each key came with, and the
+    /// mask now.
     pub keyboard_focus: bool,
     pub keys: Vec<(u32, bool)>,
+    pub key_mods: Vec<u32>,
     pub mods_depressed: u32,
     /// The pointer: whether it is over the window, where, buttons (code,
     /// pressed) and the sum of vertical scrolling.
@@ -158,6 +160,7 @@ impl TestClient {
             frames_done: 0,
             keyboard_focus: false,
             keys: Vec::new(),
+            key_mods: Vec::new(),
             mods_depressed: 0,
             pointer_focus: false,
             pointer_at: (0.0, 0.0),
@@ -381,7 +384,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for TestClient {
                 key,
                 state: WEnum::Value(s),
                 ..
-            } => state.keys.push((key, s == wl_keyboard::KeyState::Pressed)),
+            } => {
+                state.keys.push((key, s == wl_keyboard::KeyState::Pressed));
+                state.key_mods.push(state.mods_depressed);
+            }
             wl_keyboard::Event::Modifiers { mods_depressed, .. } => {
                 state.mods_depressed = mods_depressed;
             }

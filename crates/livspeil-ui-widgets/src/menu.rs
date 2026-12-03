@@ -244,6 +244,8 @@ pub fn format_keystroke_as(k: &Keystroke, labels: KeyLabels) -> String {
         Key::Char(c) => s.extend(c.to_uppercase()),
         Key::Named(NamedKey::F(n)) => s.push_str(&format!("F{n}")),
         Key::Named(n) => s.push_str(if mac { mac_key(n) } else { word_key(n) }),
+        // Never bound, so never shown.
+        Key::Unnamed => {}
     }
     s
 }
