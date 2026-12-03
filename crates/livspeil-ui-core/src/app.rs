@@ -6,7 +6,7 @@
 
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -142,6 +142,8 @@ pub struct App {
     pub(crate) view_slots: HashMap<EntityId, ElementId>,
     /// Views that read their own layout bounds, with the bounds they saw.
     layout_watch: HashMap<EntityId, Option<Rect>>,
+    /// Views that read the viewport while rendering.
+    viewport_watch: HashSet<EntityId>,
     render_counts: HashMap<EntityId, usize>,
     renders_this_frame: usize,
     /// Elements reconciled since the last frame.
@@ -223,6 +225,7 @@ impl App {
             dirty_views: BTreeSet::new(),
             view_slots: HashMap::new(),
             layout_watch: HashMap::new(),
+            viewport_watch: HashSet::new(),
             render_counts: HashMap::new(),
             renders_this_frame: 0,
             reconciled: 0,
@@ -318,6 +321,7 @@ impl App {
         self.views.remove(&id);
         self.dirty_views.remove(&id);
         self.layout_watch.remove(&id);
+        self.viewport_watch.remove(&id);
         for layer in self.layers.release(id) {
             // By index: noting a move borrows the whole app.
             for i in 0..self.tree.layered(layer).len() {
@@ -509,12 +513,20 @@ impl App {
         self.viewport
     }
 
-    /// Resize the viewport.
+    /// Resize the viewport. Views that read it while rendering (through
+    /// [`ViewContext::viewport`](crate::ViewContext::viewport)) render
+    /// again in the same frame.
     pub fn set_viewport(&mut self, size: Size) {
         if size != self.viewport {
             self.viewport = size;
             self.root_mounted = false;
+            self.dirty_views.extend(self.viewport_watch.iter().copied());
         }
+    }
+
+    pub(crate) fn watch_viewport(&mut self, view: EntityId) -> Size {
+        self.viewport_watch.insert(view);
+        self.viewport
     }
 
     /// The theme.

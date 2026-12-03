@@ -536,3 +536,19 @@ fn j21_a_window_growing_or_shrinking_keeps_its_title_bar_size() {
     f.settle();
     check(&f, "at rest");
 }
+
+#[test]
+fn j22_resizing_the_window_lays_the_desktop_out_again_without_input() {
+    let mut f = fx();
+    f.key("enter");
+    f.key("l");
+    assert_eq!(f.rect("Window 1"), Rect::new(8.0, 8.0, 588.0, 784.0));
+    f.h.app.set_viewport(ViewSize::new(800.0, 600.0));
+    f.settle();
+    assert_eq!(f.desktop().area(), Rect::new(0.0, 0.0, 800.0, 600.0));
+    let left = f.rect("Window 1");
+    assert_eq!(left, Rect::new(8.0, 8.0, 388.0, 584.0));
+    let shown = f.seen(f.el("window:Window 1"));
+    assert!((shown.width - left.width).abs() < 0.5, "{shown:?}");
+    assert!((shown.height - left.height).abs() < 0.5, "{shown:?}");
+}
