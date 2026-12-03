@@ -142,6 +142,18 @@ impl Fx {
         self.step();
     }
 
+    /// One key event, pressed or released, with its evdev code.
+    fn key_event(&mut self, key: Key, modifiers: Modifiers, code: u32, pressed: bool) {
+        self.h.app.dispatch(InputEvent::Key(KeyEvent {
+            key,
+            modifiers,
+            pressed,
+            repeat: false,
+            scancode: Some(code),
+        }));
+        self.step();
+    }
+
     /// Open one client titled `title` and wait for its Live window.
     fn open(&mut self, title: &str) -> usize {
         let i = self.connect(title);
@@ -320,6 +332,32 @@ fn n27_keys_go_to_the_focused_window_except_lives_own() {
     fx.step();
     let keys: Vec<u32> = fx.client(i).keys.iter().map(|&(k, _)| k).collect();
     assert!(!keys.contains(&33) && !keys.contains(&16), "{keys:?}");
+}
+
+#[test]
+fn n30_keys_held_when_live_loses_focus_are_let_go() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    fx.until("keyboard", |fx| fx.client(i).keyboard_focus);
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::NONE
+    };
+    // Ctrl (evdev 29, a key with no name) then B, both held.
+    fx.key_event(Key::Unnamed, Modifiers::NONE, 29, true);
+    fx.key_event(Key::Char('b'), ctrl, 48, true);
+    fx.until("both held", |fx| {
+        fx.client(i).keys == [(29, true), (48, true)]
+    });
+    assert_ne!(fx.client(i).key_mods[1], 0, "B came with Ctrl");
+    // Live's window lost the focus: the host lets go of them, newest
+    // first, with no modifiers.
+    fx.key_event(Key::Char('b'), Modifiers::NONE, 48, false);
+    fx.key_event(Key::Unnamed, Modifiers::NONE, 29, false);
+    fx.until("both let go", |fx| {
+        fx.client(i).keys[2..] == [(48, false), (29, false)]
+    });
+    assert_eq!(fx.client(i).mods_depressed, 0, "nothing is held");
 }
 
 #[test]
