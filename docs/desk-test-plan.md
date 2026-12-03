@@ -53,6 +53,11 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | B07 | An app opens a 65th window                                    | Refused                                                                        |
 | B08 | A 257th app connects                                          | Refused                                                                        |
 | B09 | A window opens on a tiled workspace                           | It is a tile                                                                   |
+| B10 | A title or app id with line breaks, tabs, escape and other control characters | Each run of them is one space: "Bank\r\nlogin" reads "Bank login" |
+| B11 | A title with bidi overrides or isolates (U+202A to U+202E, U+2066 to U+2069), to read backwards | They are dropped; other text (Georgian too) is kept as it is |
+| B12 | 256 bytes of line breaks; 257 bytes that would clean to less   | An empty title; refused (the limit counts the text as sent)                    |
+| B13 | Spaces or controls at either end                              | Trimmed                                                                        |
+| B14 | A window opens on a tiled workspace whose tiles have no room  | Refused (`TilesFull`), nothing is made, nothing journaled, no events            |
 
 ## C. Apps that misbehave
 
@@ -68,6 +73,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | C08 | You force a window closed                                                                                      | It goes without asking                                                                                        |
 | C09 | An app asks for a size: floating, filled, tiled                                                                | Floating: fitted and kept reachable. Filled: kept for when it is restored. Tiled: ignored, the layout decides |
 | C10 | A command that is refused                                                                                      | Nothing changes, nothing is journaled, no events                                                              |
+| C11 | An app retitles its window, or changes its app id, to text with line breaks and a bidi override               | Cleaned as when it opened (B10, B11, B13)                                                                      |
 
 ## D. Focus and the stack
 
@@ -93,6 +99,8 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | E04 | Resized smaller than the smallest or larger than the screen | 200×120 at least, the area at most                           |
 | E05 | mod+Shift+arrows                                            | 64 px each, stopping at the edge                             |
 | E06 | You resize a filled window                                  | It floats at the new size                                    |
+| E07 | The resize keys on a floating window, each edge, grow and shrink | That edge moves; the other stays, also when the smallest size or the area stops it; the title bar stays reachable |
+| E08 | The resize keys on a filled window; by NaN                  | Refused (`Filled`, invalid)                                  |
 
 ## F. Filling and arrangements
 
@@ -113,21 +121,31 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | --- | ----------------------------------------------------------------- | ----------------------------------------------------------- |
 | G01 | One window, mod+L                                                 | It fills the area inside the gaps                           |
 | G02 | Two windows on a wide screen                                      | Side by side, 588 px each                                   |
-| G03 | A third window with the right one focused                         | The right tile splits top and bottom                        |
+| G03 | A third window with the right one focused                         | Both tiles are as large; the right one, focused last, splits top and bottom |
 | G04 | You close a tile                                                  | Its neighbour takes the space back                          |
 | G05 | Swap                                                              | Two tiles trade places                                      |
 | G06 | mod+Shift+arrow on a tile                                         | It trades with the tile that way; towards nothing, nothing  |
 | G07 | A tile that never floated: mod+V, then again | It floats at 80% where it was, in front; then it tiles back |
 | G08 | You drag a tile's inner edge                                      | The split moves, the neighbour resizes                      |
-| G09 | You drag a split nearly to the edge                               | Each side keeps at least a tenth                            |
+| G09 | You drag a split nearly to the edge, either way                   | Each side keeps at least the smallest window (200 wide) and a tenth |
 | G10 | You drag a tile's outer edge                                      | Nothing: no split is there                                  |
 | G11 | The preview while resizing a tile                                 | Is exactly what the resize does                             |
 | G12 | mod+L back to floating | Windows return where they floated; windows born as tiles stay where their tiles were |
 | G13 | A filled window when tiling starts, then restored                 | It goes to its own tile                                     |
 | G14 | mod+V on a floating workspace                                     | Nothing changes                                             |
-| G15 | A floating window focused on a tiled workspace, then a new window | The new one splits the last tile                            |
+| G15 | A floating window focused on a tiled workspace, then a new window | The new one splits the largest tile                         |
 | G16 | Swapping a tile with a floating window                            | Refused                                                     |
 | G17 | You place a window, tile the workspace, then float it with mod+V | It floats exactly where you had placed it |
+| G18 | A fourth window with a small tile focused                         | It splits the largest tile, not the focused one             |
+| G19 | Two tiles as large, one focused last                              | That one splits                                             |
+| G20 | Tiles as large that were never focused (sent by a rule to a hidden workspace) | The newest splits                                |
+| G21 | Windows open on a tiled 1200×800 workspace until no tile has room | 16 tiles of 290×190; the 17th is refused (`TilesFull`), nothing journaled, no events (Live is to show "maximum number of windows in tiling mode reached") |
+| G22 | mod+V to tile a floating window when the tiles are full           | Refused; it floats where it was                             |
+| G23 | mod+L on a workspace of 17 floating windows                       | Refused whole: still floating, nothing moves; with 16 it tiles |
+| G24 | You drag a tile's edge towards tiles that are split further       | It stops where the nearest of those tiles is at the smallest size |
+| G25 | The resize keys on a tile                                         | The split on that side moves, clamped as G09; on the workspace's edge nothing |
+| G26 | The area shrinks under 16 full tiles, then grows back             | Every tile is kept, smaller; a new window and a split that cannot keep its sides are refused or stay; back at the old size, every tile is where it was |
+| G27 | You close the left tile of left \| (top / bottom)                  | Top and bottom stay one above the other, full width: a split keeps its direction |
 
 ## H. Workspaces
 
@@ -147,6 +165,8 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | H12 | A tiled workspace removed into a floating one | Its windows go back where they floated; windows born as tiles keep their tiles' places, none closing up as the others leave |
 | H13 | Focusing a window on another workspace (a window list, an app switcher) | That workspace is shown                                                            |
 | H14 | A window from a hidden workspace sent to the shown, empty one           | It takes the focus                                                                 |
+| H15 | mod+Shift+1 to a tiled workspace whose tiles are full                   | Refused (`TilesFull`); the window stays                                            |
+| H16 | mod+Shift+N where the neighbour's tiles are full and windows would join | Refused; both workspaces stay                                                      |
 
 ## I. Window rules
 
@@ -174,6 +194,9 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | I20 | `size = [600, 500]`                                                    | Centred at that size                                                                                             |
 | I21 | `workspace = 32`                                                       | Made up to 32                                                                                                    |
 | I22 | A rule for workspace 2 that you tiled by hand                          | The window is a tile there                                                                                       |
+| I23 | A rule for the title "Bank login", a window titled "Bank\r\nlogin "   | It matches: rules see the cleaned text                                                                           |
+| I24 | A rule sends a terminal to workspace 2 whose tiles are full; another floats a calculator there | The terminal is refused (`TilesFull`); the calculator opens there floating                   |
+| I25 | A retitle makes a rule match that would send the window to full tiles  | The title changes; the window stays where it was                                                                 |
 
 ## J. The window, driven headless
 
@@ -206,7 +229,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 
 `z01`: random sequences (400 per run, 1 to 80 steps) of connecting,
 disconnecting, opening, requests from any client about any window, every
-command with random values (including NaN and infinity), stale and foreign
+command (keyboard resizes too) with random values (including NaN and infinity), stale and foreign
 handles, workspace changes and screen sizes. After every step:
 
 - the focus is on a shown window, and shown windows always have one;
@@ -217,6 +240,14 @@ handles, workspace changes and screen sizes. After every step:
   and a retitle or attention request never moves another app's window;
 - a request about a window that is not the app's is refused; a command
   naming a closed window is refused;
+- no title or app id has a control character, a line or paragraph
+  separator, a bidi embedding, override or isolate, or spaces at either
+  end (titles and app ids are random text full of them);
+- every tile is where its workspace's tiles say (`Desktop::tiles_on`);
+- no step other than a change of area makes a tile (a filled window's
+  too) smaller than the smallest window, and while the area is the largest
+  it has been, no tile is (a smaller area keeps its tiles; the one
+  exception, documented in the spec, section 6);
 - at most 32 workspaces, the journal within its limit, no duplicate change
   events in a batch.
 
@@ -233,6 +264,11 @@ a very small screen, and a tile turned floating at its tile's place could
 end up out of reach. The rule is now kept where every placement passes:
 whatever puts a window there, a floating window fits the area and is
 reachable.
+
+With the tile minimum and cleaned titles (2026-12-03), the deeper run
+found a filled tile restored after the area shrank: the tile was already
+small, hidden under the filled window, so the check now counts filled
+windows' tiles too. The desktop needed no change for it.
 
 ## M. For the owner, in a real window
 

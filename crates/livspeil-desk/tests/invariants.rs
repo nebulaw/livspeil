@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Random commands and requests, from the person and from clients, with
-//! stale and foreign handles mixed in; after every step the desktop's
-//! guarantees hold (plan section Z).
+//! stale and foreign handles and hostile text mixed in; after every step
+//! the desktop's guarantees hold (plan section Z).
 
 mod common;
 
@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use common::AREA;
 use livspeil_desk::{
     Actor, Arrangement, ClientId, Command, Desktop, Direction, Event, Launch, LayerKind, Layout,
-    Point, Rect, Request, Size, SurfaceId, WindowState, limits,
+    Point, Rect, Request, Size, SurfaceId, WindowState, WorkspaceId, limits,
 };
 use proptest::prelude::*;
 
@@ -20,8 +20,9 @@ use proptest::prelude::*;
 enum Op {
     Connect(bool),
     Disconnect(u8),
-    Open(u8, f32, f32),
-    Retitle(u8, u8),
+    Open(u8, f32, f32, String),
+    Retitle(u8, u8, String),
+    SetAppId(u8, u8, String),
     AskSize(u8, u8, f32, f32),
     Attention(u8, u8),
     Destroy(u8, u8),
@@ -36,6 +37,7 @@ enum CmdOp {
     Place(u8, f32, f32, f32, f32),
     Arrange(u8, u8),
     Nudge(u8, u8),
+    Resize(u8, u8, f32),
     Toward(u8),
     Cycle(bool),
     Swap(u8, u8),
@@ -59,6 +61,26 @@ fn coord() -> impl Strategy<Value = f32> {
     ]
 }
 
+/// Text with line breaks, controls and characters that reorder text.
+fn text() -> impl Strategy<Value = String> {
+    let chars = prop::sample::select(vec![
+        'a', 'b', ' ', 'ქ', '\n', '\r', '\t', '\0', '\u{7}', '\u{1b}', '\u{7f}', '\u{85}',
+        '\u{9f}', '\u{2028}', '\u{2029}', '\u{202A}', '\u{202E}', '\u{2066}', '\u{2069}',
+        '\u{200E}',
+    ]);
+    prop::collection::vec(chars, 0..24).prop_map(|c| c.into_iter().collect())
+}
+
+/// Whether `text` is as the desktop keeps text: nothing that breaks or
+/// reorders a line, nothing to trim.
+fn clean(text: &str) -> bool {
+    let bad = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    };
+    !text.chars().any(bad) && text.trim() == text
+}
+
 fn cmd() -> impl Strategy<Value = CmdOp> {
     prop_oneof![
         any::<u8>().prop_map(CmdOp::Focus),
@@ -67,6 +89,7 @@ fn cmd() -> impl Strategy<Value = CmdOp> {
             .prop_map(|(s, x, y, w, h)| CmdOp::Place(s, x, y, w, h)),
         (any::<u8>(), any::<u8>()).prop_map(|(s, a)| CmdOp::Arrange(s, a)),
         (any::<u8>(), any::<u8>()).prop_map(|(s, a)| CmdOp::Nudge(s, a)),
+        (any::<u8>(), any::<u8>(), coord()).prop_map(|(s, a, by)| CmdOp::Resize(s, a, by / 4.0)),
         any::<u8>().prop_map(CmdOp::Toward),
         any::<bool>().prop_map(CmdOp::Cycle),
         (any::<u8>(), any::<u8>()).prop_map(|(a, b)| CmdOp::Swap(a, b)),
@@ -87,8 +110,9 @@ fn op() -> impl Strategy<Value = Op> {
     prop_oneof![
         2 => any::<bool>().prop_map(Op::Connect),
         1 => any::<u8>().prop_map(Op::Disconnect),
-        4 => (any::<u8>(), coord(), coord()).prop_map(|(c, w, h)| Op::Open(c, w, h)),
-        1 => (any::<u8>(), any::<u8>()).prop_map(|(c, s)| Op::Retitle(c, s)),
+        4 => (any::<u8>(), coord(), coord(), text()).prop_map(|(c, w, h, t)| Op::Open(c, w, h, t)),
+        1 => (any::<u8>(), any::<u8>(), text()).prop_map(|(c, s, t)| Op::Retitle(c, s, t)),
+        1 => (any::<u8>(), any::<u8>(), text()).prop_map(|(c, s, t)| Op::SetAppId(c, s, t)),
         1 => (any::<u8>(), any::<u8>(), coord(), coord()).prop_map(|(c, s, w, h)| Op::AskSize(c, s, w, h)),
         1 => (any::<u8>(), any::<u8>()).prop_map(|(c, s)| Op::Attention(c, s)),
         1 => (any::<u8>(), any::<u8>()).prop_map(|(c, s)| Op::Destroy(c, s)),
@@ -150,6 +174,11 @@ fn to_command(seen: &Seen, c: &CmdOp) -> Option<Command> {
             surface: s(i)?,
             direction: DIRECTIONS[usize::from(a) % 4],
         },
+        CmdOp::Resize(i, a, by) => Command::Resize {
+            surface: s(i)?,
+            side: DIRECTIONS[usize::from(a) % 4],
+            by,
+        },
         CmdOp::Toward(a) => Command::FocusToward(DIRECTIONS[usize::from(a) % 4]),
         CmdOp::Cycle(back) => Command::Cycle { back },
         CmdOp::Swap(a, b) => Command::Swap(s(a)?, s(b)?),
@@ -194,6 +223,20 @@ fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 0.01
 }
 
+/// The workspaces with a tile smaller than the smallest window (filled
+/// windows' tiles too).
+fn cramped(d: &Desktop) -> HashSet<WorkspaceId> {
+    let min = limits::MIN_WINDOW;
+    (0..d.workspaces().len())
+        .filter(|&i| {
+            d.tiles_on(i)
+                .iter()
+                .any(|(_, r)| r.width < min.width - 0.01 || r.height < min.height - 0.01)
+        })
+        .map(|i| d.workspaces()[i].id())
+        .collect()
+}
+
 /// The desktop's guarantees.
 fn check(d: &Desktop, seen: &Seen, events: &[Event]) -> Result<(), String> {
     let area = d.area();
@@ -229,6 +272,9 @@ fn check(d: &Desktop, seen: &Seen, events: &[Event]) -> Result<(), String> {
         if !placed.contains(&id) {
             return Err(format!("{id} in no layer"));
         }
+        if !clean(s.title()) || !clean(s.app_id()) {
+            return Err(format!("{id} keeps {:?} / {:?}", s.title(), s.app_id()));
+        }
         let r = s.rect();
         if !r.is_valid() {
             return Err(format!("{id} at {r:?}"));
@@ -247,6 +293,14 @@ fn check(d: &Desktop, seen: &Seen, events: &[Event]) -> Result<(), String> {
             WindowState::Tiled => {
                 if layout != Some(Layout::Dwindle) {
                     return Err(format!("{id} tiled on {layout:?}"));
+                }
+                let i = d
+                    .workspaces()
+                    .iter()
+                    .position(|w| w.id() == s.workspace())
+                    .unwrap_or(usize::MAX);
+                if !d.tiles_on(i).iter().any(|&(t, tr)| t == id && tr == r) {
+                    return Err(format!("{id} is not where its tile is"));
                 }
                 let inside = r.x >= area.x - 0.01
                     && r.y >= area.y - 0.01
@@ -288,8 +342,12 @@ fn check(d: &Desktop, seen: &Seen, events: &[Event]) -> Result<(), String> {
 fn run(ops: &[Op]) -> Result<(), TestCaseError> {
     let mut d = Desktop::new(AREA);
     let mut seen = Seen::default();
+    // The largest area so far: while the area is that large, no tile is
+    // below the smallest window.
+    let mut peak = (AREA.width, AREA.height);
     for (step, op) in ops.iter().enumerate() {
         let before = snapshot(&d, &seen);
+        let cramped_before = cramped(&d);
         let mut asking: Option<(ClientId, bool)> = None;
         match op {
             Op::Connect(user) => {
@@ -307,13 +365,13 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
                     d.disconnect(c);
                 }
             }
-            Op::Open(c, w, h) => {
+            Op::Open(c, w, h, t) => {
                 if let Some(c) = seen.client(*c) {
                     let r = d.request(
                         c,
                         Request::OpenWindow {
-                            title: format!("w{step}"),
-                            app_id: "test".into(),
+                            title: format!("{t}w{step}"),
+                            app_id: t.clone(),
                             size: Size::new(*w, *h),
                         },
                     );
@@ -322,16 +380,24 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
                     }
                 }
             }
-            Op::Retitle(c, s)
+            Op::Retitle(c, s, _)
+            | Op::SetAppId(c, s, _)
             | Op::Attention(c, s)
             | Op::AskSize(c, s, _, _)
             | Op::Destroy(c, s) => {
                 if let (Some(c), Some(s)) = (seen.client(*c), seen.surface(*s)) {
                     let (req, quiet) = match op {
-                        Op::Retitle(..) => (
+                        Op::Retitle(_, _, t) => (
                             Request::SetTitle {
                                 surface: s,
-                                title: format!("t{step}"),
+                                title: t.clone(),
+                            },
+                            true,
+                        ),
+                        Op::SetAppId(_, _, t) => (
+                            Request::SetAppId {
+                                surface: s,
+                                app_id: t.clone(),
                             },
                             true,
                         ),
@@ -365,6 +431,7 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
             }
             Op::Area(w, h) => {
                 d.set_area(Rect::new(0.0, 0.0, *w, *h)).unwrap();
+                peak = (peak.0.max(*w), peak.1.max(*h));
             }
         }
         // A client's request never touches another client's windows (and
@@ -387,6 +454,20 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
         let events = d.take_events();
         check(&d, &seen, &events)
             .map_err(|e| TestCaseError::fail(format!("step {step} {op:?}: {e}")))?;
+        // Tiles below the smallest window come only from a smaller area:
+        // no other step makes one, and at the largest area there are none.
+        let cramped_after = cramped(&d);
+        if !matches!(op, Op::Area(..)) {
+            let new: Vec<_> = cramped_after.difference(&cramped_before).collect();
+            prop_assert!(new.is_empty(), "step {step} {op:?}: cramped {new:?}");
+        }
+        let area = d.area();
+        if area.width >= peak.0 && area.height >= peak.1 {
+            prop_assert!(
+                cramped_after.is_empty(),
+                "step {step} {op:?}: cramped {cramped_after:?} at the largest area"
+            );
+        }
     }
     Ok(())
 }

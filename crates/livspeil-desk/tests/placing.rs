@@ -389,3 +389,73 @@ fn f08_a_filled_tile_returns_to_its_tile() {
     assert_eq!(state(&d, a), WindowState::Tiled);
     assert_rect(&d, a, tile_rect);
 }
+
+#[test]
+fn e07_the_keyboard_resizes_a_floating_window_by_one_edge() {
+    let mut d = desk();
+    let w = window(&mut d, "w", 400.0, 300.0);
+    user(
+        &mut d,
+        Command::Place {
+            surface: w,
+            rect: Rect::new(100.0, 100.0, 400.0, 300.0),
+        },
+    );
+    let resize = |d: &mut Desktop, side, by| {
+        user(
+            d,
+            Command::Resize {
+                surface: w,
+                side,
+                by,
+            },
+        );
+    };
+    resize(&mut d, Direction::Right, 64.0);
+    assert_rect(&d, w, Rect::new(100.0, 100.0, 464.0, 300.0));
+    resize(&mut d, Direction::Left, 64.0);
+    assert_rect(&d, w, Rect::new(36.0, 100.0, 528.0, 300.0));
+    resize(&mut d, Direction::Up, -64.0);
+    assert_rect(&d, w, Rect::new(36.0, 164.0, 528.0, 236.0));
+    resize(&mut d, Direction::Down, 64.0);
+    assert_rect(&d, w, Rect::new(36.0, 164.0, 528.0, 300.0));
+    // The other edge stays when the smallest size stops it.
+    resize(&mut d, Direction::Left, -1000.0);
+    assert_rect(&d, w, Rect::new(364.0, 164.0, 200.0, 300.0));
+    // At most the area tall; its top stays where it was, within reach.
+    resize(&mut d, Direction::Down, 5000.0);
+    assert_rect(&d, w, Rect::new(364.0, 164.0, 200.0, 800.0));
+    // Growing up past the top keeps the title bar on the area.
+    resize(&mut d, Direction::Down, -600.0);
+    assert_rect(&d, w, Rect::new(364.0, 164.0, 200.0, 200.0));
+    resize(&mut d, Direction::Up, 5000.0);
+    assert_rect(&d, w, Rect::new(364.0, 0.0, 200.0, 800.0));
+}
+
+#[test]
+fn e08_the_keyboard_cannot_resize_a_filled_window_or_by_nan() {
+    let mut d = desk();
+    let w = window(&mut d, "w", 400.0, 300.0);
+    let before = rect(&d, w);
+    let r = d.command(
+        Actor::User,
+        Command::Resize {
+            surface: w,
+            side: Direction::Right,
+            by: f32::NAN,
+        },
+    );
+    assert_eq!(r, Err(Refused::InvalidGeometry));
+    assert_eq!(rect(&d, w), before);
+    user(&mut d, Command::Fill(w));
+    let r = d.command(
+        Actor::User,
+        Command::Resize {
+            surface: w,
+            side: Direction::Right,
+            by: 10.0,
+        },
+    );
+    assert_eq!(r, Err(Refused::Filled(w)));
+    assert_eq!(rect(&d, w), AREA);
+}

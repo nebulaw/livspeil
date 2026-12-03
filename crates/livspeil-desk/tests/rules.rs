@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use common::*;
 use livspeil_desk::{
-    Actor, Change, Command, Desktop, Layout, Origin, Pattern, Placement, Rect, Request, Rules,
-    Size, SurfaceId, WindowState,
+    Actor, Change, Command, Desktop, Layout, Origin, Pattern, Placement, Rect, Refused, Request,
+    Rules, Size, SurfaceId, WindowState,
 };
 
 fn rules(text: &str) -> Rules {
@@ -367,4 +367,72 @@ fn i22_a_tiled_workspace_made_by_hand_takes_a_tiled_rule() {
     let w = app(&mut d, "term", "Terminal");
     assert_eq!(state(&d, w), WindowState::Tiled);
     assert_rect(&d, w, Rect::new(8.0, 8.0, 1184.0, 784.0));
+}
+
+#[test]
+fn i23_rules_match_the_cleaned_title() {
+    let mut d = desk();
+    d.set_rules(rules(
+        "[[rule]]\nmatch = { app_id = \"bank\", title = \"Bank login\" }\nstate = \"filled\"\n",
+    ));
+    let w = app(&mut d, "\u{202E}bank", "Bank\r\nlogin ");
+    assert!(d.surface(w).unwrap().is_filled());
+}
+
+#[test]
+fn i24_a_rule_that_tiles_onto_full_tiles_refuses_the_window() {
+    let mut d = desk();
+    d.set_rules(rules(
+        "[[rule]]\nmatch = { app_id = \"term\" }\nworkspace = 2\n\n\
+         [[rule]]\nmatch = { app_id = \"calc\" }\nworkspace = 2\nstate = \"floating\"\n",
+    ));
+    user(&mut d, Command::AddWorkspace);
+    tile(&mut d);
+    let tiles = fill_tiles(&mut d);
+    user(&mut d, Command::ShowWorkspace(0));
+    let c = client(&mut d);
+    let entries = d.journal().count();
+    let r = d.request(
+        c,
+        Request::OpenWindow {
+            title: "Terminal".into(),
+            app_id: "term".into(),
+            size: Size::new(400.0, 300.0),
+        },
+    );
+    assert_eq!(r, Err(Refused::TilesFull));
+    assert_eq!(d.journal().count(), entries);
+    assert_eq!(d.stack_on(1).count(), tiles.len());
+    // One the rule floats there needs no tile.
+    let w = app(&mut d, "calc", "Calculator");
+    assert_eq!(state(&d, w), WindowState::Floating);
+    assert_eq!(d.stack_on(1).count(), tiles.len() + 1);
+    assert_tiles_roomy(&d);
+}
+
+#[test]
+fn i25_a_retitle_that_matches_a_rule_with_no_room_keeps_the_window_where_it_is() {
+    let mut d = desk();
+    d.set_rules(rules(
+        "[[rule]]\nmatch = { title = \"Docs*\" }\nworkspace = 2\n",
+    ));
+    user(&mut d, Command::AddWorkspace);
+    tile(&mut d);
+    fill_tiles(&mut d);
+    user(&mut d, Command::ShowWorkspace(0));
+    let c = client(&mut d);
+    let w = open(&mut d, c, "Browser", 400.0, 300.0);
+    let before = rect(&d, w);
+    d.request(
+        c,
+        Request::SetTitle {
+            surface: w,
+            title: "Docs - plan".into(),
+        },
+    )
+    .unwrap();
+    let s = d.surface(w).unwrap();
+    assert_eq!(s.title(), "Docs - plan");
+    assert_eq!(shown(&d), [w]);
+    assert_eq!((state(&d, w), rect(&d, w)), (WindowState::Floating, before));
 }

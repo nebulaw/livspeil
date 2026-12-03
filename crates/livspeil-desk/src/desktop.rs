@@ -8,13 +8,14 @@ use std::collections::VecDeque;
 
 use crate::arrange::{self, Direction, GAP};
 use crate::command::{Actor, Change, Command, Entry, Event, Launch, Origin, Reply, Request};
-use crate::dwindle::{Dwindle, Side};
+use crate::dwindle::{Dwindle, Full, Side};
 use crate::error::Refused;
 use crate::geometry::{Point, Rect, Size};
-use crate::id::{ClientId, Slab, SurfaceId};
+use crate::id::{ClientId, Handle, Slab, SurfaceId};
 use crate::layer::{Layer, LayerId, LayerKind, default_stack};
 use crate::rules::{Actions, Placement, Rules};
 use crate::surface::{Role, Surface, WindowState};
+use crate::text::clean_text;
 use crate::workspace::{Layout, Workspace, WorkspaceId};
 
 /// Limits that keep one client from exhausting the desktop.
@@ -66,6 +67,8 @@ pub struct Desktop {
     clients: Slab<ClientId, Client>,
     surfaces: Slab<SurfaceId, Surface>,
     focus: Option<SurfaceId>,
+    /// Counts openings and focus changes, to tell which came last.
+    clock: u64,
     rules: Rules,
     events: VecDeque<Event>,
     journal: VecDeque<Entry>,
@@ -98,6 +101,7 @@ impl Desktop {
             clients: Slab::default(),
             surfaces: Slab::default(),
             focus: None,
+            clock: 0,
             rules: Rules::default(),
             events: VecDeque::new(),
             journal: VecDeque::new(),
@@ -112,6 +116,9 @@ impl Desktop {
 
     /// Change the area (the output was resized). Tiles are laid out again,
     /// filled windows fill the new area and floating ones stay reachable.
+    /// Tiles keep their splits even where a smaller area makes some of them
+    /// smaller than [`limits::MIN_WINDOW`]; they grow back with the area,
+    /// and no tile is added until one has room.
     pub fn set_area(&mut self, area: Rect) -> Result<(), Refused> {
         if !area.is_valid() {
             return Err(Refused::InvalidGeometry);
@@ -353,12 +360,13 @@ impl Desktop {
                 self.untile(surface);
                 self.set_rect(surface, rect, Some(WindowState::Floating));
             }
+            Command::Resize { surface, side, by } => self.resize(surface, side, by)?,
             Command::Nudge { surface, direction } => self.nudge(surface, direction)?,
             Command::FocusToward(direction) => self.focus_toward(direction),
             Command::Cycle { back } => self.cycle(back),
             Command::Swap(a, b) => self.swap(a, b)?,
             Command::ToggleFloat(id) => self.toggle_float(id)?,
-            Command::SetLayout(layout) => self.set_layout(layout),
+            Command::SetLayout(layout) => self.set_layout(layout)?,
             Command::AddWorkspace => self.add_workspace()?,
             Command::RemoveWorkspace => self.remove_workspace()?,
             Command::ShowWorkspace(index) => self.show_workspace(index)?,
@@ -446,7 +454,7 @@ impl Desktop {
                 check_text(title)?;
                 self.owned(client, *surface)?;
                 if let Some(s) = self.surfaces.get_mut(*surface) {
-                    title.clone_into(&mut s.title);
+                    s.title = clean_text(title);
                 }
                 self.emit(Event::Changed(*surface));
                 Reply::Done
@@ -455,7 +463,7 @@ impl Desktop {
                 check_text(app_id)?;
                 self.owned(client, *surface)?;
                 if let Some(s) = self.surfaces.get_mut(*surface) {
-                    app_id.clone_into(&mut s.app_id);
+                    s.app_id = clean_text(app_id);
                 }
                 self.emit(Event::Changed(*surface));
                 Reply::Done
@@ -551,18 +559,41 @@ impl Desktop {
             .iter()
             .position(|l| l.kind == LayerKind::Windows)
             .ok_or(Refused::NoWindowLayer)?;
+        let (title, app_id) = (clean_text(title), clean_text(app_id));
+        // Where its rules will put it decides whether it needs a tile, and
+        // without room for one it is not opened.
+        let actions = self.rules.actions(&self.rules.matching(&app_id, &title));
+        let floats = actions.state == Some(Placement::Floating);
+        let target = match actions.workspace {
+            Some(i) if i < self.workspaces.len() => Some(i),
+            // A workspace the rule makes, floating.
+            Some(_) => None,
+            None => Some(self.shown),
+        };
+        if let Some(t) = target
+            && !floats
+            && !self.has_room(t, &[SurfaceId::from_parts(u32::MAX, u32::MAX)])
+        {
+            return Err(Refused::TilesFull);
+        }
+        let tiling = self.workspaces[self.shown].layout == Layout::Dwindle;
+        let tile_here = tiling && !floats && target == Some(self.shown);
         let size = fit(size, self.area);
-        // Each window opens a step down and right of the last, so none
-        // hides another exactly.
-        let step = (self.shown_windows().len() as f32) % CASCADE_STEPS * CASCADE;
         let centred = self.area.centre(size);
+        // Each window opens a step down and right of the last, so none
+        // hides another exactly; one a rule floats among tiles is centred.
+        let step = if tiling && floats {
+            0.0
+        } else {
+            (self.shown_windows().len() as f32) % CASCADE_STEPS * CASCADE
+        };
         let origin = keep_reachable(
             Point::new(centred.x + step, centred.y + step),
             size,
             self.area,
         );
         let (layer_id, workspace) = (self.layers[layer].id, self.shown_id());
-        let tiling = self.workspaces[self.shown].layout == Layout::Dwindle;
+        let born = self.clock + 1;
         let id = self
             .surfaces
             .insert_with(|id| Surface {
@@ -572,28 +603,29 @@ impl Desktop {
                 layer: layer_id,
                 workspace,
                 rect: Rect::from_parts(origin, size),
-                state: if tiling {
+                state: if tile_here {
                     WindowState::Tiled
                 } else {
                     WindowState::Floating
                 },
-                title: title.to_owned(),
-                app_id: app_id.to_owned(),
+                title,
+                app_id,
                 attention: false,
                 closing: false,
                 ruled: Vec::new(),
-                floated: (!tiling).then_some(Rect::from_parts(origin, size)),
+                floated: (!tile_here).then_some(Rect::from_parts(origin, size)),
+                born,
+                focused: 0,
             })
             .ok_or(Refused::TooManySurfaces(client))?;
+        self.clock = born;
         self.layers[layer].surfaces.push(id);
         if let Some(c) = self.clients.get_mut(client) {
             c.surfaces.push(id);
             c.may_focus = false;
         }
-        if tiling {
-            let next_to = self.focus;
-            self.workspaces[self.shown].tiles.insert(next_to, id);
-            self.relayout(self.shown);
+        if tile_here {
+            self.add_tile(self.shown, id);
         }
         self.emit(Event::Opened(id));
         Ok((id, may_focus))
@@ -649,13 +681,17 @@ impl Desktop {
         if let Some(name) = &a.layer {
             self.move_to_layer(id, name);
         }
+        let floats = a.state == Some(Placement::Floating);
         if let Some(index) = a.workspace {
             self.ensure_workspaces(index + 1);
             if index < self.workspaces.len() {
                 let on = self.surfaces.get(id).map(|s| s.workspace);
-                if on != Some(self.workspaces[index].id) {
+                // A move that needs a tile where none has room is left out;
+                // one the rule floats goes there floating.
+                let room = self.has_room(index, &[id]);
+                if on != Some(self.workspaces[index].id) && (room || floats) {
                     let was_focused = self.focus == Some(id);
-                    self.move_to(id, index);
+                    self.move_to(id, index, !room);
                     if was_focused {
                         let front = self.shown_windows().last().copied();
                         self.focus = None;
@@ -734,11 +770,13 @@ impl Desktop {
                     .surfaces
                     .get(id)
                     .is_some_and(|s| s.state == WindowState::Floating);
-                if floating && self.workspaces[i].layout == Layout::Dwindle {
-                    let next_to = self.workspaces[i].last_focus;
-                    self.workspaces[i].tiles.insert(next_to, id);
+                // Without room for a tile it stays floating.
+                if floating
+                    && self.workspaces[i].layout == Layout::Dwindle
+                    && self.has_room(i, &[id])
+                {
                     self.set_state(id, WindowState::Tiled);
-                    self.relayout(i);
+                    self.add_tile(i, id);
                 }
             }
         }
@@ -813,6 +851,18 @@ impl Desktop {
         )
     }
 
+    /// Where each tile of the workspace at `index` is laid out, the tiles
+    /// of filled windows included (none for a position past the last or a
+    /// workspace that does not tile).
+    #[must_use]
+    pub fn tiles_on(&self, index: usize) -> Vec<(SurfaceId, Rect)> {
+        self.workspaces
+            .get(index)
+            .filter(|w| w.layout == Layout::Dwindle)
+            .map(|w| w.tiles.layout(self.area, GAP))
+            .unwrap_or_default()
+    }
+
     /// The tiles of the workspace at `index` with tile `id`, now at `old`,
     /// resized to `rect`: a tile's sides are its splits, so those move.
     fn resized_tiles(&self, index: usize, old: Rect, id: SurfaceId, rect: Rect) -> Dwindle {
@@ -829,6 +879,42 @@ impl Desktop {
             }
         }
         tiles
+    }
+
+    fn resize(&mut self, id: SurfaceId, side: Direction, by: f32) -> Result<(), Refused> {
+        let s = self.window(id)?;
+        if !by.is_finite() {
+            return Err(Refused::InvalidGeometry);
+        }
+        let r = s.rect;
+        let rect = match s.state {
+            WindowState::Filled { .. } => return Err(Refused::Filled(id)),
+            // The edge moves as a resize by the pointer would move it.
+            WindowState::Tiled => match side {
+                Direction::Left => Rect::new(r.x - by, r.y, r.width + by, r.height),
+                Direction::Right => Rect::new(r.x, r.y, r.width + by, r.height),
+                Direction::Up => Rect::new(r.x, r.y - by, r.width, r.height + by),
+                Direction::Down => Rect::new(r.x, r.y, r.width, r.height + by),
+            },
+            // The size is fitted first, so the other edge stays put.
+            WindowState::Floating => {
+                let grown = match side {
+                    Direction::Left | Direction::Right => Size::new(r.width + by, r.height),
+                    Direction::Up | Direction::Down => Size::new(r.width, r.height + by),
+                };
+                let size = fit(grown, self.area);
+                let x = match side {
+                    Direction::Left => r.right() - size.width,
+                    _ => r.x,
+                };
+                let y = match side {
+                    Direction::Up => r.bottom() - size.height,
+                    _ => r.y,
+                };
+                Rect::from_parts(Point::new(x, y), size)
+            }
+        };
+        self.place(id, rect)
     }
 
     fn nudge(&mut self, id: SurfaceId, direction: Direction) -> Result<(), Refused> {
@@ -900,26 +986,21 @@ impl Desktop {
                 if self.workspaces[i].layout != Layout::Dwindle {
                     return Ok(());
                 }
-                let next_to = self.workspaces[i].last_focus.filter(|&f| f != id);
-                let next_to = if i == self.shown {
-                    self.focus.filter(|&f| f != id).or(next_to)
-                } else {
-                    next_to
-                };
-                self.workspaces[i].tiles.insert(next_to, id);
+                if !self.has_room(i, &[id]) {
+                    return Err(Refused::TilesFull);
+                }
                 self.set_rect(id, rect, Some(WindowState::Tiled));
-                self.relayout(i);
+                self.add_tile(i, id);
             }
         }
         Ok(())
     }
 
-    fn set_layout(&mut self, layout: Layout) {
+    fn set_layout(&mut self, layout: Layout) -> Result<(), Refused> {
         let i = self.shown;
         if self.workspaces[i].layout == layout {
-            return;
+            return Ok(());
         }
-        self.workspaces[i].layout = layout;
         let ws = self.workspaces[i].id;
         // Back to front, so the front window ends up last.
         let windows: Vec<SurfaceId> = self
@@ -927,6 +1008,18 @@ impl Desktop {
             .into_iter()
             .filter(|&w| self.surfaces.get(w).is_some_and(|s| s.workspace == ws))
             .collect();
+        // Every window becomes a tile, or the layout stays.
+        if layout == Layout::Dwindle {
+            let mut tiles = self.workspaces[i].tiles.clone();
+            let surfaces = &self.surfaces;
+            for &w in &windows {
+                tiles
+                    .insert(self.area, GAP, w, |x| rank(surfaces, x))
+                    .map_err(|Full| Refused::TilesFull)?;
+            }
+            self.workspaces[i].tiles = tiles;
+        }
+        self.workspaces[i].layout = layout;
         match layout {
             Layout::Dwindle => {
                 for w in windows {
@@ -935,11 +1028,9 @@ impl Desktop {
                     };
                     match state {
                         WindowState::Floating => {
-                            self.workspaces[i].tiles.insert(None, w);
                             self.set_state(w, WindowState::Tiled);
                         }
                         WindowState::Filled { restore, .. } => {
-                            self.workspaces[i].tiles.insert(None, w);
                             self.set_state(
                                 w,
                                 WindowState::Filled {
@@ -984,6 +1075,7 @@ impl Desktop {
             }
         }
         self.emit(Event::Workspaces);
+        Ok(())
     }
 
     fn add_workspace(&mut self) -> Result<(), Refused> {
@@ -1012,9 +1104,13 @@ impl Desktop {
             .filter_map(|w| self.surfaces.get(w).filter(|s| s.workspace == from))
             .map(|s| (s.id, s.rect))
             .collect();
+        let ids: Vec<SurfaceId> = moving.iter().map(|&(w, _)| w).collect();
+        if !self.has_room(to, &ids) {
+            return Err(Refused::TilesFull);
+        }
         self.workspaces[gone].tiles.clear();
         for &(w, _) in &moving {
-            self.move_to(w, to);
+            self.move_to(w, to, false);
         }
         self.show_workspace(to)?;
         self.workspaces.remove(gone);
@@ -1056,8 +1152,11 @@ impl Desktop {
         if self.workspaces[index].id == s.workspace {
             return Ok(());
         }
+        if !self.has_room(index, &[id]) {
+            return Err(Refused::TilesFull);
+        }
         let was_focused = self.focus == Some(id);
-        self.move_to(id, index);
+        self.move_to(id, index, false);
         if was_focused {
             let front = self.shown_windows().last().copied();
             self.focus = None;
@@ -1071,28 +1170,34 @@ impl Desktop {
     }
 
     /// Put window `id` on the workspace at `index`, tiled there if that
-    /// workspace tiles.
-    fn move_to(&mut self, id: SurfaceId, index: usize) {
+    /// workspace tiles (and it is not to `float`). The caller has checked
+    /// that a tile has room.
+    fn move_to(&mut self, id: SurfaceId, index: usize, float: bool) {
         let Some(s) = self.surfaces.get(id) else {
             return;
         };
         let (state, from) = (s.state, self.index_of(s.workspace));
         self.workspaces[from].tiles.remove(id);
-        let tiling = self.workspaces[index].layout == Layout::Dwindle;
+        let tiling = self.workspaces[index].layout == Layout::Dwindle && !float;
         let target = self.workspaces[index].id;
         if let Some(s) = self.surfaces.get_mut(id) {
             s.workspace = target;
         }
         let was_tiled = state == WindowState::Tiled;
-        let state = match (state, tiling) {
+        // Without room (which callers check first) it floats there.
+        let tiled = tiling && {
+            let area = self.area;
+            let surfaces = &self.surfaces;
+            self.workspaces[index]
+                .tiles
+                .insert(area, GAP, id, |x| rank(surfaces, x))
+                .is_ok()
+        };
+        let state = match (state, tiled) {
             (WindowState::Filled { restore, .. }, t) => WindowState::Filled { restore, tiled: t },
             (_, true) => WindowState::Tiled,
             (_, false) => WindowState::Floating,
         };
-        if tiling {
-            let next_to = self.workspaces[index].last_focus;
-            self.workspaces[index].tiles.insert(next_to, id);
-        }
         match self.floated_place(id) {
             Some(place) if was_tiled && state == WindowState::Floating => {
                 self.set_rect(id, place, Some(state));
@@ -1195,6 +1300,32 @@ impl Desktop {
             self.workspaces[i].tiles.remove(id);
             self.relayout(i);
         }
+    }
+
+    /// Whether the windows `new` can all become tiles of the workspace at
+    /// `index`; always on a workspace that does not tile.
+    fn has_room(&self, index: usize, new: &[SurfaceId]) -> bool {
+        let Some(ws) = self.workspaces.get(index) else {
+            return true;
+        };
+        ws.layout != Layout::Dwindle
+            || ws
+                .tiles
+                .has_room(self.area, GAP, new, |x| rank(&self.surfaces, x))
+    }
+
+    /// Tile window `id` on the workspace at `index`, whose room the caller
+    /// has checked, and lay the tiles out. Without room it floats.
+    fn add_tile(&mut self, index: usize, id: SurfaceId) {
+        let area = self.area;
+        let surfaces = &self.surfaces;
+        let added = self.workspaces[index]
+            .tiles
+            .insert(area, GAP, id, |x| rank(surfaces, x));
+        if added.is_err() {
+            self.set_state(id, WindowState::Floating);
+        }
+        self.relayout(index);
     }
 
     /// Put the tiles of the workspace at `index` where its layout says.
@@ -1318,11 +1449,14 @@ impl Desktop {
     fn set_focus(&mut self, focus: Option<SurfaceId>) {
         if let Some(id) = focus {
             self.raise(id);
-            if let Some(s) = self.surfaces.get_mut(id)
-                && s.attention
-            {
-                s.attention = false;
-                self.emit(Event::Changed(id));
+            self.clock += 1;
+            let clock = self.clock;
+            if let Some(s) = self.surfaces.get_mut(id) {
+                s.focused = clock;
+                if s.attention {
+                    s.attention = false;
+                    self.emit(Event::Changed(id));
+                }
             }
         }
         if self.focus != focus {
@@ -1380,6 +1514,12 @@ impl Desktop {
         }
         self.journal.push_back(Entry { origin, change });
     }
+}
+
+/// Which of two tiles of one size a new window splits: the one focused
+/// last, then the newest.
+fn rank(surfaces: &Slab<SurfaceId, Surface>, id: SurfaceId) -> (u64, u64) {
+    surfaces.get(id).map_or((0, 0), |s| (s.focused, s.born))
 }
 
 fn check_text(text: &str) -> Result<(), Refused> {

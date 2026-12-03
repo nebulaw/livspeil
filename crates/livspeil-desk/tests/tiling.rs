@@ -8,7 +8,7 @@ mod common;
 
 use common::*;
 use livspeil_desk::{
-    Actor, Command, Direction, Event, Layout, Point, Rect, Refused, WindowState, limits,
+    Actor, Command, Direction, Event, Layout, Point, Rect, Refused, Rules, WindowState, limits,
 };
 
 const FULL: Rect = Rect::new(8.0, 8.0, 1184.0, 784.0);
@@ -37,7 +37,7 @@ fn g02_two_tiles_side_by_side_on_a_wide_area() {
 }
 
 #[test]
-fn g03_a_new_window_splits_the_focused_tile_across_its_longer_side() {
+fn g03_a_new_window_splits_the_largest_tile_across_its_longer_side() {
     let mut d = desk();
     let a = window(&mut d, "a", 400.0, 300.0);
     let b = window(&mut d, "b", 400.0, 300.0);
@@ -151,7 +151,7 @@ fn g08_resizing_a_tile_moves_the_split_beside_it() {
 }
 
 #[test]
-fn g09_a_split_keeps_at_least_a_tenth_on_each_side() {
+fn g09_a_split_keeps_the_smallest_window_on_each_side() {
     let mut d = desk();
     let a = window(&mut d, "a", 400.0, 300.0);
     let b = window(&mut d, "b", 400.0, 300.0);
@@ -163,8 +163,18 @@ fn g09_a_split_keeps_at_least_a_tenth_on_each_side() {
             rect: Rect::new(8.0, 8.0, 12.0, 784.0),
         },
     );
-    assert_rect(&d, a, Rect::new(8.0, 8.0, 117.6, 784.0));
-    assert_rect(&d, b, Rect::new(133.6, 8.0, 1058.4, 784.0));
+    assert_rect(&d, a, Rect::new(8.0, 8.0, 200.0, 784.0));
+    assert_rect(&d, b, Rect::new(216.0, 8.0, 976.0, 784.0));
+    // And the other way.
+    user(
+        &mut d,
+        Command::Place {
+            surface: b,
+            rect: Rect::new(1180.0, 8.0, 12.0, 784.0),
+        },
+    );
+    assert_rect(&d, a, Rect::new(8.0, 8.0, 976.0, 784.0));
+    assert_rect(&d, b, Rect::new(992.0, 8.0, 200.0, 784.0));
 }
 
 #[test]
@@ -265,7 +275,7 @@ fn g14_floating_on_a_floating_workspace_changes_nothing() {
 }
 
 #[test]
-fn g15_with_a_floating_window_focused_a_new_tile_splits_the_last_one() {
+fn g15_with_a_floating_window_focused_a_new_tile_splits_the_largest() {
     let mut d = desk();
     let a = window(&mut d, "a", 400.0, 300.0);
     let b = window(&mut d, "b", 400.0, 300.0);
@@ -527,4 +537,286 @@ fn h14_a_window_sent_to_the_shown_empty_workspace_takes_the_focus() {
     );
     assert_eq!(shown(&d), [a]);
     assert_eq!(d.focus(), Some(a));
+}
+
+#[test]
+fn g18_a_new_window_splits_the_largest_tile_not_the_focused_one() {
+    let mut d = desk();
+    let a = window(&mut d, "a", 400.0, 300.0);
+    let b = window(&mut d, "b", 400.0, 300.0);
+    tile(&mut d);
+    let c = window(&mut d, "c", 400.0, 300.0);
+    assert_eq!(d.focus(), Some(c));
+    let n = window(&mut d, "d", 400.0, 300.0);
+    assert_rect(&d, a, Rect::new(8.0, 8.0, 588.0, 388.0));
+    assert_rect(&d, n, Rect::new(8.0, 404.0, 588.0, 388.0));
+    assert_rect(&d, b, RIGHT_TOP);
+    assert_rect(&d, c, RIGHT_BOTTOM);
+}
+
+#[test]
+fn g19_of_tiles_of_one_size_the_one_focused_last_splits() {
+    let mut d = desk();
+    let a = window(&mut d, "a", 400.0, 300.0);
+    let b = window(&mut d, "b", 400.0, 300.0);
+    tile(&mut d);
+    user(&mut d, Command::Focus(a));
+    let c = window(&mut d, "c", 400.0, 300.0);
+    assert_rect(&d, a, Rect::new(8.0, 8.0, 588.0, 388.0));
+    assert_rect(&d, c, Rect::new(8.0, 404.0, 588.0, 388.0));
+    assert_rect(&d, b, RIGHT);
+}
+
+#[test]
+fn g20_of_tiles_never_focused_the_newest_splits() {
+    // Windows a rule sends to a hidden tiled workspace are never focused.
+    let mut d = desk();
+    d.set_rules(
+        Rules::parse("[[rule]]\nmatch = { app_id = \"test.*\" }\nworkspace = 2\n").unwrap(),
+    );
+    user(&mut d, Command::AddWorkspace);
+    tile(&mut d);
+    user(&mut d, Command::ShowWorkspace(0));
+    let a = window(&mut d, "a", 400.0, 300.0);
+    let b = window(&mut d, "b", 400.0, 300.0);
+    let c = window(&mut d, "c", 400.0, 300.0);
+    assert_rect(&d, a, LEFT);
+    assert_rect(&d, b, RIGHT_TOP);
+    assert_rect(&d, c, RIGHT_BOTTOM);
+}
+
+#[test]
+fn g21_tiles_open_until_none_has_room_then_a_window_is_refused() {
+    let mut d = desk();
+    tile(&mut d);
+    let tiles = fill_tiles(&mut d);
+    // 1184 by 784 halves to 588 by 784, 588 by 388, 290 by 388, 290 by 190;
+    // 290 wide does not halve into two of 200.
+    assert_eq!(tiles.len(), 16);
+    for &t in &tiles {
+        let r = rect(&d, t);
+        assert!(close(
+            Rect::new(0.0, 0.0, r.width, r.height),
+            Rect::new(0.0, 0.0, 290.0, 190.0)
+        ));
+    }
+    assert_tiles_roomy(&d);
+    let c = client(&mut d);
+    let entries = d.journal().count();
+    d.take_events();
+    let r = d.request(
+        c,
+        livspeil_desk::Request::OpenWindow {
+            title: "one more".into(),
+            app_id: "test".into(),
+            size: livspeil_desk::Size::new(400.0, 300.0),
+        },
+    );
+    assert_eq!(r, Err(Refused::TilesFull));
+    assert_eq!(
+        Refused::TilesFull.to_string(),
+        "no room for another tile on this workspace"
+    );
+    assert_eq!(shown(&d).len(), 16);
+    assert_eq!(d.journal().count(), entries);
+    assert!(d.take_events().is_empty());
+}
+
+#[test]
+fn g22_a_window_cannot_tile_back_onto_full_tiles() {
+    let mut d = desk();
+    tile(&mut d);
+    let tiles = fill_tiles(&mut d);
+    let t = tiles[0];
+    user(&mut d, Command::ToggleFloat(t));
+    let more = fill_tiles(&mut d);
+    assert_eq!(more.len(), 1);
+    let before = rect(&d, t);
+    let entries = d.journal().count();
+    assert_eq!(
+        d.command(Actor::User, Command::ToggleFloat(t)),
+        Err(Refused::TilesFull)
+    );
+    assert_eq!((state(&d, t), rect(&d, t)), (WindowState::Floating, before));
+    assert_eq!(d.journal().count(), entries);
+}
+
+#[test]
+fn g23_tiling_a_workspace_with_too_many_windows_is_refused_whole() {
+    let mut d = desk();
+    let c = client(&mut d);
+    let windows: Vec<_> = (0..17)
+        .map(|i| open(&mut d, c, &format!("w{i}"), 400.0, 300.0))
+        .collect();
+    let before: Vec<_> = windows.iter().map(|&w| rect(&d, w)).collect();
+    let entries = d.journal().count();
+    d.take_events();
+    assert_eq!(
+        d.command(Actor::User, Command::SetLayout(Layout::Dwindle)),
+        Err(Refused::TilesFull)
+    );
+    assert_eq!(d.workspaces()[0].layout(), Layout::Floating);
+    for (&w, &r) in windows.iter().zip(&before) {
+        assert_eq!((state(&d, w), rect(&d, w)), (WindowState::Floating, r));
+    }
+    assert_eq!(d.journal().count(), entries);
+    assert!(d.take_events().is_empty());
+    // Sixteen fit.
+    user(&mut d, Command::ForceClose(windows[0]));
+    tile(&mut d);
+    assert_tiles_roomy(&d);
+}
+
+#[test]
+fn g24_a_split_moves_no_further_than_keeps_every_tile_beyond_it() {
+    let mut d = desk();
+    let a = window(&mut d, "a", 400.0, 300.0);
+    let b = window(&mut d, "b", 400.0, 300.0);
+    tile(&mut d);
+    let c = window(&mut d, "c", 400.0, 300.0);
+    let n = window(&mut d, "d", 400.0, 300.0);
+    user(&mut d, Command::Focus(b));
+    let e = window(&mut d, "e", 400.0, 300.0);
+    // a over d on the left; b beside e above c on the right.
+    assert_rect(&d, b, Rect::new(604.0, 8.0, 290.0, 388.0));
+    assert_rect(&d, e, Rect::new(902.0, 8.0, 290.0, 388.0));
+    let to = Rect::new(8.0, 8.0, 1092.0, 388.0);
+    let preview = d.placed_tiles(a, to).expect("a is a tile");
+    user(
+        &mut d,
+        Command::Place {
+            surface: a,
+            rect: to,
+        },
+    );
+    // The right side needs 200 + 8 + 200: a gets 1176 - 408.
+    assert_rect(&d, a, Rect::new(8.0, 8.0, 768.0, 388.0));
+    assert_rect(&d, n, Rect::new(8.0, 404.0, 768.0, 388.0));
+    assert_rect(&d, b, Rect::new(784.0, 8.0, 200.0, 388.0));
+    assert_rect(&d, e, Rect::new(992.0, 8.0, 200.0, 388.0));
+    assert_rect(&d, c, Rect::new(784.0, 404.0, 408.0, 388.0));
+    for (id, r) in preview {
+        assert_rect(&d, id, r);
+    }
+}
+
+#[test]
+fn g25_the_keyboard_resizes_a_tile_by_its_split() {
+    let mut d = desk();
+    let a = window(&mut d, "a", 400.0, 300.0);
+    let b = window(&mut d, "b", 400.0, 300.0);
+    tile(&mut d);
+    let resize = |d: &mut livspeil_desk::Desktop, surface, side, by| {
+        user(d, Command::Resize { surface, side, by });
+    };
+    resize(&mut d, a, Direction::Right, 100.0);
+    assert_rect(&d, a, Rect::new(8.0, 8.0, 688.0, 784.0));
+    assert_rect(&d, b, Rect::new(704.0, 8.0, 488.0, 784.0));
+    // Shrinking b's left edge is a's right edge going right.
+    resize(&mut d, b, Direction::Left, -50.0);
+    assert_rect(&d, a, Rect::new(8.0, 8.0, 738.0, 784.0));
+    // No split on the workspace's edge.
+    resize(&mut d, a, Direction::Left, 64.0);
+    resize(&mut d, a, Direction::Up, 64.0);
+    assert_rect(&d, a, Rect::new(8.0, 8.0, 738.0, 784.0));
+    // Never past the smallest window.
+    resize(&mut d, a, Direction::Right, 10_000.0);
+    assert_rect(&d, b, Rect::new(992.0, 8.0, 200.0, 784.0));
+    resize(&mut d, a, Direction::Right, -10_000.0);
+    assert_rect(&d, a, Rect::new(8.0, 8.0, 200.0, 784.0));
+    assert!(matches!(
+        d.journal().last().map(|e| &e.change),
+        Some(livspeil_desk::Change::Command(Command::Resize { .. }))
+    ));
+}
+
+#[test]
+fn g26_a_smaller_area_keeps_every_tile_until_it_grows_back() {
+    let mut d = desk();
+    tile(&mut d);
+    let tiles = fill_tiles(&mut d);
+    let before: Vec<_> = tiles.iter().map(|&t| rect(&d, t)).collect();
+    d.set_area(Rect::new(0.0, 0.0, 600.0, 400.0)).unwrap();
+    for &t in &tiles {
+        assert_eq!(state(&d, t), WindowState::Tiled);
+        let r = rect(&d, t);
+        assert!(r.right() <= 600.0 && r.bottom() <= 400.0, "{r:?}");
+    }
+    let c = client(&mut d);
+    let r = d.request(
+        c,
+        livspeil_desk::Request::OpenWindow {
+            title: "one more".into(),
+            app_id: "test".into(),
+            size: livspeil_desk::Size::new(400.0, 300.0),
+        },
+    );
+    assert_eq!(r, Err(Refused::TilesFull));
+    // Moving a split that cannot keep its tiles large enough leaves it.
+    let at = rect(&d, tiles[0]);
+    user(
+        &mut d,
+        Command::Resize {
+            surface: tiles[0],
+            side: Direction::Right,
+            by: 40.0,
+        },
+    );
+    assert_rect(&d, tiles[0], at);
+    d.set_area(AREA).unwrap();
+    for (&t, &r) in tiles.iter().zip(&before) {
+        assert_rect(&d, t, r);
+    }
+}
+
+#[test]
+fn g27_a_split_keeps_its_direction_when_its_box_changes_shape() {
+    let mut d = desk();
+    let a = window(&mut d, "a", 400.0, 300.0);
+    let b = window(&mut d, "b", 400.0, 300.0);
+    tile(&mut d);
+    let c = window(&mut d, "c", 400.0, 300.0);
+    user(&mut d, Command::ForceClose(a));
+    assert_rect(&d, b, Rect::new(8.0, 8.0, 1184.0, 388.0));
+    assert_rect(&d, c, Rect::new(8.0, 404.0, 1184.0, 388.0));
+}
+
+#[test]
+fn h15_a_window_sent_to_full_tiles_is_refused() {
+    let mut d = desk();
+    tile(&mut d);
+    fill_tiles(&mut d);
+    user(&mut d, Command::AddWorkspace);
+    let w = window(&mut d, "w", 400.0, 300.0);
+    let entries = d.journal().count();
+    assert_eq!(
+        d.command(
+            Actor::User,
+            Command::ToWorkspace {
+                surface: w,
+                index: 0
+            }
+        ),
+        Err(Refused::TilesFull)
+    );
+    assert_eq!(shown(&d), [w]);
+    assert_eq!(state(&d, w), WindowState::Floating);
+    assert_eq!(d.journal().count(), entries);
+}
+
+#[test]
+fn h16_a_workspace_whose_windows_cannot_tile_on_its_neighbour_stays() {
+    let mut d = desk();
+    tile(&mut d);
+    fill_tiles(&mut d);
+    user(&mut d, Command::AddWorkspace);
+    let w = window(&mut d, "w", 400.0, 300.0);
+    let entries = d.journal().count();
+    assert_eq!(
+        d.command(Actor::User, Command::RemoveWorkspace),
+        Err(Refused::TilesFull)
+    );
+    assert_eq!((d.workspaces().len(), d.shown_workspace()), (2, 1));
+    assert_eq!(shown(&d), [w]);
+    assert_eq!(d.journal().count(), entries);
 }

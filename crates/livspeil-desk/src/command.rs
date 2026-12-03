@@ -61,6 +61,19 @@ pub enum Command {
         /// Where it goes.
         to: Arrangement,
     },
+    /// Grow the window's edge on `side` outwards by `by` logical pixels, or
+    /// with a negative `by` pull it in. A floating window keeps its other
+    /// edges, at least [`limits::MIN_WINDOW`](crate::limits::MIN_WINDOW)
+    /// and at most the area, within reach. A tile moves the split on that
+    /// side, as a resize by the pointer does. A filled window is refused.
+    Resize {
+        /// The window.
+        surface: SurfaceId,
+        /// Which edge.
+        side: Direction,
+        /// How far, outwards.
+        by: f32,
+    },
     /// Move a floating window one step in a direction.
     Nudge {
         /// The window.

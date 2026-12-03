@@ -49,6 +49,10 @@ pub struct Surface {
     pub(crate) ruled: Vec<usize>,
     /// Where it last floated, to go back there when it stops being a tile.
     pub(crate) floated: Option<Rect>,
+    /// The desktop's clock when it opened.
+    pub(crate) born: u64,
+    /// The desktop's clock when it last took the focus (0 if never).
+    pub(crate) focused: u64,
 }
 
 impl Surface {
