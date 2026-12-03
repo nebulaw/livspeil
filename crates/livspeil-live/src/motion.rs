@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::f32::consts::TAU;
 
 use livspeil_desk::{Rect, SurfaceId};
-use livspeil_ui_core::{App, Layer, spring_step};
+use livspeil_ui_core::{App, EntityId, Layer, spring_step};
 use livspeil_ui_layout::{Transform2D, Vec2};
 use livspeil_ui_theme::{MotionClass, MotionSpec, PropertyKind, SpringSpec};
 
@@ -44,6 +44,12 @@ const SENT: f32 = 48.0;
 /// Close enough to rest: a quarter pixel, moving slowly.
 const REST_POSITION: f32 = 0.25;
 const REST_SPEED: f32 = 2.0;
+/// How far a window bumps toward a direction a key could not take it.
+const BUMP: f32 = 8.0;
+/// The bump's spring response, as a part of the window spring's: quick.
+const BUMPING: f32 = 0.5;
+/// The opacity of a tile while the pointer holds it.
+const HELD_TILE: f32 = 0.9;
 /// Close enough to rest for an opacity.
 const REST_OPACITY: f32 = 0.004;
 const REST_OPACITY_SPEED: f32 = 0.05;
@@ -162,6 +168,8 @@ struct Held {
     from: Rect,
     rect: Rect,
     offset: Vec2,
+    /// Shown a little transparent (a tile dragged onto others).
+    dim: bool,
 }
 
 /// One window, or a still copy of one on its way out.
@@ -210,7 +218,12 @@ impl Entry {
     }
 
     fn opacity(&self) -> f32 {
-        (self.base + self.fade.map_or(0.0, |f| f.offset)).clamp(0.0, 1.0)
+        let held = if self.held.is_some_and(|h| h.dim) {
+            HELD_TILE
+        } else {
+            1.0
+        };
+        (self.base + self.fade.map_or(0.0, |f| f.offset)).clamp(0.0, 1.0) * held
     }
 
     /// The opacity and its speed.
@@ -411,7 +424,9 @@ impl Motion {
     /// The pointer takes window `id`: it stops where it is seen and stays
     /// there (still fading, if it was) until it is moved or let go.
     /// Returns where that is.
-    pub(crate) fn grab(&mut self, app: &mut App, id: SurfaceId) -> Option<Rect> {
+    /// A tile (`dim`) is shown a little transparent while held, so the
+    /// tile it would trade places with shows through.
+    pub(crate) fn grab(&mut self, app: &mut App, id: SurfaceId, dim: bool) -> Option<Rect> {
         let e = self.entries.get_mut(&Key::Window(id))?;
         let seen = e.seen();
         e.pos = None;
@@ -419,6 +434,7 @@ impl Motion {
             from: seen,
             rect: seen,
             offset: Vec2::ZERO,
+            dim,
         });
         e.show(app);
         Some(seen)
@@ -452,6 +468,7 @@ impl Motion {
                 from,
                 rect,
                 offset: Vec2::ZERO,
+                dim: false,
             });
             e.show(app);
         }
@@ -465,6 +482,42 @@ impl Motion {
         if let Some(e) = self.entries.get_mut(&Key::Window(id)) {
             release(app, e, springs, velocity, origin);
         }
+    }
+
+    /// Window `id` bumps about [`BUMP`] px `toward` (a unit vector) and
+    /// springs back, without overshoot: a key asked for something that
+    /// cannot be done. It starts from where the window is, with its speed.
+    /// Nothing moves under Reduce Motion or while the pointer holds it.
+    /// Returns whether it bumps.
+    pub(crate) fn bump(&mut self, app: &mut App, id: SurfaceId, toward: Vec2) -> bool {
+        let Some(spring) = Springs::of(app, SCOPE).movement(Origin::Command, BUMPING) else {
+            return false;
+        };
+        let Some(e) = self.entries.get_mut(&Key::Window(id)) else {
+            return false;
+        };
+        if e.held.is_some() {
+            return false;
+        }
+        // From rest, a critically damped spring pushed at speed v goes
+        // v / (omega e) before it turns.
+        let v = BUMP * spring.omega * std::f32::consts::E;
+        match &mut e.pos {
+            Some(p) => {
+                p.velocity[0] += toward.x * v;
+                p.velocity[1] += toward.y * v;
+            }
+            None => {
+                e.pos = Some(Pos {
+                    offset: [0.0; 4],
+                    velocity: [toward.x * v, toward.y * v, 0.0, 0.0],
+                    spring,
+                    zoom: true,
+                });
+            }
+        }
+        e.show(app);
+        true
     }
 
     /// Let every held window go, without speed or overshoot (a resize
@@ -714,4 +767,38 @@ impl Stage {
         };
         moving || switching
     }
+}
+
+/// Fade `layer` (of the view `owner`) to `opacity` on the appearance
+/// spring of `class`, without overshoot, from the opacity it has; at once
+/// when motion is off. `key` names the task, so a later fade of the same
+/// layer replaces this one.
+pub(crate) fn fade(
+    app: &mut App,
+    owner: EntityId,
+    key: &'static str,
+    layer: Layer,
+    opacity: f32,
+    class: MotionClass,
+) {
+    let spring = match app.motion().resolve(None, class, PropertyKind::Appearance) {
+        MotionSpec::Spring(s) if s.response > 0.0 => Spring::new(s.without_overshoot(), 1.0),
+        _ => {
+            app.stop_animation(owner, key);
+            layer.set_opacity(app, opacity);
+            return;
+        }
+    };
+    let mut x = layer.opacity(app).unwrap_or(opacity) - opacity;
+    let mut v = 0.0;
+    if x.abs() < REST_OPACITY {
+        app.stop_animation(owner, key);
+        layer.set_opacity(app, opacity);
+        return;
+    }
+    app.animate(owner, key, move |app, dt| {
+        let rest = spring.advance(&mut x, &mut v, dt, REST_OPACITY, REST_OPACITY_SPEED);
+        layer.set_opacity(app, if rest { opacity } else { opacity + x });
+        !rest
+    });
 }

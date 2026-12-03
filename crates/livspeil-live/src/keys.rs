@@ -39,6 +39,8 @@ pub(crate) enum Act {
     ToWorkspace(usize),
     /// Give the shown workspace its next layout.
     NextLayout,
+    /// Move an edge of the focused window by this many pixels, outwards.
+    Resize(Direction, f32),
 }
 
 impl Act {
@@ -55,9 +57,35 @@ impl Act {
                 let shown = desktop.workspaces().get(desktop.shown_workspace())?;
                 Some(Command::SetLayout(shown.layout().next()))
             }
+            Act::Resize(side, by) => focus.map(|surface| Command::Resize { surface, side, by }),
         }
     }
+
+    /// The way the focused window would go: where a refusal bumps it.
+    pub(crate) fn direction(self) -> Option<Direction> {
+        match self {
+            Act::Nudge(d) | Act::Desktop(Command::FocusToward(d)) => Some(d),
+            Act::Resize(side, by) if by < 0.0 => Some(match side {
+                Left => Right,
+                Right => Left,
+                Up => Down,
+                Down => Up,
+            }),
+            Act::Resize(side, _) => Some(side),
+            _ => None,
+        }
+    }
+
+    /// Whether the act is about moving the focused window, so one that
+    /// leaves it where it was was refused in effect (a tile with no
+    /// neighbour that way, an edge at its limit).
+    pub(crate) fn moves_focused(self) -> bool {
+        matches!(self, Act::Nudge(_) | Act::Resize(..))
+    }
 }
+
+/// How far one press of a resize key moves an edge.
+pub(crate) const RESIZE_STEP: f32 = 64.0;
 
 use Act::{Arrange, Desktop as D, Nudge, ToWorkspace};
 use Arrangement as A;
@@ -94,6 +122,26 @@ pub(crate) const ACTIONS: &[(&str, &str, Act)] = &[
         Arrange(A::BottomRight),
     ),
     ("desk.arrange.centre", "ctrl-c", Arrange(A::Centre)),
+    (
+        "desk.resize.wider",
+        "ctrl-shift-right",
+        Act::Resize(Right, RESIZE_STEP),
+    ),
+    (
+        "desk.resize.narrower",
+        "ctrl-shift-left",
+        Act::Resize(Right, -RESIZE_STEP),
+    ),
+    (
+        "desk.resize.taller",
+        "ctrl-shift-down",
+        Act::Resize(Down, RESIZE_STEP),
+    ),
+    (
+        "desk.resize.shorter",
+        "ctrl-shift-up",
+        Act::Resize(Down, -RESIZE_STEP),
+    ),
     ("desk.workspace.add", "n", D(Command::AddWorkspace)),
     (
         "desk.workspace.remove",
@@ -129,6 +177,22 @@ pub(crate) const ACTIONS: &[(&str, &str, Act)] = &[
     ("desk.to_workspace.8", "shift-8", ToWorkspace(7)),
     ("desk.to_workspace.9", "shift-9", ToWorkspace(8)),
 ];
+
+/// Whether holding the keys of `action` repeats it: moving the focus or a
+/// window, stepping through workspaces and resizing do; everything else
+/// (fill, close, float, layout, adding a workspace, opening a window...)
+/// happens once per press.
+pub(crate) fn repeats(action: &str) -> bool {
+    ["desk.focus.", "desk.move.", "desk.resize."]
+        .iter()
+        .any(|p| action.starts_with(p))
+        || matches!(action, "desk.workspace.next" | "desk.workspace.prev")
+}
+
+/// Every action the desktop binds, the launch key's included.
+pub(crate) fn actions() -> impl Iterator<Item = &'static str> {
+    ACTIONS.iter().map(|&(a, _, _)| a).chain([LAUNCH])
+}
 
 /// The desktop's bindings.
 pub(crate) fn keymap() -> Keymap {

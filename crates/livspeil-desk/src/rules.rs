@@ -5,7 +5,7 @@
 //! what the rules that match a window ask for.
 //!
 //! ```toml
-//! arrange_menu_delay = 0.4   # seconds resting on arrange before its menu
+//! arrange_menu_delay = 0.7   # seconds resting on arrange before its menu
 //!
 //! [[rule]]
 //! match = { app_id = "terminal" }
@@ -32,8 +32,8 @@ use crate::geometry::Size;
 pub const RULES_FILE: &str = "rules.toml";
 
 /// How long the pointer rests on arrange before its menu opens, unless the
-/// file says otherwise (D81).
-pub const ARRANGE_MENU_DELAY: Duration = Duration::from_millis(400);
+/// file says otherwise (D81; 0.7 s since the owner found 0.4 s too eager).
+pub const ARRANGE_MENU_DELAY: Duration = Duration::from_millis(700);
 
 /// The largest size a rule may ask for, per side.
 const MAX_SIDE: f64 = 16_384.0;
