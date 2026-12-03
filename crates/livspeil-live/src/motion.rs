@@ -22,7 +22,7 @@
 //! two groups side by side (a crossfade under Reduce Motion) on the
 //! `workspaces` motion scope.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use livspeil_desk::{Rect, SurfaceId};
@@ -44,9 +44,10 @@ const SENT: f32 = 48.0;
 /// Close enough to rest: a quarter pixel, moving slowly.
 const REST_POSITION: f32 = 0.25;
 const REST_SPEED: f32 = 2.0;
-/// How far a window bumps toward a direction a key could not take it.
+/// How far the shown workspace bumps toward a direction a key could not
+/// take the focused window.
 const BUMP: f32 = 8.0;
-/// The bump's spring response, as a part of the window spring's: quick.
+/// The bump's spring response, as a part of the workspace spring's: quick.
 const BUMPING: f32 = 0.5;
 /// The opacity of a tile while the pointer holds it.
 const HELD_TILE: f32 = 0.9;
@@ -411,6 +412,34 @@ impl Motion {
         e.show(app);
     }
 
+    /// Window `id` is shown `dx` px to the right of where its motion has it
+    /// now, and moves on from there: it rides along with a workspace that
+    /// slides in while staying where it was seen. Nothing when windows do
+    /// not move, or while the pointer holds it.
+    pub(crate) fn carry(&mut self, app: &mut App, id: SurfaceId, dx: f32) {
+        let Some(spring) = Springs::of(app, SCOPE).movement(Origin::Command, 1.0) else {
+            return;
+        };
+        let Some(e) = self.entries.get_mut(&Key::Window(id)) else {
+            return;
+        };
+        if e.held.is_some() {
+            return;
+        }
+        match &mut e.pos {
+            Some(p) => p.offset[0] += dx,
+            None => {
+                e.pos = Some(Pos {
+                    offset: [dx, 0.0, 0.0, 0.0],
+                    velocity: [0.0; 4],
+                    spring,
+                    zoom: false,
+                });
+            }
+        }
+        e.show(app);
+    }
+
     /// Show window `id` where it is laid out at once, at full opacity.
     pub(crate) fn rest(&mut self, app: &mut App, id: SurfaceId) {
         if let Some(e) = self.entries.get_mut(&Key::Window(id)) {
@@ -484,40 +513,38 @@ impl Motion {
         }
     }
 
-    /// Window `id` bumps about [`BUMP`] px `toward` (a unit vector) and
-    /// springs back, without overshoot: a key asked for something that
-    /// cannot be done. It starts from where the window is, with its speed.
-    /// Nothing moves under Reduce Motion or while the pointer holds it.
-    /// Returns whether it bumps.
-    pub(crate) fn bump(&mut self, app: &mut App, id: SurfaceId, toward: Vec2) -> bool {
-        let Some(spring) = Springs::of(app, SCOPE).movement(Origin::Command, BUMPING) else {
-            return false;
-        };
-        let Some(e) = self.entries.get_mut(&Key::Window(id)) else {
-            return false;
-        };
-        if e.held.is_some() {
-            return false;
+    /// The pointer lets window `id` go at `velocity` (pixels per second)
+    /// after the desktop placed it at `rect`. It moves from where it was
+    /// seen straight to `rect` on the spring `origin` gives; a window let
+    /// go where it lands does not move at all. Call it after the command,
+    /// never before: springing towards where it was laid out before the
+    /// command makes it dip back first.
+    pub(crate) fn settle(
+        &mut self,
+        app: &mut App,
+        id: SurfaceId,
+        rect: Rect,
+        velocity: Vec2,
+        origin: Origin,
+    ) {
+        let springs = Springs::of(app, SCOPE);
+        if let Some(e) = self.entries.get_mut(&Key::Window(id)) {
+            settle(app, e, springs, rect, velocity, origin);
         }
-        // From rest, a critically damped spring pushed at speed v goes
-        // v / (omega e) before it turns.
-        let v = BUMP * spring.omega * std::f32::consts::E;
-        match &mut e.pos {
-            Some(p) => {
-                p.velocity[0] += toward.x * v;
-                p.velocity[1] += toward.y * v;
-            }
-            None => {
-                e.pos = Some(Pos {
-                    offset: [0.0; 4],
-                    velocity: [toward.x * v, toward.y * v, 0.0, 0.0],
-                    spring,
-                    zoom: true,
-                });
+    }
+
+    /// [`Motion::settle`] for every held window, each at the rect `placed`
+    /// gives it, without speed (a resize ends).
+    pub(crate) fn settle_all(&mut self, app: &mut App, placed: impl Fn(SurfaceId) -> Option<Rect>) {
+        let springs = Springs::of(app, SCOPE);
+        for (key, e) in &mut self.entries {
+            if let Key::Window(id) = *key
+                && e.held.is_some()
+            {
+                let rect = placed(id).unwrap_or(e.laid);
+                settle(app, e, springs, rect, Vec2::ZERO, Origin::Command);
             }
         }
-        e.show(app);
-        true
     }
 
     /// Let every held window go, without speed or overshoot (a resize
@@ -643,6 +670,30 @@ fn release(app: &mut App, e: &mut Entry, springs: Springs, velocity: Vec2, origi
     e.show(app);
 }
 
+/// Let `e` go to `rect`, where the desktop has placed it.
+fn settle(
+    app: &mut App,
+    e: &mut Entry,
+    springs: Springs,
+    rect: Rect,
+    velocity: Vec2,
+    origin: Origin,
+) {
+    let seen = e.seen();
+    e.held = None;
+    e.laid = rect;
+    e.pos = springs
+        .movement(origin, 1.0)
+        .map(|spring| Pos {
+            offset: offset(seen, rect),
+            velocity: [velocity.x, velocity.y, 0.0, 0.0],
+            spring,
+            zoom: false,
+        })
+        .filter(|p| !resting(p));
+    e.show(app);
+}
+
 /// The offset from `to` to `from`.
 fn offset(from: Rect, to: Rect) -> [f32; 4] {
     [
@@ -736,14 +787,76 @@ impl Switch {
     }
 }
 
+/// The shown workspace's group bumping about [`BUMP`] px toward where a
+/// key could not go, and springing back without overshoot.
+#[derive(Debug)]
+pub(crate) struct Bump {
+    /// The group that bumps.
+    pub(crate) layer: Layer,
+    x: [f32; 2],
+    v: [f32; 2],
+    spring: Spring,
+}
+
+impl Bump {
+    /// Push the group on `layer` `toward` (a unit vector), from where a
+    /// bump still running (`running`) has it. `None` when the workspaces
+    /// scope moves nothing (Reduce Motion, or motion off).
+    pub(crate) fn new(
+        app: &App,
+        layer: Layer,
+        toward: Vec2,
+        running: Option<Bump>,
+    ) -> Option<Self> {
+        let spring = Springs::of(app, WORKSPACES).movement(Origin::Command, BUMPING)?;
+        // From rest, a critically damped spring pushed at speed v goes
+        // v / (omega e) before it turns.
+        let push = BUMP * spring.omega * std::f32::consts::E;
+        let (x, v) = match running.filter(|b| b.layer == layer) {
+            Some(b) => (b.x, b.v),
+            None => ([0.0; 2], [0.0; 2]),
+        };
+        Some(Bump {
+            layer,
+            x,
+            v: [v[0] + toward.x * push, v[1] + toward.y * push],
+            spring,
+        })
+    }
+
+    /// Set the group where the bump has it now.
+    pub(crate) fn show(&self, app: &mut App) {
+        self.layer
+            .set_transform(app, Transform2D::translate(Vec2::new(self.x[0], self.x[1])));
+    }
+
+    /// The group back in place.
+    pub(crate) fn finish(&self, app: &mut App) {
+        self.layer.set_transform(app, Transform2D::IDENTITY);
+    }
+
+    /// Advance by `dt`; returns whether it still moves.
+    fn step(&mut self, dt: f32) -> bool {
+        let mut rest = true;
+        for k in 0..2 {
+            rest &= self.spring.advance(
+                &mut self.x[k],
+                &mut self.v[k],
+                dt,
+                REST_POSITION,
+                REST_SPEED,
+            );
+        }
+        !rest
+    }
+}
+
 /// Everything that moves on the stage.
 #[derive(Debug, Default)]
 pub(crate) struct Stage {
     pub(crate) motion: Motion,
     pub(crate) switch: Option<Switch>,
-    /// Windows let go by the pointer whose next change of place keeps the
-    /// pointer's spring (a tile dropped on another).
-    pub(crate) released: HashSet<SurfaceId>,
+    pub(crate) bump: Option<Bump>,
 }
 
 impl Stage {
@@ -765,7 +878,22 @@ impl Stage {
             }
             None => false,
         };
-        moving || switching
+        let bumping = match self.bump.as_mut().map(|b| b.step(dt)) {
+            Some(true) => {
+                if let Some(b) = &self.bump {
+                    b.show(app);
+                }
+                true
+            }
+            Some(false) => {
+                if let Some(b) = self.bump.take() {
+                    b.finish(app);
+                }
+                false
+            }
+            None => false,
+        };
+        moving || switching || bumping
     }
 }
 

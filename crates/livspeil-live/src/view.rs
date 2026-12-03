@@ -26,7 +26,7 @@ use crate::client::Blank;
 use crate::frame::{self, DROP, Hover, Layers, MARKER, Shared, command};
 use crate::keys::{self, Act};
 use crate::live::{Live, Notice, Topic, notice_for};
-use crate::motion::{Exit, Origin, Stage, Switch, fade};
+use crate::motion::{Bump, Exit, Origin, Stage, Switch, fade};
 
 /// What a window's frame shows of it: when this changes, it is drawn again.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,8 +76,13 @@ pub(crate) struct DesktopView {
     windows: HashMap<SurfaceId, Win>,
     leaving: Vec<Leaving>,
     copies: u64,
-    /// The shown workspace and the focused window as last drawn.
+    /// The shown workspace (and where it was in the list) and the focused
+    /// window as last drawn.
     shown: Option<WorkspaceId>,
+    shown_at: Option<usize>,
+    /// Windows that came from a removed shown workspace, carried across
+    /// with the workspace that slides in; they are not put at rest.
+    carried: Vec<SurfaceId>,
     focus: Option<SurfaceId>,
     started: bool,
     /// Windows opened with the launch key, for their titles.
@@ -103,6 +108,8 @@ impl DesktopView {
             leaving: Vec::new(),
             copies: 0,
             shown: None,
+            shown_at: None,
+            carried: Vec::new(),
             focus: None,
             started: false,
             launched: Rc::new(Cell::new(1)),
@@ -270,14 +277,28 @@ fn run(keys: &Keys, app: &mut App, act: Act) {
     if !refused || keys.repeat.get() {
         return;
     }
-    let Some((id, _)) = before else {
+    if before.is_none() {
         return;
-    };
+    }
     let toward = act.direction().map_or(Vec2::new(1.0, 0.0), |d| {
         let p = d.step(1.0);
         Vec2::new(p.x, p.y)
     });
-    if keys.stage.borrow_mut().motion.bump(app, id, toward) {
+    // The whole shown workspace bumps, not during a switch.
+    let Some(shown) = keys.view.read(app).shown else {
+        return;
+    };
+    let layer = App::layer(app, keys.view.id(), &format!("ws-{shown:?}"));
+    let bumped = {
+        let mut stage = keys.stage.borrow_mut();
+        if stage.switch.is_some() {
+            return;
+        }
+        let running = stage.bump.take();
+        stage.bump = Bump::new(app, layer, toward, running);
+        stage.bump.is_some()
+    };
+    if bumped {
         drive(app, keys.view, &keys.stage);
     }
 }
@@ -339,6 +360,15 @@ impl DesktopView {
         // of both are placed at rest and move only with their groups.
         let sliding = switched && before.and_then(index_of).is_some();
         let animate = |w: WorkspaceId| w == shown_id && !sliding;
+        // The shown workspace was removed: the one shown now slides in from
+        // its side, and the removed one's windows go with it from where
+        // they are seen (they start a width the other way inside it).
+        let carry = (switched && !sliding)
+            .then(|| self.shown_at.map(|a| removed_side(a, shown)))
+            .flatten()
+            .zip(before);
+        let width = cx.viewport().width;
+        self.carried.clear();
 
         let mut candidates = changed;
         candidates.extend(self.focus);
@@ -355,7 +385,6 @@ impl DesktopView {
             target: self.target.clone(),
             stage: self.stage.clone(),
         };
-        let released = std::mem::take(&mut self.stage.borrow_mut().released);
         // In a fixed order, so copies are stacked the same way every time.
         let mut candidates: Vec<SurfaceId> = candidates.into_iter().collect();
         candidates.sort_unstable();
@@ -436,18 +465,16 @@ impl DesktopView {
                     .motion
                     .open(cx, id, layer, look.rect, false);
             } else {
-                let origin = if released.contains(&id) {
-                    Origin::Pointer
-                } else {
-                    Origin::Command
-                };
-                self.stage.borrow_mut().motion.lay(
-                    cx,
-                    id,
-                    look.rect,
-                    animate(look.workspace),
-                    origin,
-                );
+                let mut stage = self.stage.borrow_mut();
+                stage
+                    .motion
+                    .lay(cx, id, look.rect, animate(look.workspace), Origin::Command);
+                if let Some((side, gone)) = carry
+                    && old.workspace == gone
+                {
+                    stage.motion.carry(cx, id, side * width);
+                    self.carried.push(id);
+                }
             }
             view.update(cx, |w, vcx| {
                 w.surface = surface;
@@ -500,17 +527,35 @@ impl DesktopView {
             return;
         };
         let index_of = |w: WorkspaceId| workspaces.iter().position(|x| x.0 == w);
-        let (Some(a), Some(b)) = (index_of(from), index_of(to)) else {
+        let Some(b) = index_of(to) else {
             return;
         };
+        // From a workspace that was removed, the one shown now comes in
+        // from the side the removed one was on.
+        let side = match (index_of(from), self.shown_at) {
+            (Some(a), _) => {
+                if a < b {
+                    -1.0
+                } else {
+                    1.0
+                }
+            }
+            (None, Some(a)) => removed_side(a, b),
+            (None, None) => return,
+        } * width;
         if let Some(s) = self.stage.borrow_mut().switch.take() {
             s.finish(cx);
         }
-        // The arriving windows are where they belong when they come in.
-        for &id in &workspaces[b].2 {
-            self.stage.borrow_mut().motion.rest(cx, id);
+        if let Some(b) = self.stage.borrow_mut().bump.take() {
+            b.finish(cx);
         }
-        let side = if a < b { -width } else { width };
+        // The arriving windows are where they belong when they come in,
+        // except those carried from a removed workspace.
+        for &id in &workspaces[b].2 {
+            if !self.carried.contains(&id) {
+                self.stage.borrow_mut().motion.rest(cx, id);
+            }
+        }
         let (from, to) = (group_layer(cx, from), group_layer(cx, to));
         match Switch::new(cx, from, to, side) {
             Some(s) => {
@@ -523,6 +568,15 @@ impl DesktopView {
             }
         }
     }
+}
+
+/// The side of a switch from a removed shown workspace (it was at `gone`)
+/// to the one shown now (at `now`), in widths, as for a switch between two
+/// that exist: the one before slides in from the left, the one after from
+/// the right. The removed one's windows start that far the other way
+/// inside it, so they stay where they were seen.
+fn removed_side(gone: usize, now: usize) -> f32 {
+    if now < gone { 1.0 } else { -1.0 }
 }
 
 /// The layer of the group of workspace `id`.
@@ -566,6 +620,7 @@ impl Render for DesktopView {
         self.update_windows(cx, &workspaces, shown, focus, everything, changes.surfaces);
         self.switch(cx, &workspaces, shown_id, viewport.width);
         self.shown = Some(shown_id);
+        self.shown_at = Some(shown);
 
         // Copies that are done, or whose workspace is gone, go.
         let left = self.stage.borrow_mut().motion.take_left();
@@ -591,12 +646,16 @@ impl Render for DesktopView {
                 ));
         let switching: Option<(livspeil_ui_core::Layer, livspeil_ui_core::Layer)> =
             self.stage.borrow().switch.as_ref().map(|s| (s.from, s.to));
+        let bumping = self.stage.borrow().bump.as_ref().map(|b| b.layer);
         for (index, (ws, _, stack)) in workspaces.iter().enumerate() {
             let layer = group_layer(cx, *ws);
             let here = *ws == shown_id;
             if !switching.is_some_and(|(a, b)| layer == a || layer == b) {
-                // At rest: the shown group in place, the others hidden.
-                layer.set_transform(cx, Transform2D::IDENTITY);
+                // At rest: the shown group in place (unless it is bumping),
+                // the others hidden.
+                if bumping != Some(layer) {
+                    layer.set_transform(cx, Transform2D::IDENTITY);
+                }
                 layer.set_opacity(cx, if here { 1.0 } else { 0.0 });
             }
             let mut group = div()

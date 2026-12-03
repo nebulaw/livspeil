@@ -1475,7 +1475,7 @@ fn travel(f: &mut Fx, title: &str) -> (f32, f32) {
 }
 
 #[test]
-fn j44_a_refused_key_bumps_the_window_and_springs_back() {
+fn j44_a_refused_key_bumps_the_workspace_and_springs_back() {
     let mut f = fx();
     f.key("f");
     // A filled window cannot move: it bumps left and comes back.
@@ -1492,10 +1492,27 @@ fn j44_a_refused_key_bumps_the_window_and_springs_back() {
     f.repeat("shift-left");
     let (lo, _) = travel(&mut f, "Window 1");
     assert!(lo > -0.5, "{lo}");
-    // A tile with nothing that way: refused in effect.
+    // A tile with nothing that way: refused in effect. The whole workspace
+    // bumps: the other tile goes with the focused one.
     let mut f = fx();
     f.key("enter");
     f.key("l");
+    f.h.key(&format!("{MOD}-shift-right"));
+    let other = f.el("window:Window 1");
+    let rest = f.seen(other).x;
+    let mut furthest = rest;
+    for _ in 0..400 {
+        if !f.h.app.needs_frame() {
+            break;
+        }
+        f.h.step();
+        furthest = furthest.max(f.seen(other).x);
+    }
+    assert!(
+        furthest > rest + 4.0,
+        "the unfocused tile moves too: {furthest}"
+    );
+    assert_eq!(f.seen(other).x, rest);
     f.h.key(&format!("{MOD}-shift-right"));
     let (_, hi) = travel(&mut f, "Window 2");
     assert!(hi > 604.0 + 4.0, "{hi}");
@@ -1701,4 +1718,75 @@ fn j49_the_frame_buttons_give_when_pressed() {
     f.settle();
     assert_eq!(f.h.app.scale_of(close), Some(1.0));
     assert_eq!(f.windows(), ["Window 1"], "released elsewhere: no click");
+}
+
+#[test]
+fn j51_a_window_let_go_stays_exactly_where_it_was_let_go() {
+    // Dragged by its title bar.
+    let mut f = fx();
+    let from = f.title_bar("Window 1");
+    let r0 = f.rect("Window 1");
+    let el = f.el("window:Window 1");
+    f.h.pointer_down(from.x, from.y);
+    f.h.step();
+    for i in 1..=6 {
+        let k = i as f32;
+        f.h.pointer_move(from.x + 20.0 * k, from.y + 10.0 * k);
+        f.h.step();
+    }
+    f.h.pointer_up(from.x + 120.0, from.y + 60.0);
+    let want = Rect::new(r0.x + 120.0, r0.y + 60.0, r0.width, r0.height);
+    for frame in 0..20 {
+        f.h.step();
+        assert_eq!(f.seen(el), as_view(want), "frame {frame} after letting go");
+    }
+    assert_eq!(f.rect("Window 1"), want);
+
+    // Resized by its right edge.
+    let edge = f.seen(f.part("Window 1", &["right"])).center();
+    f.h.pointer_down(edge.x, edge.y);
+    f.h.step();
+    for i in 1..=5 {
+        f.h.pointer_move(edge.x - 20.0 * i as f32, edge.y);
+        f.h.step();
+    }
+    f.h.pointer_up(edge.x - 100.0, edge.y);
+    let want = Rect::new(want.x, want.y, want.width - 100.0, want.height);
+    for frame in 0..20 {
+        f.h.step();
+        assert_eq!(f.seen(el), as_view(want), "frame {frame} after the resize");
+    }
+}
+
+#[test]
+fn j52_removing_the_shown_workspace_slides_back_to_its_neighbour() {
+    let mut f = fx();
+    let home = f.rect("Window 1");
+    f.key("n");
+    f.key("enter");
+    assert_eq!(f.desktop().shown_workspace(), 1);
+    let seen_before = f.seen(f.el("window:Window 2"));
+    // Remove the shown workspace: the first comes back from the left, and
+    // Window 2 goes with it from where it was seen.
+    f.h.key(&format!("{MOD}-shift-n"));
+    f.h.step();
+    assert_eq!(f.desktop().workspaces().len(), 1);
+    let w1 = f.seen(f.el("window:Window 1"));
+    assert!(w1.x < home.x - W / 2.0, "comes in from the left: {w1:?}");
+    let w2 = f.seen(f.el("window:Window 2"));
+    assert!(
+        (w2.x - seen_before.x).abs() < W / 10.0,
+        "Window 2 stays about where it was seen: {w2:?} vs {seen_before:?}"
+    );
+    let mut lo = f32::MAX;
+    for _ in 0..400 {
+        if !f.h.app.needs_frame() {
+            break;
+        }
+        f.h.step();
+        lo = lo.min(f.seen(f.el("window:Window 1")).x);
+    }
+    assert!(lo > -W, "never further than a width: {lo}");
+    assert_eq!(f.seen(f.el("window:Window 1")), as_view(home));
+    assert_eq!(f.seen(f.el("window:Window 2")), as_view(f.rect("Window 2")));
 }
