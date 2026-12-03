@@ -73,7 +73,7 @@ or `livspeil-ui-widgets` dependency.
 - `HostOptions`: `WindowOptions` (title, logical size, minimum size,
   resizable, `transparent` (a hook for later), and the macOS `Titlebar`:
   `Standard`, `FullSizeContent` (the default), `Hidden`), `SurfaceOptions`
-  (present mode, FIFO by default; maximum frame latency, 1 by default), an
+  (present mode, FIFO by default; maximum frame latency, 1 by default and 2 on macOS), an
   optional `ConfigWatcher`, and the poll interval (500 ms).
 - With `Titlebar::FullSizeContent` the UI draws under the titlebar. Leave
   `Titlebar::MACOS_INSET` (28 logical px) free at the top.
@@ -308,7 +308,9 @@ and tested by simulating the event loop with the real `FrameScheduler`.
    shows a caret and has had input in the last 15 s (`WaitUntil` the
    earlier of the two).
 
-Latency: the surface uses a maximum frame latency of 1, and input
+Latency: the surface uses a maximum frame latency of 1 (2 on macOS, where
+with 1 Core Animation has only two drawables and about 6% of frames waited
+a whole refresh for one; 1.5% at 2, measured in Live on an M4), and input
 handled before a redraw is visible in that frame.
 
 `dt` comes from `FrameScheduler`. The first frame after idle advances one
