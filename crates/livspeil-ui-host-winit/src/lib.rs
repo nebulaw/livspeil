@@ -12,6 +12,13 @@
 //! copy/paste and window requests (move, zoom, minimize from a custom
 //! titlebar), and polls config files for hot reload when asked to. A
 //! [`SurfaceSource`] draws pictures that elements show, on the same device.
+//! Another thread wakes the UI thread through a [`Waker`]
+//! ([`HostOptions::on_wake`]), for example when a picture arrives.
+//!
+//! Frames follow the display: the refresh rate of the monitor the window
+//! is on, or, when the display does not say (Wayland), the rate learned
+//! from frames. A frame HUD (F3) and frame log (F4) measure real frame
+//! times when [`HostOptions::frame_hud`] is set.
 //!
 //! ```no_run
 //! use livspeil_ui_core::{App, Scene};

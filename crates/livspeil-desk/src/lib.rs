@@ -15,6 +15,21 @@
 //!   only here: a stale or foreign handle is refused, never reused.
 //! - What happened is read with [`Desktop::take_events`]; what was applied,
 //!   with [`Desktop::journal`].
+//! - Placement: workspaces each have a [`Layout`], floating or dwindle
+//!   tiling (splits keep their direction, D85; a new tile splits the
+//!   largest one and is refused with [`Refused::TilesFull`] below the
+//!   smallest window). [`Arrangement`]s and [`place`] give halves,
+//!   quarters and centre; [`toward`] finds the window a direction key
+//!   means. A window remembers where it last floated.
+//! - Window rules ([`Rules`], parsed strictly from `rules.toml`) apply when
+//!   a window opens or retitles, as [`Actor::Rule`].
+//!
+//! Rules it keeps, after every command, request and disconnect: the focus
+//! is on a shown window when there is one; a floating window fits the area
+//! and stays reachable; titles and app ids are cleaned where they enter
+//! (control and bidi override characters) and within [`limits`]. The
+//! random test (`tests/invariants.rs`) checks these on thousands of
+//! sequences.
 //!
 //! The trusted band (lock screen, permission prompts) is above every layer
 //! and is not part of the stack; nothing here can place a surface in it.
