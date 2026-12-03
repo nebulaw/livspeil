@@ -3,7 +3,7 @@
 Guidance for AI coding agents working in this repository.
 
 ## What this is
-Livspeil: an Arch-based OS whose desktop is a user-authored scene (Dream Mode edits it, Live Mode uses it), built from Charms (typed-port node graphs). This repo contains the Phase 0 headless kernel (`livspeil-node-api`, `-graph`, `-params`, `-doc`, `-cmd`, `-nodes-core`, `-script`, `-wasm-host`, `-cli`) and the Phase 1 UI crates (`crates/livspeil-ui-*`: core, layout, theme, render, text, icons, paint, widgets, a11y, shot, host-winit, gallery; see `README.md`), the Linux-only Floor spike `livspeil-floor` (GPL research code), the Dream Mode app `livspeil-dream` (a 2D editor of the room's graph), and `livspeil-live`, Live Mode as an app (for now a black window). The Bevy viewport (`livspeil-world`) was removed by D78 and is in git history. Design specs are in `specs/`; component docs in `docs/`. Vision, numbered decisions, roadmap, risks and open questions are in `docs/livspeil-vision-and-decisions.md`; read it before planning work.
+Livspeil: an Arch-based OS whose desktop is a user-authored scene (Dream Mode edits it, Wake Mode uses it), built from Charms (typed-port node graphs). This repo contains the Phase 0 headless kernel (`livspeil-node-api`, `-graph`, `-params`, `-doc`, `-cmd`, `-nodes-core`, `-script`, `-wasm-host`, `-cli`) and the Phase 1 UI crates (`crates/livspeil-ui-*`: core, layout, theme, render, text, icons, paint, widgets, a11y, shot, host-winit, gallery; see `README.md`), the Linux-only Floor spike `livspeil-floor` (GPL research code), the Dream Mode app `livspeil-dream` (a 2D editor of the room's graph), and `livspeil-wake`, Wake Mode as an app (for now a black window). The Bevy viewport (`livspeil-world`) was removed by D78 and is in git history. Design specs are in `specs/`; component docs in `docs/`. Vision, numbered decisions, roadmap, risks and open questions are in `docs/livspeil-vision-and-decisions.md`; read it before planning work.
 
 ## Hard rules
 - The kernel crates never depend on Bevy, wgpu, Wayland, or any UI crate. Keep them headless and cross-platform (macOS and Linux).
@@ -28,7 +28,7 @@ Read `docs/claude-code-playbook.md`. In short: one milestone per branch and PR; 
 
 - Export `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0` in worktrees to save disk.
 - For UI changes, open the golden PNGs you produced and look at them; tests passing is not enough.
-- Never drive or capture the owner's real desktop: no synthetic keys or clicks (osascript, System Events), no screen captures, not even of a region. Other apps and private content are there, and input can land in them. Look at UI through goldens and headless renders; for real-window behaviour, ask the owner to try it.
+- Never drive or capture the owner's real desktop: no synthetic keys or clicks (osascript, System Events), no screen captures, not even of a region. Never start a windowed program (`livspeil-wake`, the gallery, Dream) to test something either, not even to check its arguments: use headless tests, or `--help`, or ask the owner. Other apps and private content are there, and input can land in them. Look at UI through goldens and headless renders; for real-window behaviour, ask the owner to try it.
 - Every report and PR body says what was not verified (no display, no GPU, no screen reader).
 - Develop on Linux or macOS. CI runs latest stable on both, plus an MSRV job on Rust 1.97.1.
 - Never resolve `Cargo.lock` conflicts by hand; take main's lock and let cargo update it.
@@ -37,5 +37,5 @@ Read `docs/claude-code-playbook.md`. In short: one milestone per branch and PR; 
 - Before building or changing UI, read `DESIGN.md` (the owner's design rules and why).
 - Default colours are black or near black, never tinted (D84): surfaces, windows, frames, backgrounds, the accent and the focus ring use chroma 0. Do not lighten the dark ramp towards grey or add a hue to neutral UI. Marks drawn on the accent (knobs, dots, checks, labels) use `on_color`, never a fixed white.
 - Rust edition 2024, stable toolchain (`rust-toolchain.toml`).
-- Golden tests use `livspeil-testkit`; refresh with `UPDATE_GOLDEN=1` and review the diff.
+- Golden tests use `livspeil-testkit`; refresh with `UPDATE_GOLDEN=1` and review the diff. `UPDATE_GOLDEN=1` rewrites every screenshot golden it renders, even ones that already match within tolerance, and macOS and Linux render a few pixels apart: keep only the goldens your change meant to change and `git checkout` the rest.
 - Error handling: typed errors in libraries, no `unwrap` outside tests.
