@@ -6,15 +6,16 @@
 //! A client never sees the desktop. It is told what happened to its own
 //! windows ([`ClientEvent`]) and answers with requests put in an
 //! [`Outbox`], which the desktop's policy checks. Clients here run in
-//! process; the boundary is messages so that one can move out of process
-//! without changing the desktop.
+//! process, or stand for a program out of process that speaks another
+//! protocol (a Wayland client, through the Floor); the boundary is
+//! messages either way.
 
-use livspeil_desk::{Request, Size, SurfaceId};
-use livspeil_ui_core::{Element, div};
+use livspeil_desk::{Refused, Reply, Request, Size, SurfaceId};
+use livspeil_ui_core::{Element, KeyEvent, div};
 use livspeil_ui_theme::Theme;
 
 /// What a client is told about its own windows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ClientEvent {
     /// A window it asked for is open.
     Opened(SurfaceId),
@@ -22,6 +23,22 @@ pub enum ClientEvent {
     CloseRequested(SurfaceId),
     /// This window is gone.
     Closed(SurfaceId),
+    /// How this window is shown now: told when it opens and whenever its
+    /// size, state or focus changes.
+    Configure(SurfaceId, Configure),
+}
+
+/// How a window is shown, as its client needs to know.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Configure {
+    /// The size of its content: its rect without the frame's title bar.
+    pub size: Size,
+    /// It has the keyboard focus.
+    pub focused: bool,
+    /// It fills the workspace.
+    pub filled: bool,
+    /// It is a tile of a tiling layout.
+    pub tiled: bool,
 }
 
 /// The requests a client sends back.
@@ -49,6 +66,23 @@ pub trait Client {
 
     /// What it shows inside the window `surface`, below the frame.
     fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
+
+    /// Messages for it arrived from outside (another thread or process):
+    /// send what they ask for. Called again while it sends requests.
+    fn poll(&mut self, _out: &mut Outbox) {}
+
+    /// The desktop's answers to the requests it just sent, in order.
+    fn answered(&mut self, _answers: &[Result<Reply, Refused>]) {}
+
+    /// A key for its focused window `surface`, which Live's own keys did
+    /// not take. Returns whether it took it.
+    fn key(&mut self, _surface: SurfaceId, _key: &KeyEvent) -> bool {
+        false
+    }
+
+    /// The pointer moved on the desktop: called once before the content
+    /// under it sees the move (`before`), and once after.
+    fn pointer_moved(&mut self, _before: bool) {}
 }
 
 /// A client with one empty window, which closes when asked.

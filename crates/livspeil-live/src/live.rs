@@ -7,15 +7,21 @@
 use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use livspeil_desk::{Actor, ClientId, Command, Desktop, Event, Launch, Rect, Refused, SurfaceId};
-use livspeil_ui_core::{Element, div, text};
+use livspeil_desk::{
+    Actor, ClientId, Command, Desktop, Event, Launch, Rect, Refused, Size, Surface, SurfaceId,
+};
+use livspeil_ui_core::{Element, KeyEvent, div, text};
 use livspeil_ui_theme::Theme;
 
-use crate::client::{Client, ClientEvent, Outbox};
+use crate::client::{Client, ClientEvent, Configure, Outbox};
+use crate::frame::TITLE_BAR;
 
 /// Rounds of events and requests carried per change before the rest waits
 /// for the next one, so two clients cannot keep the desktop busy forever.
 const ROUNDS: usize = 32;
+
+/// Rounds of requests one client may send per [`Live::poll`].
+const POLL_ROUNDS: usize = 256;
 
 struct Slot {
     client: Box<dyn Client>,
@@ -30,6 +36,10 @@ pub struct Live {
     clients: HashMap<ClientId, Slot>,
     changes: Changes,
     notices: Vec<Notice>,
+    /// What each window's client was last told of how it is shown.
+    configured: HashMap<SurfaceId, Configure>,
+    /// The focused window, as the clients were last told.
+    focus: Option<SurfaceId>,
 }
 
 /// What a system notice is about. Notices of one kind do not stack: a
@@ -89,6 +99,17 @@ pub(crate) fn notice_for(refused: &Refused) -> Option<Notice> {
     })
 }
 
+/// How `surface` is shown, for its client.
+fn configure_of(surface: &Surface, focused: bool) -> Configure {
+    let rect = surface.rect();
+    Configure {
+        size: Size::new(rect.width, (rect.height - TITLE_BAR).max(1.0)),
+        focused,
+        filled: surface.is_filled(),
+        tiled: surface.is_tiled(),
+    }
+}
+
 /// What changed on the desktop since the view last looked, from its
 /// events.
 #[derive(Debug, Default)]
@@ -119,6 +140,8 @@ impl Live {
             clients: HashMap::new(),
             changes: Changes::default(),
             notices: Vec::new(),
+            configured: HashMap::new(),
+            focus: None,
         }
     }
 
@@ -234,24 +257,119 @@ impl Live {
     /// Call `f` on the client `id` with a fresh outbox, then send what it
     /// put there. A client that panics is marked failed and never called
     /// again.
-    fn call(&mut self, id: ClientId, f: impl FnOnce(&mut dyn Client, &mut Outbox)) {
+    /// The desktop's answers go back to it ([`Client::answered`]).
+    /// Returns how many requests it sent.
+    fn call(&mut self, id: ClientId, f: impl FnOnce(&mut dyn Client, &mut Outbox)) -> usize {
         let Some(slot) = self.clients.get_mut(&id) else {
-            return;
+            return 0;
         };
         if slot.failed.is_some() {
-            return;
+            return 0;
         }
         let mut out = Outbox::default();
         let client = slot.client.as_mut();
         if catch_unwind(AssertUnwindSafe(|| f(client, &mut out))).is_err() {
             slot.failed = Some("it stopped while handling an event".to_owned());
-            return;
+            return 0;
         }
-        for request in out.take() {
-            if let Err(e) = self.desktop.request(id, request) {
-                self.refused(&format!("refused a request from {id}"), &e);
+        let requests = out.take();
+        let sent = requests.len();
+        let mut answers = Vec::with_capacity(sent);
+        for request in requests {
+            let answer = self.desktop.request(id, request);
+            if let Err(e) = &answer {
+                self.refused(&format!("refused a request from {id}"), e);
+            }
+            answers.push(answer);
+        }
+        if !answers.is_empty()
+            && let Some(slot) = self.clients.get_mut(&id)
+        {
+            let client = slot.client.as_mut();
+            if catch_unwind(AssertUnwindSafe(|| client.answered(&answers))).is_err() {
+                slot.failed = Some("it stopped while reading an answer".to_owned());
             }
         }
+        sent
+    }
+
+    /// Messages arrived for the client `id` from outside: let it send what
+    /// they ask for, then carry the desktop's events.
+    pub fn poll(&mut self, id: ClientId) {
+        for _ in 0..POLL_ROUNDS {
+            if self.call(id, |c, out| c.poll(out)) == 0 {
+                break;
+            }
+        }
+        self.pump();
+    }
+
+    /// The client `id` is gone (its program quit or was cut off): its
+    /// windows close without asking it.
+    pub fn disconnect(&mut self, id: ClientId) {
+        self.desktop.disconnect(id);
+        self.pump();
+        self.clients.remove(&id);
+    }
+
+    /// A key Live's own keys did not take: the focused window's client may
+    /// take it. Returns whether it did.
+    pub fn key(&mut self, key: &KeyEvent) -> bool {
+        let Some((surface, owner)) = self
+            .desktop
+            .focus()
+            .and_then(|f| self.desktop.surface(f))
+            .map(|s| (s.id(), s.owner()))
+        else {
+            return false;
+        };
+        let Some(slot) = self.clients.get_mut(&owner) else {
+            return false;
+        };
+        if slot.failed.is_some() {
+            return false;
+        }
+        let client = slot.client.as_mut();
+        match catch_unwind(AssertUnwindSafe(|| client.key(surface, key))) {
+            Ok(taken) => taken,
+            Err(_) => {
+                slot.failed = Some("it stopped while handling a key".to_owned());
+                false
+            }
+        }
+    }
+
+    /// The pointer moved on the desktop: every client hears of it before
+    /// (`before`) and after the content under it saw the move.
+    pub fn pointer_moved(&mut self, before: bool) {
+        for slot in self.clients.values_mut() {
+            if slot.failed.is_some() {
+                continue;
+            }
+            let client = slot.client.as_mut();
+            if catch_unwind(AssertUnwindSafe(|| client.pointer_moved(before))).is_err() {
+                slot.failed = Some("it stopped while following the pointer".to_owned());
+            }
+        }
+    }
+
+    /// Tell the client of `surface` how it is shown, if that changed.
+    fn reconfigure(&mut self, surface: SurfaceId) {
+        let focus = self.desktop.focus();
+        let Some((owner, configure)) = self
+            .desktop
+            .surface(surface)
+            .map(|s| (s.owner(), configure_of(s, focus == Some(surface))))
+        else {
+            return;
+        };
+        if self.configured.get(&surface) == Some(&configure) {
+            return;
+        }
+        self.configured.insert(surface, configure);
+        self.call(owner, |c, out| {
+            c.event(ClientEvent::Configure(surface, configure), out);
+        });
     }
 
     /// Carry the desktop's events to the clients until nothing is left (or
@@ -282,6 +400,21 @@ impl Live {
 
     fn deliver(&mut self, event: Event) {
         self.note(&event);
+        match event {
+            Event::Changed(s) => return self.reconfigure(s),
+            Event::Focus(now) => {
+                // The window that loses the focus hears first.
+                let was = std::mem::replace(&mut self.focus, now);
+                for s in [was.filter(|&w| Some(w) != now), now].into_iter().flatten() {
+                    self.reconfigure(s);
+                }
+                return;
+            }
+            Event::Closed { surface, .. } => {
+                self.configured.remove(&surface);
+            }
+            _ => {}
+        }
         let (client, event) = match event {
             Event::Opened(s) => match self.desktop.surface(s) {
                 Some(surface) => (surface.owner(), ClientEvent::Opened(s)),
@@ -305,6 +438,9 @@ impl Live {
             Event::Focus(_) | Event::Changed(_) | Event::Workspaces => return,
         };
         self.call(client, |c, out| c.event(event, out));
+        if let ClientEvent::Opened(s) = event {
+            self.reconfigure(s);
+        }
         // A client that failed while asked to close cannot answer: the
         // window goes now rather than at the next press.
         if let ClientEvent::CloseRequested(surface) = event

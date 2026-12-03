@@ -2199,6 +2199,7 @@ name = "livspeil-live"
 version = "0.0.0"
 dependencies = [
  "livspeil-desk",
+ "livspeil-floor",
  "livspeil-ui-core",
  "livspeil-ui-host-winit",
  "livspeil-ui-layout",
@@ -2208,6 +2209,8 @@ dependencies = [
  "livspeil-ui-text",
  "livspeil-ui-theme",
  "livspeil-ui-widgets",
+ "smithay-client-toolkit",
+ "wayland-client",
 ]
 
 [[package]]
