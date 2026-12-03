@@ -77,6 +77,21 @@ The built-in profiles are:
 | calm | 0.18 / 1.0 | 0.28 / 1.0 | 0.42 / 1.0 |
 | off | instant | instant | instant |
 
+Scopes in use:
+
+| Scope | What it tunes |
+|---|---|
+| `windows` | Live Mode's windows: moving, resizing, opening, closing, sending to another workspace. |
+| `workspaces` | Live Mode's workspace switch: the slide (a crossfade under Reduce Motion). `[overrides.workspaces] speed = 0` turns it off without touching window motion. |
+
+A scope without an override uses the global values; `[overrides.windows]`
+does not change the workspace switch. Live Mode uses the `large` class in
+both. Changes made by a key, a button or a menu settle without overshoot
+whatever the damping; only a window let go after a pointer drag keeps the
+profile's damping. A window closes on a spring 0.85 times the response of
+the one it opens on. Under Reduce Motion windows are placed at once, and
+opening, closing and sending a window fade.
+
 Springs are solved in closed form, so frame rate does not change the motion.
 When a spring gets a new target, it keeps its current value and velocity.
 At most two `large` animations run at once. A third one finishes the oldest.
