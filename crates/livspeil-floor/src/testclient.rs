@@ -3,8 +3,10 @@
 
 //! A tiny Wayland client (smithay-client-toolkit) used as a fixture: the
 //! `floor-test-client` binary shows something recognisable in the nested
-//! Floor when no terminal is installed, and `tests/protocol.rs` drives it
-//! over a socket pair with no display.
+//! Floor when no terminal is installed, and `tests/protocol.rs` and
+//! `tests/server.rs` drive it over a socket pair with no display. It binds
+//! the seat and records what its keyboard and pointer are told, and can
+//! attach buffers from a file of the test's choosing (bad ones included).
 
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
@@ -23,9 +25,11 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler, slot::SlotPool},
 };
 use wayland_client::{
-    Connection, EventQueue, QueueHandle,
+    Connection, Dispatch, EventQueue, QueueHandle, WEnum,
     globals::registry_queue_init,
-    protocol::{wl_output, wl_shm, wl_surface},
+    protocol::{
+        wl_buffer, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    },
 };
 
 /// What the fixture window looks like and how it is titled.
@@ -62,8 +66,31 @@ pub struct TestClient {
     pub closed: bool,
     pub decoration_mode: Option<DecorationMode>,
     pub frames_drawn: u32,
+    /// Configures received, and the states of the last one.
+    pub configures: u32,
+    pub state: Option<smithay_client_toolkit::reexports::csd_frame::WindowState>,
+    /// The size the last configure asked for (`None`: the client chooses).
+    pub asked: (Option<u32>, Option<u32>),
+    /// Frame callbacks the server answered.
+    pub frames_done: u32,
+    /// The keyboard: whether it is focused here, keys (evdev code,
+    /// pressed) and the depressed modifier mask.
+    pub keyboard_focus: bool,
+    pub keys: Vec<(u32, bool)>,
+    pub mods_depressed: u32,
+    /// The pointer: whether it is over the window, where, buttons (code,
+    /// pressed) and the sum of vertical scrolling.
+    pub pointer_focus: bool,
+    pub pointer_at: (f64, f64),
+    pub buttons: Vec<(u32, bool)>,
+    pub scrolled: f64,
+    seat: Option<wl_seat::WlSeat>,
     redraw: bool,
 }
+
+/// User data of the buffers and pools a test makes from its own file.
+#[derive(Debug, Clone, Copy)]
+pub struct Raw;
 
 impl std::fmt::Debug for TestClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -112,6 +139,7 @@ impl TestClient {
         window.set_app_id("org.livspeil.floor-test-client");
         window.commit();
         let pool = SlotPool::new((cfg.size.0 * cfg.size.1 * 4) as usize, &shm).map_err(err)?;
+        let seat = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=5, ()).ok();
         let client = TestClient {
             registry_state: RegistryState::new(&globals),
             output_state: OutputState::new(&globals, &qh),
@@ -124,9 +152,68 @@ impl TestClient {
             closed: false,
             decoration_mode: None,
             frames_drawn: 0,
+            configures: 0,
+            state: None,
+            asked: (None, None),
+            frames_done: 0,
+            keyboard_focus: false,
+            keys: Vec::new(),
+            mods_depressed: 0,
+            pointer_focus: false,
+            pointer_at: (0.0, 0.0),
+            buttons: Vec::new(),
+            scrolled: 0.0,
+            seat,
             redraw: false,
         };
         Ok((client, event_queue))
+    }
+
+    /// Retitle the window.
+    pub fn set_title(&mut self, title: &str) {
+        self.window.set_title(title.to_owned());
+        self.window.commit();
+    }
+
+    /// Draw again now, at the current size.
+    pub fn draw_now(&mut self, qh: &QueueHandle<TestClient>) {
+        self.draw(qh);
+    }
+
+    /// Whether the seat was bound.
+    pub fn has_seat(&self) -> bool {
+        self.seat.is_some()
+    }
+
+    /// A buffer of `width` by `height` with `stride` from a pool of
+    /// `pool_size` bytes over `file`: the way to hand the server a bad
+    /// buffer on purpose.
+    pub fn raw_buffer(
+        &self,
+        qh: &QueueHandle<TestClient>,
+        file: &std::fs::File,
+        pool_size: i32,
+        width: i32,
+        height: i32,
+        stride: i32,
+    ) -> wl_buffer::WlBuffer {
+        use std::os::fd::AsFd;
+        let pool = self
+            .shm
+            .wl_shm()
+            .create_pool(file.as_fd(), pool_size, qh, Raw);
+        let buffer =
+            pool.create_buffer(0, width, height, stride, wl_shm::Format::Argb8888, qh, Raw);
+        pool.destroy();
+        buffer
+    }
+
+    /// Attach `buffer` to the window and commit.
+    pub fn attach(&mut self, buffer: &wl_buffer::WlBuffer, width: i32, height: i32) {
+        let surface = self.window.wl_surface();
+        surface.attach(Some(buffer), 0, 0);
+        surface.damage_buffer(0, 0, width, height);
+        self.window.commit();
     }
 
     fn draw(&mut self, qh: &QueueHandle<TestClient>) {
@@ -182,6 +269,7 @@ impl CompositorHandler for TestClient {
     ) {
     }
     fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
+        self.frames_done += 1;
         // Redraw only on request so an idle fixture does not spin.
         if self.redraw {
             self.redraw = false;
@@ -235,6 +323,12 @@ impl WindowHandler for TestClient {
         _serial: u32,
     ) {
         self.decoration_mode = Some(configure.decoration_mode);
+        self.configures += 1;
+        self.state = Some(configure.state);
+        self.asked = (
+            configure.new_size.0.map(|v| v.get()),
+            configure.new_size.1.map(|v| v.get()),
+        );
         self.size = (
             configure.new_size.0.map_or(self.cfg.size.0, |v| v.get()),
             configure.new_size.1.map_or(self.cfg.size.1, |v| v.get()),
@@ -245,6 +339,119 @@ impl WindowHandler for TestClient {
         } else {
             self.redraw = true;
         }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for TestClient {
+    fn event(
+        _state: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(caps),
+        } = event
+        {
+            if caps.contains(wl_seat::Capability::Keyboard) {
+                seat.get_keyboard(qh, ());
+            }
+            if caps.contains(wl_seat::Capability::Pointer) {
+                seat.get_pointer(qh, ());
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for TestClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Enter { .. } => state.keyboard_focus = true,
+            wl_keyboard::Event::Leave { .. } => state.keyboard_focus = false,
+            wl_keyboard::Event::Key {
+                key,
+                state: WEnum::Value(s),
+                ..
+            } => state.keys.push((key, s == wl_keyboard::KeyState::Pressed)),
+            wl_keyboard::Event::Modifiers { mods_depressed, .. } => {
+                state.mods_depressed = mods_depressed;
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for TestClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::Enter {
+                surface_x,
+                surface_y,
+                ..
+            } => {
+                state.pointer_focus = true;
+                state.pointer_at = (surface_x, surface_y);
+            }
+            wl_pointer::Event::Leave { .. } => state.pointer_focus = false,
+            wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => state.pointer_at = (surface_x, surface_y),
+            wl_pointer::Event::Button {
+                button,
+                state: WEnum::Value(s),
+                ..
+            } => state
+                .buttons
+                .push((button, s == wl_pointer::ButtonState::Pressed)),
+            wl_pointer::Event::Axis {
+                axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
+                value,
+                ..
+            } => state.scrolled += value,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_shm_pool::WlShmPool, Raw> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_shm_pool::WlShmPool,
+        _: wl_shm_pool::Event,
+        _: &Raw,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_buffer::WlBuffer, Raw> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        _: wl_buffer::Event,
+        _: &Raw,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
     }
 }
 
