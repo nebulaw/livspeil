@@ -113,6 +113,38 @@ impl Fx {
         self.settle();
     }
 
+    /// The opacity of the element named `name`, as drawn.
+    fn opacity(&self, name: &str) -> f32 {
+        self.h.app.opacity_of(self.el(name)).expect("laid out")
+    }
+
+    /// Views drawn while `keys` (after the modifier) are pressed and
+    /// everything they started settles.
+    fn renders(&mut self, keys: &str) -> usize {
+        self.h.key(&format!("{MOD}-{keys}"));
+        self.renders_until_idle()
+    }
+
+    fn renders_until_idle(&mut self) -> usize {
+        let mut n = 0;
+        for _ in 0..2000 {
+            if !self.h.app.needs_frame() {
+                break;
+            }
+            n += self.h.step().map_or(0, |f| f.stats.views_rendered);
+        }
+        n
+    }
+
+    /// The desktop with `n` windows, the last one focused.
+    fn with_windows(n: usize) -> Fx {
+        let mut f = fx();
+        for _ in 1..n {
+            f.key("enter");
+        }
+        f
+    }
+
     fn text(&self) -> String {
         self.h.app.dump_scene(self.h.scene().expect("a frame"))
     }
@@ -197,7 +229,7 @@ fn j05_close_asks_the_client_and_the_window_goes() {
     f.press(closer);
     assert!(f.windows().is_empty());
     assert!(
-        f.h.app.find("window:Window 1").is_none(),
+        f.h.app.find("leaving:Window 1").is_none(),
         "its copy faded and went"
     );
 }
@@ -367,12 +399,13 @@ fn j15_a_new_window_grows_in_and_a_closed_one_fades_out() {
     f.h.step();
     f.h.step();
     assert!(
-        f.h.app.find("window:Window 2").is_some(),
+        f.h.app.find("leaving:Window 2").is_some(),
         "its copy is still there"
     );
+    assert!(f.h.app.find("window:Window 2").is_none());
     assert_eq!(f.windows(), ["Window 1"]);
     f.settle();
-    assert!(f.h.app.find("window:Window 2").is_none());
+    assert!(f.h.app.find("leaving:Window 2").is_none());
 }
 
 #[test]
@@ -392,7 +425,7 @@ fn j16_workspaces_slide_and_the_leaving_one_goes_when_done() {
 }
 
 #[test]
-fn j17_with_reduce_motion_everything_is_where_it_goes_at_once() {
+fn j17_with_reduce_motion_windows_are_placed_at_once_and_fade() {
     let mut f = fx();
     f.h.app.set_motion(MotionConfig {
         reduce_motion: true,
@@ -402,10 +435,65 @@ fn j17_with_reduce_motion_everything_is_where_it_goes_at_once() {
     f.h.key(&format!("{MOD}-f"));
     f.h.step();
     assert_eq!(f.seen(f.el("window:Window 1")), as_view(f.rect("Window 1")));
+    f.settle();
+
+    // Opening: in place at once, fading in.
+    f.h.key(&format!("{MOD}-enter"));
+    f.h.step();
+    f.h.step();
+    let two = f.el("window:Window 2");
+    assert_eq!(f.seen(two), as_view(f.rect("Window 2")), "no zoom");
+    let o = f.opacity("window:Window 2");
+    assert!(o > 0.0 && o < 1.0, "fading in: {o}");
+    f.settle();
+    assert_eq!(f.opacity("window:Window 2"), 1.0);
+
+    // Closing: the copy stays in place and fades out.
+    let at = f.rect("Window 2");
     f.h.key(&format!("{MOD}-q"));
     f.h.step();
     f.h.step();
-    assert!(f.h.app.find("window:Window 1").is_none(), "no fading copy");
+    let copy = f.el("leaving:Window 2");
+    assert_eq!(f.seen(copy), as_view(at), "no zoom");
+    let o = f.opacity("leaving:Window 2");
+    assert!(o > 0.0 && o < 1.0, "fading out: {o}");
+    f.settle();
+    assert!(f.h.app.find("leaving:Window 2").is_none());
+
+    // A switch crossfades the two workspaces in place.
+    f.h.key(&format!("{MOD}-n"));
+    f.h.step();
+    f.h.step();
+    let (one, two) = (f.el("workspace:1"), f.el("workspace:2"));
+    assert_eq!(f.seen(one).x, 0.0, "no slide");
+    assert_eq!(f.seen(two).x, 0.0, "no slide");
+    let (a, b) = (
+        f.h.app.opacity_of(one).unwrap(),
+        f.h.app.opacity_of(two).unwrap(),
+    );
+    assert!(a > 0.0 && a < 1.0 && b > 0.0 && b < 1.0, "{a} {b}");
+    f.settle();
+    assert_eq!(f.h.app.opacity_of(one), Some(0.0));
+    assert_eq!(f.h.app.opacity_of(two), Some(1.0));
+
+    // A window sent away fades where it is.
+    f.key("1");
+    let at = f.rect("Window 1");
+    f.h.key(&format!("{MOD}-shift-2"));
+    f.h.step();
+    assert_eq!(f.seen(f.el("leaving:Window 1")), as_view(at), "no slide");
+    f.settle();
+    assert!(f.h.app.find("leaving:Window 1").is_none());
+
+    // With motion off nothing fades either.
+    f.h.app.set_motion(MotionConfig {
+        speed: 0.0,
+        ..MotionConfig::default()
+    });
+    f.key("2");
+    f.h.key(&format!("{MOD}-q"));
+    f.h.step();
+    assert!(f.h.app.find("leaving:Window 1").is_none(), "no copy");
 }
 
 #[test]
@@ -551,4 +639,438 @@ fn j22_resizing_the_window_lays_the_desktop_out_again_without_input() {
     let shown = f.seen(f.el("window:Window 1"));
     assert!((shown.width - left.width).abs() < 0.5, "{shown:?}");
     assert!((shown.height - left.height).abs() < 0.5, "{shown:?}");
+}
+
+#[test]
+fn j23_a_change_draws_only_the_windows_it_changes() {
+    // The same changes draw the same views with 3 windows and with 12:
+    // the desktop, and only the windows whose look changed.
+    let counts = |n: usize| {
+        let mut f = Fx::with_windows(n);
+        let fill = f.renders("f");
+        let focus = f.renders("tab");
+        let open = f.renders("enter");
+        let close = f.renders("q");
+        (fill, focus, open, close)
+    };
+    let few = counts(3);
+    assert_eq!(few, counts(12));
+    // Fill: the desktop and the window. Focus: the desktop and the two
+    // windows. Open: the desktop, the new window and the one that lost
+    // the focus. Close: the desktop, the copy, the window that takes the
+    // focus, and the desktop once more when the copy is gone.
+    assert_eq!(few, (2, 3, 3, 4));
+}
+
+#[test]
+fn j24_workspaces_stay_mounted_and_a_switch_only_moves_them() {
+    let mut f = Fx::with_windows(4);
+    let window = f.el("window:Window 2");
+    let r = f.rect("Window 2");
+    // Away: the windows stay, hidden, without pointer or semantics. Only
+    // the desktop and the window losing the focus are drawn.
+    assert_eq!(f.renders("n"), 2);
+    let group = f.el("workspace:1");
+    assert_eq!(f.el("window:Window 2"), window, "still mounted");
+    assert_eq!(f.h.app.opacity_of(group), Some(0.0));
+    assert!(f.h.app.semantic_node(group).unwrap().is_hidden());
+    let hit = f.h.app.hit_test(Point::new(r.x + 40.0, r.y + 100.0));
+    assert!(
+        hit.is_none_or(|h| f.h.app.bounds_within(h, window).is_none()),
+        "a hidden window takes no pointer"
+    );
+    // Back: the same, and nothing else is drawn while it slides.
+    assert_eq!(f.renders("1"), 2);
+    assert_eq!(f.h.app.opacity_of(group), Some(1.0));
+    assert!(!f.h.app.semantic_node(group).unwrap().is_hidden());
+    assert_eq!(f.seen(window), as_view(r));
+}
+
+#[test]
+fn j25_an_edge_resize_draws_nothing_until_it_ends() {
+    let mut f = fx();
+    f.key("enter");
+    f.key("l");
+    let edge = f.part("Window 1", &["right"]);
+    let c = f.seen(edge).center();
+    f.h.pointer_down(c.x, c.y);
+    f.settle();
+    for i in 1..=8 {
+        f.h.pointer_move(c.x + 20.0 * i as f32, c.y);
+        let drawn = f.h.step().map_or(0, |fr| fr.stats.views_rendered);
+        assert_eq!(drawn, 0, "move {i} drew a view");
+    }
+    // The window and its neighbour moved, and the handles followed.
+    let one = f.seen(f.el("window:Window 1"));
+    let two = f.seen(f.el("window:Window 2"));
+    assert!((one.width - (588.0 + 160.0)).abs() < 1.0, "{one:?}");
+    assert!((two.x - (604.0 + 160.0)).abs() < 1.0, "{two:?}");
+    let right = f.seen(f.part("Window 1", &["right"]));
+    assert!(
+        (right.x + right.width - (one.x + one.width)).abs() < 1.0,
+        "{right:?}"
+    );
+    let corner = f.seen(f.part("Window 1", &["bottom-right"]));
+    assert!((corner.y + corner.height - (one.y + one.height)).abs() < 1.0);
+    assert_eq!(f.rect("Window 1").width, 588.0, "no command yet");
+    // One command at the end; the windows draw their new place once.
+    f.h.pointer_up(c.x + 160.0, c.y);
+    assert_eq!(f.renders_until_idle(), 3);
+    assert_eq!(f.rect("Window 1").width, 748.0);
+    assert_eq!(f.seen(f.el("window:Window 1")), as_view(f.rect("Window 1")));
+}
+
+#[test]
+fn j26_a_cancelled_resize_springs_back() {
+    let mut f = fx();
+    f.key("enter");
+    f.key("l");
+    let (one, two) = (f.rect("Window 1"), f.rect("Window 2"));
+    let edge = f.part("Window 1", &["right"]);
+    let c = f.seen(edge).center();
+    f.h.pointer_down(c.x, c.y);
+    for i in 1..=6 {
+        f.h.step();
+        f.h.pointer_move(c.x - 20.0 * i as f32, c.y);
+    }
+    f.h.step();
+    f.h.key("escape");
+    f.h.step();
+    let back = f.seen(f.el("window:Window 1"));
+    assert!(
+        back.width < one.width - 1.0,
+        "it springs, it does not jump: {back:?}"
+    );
+    f.settle();
+    f.h.pointer_up(c.x - 120.0, c.y);
+    f.settle();
+    assert_eq!((f.rect("Window 1"), f.rect("Window 2")), (one, two));
+    assert_eq!(f.seen(f.el("window:Window 1")), as_view(one));
+    assert_eq!(f.seen(f.el("window:Window 2")), as_view(two));
+}
+
+#[test]
+fn j27_a_window_caught_mid_motion_does_not_jump() {
+    // By its title bar (a filled window does not move; a half does).
+    let mut f = fx();
+    f.key("enter");
+    f.h.key(&format!("{MOD}-ctrl-right"));
+    f.h.step();
+    f.h.step();
+    let seen = f.seen(f.el("window:Window 2"));
+    assert!(
+        (seen.x - f.rect("Window 2").x).abs() > 5.0,
+        "still moving: {seen:?}"
+    );
+    let p = Point::new(seen.x + 60.0, seen.y + 18.0);
+    f.h.pointer_move(p.x, p.y);
+    f.h.pointer_down(p.x, p.y);
+    f.h.pointer_move(p.x + 10.0, p.y + 5.0);
+    f.h.step();
+    let now = f.seen(f.el("window:Window 2"));
+    assert!(
+        (now.x - (seen.x + 10.0)).abs() < 1.0 && (now.y - (seen.y + 5.0)).abs() < 1.0,
+        "{now:?} from {seen:?}"
+    );
+    assert!((now.width - seen.width).abs() < 1.0, "{now:?}");
+    f.h.pointer_up(p.x + 10.0, p.y + 5.0);
+    f.settle();
+
+    // By an edge.
+    let mut f = fx();
+    f.key("enter");
+    f.h.key(&format!("{MOD}-ctrl-left"));
+    f.h.step();
+    f.h.step();
+    let seen = f.seen(f.el("window:Window 2"));
+    let laid = f.rect("Window 2");
+    assert!((seen.x - laid.x).abs() > 5.0, "still moving: {seen:?}");
+    let edge = f.seen(f.part("Window 2", &["right"])).center();
+    f.h.pointer_move(edge.x, edge.y);
+    f.h.pointer_down(edge.x, edge.y);
+    f.h.pointer_move(edge.x + 10.0, edge.y);
+    f.h.step();
+    let now = f.seen(f.el("window:Window 2"));
+    assert!((now.x - seen.x).abs() < 1.0, "{now:?} from {seen:?}");
+    assert!((now.width - (seen.width + 10.0)).abs() < 1.0, "{now:?}");
+    f.h.pointer_up(edge.x + 10.0, edge.y);
+    f.settle();
+    // Let go, it rests where the resize put it, whole.
+    let r = f.rect("Window 2");
+    assert!((r.x - seen.x).abs() < 1.0 && (r.width - (seen.width + 10.0)).abs() < 1.0);
+    // Drawn where it is laid out, to the device pixel.
+    let shown = f.seen(f.el("window:Window 2"));
+    let d = |a: f32, b: f32| (a - b).abs() < 1.0;
+    assert!(
+        d(shown.x, r.x) && d(shown.y, r.y) && d(shown.width, r.width) && d(shown.height, r.height),
+        "{shown:?} laid {r:?}"
+    );
+    assert_eq!(f.opacity("window:Window 2"), 1.0);
+}
+
+#[test]
+fn j28_a_change_mid_motion_carries_opacity_and_a_window_leaves_from_where_it_is_seen() {
+    // Still fading in, it moves without snapping to full opacity.
+    let mut f = fx();
+    f.h.key(&format!("{MOD}-enter"));
+    f.h.step();
+    let before = f.opacity("window:Window 2");
+    assert!(before < 0.9, "{before}");
+    f.h.key(&format!("{MOD}-ctrl-left"));
+    f.h.step();
+    let after = f.opacity("window:Window 2");
+    assert!(after < 1.0 && after >= before, "{before} then {after}");
+    f.settle();
+    assert_eq!(f.opacity("window:Window 2"), 1.0);
+
+    // Closed while opening, it leaves from its size and opacity.
+    let mut f = fx();
+    f.h.key(&format!("{MOD}-enter"));
+    f.h.step();
+    let laid = f.rect("Window 2");
+    let seen = f.seen(f.el("window:Window 2"));
+    let opacity = f.opacity("window:Window 2");
+    assert!(seen.width < laid.width - 5.0, "{seen:?}");
+    f.h.key(&format!("{MOD}-q"));
+    f.h.step();
+    let copy = f.seen(f.el("leaving:Window 2"));
+    // It goes on growing a moment with the speed it had, then shrinks.
+    assert!(copy.width < laid.width - 20.0, "{copy:?} from {seen:?}");
+    let left = f.opacity("leaving:Window 2");
+    assert!(left < 0.9, "from {opacity}, not from 1: {left}");
+
+    // Closed while moving, it leaves from where it is seen.
+    let mut f = fx();
+    f.key("enter");
+    f.h.key(&format!("{MOD}-ctrl-left"));
+    f.h.step();
+    f.h.step();
+    let seen = f.seen(f.el("window:Window 2"));
+    let laid = as_view(f.rect("Window 2"));
+    f.h.key(&format!("{MOD}-q"));
+    f.h.step();
+    let copy = f.seen(f.el("leaving:Window 2"));
+    let from_seen = (copy.center().x - seen.center().x).abs();
+    let from_laid = (copy.center().x - laid.center().x).abs();
+    assert!(
+        from_seen < from_laid,
+        "{copy:?} from {seen:?}, laid {laid:?}"
+    );
+}
+
+/// Where `Window 1` is seen just after a tile drag onto `Window 2`, dropped
+/// at once or after resting `pause`.
+fn thrown(pause: Option<Duration>) -> (f32, Vec<f32>) {
+    let mut f = fx();
+    f.key("enter");
+    f.key("l");
+    let from = f.title_bar("Window 1");
+    let two = f.rect("Window 2");
+    let to = Point::new(two.x + two.width / 2.0, two.y + two.height / 2.0);
+    f.h.pointer_move(from.x, from.y);
+    f.h.pointer_down(from.x, from.y);
+    for i in 1..=8 {
+        let t = i as f32 / 8.0;
+        f.h.step();
+        f.h.pointer_move(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+    }
+    if let Some(p) = pause {
+        f.h.advance(p);
+    }
+    f.h.pointer_up(to.x, to.y);
+    f.h.step();
+    let first = f.seen(f.el("window:Window 1")).x;
+    let mut xs = vec![first];
+    while f.h.app.needs_frame() {
+        f.h.step();
+        xs.push(f.seen(f.el("window:Window 1")).x);
+    }
+    assert_eq!(f.rect("Window 1"), two, "swapped");
+    (first, xs)
+}
+
+#[test]
+fn j29_a_tile_let_go_carries_the_pointer_speed() {
+    let (fast, _) = thrown(None);
+    let (rested, _) = thrown(Some(Duration::from_millis(300)));
+    // Thrown to the right, it goes on that way a little before it turns.
+    assert!(fast > rested + 1.0, "thrown {fast}, rested {rested}");
+}
+
+#[test]
+fn j30_only_a_window_let_go_by_the_pointer_overshoots() {
+    // Keys: fill and restore stay within their target.
+    let mut f = fx();
+    f.key("enter");
+    f.h.key(&format!("{MOD}-f"));
+    let mut widest: f32 = 0.0;
+    while f.h.app.needs_frame() {
+        f.h.step();
+        let s = f.seen(f.el("window:Window 2"));
+        widest = widest.max(s.width);
+        assert!(s.x > -0.5, "{s:?}");
+    }
+    assert!(widest <= W + 0.5, "{widest}");
+    // A tile to a neighbour's place: it never passes it.
+    f.key("f");
+    f.key("l");
+    f.h.key(&format!("{MOD}-shift-left"));
+    let target = f.rect("Window 2").x;
+    while f.h.app.needs_frame() {
+        f.h.step();
+        let x = f.seen(f.el("window:Window 2")).x;
+        assert!(x >= target - 0.5, "{x} past {target}");
+    }
+    // The workspace slide does not pass its place either.
+    f.key("n");
+    f.h.key(&format!("{MOD}-["));
+    while f.h.app.needs_frame() {
+        f.h.step();
+        let x = f.seen(f.el("workspace:1")).x;
+        assert!(x <= 0.5, "{x}");
+    }
+    // A tile let go after a drag keeps the profile's bounce.
+    let (_, xs) = thrown(Some(Duration::from_millis(300)));
+    let target = 604.0;
+    assert!(
+        xs.iter().any(|&x| x < target - 0.5),
+        "it passes its place: {xs:?}"
+    );
+}
+
+#[test]
+fn j31_a_resize_begun_while_a_window_opens_leaves_it_whole() {
+    let mut f = fx();
+    f.h.key(&format!("{MOD}-enter"));
+    f.h.step();
+    let edge = f.seen(f.part("Window 2", &["right"])).center();
+    f.h.pointer_move(edge.x, edge.y);
+    f.h.pointer_down(edge.x, edge.y);
+    f.h.pointer_move(edge.x + 30.0, edge.y);
+    f.h.step();
+    f.h.pointer_up(edge.x + 30.0, edge.y);
+    f.settle();
+    let r = f.rect("Window 2");
+    assert_eq!(f.seen(f.el("window:Window 2")), as_view(r));
+    assert_eq!(f.opacity("window:Window 2"), 1.0);
+}
+
+#[test]
+fn j32_windows_of_a_workspace_that_retiled_while_hidden_arrive_in_place() {
+    let mut f = fx();
+    f.key("l");
+    f.key("n");
+    f.key("enter");
+    // Sending Window 2 retiles workspace 1 while it is hidden.
+    f.key("shift-1");
+    let group = f.el("workspace:1");
+    let laid = f.desktop().stack_on(0).find(|s| s.title() == "Window 1");
+    let laid = as_view(laid.unwrap().rect());
+    assert_eq!(laid.width, 588.0);
+    f.h.key(&format!("{MOD}-1"));
+    let mut frames = 0;
+    while f.h.app.needs_frame() {
+        f.h.step();
+        frames += 1;
+        let one = f.el("window:Window 1");
+        let within = f.h.app.bounds_within(one, group).unwrap();
+        let near = (within.x - laid.x).abs() < 0.5 && (within.width - laid.width).abs() < 0.5;
+        assert!(near, "frame {frames}: {within:?}, laid {laid:?}");
+    }
+    assert!(frames > 2, "it slid");
+}
+
+#[test]
+fn j33_a_window_closes_faster_than_it_opens() {
+    let mut f = fx();
+    f.h.key(&format!("{MOD}-enter"));
+    let mut open = 0;
+    while f.h.app.needs_frame() {
+        f.h.step();
+        open += 1;
+    }
+    f.h.key(&format!("{MOD}-q"));
+    let mut close = 0;
+    while f.h.app.needs_frame() {
+        f.h.step();
+        close += 1;
+    }
+    assert!(close < open, "close {close} frames, open {open}");
+}
+
+#[test]
+fn j34_a_window_sent_away_slides_toward_its_workspace_and_fades() {
+    let mut f = fx();
+    f.key("n");
+    f.key("1");
+    let r = f.rect("Window 1");
+    f.h.key(&format!("{MOD}-shift-2"));
+    f.h.step();
+    f.h.step();
+    let copy = f.seen(f.el("leaving:Window 1"));
+    assert!(copy.x > r.x + 1.0, "toward workspace 2: {copy:?}");
+    assert!(copy.x < r.x + 48.5, "{copy:?}");
+    assert!((copy.width - r.width).abs() < 0.5, "no scale: {copy:?}");
+    assert!((copy.y - r.y).abs() < 0.5, "{copy:?}");
+    assert!(f.opacity("leaving:Window 1") < 1.0);
+    f.settle();
+    assert!(f.h.app.find("leaving:Window 1").is_none());
+    // Back to workspace 1, from 2: it goes left.
+    f.key("2");
+    let r = f.rect("Window 1");
+    f.h.key(&format!("{MOD}-shift-1"));
+    f.h.step();
+    f.h.step();
+    let copy = f.seen(f.el("leaving:Window 1"));
+    assert!(copy.x < r.x - 1.0, "toward workspace 1: {copy:?}");
+}
+
+#[test]
+fn j35_the_workspace_slide_has_its_own_motion_scope() {
+    let mut f = fx();
+    let config = MotionConfig::parse("[overrides.workspaces]\nspeed = 0\n").unwrap();
+    f.h.app.set_motion(config);
+    f.key("n");
+    f.h.key(&format!("{MOD}-["));
+    f.h.step();
+    assert_eq!(f.seen(f.el("workspace:1")).x, 0.0, "the slide is off");
+    f.settle();
+    f.h.key(&format!("{MOD}-f"));
+    f.h.step();
+    assert!(
+        f.seen(f.el("window:Window 1")).width < W - 1.0,
+        "windows still move"
+    );
+    f.settle();
+
+    let config = MotionConfig::parse("[overrides.windows]\nspeed = 0\n").unwrap();
+    f.h.app.set_motion(config);
+    f.key("f");
+    f.h.key(&format!("{MOD}-]"));
+    f.h.step();
+    assert!(f.seen(f.el("workspace:2")).x > 1.0, "it slides");
+}
+
+#[test]
+fn j36_a_second_switch_during_a_slide_starts_again_from_the_start() {
+    let mut f = fx();
+    f.key("n");
+    f.key("n");
+    f.key("1");
+    f.h.key(&format!("{MOD}-]"));
+    f.h.step();
+    f.h.step();
+    let two = f.seen(f.el("workspace:2")).x;
+    assert!(two > 1.0 && two < W - 1.0, "mid-slide: {two}");
+    f.h.key(&format!("{MOD}-]"));
+    f.h.step();
+    assert_eq!(f.h.app.opacity_of(f.el("workspace:1")), Some(0.0));
+    let three = f.seen(f.el("workspace:3")).x;
+    assert!(
+        three > two,
+        "workspace 3 starts from the right edge: {three}"
+    );
+    f.settle();
+    assert_eq!(f.seen(f.el("workspace:3")).x, 0.0);
+    assert_eq!(f.h.app.opacity_of(f.el("workspace:2")), Some(0.0));
 }
