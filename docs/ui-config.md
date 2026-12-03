@@ -144,6 +144,19 @@ extends the built-in keymap, and its bindings win. Context bindings are
 tried from the innermost focused context outwards, and global bindings
 come last.
 
+Holding a key repeats it. Every action fires again on each repeat unless
+the app turned that off with `App::set_action_repeats(action, false)`, so
+text editing, arrows and other navigation keep repeating by default. A
+repeat whose action does not repeat is consumed: it fires nothing and goes
+no further. The setting belongs to the action, not the binding, so it holds
+whatever key is bound and survives keymap reloads. Key handlers on
+elements still see every repeat (`KeyEvent::repeat`).
+
+Escape during a pointer drag cancels the drag: the dragged element gets
+`DragPhase::Cancel` (sliders, splitters, scroll thumbs and node moves go
+back to where they started), and the key is consumed. Losing window focus
+still ends a drag with `DragPhase::End`.
+
 The built-in actions are:
 
 | Action | Default keys |

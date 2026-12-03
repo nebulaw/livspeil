@@ -21,7 +21,7 @@
 //! setters, from a task registered with [`App::animate`] that runs at the
 //! start of each frame, before any view renders.
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::fmt;
 
 use livspeil_ui_layout::{Rect, Transform2D};
@@ -121,7 +121,8 @@ impl Layer {
     }
 
     /// Replace the layout box of the element with `frame`, relative to its
-    /// parent and snapped to whole logical pixels as layout does (`None`:
+    /// parent and snapped to device pixels as layout does (see
+    /// [`App::set_scale_factor`]; `None`:
     /// back to its own style). A **leaf** takes it without any layout
     /// running: indicators that move and resize without anything depending
     /// on them (scrollbar thumbs, a minimap's viewport frame). An element
@@ -130,7 +131,7 @@ impl Layer {
     /// that grows keeps its title bar's size. Returns `false` if the layer
     /// is gone.
     pub fn set_frame(self, app: &mut App, frame: Option<Rect>) -> bool {
-        let snap = |v: f32| (v + 0.5).floor();
+        let snap = |v: f32| app.snap_to_pixels(v);
         let frame = frame.map(|r| Rect::new(snap(r.x), snap(r.y), snap(r.width), snap(r.height)));
         app.change_layer(self, |p| p.frame = frame)
     }

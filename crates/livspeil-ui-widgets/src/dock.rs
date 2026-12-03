@@ -14,7 +14,7 @@ use livspeil_ui_core::{
     SharedString, View, ViewContext, div, text,
 };
 use livspeil_ui_layout::style::{Dimension, LengthPercentageAuto, Position};
-use livspeil_ui_layout::{Dock, DockEdge, DockSide, SplitterDrag};
+use livspeil_ui_layout::{Dock, DockEdge, DockSide, SplitterDrag, Vec2};
 use livspeil_ui_theme::{Material, MotionClass, PropertyKind, Theme};
 
 use crate::semantics::{Role, Semantics};
@@ -555,10 +555,15 @@ impl Render for DockView {
                         // A drag is not the first press of a double press.
                         d.last_press = None;
                     }
-                    DragPhase::Move | DragPhase::End => {}
+                    DragPhase::Move | DragPhase::End | DragPhase::Cancel => {}
                 }
                 if let Some(drag) = d.drag {
-                    let total = ev.total();
+                    // A cancelled drag goes back to where it started.
+                    let total = if ev.phase == DragPhase::Cancel {
+                        Vec2::ZERO
+                    } else {
+                        ev.total()
+                    };
                     let travel = if drag.edge.is_horizontal() {
                         total.x
                     } else {
@@ -567,7 +572,7 @@ impl Render for DockView {
                     d.dock.drag(drag, travel, bounds.size());
                     vcx.notify();
                 }
-                if ev.phase == DragPhase::End {
+                if matches!(ev.phase, DragPhase::End | DragPhase::Cancel) {
                     d.drag = None;
                     d.pressed = None;
                     vcx.notify();

@@ -876,7 +876,13 @@ fn thumb(view: View<ScrollView>, vertical: bool, theme: &Theme, layer: Layer) ->
                 }
                 if let Some(start) = s.thumb_grab {
                     let (vp, content) = s.scroller.sizes();
-                    let d = ev.total() * drag_ratio(vertical, vp, content);
+                    // A cancelled drag scrolls back to where it started.
+                    let total = if ev.phase == DragPhase::Cancel {
+                        Vec2::ZERO
+                    } else {
+                        ev.total()
+                    };
+                    let d = total * drag_ratio(vertical, vp, content);
                     let d = if vertical {
                         Vec2::new(0.0, d.y)
                     } else {
@@ -884,7 +890,7 @@ fn thumb(view: View<ScrollView>, vertical: bool, theme: &Theme, layer: Layer) ->
                     };
                     s.scroller.jump_to(start + d);
                 }
-                if ev.phase == DragPhase::End {
+                if matches!(ev.phase, DragPhase::End | DragPhase::Cancel) {
                     s.thumb_grab = None;
                 }
             });

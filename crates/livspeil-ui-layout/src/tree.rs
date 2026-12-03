@@ -24,13 +24,15 @@
 //! Removing such a child made the next layout panic with "invalid SlotMap
 //! key"; see `docs/known-issues.md`. Our pass walks the real children and
 //! only uses the hoisted lists of live ancestors to find a box's containing
-//! block, so stale entries are never dereferenced.
+//! block, so stale entries are never dereferenced. Edges snap to device
+//! pixels ([`LayoutTree::set_pixel_scale`]): whole logical pixels at 1x,
+//! half ones at 2x.
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use taffy::{
     AvailableSpace, BoxSizing, CompactLength, Dimension, Display, LengthPercentage,
     LengthPercentageAuto, NodeId, Position, TaffyTree, compute_leaf_layout,
@@ -237,6 +239,9 @@ pub struct LayoutTree {
     boundaries: bool,
     measure_calls: Cell<usize>,
     stats: LayoutStats,
+    /// Device pixels per logical pixel: edges snap to multiples of its
+    /// inverse.
+    pixel_scale: f32,
 }
 
 impl fmt::Debug for LayoutTree {
@@ -354,15 +359,48 @@ impl LayoutTree {
         taffy.disable_rounding();
         LayoutTree {
             taffy,
-            entries: HashMap::new(),
-            owners: HashMap::new(),
-            pending: HashSet::new(),
-            moved: HashSet::new(),
+            entries: HashMap::default(),
+            owners: HashMap::default(),
+            pending: HashSet::default(),
+            moved: HashSet::default(),
             available: None,
             boundaries: true,
             measure_calls: Cell::new(0),
             stats: LayoutStats::default(),
+            pixel_scale: 1.0,
         }
+    }
+
+    /// Snap edges to device pixels: `scale` device pixels per logical
+    /// pixel (1 by default, which snaps to whole logical pixels; 2 on a
+    /// 2x screen snaps to half logical pixels). A change lays out and
+    /// snaps every node again at the next [`LayoutTree::compute`].
+    /// Non-finite or non-positive scales count as 1.
+    pub fn set_pixel_scale(&mut self, scale: f32) {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        if scale == self.pixel_scale {
+            return;
+        }
+        self.pixel_scale = scale;
+        self.available = None;
+        let nodes: Vec<NodeId> = self.entries.keys().copied().collect();
+        for node in nodes {
+            let _ = self.taffy.mark_dirty(node);
+            if let Some(content) = self.entries.get(&node).and_then(|e| e.content) {
+                let _ = self.taffy.mark_dirty(content);
+                self.pending.insert(node);
+            }
+        }
+    }
+
+    /// Device pixels per logical pixel that edges snap to.
+    #[must_use]
+    pub fn pixel_scale(&self) -> f32 {
+        self.pixel_scale
     }
 
     /// Number of nodes.
@@ -537,7 +575,7 @@ impl LayoutTree {
         if ids.contains(&id) || ids.iter().any(|c| self.is_ancestor(*c, id)) {
             return Err(LayoutError(taffy::TaffyError::InvalidInputNode(id)));
         }
-        let mut seen = HashSet::with_capacity(ids.len());
+        let mut seen = HashSet::with_capacity_and_hasher(ids.len(), rustc_hash::FxBuildHasher);
         if !ids.iter().all(|c| seen.insert(*c)) {
             return Err(LayoutError(taffy::TaffyError::InvalidInputNode(id)));
         }
@@ -829,6 +867,8 @@ impl LayoutTree {
     ) -> Result<(), LayoutError> {
         // `chain`: (node, unrounded origin in its frame) for the ancestors.
         // `stack`: (node, depth of its parent in `chain`, hidden above).
+        let scale = self.pixel_scale;
+        let round = move |v: f32| snap(v, scale);
         let mut boundaries = Vec::new();
         while let Some((node, parent_depth, hidden_above)) = stack.pop() {
             chain.truncate(parent_depth.map_or(0, |d| d + 1));
@@ -894,6 +934,8 @@ impl LayoutTree {
 
     /// Re-place a box that moved: its size and its subtree stay.
     fn place(&mut self, node: NodeId, out: &mut LayoutOutcome) -> Result<(), LayoutError> {
+        let scale = self.pixel_scale;
+        let round = move |v: f32| snap(v, scale);
         let Some(entry) = self.entries.get_mut(&node) else {
             return Ok(());
         };
@@ -924,9 +966,10 @@ impl LayoutTree {
     }
 }
 
-/// Round half up, as Taffy does.
-fn round(v: f32) -> f32 {
-    (v + 0.5).floor()
+/// Round half up to a multiple of `1 / scale`, as Taffy does for whole
+/// pixels.
+fn snap(v: f32, scale: f32) -> f32 {
+    (v * scale + 0.5).floor() / scale
 }
 
 /// Style helpers that keep callers off Taffy's verbose constructors.

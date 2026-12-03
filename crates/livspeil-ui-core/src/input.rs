@@ -282,6 +282,31 @@ impl fmt::Display for Keystroke {
     }
 }
 
+/// How shortcut labels are written ([`App::key_labels`](crate::App::key_labels)).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum KeyLabels {
+    /// Words joined by `+`, modifiers in the order Ctrl, Alt, Shift,
+    /// Super: `Ctrl+Shift+Z` (Linux and other platforms).
+    #[default]
+    Words,
+    /// The macOS menu convention: modifier symbols in the order Control,
+    /// Option, Shift, Command, with no separators, and key symbols:
+    /// `⌃⌥⇧⌘Z`, `⌘↩`.
+    Mac,
+}
+
+impl KeyLabels {
+    /// The convention of the platform this was built for.
+    #[must_use]
+    pub fn native() -> Self {
+        if cfg!(target_os = "macos") {
+            KeyLabels::Mac
+        } else {
+            KeyLabels::Words
+        }
+    }
+}
+
 /// A click (pointer down and up on the same element without dragging, or
 /// keyboard activation).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -303,6 +328,11 @@ pub enum DragPhase {
     Move,
     /// Released; `velocity` is the release velocity.
     End,
+    /// Escape was pressed during the drag: put things back as they were
+    /// before it started. No `End` follows, and releasing the button
+    /// clicks nothing. (Losing window focus releases the button, which
+    /// ends the drag with `End`.)
+    Cancel,
 }
 
 /// A drag gesture event.

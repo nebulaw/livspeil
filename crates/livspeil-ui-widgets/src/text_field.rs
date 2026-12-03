@@ -315,7 +315,8 @@ impl Render for TextField {
                 });
             })
             .on_drag(move |ev, cx| {
-                if ev.phase == DragPhase::End {
+                // A cancelled selection drag keeps what it selected so far.
+                if matches!(ev.phase, DragPhase::End | DragPhase::Cancel) {
                     return;
                 }
                 let l = local(cx, view.read(cx), ev.position, height, pad);

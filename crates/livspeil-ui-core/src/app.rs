@@ -6,7 +6,7 @@
 
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -14,12 +14,13 @@ use std::time::Duration;
 
 use livspeil_ui_layout::{Point, Rect, Size, Transform2D, Vec2};
 use livspeil_ui_theme::{ConfigError, ConfigEvent, MotionConfig, Theme};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::element::{ClickHandler, Element, ElementId, ElementKind, Phase, PointerFilter, div};
 use crate::entity::{AnyView, EntityId, Model, Render, View};
 use crate::input::{
-    ClickEvent, DragEvent, DragPhase, ImeEvent, KeyEvent, Modifiers, PointerEvent, PointerKind,
-    VelocityTracker,
+    ClickEvent, DragEvent, DragPhase, ImeEvent, Key, KeyEvent, KeyLabels, Modifiers, NamedKey,
+    PointerEvent, PointerKind, VelocityTracker,
 };
 use crate::keymap::{Keymap, actions};
 use crate::layer::{Layers, Task};
@@ -53,6 +54,8 @@ struct InputState {
     pressed: Vec<ElementId>,
     capture: Option<Vec<ElementId>>,
     drag: Option<DragState>,
+    /// A drag was cancelled: the release that follows clicks nothing.
+    cancelled: bool,
     tracker: VelocityTracker,
     modifiers: Modifiers,
 }
@@ -184,6 +187,12 @@ pub struct App {
     frame_dt: f32,
     frame_count: u64,
     pub(crate) text_measurer: crate::text_measure::MeasurerSlot,
+    /// Device pixels per logical pixel (set by the host).
+    scale_factor: f32,
+    /// How shortcuts are written (set by the host).
+    key_labels: KeyLabels,
+    /// Actions that auto-repeated key presses do not fire.
+    non_repeating: HashSet<Rc<str>>,
 }
 
 impl fmt::Debug for App {
@@ -209,24 +218,24 @@ impl App {
     pub fn new() -> Self {
         App {
             next_id: 1,
-            entities: HashMap::new(),
-            views: HashMap::new(),
-            deps: HashMap::new(),
-            observers: HashMap::new(),
-            subscriptions: HashMap::new(),
-            owned: HashMap::new(),
-            children: HashMap::new(),
-            owner_of: HashMap::new(),
+            entities: HashMap::default(),
+            views: HashMap::default(),
+            deps: HashMap::default(),
+            observers: HashMap::default(),
+            subscriptions: HashMap::default(),
+            owned: HashMap::default(),
+            children: HashMap::default(),
+            owner_of: HashMap::default(),
             next_sub: 1,
             tracking: RefCell::new(None),
             pending: Vec::new(),
             depth: 0,
             flushing: false,
             dirty_views: BTreeSet::new(),
-            view_slots: HashMap::new(),
-            layout_watch: HashMap::new(),
-            viewport_watch: HashSet::new(),
-            render_counts: HashMap::new(),
+            view_slots: HashMap::default(),
+            layout_watch: HashMap::default(),
+            viewport_watch: HashSet::default(),
+            render_counts: HashMap::default(),
             renders_this_frame: 0,
             reconciled: 0,
             root_view: None,
@@ -238,7 +247,7 @@ impl App {
             positions_changed: false,
             revision: 0,
             content_revision: 0,
-            moved: HashMap::new(),
+            moved: HashMap::default(),
             theme: Theme::default(),
             motion: MotionConfig::default(),
             keymap: Keymap::defaults(),
@@ -248,7 +257,7 @@ impl App {
             focus_ancestors: (None, Vec::new()),
             focus_removed: false,
             stale_text: false,
-            element_state: HashMap::new(),
+            element_state: HashMap::default(),
             driver: AnimationDriver::default(),
             viewport: Size::new(800.0, 600.0),
             paint_dirty: false,
@@ -256,6 +265,9 @@ impl App {
             frame_dt: 0.0,
             frame_count: 0,
             text_measurer: crate::text_measure::MeasurerSlot::default(),
+            scale_factor: 1.0,
+            key_labels: KeyLabels::Words,
+            non_repeating: HashSet::default(),
         }
     }
 
@@ -563,6 +575,73 @@ impl App {
     /// Replace the keymap.
     pub fn set_keymap(&mut self, keymap: Keymap) {
         self.keymap = keymap;
+    }
+
+    /// Whether a held key's auto-repeats fire `action` again. Every action
+    /// repeats unless [`App::set_action_repeats`] turned it off, so text
+    /// editing and arrow navigation keep repeating.
+    #[must_use]
+    pub fn action_repeats(&self, action: &str) -> bool {
+        !self.non_repeating.contains(action)
+    }
+
+    /// Set whether auto-repeated key presses fire `action` (on by
+    /// default). A repeat bound to an action that does not repeat is
+    /// consumed: it fires nothing and goes no further. Key handlers
+    /// ([`Element::on_key`]) still see every repeat, with
+    /// [`KeyEvent::repeat`](crate::KeyEvent::repeat) set. The setting
+    /// belongs to the action, so it survives keymap reloads.
+    pub fn set_action_repeats(&mut self, action: &str, repeats: bool) {
+        if repeats {
+            self.non_repeating.remove(action);
+        } else {
+            self.non_repeating.insert(action.into());
+        }
+    }
+
+    /// Device pixels per logical pixel (1 until the host sets it).
+    #[must_use]
+    pub fn scale_factor(&self) -> f32 {
+        self.scale_factor
+    }
+
+    /// Set the device pixels per logical pixel. Layout and layer frames
+    /// snap to device pixels, so on a 2x screen edges land on half logical
+    /// pixels and slow motion steps one device pixel at a time. Hosts call
+    /// it when the window opens and when its scale changes. Non-finite or
+    /// non-positive values count as 1.
+    pub fn set_scale_factor(&mut self, scale: f32) {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        if scale != self.scale_factor {
+            self.scale_factor = scale;
+            self.tree.layout.set_pixel_scale(scale);
+            self.paint_dirty = true;
+        }
+    }
+
+    /// Snap a logical coordinate to the device pixel grid.
+    #[must_use]
+    pub fn snap_to_pixels(&self, v: f32) -> f32 {
+        (v * self.scale_factor + 0.5).floor() / self.scale_factor
+    }
+
+    /// How shortcuts are written for this platform ([`KeyLabels::Words`]
+    /// until the host sets it).
+    #[must_use]
+    pub fn key_labels(&self) -> KeyLabels {
+        self.key_labels
+    }
+
+    /// Set how shortcuts are written (hosts set [`KeyLabels::native`]).
+    pub fn set_key_labels(&mut self, labels: KeyLabels) {
+        if labels != self.key_labels {
+            self.key_labels = labels;
+            self.invalidate_all();
+        }
     }
 
     /// Apply a hot-reload event. A `keymap` raw file replaces the default
@@ -1335,6 +1414,13 @@ impl App {
                 self.input.pointer = None;
                 self.set_hovered(Vec::new());
             }
+            InputEvent::Key(e)
+                if e.pressed
+                    && e.key == Key::Named(NamedKey::Escape)
+                    && self.input.drag.is_some_and(|d| d.active) =>
+            {
+                self.cancel_drag();
+            }
             InputEvent::Key(e) => {
                 let (before, pressed) = (self.focus, e.pressed);
                 self.dispatch_key(e);
@@ -1390,6 +1476,7 @@ impl App {
                     .copied();
                 self.set_focus(focusable, false);
                 self.set_flag(&path, true, false);
+                self.input.cancelled = false;
                 self.input.pressed.clone_from(&path);
                 self.input.capture = Some(path.clone());
                 self.input.drag = path
@@ -1424,6 +1511,8 @@ impl App {
                     self.input.tracker.push(ev.time, pos);
                     let delta = pos - d.last;
                     self.fire_drag(d, DragPhase::End, pos, delta);
+                } else if std::mem::take(&mut self.input.cancelled) {
+                    // The press belonged to a cancelled drag.
                 } else {
                     let now = self.hit_path(pos);
                     let target = path.iter().rev().find(|id| {
@@ -1492,6 +1581,17 @@ impl App {
                 break;
             }
         }
+    }
+
+    /// Escape during an active drag: the drag gets [`DragPhase::Cancel`]
+    /// and ends; the key goes no further.
+    fn cancel_drag(&mut self) {
+        let Some(d) = self.input.drag.take() else {
+            return;
+        };
+        self.input.cancelled = true;
+        let pos = self.input.pointer.unwrap_or(d.last);
+        self.fire_drag(d, DragPhase::Cancel, pos, Vec2::ZERO);
     }
 
     fn fire_drag(&mut self, d: DragState, phase: DragPhase, pos: Point, delta: Vec2) {
@@ -1573,6 +1673,9 @@ impl App {
             .filter_map(|id| self.tree.nodes.get(id).and_then(|n| n.key_context.clone()))
             .collect();
         if let Some(action) = self.keymap.action_for(&ev.keystroke(), &contexts) {
+            if ev.repeat && !self.action_repeats(&action) {
+                return;
+            }
             self.dispatch_action(&action);
         }
     }

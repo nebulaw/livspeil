@@ -2274,6 +2274,7 @@ dependencies = [
  "livspeil-testkit",
  "livspeil-ui-layout",
  "livspeil-ui-theme",
+ "rustc-hash 2.1.3",
  "serde",
  "toml",
 ]
@@ -2325,6 +2326,7 @@ name = "livspeil-ui-layout"
 version = "0.0.0"
 dependencies = [
  "livspeil-testkit",
+ "rustc-hash 2.1.3",
  "taffy",
 ]
 

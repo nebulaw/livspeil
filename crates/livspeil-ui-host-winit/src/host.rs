@@ -234,9 +234,21 @@ impl Hud {
 
 const DEFAULT_INTERVAL: Duration = Duration::from_micros(16_667);
 
+/// One refresh of the display `window` is on, 60 Hz if it is unknown.
+fn refresh_interval(window: &Window) -> Duration {
+    window
+        .current_monitor()
+        .and_then(|m| m.refresh_rate_millihertz())
+        .filter(|mhz| *mhz > 0)
+        .map_or(DEFAULT_INTERVAL, |mhz| {
+            Duration::from_secs_f64(1000.0 / f64::from(mhz))
+        })
+}
+
 impl<R: SceneRenderer> Host<R> {
     /// A host for `app`; the window opens when the event loop resumes.
-    pub fn new(app: App, renderer: R, options: HostOptions) -> Self {
+    pub fn new(mut app: App, renderer: R, options: HostOptions) -> Self {
+        app.set_key_labels(livspeil_ui_core::KeyLabels::native());
         let interval = options
             .config
             .as_ref()
@@ -755,6 +767,16 @@ impl<R: SceneRenderer> Host<R> {
         }
     }
 
+    /// Follow the refresh rate of the display the window is on.
+    fn update_refresh_rate(&mut self) {
+        if let Some(gfx) = &self.gfx {
+            let interval = refresh_interval(&gfx.window);
+            if interval != self.scheduler.interval() {
+                self.scheduler.set_interval(interval);
+            }
+        }
+    }
+
     fn request_redraw(&mut self) {
         if self.pacer.want_redraw(true)
             && let Some(gfx) = &self.gfx
@@ -941,15 +963,10 @@ impl<R: SceneRenderer> ApplicationHandler<HostEvent> for Host<R> {
         match self.create_gfx(event_loop) {
             Ok(gfx) => {
                 let window = gfx.window.clone();
-                if let Some(hz) = window
-                    .current_monitor()
-                    .and_then(|m| m.refresh_rate_millihertz())
-                    .filter(|mhz| *mhz > 0)
-                {
-                    self.scheduler =
-                        FrameScheduler::new(Duration::from_secs_f64(1000.0 / f64::from(hz)));
-                }
+                self.scheduler.set_interval(refresh_interval(&window));
                 self.translator = InputTranslator::new(window.scale_factor());
+                #[allow(clippy::cast_possible_truncation)]
+                self.app.set_scale_factor(window.scale_factor() as f32);
                 self.gfx = Some(gfx);
                 self.start_frame_log();
                 self.resize(window.inner_size());
@@ -990,10 +1007,15 @@ impl<R: SceneRenderer> ApplicationHandler<HostEvent> for Host<R> {
             WindowEvent::Resized(size) => self.resize(size),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 t.set_scale(scale_factor);
+                #[allow(clippy::cast_possible_truncation)]
+                self.app.set_scale_factor(scale_factor as f32);
+                self.update_refresh_rate();
                 // A Resized event with the new physical size follows; force
                 // a full repaint for the new pixel density meanwhile.
                 self.app.request_frame();
             }
+            // The window may now be on another display.
+            WindowEvent::Moved(_) => self.update_refresh_rate(),
             WindowEvent::Occluded(occluded) => self.pacer.set_occluded(occluded),
             WindowEvent::Focused(focused) => t.focused(focused, now, out),
             WindowEvent::ModifiersChanged(m) => t.modifiers_changed(m.state()),

@@ -13,6 +13,8 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Fast hashing of integer ids in the hot maps (MIT or Apache-2.0).
+rustc-hash = "2.1"
 livspeil-ui-layout = { path = "../livspeil-ui-layout" }
 livspeil-ui-theme = { path = "../livspeil-ui-theme" }
 serde = { version = "1", features = ["derive"] }
