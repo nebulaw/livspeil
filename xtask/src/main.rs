@@ -5,12 +5,18 @@
 
 use std::process::{Command, ExitCode, Stdio};
 
+mod api;
+
 const HELP: &str = "\
 cargo xtask <task>
 
 TASKS:
-    check    fmt --check, clippy -D warnings, tests, then license checks when
-             the tools are installed (cargo-deny, reuse)
+    check    fmt --check, the API indexes are up to date, clippy -D
+             warnings, tests, then license checks when the tools are
+             installed (cargo-deny, reuse)
+    api      Write docs/api/<crate>.md, an index of each library crate's
+             public API (signatures and first doc sentences); `api --check`
+             only reports what is out of date
     fmt      Format the whole workspace
     test     Run all tests
     bench    Run all benchmarks (release mode, criterion); extra arguments
@@ -38,6 +44,7 @@ fn main() -> ExitCode {
     let task = std::env::args().nth(1);
     let ok = match task.as_deref() {
         Some("check") => check(),
+        Some("api") => api::run(std::env::args().nth(2).as_deref() == Some("--check")),
         Some("fmt") => run("cargo", &["fmt", "--all"]),
         Some("test") => run("cargo", &["test", "--workspace"]),
         Some("bench") => bench(),
@@ -82,6 +89,7 @@ fn main() -> ExitCode {
 
 fn check() -> bool {
     run("cargo", &["fmt", "--all", "--", "--check"])
+        && api::run(true)
         && run(
             "cargo",
             &[
