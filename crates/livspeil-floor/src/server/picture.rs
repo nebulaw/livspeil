@@ -255,28 +255,26 @@ impl Layout {
         }
         Some(())
     }
+}
 
-    /// The part of the buffer to show, in buffer pixels: `wanted` (the
-    /// window geometry) inside the buffer, or the whole buffer. `None`
-    /// when they do not meet.
-    pub(crate) fn crop(&self, wanted: Option<(i32, i32, i32, i32)>) -> Option<Crop> {
-        let (x, y, w, h) = wanted.unwrap_or((0, 0, self.width, self.height));
-        let size = |v: i32| v.unsigned_abs();
-        let a = Area::clipped(
-            x.into(),
-            y.into(),
-            w.into(),
-            h.into(),
-            size(self.width),
-            size(self.height),
-        );
-        (!a.is_empty()).then_some(Crop {
-            x: a.x,
-            y: a.y,
-            width: a.width,
-            height: a.height,
-        })
-    }
+/// The part of a `size` buffer to show, in buffer pixels: `wanted` inside
+/// it, or all of it. `None` when they do not meet.
+pub(crate) fn crop_of(size: (i32, i32), wanted: Option<(i32, i32, i32, i32)>) -> Option<Crop> {
+    let (x, y, w, h) = wanted.unwrap_or((0, 0, size.0, size.1));
+    let a = Area::clipped(
+        x.into(),
+        y.into(),
+        w.into(),
+        h.into(),
+        size.0.max(0).unsigned_abs(),
+        size.1.max(0).unsigned_abs(),
+    );
+    (!a.is_empty()).then_some(Crop {
+        x: a.x,
+        y: a.y,
+        width: a.width,
+        height: a.height,
+    })
 }
 
 /// A rectangle inside a buffer, in pixels.
@@ -352,7 +350,7 @@ mod tests {
         for (i, b) in bytes.iter_mut().enumerate() {
             *b = u8::try_from(i).expect("small");
         }
-        let crop = layout.crop(Some((1, 0, 5, 5))).expect("meets");
+        let crop = crop_of((3, 2), Some((1, 0, 5, 5))).expect("meets");
         assert_eq!(
             crop,
             Crop {
@@ -394,13 +392,13 @@ mod tests {
         assert_eq!(&picture.pixels[..8], &[0; 8]);
         assert_eq!(&picture.pixels[8..], &[20, 21, 22, 23, 24, 25, 26, 27]);
         assert!(layout.copy(area, &bytes[..4], &mut picture).is_none());
-        assert!(layout.crop(Some((5, 5, 2, 2))).is_none());
+        assert!(crop_of((3, 2), Some((5, 5, 2, 2))).is_none());
     }
 
     #[test]
     fn a_packed_buffer_is_read_in_one_piece() {
         let layout = Layout::check(64, 0, 4, 4, 16, Format::Argb8888).expect("valid");
-        let crop = layout.crop(None).expect("whole");
+        let crop = crop_of((4, 4), None).expect("whole");
         let rows = Area {
             x: 0,
             y: 1,

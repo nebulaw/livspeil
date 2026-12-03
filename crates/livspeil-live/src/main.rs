@@ -204,12 +204,9 @@ fn nested(
         .ok_or("the Wayland server has no socket")?
         .to_owned();
     println!("WAYLAND_DISPLAY={socket}");
-    let mut children = Children::default();
-    for cmd in spawn {
-        if let Err(e) = children.spawn(cmd, &socket) {
-            eprintln!("livspeil-live: cannot start {cmd:?}: {e}");
-        }
-    }
+    // They start once the window's GPU is known (see `start_when_ready`).
+    let children = Children::default();
+    nested.start_when_ready(spawn.to_vec(), children.clone());
     let options = options
         .surfaces(nested.pictures())
         .on_wake(&waker, move |app| nested.pump(app));

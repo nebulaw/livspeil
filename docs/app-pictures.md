@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 How a Wayland app's picture gets from its memory to Live's screen
 (`livspeil wake --nested`), what Hyprland does for the same, what we took
-from it, and what comes next. Decision D90; spec slices N1b and N2.
+from it, and what comes next. Decisions D90 and D91; spec slices N1b and N2.
 
 ## The path
 
@@ -67,21 +67,17 @@ Source read at tag `v0.57.2` (the version installed here).
 | Upload | Texture kept while the size stays, only damaged rectangles uploaded (`protocols/types/SurfaceState.cpp:59`, `render/gl/GLTexture.cpp:144`) | The same, with one bounding rectangle per frame |
 | Byte order | GL formats take B, G, R, A as it is; XRGB marked opaque | `Bgra8Unorm`; XRGB through an opaque pipeline |
 | Frame callbacks | Sent after a monitor's frame, to visible windows (`render/Renderer.cpp:2799`) | Sent when a frame showed the window; hidden windows get none |
-| GPU apps | DMA-BUF imported with no copy (`protocols/LinuxDMABUF.cpp`), explicit sync (`protocols/DRMSyncobj.cpp`) | **Not yet.** GPU apps fall back to drawing on the CPU (llvmpipe) into shared memory: alacritty, browsers and GL/Vulkan apps pay for it |
+| GPU apps | DMA-BUF imported with no copy (`protocols/LinuxDMABUF.cpp`), explicit sync (`protocols/DRMSyncobj.cpp`) | DMA-BUF imported with no copy into the UI's Vulkan device (D91), a cut window copied on the GPU; implicit sync only, explicit sync next |
 | Scale | `wp_fractional_scale_v1` (`protocols/FractionalScale.cpp:80`), `preferred_buffer_scale` rounded up (`desktop/view/WLSurface.cpp:218`), viewporter | The same |
 | Closing windows | Animated from a snapshot of the last frame | Wayland windows animate out empty |
 | Screen | Output damage tracking, direct scanout, VRR, tearing control | Not relevant nested; they belong to `--session` |
 
 ## Next, in order
 
-1. **DMA-BUF (N2).** The biggest one left: GPU apps draw on the GPU and
-   Live shows their buffers with no copy. `linux-dmabuf-v1` v4 with
-   feedback naming the render node (`VK_EXT_physical_device_drm`), import
-   into the UI's Vulkan device through D88's crate
-   (`VK_EXT_external_memory_dma_buf`, `VK_EXT_image_drm_format_modifier`,
-   all offered by the NVIDIA 620.73 driver here), one texture per app
-   buffer kept while the buffer lives, released when the GPU is done with
-   it. Then `linux-drm-syncobj-v1`: NVIDIA needs explicit sync.
+1. **Explicit sync (N2b)**: `linux-drm-syncobj-v1` (Smithay's
+   `drm_syncobj`, in the Floor), if implicit sync proves unreliable with
+   NVIDIA's driver: a commit waits on its acquire point, and a release
+   point is signalled when Live gives the buffer back.
 2. **A snapshot for closing**: keep a closing window's last texture for its
    close animation.
 3. **`wp_presentation`, `fifo-v1`, `commit-timing-v1`**, for video and
@@ -93,9 +89,26 @@ Also to decide: a memory budget for pictures (one whole picture per
 window is kept, at most 8192 by 8192 pixels, 256 MB), and whether size
 animations stretch a picture as Hyprland does.
 
+## GPU buffers (N2)
+
+GPU apps (alacritty, browsers, GTK 4, Vulkan apps) used to fall back to
+drawing on the CPU (Mesa's llvmpipe), because no `linux-dmabuf-v1` was
+offered. Now the Floor offers it with the layouts Live's Vulkan device
+imports (28 on the RTX 5070 Ti here: ARGB, XRGB, ABGR, XBGR 8888 in
+NVIDIA's single-plane modifiers and linear), and its render node
+(226:128). A buffer is imported once (`livspeil-gpu-interop`, D88) and
+drawn as it is; when the window geometry cuts it (an app drawing its own
+shadows), the window's part is copied on the GPU. It goes back to its
+app once nothing shows it and the GPU work that read it is done.
+
 ## Not verified
 
 None of this has run on a real display: the tests drive real Wayland
 clients over socket pairs (plan, section N), and the opaque pipeline was
 checked on a headless GPU. Scales other than 1 have not been seen on a
-real monitor.
+real monitor. The GPU path was checked headless on the RTX 5070 Ti: a
+linear DMA-BUF imported reads back its pixels, a tiled one imports, and
+GBM buffers go from a client through the Floor into Live's picture
+source and back (N36). Not checked: real GPU apps, and whether
+implicit sync is enough on NVIDIA (a torn or half-drawn frame would say
+it is not).

@@ -31,11 +31,19 @@
 //! `wp_viewporter`; a picture's logical size comes from its buffer scale
 //! and viewport.
 //!
-//! Not served yet: DMA-BUF (`linux-dmabuf` is not advertised, clients use
-//! `wl_shm`; GPU clients fall back to drawing on the CPU), popups
-//! (dismissed at once with `popup_done`), the pictures of subsurfaces
-//! (only a toplevel's main surface is shown), clipboard, layer-shell,
-//! XWayland, buffer transforms.
+//! GPU buffers (D91): once Live says what its GPU imports
+//! ([`ToFloor::Dmabuf`]), `linux-dmabuf-v1` v4 is offered with those
+//! single-plane layouts and Live's render node as the main device. A
+//! buffer in another layout is refused when made. A commit of one waits
+//! until the client's GPU finished drawing it (its file polls readable:
+//! implicit sync), then goes to Live by number, its plane only the first
+//! time ([`FromFloor::Buffer`]); it is released only when Live says
+//! ([`ToFloor::Release`]), and a destroyed one is forgotten.
+//!
+//! Not served yet: explicit sync (`linux-drm-syncobj-v1`), multi-plane
+//! buffers, popups (dismissed at once with `popup_done`), the pictures of
+//! subsurfaces (only a toplevel's main surface is shown), clipboard,
+//! layer-shell, XWayland, buffer transforms.
 
 mod picture;
 mod shm;
@@ -104,6 +112,19 @@ pub enum FromFloor {
         /// The picture.
         picture: Picture,
     },
+    /// A window committed a GPU buffer (DMA-BUF): show it. Its
+    /// `wl_buffer` stays the client's until Live sends
+    /// [`ToFloor::Release`] with its id; the plane comes the first time
+    /// an id is sent (and again after [`ToFloor::Dmabuf`] is sent anew).
+    Buffer {
+        /// The window.
+        window: WindowId,
+        /// The buffer.
+        buffer: GpuBuffer,
+    },
+    /// The client destroyed GPU buffer `id`: no other commit will name
+    /// it. What Live made of it may go once nothing shows it.
+    Forget(u64),
     /// A window asks for the person's attention (`xdg_activation`).
     Attention(WindowId),
     /// A window is gone: its client destroyed or unmapped it.
@@ -113,6 +134,39 @@ pub enum FromFloor {
     Disconnected(ClientKey),
     /// The server stopped and will send nothing more.
     Stopped(String),
+}
+
+/// A GPU buffer committed by a window.
+#[derive(Debug)]
+pub struct GpuBuffer {
+    /// The buffer's number, the same each time it is committed while it
+    /// lives.
+    pub id: u64,
+    /// Its DMA-BUF, the first time `id` is sent.
+    pub plane: Option<DmabufPlane>,
+    /// Its size in pixels.
+    pub size: (u32, u32),
+    /// The part that is the window (its geometry), in pixels.
+    pub crop: Area,
+    /// The window's size in logical pixels.
+    pub logical: (u32, u32),
+    /// Its alpha means nothing (an X format).
+    pub opaque: bool,
+}
+
+/// The one plane of a DMA-BUF.
+#[derive(Debug)]
+pub struct DmabufPlane {
+    /// A file of the plane's memory (the server's own copy).
+    pub fd: std::os::fd::OwnedFd,
+    /// DRM format (`fourcc`).
+    pub format: u32,
+    /// DRM format modifier.
+    pub modifier: u64,
+    /// Where the plane starts in the file.
+    pub offset: u32,
+    /// Bytes from one row to the next.
+    pub stride: u32,
 }
 
 /// Which edges of a window touch a neighbour or the area's edge.
@@ -238,8 +292,22 @@ pub enum ToFloor {
         picture: Option<Picture>,
     },
     /// Live lost the window's picture (its textures were made again): send
-    /// it again whole.
+    /// it again whole, or its GPU buffer again with its plane.
     Resend(WindowId),
+    /// What Live's GPU imports: `linux-dmabuf-v1` is offered with these
+    /// layouts (DRM format and modifier) and this render node (`dev_t`)
+    /// as the device clients should draw on. Sent again (after Live's
+    /// device was made again), every GPU buffer's plane is sent again.
+    /// Without it clients have only `wl_shm`.
+    Dmabuf {
+        /// The render node.
+        render_node: u64,
+        /// The layouts.
+        layouts: Vec<(u32, u64)>,
+    },
+    /// Live is done with GPU buffer `id` (nothing shows it and its GPU
+    /// work finished): the client may draw into it again.
+    Release(u64),
     /// The output: its size in logical pixels and its scale (pixels per
     /// logical pixel, Live's). Clients are told the scale to draw at.
     Output {

@@ -18,6 +18,7 @@ use livspeil_live::{Blank, Live, Mounted, TITLE_BAR, mount};
 use livspeil_ui_core::{
     App, InputEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerKind, TestHost,
 };
+use livspeil_ui_host_winit::wgpu;
 use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
 use livspeil_ui_text::FontSystem;
@@ -541,6 +542,213 @@ fn n34_apps_draw_at_lives_scale_and_show_at_their_logical_size() {
 }
 
 #[test]
+fn n35_a_gpu_buffer_replaced_before_any_frame_drew_it_goes_back_at_once() {
+    use std::os::fd::AsFd;
+    const ARGB: u32 = 0x3432_5241;
+    let mut fx = fx();
+    // What Live's picture source tells the Floor once its GPU is known.
+    fx.nested.sender().send(ToFloor::Dmabuf {
+        render_node: (226 << 8) | 128,
+        layouts: vec![(ARGB, 0)],
+    });
+    let i = fx.open("one");
+    // The fixture redraws once with shared memory after Live configures
+    // it: let it, so that only GPU buffers follow.
+    for _ in 0..5 {
+        fx.host_frame();
+    }
+    let store = fx.nested.store();
+    let window = WindowId(1);
+    let (a, b) = (tempfile_of(480 * 300 * 4), tempfile_of(480 * 300 * 4));
+    let qh = fx.clients[i].queue.handle();
+    let first = fx.clients[i]
+        .client
+        .attach_dmabuf(&qh, a.as_fd(), 480, 300, 480 * 4, ARGB, 0)
+        .expect("dmabuf");
+    fx.until("the first waits", |fx| {
+        fx.nested.store().borrow().gpu_waiting(window).is_some()
+    });
+    let first_id = store.borrow().gpu_waiting(window);
+    let second = fx.clients[i]
+        .client
+        .attach_dmabuf(&qh, b.as_fd(), 480, 300, 480 * 4, ARGB, 0)
+        .expect("dmabuf");
+    fx.until("the second waits", |fx| {
+        let waiting = fx.nested.store().borrow().gpu_waiting(window);
+        waiting.is_some() && waiting != first_id
+    });
+    let (first, second) = (
+        wayland_client::Proxy::id(&first),
+        wayland_client::Proxy::id(&second),
+    );
+    fx.until("the first is back", |fx| {
+        fx.client(i).released.contains(&first)
+    });
+    assert!(!fx.client(i).released.contains(&second), "the second waits");
+    assert_eq!(store.borrow().size(window), Some((480, 300)));
+}
+
+/// A Vulkan adapter and device that import DMA-BUFs, with their instance,
+/// or `None` (the GPU test is skipped).
+fn gpu() -> Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        force_fallback_adapter: false,
+        compatible_surface: None,
+        apply_limit_buckets: false,
+    }))
+    .ok()?;
+    let feature = wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;
+    if !adapter.features().contains(feature) {
+        eprintln!(
+            "SKIPPING: {} cannot import DMA-BUFs",
+            adapter.get_info().name
+        );
+        return None;
+    }
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features: feature,
+        ..wgpu::DeviceDescriptor::default()
+    }))
+    .ok()?;
+    Some((instance, adapter, device, queue))
+}
+
+#[test]
+fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    use std::os::fd::AsFd;
+    const ARGB: u32 = 0x3432_5241;
+    let Some((instance, adapter, device, queue)) = gpu() else {
+        return;
+    };
+    let Ok(node) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/dri/renderD128")
+    else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx();
+    // The host made its device: the picture source tells the Floor what
+    // it imports (before any client starts).
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("one");
+    let window = WindowId(1);
+    let request = SurfaceRequest {
+        id: 1,
+        width: 480,
+        height: 300,
+    };
+    // A frame of the host: the picture source takes what waits.
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown.is_some()
+    };
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let buffer = || {
+        gbm.create_buffer_object::<()>(
+            480,
+            300,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer")
+    };
+    let store = fx.nested.store();
+    let commit = |fx: &mut Fx, bo: &gbm::BufferObject<()>| {
+        let fd = bo.fd().expect("fd");
+        let qh = fx.clients[i].queue.handle();
+        fx.clients[i]
+            .client
+            .attach_dmabuf(
+                &qh,
+                fd.as_fd(),
+                480,
+                300,
+                bo.stride(),
+                ARGB,
+                u64::from(bo.modifier()),
+            )
+            .expect("dmabuf")
+    };
+    let (a, b, c) = (buffer(), buffer(), buffer());
+    let first = commit(&mut fx, &a);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while store.borrow().shows_gpu(window).is_none() {
+        assert!(Instant::now() < deadline, "never shown");
+        assert!(frame(&mut fx, &mut pictures) || store.borrow().gpu_waiting(window).is_some());
+    }
+    let first_id = store.borrow().shows_gpu(window);
+    assert!(
+        frame(&mut fx, &mut pictures),
+        "drawn from the imported texture"
+    );
+    // Another buffer: shown as it is; the first goes back once the GPU
+    // is done with it.
+    let second = commit(&mut fx, &b);
+    let first = wayland_client::Proxy::id(&first);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !fx.client(i).released.contains(&first) {
+        assert!(Instant::now() < deadline, "the first never back");
+        frame(&mut fx, &mut pictures);
+    }
+    assert_ne!(
+        store.borrow().shows_gpu(window),
+        first_id,
+        "the second shown"
+    );
+    assert!(store.borrow().shows_gpu(window).is_some());
+    assert!(
+        !fx.client(i)
+            .released
+            .contains(&wayland_client::Proxy::id(&second)),
+        "the second is not back while shown"
+    );
+
+    // A window geometry that cuts the buffer: its part is copied, and the
+    // buffer goes back at once, as does the second.
+    fx.clients[i].client.set_geometry(10, 10, 460, 280);
+    let third = commit(&mut fx, &c);
+    let (second, third) = (
+        wayland_client::Proxy::id(&second),
+        wayland_client::Proxy::id(&third),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(fx.client(i).released.contains(&second) && fx.client(i).released.contains(&third)) {
+        assert!(Instant::now() < deadline, "the second and third never back");
+        assert!(frame(&mut fx, &mut pictures), "the copy is drawn");
+    }
+    assert_eq!(
+        store.borrow().shows_gpu(window),
+        None,
+        "a copy, not the buffer"
+    );
+    assert_eq!(store.borrow().size(window), Some((460, 280)));
+}
+
+#[test]
 fn n28_the_pointer_reaches_the_content_and_leaves_at_the_title_bar() {
     let mut fx = fx();
     let i = fx.open("one");
@@ -579,7 +787,9 @@ fn n29_a_shown_picture_answers_the_frame_callback() {
 
 /// A file of `len` bytes, already unlinked.
 fn tempfile_of(len: u64) -> std::fs::File {
-    let path = std::env::temp_dir().join(format!("livspeil-live-test-{}", std::process::id()));
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("livspeil-live-test-{}-{n}", std::process::id()));
     let f = std::fs::OpenOptions::new()
         .read(true)
         .write(true)

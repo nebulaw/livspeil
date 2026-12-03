@@ -3,6 +3,7 @@
 
 //! The server's state, its protocol handlers and its loop.
 
+use std::collections::{HashMap, HashSet};
 use std::os::unix::net::UnixStream;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -10,10 +11,11 @@ use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant};
 
 use smithay::{
+    backend::allocator::{Buffer as _, Format as DrmFormat, Fourcc, Modifier, dmabuf::Dmabuf},
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
-    delegate_compositor, delegate_data_device, delegate_fractional_scale, delegate_output,
-    delegate_seat, delegate_viewporter, delegate_xdg_activation, delegate_xdg_decoration,
-    delegate_xdg_shell,
+    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fractional_scale,
+    delegate_output, delegate_seat, delegate_viewporter, delegate_xdg_activation,
+    delegate_xdg_decoration, delegate_xdg_shell,
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::{KeyboardTarget, Keycode, XkbConfig},
@@ -33,16 +35,21 @@ use smithay::{
         },
         wayland_server::{
             Client, Display, DisplayHandle, Resource,
-            backend::{ClientData, ClientId, DisconnectReason},
+            backend::{ClientData, ClientId, DisconnectReason, ObjectId},
             protocol::{wl_buffer::WlBuffer, wl_seat::WlSeat, wl_surface::WlSurface},
         },
     },
     utils::{Serial, SerialCounter, Transform},
     wayland::{
+        buffer::BufferHandler,
         compositor::{
             BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, Damage,
-            SurfaceAttributes, SurfaceData, TraversalAction, get_parent, send_surface_state,
-            with_states, with_surface_tree_downward,
+            SurfaceAttributes, SurfaceData, TraversalAction, add_blocker, add_pre_commit_hook,
+            get_parent, send_surface_state, with_states, with_surface_tree_downward,
+        },
+        dmabuf::{
+            DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
+            get_dmabuf,
         },
         fractional_scale::{
             FractionalScaleHandler, FractionalScaleManagerState, with_fractional_scale,
@@ -67,10 +74,11 @@ use smithay::{
     },
 };
 
-use super::picture::{Area, Crop, Picture};
+use super::picture::{Area, Crop, Picture, crop_of};
 use super::shm::{self, ReadError};
 use super::{
-    ClientKey, Edges, FromFloor, Mods, Outbox, ServerError, ServerOptions, ToFloor, WindowId,
+    ClientKey, DmabufPlane, Edges, FromFloor, GpuBuffer, Mods, Outbox, ServerError, ServerOptions,
+    ToFloor, WindowId,
 };
 
 /// Frame callbacks a surface may keep waiting; older ones are answered at
@@ -130,6 +138,8 @@ struct Window {
     held: Option<(WlBuffer, Area)>,
     /// The next picture is read whole (it was unmapped).
     whole: bool,
+    /// The GPU buffer last committed, while it lives.
+    gpu: Option<WlBuffer>,
     /// The configure sent and not answered yet, and when.
     configured: Option<(Serial, Instant)>,
     /// The size last sent.
@@ -164,6 +174,17 @@ pub(crate) struct ServerState {
     scratch: Vec<u8>,
     /// The last lending's number.
     next_lend: u64,
+    dmabuf: DmabufState,
+    /// The `linux-dmabuf-v1` global, once Live said what it imports.
+    dmabuf_global: Option<DmabufGlobal>,
+    /// The layouts Live imports.
+    layouts: HashSet<(u32, u64)>,
+    /// GPU buffers by number, while they live, and their numbers.
+    gpu: HashMap<u64, WlBuffer>,
+    gpu_ids: HashMap<ObjectId, u64>,
+    /// Numbers whose plane Live was sent.
+    gpu_sent: HashSet<u64>,
+    next_gpu: u64,
     handle: LoopHandle<'static, Data>,
     windows: Vec<Window>,
     next_window: u64,
@@ -353,9 +374,14 @@ struct View {
 /// viewport (`wp_viewporter`: a source rectangle, a destination size) make
 /// the surface's logical size; the window geometry, in logical pixels,
 /// is the part shown.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn view_of(surface: &WlSurface, buffer: &WlBuffer) -> Option<View> {
     let layout = shm::layout(buffer)?;
+    view_at(surface, (layout.width, layout.height), layout.opaque())
+}
+
+/// How a `size` buffer committed on `surface` is shown (see [`view_of`]).
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn view_at(surface: &WlSurface, size: (i32, i32), opaque: bool) -> Option<View> {
     let (geometry, scale, viewport) = with_states(surface, |states| {
         let geometry = states
             .cached_state
@@ -371,7 +397,7 @@ fn view_of(surface: &WlSurface, buffer: &WlBuffer) -> Option<View> {
         (geometry, scale.clamp(1, 8), viewport)
     });
     let s = f64::from(scale);
-    let (bw, bh) = (f64::from(layout.width), f64::from(layout.height));
+    let (bw, bh) = (f64::from(size.0), f64::from(size.1));
     // The source, in buffer pixels.
     let (sx, sy, sw, sh) = match viewport.src {
         Some(r) => (r.loc.x * s, r.loc.y * s, r.size.w * s, r.size.h * s),
@@ -399,18 +425,16 @@ fn view_of(surface: &WlSurface, buffer: &WlBuffer) -> Option<View> {
         None => (0.0, 0.0, lw, lh),
     };
     let px = |v: f64| v.round().clamp(-1e9, 1e9) as i32;
-    let crop = layout.crop(Some((
-        px(sx + gx * rx),
-        px(sy + gy * ry),
-        px(gw * rx),
-        px(gh * ry),
-    )))?;
+    let crop = crop_of(
+        size,
+        Some((px(sx + gx * rx), px(sy + gy * ry), px(gw * rx), px(gh * ry))),
+    )?;
     let logical = |v: u32, r: f64| ((f64::from(v) / r).round() as u32).max(1);
     Some(View {
         crop,
         logical: (logical(crop.width, rx), logical(crop.height, ry)),
         offset: (px(gx), px(gy)),
-        opaque: layout.opaque(),
+        opaque,
     })
 }
 
@@ -469,6 +493,13 @@ impl ServerState {
             _viewporter: ViewporterState::new::<ServerState>(dh),
             scratch: Vec::new(),
             next_lend: 0,
+            dmabuf: DmabufState::new(),
+            dmabuf_global: None,
+            layouts: HashSet::new(),
+            gpu: HashMap::new(),
+            gpu_ids: HashMap::new(),
+            gpu_sent: HashSet::new(),
+            next_gpu: 0,
             handle,
             windows: Vec::new(),
             next_window: 1,
@@ -596,6 +627,15 @@ impl ServerState {
                 resizing,
             } => self.configure(window, size, (activated, maximized, resizing), tiled),
             ToFloor::Resend(window) => self.resend(window),
+            ToFloor::Dmabuf {
+                render_node,
+                layouts,
+            } => self.offer_dmabuf(render_node, layouts),
+            ToFloor::Release(id) => {
+                if let Some(buffer) = self.gpu.get(&id) {
+                    buffer.release();
+                }
+            }
             ToFloor::Close(window) => {
                 if let Some(w) = self.window(window) {
                     w.toplevel.send_close();
@@ -906,7 +946,20 @@ impl ServerState {
         let Some(w) = self.windows.iter_mut().find(|w| w.id == window) else {
             return;
         };
-        if w.lent.is_some() || !w.mapped {
+        if !w.mapped {
+            return;
+        }
+        if let Some(buffer) = w.gpu.clone() {
+            if buffer.is_alive() {
+                let surface = w.toplevel.wl_surface().clone();
+                if let Some(id) = self.gpu_ids.get(&buffer.id()).copied() {
+                    self.gpu_sent.remove(&id);
+                }
+                self.show_gpu(&surface, window, &buffer);
+            }
+            return;
+        }
+        if w.lent.is_some() {
             return;
         }
         if let Some(mut picture) = w.picture.take() {
@@ -915,6 +968,101 @@ impl ServerState {
             picture.lend = self.next_lend;
             w.lent = Some(picture.lend);
             self.out.send(FromFloor::Picture { window, picture });
+        }
+    }
+
+    /// Send Live GPU `buffer`, committed on `surface` by `window`: its
+    /// number, its plane the first time, and how it is shown. It is not
+    /// released: Live says when it is done with it.
+    fn show_gpu(&mut self, surface: &WlSurface, window: WindowId, buffer: &WlBuffer) {
+        let Ok(dmabuf) = get_dmabuf(buffer) else {
+            return;
+        };
+        let size = dmabuf.size();
+        let format = dmabuf.format();
+        let opaque = matches!(format.code, Fourcc::Xrgb8888 | Fourcc::Xbgr8888);
+        let Some(view) = view_at(surface, (size.w, size.h), opaque) else {
+            return;
+        };
+        let id = match self.gpu_ids.get(&buffer.id()) {
+            Some(&id) => id,
+            None => {
+                self.next_gpu += 1;
+                let id = self.next_gpu;
+                self.gpu_ids.insert(buffer.id(), id);
+                self.gpu.insert(id, buffer.clone());
+                id
+            }
+        };
+        let plane = if self.gpu_sent.contains(&id) {
+            None
+        } else {
+            let fd = dmabuf
+                .handles()
+                .next()
+                .and_then(|fd| fd.try_clone_to_owned().ok());
+            let (Some(fd), Some(offset), Some(stride)) =
+                (fd, dmabuf.offsets().next(), dmabuf.strides().next())
+            else {
+                return;
+            };
+            self.gpu_sent.insert(id);
+            Some(DmabufPlane {
+                fd,
+                format: format.code as u32,
+                modifier: u64::from(format.modifier),
+                offset,
+                stride,
+            })
+        };
+        let crop = view.crop;
+        if let Some(w) = self.windows.iter_mut().find(|w| w.id == window) {
+            w.offset = view.offset;
+        }
+        self.out.send(FromFloor::Buffer {
+            window,
+            buffer: GpuBuffer {
+                id,
+                plane,
+                size: (size.w.max(0).unsigned_abs(), size.h.max(0).unsigned_abs()),
+                crop: Area {
+                    x: crop.x,
+                    y: crop.y,
+                    width: crop.width,
+                    height: crop.height,
+                },
+                logical: view.logical,
+                opaque,
+            },
+        });
+    }
+
+    /// Offer `linux-dmabuf-v1` with `layouts` on `render_node` (the
+    /// first time; later only the planes are sent again, Live's device
+    /// having been made again).
+    fn offer_dmabuf(&mut self, render_node: u64, layouts: Vec<(u32, u64)>) {
+        self.gpu_sent.clear();
+        if self.dmabuf_global.is_some() {
+            return;
+        }
+        let formats: Vec<DrmFormat> = layouts
+            .iter()
+            .filter_map(|&(code, modifier)| {
+                Some(DrmFormat {
+                    code: Fourcc::try_from(code).ok()?,
+                    modifier: Modifier::from(modifier),
+                })
+            })
+            .collect();
+        match DmabufFeedbackBuilder::new(render_node, formats).build() {
+            Ok(feedback) => {
+                let global = self
+                    .dmabuf
+                    .create_global_with_default_feedback::<ServerState>(&self.dh, &feedback);
+                self.dmabuf_global = Some(global);
+                self.layouts = layouts.into_iter().collect();
+            }
+            Err(e) => tracing::warn!("floor server: no dmabuf feedback: {e}"),
         }
     }
 
@@ -1064,6 +1212,41 @@ impl CompositorHandler for ServerState {
         }
     }
 
+    fn new_surface(&mut self, surface: &WlSurface) {
+        // A GPU buffer is used once the client's GPU finished drawing it
+        // (implicit sync: its file polls readable then); until then the
+        // commit waits.
+        add_pre_commit_hook::<Self, _>(surface, |state, _dh, surface| {
+            let dmabuf = with_states(surface, |states| {
+                let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+                match attributes.pending().buffer.as_ref() {
+                    Some(BufferAssignment::NewBuffer(buffer)) => get_dmabuf(buffer).cloned().ok(),
+                    _ => None,
+                }
+            });
+            let Some(dmabuf) = dmabuf else {
+                return;
+            };
+            let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ) else {
+                // Already done.
+                return;
+            };
+            let Some(client) = surface.client() else {
+                return;
+            };
+            let inserted = state.handle.insert_source(source, move |(), _, data| {
+                let dh = data.state.dh.clone();
+                data.state
+                    .client_compositor_state(&client)
+                    .blocker_cleared(&mut data.state, &dh);
+                Ok(())
+            });
+            if inserted.is_ok() {
+                add_blocker(surface, blocker);
+            }
+        });
+    }
+
     fn commit(&mut self, surface: &WlSurface) {
         let root = root_of(surface);
         Self::release_children(&root);
@@ -1095,8 +1278,27 @@ impl CompositorHandler for ServerState {
         }
         let (assignment, damage) = take_commit(&root);
         match assignment {
+            Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
+                let w = &mut self.windows[index];
+                w.gpu = Some(buffer.clone());
+                let id = w.id;
+                if !w.mapped {
+                    let Ok(dmabuf) = get_dmabuf(&buffer) else {
+                        return;
+                    };
+                    let size = dmabuf.size();
+                    let Some(view) = view_at(&root, (size.w, size.h), false) else {
+                        return;
+                    };
+                    self.windows[index].mapped = true;
+                    let opened = self.opened(index, view.logical);
+                    self.out.send(opened);
+                }
+                self.show_gpu(&root, id, &buffer);
+            }
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 let w = &mut self.windows[index];
+                w.gpu = None;
                 if w.lent.is_some() {
                     // Live has the picture: this buffer waits, the one it
                     // replaces is let go, and what both changed is read.
@@ -1115,6 +1317,7 @@ impl CompositorHandler for ServerState {
             }
             Some(BufferAssignment::Removed) => {
                 let w = &mut self.windows[index];
+                w.gpu = None;
                 if let Some((buffer, _)) = w.held.take() {
                     buffer.release();
                 }
@@ -1189,6 +1392,7 @@ impl XdgShellHandler for ServerState {
             lent: None,
             held: None,
             whole: false,
+            gpu: None,
             configured: None,
             sent_size: None,
             acked: None,
@@ -1273,6 +1477,47 @@ impl FractionalScaleHandler for ServerState {
     }
 }
 delegate_fractional_scale!(ServerState);
+
+impl BufferHandler for ServerState {
+    fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
+        if let Some(id) = self.gpu_ids.remove(&buffer.id()) {
+            self.gpu.remove(&id);
+            self.gpu_sent.remove(&id);
+            self.out.send(FromFloor::Forget(id));
+        }
+    }
+}
+
+impl DmabufHandler for ServerState {
+    fn dmabuf_state(&mut self) -> &mut DmabufState {
+        &mut self.dmabuf
+    }
+
+    fn dmabuf_imported(
+        &mut self,
+        _global: &DmabufGlobal,
+        dmabuf: Dmabuf,
+        notifier: ImportNotifier,
+    ) {
+        // One plane, in a layout Live said it imports, within the size
+        // limit: anything else is refused here, before the client draws
+        // into it.
+        let format = dmabuf.format();
+        let size = dmabuf.size();
+        let ok = dmabuf.num_planes() == 1
+            && self
+                .layouts
+                .contains(&(format.code as u32, u64::from(format.modifier)))
+            && (1..=super::MAX_SIDE).contains(&size.w)
+            && (1..=super::MAX_SIDE).contains(&size.h);
+        if ok {
+            let _ = notifier.successful::<ServerState>();
+        } else {
+            notifier.failed();
+        }
+    }
+}
+delegate_dmabuf!(ServerState);
 delegate_viewporter!(ServerState);
 
 impl XdgDecorationHandler for ServerState {

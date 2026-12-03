@@ -169,15 +169,38 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 - `livspeil_floor::server`
 
 ```rust
-/// Programs started for the nested desktop; stopped when it closes.
-#[derive(Debug, Default)]
+/// Draws the pictures of Wayland windows for the host.
+pub struct Pictures { /* private fields */ }
+// impl Debug, SurfaceSource
+
+/// The pictures of Wayland windows lent by the Floor, until the host draws them and gives them back.
+#[derive(Debug)]
+pub struct Store { /* private fields */ }
+impl Store {
+    /// The number of the GPU buffer waiting for `window`, if one is.
+    pub fn gpu_waiting(&self, window: WindowId) -> Option<u64>;
+    /// The GPU buffer `window` shows as it is, if it does (not a copy).
+    pub fn shows_gpu(&self, window: WindowId) -> Option<u64>;
+    /// The size of the latest picture of `window` in logical pixels, if it has had one.
+    pub fn size(&self, window: WindowId) -> Option<(u32, u32)>;
+    /// The size of the picture waiting for `window`, if one is.
+    pub fn waiting(&self, window: WindowId) -> Option<(u32, u32)>;
+    /// Whether `window` has had a picture and is not gone.
+    pub fn has(&self, window: WindowId) -> bool;
+    /// Take the picture waiting for `window`.
+    pub fn take(&mut self, window: WindowId) -> Option<Picture>;
+    /// A frame showed `window`: its client may draw again.
+    pub fn shown(&self, window: WindowId, picture: Option<Picture>);
+}
+
+/// Programs started for the nested desktop; stopped when the last handle to them goes (clones share them).
+#[derive(Clone, Debug, Default)]
 pub struct Children(_);
 // (and private fields)
 impl Children {
     /// Start `cmd` through `sh -c` as a client of the socket `socket`: `WAYLAND_DISPLAY` is set to it, and the parent's display (`WAYLAND_SOCKET`, `DISPLAY` for X11) is removed so the program cannot open on the desktop Live runs in.
     pub fn spawn(&mut self, cmd: &str, socket: &str) -> std::io::Result<()>;
 }
-// impl Drop
 
 /// Live's side of the Floor: reads its messages and routes them.
 pub struct Nested { /* private fields */ }
@@ -189,6 +212,8 @@ impl Nested {
         options: ServerOptions,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Nested, ServerError>;
+    /// Start `commands` as clients of the socket once the host's picture source knows what the GPU imports, so that they are offered `linux-dmabuf-v1` from the start; they are kept in `children`.
+    pub fn start_when_ready(&self, commands: Vec<String>, children: Children);
     /// The socket's name for `WAYLAND_DISPLAY`.
     pub fn socket_name(&self) -> Option<&str>;
     /// A sender for messages to the Floor.
@@ -203,24 +228,4 @@ impl Nested {
     pub fn pump(&mut self, app: &mut App);
 }
 // impl Debug
-
-/// The pictures of Wayland windows lent by the Floor, until the host draws them and gives them back.
-#[derive(Debug)]
-pub struct Store { /* private fields */ }
-impl Store {
-    /// The size of the latest picture of `window` in logical pixels, if it has had one.
-    pub fn size(&self, window: WindowId) -> Option<(u32, u32)>;
-    /// The size of the picture waiting for `window`, if one is.
-    pub fn waiting(&self, window: WindowId) -> Option<(u32, u32)>;
-    /// Whether `window` has had a picture and is not gone.
-    pub fn has(&self, window: WindowId) -> bool;
-    /// Take the picture waiting for `window`.
-    pub fn take(&mut self, window: WindowId) -> Option<Picture>;
-    /// A frame showed `window`: its client may draw again.
-    pub fn shown(&self, window: WindowId, picture: Option<Picture>);
-}
-
-/// Draws the pictures of Wayland windows for the host: each window has a texture of its own on the UI's device (`Bgra8Unorm`: the pixels are uploaded as the client wrote them), and only the part of a picture that changed is uploaded (`queue.wr...
-pub struct Pictures { /* private fields */ }
-// impl Debug, SurfaceSource
 ```

@@ -9,6 +9,7 @@
 
 use std::{
     fs::{File, OpenOptions},
+    os::fd::AsFd,
     os::unix::net::UnixStream,
     sync::mpsc::Receiver,
     time::{Duration, Instant},
@@ -573,6 +574,171 @@ fn n47_only_the_picture_lent_last_ends_the_lending() {
     assert_eq!(grey(&given, 1, 1), 50);
     let next = fx.show(window, lent + 1);
     assert_eq!(grey(&next, 1, 1), 60);
+}
+
+/// DRM `ARGB8888` and the linear modifier.
+const ARGB: u32 = 0x3432_5241;
+const LINEAR: u64 = 0;
+
+/// The fixture with `linux-dmabuf-v1` offered for `layouts` before the
+/// client connects, as Live does once its GPU is known.
+fn fx_offering(layouts: Vec<(u32, u64)>) -> Fx {
+    let (server, rx) = server();
+    server.send(ToFloor::Dmabuf {
+        render_node: (226 << 8) | 128,
+        layouts,
+    });
+    let (client, queue) = client_of(&server, ClientConfig::default());
+    Fx {
+        server,
+        rx,
+        log: Vec::new(),
+        client,
+        queue,
+        broken: false,
+    }
+}
+
+/// The GPU buffers sent so far, without their planes: (window, id, has a
+/// plane, size, crop, logical).
+type Sent = (WindowId, u64, bool, (u32, u32), Area, (u32, u32));
+
+fn gpu_sent(fx: &Fx) -> Vec<Sent> {
+    fx.log
+        .iter()
+        .filter_map(|m| match m {
+            FromFloor::Buffer { window, buffer } => Some((
+                *window,
+                buffer.id,
+                buffer.plane.is_some(),
+                buffer.size,
+                buffer.crop,
+                buffer.logical,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn n50_without_lives_gpu_there_is_no_dmabuf() {
+    let mut fx = fx();
+    fx.opened();
+    assert!(fx.client.dmabuf.is_none());
+}
+
+#[test]
+fn n51_a_gpu_buffer_is_sent_once_with_its_plane_and_released_when_live_says() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    assert!(fx.client.dmabuf.is_some(), "offered");
+    let f = file(480 * 300 * 4);
+    let qh = fx.queue.handle();
+    let buffer = fx
+        .client
+        .attach_dmabuf(&qh, f.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
+    let plane = fx.log.iter().find_map(|m| match m {
+        FromFloor::Buffer { buffer, .. } => buffer
+            .plane
+            .as_ref()
+            .map(|p| (p.format, p.modifier, p.offset, p.stride)),
+        _ => None,
+    });
+    assert_eq!(plane, Some((ARGB, LINEAR, 0, 480 * 4)));
+    let first = gpu_sent(&fx)[0];
+    assert_eq!(
+        first,
+        (
+            window,
+            first.1,
+            true,
+            (480, 300),
+            Area::whole(480, 300),
+            (480, 300)
+        )
+    );
+    // Committed again: the same number, no plane; never released by the
+    // server itself.
+    fx.client.attach(&buffer, 480, 300);
+    while gpu_sent(&fx).len() < 2 {
+        fx.step();
+    }
+    let second = gpu_sent(&fx)[1];
+    assert_eq!((second.1, second.2), (first.1, false));
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert!(
+        fx.client.released.is_empty(),
+        "the client's until Live says"
+    );
+    fx.server.send(ToFloor::Release(first.1));
+    let id = wayland_client::Proxy::id(&buffer);
+    fx.until(|c| c.released.contains(&id));
+}
+
+#[test]
+fn n52_a_layout_live_does_not_import_is_refused() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    fx.opened();
+    let f = file(64 * 64 * 4);
+    let qh = fx.queue.handle();
+    // A tiled modifier Live did not offer.
+    let _ = fx
+        .client
+        .attach_dmabuf(&qh, f.as_fd(), 64, 64, 256, ARGB, 0x0300_0000_0060_6014);
+    fx.expect(|m| matches!(m, FromFloor::Disconnected(_)).then_some(()));
+    assert!(gpu_sent(&fx).is_empty());
+}
+
+#[test]
+fn n53_a_destroyed_gpu_buffer_is_forgotten() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    fx.opened();
+    let f = file(480 * 300 * 4);
+    let qh = fx.queue.handle();
+    let buffer = fx
+        .client
+        .attach_dmabuf(&qh, f.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
+    let id = gpu_sent(&fx)[0].1;
+    buffer.destroy();
+    let forgot = fx.expect(|m| match m {
+        FromFloor::Forget(id) => Some(*id),
+        _ => None,
+    });
+    assert_eq!(forgot, id);
+}
+
+#[test]
+fn n54_after_lives_device_is_made_again_planes_are_sent_again() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    let f = file(480 * 300 * 4);
+    let qh = fx.queue.handle();
+    let buffer = fx
+        .client
+        .attach_dmabuf(&qh, f.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
+    // Live made its device again: it offers again and asks for the window.
+    fx.server.send(ToFloor::Dmabuf {
+        render_node: (226 << 8) | 128,
+        layouts: vec![(ARGB, LINEAR)],
+    });
+    fx.server.send(ToFloor::Resend(window));
+    while gpu_sent(&fx).len() < 2 {
+        fx.step();
+    }
+    assert!(gpu_sent(&fx)[1].2, "the plane again, unasked by a commit");
+    fx.client.attach(&buffer, 480, 300);
+    while gpu_sent(&fx).len() < 3 {
+        fx.step();
+    }
+    assert!(!gpu_sent(&fx)[2].2, "then not again");
 }
 
 /// A client that sends `bad` is cut off, and the server takes the next.
