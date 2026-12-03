@@ -28,8 +28,8 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-desk/tests/invariants.rs` | Z                        |
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
 | `crates/livspeil-live/tests/goldens.rs`    | J50 (pictures)           |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47 (the Floor) |
-| `crates/livspeil-live/tests/nested.rs`     | N20 to N34 (nested Live) |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N54 (the Floor) |
+| `crates/livspeil-live/tests/nested.rs`     | N20 to N36 (nested Live; N36 on this machine's GPU) |
 
 The area in the tests is 1200 by 800, so tiles lie inside
 (8, 8, 1184, 784) with 8 px gaps.
@@ -267,7 +267,7 @@ expected no fading at all.
 ## N. Nested: real Wayland clients (Linux)
 
 Real clients (the Floor's test client, `floor-test-client`) over socket
-pairs, with the Floor's server on its own thread; for N20 to N34 Live's
+pairs, with the Floor's server on its own thread; for N20 to N36 Live's
 desktop and views run in a test host too. No display, GPU or compositor.
 
 | Id  | Situation                                                         | Expected                                                                                  |
@@ -296,6 +296,11 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N45 | Output at scale 2; the client draws 960 by 600 at buffer scale 2  | It is told 2 and 240/120; the picture is 960 by 600 pixels, 480 by 300 logical            |
 | N46 | Output at 1.5; the client draws 720 by 450 through a viewport to 480 by 300 | It is told 180/120 and 2; the picture is 720 by 450 pixels, 480 by 300 logical      |
 | N47 | Frame done without the picture, and an older picture given back   | Neither ends the lending: the next commit waits until the lent picture comes back        |
+| N50 | Live has not said what its GPU imports                           | No `linux-dmabuf-v1`                                                                      |
+| N51 | Offered (ARGB linear); a DMA-BUF committed, then committed again  | Sent with its plane (format, modifier, offset, stride), size, whole crop; again by number only; released only when Live says |
+| N52 | A layout Live did not offer                                       | Refused: the client is cut off, nothing sent                                              |
+| N53 | The client destroys a DMA-BUF it committed                        | Live is told to forget its number                                                         |
+| N54 | Live offers again (its device was made again) and asks for the window | The buffer is sent again with its plane; the next commit without                     |
 | N20 | A toplevel maps                                                   | A Live window with its title and app id, its size plus the 36 px title bar, focused       |
 | N21 | It retitles                                                       | The Live window's title changes                                                           |
 | N22 | Opened, filled, restored, tiled                                   | Configured to the content (rect without title bar) each time; activated; maximized when filled; tiled on a tiling workspace |
@@ -311,10 +316,12 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N32 | Drag a Wayland window's right edge 80 px in four steps, let go | Each step tells the client the size the pointer gives, resizing; the window is placed only on letting go, and the client is told that size without resizing |
 | N33 | Drag its right edge 100 px; Live draws before the app does; then the app draws | The content grows, the old picture stays at its size (not stretched); the new picture is laid out at the new size |
 | N34 | Live's scale becomes 2; the client draws 960 by 600 at buffer scale 2 | It is told 2 and 240/120; the window and its picture stay 480 by 300 logical (960 by 600 pixels) |
+| N35 | Two DMA-BUFs committed before any frame drew the first            | The first goes back to the client at once, the second waits; the window has the buffer's size |
+| N36 | On this machine's GPU: GBM DMA-BUFs through the Floor into Live's picture source; a second; then a window geometry that cuts the third | The first is imported and drawn as it is, goes back once the second is shown and the GPU is done; the third's part is copied, the second and third go back, the window is the geometry's size (skipped without a Vulkan device that imports DMA-BUFs) |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
-cases of M28 to M41 with real apps.
+cases of M28 to M44 with real apps.
 
 ## Z. Guarantees under random use
 
@@ -364,7 +371,7 @@ windows' tiles too. The desktop needed no change for it.
 ## M. For the owner, in a real window
 
 These are about feel and look, which tests cannot judge. Run the release
-build: `cargo run --release -p livspeil-live` (M28 to M41:
+build: `cargo run --release -p livspeil-live` (M28 to M44:
 `cargo run --release -p livspeil-live -- --nested --spawn foot`, on Linux).
 
 | Id  | Try                                                                                              | Look for                                                                                | My tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -410,6 +417,9 @@ build: `cargo run --release -p livspeil-live` (M28 to M41:
 | M39 | Type fast and scroll a long file in foot and in alacritty; watch `top` for `livspeil-live` and the app | Smooth; Live's CPU stays low while typing (only changed rows are copied). Alacritty itself may use a lot of CPU: it draws on the CPU until DMA-BUF (N2) |  |
 | M40 | Resize alacritty quickly by its corner; then slowly                                            | It follows as fast as it can draw, never lags behind after you stop, never stretched     |  |
 | M41 | Optional, on a scaled monitor (Hyprland `monitor=...,1.5`): run nested foot and a GTK app        | Text is sharp, not blurry; windows have the same size as at scale 1                     |  |
+| M42 | `--spawn alacritty`; type, scroll a long file; watch `top`                                    | Alacritty draws on the GPU now: its CPU use is a fraction of before; no flicker, no torn or half-drawn frames |  |
+| M43 | `--spawn "vkcube --wsi wayland"` (vulkan-tools)                                                 | A spinning cube, smooth; the terminal it was started from names the NVIDIA GPU, not llvmpipe |  |
+| M44 | A GTK 4 app (`gtk4-demo`) and resize it                                                        | It draws on the GPU; its own shadows are cut off (only the window is shown); resizing as in M40 |  |
 
 Follow-up to the notes above (2026-12-03):
 

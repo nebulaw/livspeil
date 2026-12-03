@@ -26,6 +26,8 @@ livspeil-ui-widgets = { path = "../livspeil-ui-widgets" }
 # through the Floor, which is Linux only.
 [target.'cfg(target_os = "linux")'.dependencies]
 livspeil-floor = { path = "../livspeil-floor" }
+# Client DMA-BUFs imported into the UI's GPU device (D88).
+livspeil-gpu-interop = { path = "../livspeil-gpu-interop" }
 
 [dev-dependencies]
 livspeil-ui-render = { path = "../livspeil-ui-render" }
@@ -34,6 +36,9 @@ livspeil-ui-shot = { path = "../livspeil-ui-shot" }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 smithay-client-toolkit = { version = "0.19", default-features = false }
 wayland-client = "0.31"
+# The GPU path on this machine's GPU (N36): a device, and DMA-BUFs to show.
+pollster = "1"
+gbm = { version = "0.18", default-features = false }
 
 [lints]
 workspace = true

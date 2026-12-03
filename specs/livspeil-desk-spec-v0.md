@@ -416,7 +416,7 @@ One piece of work each, on `main` when the checks pass.
   resize asked by the client (`xdg_toplevel.move`) are ignored, and a
   client cannot fill or fullscreen itself (it is sent its current state).
   Tested headless with real clients over socket pairs (plan, section N);
-  not yet tried by the owner with real apps (M28 to M41).
+  not yet tried by the owner with real apps (M28 to M44).
 
 - **N1b: pictures and scale (D90).** Built (2026-12-03), after a look at
   how Hyprland 0.57.2 does it (`docs/app-pictures.md`). Each window has
@@ -439,12 +439,25 @@ One piece of work each, on `main` when the checks pass.
   scale and viewport and is the window's size, so a client drawing at
   Live's scale is shown one pixel for one. Next: DMA-BUF (N2).
 
-- **N2: DMA-BUF.** `linux-dmabuf-v1` (v4, feedback naming the render
-  node), imported into the UI's Vulkan device (D88's crate:
-  `VK_EXT_external_memory_dma_buf`, `VK_EXT_image_drm_format_modifier`),
-  one texture per client buffer, released when the GPU is done with it;
-  then `linux-drm-syncobj-v1` (explicit sync). Until then GPU clients fall
-  back to drawing on the CPU (Mesa's llvmpipe) into `wl_shm`.
+- **N2: DMA-BUF (D91).** Built (2026-12-04). `livspeil-gpu-interop` (D88,
+  the one crate allowed `unsafe`) asks the UI's Vulkan device which
+  single-plane layouts of ARGB, XRGB, ABGR and XBGR 8888 it imports as
+  sampled, copyable images, and its render node; and imports a DMA-BUF
+  as a `wgpu::Texture` through wgpu-hal's `texture_from_dmabuf_fd`,
+  refusing a plane shorter than its layout says. The host asks for
+  `VULKAN_EXTERNAL_MEMORY_DMA_BUF` (`SurfaceSource::needs`); once the
+  device exists, Live tells the Floor (`ToFloor::Dmabuf`), which offers
+  `linux-dmabuf-v1` v4 with that feedback, and only then are `--spawn`
+  clients started. A commit of a DMA-BUF waits for the client's GPU
+  (implicit sync, the file polls readable); Live gets it by number
+  (`FromFloor::Buffer`, the plane the first time), imports it once, and
+  draws it as it is, or copies the window's part on the GPU when the
+  geometry cuts it. A buffer goes back (`ToFloor::Release`) once nothing
+  shows it and the GPU work that read it is done (`on_submitted_work_done`);
+  one replaced before any frame drew it goes back at once; a destroyed one
+  is let go when no longer shown (`FromFloor::Forget`). Not done: explicit
+  sync (`linux-drm-syncobj-v1`, N2b), queue family ownership and image
+  layouts (crate docs), multi-plane (video) formats.
 
 - **L1: one window.** `livspeil-desk` with surfaces, the default layers,
   focus, the command bus and policy, tested headless. In the app, one

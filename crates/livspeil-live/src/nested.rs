@@ -28,26 +28,30 @@ use std::sync::mpsc::Receiver;
 
 use livspeil_desk::{ClientId, Launch, Refused, Reply, Request, Size, SurfaceId, limits};
 use livspeil_floor::server::{
-    ClientKey, Edges, FloorSender, FromFloor, Mods, Picture, Server, ServerError, ServerOptions,
-    ToFloor, WindowId,
+    ClientKey, Edges, FloorSender, FromFloor, Mods, Server, ServerError, ServerOptions, ToFloor,
+    WindowId,
 };
 use livspeil_ui_core::{
     App, Element, EventCx, KeyEvent, Model, Modifiers, MouseButton, PointerEvent, PointerKind,
     ScrollDelta, div,
 };
-use livspeil_ui_host_winit::wgpu;
-use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource, SurfaceTexture};
 use livspeil_ui_theme::Theme;
 
 use crate::client::{Client, ClientEvent, Configure, Outbox};
 use crate::frame::TITLE_BAR;
 use crate::live::Live;
 
+pub use crate::pictures::{Pictures, Store};
 pub use livspeil_floor::server;
 
-/// Programs started for the nested desktop; stopped when it closes.
+/// Programs started for the nested desktop; stopped when the last handle
+/// to them goes (clones share them).
+#[derive(Clone, Debug, Default)]
+pub struct Children(Rc<RefCell<Running>>);
+
+/// The processes started, stopped when the last [`Children`] goes.
 #[derive(Debug, Default)]
-pub struct Children(Vec<std::process::Child>);
+struct Running(Vec<std::process::Child>);
 
 impl Children {
     /// Start `cmd` through `sh -c` as a client of the socket `socket`:
@@ -65,12 +69,12 @@ impl Children {
             .env_remove("WAYLAND_SOCKET")
             .env_remove("DISPLAY")
             .spawn()?;
-        self.0.push(child);
+        self.0.borrow_mut().0.push(child);
         Ok(())
     }
 }
 
-impl Drop for Children {
+impl Drop for Running {
     fn drop(&mut self) {
         for child in &mut self.0 {
             let _ = child.kill();
@@ -145,6 +149,17 @@ impl Nested {
         };
         nested.sync_output(area_size(area), app.scale_factor());
         Ok(nested)
+    }
+
+    /// Start `commands` as clients of the socket once the host's picture
+    /// source knows what the GPU imports, so that they are offered
+    /// `linux-dmabuf-v1` from the start; they are kept in `children`.
+    pub fn start_when_ready(&self, commands: Vec<String>, children: Children) {
+        if let Some(socket) = self.socket_name() {
+            self.store
+                .borrow_mut()
+                .start_when_ready(commands, socket.to_owned(), children);
+        }
     }
 
     /// The socket's name for `WAYLAND_DISPLAY`.
@@ -242,6 +257,18 @@ impl Nested {
                 }
                 self.deliver(app, client, message);
             }
+            FromFloor::Buffer { window, buffer } => {
+                let resized = self.store.borrow_mut().set_gpu(window, buffer);
+                let surface = self.store.borrow().surface(window);
+                if let (true, Some(surface)) = (resized, surface) {
+                    self.live.update(app, |l, cx| {
+                        l.redraw(surface);
+                        cx.notify();
+                    });
+                }
+                app.request_frame();
+            }
+            FromFloor::Forget(id) => self.store.borrow_mut().forget(id),
             FromFloor::Retitled { window, .. }
             | FromFloor::AppId { window, .. }
             | FromFloor::Attention(window) => {
@@ -503,7 +530,11 @@ impl Client for Wayland {
                         self.send(out, Request::Destroy(surface), None);
                     }
                 }
-                FromFloor::Picture { .. } | FromFloor::Disconnected(_) | FromFloor::Stopped(_) => {}
+                FromFloor::Picture { .. }
+                | FromFloor::Buffer { .. }
+                | FromFloor::Forget(_)
+                | FromFloor::Disconnected(_)
+                | FromFloor::Stopped(_) => {}
             }
         }
     }
@@ -699,321 +730,5 @@ fn axis(delta: ScrollDelta) -> ToFloor {
             y: -f64::from(v.y),
             steps: None,
         },
-    }
-}
-
-/// The pictures of Wayland windows lent by the Floor, until the host
-/// draws them and gives them back.
-#[derive(Debug)]
-pub struct Store {
-    floor: FloorSender,
-    /// Pictures not uploaded yet.
-    fresh: HashMap<WindowId, Picture>,
-    /// Windows that have had a picture.
-    known: HashSet<WindowId>,
-    /// Windows gone since the source last looked.
-    gone: Vec<WindowId>,
-    /// The logical size of each window's latest picture.
-    sizes: HashMap<WindowId, (u32, u32)>,
-    /// The desktop's surface of each window.
-    surfaces: HashMap<WindowId, SurfaceId>,
-}
-
-impl Store {
-    fn new(floor: FloorSender) -> Self {
-        Store {
-            floor,
-            fresh: HashMap::new(),
-            known: HashSet::new(),
-            gone: Vec::new(),
-            sizes: HashMap::new(),
-            surfaces: HashMap::new(),
-        }
-    }
-
-    /// Keep `picture` for `window`. Returns whether its logical size
-    /// changed.
-    fn set(&mut self, window: WindowId, mut picture: Picture) -> bool {
-        self.known.insert(window);
-        let size = picture.logical;
-        if let Some(older) = self.fresh.remove(&window) {
-            // Not drawn yet: what it changed is still to upload.
-            picture.changed = picture.changed.union(older.changed);
-        }
-        self.fresh.insert(window, picture);
-        self.sizes.insert(window, size) != Some(size)
-    }
-
-    fn link(&mut self, window: WindowId, surface: SurfaceId) {
-        self.surfaces.insert(window, surface);
-    }
-
-    fn surface(&self, window: WindowId) -> Option<SurfaceId> {
-        self.surfaces.get(&window).copied()
-    }
-
-    /// The size of the latest picture of `window` in logical pixels, if
-    /// it has had one.
-    #[must_use]
-    pub fn size(&self, window: WindowId) -> Option<(u32, u32)> {
-        self.sizes.get(&window).copied()
-    }
-
-    fn remove(&mut self, window: WindowId) {
-        self.sizes.remove(&window);
-        self.surfaces.remove(&window);
-        self.fresh.remove(&window);
-        if self.known.remove(&window) {
-            self.gone.push(window);
-        }
-    }
-
-    /// The size of the picture waiting for `window`, if one is.
-    #[must_use]
-    pub fn waiting(&self, window: WindowId) -> Option<(u32, u32)> {
-        self.fresh.get(&window).map(|p| (p.width, p.height))
-    }
-
-    /// Whether `window` has had a picture and is not gone.
-    #[must_use]
-    pub fn has(&self, window: WindowId) -> bool {
-        self.known.contains(&window)
-    }
-
-    /// Take the picture waiting for `window`.
-    pub fn take(&mut self, window: WindowId) -> Option<Picture> {
-        self.fresh.remove(&window)
-    }
-
-    /// A frame showed `window`: its client may draw again. The picture
-    /// taken for that frame, if one was, goes back to the Floor.
-    pub fn shown(&self, window: WindowId, picture: Option<Picture>) {
-        self.floor.send(ToFloor::FrameDone { window, picture });
-    }
-
-    /// Ask the Floor for the pictures of every window that has none
-    /// waiting (the textures were lost).
-    fn resend_all(&self) {
-        for &window in &self.known {
-            if !self.fresh.contains_key(&window) {
-                self.floor.send(ToFloor::Resend(window));
-            }
-        }
-    }
-
-    fn take_gone(&mut self) -> Vec<WindowId> {
-        std::mem::take(&mut self.gone)
-    }
-}
-
-/// A window's texture.
-struct Texture {
-    view: wgpu::TextureView,
-    size: (u32, u32),
-    opaque: bool,
-    texture: wgpu::Texture,
-}
-
-/// Draws the pictures of Wayland windows for the host: each window has a
-/// texture of its own on the UI's device (`Bgra8Unorm`: the pixels are
-/// uploaded as the client wrote them), and only the part of a picture
-/// that changed is uploaded (`queue.write_texture`), all of it when the
-/// texture is new.
-pub struct Pictures {
-    store: Rc<RefCell<Store>>,
-    gpu: Option<(wgpu::Device, wgpu::Queue)>,
-    textures: HashMap<WindowId, Texture>,
-}
-
-impl std::fmt::Debug for Pictures {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Pictures")
-            .field("textures", &self.textures.len())
-            .finish_non_exhaustive()
-    }
-}
-
-impl Pictures {
-    fn new(store: Rc<RefCell<Store>>) -> Self {
-        Pictures {
-            store,
-            gpu: None,
-            textures: HashMap::new(),
-        }
-    }
-
-    fn upload(&mut self, window: WindowId, picture: &Picture) {
-        let Some((device, queue)) = &self.gpu else {
-            return;
-        };
-        let (w, h) = (picture.width, picture.height);
-        let max = device.limits().max_texture_dimension_2d;
-        if w == 0 || h == 0 || w > max || h > max {
-            self.textures.remove(&window);
-            return;
-        }
-        let reuse = self.textures.get(&window).is_some_and(|t| t.size == (w, h));
-        let area = if reuse {
-            picture.changed
-        } else {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("wayland window"),
-                size: wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Bgra8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            self.textures.insert(
-                window,
-                Texture {
-                    view,
-                    size: (w, h),
-                    opaque: picture.opaque,
-                    texture,
-                },
-            );
-            picture.whole()
-        };
-        let Some(t) = self.textures.get_mut(&window) else {
-            return;
-        };
-        t.opaque = picture.opaque;
-        let Some(copy) = Upload::of(area, (w, h)) else {
-            return;
-        };
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &t.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: copy.x,
-                    y: copy.y,
-                    z: 0,
-                },
-                aspect: wgpu::TextureAspect::All,
-            },
-            &picture.pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: copy.offset,
-                bytes_per_row: Some(w * 4),
-                rows_per_image: Some(copy.height),
-            },
-            wgpu::Extent3d {
-                width: copy.width,
-                height: copy.height,
-                depth_or_array_layers: 1,
-            },
-        );
-    }
-}
-
-/// The part of a picture to upload: where it goes in the texture, its size,
-/// and where its first pixel is in the picture's bytes (rows of the whole
-/// picture's width).
-#[derive(Debug, PartialEq, Eq)]
-struct Upload {
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-    offset: u64,
-}
-
-impl Upload {
-    /// `area` of a `size` picture, clipped to it; `None` when nothing is
-    /// left.
-    fn of(area: livspeil_floor::server::Area, size: (u32, u32)) -> Option<Upload> {
-        let (w, h) = size;
-        let x = area.x.min(w);
-        let y = area.y.min(h);
-        let width = area.width.min(w - x);
-        let height = area.height.min(h - y);
-        (width > 0 && height > 0).then(|| Upload {
-            x,
-            y,
-            width,
-            height,
-            offset: (u64::from(y) * u64::from(w) + u64::from(x)) * 4,
-        })
-    }
-}
-
-impl SurfaceSource for Pictures {
-    fn attach(&mut self, gpu: &SurfaceGpu<'_>) {
-        self.gpu = Some((gpu.device.clone(), gpu.queue.clone()));
-        self.textures.clear();
-        // Every window's picture is uploaded whole again: those waiting
-        // when they are drawn, the others when the Floor sends them.
-        self.store.borrow().resend_all();
-    }
-
-    fn picture(&mut self, _app: &mut App, request: SurfaceRequest) -> Option<SurfaceTexture> {
-        let window = WindowId(request.id);
-        let (fresh, gone) = {
-            let mut store = self.store.borrow_mut();
-            if !store.has(window) {
-                return None;
-            }
-            (store.take(window), store.take_gone())
-        };
-        for w in gone {
-            self.textures.remove(&w);
-        }
-        if let Some(picture) = &fresh {
-            self.upload(window, picture);
-        }
-        self.store.borrow().shown(window, fresh);
-        self.textures.get(&window).map(|t| SurfaceTexture {
-            view: t.view.clone(),
-            opaque: t.opaque,
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Upload;
-    use livspeil_floor::server::Area;
-
-    #[test]
-    fn only_what_changed_is_uploaded_from_where_it_is() {
-        let area = Area {
-            x: 10,
-            y: 20,
-            width: 30,
-            height: 5,
-        };
-        assert_eq!(
-            Upload::of(area, (480, 300)),
-            Some(Upload {
-                x: 10,
-                y: 20,
-                width: 30,
-                height: 5,
-                // Row 20 of 480 pixels, then 10 pixels, 4 bytes each.
-                offset: (20 * 480 + 10) * 4,
-            })
-        );
-        // Clipped to the picture; nothing when nothing is left.
-        let past = Area {
-            x: 470,
-            y: 295,
-            width: 30,
-            height: 30,
-        };
-        assert_eq!(
-            Upload::of(past, (480, 300)).map(|u| (u.width, u.height)),
-            Some((10, 5))
-        );
-        assert_eq!(Upload::of(Area::EMPTY, (480, 300)), None);
-        assert_eq!(Upload::of(Area { x: 480, ..area }, (480, 300)), None);
     }
 }

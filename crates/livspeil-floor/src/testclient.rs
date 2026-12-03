@@ -10,6 +10,7 @@
 
 use smithay_client_toolkit::reexports::protocols::wp::{
     fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1},
+    linux_dmabuf::zv1::client::{zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1},
     viewporter::client::{wp_viewport, wp_viewporter},
 };
 use smithay_client_toolkit::{
@@ -105,6 +106,11 @@ pub struct TestClient {
     pub fraction_told: Option<u32>,
     seat: Option<wl_seat::WlSeat>,
     viewporter: Option<wp_viewporter::WpViewporter>,
+    /// `linux-dmabuf-v1`, when the server offered it at connection.
+    pub dmabuf: Option<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1>,
+    /// Buffers made with [`TestClient::raw_buffer`] or
+    /// [`TestClient::attach_dmabuf`] the server released, in order.
+    pub released: Vec<wayland_client::backend::ObjectId>,
     viewport: Option<wp_viewport::WpViewport>,
     /// Kept alive: it carries the fractional scale events.
     _fractional: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
@@ -166,6 +172,9 @@ impl TestClient {
         let viewporter = globals
             .bind::<wp_viewporter::WpViewporter, _, _>(&qh, 1..=1, ())
             .ok();
+        let dmabuf = globals
+            .bind::<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, _, _>(&qh, 3..=4, ())
+            .ok();
         let fractional = globals
             .bind::<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, _, _>(
                 &qh,
@@ -204,6 +213,8 @@ impl TestClient {
             fraction_told: None,
             seat,
             viewporter,
+            dmabuf,
+            released: Vec::new(),
             viewport: None,
             _fractional: fractional,
             redraw: false,
@@ -313,6 +324,44 @@ impl TestClient {
             self.window.commit();
             self.frames_drawn += 1;
         }
+    }
+
+    /// Set the window geometry (the part of the surface that is the
+    /// window), applied with the next commit.
+    pub fn set_geometry(&self, x: u32, y: u32, width: u32, height: u32) {
+        use smithay_client_toolkit::shell::xdg::XdgSurface;
+        self.window.set_window_geometry(x, y, width, height);
+    }
+
+    /// Make a `linux-dmabuf-v1` buffer of one plane (`fd`, `stride`) of
+    /// `width` by `height`, DRM `format` and `modifier`, attach it whole and
+    /// commit. `None` without the protocol.
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach_dmabuf(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        fd: std::os::fd::BorrowedFd<'_>,
+        width: i32,
+        height: i32,
+        stride: u32,
+        format: u32,
+        modifier: u64,
+    ) -> Option<wl_buffer::WlBuffer> {
+        let dmabuf = self.dmabuf.as_ref()?;
+        let params = dmabuf.create_params(qh, ());
+        #[allow(clippy::cast_possible_truncation)]
+        params.add(fd, 0, 0, stride, (modifier >> 32) as u32, modifier as u32);
+        let buffer = params.create_immed(
+            width,
+            height,
+            format,
+            zwp_linux_buffer_params_v1::Flags::empty(),
+            qh,
+            Raw,
+        );
+        params.destroy();
+        self.attach(&buffer, width, height);
+        Some(buffer)
     }
 
     /// Attach `buffer` to the window and commit.
@@ -569,10 +618,37 @@ impl Dispatch<wl_shm_pool::WlShmPool, Raw> for TestClient {
 
 impl Dispatch<wl_buffer::WlBuffer, Raw> for TestClient {
     fn event(
-        _: &mut Self,
-        _: &wl_buffer::WlBuffer,
-        _: wl_buffer::Event,
+        state: &mut Self,
+        buffer: &wl_buffer::WlBuffer,
+        event: wl_buffer::Event,
         _: &Raw,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            state.released.push(wayland_client::Proxy::id(buffer));
+        }
+    }
+}
+
+impl Dispatch<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+        _: zwp_linux_dmabuf_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
+        _: zwp_linux_buffer_params_v1::Event,
+        _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {

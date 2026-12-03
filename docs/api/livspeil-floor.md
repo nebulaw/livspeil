@@ -418,6 +418,10 @@ pub struct TestClient {
     /// The integer scale the server last asked for (`preferred_buffer_scale`), and the exact one (in 120ths, `wp_fractional_scale_v1`).
     pub scale_told: i32,
     pub fraction_told: Option<u32>,
+    /// `linux-dmabuf-v1`, when the server offered it at connection.
+    pub dmabuf: Option<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1>,
+    /// Buffers made with [`TestClient::raw_buffer`] or [`TestClient::attach_dmabuf`] the server released, in order.
+    pub released: Vec<wayland_client::backend::ObjectId>,
 }
 // (and private fields)
 impl TestClient {
@@ -457,6 +461,19 @@ impl TestClient {
         scale: i32,
         destination: Option<(i32, i32)>,
     );
+    /// Set the window geometry (the part of the surface that is the window), applied with the next commit.
+    pub fn set_geometry(&self, x: u32, y: u32, width: u32, height: u32);
+    /// Make a `linux-dmabuf-v1` buffer of one plane (`fd`, `stride`) of `width` by `height`, DRM `format` and `modifier`, attach it whole and commit.
+    pub fn attach_dmabuf(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        fd: std::os::fd::BorrowedFd<'_>,
+        width: i32,
+        height: i32,
+        stride: u32,
+        format: u32,
+        modifier: u64,
+    ) -> Option<wl_buffer::WlBuffer>;
     /// Attach `buffer` to the window and commit.
     pub fn attach(&mut self, buffer: &wl_buffer::WlBuffer, width: i32, height: i32);
 }
@@ -608,6 +625,15 @@ pub enum FromFloor {
         /// The picture.
         picture: Picture,
     },
+    /// A window committed a GPU buffer (DMA-BUF): show it.
+    Buffer {
+        /// The window.
+        window: WindowId,
+        /// The buffer.
+        buffer: GpuBuffer,
+    },
+    /// The client destroyed GPU buffer `id`: no other commit will name it.
+    Forget(u64),
     /// A window asks for the person's attention (`xdg_activation`).
     Attention(WindowId),
     /// A window is gone: its client destroyed or unmapped it.
@@ -616,6 +642,38 @@ pub enum FromFloor {
     Disconnected(ClientKey),
     /// The server stopped and will send nothing more.
     Stopped(String),
+}
+
+/// A GPU buffer committed by a window.
+#[derive(Debug)]
+pub struct GpuBuffer {
+    /// The buffer's number, the same each time it is committed while it lives.
+    pub id: u64,
+    /// Its DMA-BUF, the first time `id` is sent.
+    pub plane: Option<DmabufPlane>,
+    /// Its size in pixels.
+    pub size: (u32, u32),
+    /// The part that is the window (its geometry), in pixels.
+    pub crop: Area,
+    /// The window's size in logical pixels.
+    pub logical: (u32, u32),
+    /// Its alpha means nothing (an X format).
+    pub opaque: bool,
+}
+
+/// The one plane of a DMA-BUF.
+#[derive(Debug)]
+pub struct DmabufPlane {
+    /// A file of the plane's memory (the server's own copy).
+    pub fd: std::os::fd::OwnedFd,
+    /// DRM format (`fourcc`).
+    pub format: u32,
+    /// DRM format modifier.
+    pub modifier: u64,
+    /// Where the plane starts in the file.
+    pub offset: u32,
+    /// Bytes from one row to the next.
+    pub stride: u32,
 }
 
 /// Which edges of a window touch a neighbour or the area's edge.
@@ -725,8 +783,17 @@ pub enum ToFloor {
         /// Its picture.
         picture: Option<Picture>,
     },
-    /// Live lost the window's picture (its textures were made again): send it again whole.
+    /// Live lost the window's picture (its textures were made again): send it again whole, or its GPU buffer again with its plane.
     Resend(WindowId),
+    /// What Live's GPU imports: `linux-dmabuf-v1` is offered with these layouts (DRM format and modifier) and this render node (`dev_t`) as the device clients should draw on.
+    Dmabuf {
+        /// The render node.
+        render_node: u64,
+        /// The layouts.
+        layouts: Vec<(u32, u64)>,
+    },
+    /// Live is done with GPU buffer `id` (nothing shows it and its GPU work finished): the client may draw into it again.
+    Release(u64),
     /// The output: its size in logical pixels and its scale (pixels per logical pixel, Live's).
     Output {
         /// Width.

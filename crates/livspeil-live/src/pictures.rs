@@ -1,0 +1,689 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The pictures of Wayland windows, from the Floor to the screen (D90).
+//!
+//! Two kinds arrive. A shared-memory picture ([`Picture`]) is lent whole
+//! by the Floor: only its changed part is uploaded into the window's
+//! texture, and it goes back with "frame done". A GPU buffer
+//! ([`GpuBuffer`], a DMA-BUF) is imported once per buffer through
+//! `livspeil-gpu-interop` and shown with no copy; when the window geometry
+//! cuts it (a client drawing its own shadows), the part shown is copied on
+//! the GPU. A GPU buffer goes back to its client ([`ToFloor::Release`])
+//! once nothing shows it and the GPU work that read it is done.
+//!
+//! [`Store`] is what the Floor's messages fill, on the UI thread;
+//! [`Pictures`] is the host's [`SurfaceSource`], which uploads, imports and
+//! answers each frame.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use livspeil_desk::SurfaceId;
+use livspeil_floor::server::{
+    Area, DmabufPlane, FloorSender, GpuBuffer, Picture, ToFloor, WindowId,
+};
+use livspeil_gpu_interop::{Dmabuf, dmabuf_support, import};
+use livspeil_ui_core::App;
+use livspeil_ui_host_winit::wgpu;
+use livspeil_ui_host_winit::{
+    DeviceNeeds, SurfaceGpu, SurfaceRequest, SurfaceSource, SurfaceTexture,
+};
+
+use crate::nested::Children;
+
+/// The pictures of Wayland windows lent by the Floor, until the host
+/// draws them and gives them back.
+#[derive(Debug)]
+pub struct Store {
+    floor: FloorSender,
+    /// Pictures not uploaded yet.
+    fresh: HashMap<WindowId, Picture>,
+    /// Windows that have had a picture.
+    known: HashSet<WindowId>,
+    /// Windows gone since the source last looked.
+    gone: Vec<WindowId>,
+    /// The logical size of each window's latest picture.
+    sizes: HashMap<WindowId, (u32, u32)>,
+    /// The desktop's surface of each window.
+    surfaces: HashMap<WindowId, SurfaceId>,
+    /// GPU buffers to show, by window, not drawn yet.
+    gpu: HashMap<WindowId, GpuBuffer>,
+    /// Planes of GPU buffers not imported yet, by buffer number.
+    planes: HashMap<u64, DmabufPlane>,
+    /// The GPU buffer each window shows as it is (not copied).
+    pub(crate) showing: HashMap<WindowId, u64>,
+    /// GPU buffers their clients destroyed since the source last looked.
+    forgotten: Vec<u64>,
+    /// Clients to start once the source knows what the GPU imports: the
+    /// commands, the socket, and where they are kept.
+    start: Option<(Vec<String>, String, Children)>,
+}
+
+impl Store {
+    pub(crate) fn new(floor: FloorSender) -> Self {
+        Store {
+            floor,
+            fresh: HashMap::new(),
+            known: HashSet::new(),
+            gone: Vec::new(),
+            sizes: HashMap::new(),
+            surfaces: HashMap::new(),
+            gpu: HashMap::new(),
+            planes: HashMap::new(),
+            showing: HashMap::new(),
+            forgotten: Vec::new(),
+            start: None,
+        }
+    }
+
+    /// Keep GPU `buffer` to show in `window` (its plane until it is
+    /// imported). A buffer it replaces before any frame drew it goes back
+    /// to its client at once. Returns whether the logical size changed.
+    pub(crate) fn set_gpu(&mut self, window: WindowId, mut buffer: GpuBuffer) -> bool {
+        self.known.insert(window);
+        if let Some(plane) = buffer.plane.take() {
+            self.planes.insert(buffer.id, plane);
+        }
+        if let Some(picture) = self.fresh.remove(&window) {
+            // A shared-memory picture not drawn: it goes back unused.
+            self.shown(window, Some(picture));
+        }
+        let size = buffer.logical;
+        let id = buffer.id;
+        if let Some(older) = self.gpu.insert(window, buffer)
+            && older.id != id
+            && self.showing.get(&window) != Some(&older.id)
+        {
+            self.floor.send(ToFloor::Release(older.id));
+        }
+        self.sizes.insert(window, size) != Some(size)
+    }
+
+    /// Take the GPU buffer waiting for `window`.
+    pub(crate) fn take_gpu(&mut self, window: WindowId) -> Option<GpuBuffer> {
+        self.gpu.remove(&window)
+    }
+
+    /// The number of the GPU buffer waiting for `window`, if one is.
+    #[must_use]
+    pub fn gpu_waiting(&self, window: WindowId) -> Option<u64> {
+        self.gpu.get(&window).map(|b| b.id)
+    }
+
+    /// The GPU buffer `window` shows as it is, if it does (not a copy).
+    #[must_use]
+    pub fn shows_gpu(&self, window: WindowId) -> Option<u64> {
+        self.showing.get(&window).copied()
+    }
+
+    /// Take the plane of GPU buffer `id`, to import it.
+    pub(crate) fn take_plane(&mut self, id: u64) -> Option<DmabufPlane> {
+        self.planes.remove(&id)
+    }
+
+    /// The client destroyed GPU buffer `id`.
+    pub(crate) fn forget(&mut self, id: u64) {
+        self.planes.remove(&id);
+        self.forgotten.push(id);
+    }
+
+    fn take_forgotten(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.forgotten)
+    }
+
+    /// Start `commands` as clients of `socket` once the source knows
+    /// what the GPU imports (so they see `linux-dmabuf-v1` from the
+    /// start), keeping them in `children`.
+    pub(crate) fn start_when_ready(
+        &mut self,
+        commands: Vec<String>,
+        socket: String,
+        children: Children,
+    ) {
+        self.start = Some((commands, socket, children));
+    }
+
+    fn start_clients(&mut self) {
+        if let Some((commands, socket, mut children)) = self.start.take() {
+            for cmd in commands {
+                if let Err(e) = children.spawn(&cmd, &socket) {
+                    eprintln!("livspeil-live: cannot start {cmd:?}: {e}");
+                }
+            }
+        }
+    }
+
+    /// Send `message` to the Floor.
+    fn send(&self, message: ToFloor) {
+        self.floor.send(message);
+    }
+
+    /// Keep `picture` for `window`. Returns whether its logical size
+    /// changed.
+    pub(crate) fn set(&mut self, window: WindowId, mut picture: Picture) -> bool {
+        self.known.insert(window);
+        let size = picture.logical;
+        if let Some(older) = self.fresh.remove(&window) {
+            // Not drawn yet: what it changed is still to upload.
+            picture.changed = picture.changed.union(older.changed);
+        }
+        if let Some(buffer) = self.gpu.remove(&window)
+            && self.showing.get(&window) != Some(&buffer.id)
+        {
+            self.floor.send(ToFloor::Release(buffer.id));
+        }
+        self.fresh.insert(window, picture);
+        self.sizes.insert(window, size) != Some(size)
+    }
+
+    pub(crate) fn link(&mut self, window: WindowId, surface: SurfaceId) {
+        self.surfaces.insert(window, surface);
+    }
+
+    pub(crate) fn surface(&self, window: WindowId) -> Option<SurfaceId> {
+        self.surfaces.get(&window).copied()
+    }
+
+    /// The size of the latest picture of `window` in logical pixels, if
+    /// it has had one.
+    #[must_use]
+    pub fn size(&self, window: WindowId) -> Option<(u32, u32)> {
+        self.sizes.get(&window).copied()
+    }
+
+    pub(crate) fn remove(&mut self, window: WindowId) {
+        self.sizes.remove(&window);
+        self.surfaces.remove(&window);
+        self.fresh.remove(&window);
+        if let Some(buffer) = self.gpu.remove(&window)
+            && self.showing.get(&window) != Some(&buffer.id)
+        {
+            self.floor.send(ToFloor::Release(buffer.id));
+        }
+        if self.known.remove(&window) {
+            self.gone.push(window);
+        }
+    }
+
+    /// The size of the picture waiting for `window`, if one is.
+    #[must_use]
+    pub fn waiting(&self, window: WindowId) -> Option<(u32, u32)> {
+        self.fresh.get(&window).map(|p| (p.width, p.height))
+    }
+
+    /// Whether `window` has had a picture and is not gone.
+    #[must_use]
+    pub fn has(&self, window: WindowId) -> bool {
+        self.known.contains(&window)
+    }
+
+    /// Take the picture waiting for `window`.
+    pub fn take(&mut self, window: WindowId) -> Option<Picture> {
+        self.fresh.remove(&window)
+    }
+
+    /// A frame showed `window`: its client may draw again. The picture
+    /// taken for that frame, if one was, goes back to the Floor.
+    pub fn shown(&self, window: WindowId, picture: Option<Picture>) {
+        self.floor.send(ToFloor::FrameDone { window, picture });
+    }
+
+    /// Ask the Floor for the pictures of every window that has none
+    /// waiting (the textures were lost).
+    pub(crate) fn resend_all(&self) {
+        for &window in &self.known {
+            if !self.fresh.contains_key(&window) && !self.gpu.contains_key(&window) {
+                self.floor.send(ToFloor::Resend(window));
+            }
+        }
+    }
+
+    pub(crate) fn take_gone(&mut self) -> Vec<WindowId> {
+        std::mem::take(&mut self.gone)
+    }
+}
+
+/// A window's texture.
+struct Texture {
+    view: wgpu::TextureView,
+    size: (u32, u32),
+    opaque: bool,
+    texture: wgpu::Texture,
+}
+
+/// A GPU buffer made a texture.
+struct Imported {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    opaque: bool,
+}
+
+/// Draws the pictures of Wayland windows for the host. A shared-memory
+/// picture goes into a texture of the window's own (`Bgra8Unorm`: the
+/// pixels as the client wrote them), only the part that changed
+/// (`queue.write_texture`), all of it when the texture is new. A GPU
+/// buffer is imported once and drawn as it is, or its window's part copied
+/// into the window's texture when the geometry cuts it.
+pub struct Pictures {
+    store: Rc<RefCell<Store>>,
+    gpu: Option<(wgpu::Device, wgpu::Queue)>,
+    textures: HashMap<WindowId, Texture>,
+    /// GPU buffers imported, by number.
+    imported: HashMap<u64, Imported>,
+    /// GPU buffers destroyed by their clients but still shown.
+    forgotten: HashSet<u64>,
+    /// GPU buffers that failed to import (said once).
+    refused: HashSet<u64>,
+}
+
+impl std::fmt::Debug for Pictures {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pictures")
+            .field("textures", &self.textures.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Pictures {
+    pub(crate) fn new(store: Rc<RefCell<Store>>) -> Self {
+        Pictures {
+            store,
+            gpu: None,
+            textures: HashMap::new(),
+            imported: HashMap::new(),
+            forgotten: HashSet::new(),
+            refused: HashSet::new(),
+        }
+    }
+
+    /// The texture of `window`, made anew unless it already has this
+    /// size and format; also whether it is new. `None` when the size is
+    /// out of the device's range.
+    fn window_texture(
+        &mut self,
+        window: WindowId,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+    ) -> Option<(&mut Texture, bool)> {
+        let (device, _) = self.gpu.as_ref()?;
+        let (w, h) = size;
+        let max = device.limits().max_texture_dimension_2d;
+        if w == 0 || h == 0 || w > max || h > max {
+            self.textures.remove(&window);
+            return None;
+        }
+        let reuse = self
+            .textures
+            .get(&window)
+            .is_some_and(|t| t.size == size && t.texture.format() == format);
+        if !reuse {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("wayland window"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            self.textures.insert(
+                window,
+                Texture {
+                    view,
+                    size,
+                    opaque: false,
+                    texture,
+                },
+            );
+        }
+        self.textures.get_mut(&window).map(|t| (t, !reuse))
+    }
+
+    fn upload(&mut self, window: WindowId, picture: &Picture) {
+        let Some((_, queue)) = self.gpu.clone() else {
+            return;
+        };
+        let (w, h) = (picture.width, picture.height);
+        let Some((t, new)) = self.window_texture(window, (w, h), wgpu::TextureFormat::Bgra8Unorm)
+        else {
+            return;
+        };
+        let area = if new {
+            picture.whole()
+        } else {
+            picture.changed
+        };
+        t.opaque = picture.opaque;
+        let Some(copy) = Upload::of(area, (w, h)) else {
+            return;
+        };
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &t.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: copy.x,
+                    y: copy.y,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &picture.pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: copy.offset,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(copy.height),
+            },
+            wgpu::Extent3d {
+                width: copy.width,
+                height: copy.height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
+/// The part of a picture to upload: where it goes in the texture, its size,
+/// and where its first pixel is in the picture's bytes (rows of the whole
+/// picture's width).
+#[derive(Debug, PartialEq, Eq)]
+struct Upload {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    offset: u64,
+}
+
+impl Upload {
+    /// `area` of a `size` picture, clipped to it; `None` when nothing is
+    /// left.
+    fn of(area: livspeil_floor::server::Area, size: (u32, u32)) -> Option<Upload> {
+        let (w, h) = size;
+        let x = area.x.min(w);
+        let y = area.y.min(h);
+        let width = area.width.min(w - x);
+        let height = area.height.min(h - y);
+        (width > 0 && height > 0).then(|| Upload {
+            x,
+            y,
+            width,
+            height,
+            offset: (u64::from(y) * u64::from(w) + u64::from(x)) * 4,
+        })
+    }
+}
+
+impl Pictures {
+    /// Give GPU buffer `id` back to its client now: nothing read it.
+    fn release_now(&self, id: u64) {
+        self.store.borrow().send(ToFloor::Release(id));
+    }
+
+    /// Give GPU buffer `id` back once the GPU work submitted so far (every
+    /// frame that drew it, a copy from it) is done; let go of its texture
+    /// if its client destroyed it.
+    fn release_after_gpu(&mut self, id: u64) {
+        if let Some((_, queue)) = &self.gpu {
+            let floor = self.store.borrow().floor.clone();
+            queue.on_submitted_work_done(move || floor.send(ToFloor::Release(id)));
+        } else {
+            self.release_now(id);
+        }
+        if self.forgotten.remove(&id) {
+            self.imported.remove(&id);
+        }
+    }
+
+    /// Show GPU `buffer` in `window`: import it the first time, then draw
+    /// it as it is, or copy the window's part when its geometry cuts it.
+    /// What the window showed before goes back to its client.
+    fn show_gpu(&mut self, window: WindowId, buffer: &GpuBuffer) {
+        let Some((device, queue)) = self.gpu.clone() else {
+            self.release_now(buffer.id);
+            return;
+        };
+        let id = buffer.id;
+        if !self.imported.contains_key(&id) {
+            let plane = self.store.borrow_mut().take_plane(id);
+            let Some(plane) = plane else {
+                // Its plane went with a device made again: ask again.
+                self.release_now(id);
+                self.store.borrow().send(ToFloor::Resend(window));
+                return;
+            };
+            let dmabuf = Dmabuf {
+                fd: plane.fd,
+                format: plane.format,
+                modifier: plane.modifier,
+                width: buffer.size.0,
+                height: buffer.size.1,
+                offset: plane.offset,
+                stride: plane.stride,
+            };
+            match import(&device, dmabuf) {
+                Ok(imported) => {
+                    let view = imported
+                        .texture
+                        .create_view(&wgpu::TextureViewDescriptor::default());
+                    self.imported.insert(
+                        id,
+                        Imported {
+                            texture: imported.texture,
+                            view,
+                            opaque: imported.opaque,
+                        },
+                    );
+                }
+                Err(e) => {
+                    if self.refused.insert(id) {
+                        eprintln!("livspeil-live: a GPU buffer of window {}: {e}", window.0);
+                    }
+                    self.release_now(id);
+                    return;
+                }
+            }
+        }
+        let before = self.store.borrow_mut().showing.remove(&window);
+        let whole = buffer.crop == Area::whole(buffer.size.0, buffer.size.1);
+        if whole {
+            self.store.borrow_mut().showing.insert(window, id);
+            self.textures.remove(&window);
+        } else {
+            self.copy(window, id, buffer.crop, &device, &queue);
+            self.release_after_gpu(id);
+        }
+        if let Some(old) = before
+            && old != id
+        {
+            self.release_after_gpu(old);
+        }
+    }
+
+    /// Copy `crop` of imported buffer `id` into `window`'s texture.
+    fn copy(
+        &mut self,
+        window: WindowId,
+        id: u64,
+        crop: Area,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) {
+        let Some(source) = self.imported.get(&id) else {
+            return;
+        };
+        let (texture, format, opaque) = (
+            source.texture.clone(),
+            source.texture.format(),
+            source.opaque,
+        );
+        let Some((t, _)) = self.window_texture(window, (crop.width, crop.height), format) else {
+            return;
+        };
+        t.opaque = opaque;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("window part"),
+        });
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: crop.x,
+                    y: crop.y,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            t.texture.as_image_copy(),
+            wgpu::Extent3d {
+                width: crop.width,
+                height: crop.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([encoder.finish()]);
+    }
+}
+
+impl SurfaceSource for Pictures {
+    fn needs(&self) -> DeviceNeeds {
+        DeviceNeeds {
+            features: wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF,
+            limits: None,
+        }
+    }
+
+    fn attach(&mut self, gpu: &SurfaceGpu<'_>) {
+        self.gpu = Some((gpu.device.clone(), gpu.queue.clone()));
+        self.textures.clear();
+        self.imported.clear();
+        self.forgotten.clear();
+        let mut store = self.store.borrow_mut();
+        // What the old device showed is nobody's now.
+        let shown: Vec<u64> = store.showing.drain().map(|(_, id)| id).collect();
+        for id in shown {
+            store.send(ToFloor::Release(id));
+        }
+        // Clients draw on the GPU when it imports their buffers; they are
+        // told before any starts.
+        match dmabuf_support(gpu.adapter, gpu.device) {
+            Some(support) => store.send(ToFloor::Dmabuf {
+                render_node: support.render_node,
+                layouts: support
+                    .layouts
+                    .iter()
+                    .map(|l| (l.format, l.modifier))
+                    .collect(),
+            }),
+            None => eprintln!(
+                "livspeil-live: the GPU cannot take DMA-BUFs; apps draw on the CPU (wl_shm)"
+            ),
+        }
+        // Every window's picture comes again whole: those waiting when they
+        // are drawn, the others when the Floor sends them.
+        store.resend_all();
+        store.start_clients();
+    }
+
+    fn picture(&mut self, _app: &mut App, request: SurfaceRequest) -> Option<SurfaceTexture> {
+        let window = WindowId(request.id);
+        let (fresh, gpu, gone, forgotten) = {
+            let mut store = self.store.borrow_mut();
+            if !store.has(window) {
+                return None;
+            }
+            (
+                store.take(window),
+                store.take_gpu(window),
+                store.take_gone(),
+                store.take_forgotten(),
+            )
+        };
+        for w in gone {
+            self.textures.remove(&w);
+            let shown = self.store.borrow_mut().showing.remove(&w);
+            if let Some(id) = shown {
+                self.release_after_gpu(id);
+            }
+        }
+        for id in forgotten {
+            let shown = self.store.borrow().showing.values().any(|&s| s == id);
+            if shown {
+                self.forgotten.insert(id);
+            } else {
+                self.imported.remove(&id);
+            }
+        }
+        if let Some(buffer) = &gpu {
+            self.show_gpu(window, buffer);
+        }
+        if let Some(picture) = &fresh {
+            self.upload(window, picture);
+            let shown = self.store.borrow_mut().showing.remove(&window);
+            if let Some(id) = shown {
+                self.release_after_gpu(id);
+            }
+        }
+        self.store.borrow().shown(window, fresh);
+        let shown = self.store.borrow().showing.get(&window).copied();
+        if let Some(i) = shown.and_then(|id| self.imported.get(&id)) {
+            return Some(SurfaceTexture {
+                view: i.view.clone(),
+                opaque: i.opaque,
+            });
+        }
+        self.textures.get(&window).map(|t| SurfaceTexture {
+            view: t.view.clone(),
+            opaque: t.opaque,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Upload;
+    use livspeil_floor::server::Area;
+
+    #[test]
+    fn only_what_changed_is_uploaded_from_where_it_is() {
+        let area = Area {
+            x: 10,
+            y: 20,
+            width: 30,
+            height: 5,
+        };
+        assert_eq!(
+            Upload::of(area, (480, 300)),
+            Some(Upload {
+                x: 10,
+                y: 20,
+                width: 30,
+                height: 5,
+                // Row 20 of 480 pixels, then 10 pixels, 4 bytes each.
+                offset: (20 * 480 + 10) * 4,
+            })
+        );
+        // Clipped to the picture; nothing when nothing is left.
+        let past = Area {
+            x: 470,
+            y: 295,
+            width: 30,
+            height: 30,
+        };
+        assert_eq!(
+            Upload::of(past, (480, 300)).map(|u| (u.width, u.height)),
+            Some((10, 5))
+        );
+        assert_eq!(Upload::of(Area::EMPTY, (480, 300)), None);
+        assert_eq!(Upload::of(Area { x: 480, ..area }, (480, 300)), None);
+    }
+}

@@ -49,6 +49,8 @@ pub mod live;
 mod motion;
 #[cfg(target_os = "linux")]
 pub mod nested;
+#[cfg(target_os = "linux")]
+mod pictures;
 mod view;
 
 use std::path::PathBuf;
