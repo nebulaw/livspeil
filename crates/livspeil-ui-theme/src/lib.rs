@@ -1,14 +1,47 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Livspeil UI theme: design tokens, color roles (OKLCH), elevations,
-//! materials, densities, motion profiles, and config files with hot reload.
+//! Livspeil UI theme: what everything looks like and how it moves, as data.
+//! No drawing, no windowing, no GPU: other UI crates read it.
 //!
-//! Config files live in `~/.config/livspeil/ui/` (see [`config_dir`]):
-//! `motion.toml` ([`MotionConfig::parse`]) and `theme.toml`
-//! ([`Theme::parse`]). Both are strict and report errors with line and
-//! column. [`ConfigWatcher`] polls them and yields [`ConfigEvent`]s. The
-//! formats are documented in `docs/ui-config.md`.
+//! # How the parts fit
+//!
+//! - [`Theme`] is what a view reads: the [`Tokens`] (spacing, [`Radii`],
+//!   [`TypeScale`], [`IconSizes`], shadows per [`Elevation`] for each
+//!   [`Scheme`]) plus the person's choices (scheme, [`Density`], material
+//!   [`Tier`], colors). [`Theme::colors`] gives the [`ColorRoles`] of the
+//!   active scheme (surfaces, text, accent, edges, row highlight...),
+//!   [`Theme::shadow`] the [`Shadow`] of an elevation in that scheme,
+//!   [`Theme::material`] the [`MaterialRecipe`] of a [`Material`] at the
+//!   active tier (T0 no blur, T1 reduced, T2 full), [`Theme::metrics`] the
+//!   [`DensityMetrics`].
+//! - [`Color`] is OKLab with straight alpha, written in config as OKLCH.
+//! - [`MotionConfig`] says how things move: three classes ([`MotionClass`]:
+//!   micro, standard, large), each a [`SpringSpec`] (response, damping) in
+//!   the active [`MotionProfile`] (calm, fluid, snappy, off), scaled by
+//!   speed, adjusted per scope (`[overrides.<scope>]`, [`ScopeOverride`];
+//!   Live uses `windows` and `workspaces`). [`MotionConfig::resolve`] gives
+//!   the [`MotionSpec`] for a class, a scope and a [`PropertyKind`]: under
+//!   Reduce Motion, [`PropertyKind::Movement`] becomes instant and
+//!   [`PropertyKind::Appearance`] (color, opacity) keeps a spring without
+//!   overshoot.
+//! - Config files live in `~/.config/livspeil/ui/` ([`config_dir`]):
+//!   `motion.toml` ([`MotionConfig::parse`]) and `theme.toml`
+//!   ([`Theme::parse`]), merged over the defaults. [`ConfigWatcher`] polls
+//!   them (and any file an app adds, [`ConfigKind::Raw`]) and yields typed
+//!   [`ConfigEvent`]s for hot reload. Formats: `docs/ui-config.md`.
+//!
+//! # Rules it keeps
+//!
+//! - Defaults are neutral (D84): surfaces, the accent, the focus ring,
+//!   edges and highlights have chroma 0; only danger, warning and success
+//!   carry a hue. `DESIGN.md` has the why.
+//! - Config is strict: an unknown key, a bad value or a value out of range
+//!   is a [`ConfigError`] with line and column ([`line_col`]). The watcher
+//!   reports it as [`ConfigEvent::Error`] and sends no new config, so an
+//!   app keeps the last good one. Nothing here panics on a config file.
+//! - The accent stays readable: [`Theme::accent`] pushes its lightness away
+//!   from the surface ([`clamp_contrast`]).
 
 mod color;
 mod error;
