@@ -28,7 +28,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-desk/tests/invariants.rs` | Z                        |
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
 | `crates/livspeil-live/tests/goldens.rs`    | J50 (pictures)           |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N14 (the Floor)   |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N15 (the Floor)   |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N29 (nested Live) |
 
 The area in the tests is 1200 by 800, so tiles lie inside
@@ -286,6 +286,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N12 | Pointer motion, a click, a wheel step, leave                      | Enter at the content position, both button events, a scroll down, leave                  |
 | N13 | The server is dropped                                             | It says it stopped                                                                        |
 | N14 | Two commits before Live showed the first picture                  | Only the first is sent; after the frame, only the newest of the two                      |
+| N15 | Ctrl then B, let go, C; then B with Ctrl the client never saw pressed, let go, C | Each B arrives with Ctrl held, each C without (the modifiers reach the client before the key) |
 | N20 | A toplevel maps                                                   | A Live window with its title and app id, its size plus the 36 px title bar, focused       |
 | N21 | It retitles                                                       | The Live window's title changes                                                           |
 | N22 | Opened, filled, restored, tiled                                   | Configured to the content (rect without title bar) each time; activated; maximized when filled; tiled on a tiling workspace |
@@ -299,7 +300,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
-cases of M28 to M35 with real apps.
+cases of M28 to M36 with real apps.
 
 ## Z. Guarantees under random use
 
@@ -349,7 +350,7 @@ windows' tiles too. The desktop needed no change for it.
 ## M. For the owner, in a real window
 
 These are about feel and look, which tests cannot judge. Run the release
-build: `cargo run --release -p livspeil-live` (M28 to M35:
+build: `cargo run --release -p livspeil-live` (M28 to M36:
 `cargo run --release -p livspeil-live -- --nested --spawn foot`, on Linux).
 
 | Id  | Try                                                                                              | Look for                                                                                | My tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -389,6 +390,7 @@ build: `cargo run --release -p livspeil-live` (M28 to M35:
 | M33 | Close foot from Live's close button, and by typing `exit` in it                                   | Both close the window; the next one takes the focus                                       |  |
 | M34 | A GTK app: `--spawn gtk4-demo` or `--spawn gnome-text-editor`, if installed                       | It opens and takes input; its own header bar shows under Live's (GTK draws its own); menus close at once (popups are not shown yet) |  |
 | M35 | Kill a client (`pkill foot`) while Live runs                                                      | Its window closes; Live goes on                                                           |  |
+| M36 | In foot run `tmux`, press Ctrl+B once, then `%` or `c`; type a capital letter right after pressing Shift | The first Ctrl+B is the prefix (no second press needed); the capital comes out capital |  |
 
 Follow-up to the notes above (2026-12-03):
 

@@ -418,6 +418,45 @@ fn n11_keyboard_focus_and_keys_reach_the_focused_window() {
 }
 
 #[test]
+fn n15_a_key_comes_with_the_modifiers_held_before_it() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(TestClient::has_seat);
+    fx.server.send(ToFloor::KeyboardFocus {
+        window,
+        focused: true,
+    });
+    fx.until(|c| c.keyboard_focus);
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    let none = Mods::default();
+    let key = |fx: &mut Fx, code, pressed, mods| {
+        fx.server.send(ToFloor::Key {
+            code,
+            pressed,
+            mods,
+        });
+        fx.until(|c| c.keys.last() == Some(&(code, pressed)));
+        *fx.client.key_mods.last().expect("a key")
+    };
+    // Ctrl (evdev 29) then B (48), as a host reports them: a modifier
+    // key's own event carries the modifiers from before it.
+    key(&mut fx, 29, true, none);
+    assert_ne!(key(&mut fx, 48, true, ctrl), 0, "B is read with Ctrl");
+    key(&mut fx, 48, false, ctrl);
+    key(&mut fx, 29, false, ctrl);
+    assert_eq!(key(&mut fx, 46, true, none), 0, "C is read without Ctrl");
+    key(&mut fx, 46, false, none);
+    // Ctrl went down where the client could not hear it: B still is read
+    // with it, and C after it is let go is read without.
+    assert_ne!(key(&mut fx, 48, true, ctrl), 0, "B is read with Ctrl");
+    key(&mut fx, 48, false, ctrl);
+    assert_eq!(key(&mut fx, 46, true, none), 0, "C is read without Ctrl");
+}
+
+#[test]
 fn n12_the_pointer_reaches_the_window_under_it() {
     let mut fx = fx();
     let window = fx.opened();

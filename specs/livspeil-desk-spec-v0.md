@@ -396,14 +396,17 @@ One piece of work each, on `main` when the checks pass.
   `Element::surface`, uploaded by a `SurfaceSource` with
   `queue.write_texture`; the host is woken by `Waker`. Keys go to the
   client unless they are one of Live's desktop bindings; key events carry
-  the evdev scancode, and the modifiers come with each key (modifier keys
-  alone are not seen). Also not yet: popups are dismissed at once
+  the evdev scancode. Modifier keys and other keys with no name in the UI
+  (Caps Lock, Insert) go as `Key::Unnamed` with their scancode, so the
+  client's modifiers follow its keys; Live's modifiers also come with each
+  key, and when they differ (a modifier pressed while Live was not
+  focused) the client is told them before the key. Also not yet: popups are dismissed at once
   (`popup_done`), the pictures of subsurfaces are not shown, the client's
   cursor is not drawn, size limits are not applied, interactive move and
   resize asked by the client (`xdg_toplevel.move`) are ignored, and a
   client cannot fill or fullscreen itself (it is sent its current state).
   Tested headless with real clients over socket pairs (plan, section N);
-  not yet tried by the owner with real apps (M28 to M35).
+  not yet tried by the owner with real apps (M28 to M36).
 
 - **L1: one window.** `livspeil-desk` with surfaces, the default layers,
   focus, the command bus and policy, tested headless. In the app, one

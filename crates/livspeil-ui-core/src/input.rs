@@ -125,6 +125,11 @@ pub enum Key {
     Named(NamedKey),
     /// A character key, lowercase for letters.
     Char(char),
+    /// A key with no name here (a modifier such as Ctrl or Shift, Caps
+    /// Lock, Insert, a media key). It is never bound and widgets ignore
+    /// it; it is delivered so programs that read the keyboard themselves
+    /// see every key, by its [`KeyEvent::scancode`].
+    Unnamed,
 }
 
 impl Key {
@@ -169,6 +174,7 @@ impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Key::Char(c) => write!(f, "{c}"),
+            Key::Unnamed => f.write_str("unnamed"),
             Key::Named(NamedKey::F(n)) => write!(f, "f{n}"),
             Key::Named(n) => {
                 let s = format!("{n:?}").to_ascii_lowercase();

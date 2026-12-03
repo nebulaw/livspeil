@@ -399,9 +399,10 @@ pub struct TestClient {
     pub asked: (Option<u32>, Option<u32>),
     /// Frame callbacks the server answered.
     pub frames_done: u32,
-    /// The keyboard: whether it is focused here, keys (evdev code, pressed) and the depressed modifier mask.
+    /// The keyboard: whether it is focused here, keys (evdev code, pressed), the depressed modifier mask each key came with, and the mask now.
     pub keyboard_focus: bool,
     pub keys: Vec<(u32, bool)>,
+    pub key_mods: Vec<u32>,
     pub mods_depressed: u32,
     /// The pointer: whether it is over the window, where, buttons (code, pressed) and the sum of vertical scrolling.
     pub pointer_focus: bool,

@@ -414,7 +414,8 @@ impl InputTranslator {
     }
 
     /// `WindowEvent::KeyboardInput` (synthetic events excluded by the
-    /// caller). Emits a key event, then on press the produced text (unless
+    /// caller). Emits a key event ([`Key::Unnamed`] for a key with no name
+    /// but a known scancode, such as a modifier), then on press the produced text (unless
     /// Ctrl or Cmd is held, or it is a control character). While an IME
     /// composition is in progress keys belong to the IME and are dropped.
     pub fn keyboard(&mut self, input: &KeyInput, out: &mut Vec<InputEvent>) {
@@ -422,13 +423,19 @@ impl InputTranslator {
         if self.composing && pressed {
             return;
         }
-        if let Some(key) = key(&input.logical, input.physical, self.modifiers) {
+        let code = scancode(input.physical);
+        // A key without a name (Ctrl, Shift, Caps Lock, ...) still goes
+        // out when its place is known: a program reading the keyboard
+        // itself needs a modifier's press before the key it modifies.
+        let key =
+            key(&input.logical, input.physical, self.modifiers).or(code.map(|_| Key::Unnamed));
+        if let Some(key) = key {
             out.push(InputEvent::Key(KeyEvent {
                 key,
                 modifiers: self.modifiers,
                 pressed,
                 repeat: input.repeat,
-                scancode: scancode(input.physical),
+                scancode: code,
             }));
         }
         if pressed
@@ -685,6 +692,29 @@ mod tests {
             })
             .collect();
         assert_eq!(keys, ["enter", "left", "f5", "space", "text: "]);
+    }
+
+    #[test]
+    fn a_modifier_key_is_sent_unnamed_with_its_scancode() {
+        let (mut t, mut out) = translator();
+        t.keyboard(
+            &ki(
+                keyboard::Key::Named(WNamed::Control),
+                KeyCode::ControlLeft,
+                None,
+            ),
+            &mut out,
+        );
+        assert_eq!(
+            out,
+            vec![InputEvent::Key(KeyEvent {
+                key: Key::Unnamed,
+                modifiers: Modifiers::NONE,
+                pressed: true,
+                repeat: false,
+                scancode: scancode(PhysicalKey::Code(KeyCode::ControlLeft)),
+            })]
+        );
     }
 
     #[test]

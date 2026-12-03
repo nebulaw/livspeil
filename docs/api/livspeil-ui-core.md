@@ -893,6 +893,8 @@ pub enum Key {
     Named(NamedKey),
     /// A character key, lowercase for letters.
     Char(char),
+    /// A key with no name here (a modifier such as Ctrl or Shift, Caps Lock, Insert, a media key).
+    Unnamed,
 }
 impl Key {
     /// Parse a key name as used in keymaps (`a`, `tab`, `left`, `f5`, ...).

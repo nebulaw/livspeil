@@ -15,7 +15,7 @@ use smithay::{
     delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
     input::{
         Seat, SeatHandler, SeatState,
-        keyboard::{Keycode, XkbConfig},
+        keyboard::{KeyboardTarget, Keycode, XkbConfig},
         pointer::{AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent},
     },
     output::{Mode as OutputMode, Output, PhysicalProperties, Subpixel},
@@ -558,14 +558,25 @@ impl ServerState {
             // Its press went to Live, or to nobody.
             return;
         }
-        // Modifiers come with each key: Live does not see modifier keys
-        // on their own. Locks are kept as they are.
+        // Modifier keys come through like any other key, so the client's
+        // modifiers follow them. Live's modifiers with each key catch the
+        // cases where they did not (one pressed or let go while Live's
+        // window was not focused): the client hears them before the key,
+        // so the key is read with them. (Smithay sends a key's own
+        // modifier change after the key, which is right only for a
+        // modifier key.) Locks are kept as they are.
         let mut state = keyboard.modifier_state();
         state.shift = mods.shift;
         state.ctrl = mods.ctrl;
         state.alt = mods.alt;
         state.logo = mods.logo;
-        let changed = keyboard.set_modifier_state(state) != 0;
+        if keyboard.set_modifier_state(state) != 0
+            && let Some(focus) = keyboard.current_focus()
+        {
+            let seat = self.seat.clone();
+            let now = keyboard.modifier_state();
+            KeyboardTarget::modifiers(&focus, &seat, self, now, SERIALS.next_serial());
+        }
         let key_state = if pressed {
             KeyState::Pressed
         } else {
@@ -574,14 +585,7 @@ impl ServerState {
         let ((), mods_changed) = keyboard.input_intercept(self, keycode, key_state, |_, _, _| ());
         let serial = SERIALS.next_serial();
         let time = self.time();
-        keyboard.input_forward(
-            self,
-            keycode,
-            key_state,
-            serial,
-            time,
-            mods_changed || changed,
-        );
+        keyboard.input_forward(self, keycode, key_state, serial, time, mods_changed);
     }
 
     fn frame_done(&mut self, window: WindowId) {
