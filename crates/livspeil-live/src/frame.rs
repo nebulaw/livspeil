@@ -18,9 +18,9 @@ use livspeil_ui_theme::{Color, Elevation, MotionClass, Scheme, Theme};
 use livspeil_ui_widgets::{Env, Menu, MenuAnchor, MenuItem, Tooltip, open_menu, shortcut_for_as};
 
 use crate::keys;
+use crate::live::Live;
 use crate::motion::{Origin, Stage, fade};
 use crate::view::{DesktopView, drive, window_view};
-use crate::wake::Wake;
 
 /// Height of the title bar.
 pub const TITLE_BAR: f32 = 36.0;
@@ -53,9 +53,9 @@ pub(crate) const DROP: &str = "drop";
 pub(crate) const MARKER: &str = "attention";
 
 /// Apply `command` and show the result; a refusal is printed and, when it
-/// needs words, shown as a notice (see [`Wake::command`]).
-pub(crate) fn command(wake: Model<Wake>, app: &mut App, command: Command) -> Result<(), Refused> {
-    wake.update(app, |l, mcx| {
+/// needs words, shown as a notice (see [`Live::command`]).
+pub(crate) fn command(live: Model<Live>, app: &mut App, command: Command) -> Result<(), Refused> {
+    live.update(app, |l, mcx| {
         mcx.notify();
         l.command(command)
     })
@@ -82,7 +82,7 @@ pub(crate) enum Hover {
 /// dragged tile would trade places with, and the motion on the stage.
 #[derive(Clone)]
 pub(crate) struct Shared {
-    pub(crate) wake: Model<Wake>,
+    pub(crate) live: Model<Live>,
     pub(crate) view: View<DesktopView>,
     pub(crate) env: Env,
     pub(crate) hover: Rc<Cell<Hover>>,
@@ -113,8 +113,8 @@ impl Shared {
 
 /// Whether window `id` is on the shown workspace (one sliding out takes no
 /// input).
-fn shown(wake: Model<Wake>, app: &App, id: SurfaceId) -> bool {
-    let desktop = wake.read(app).desktop();
+fn shown(live: Model<Live>, app: &App, id: SurfaceId) -> bool {
+    let desktop = live.read(app).desktop();
     let shown = desktop.workspaces().get(desktop.shown_workspace());
     desktop
         .surface(id)
@@ -169,7 +169,7 @@ pub(crate) fn window(
     theme: &Theme,
 ) -> Element {
     let colors = theme.colors();
-    let wake = shared.wake;
+    let live = shared.live;
     let id = surface.id();
     let filled = surface.is_filled();
     let radius = if filled {
@@ -303,8 +303,8 @@ pub(crate) fn window(
     }
     frame = frame
         .on_pointer_down(move |_, cx| {
-            if shown(wake, cx, id) {
-                let _ = command(wake, cx, Command::Focus(id));
+            if shown(live, cx, id) {
+                let _ = command(live, cx, Command::Focus(id));
             }
         })
         .child(drop_overlay(radius, layers.drop, theme));
@@ -355,13 +355,13 @@ fn buttons(
 ) -> Element {
     use livspeil_ui_layout::style::{Dimension, LengthPercentage, LengthPercentageAuto, Position};
     let colors = theme.colors();
-    let wake = shared.wake;
+    let live = shared.live;
     let arrange = button(
         "Arrange",
         arrange_glyph(colors.text_secondary),
         theme,
         interactive.then_some(move |cx: &mut EventCx<'_>| {
-            let _ = command(wake, cx, Command::ToggleFill(id));
+            let _ = command(live, cx, Command::ToggleFill(id));
         }),
     );
     let arrange = if interactive {
@@ -384,7 +384,7 @@ fn buttons(
         close_glyph(colors.text_secondary),
         theme,
         interactive.then_some(move |cx: &mut EventCx<'_>| {
-            let _ = command(wake, cx, Command::Close(id));
+            let _ = command(live, cx, Command::Close(id));
         }),
     );
     div()
@@ -407,9 +407,9 @@ fn buttons(
 
 /// The title bar of window `id` is dragged.
 fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &mut EventCx<'_>) {
-    let wake = shared.wake;
+    let live = shared.live;
     if ev.phase == DragPhase::Start {
-        if !shown(wake, cx, id) {
+        if !shown(live, cx, id) {
             return;
         }
         shared.stage.borrow_mut().motion.grab(cx, id, tiled);
@@ -423,13 +423,13 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
     let to = if tiled {
         wanted
     } else {
-        let desktop = wake.read(cx).desktop();
+        let desktop = live.read(cx).desktop();
         desktop.reachable(id, wanted).unwrap_or(from.origin())
     };
     // The tile a dragged tile would trade places with, under the pointer.
     let other = tiled.then(|| {
         let at = Point::new(ev.position.x, ev.position.y);
-        let desktop = wake.read(cx).desktop();
+        let desktop = live.read(cx).desktop();
         desktop
             .window_at_except(at, id)
             .filter(|&o| desktop.surface(o).is_some_and(Surface::is_tiled))
@@ -448,9 +448,9 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
             // back. Either way it carries the pointer's speed.
             shared.set_target(cx, None);
             if let Some(other) = other {
-                let _ = command(wake, cx, Command::Swap(id, other));
+                let _ = command(live, cx, Command::Swap(id, other));
             }
-            let placed = wake.read(cx).desktop().surface(id).map(Surface::rect);
+            let placed = live.read(cx).desktop().surface(id).map(Surface::rect);
             {
                 let mut stage = shared.stage.borrow_mut();
                 match placed {
@@ -467,8 +467,8 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
         DragPhase::End => {
             // A floating window stays where it was let go: the move is
             // made first, so nothing springs towards where it was before.
-            let _ = command(wake, cx, Command::Move { surface: id, to });
-            let placed = wake.read(cx).desktop().surface(id).map(Surface::rect);
+            let _ = command(live, cx, Command::Move { surface: id, to });
+            let placed = live.read(cx).desktop().surface(id).map(Surface::rect);
             if let Some(rect) = placed {
                 let mut stage = shared.stage.borrow_mut();
                 stage
@@ -592,9 +592,9 @@ fn handle(edge: Edge, id: SurfaceId, shared: &Shared) -> Element {
 
 /// The resize handle at `edge` of window `id` is dragged.
 fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut EventCx<'_>) {
-    let wake = shared.wake;
+    let live = shared.live;
     if ev.phase == DragPhase::Start {
-        if !shown(wake, cx, id) {
+        if !shown(live, cx, id) {
             return;
         }
         shared.stage.borrow_mut().motion.grab(cx, id, false);
@@ -606,7 +606,7 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
     let d = ev.total();
     let rect = resized(base, edge, d.x, d.y);
     let (rect, tiles) = {
-        let desktop = wake.read(cx).desktop();
+        let desktop = live.read(cx).desktop();
         let rect = desktop.fitted(id, rect).unwrap_or(base);
         let tiles = desktop
             .placed_tiles(id, rect)
@@ -622,8 +622,8 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
             }
         }
         DragPhase::End => {
-            let _ = command(wake, cx, Command::Place { surface: id, rect });
-            let desktop = wake.read(cx).desktop();
+            let _ = command(live, cx, Command::Place { surface: id, rect });
+            let desktop = live.read(cx).desktop();
             let placed: Vec<(SurfaceId, Rect)> =
                 desktop.stack().map(|s| (s.id(), s.rect())).collect();
             shared.stage.borrow_mut().motion.settle_all(cx, |s| {
@@ -708,7 +708,7 @@ fn watch_arrange(
         }
         if let Hover::Waiting { x, y, waited } = shared.hover.get() {
             let waited = waited + dt;
-            let delay = shared.wake.read(app).desktop().rules().arrange_menu_delay;
+            let delay = shared.live.read(app).desktop().rules().arrange_menu_delay;
             if waited < delay.as_secs_f32() {
                 shared.hover.set(Hover::Waiting { x, y, waited });
             } else {
@@ -717,7 +717,7 @@ fn watch_arrange(
                     open_menu(
                         &shared.env,
                         app,
-                        arrange_menu(app, shared.wake, id, filled),
+                        arrange_menu(app, shared.live, id, filled),
                         MenuAnchor::BelowTrailing(anchor),
                     );
                 }
@@ -730,8 +730,8 @@ fn watch_arrange(
 }
 
 /// The arrange menu for the window `id`.
-fn arrange_menu(app: &App, wake: Model<Wake>, id: SurfaceId, filled: bool) -> Menu {
-    let desktop = wake.read(app).desktop();
+fn arrange_menu(app: &App, live: Model<Live>, id: SurfaceId, filled: bool) -> Menu {
+    let desktop = live.read(app).desktop();
     let tiled = desktop.surface(id).is_some_and(Surface::is_tiled);
     let tiling = desktop
         .workspaces()
@@ -742,7 +742,7 @@ fn arrange_menu(app: &App, wake: Model<Wake>, id: SurfaceId, filled: bool) -> Me
     let labels = app.key_labels();
     let item = |label: &str, action: &str, command: Command| {
         let mut item = MenuItem::new(label.to_owned()).on_select(move |app| {
-            let _ = self::command(wake, app, command);
+            let _ = self::command(live, app, command);
         });
         if let Some(keys) = shortcut_for_as(&keymap, action, labels) {
             item = item.shortcut(keys);

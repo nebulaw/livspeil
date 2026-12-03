@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use livspeil_desk::{Command, Launch, Layout, Rect, Request, Rules, Size, SurfaceId};
+use livspeil_live::{Blank, Client, ClientEvent, Live, MOD, Mounted, Outbox, mount};
 use livspeil_ui_core::{App, Element, TestHost, div};
 use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
@@ -17,7 +18,6 @@ use livspeil_ui_shot::{Tolerance, compare, read_png, shots_dir, write_png};
 use livspeil_ui_text::FontSystem;
 use livspeil_ui_theme::Theme;
 use livspeil_ui_widgets::Env;
-use livspeil_wake::{Blank, Client, ClientEvent, MOD, Mounted, Outbox, Wake, mount};
 
 struct Fx {
     h: TestHost,
@@ -29,14 +29,14 @@ struct Fx {
 
 /// The desktop in a window of `w` by `h` with `inset` kept free at the
 /// top, after `setup` opened its windows.
-fn fx(w: f32, h: f32, inset: f32, setup: impl FnOnce(&mut Wake)) -> Fx {
+fn fx(w: f32, h: f32, inset: f32, setup: impl FnOnce(&mut Live)) -> Fx {
     let bridge = PaintBridge::new(PaintFonts::test());
     let mut app = App::new();
     app.set_text_measurer(bridge.text.measurer());
     let env = Env::new(&mut app, FontSystem::test());
-    let mut wake = Wake::new(Rect::new(0.0, inset, w, h - inset));
-    setup(&mut wake);
-    let m = mount(&mut app, &env, wake, inset);
+    let mut live = Live::new(Rect::new(0.0, inset, w, h - inset));
+    setup(&mut live);
+    let m = mount(&mut app, &env, live, inset);
     let size = ViewSize::new(w, h);
     let mut h = TestHost::new(app, size);
     h.run_until_idle(1000);
@@ -51,7 +51,7 @@ fn fx(w: f32, h: f32, inset: f32, setup: impl FnOnce(&mut Wake)) -> Fx {
 
 impl Fx {
     fn id(&self, title: &str) -> SurfaceId {
-        let desktop = self.m.wake.read(&self.h.app).desktop();
+        let desktop = self.m.live.read(&self.h.app).desktop();
         desktop
             .stack()
             .find(|s| s.title() == title)
@@ -60,8 +60,8 @@ impl Fx {
     }
 
     fn command(&mut self, command: Command) {
-        let wake = self.m.wake;
-        wake.update(&mut self.h.app, |l, cx| {
+        let live = self.m.live;
+        live.update(&mut self.h.app, |l, cx| {
             cx.notify();
             l.command(command).unwrap();
         });
@@ -92,7 +92,7 @@ impl Fx {
         let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("goldens")
             .join(format!("{name}.png"));
-        let actual = shots_dir().join(format!("wake-{name}.actual.png"));
+        let actual = shots_dir().join(format!("live-{name}.actual.png"));
         write_png(&actual, &image).unwrap();
         if std::env::var_os("UPDATE_GOLDEN").is_some() {
             write_png(&golden, &image).unwrap();
@@ -134,9 +134,9 @@ const LONG: &str = "A focused window whose title is much too long for its title 
 
 #[test]
 fn j50_frames() {
-    let mut f = fx(760.0, 480.0, 0.0, |wake| {
-        wake.launch(Launch::User, Box::new(Pair)).unwrap();
-        wake.launch(Launch::User, Box::new(Blank::new(LONG)))
+    let mut f = fx(760.0, 480.0, 0.0, |live| {
+        live.launch(Launch::User, Box::new(Pair)).unwrap();
+        live.launch(Launch::User, Box::new(Blank::new(LONG)))
             .unwrap();
     });
     f.place("Unfocused window", Rect::new(24.0, 24.0, 340.0, 200.0));
@@ -149,8 +149,8 @@ fn j50_frames() {
 
 #[test]
 fn j50_frame_with_its_arrange_menu() {
-    let mut f = fx(760.0, 520.0, 0.0, |wake| {
-        wake.launch(Launch::User, Box::new(Blank::new("Window 1")))
+    let mut f = fx(760.0, 520.0, 0.0, |live| {
+        live.launch(Launch::User, Box::new(Blank::new("Window 1")))
             .unwrap();
     });
     f.place("Window 1", Rect::new(24.0, 24.0, 520.0, 300.0));
@@ -166,10 +166,10 @@ fn j50_frame_with_its_arrange_menu() {
 /// The top strip under the macOS traffic lights, with `count` workspaces
 /// and the third (if any) holding a window that asks for attention.
 fn strip(width: f32, count: usize, tiled: bool) -> Fx {
-    let mut f = fx(width, 64.0, 28.0, |wake| {
+    let mut f = fx(width, 64.0, 28.0, |live| {
         let rules =
             Rules::parse("[[rule]]\nmatch = { title = \"Mail\" }\nworkspace = 3\n").unwrap();
-        wake.set_rules(rules);
+        live.set_rules(rules);
     });
     for _ in 1..count {
         f.command(Command::AddWorkspace);
@@ -178,8 +178,8 @@ fn strip(width: f32, count: usize, tiled: bool) -> Fx {
     if tiled {
         f.command(Command::SetLayout(Layout::Dwindle));
     }
-    let wake = f.m.wake;
-    wake.update(&mut f.h.app, |l, cx| {
+    let live = f.m.live;
+    live.update(&mut f.h.app, |l, cx| {
         cx.notify();
         l.launch(Launch::User, Box::new(Blank::new("Mail")))
             .unwrap();
@@ -197,10 +197,10 @@ fn j50_top_strip() {
 
 #[test]
 fn j50_notice() {
-    let mut f = fx(640.0, 420.0, 0.0, |wake| {
-        wake.command(Command::SetLayout(Layout::Dwindle)).unwrap();
+    let mut f = fx(640.0, 420.0, 0.0, |live| {
+        live.command(Command::SetLayout(Layout::Dwindle)).unwrap();
         for n in 1..=4 {
-            wake.launch(Launch::User, Box::new(Blank::new(format!("Window {n}"))))
+            live.launch(Launch::User, Box::new(Blank::new(format!("Window {n}"))))
                 .unwrap();
         }
     });

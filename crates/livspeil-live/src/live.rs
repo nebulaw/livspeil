@@ -24,8 +24,8 @@ struct Slot {
     failed: Option<String>,
 }
 
-/// The desktop of Wake Mode with its clients.
-pub struct Wake {
+/// The desktop of Live Mode with its clients.
+pub struct Live {
     desktop: Desktop,
     clients: HashMap<ClientId, Slot>,
     changes: Changes,
@@ -101,20 +101,20 @@ pub(crate) struct Changes {
     pub(crate) workspaces: bool,
 }
 
-impl std::fmt::Debug for Wake {
+impl std::fmt::Debug for Live {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Wake")
+        f.debug_struct("Live")
             .field("desktop", &self.desktop)
             .field("clients", &self.clients.len())
             .finish()
     }
 }
 
-impl Wake {
+impl Live {
     /// An empty desktop over `area`.
     #[must_use]
     pub fn new(area: Rect) -> Self {
-        Wake {
+        Live {
             desktop: Desktop::new(area),
             clients: HashMap::new(),
             changes: Changes::default(),
@@ -135,7 +135,7 @@ impl Wake {
     /// Note `refused`: printed on the terminal, and told to the person
     /// when it needs words.
     fn refused(&mut self, what: &str, refused: &Refused) {
-        eprintln!("livspeil-wake: {what}: {refused}");
+        eprintln!("livspeil-live: {what}: {refused}");
         if let Some(n) = notice_for(refused) {
             self.notices.push(n);
         }

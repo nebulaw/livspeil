@@ -63,8 +63,8 @@ COMMANDS:
                             script worker protocol and print its logs and
                             the commands it applied (journaled with origin
                             \"script\"); nothing is written without --save
-    wake [OPTIONS]          Start Wake Mode, the desktop: runs the
-                            livspeil-wake program (next to this one, else
+    wake [OPTIONS]          Start Live Mode, the desktop: runs the
+                            livspeil-live program (next to this one, else
                             on PATH) with the same options
 
 <path> is a room package directory (Name.room/) or its room.kdl file.
@@ -208,11 +208,11 @@ fn run(args: Vec<String>) -> ExitCode {
 }
 
 /// The desktop is its own program (it draws, so this headless tool does
-/// not link it): `livspeil wake ...` runs `livspeil-wake ...`, the one
+/// not link it): `livspeil wake ...` runs `livspeil-live ...`, the one
 /// beside this executable when there is one (a cargo build), else the one
 /// on PATH, and returns its exit code.
 fn wake(args: Vec<String>) -> ExitCode {
-    const PROGRAM: &str = "livspeil-wake";
+    const PROGRAM: &str = "livspeil-live";
     let beside = std::env::current_exe().ok().and_then(|exe| {
         let p = exe.with_file_name(format!("{PROGRAM}{}", std::env::consts::EXE_SUFFIX));
         p.is_file().then_some(p)
@@ -225,7 +225,7 @@ fn wake(args: Vec<String>) -> ExitCode {
             .map_or(ExitCode::FAILURE, ExitCode::from),
         Err(e) => {
             eprintln!(
-                "livspeil: wake: cannot start {}: {e} (build it with `cargo build -p livspeil-wake`)",
+                "livspeil: wake: cannot start {}: {e} (build it with `cargo build -p livspeil-live`)",
                 program.display()
             );
             ExitCode::FAILURE

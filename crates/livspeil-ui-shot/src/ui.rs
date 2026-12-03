@@ -188,7 +188,7 @@ fn toggle_slider(scale: f32) -> Result<Shot, ShotError> {
 
 // ---- text-samples ----
 
-const PARAGRAPH: &str = "Dream Mode edits the scene; Wake Mode uses it. Every \
+const PARAGRAPH: &str = "Dream Mode edits the scene; Live Mode uses it. Every \
     surface is a Charm, and every Charm is a small graph of typed nodes that \
     you can open, rewire and share.";
 

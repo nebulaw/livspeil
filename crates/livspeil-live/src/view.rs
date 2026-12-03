@@ -25,8 +25,8 @@ use livspeil_ui_widgets::{Env, Toast, ToastId, Toasts};
 use crate::client::Blank;
 use crate::frame::{self, DROP, Hover, Layers, MARKER, Shared, command};
 use crate::keys::{self, Act};
+use crate::live::{Live, Notice, Topic, notice_for};
 use crate::motion::{Bump, Exit, Origin, Stage, Switch, fade};
-use crate::wake::{Notice, Topic, Wake, notice_for};
 
 /// What a window's frame shows of it: when this changes, it is drawn again.
 #[derive(Clone, Debug, PartialEq)]
@@ -65,9 +65,9 @@ struct Leaving {
     view: View<WindowView>,
 }
 
-/// The root view of Wake Mode.
+/// The root view of Live Mode.
 pub(crate) struct DesktopView {
-    wake: Model<Wake>,
+    live: Model<Live>,
     env: Env,
     /// Space kept free at the top for the host window's own buttons.
     inset: f32,
@@ -97,9 +97,9 @@ pub(crate) struct DesktopView {
 }
 
 impl DesktopView {
-    pub(crate) fn new(wake: Model<Wake>, env: Env, inset: f32) -> Self {
+    pub(crate) fn new(live: Model<Live>, env: Env, inset: f32) -> Self {
         DesktopView {
-            wake,
+            live,
             env,
             inset,
             hover: Rc::default(),
@@ -217,7 +217,7 @@ impl Render for WindowView {
         let (rect, content) = match self.copy {
             Some(rect) => (rect, div()),
             None => {
-                let content = self.shared.wake.update(cx, |l, _| l.content(id, &theme));
+                let content = self.shared.live.update(cx, |l, _| l.content(id, &theme));
                 (self.surface.rect(), content)
             }
         };
@@ -241,7 +241,7 @@ const FRAME: &str = "frame";
 /// window on, and whether the key is a repeat.
 #[derive(Clone)]
 struct Keys {
-    wake: Model<Wake>,
+    live: Model<Live>,
     view: View<DesktopView>,
     stage: Rc<RefCell<Stage>>,
     repeat: Rc<Cell<bool>>,
@@ -252,9 +252,9 @@ struct Keys {
 /// window but leaves it where it was) bumps the focused window toward the
 /// act's direction, or sideways, unless the key is held and repeating.
 fn run(keys: &Keys, app: &mut App, act: Act) {
-    let wake = keys.wake;
+    let live = keys.live;
     let (cmd, before) = {
-        let desktop = wake.read(app).desktop();
+        let desktop = live.read(app).desktop();
         let focused = desktop
             .focus()
             .and_then(|f| desktop.surface(f))
@@ -264,11 +264,11 @@ fn run(keys: &Keys, app: &mut App, act: Act) {
     let Some(cmd) = cmd else {
         return;
     };
-    let refused = match command(wake, app, cmd) {
+    let refused = match command(live, app, cmd) {
         Err(e) => notice_for(&e).is_none(),
         Ok(()) => {
             act.moves_focused() && {
-                let desktop = wake.read(app).desktop();
+                let desktop = live.read(app).desktop();
                 before
                     .is_some_and(|(id, rect)| desktop.surface(id).is_some_and(|s| s.rect() == rect))
             }
@@ -304,10 +304,10 @@ fn run(keys: &Keys, app: &mut App, act: Act) {
 }
 
 /// Open another blank window.
-fn launch(wake: Model<Wake>, app: &mut App, count: &Cell<u32>) {
+fn launch(live: Model<Live>, app: &mut App, count: &Cell<u32>) {
     let n = count.get() + 1;
     count.set(n);
-    wake.update(app, |l, cx| {
+    live.update(app, |l, cx| {
         // A refusal is printed, and told when it needs words.
         let _ = l.launch(Launch::User, Box::new(Blank::new(format!("Window {n}"))));
         cx.notify();
@@ -351,7 +351,7 @@ impl DesktopView {
         everything: bool,
         changed: HashSet<SurfaceId>,
     ) {
-        let wake = self.wake;
+        let live = self.live;
         let shown_id = workspaces[shown].0;
         let index_of = |w: WorkspaceId| workspaces.iter().position(|x| x.0 == w);
         let before = self.shown;
@@ -378,7 +378,7 @@ impl DesktopView {
             candidates.extend(workspaces.iter().flat_map(|w| w.2.iter().copied()));
         }
         let shared = Shared {
-            wake,
+            live,
             view: cx.view(),
             env: self.env.clone(),
             hover: self.hover.clone(),
@@ -389,7 +389,7 @@ impl DesktopView {
         let mut candidates: Vec<SurfaceId> = candidates.into_iter().collect();
         candidates.sort_unstable();
         for id in candidates {
-            let surface = cx.untracked(|app| wake.read(app).desktop().surface(id).cloned());
+            let surface = cx.untracked(|app| live.read(app).desktop().surface(id).cloned());
             let Some(surface) = surface else {
                 // Closed: on the shown workspace it shrinks and fades out.
                 if let Some(win) = self.windows.remove(&id) {
@@ -587,20 +587,20 @@ fn group_layer(cx: &mut ViewContext<'_, DesktopView>, id: WorkspaceId) -> livspe
 impl Render for DesktopView {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let theme = cx.theme().clone();
-        let wake = self.wake;
+        let live = self.live;
         let viewport = cx.viewport();
         // Windows start below the strip, whether or not the host window
         // has an inset of its own.
         let top = strip_height(self.inset);
         let area = Rect::new(0.0, top, viewport.width, (viewport.height - top).max(1.0));
         // The workspace follows the window; this changes no view.
-        wake.update(cx, |l, _| l.set_area(area));
-        let changes = wake.update(cx, |l, _| l.take_changes());
-        let notices = wake.update(cx, |l, _| l.take_notices());
+        live.update(cx, |l, _| l.set_area(area));
+        let changes = live.update(cx, |l, _| l.take_changes());
+        let notices = live.update(cx, |l, _| l.take_notices());
         self.tell(cx, notices);
 
         let (workspaces, shown, focus) = {
-            let desktop = wake.read(cx).desktop();
+            let desktop = live.read(cx).desktop();
             let workspaces: Workspaces = desktop
                 .workspaces()
                 .iter()
@@ -682,7 +682,7 @@ impl Render for DesktopView {
 
         let launched = self.launched.clone();
         let dots: Vec<Dot> = {
-            let desktop = wake.read(cx).desktop();
+            let desktop = live.read(cx).desktop();
             workspaces
                 .iter()
                 .enumerate()
@@ -708,9 +708,9 @@ impl Render for DesktopView {
                     repeat.set(ev.repeat);
                 }
             })
-            .on_action(keys::LAUNCH, move |cx| launch(wake, cx, &launched));
+            .on_action(keys::LAUNCH, move |cx| launch(live, cx, &launched));
         let ks = Keys {
-            wake,
+            live,
             view: cx.view(),
             stage: self.stage.clone(),
             repeat: self.repeat.clone(),
