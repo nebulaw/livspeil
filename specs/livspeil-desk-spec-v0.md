@@ -170,14 +170,50 @@ behind one trait; adding one does not touch the core.
   snap to cells, and rules assign them. Grids are data, not code.
 
 Changing layout or state animates every affected window with the `large`
-spring (`[overrides.windows]` in `motion.toml` already exists for this).
-Windows move through their layers (frame pipeline 4.1): a window whose
-place or size changes is laid out at each step at the size it has then
-(its own subtree only, through the layer's frame), so its title bar and
-buttons keep their size; opening and closing zoom it evenly. No view
-renders and no client is asked to draw while windows move. (First built
-with a stretched picture; the owner saw title bars squash and balloon,
-2026-12-03.)
+spring of the `windows` motion scope (`[overrides.windows]` in
+`motion.toml`). Windows move through their layers (frame pipeline 4.1): a
+window whose place or size changes is laid out at each step at the size it
+has then (its own subtree only, through the layer's frame), so its title
+bar and buttons keep their size; opening and closing zoom it evenly. No
+view renders and no client is asked to draw while windows move. (First
+built with a stretched picture; the owner saw title bars squash and
+balloon, 2026-12-03.)
+
+How motion behaves (owner's decisions, 2026-12-03):
+
+- **Nothing jumps.** A change during a motion starts from where the window
+  is seen, at its opacity and with its speed. A window caught by the
+  pointer while it moves is dragged or resized from where it is seen. A
+  window closed while it opens or moves leaves from where it is seen.
+- **Overshoot only from the pointer.** Whatever a key, a button, a menu or
+  a program starts (fill, restore, arrange, nudge, tiling changes, the
+  workspace slide, single presses and held repeats alike) settles without
+  overshoot. A window let go after a pointer drag (a tile dropped on
+  another, or going back to its place) keeps the profile's damping and
+  carries the pointer's speed.
+- **Closing is a little faster** than opening: its spring's response is
+  0.85 of the opening one.
+- **Sent windows leave sideways**: a window sent to another workspace (key,
+  menu or rule) slides about 48 px toward that workspace's side (the side
+  the workspace slide would bring it from) and fades, without scaling.
+- **Reduce Motion keeps fades**: windows are placed at once, but opening,
+  closing and sending fade; a workspace switch is a crossfade.
+- **Workspaces are groups**, one per workspace, always mounted and placed
+  by their layers: the shown one in place, the others hidden (no opacity,
+  no pointer, hidden from assistive technology). A switch moves the two
+  groups side by side on the `workspaces` motion scope, so
+  `[overrides.workspaces]` tunes or turns off the slide without touching
+  window motion. Windows of a workspace that changed while hidden arrive
+  where they belong; they move only with their group. A second switch
+  during a slide starts the new slide from the start (see "Later").
+- **Drawing only what changed.** Each window is a view of its own, drawn
+  again only when its place, state, title, marks or focus change (known
+  from the desktop's change events); opening, closing and focus changes
+  draw the desktop's list of windows and the windows concerned, not every
+  window. An edge resize draws nothing while it moves: the window and the
+  tiles that follow it move through their layers, its resize handles are
+  anchored to its sides, and one command places them at the end. A
+  cancelled resize springs back.
 
 A window remembers where it last floated. When it stops being a tile (its
 workspace goes back to floating, it is floated, a rule floats it, it moves
@@ -298,13 +334,17 @@ One piece of work each, on `main` when the checks pass.
   the shown one's layout. Windows move on the `large` spring of the
   `windows` motion scope: laid out at the new place at once, their layer
   scaled and translated from where they were seen, so no client draws and
-  no layout runs while they move; Reduce Motion makes it instant.
-  Then: workspaces slide (the shown and the leaving one side by side on a
-  stage layer that springs one width, in the direction of their order);
-  a window that opens grows from 92% and fades in, one that closes or is
-  sent away shrinks to 92% and fades out as a still copy; while a tile is
-  resized every tile of its workspace is drawn where the resize would put
-  it (`Desktop::placed_tiles`). The host gained a config hook
+  no layout runs while they move.
+  Then: workspaces slide (the shown and the leaving one side by side,
+  springing one width in the direction of their order); a window that
+  opens grows from 92% and fades in, one that closes shrinks to 92% and
+  fades out as a still copy; while a tile is resized every tile of its
+  workspace is shown where the resize would put it
+  (`Desktop::placed_tiles`). Since the motion round (2026-12-03): the
+  rules of section 6 ("How motion behaves"): one view per window,
+  workspaces kept mounted as groups, resizes through layers, no jumps,
+  overshoot only from the pointer, sent windows leaving sideways, fades
+  under Reduce Motion and the `workspaces` scope. The host gained a config hook
   (`HostOptions::on_config`) so an app can watch files of its own.
 - **L4: window rules.** Built as section 7. The arrange menu's delay is
   read from the same file. The winit host's `on_config` hook delivers the
