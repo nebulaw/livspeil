@@ -14,3 +14,10 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# `cargo xtask api`: read the crates' source and print signatures.
+prettyplease = "0.2"
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }

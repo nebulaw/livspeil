@@ -3,7 +3,7 @@
 Guidance for AI coding agents working in this repository.
 
 ## What this is
-Livspeil: an Arch-based OS whose desktop is a user-authored scene (Dream Mode edits it, Live Mode uses it), built from Charms (typed-port node graphs). This repo contains the Phase 0 headless kernel (`livspeil-node-api`, `-graph`, `-params`, `-doc`, `-cmd`, `-nodes-core`, `-script`, `-wasm-host`, `-cli`) and the Phase 1 UI crates (`crates/livspeil-ui-*`: core, layout, theme, render, text, icons, paint, widgets, a11y, shot, host-winit, gallery; see `README.md`), the Linux-only Floor spike `livspeil-floor` (GPL research code), the Dream Mode app `livspeil-dream` (a 2D editor of the room's graph), and `livspeil-live`, Live Mode as an app (for now a black window). The Bevy viewport (`livspeil-world`) was removed by D78 and is in git history. Design specs are in `specs/`; component docs in `docs/`. Vision, numbered decisions, roadmap, risks and open questions are in `docs/livspeil-vision-and-decisions.md`; read it before planning work.
+Livspeil: an Arch-based OS whose desktop is a user-authored scene (Dream Mode edits it, Live Mode uses it), built from Charms (typed-port node graphs). This repo contains the Phase 0 headless kernel (`livspeil-node-api`, `-graph`, `-params`, `-doc`, `-cmd`, `-nodes-core`, `-script`, `-wasm-host`, `-cli`) and the Phase 1 UI crates (`crates/livspeil-ui-*`: core, layout, theme, render, text, icons, paint, widgets, a11y, shot, host-winit, gallery; see `README.md`), the Linux-only Floor spike `livspeil-floor` (GPL research code), the Dream Mode app `livspeil-dream` (a 2D editor of the room's graph), and `livspeil-live`, Live Mode as an app (for now a black window). The Bevy viewport (`livspeil-world`) was removed by D78 and is in git history. Design specs are in `specs/`; component docs in `docs/`; an index of every library crate's public API (signatures and the first sentence of their docs) in `docs/api/<crate>.md`. Vision, numbered decisions, roadmap, risks and open questions are in `docs/livspeil-vision-and-decisions.md`; read it before planning work.
 
 ## Hard rules
 - The kernel crates never depend on Bevy, wgpu, Wayland, or any UI crate. Keep them headless and cross-platform (macOS and Linux).
@@ -14,6 +14,9 @@ Livspeil: an Arch-based OS whose desktop is a user-authored scene (Dream Mode ed
 - Nodes are deterministic pure functions of inputs, params, time (if flagged) and seeded RNG.
 - The project does not use DCO sign-offs. Do not add `Signed-off-by` trailers. Keep `Co-Authored-By` trailers.
 - Do not commit secrets or edit generated license texts in `LICENSES/`.
+
+## Finding your way in the code
+Read `docs/api/<crate>.md` and the crate docs (`//!` in `src/lib.rs`) before the source: they say what exists and what it is for. Open the source for how something is done, or when a spec needs exact behaviour; do not reread a crate to recall its names. In briefs for subagents, point at these files rather than at source paths. After changing a public API, run `cargo xtask api`; `cargo xtask check` fails while an index is out of date.
 
 ## Before you finish any task
 Run `cargo xtask check`. It must pass: `cargo fmt`, `cargo clippy -D warnings`, tests, and (if installed) `cargo deny check` and `reuse lint`.
