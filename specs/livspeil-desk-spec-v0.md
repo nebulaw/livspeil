@@ -49,9 +49,27 @@ livspeil-desk     headless model, commands, policy, layouts, rules.
 Shell and chrome  window frames, the arrange menu, later the menubar and
 (Livspeil UI)     launcher: views that render the model and send commands.
       |
-backend           livspeil-live: winit window, clients in process.
-                  livspeil-floor (later): Smithay, Wayland clients.
+backend           livspeil-live, started with `livspeil wake`, in one of
+                  three ways (below). livspeil-floor is the Wayland side:
+                  Smithay, real clients (D89).
 ```
+
+How Live runs (D86, D87, D89). One desktop, one model, one Shell and
+frame, one renderer (Livspeil UI); only where clients come from and
+where pixels go differ:
+
+| Way | Command | Platform | Clients | Draws to |
+|---|---|---|---|---|
+| Augmented | `livspeil wake` | macOS, Linux | Sample clients in process (`Blank`), with Live's layers | A window |
+| Nested | `livspeil wake --nested` | Linux | Real Wayland clients on Live's own socket, served by the Floor | A window inside another compositor (Hyprland) |
+| Session | `livspeil wake --session` | Linux | Real Wayland clients | The screen: DRM/KMS on a TTY or from a login manager, like Hyprland |
+
+A Wayland client is one more `Client` behind Live's message boundary: it
+only asks, through the same requests and policy as the sample clients.
+Its pictures reach the UI through `SurfaceSource`, on the UI's own GPU
+device. Shared-memory buffers (`wl_shm`) are uploaded in safe code;
+zero-copy GPU buffers (DMA-BUF) and drawing to the screen in a session
+need `unsafe`, kept to one small crate (D88).
 
 - `livspeil-desk` depends on no UI, windowing or GPU crate, like the
   kernel crates. The Floor will depend on it.
@@ -347,6 +365,19 @@ another's frame and every window looks alike.
 ## 10. Slices
 
 One piece of work each, on `main` when the checks pass.
+
+- **N1: nested, real clients (next).** `livspeil wake --nested` on
+  Linux: the Floor serves a Wayland socket (protocol only, no renderer of
+  its own) on a thread of its own; `--spawn CMD` starts clients with
+  `WAYLAND_DISPLAY` set. Each `xdg_toplevel` is a Live window: opened,
+  titled, sized by its configure from the desk's rect, closed by
+  `xdg_toplevel.close`, framed by Live (server-side decorations). Its
+  `wl_shm` buffers are drawn through `SurfaceSource`. Pointer and
+  keyboard go to the client under the pointer and to the focused one;
+  Live's own keys (mod) stay Live's. Frame callbacks follow Live's frames.
+  Not yet: DMA-BUF (needs D88's crate), popups and subsurfaces beyond the
+  minimum a terminal needs, clipboard between clients, XWayland,
+  layer-shell, output scaling beyond one scale.
 
 - **L1: one window.** `livspeil-desk` with surfaces, the default layers,
   focus, the command bus and policy, tested headless. In the app, one
