@@ -56,6 +56,8 @@ pub struct InputTranslator {
     position: Option<Point>,
     modifiers: Modifiers,
     buttons: Vec<MouseButton>,
+    /// Keys held down, with their scancodes: released on focus loss.
+    keys: Vec<(Key, Option<u32>)>,
     composing: bool,
 }
 
@@ -252,6 +254,7 @@ impl InputTranslator {
             position: None,
             modifiers: Modifiers::NONE,
             buttons: Vec::new(),
+            keys: Vec::new(),
             composing: false,
         }
     }
@@ -430,6 +433,19 @@ impl InputTranslator {
         let key =
             key(&input.logical, input.physical, self.modifiers).or(code.map(|_| Key::Unnamed));
         if let Some(key) = key {
+            // The same key by its place when both are known (its character
+            // can change with the modifiers), else by its name.
+            let same = |&(k, c): &(Key, Option<u32>)| match (c, code) {
+                (Some(a), Some(b)) => a == b,
+                _ => k == key,
+            };
+            if pressed {
+                if !self.keys.iter().any(same) {
+                    self.keys.push((key, code));
+                }
+            } else {
+                self.keys.retain(|h| !same(h));
+            }
             out.push(InputEvent::Key(KeyEvent {
                 key,
                 modifiers: self.modifiers,
@@ -472,8 +488,10 @@ impl InputTranslator {
     }
 
     /// `WindowEvent::Focused`. On focus loss held buttons are released (so
-    /// drags end), modifiers are cleared (their releases go to another
-    /// window) and any composition is dropped.
+    /// drags end), modifiers are cleared and held keys are released, newest
+    /// first and with no modifiers (their real releases go to another
+    /// window, so nothing here stays held), and any composition is
+    /// dropped.
     pub fn focused(&mut self, focused: bool, time: Duration, out: &mut Vec<InputEvent>) {
         if focused {
             return;
@@ -485,6 +503,15 @@ impl InputTranslator {
         }
         self.buttons.clear();
         self.modifiers = Modifiers::NONE;
+        while let Some((key, scancode)) = self.keys.pop() {
+            out.push(InputEvent::Key(KeyEvent {
+                key,
+                modifiers: Modifiers::NONE,
+                pressed: false,
+                repeat: false,
+                scancode,
+            }));
+        }
         if self.composing {
             self.composing = false;
             out.push(InputEvent::Ime(ImeEvent::Preedit {
@@ -741,6 +768,58 @@ mod tests {
             InputEvent::Key(KeyEvent { pressed: false, .. })
         ));
         assert_eq!(out.len(), 3);
+    }
+
+    #[test]
+    fn focus_loss_releases_held_keys_once() {
+        let (mut t, mut out) = translator();
+        let ctrl = ki(
+            keyboard::Key::Named(WNamed::Control),
+            KeyCode::ControlLeft,
+            None,
+        );
+        t.keyboard(&ctrl, &mut out);
+        t.modifiers_changed(ModifiersState::CONTROL);
+        let b = ki(ch("b"), KeyCode::KeyB, None);
+        t.keyboard(&b, &mut out);
+        // A repeat of a held key is not a second key.
+        let mut again = b.clone();
+        again.repeat = true;
+        t.keyboard(&again, &mut out);
+        // X goes down and up again: it is not held.
+        let mut x = ki(ch("x"), KeyCode::KeyX, None);
+        t.keyboard(&x, &mut out);
+        x.state = ElementState::Released;
+        t.keyboard(&x, &mut out);
+        out.clear();
+        t.focused(false, T, &mut out);
+        let released: Vec<_> = out
+            .iter()
+            .map(|e| match e {
+                InputEvent::Key(k) => (k.key, k.pressed, k.modifiers, k.scancode),
+                other => panic!("not a key: {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            released,
+            [
+                (
+                    Key::Char('b'),
+                    false,
+                    Modifiers::NONE,
+                    scancode(PhysicalKey::Code(KeyCode::KeyB))
+                ),
+                (
+                    Key::Unnamed,
+                    false,
+                    Modifiers::NONE,
+                    scancode(PhysicalKey::Code(KeyCode::ControlLeft))
+                ),
+            ]
+        );
+        out.clear();
+        t.focused(false, T, &mut out);
+        assert!(out.is_empty(), "nothing is held any more");
     }
 
     #[test]

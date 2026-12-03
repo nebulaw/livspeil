@@ -29,7 +29,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
 | `crates/livspeil-live/tests/goldens.rs`    | J50 (pictures)           |
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N15 (the Floor)   |
-| `crates/livspeil-live/tests/nested.rs`     | N20 to N29 (nested Live) |
+| `crates/livspeil-live/tests/nested.rs`     | N20 to N30 (nested Live) |
 
 The area in the tests is 1200 by 800, so tiles lie inside
 (8, 8, 1184, 784) with 8 px gaps.
@@ -267,7 +267,7 @@ expected no fading at all.
 ## N. Nested: real Wayland clients (Linux)
 
 Real clients (the Floor's test client, `floor-test-client`) over socket
-pairs, with the Floor's server on its own thread; for N20 to N29 Live's
+pairs, with the Floor's server on its own thread; for N20 to N30 Live's
 desktop and views run in a test host too. No display, GPU or compositor.
 
 | Id  | Situation                                                         | Expected                                                                                  |
@@ -297,10 +297,11 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N27 | A, Alt+B, Alt+F, Alt+Q on a Wayland window                        | A and Alt+B reach the client (with Alt); Alt+F fills and Alt+Q asks it to close, neither reaches it |
 | N28 | Click in the content, then move onto the title bar                | The client gets the click at content coordinates; leaving to the title bar is a pointer leave |
 | N29 | The host's picture source shows the window                        | The picture waits in the store at its size; showing it answers the frame callback        |
+| N30 | Ctrl and B held, then the releases the host makes when Live's window loses focus | The client hears B and Ctrl let go and holds no modifiers                                 |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
-cases of M28 to M36 with real apps.
+cases of M28 to M37 with real apps.
 
 ## Z. Guarantees under random use
 
@@ -350,7 +351,7 @@ windows' tiles too. The desktop needed no change for it.
 ## M. For the owner, in a real window
 
 These are about feel and look, which tests cannot judge. Run the release
-build: `cargo run --release -p livspeil-live` (M28 to M36:
+build: `cargo run --release -p livspeil-live` (M28 to M37:
 `cargo run --release -p livspeil-live -- --nested --spawn foot`, on Linux).
 
 | Id  | Try                                                                                              | Look for                                                                                | My tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -391,6 +392,7 @@ build: `cargo run --release -p livspeil-live` (M28 to M36:
 | M34 | A GTK app: `--spawn gtk4-demo` or `--spawn gnome-text-editor`, if installed                       | It opens and takes input; its own header bar shows under Live's (GTK draws its own); menus close at once (popups are not shown yet) |  |
 | M35 | Kill a client (`pkill foot`) while Live runs                                                      | Its window closes; Live goes on                                                           |  |
 | M36 | In foot run `tmux`, press Ctrl+B once, then `%` or `c`; type a capital letter right after pressing Shift | The first Ctrl+B is the prefix (no second press needed); the capital comes out capital |  |
+| M37 | In foot hold Shift (or a letter), switch to another window with the outer desktop, let go there, come back | Nothing stays held: no capitals, no repeating letter                                      |  |
 
 Follow-up to the notes above (2026-12-03):
 
