@@ -10,7 +10,7 @@ Livspeil: an Arch-based OS whose desktop is a user-authored scene (Dream Mode ed
 - Livspeil UI crates (`crates/livspeil-ui-*`) may depend on wgpu (and later winit, AccessKit, text crates); kernel crates must not depend on them. UI crates must not depend on GPL kernel crates.
 - Every file needs SPDX headers (see existing files) or an entry in `REUSE.toml`. `crates/livspeil-node-api` and every `crates/livspeil-ui-*` crate are MPL-2.0 (decision D33); everything else in code is GPL-3.0-or-later; docs are CC-BY-4.0.
 - New dependencies must be license-compatible (see `deny.toml`). Do not add copyleft-incompatible or source-available code.
-- `unsafe` is forbidden by workspace lint. Panics must not cross node boundaries.
+- `unsafe` is forbidden by workspace lint. The one exception is `crates/livspeil-gpu-interop` (D88: GPU interop the safe APIs cannot do); it does not inherit the workspace lints, requires a `SAFETY` comment on every unsafe block, and is reviewed on its own. Nothing else may use `unsafe`, and nothing moves into that crate unless it needs it. Panics must not cross node boundaries.
 - Nodes are deterministic pure functions of inputs, params, time (if flagged) and seeded RNG.
 - The project does not use DCO sign-offs. Do not add `Signed-off-by` trailers. Keep `Co-Authored-By` trailers.
 - Do not commit secrets or edit generated license texts in `LICENSES/`.
