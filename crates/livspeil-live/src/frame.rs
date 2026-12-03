@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use livspeil_desk::{Arrangement, Command, Point, Rect, Surface, SurfaceId};
 use livspeil_ui_core::{
-    App, CursorShape, DragPhase, Element, ElementId, EventCx, Layer, Model, Role, Semantics, View,
-    div, text,
+    App, CursorShape, DragEvent, DragPhase, Element, ElementId, EventCx, Layer, Model, Role,
+    Semantics, View, div, text,
 };
 use livspeil_ui_layout::{Corners, Transform2D, Vec2};
 use livspeil_ui_theme::{Color, Elevation, MotionClass, Theme};
@@ -19,8 +19,8 @@ use livspeil_ui_widgets::{Env, Menu, MenuAnchor, MenuItem, open_menu, shortcut_f
 
 use crate::keys;
 use crate::live::Live;
-use crate::motion::Motion;
-use crate::view::DesktopView;
+use crate::motion::{Origin, Stage};
+use crate::view::{DesktopView, drive};
 
 /// Height of the title bar.
 pub const TITLE_BAR: f32 = 36.0;
@@ -54,20 +54,32 @@ pub(crate) enum Hover {
 }
 
 /// What every frame shares: the desktop, the view that draws it, the
-/// widget environment and the arrange button's hover state.
+/// widget environment, the arrange button's hover state and the motion on
+/// the stage.
 #[derive(Clone)]
 pub(crate) struct Shared {
     pub(crate) live: Model<Live>,
     pub(crate) view: View<DesktopView>,
     pub(crate) env: Env,
     pub(crate) hover: Rc<Cell<Hover>>,
-    pub(crate) motion: Rc<RefCell<Motion>>,
+    pub(crate) stage: Rc<RefCell<Stage>>,
 }
 
-/// Draw the desktop again (after a drag let a window go, so it moves to
-/// its place from where it was dropped).
-fn redraw(view: View<DesktopView>, app: &mut App) {
-    view.update(app, |_, cx| cx.notify());
+impl Shared {
+    /// Keep the stage moving until it rests.
+    fn drive(&self, app: &mut App) {
+        drive(app, self.view, &self.stage);
+    }
+}
+
+/// Whether window `id` is on the shown workspace (one sliding out takes no
+/// input).
+fn shown(live: Model<Live>, app: &App, id: SurfaceId) -> bool {
+    let desktop = live.read(app).desktop();
+    let shown = desktop.workspaces().get(desktop.shown_workspace());
+    desktop
+        .surface(id)
+        .is_some_and(|s| shown.is_some_and(|w| w.id() == s.workspace()))
 }
 
 /// The frame of `surface` at `rect` (where it is, or where a resize is
@@ -152,53 +164,13 @@ pub(crate) fn window(
         ));
     // A filled window does not move; arrange restores it first. A tile
     // follows the pointer and trades places with the tile it is dropped on.
-    let laid = surface.rect();
+    // The drag starts where the window is seen, even mid-motion.
     let tiled = surface.is_tiled();
-    let (view, motion) = (shared.view, shared.motion.clone());
     let title_bar = if filled || !interactive {
         title_bar
     } else {
-        title_bar.on_drag(move |ev, cx| {
-            let wanted = Point::new(laid.x + ev.total().x, laid.y + ev.total().y);
-            let to = if tiled {
-                wanted
-            } else {
-                let desktop = live.read(cx).desktop();
-                desktop.reachable(id, wanted).unwrap_or(laid.origin())
-            };
-            let seen = Rect::new(to.x, to.y, laid.width, laid.height);
-            match ev.phase {
-                DragPhase::Start | DragPhase::Move => {
-                    if ev.phase == DragPhase::Start {
-                        motion.borrow_mut().hold(cx, id);
-                    }
-                    let offset = Vec2::new(to.x - laid.x, to.y - laid.y);
-                    layer.set_transform(cx, Transform2D::translate(offset));
-                }
-                DragPhase::End => {
-                    motion.borrow_mut().seen_at(id, seen);
-                    layer.set_transform(cx, Transform2D::IDENTITY);
-                    if tiled {
-                        let at = Point::new(ev.position.x, ev.position.y);
-                        let desktop = live.read(cx).desktop();
-                        let other = desktop
-                            .window_at_except(at, id)
-                            .filter(|&o| desktop.surface(o).is_some_and(Surface::is_tiled));
-                        if let Some(other) = other {
-                            command(live, cx, Command::Swap(id, other));
-                        }
-                    } else {
-                        command(live, cx, Command::Move { surface: id, to });
-                    }
-                    redraw(view, cx);
-                }
-                DragPhase::Cancel => {
-                    motion.borrow_mut().seen_at(id, laid);
-                    layer.set_transform(cx, Transform2D::IDENTITY);
-                    redraw(view, cx);
-                }
-            }
-        })
+        let shared = shared.clone();
+        title_bar.on_drag(move |ev, cx| drag_title(&shared, id, tiled, ev, cx))
     };
 
     let body = div()
@@ -217,7 +189,11 @@ pub(crate) fn window(
 
     let mut frame = div()
         .key(format!("window-{id}"))
-        .name(format!("window:{}", surface.title()))
+        .name(if interactive {
+            format!("window:{}", surface.title())
+        } else {
+            format!("leaving:{}", surface.title())
+        })
         .layer(layer)
         .absolute(livspeil_ui_layout::Rect::new(
             rect.x,
@@ -241,13 +217,86 @@ pub(crate) fn window(
     if !interactive {
         return frame;
     }
-    frame = frame.on_pointer_down(move |_, cx| command(live, cx, Command::Focus(id)));
+    frame = frame.on_pointer_down(move |_, cx| {
+        if shown(live, cx, id) {
+            command(live, cx, Command::Focus(id));
+        }
+    });
     if !filled {
         for edge in EDGES {
-            frame = frame.child(handle(edge, rect.size(), surface, shared));
+            frame = frame.child(handle(edge, id, shared));
         }
     }
     frame
+}
+
+/// The title bar of window `id` is dragged.
+fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &mut EventCx<'_>) {
+    let live = shared.live;
+    if ev.phase == DragPhase::Start {
+        if !shown(live, cx, id) {
+            return;
+        }
+        shared.stage.borrow_mut().motion.grab(cx, id);
+        // A window still fading in goes on fading.
+        shared.drive(cx);
+    }
+    let Some(from) = shared.stage.borrow().motion.taken_at(id) else {
+        return;
+    };
+    let wanted = Point::new(from.x + ev.total().x, from.y + ev.total().y);
+    let to = if tiled {
+        wanted
+    } else {
+        let desktop = live.read(cx).desktop();
+        desktop.reachable(id, wanted).unwrap_or(from.origin())
+    };
+    match ev.phase {
+        DragPhase::Start | DragPhase::Move => {
+            let offset = Vec2::new(to.x - from.x, to.y - from.y);
+            shared.stage.borrow_mut().motion.drag(cx, id, offset);
+        }
+        DragPhase::End if tiled => {
+            // Dropped on another tile, it trades places; elsewhere it goes
+            // back. Either way it carries the pointer's speed.
+            let at = Point::new(ev.position.x, ev.position.y);
+            let other = {
+                let desktop = live.read(cx).desktop();
+                desktop
+                    .window_at_except(at, id)
+                    .filter(|&o| desktop.surface(o).is_some_and(Surface::is_tiled))
+            };
+            {
+                let mut stage = shared.stage.borrow_mut();
+                stage.motion.release(cx, id, ev.velocity, Origin::Pointer);
+                if other.is_some() {
+                    stage.released.insert(id);
+                }
+            }
+            if let Some(other) = other {
+                command(live, cx, Command::Swap(id, other));
+            }
+            shared.drive(cx);
+        }
+        DragPhase::End => {
+            // A floating window stays where it was let go.
+            shared
+                .stage
+                .borrow_mut()
+                .motion
+                .release(cx, id, Vec2::ZERO, Origin::Command);
+            command(live, cx, Command::Move { surface: id, to });
+            shared.drive(cx);
+        }
+        DragPhase::Cancel => {
+            shared
+                .stage
+                .borrow_mut()
+                .motion
+                .release(cx, id, ev.velocity, Origin::Pointer);
+            shared.drive(cx);
+        }
+    }
 }
 
 /// Which sides of the window a resize handle moves.
@@ -301,58 +350,97 @@ const EDGES: [Edge; 8] = [
     ),
 ];
 
-/// The resize handle for `edge` on a window of `size`. While dragged the
-/// window is drawn at the new size; one command places it at the end.
-fn handle(edge: Edge, size: livspeil_desk::Size, surface: &Surface, shared: &Shared) -> Element {
-    let (w, h) = (size.width, size.height);
+/// The resize handle for `edge` of window `id`, anchored to the window's
+/// sides so it follows the window's frame without being drawn again.
+/// While dragged, the window and the tiles that follow it are moved
+/// through their layers; one command places them at the end, and a
+/// cancelled resize springs back.
+fn handle(edge: Edge, id: SurfaceId, shared: &Shared) -> Element {
+    use livspeil_ui_layout::style::{Dimension, LengthPercentageAuto, Position};
     let corner = (edge.left || edge.right) && (edge.top || edge.bottom);
-    let x = if edge.right {
-        w - if corner { CORNER } else { EDGE }
-    } else {
-        0.0
-    };
-    let y = if edge.bottom {
-        h - if corner { CORNER } else { EDGE }
-    } else {
-        0.0
-    };
-    let (hw, hh) = match (corner, edge.left || edge.right) {
-        (true, _) => (CORNER, CORNER),
-        (false, true) => (EDGE, h),
-        (false, false) => (w, EDGE),
-    };
-    let id = surface.id();
-    let base = surface.rect();
-    let (live, view) = (shared.live, shared.view);
-    let motion = shared.motion.clone();
+    let thick = if corner { CORNER } else { EDGE };
+    let shared = shared.clone();
     div()
         .key(edge.key)
         .name(format!("resize:{}", edge.key))
-        .absolute(livspeil_ui_layout::Rect::new(x, y, hw, hh))
-        .cursor(edge.cursor)
-        .on_drag(move |ev, cx| {
-            let d = ev.total();
-            let rect = resized(base, edge, d.x, d.y);
-            let rect = live.read(cx).desktop().fitted(id, rect).unwrap_or(base);
-            match ev.phase {
-                DragPhase::Start | DragPhase::Move => {
-                    view.update(cx, |v, vcx| {
-                        v.preview(id, rect);
-                        vcx.notify();
-                    });
-                }
-                DragPhase::End => {
-                    view.update(cx, |v, _| v.preview_done());
-                    motion.borrow_mut().seen_at(id, rect);
-                    command(live, cx, Command::Place { surface: id, rect });
-                    redraw(view, cx);
-                }
-                DragPhase::Cancel => {
-                    view.update(cx, |v, _| v.preview_done());
-                    redraw(view, cx);
-                }
+        .style(move |s| {
+            let zero = LengthPercentageAuto::length(0.0);
+            s.position = Position::Absolute;
+            // Along a side it spans the window; at a side it is `thick`.
+            if edge.right {
+                s.inset.right = zero;
             }
+            if edge.left || !edge.right {
+                s.inset.left = zero;
+            }
+            if !(edge.left || edge.right) {
+                s.inset.right = zero;
+            }
+            if edge.bottom {
+                s.inset.bottom = zero;
+            }
+            if edge.top || !edge.bottom {
+                s.inset.top = zero;
+            }
+            if !(edge.top || edge.bottom) {
+                s.inset.bottom = zero;
+            }
+            s.size.width = if edge.left || edge.right {
+                Dimension::length(thick)
+            } else {
+                Dimension::auto()
+            };
+            s.size.height = if edge.top || edge.bottom {
+                Dimension::length(thick)
+            } else {
+                Dimension::auto()
+            };
         })
+        .cursor(edge.cursor)
+        .on_drag(move |ev, cx| resize(&shared, id, edge, ev, cx))
+}
+
+/// The resize handle at `edge` of window `id` is dragged.
+fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut EventCx<'_>) {
+    let live = shared.live;
+    if ev.phase == DragPhase::Start {
+        if !shown(live, cx, id) {
+            return;
+        }
+        shared.stage.borrow_mut().motion.grab(cx, id);
+        shared.drive(cx);
+    }
+    let Some(base) = shared.stage.borrow().motion.taken_at(id) else {
+        return;
+    };
+    let d = ev.total();
+    let rect = resized(base, edge, d.x, d.y);
+    let (rect, tiles) = {
+        let desktop = live.read(cx).desktop();
+        let rect = desktop.fitted(id, rect).unwrap_or(base);
+        let tiles = desktop
+            .placed_tiles(id, rect)
+            .unwrap_or_else(|| vec![(id, rect)]);
+        (rect, tiles)
+    };
+    match ev.phase {
+        DragPhase::Start | DragPhase::Move => {
+            // While a tile is resized, its neighbours follow.
+            let mut stage = shared.stage.borrow_mut();
+            for (tile, at) in tiles {
+                stage.motion.place(cx, tile, at);
+            }
+        }
+        DragPhase::End => {
+            shared.stage.borrow_mut().motion.release_all(cx);
+            command(live, cx, Command::Place { surface: id, rect });
+            shared.drive(cx);
+        }
+        DragPhase::Cancel => {
+            shared.stage.borrow_mut().motion.release_all(cx);
+            shared.drive(cx);
+        }
+    }
 }
 
 /// `base` with the sides of `edge` moved by `dx`, `dy`, never narrower or

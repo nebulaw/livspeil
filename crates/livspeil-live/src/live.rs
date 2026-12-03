@@ -4,7 +4,7 @@
 //! The desktop and its clients, run together: commands go in, events are
 //! carried to the clients, their requests come back through policy.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use livspeil_desk::{Actor, ClientId, Command, Desktop, Event, Launch, Rect, Refused, SurfaceId};
@@ -28,6 +28,19 @@ struct Slot {
 pub struct Live {
     desktop: Desktop,
     clients: HashMap<ClientId, Slot>,
+    changes: Changes,
+}
+
+/// What changed on the desktop since the view last looked, from its
+/// events.
+#[derive(Debug, Default)]
+pub(crate) struct Changes {
+    /// Windows opened, closed, or whose place, state, title, marks or
+    /// focus changed.
+    pub(crate) surfaces: HashSet<SurfaceId>,
+    /// Another workspace is shown, workspaces were added or removed, or a
+    /// window went to another one.
+    pub(crate) workspaces: bool,
 }
 
 impl std::fmt::Debug for Live {
@@ -46,6 +59,7 @@ impl Live {
         Live {
             desktop: Desktop::new(area),
             clients: HashMap::new(),
+            changes: Changes::default(),
         }
     }
 
@@ -53,6 +67,11 @@ impl Live {
     #[must_use]
     pub fn desktop(&self) -> &Desktop {
         &self.desktop
+    }
+
+    /// What changed since the last call.
+    pub(crate) fn take_changes(&mut self) -> Changes {
+        std::mem::take(&mut self.changes)
     }
 
     /// The workspace changed size.
@@ -162,7 +181,20 @@ impl Live {
         }
     }
 
+    fn note(&mut self, event: &Event) {
+        let changes = &mut self.changes;
+        match *event {
+            Event::Opened(s) | Event::Changed(s) | Event::Closed { surface: s, .. } => {
+                changes.surfaces.insert(s);
+            }
+            Event::Focus(s) => changes.surfaces.extend(s),
+            Event::Workspaces => changes.workspaces = true,
+            Event::CloseRequested { .. } => {}
+        }
+    }
+
     fn deliver(&mut self, event: Event) {
+        self.note(&event);
         let (client, event) = match event {
             Event::Opened(s) => match self.desktop.surface(s) {
                 Some(surface) => (surface.owner(), ClientEvent::Opened(s)),

@@ -1,17 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The desktop as a view: the black backdrop, the workspace dots, and the
-//! stage with every window of the shown workspace, back to front. While the
-//! shown workspace changes, the stage also holds the one sliding out; while
-//! a window closes, a still copy of it shrinks and fades on top.
+//! The desktop as views: the black backdrop, the workspace dots, and the
+//! stage with one group per workspace, each holding its windows back to
+//! front. Every group stays mounted; the shown one is in place and the
+//! others are hidden (no opacity, no pointer, no semantics), so a switch
+//! only moves layers. Each window is a view of its own, drawn again only
+//! when its place, state, title, marks or focus change. A window that
+//! closes or is sent away leaves as a still copy, a view too, drawn on top
+//! of its group until it has faded.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use livspeil_desk::{Launch, Layout, Rect, Surface, SurfaceId, WorkspaceId};
-use livspeil_ui_core::{App, Element, Model, Render, View, ViewContext, div, text};
+use livspeil_desk::{Launch, Layout, Rect, Surface, SurfaceId, WindowState, WorkspaceId};
+use livspeil_ui_core::{App, Element, Model, Render, Semantics, View, ViewContext, div, text};
 use livspeil_ui_layout::Transform2D;
 use livspeil_ui_theme::Color;
 use livspeil_ui_widgets::Env;
@@ -20,7 +24,44 @@ use crate::client::Blank;
 use crate::frame::{self, Hover, Shared, command};
 use crate::keys::{self, Act};
 use crate::live::Live;
-use crate::motion::{self, Motion, Slide};
+use crate::motion::{Exit, Origin, Stage, Switch};
+
+/// What a window's frame shows of it: when this changes, it is drawn again.
+#[derive(Clone, Debug, PartialEq)]
+struct Look {
+    rect: Rect,
+    state: WindowState,
+    title: String,
+    attention: bool,
+    focused: bool,
+    workspace: WorkspaceId,
+}
+
+impl Look {
+    fn of(surface: &Surface, focus: Option<SurfaceId>) -> Self {
+        Look {
+            rect: surface.rect(),
+            state: surface.state(),
+            title: surface.title().to_owned(),
+            attention: surface.wants_attention(),
+            focused: focus == Some(surface.id()),
+            workspace: surface.workspace(),
+        }
+    }
+}
+
+/// A window on the stage.
+struct Win {
+    view: View<WindowView>,
+    look: Look,
+}
+
+/// A still copy of a window on its way out.
+struct Leaving {
+    n: u64,
+    workspace: WorkspaceId,
+    view: View<WindowView>,
+}
 
 /// The root view of Live Mode.
 pub(crate) struct DesktopView {
@@ -28,16 +69,15 @@ pub(crate) struct DesktopView {
     env: Env,
     /// Space kept free at the top for the host window's own buttons.
     inset: f32,
-    /// The window being resized and where the resize has it now.
-    preview: Option<(SurfaceId, Rect)>,
     hover: Rc<Cell<Hover>>,
-    motion: Rc<RefCell<Motion>>,
-    slide: Rc<RefCell<Option<Slide>>>,
-    /// The shown workspace and its windows as last drawn.
-    last_workspace: Option<WorkspaceId>,
-    last_shown: HashMap<SurfaceId, Surface>,
-    /// Windows that closed or left, drawn until they have faded.
-    leaving: HashMap<SurfaceId, Surface>,
+    stage: Rc<RefCell<Stage>>,
+    windows: HashMap<SurfaceId, Win>,
+    leaving: Vec<Leaving>,
+    copies: u64,
+    /// The shown workspace and the focused window as last drawn.
+    shown: Option<WorkspaceId>,
+    focus: Option<SurfaceId>,
+    started: bool,
     /// Windows opened with the launch key, for their titles.
     launched: Rc<Cell<u32>>,
 }
@@ -48,27 +88,55 @@ impl DesktopView {
             live,
             env,
             inset,
-            preview: None,
             hover: Rc::default(),
-            motion: Rc::default(),
-            slide: Rc::default(),
-            last_workspace: None,
-            last_shown: HashMap::new(),
-            leaving: HashMap::new(),
+            stage: Rc::default(),
+            windows: HashMap::new(),
+            leaving: Vec::new(),
+            copies: 0,
+            shown: None,
+            focus: None,
+            started: false,
             launched: Rc::new(Cell::new(1)),
         }
     }
+}
 
-    /// Draw `surface` at `rect` until the resize ends.
-    pub(crate) fn preview(&mut self, surface: SurfaceId, rect: Rect) {
-        self.preview = Some((surface, rect));
-    }
+/// One window, or a still copy of one leaving.
+pub(crate) struct WindowView {
+    shared: Shared,
+    surface: Surface,
+    focused: bool,
+    /// A copy is laid out here and does nothing.
+    copy: Option<Rect>,
+}
 
-    /// The resize ended; the desktop has the window's place again.
-    pub(crate) fn preview_done(&mut self) {
-        self.preview = None;
+impl Render for WindowView {
+    fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
+        let theme = cx.theme().clone();
+        let layer = cx.layer(FRAME);
+        let id = self.surface.id();
+        let (rect, content) = match self.copy {
+            Some(rect) => (rect, div()),
+            None => {
+                let content = self.shared.live.update(cx, |l, _| l.content(id, &theme));
+                (self.surface.rect(), content)
+            }
+        };
+        frame::window(
+            &self.surface,
+            rect,
+            self.focused,
+            self.copy.is_none(),
+            layer,
+            &self.shared,
+            content,
+            &theme,
+        )
     }
 }
+
+/// The key of a window view's layer.
+const FRAME: &str = "frame";
 
 /// Do what `act` does, to the focused window if it is about one.
 fn run(live: Model<Live>, app: &mut App, act: Act) {
@@ -90,40 +158,235 @@ fn launch(live: Model<Live>, app: &mut App, count: &Cell<u32>) {
     });
 }
 
-/// Drive the window motion and the workspace slide until both rest; draw
-/// the desktop again when a leaving window or workspace is done with.
-fn drive(
-    app: &mut App,
-    view: View<DesktopView>,
-    motion: Rc<RefCell<Motion>>,
-    slide: Rc<RefCell<Option<Slide>>>,
-    stage: livspeil_ui_core::Layer,
-) {
+/// Drive the stage until nothing on it moves; draw the desktop again when
+/// a copy has left.
+pub(crate) fn drive(app: &mut App, view: View<DesktopView>, stage: &Rc<RefCell<Stage>>) {
+    if app.is_animating(view.id(), "motion") {
+        return;
+    }
+    let stage = stage.clone();
     app.animate(view.id(), "motion", move |app, dt| {
-        let (moving, left) = motion.borrow_mut().step(app, dt);
-        let mut slid = false;
-        let sliding = {
-            let mut slot = slide.borrow_mut();
-            match slot.as_mut() {
-                Some(s) => {
-                    let go = s.step(app, dt);
-                    if go {
-                        stage.set_transform(app, s.transform());
-                    } else {
-                        stage.set_transform(app, Transform2D::IDENTITY);
-                        *slot = None;
-                        slid = true;
-                    }
-                    go
-                }
-                None => false,
-            }
+        let (moving, left) = {
+            let mut s = stage.borrow_mut();
+            let moving = s.step(app, dt);
+            (moving, s.motion.has_left())
         };
-        if left || slid {
+        if left {
             view.update(app, |_, cx| cx.notify());
         }
-        moving || sliding
+        moving
     });
+}
+
+/// The workspaces as the desktop has them: id, layout and windows from
+/// back to front.
+type Workspaces = Vec<(WorkspaceId, Layout, Vec<SurfaceId>)>;
+
+impl DesktopView {
+    /// Bring the window views up to date with the desktop, starting the
+    /// motion each change needs.
+    #[allow(clippy::too_many_lines)]
+    fn update_windows(
+        &mut self,
+        cx: &mut ViewContext<'_, Self>,
+        workspaces: &Workspaces,
+        shown: usize,
+        focus: Option<SurfaceId>,
+        everything: bool,
+        changed: HashSet<SurfaceId>,
+    ) {
+        let live = self.live;
+        let shown_id = workspaces[shown].0;
+        let index_of = |w: WorkspaceId| workspaces.iter().position(|x| x.0 == w);
+        let before = self.shown;
+        let switched = before.is_some_and(|b| b != shown_id);
+        // A switch from a workspace that still exists slides; the windows
+        // of both are placed at rest and move only with their groups.
+        let sliding = switched && before.and_then(index_of).is_some();
+        let animate = |w: WorkspaceId| w == shown_id && !sliding;
+
+        let mut candidates = changed;
+        candidates.extend(self.focus);
+        candidates.extend(focus);
+        if everything {
+            candidates.extend(self.windows.keys().copied());
+            candidates.extend(workspaces.iter().flat_map(|w| w.2.iter().copied()));
+        }
+        let shared = Shared {
+            live,
+            view: cx.view(),
+            env: self.env.clone(),
+            hover: self.hover.clone(),
+            stage: self.stage.clone(),
+        };
+        let released = std::mem::take(&mut self.stage.borrow_mut().released);
+        // In a fixed order, so copies are stacked the same way every time.
+        let mut candidates: Vec<SurfaceId> = candidates.into_iter().collect();
+        candidates.sort_unstable();
+        for id in candidates {
+            let surface = cx.untracked(|app| live.read(app).desktop().surface(id).cloned());
+            let Some(surface) = surface else {
+                // Closed: on the shown workspace it shrinks and fades out.
+                if let Some(win) = self.windows.remove(&id) {
+                    let here = win.look.workspace == shown_id && !switched;
+                    let exit = here
+                        .then(|| self.stage.borrow_mut().motion.leave(cx, id, Exit::Close))
+                        .flatten();
+                    self.stage.borrow_mut().motion.forget(id);
+                    if let Some(plan) = exit {
+                        let s = win.view.read(cx).surface.clone();
+                        self.start_copy(cx, &shared, s, win.look.workspace, plan);
+                    }
+                    cx.release(win.view.id());
+                }
+                continue;
+            };
+            let look = Look::of(&surface, focus);
+            let Some(win) = self.windows.get_mut(&id) else {
+                let view = cx.new_view(WindowView {
+                    shared: shared.clone(),
+                    surface,
+                    focused: look.focused,
+                    copy: None,
+                });
+                cx.own(view.id());
+                let layer = App::layer(cx, view.id(), FRAME);
+                let open = animate(look.workspace) && self.started;
+                let first = !self.started && look.workspace == shown_id;
+                self.stage
+                    .borrow_mut()
+                    .motion
+                    .open(cx, id, layer, look.rect, open || first);
+                self.windows.insert(id, Win { view, look });
+                continue;
+            };
+            if win.look == look {
+                continue;
+            }
+            let old = std::mem::replace(&mut win.look, look.clone());
+            let view = win.view;
+            let moved = old.workspace != look.workspace && !switched;
+            if moved && look.workspace == shown_id {
+                // It came to the shown workspace: it appears as a window
+                // that opens.
+                let layer = App::layer(cx, view.id(), FRAME);
+                self.stage
+                    .borrow_mut()
+                    .motion
+                    .open(cx, id, layer, look.rect, true);
+            } else if moved && old.workspace == shown_id {
+                // Sent away: a copy slides a little toward its new
+                // workspace and fades, and the window is placed there.
+                let side = match (index_of(old.workspace), index_of(look.workspace)) {
+                    (Some(a), Some(b)) if b < a => -1.0,
+                    _ => 1.0,
+                };
+                let exit = self
+                    .stage
+                    .borrow_mut()
+                    .motion
+                    .leave(cx, id, Exit::Send(side));
+                if let Some(plan) = exit {
+                    let s = view.read(cx).surface.clone();
+                    self.start_copy(cx, &shared, s, old.workspace, plan);
+                }
+                let layer = App::layer(cx, view.id(), FRAME);
+                self.stage
+                    .borrow_mut()
+                    .motion
+                    .open(cx, id, layer, look.rect, false);
+            } else {
+                let origin = if released.contains(&id) {
+                    Origin::Pointer
+                } else {
+                    Origin::Command
+                };
+                self.stage.borrow_mut().motion.lay(
+                    cx,
+                    id,
+                    look.rect,
+                    animate(look.workspace),
+                    origin,
+                );
+            }
+            view.update(cx, |w, vcx| {
+                w.surface = surface;
+                w.focused = look.focused;
+                vcx.notify();
+            });
+        }
+        self.focus = focus;
+        self.started = true;
+    }
+
+    /// Draw `surface` leaving `workspace` as `plan` says.
+    fn start_copy(
+        &mut self,
+        cx: &mut ViewContext<'_, Self>,
+        shared: &Shared,
+        surface: Surface,
+        workspace: WorkspaceId,
+        plan: crate::motion::Leaving,
+    ) {
+        self.copies += 1;
+        let n = self.copies;
+        let view = cx.new_view(WindowView {
+            shared: shared.clone(),
+            surface,
+            focused: false,
+            copy: Some(plan.rect),
+        });
+        cx.own(view.id());
+        let layer = App::layer(cx, view.id(), FRAME);
+        self.stage
+            .borrow_mut()
+            .motion
+            .start_copy(cx, n, layer, plan);
+        self.leaving.push(Leaving { n, workspace, view });
+    }
+
+    /// Show the workspace `to` (its group on `to_layer`), from the one
+    /// shown before, if it still exists: the groups slide (or crossfade),
+    /// and a switch still running ends at once.
+    fn switch(
+        &mut self,
+        cx: &mut ViewContext<'_, Self>,
+        workspaces: &Workspaces,
+        to: WorkspaceId,
+        width: f32,
+    ) {
+        let Some(from) = self.shown.filter(|&f| f != to) else {
+            return;
+        };
+        let index_of = |w: WorkspaceId| workspaces.iter().position(|x| x.0 == w);
+        let (Some(a), Some(b)) = (index_of(from), index_of(to)) else {
+            return;
+        };
+        if let Some(s) = self.stage.borrow_mut().switch.take() {
+            s.finish(cx);
+        }
+        // The arriving windows are where they belong when they come in.
+        for &id in &workspaces[b].2 {
+            self.stage.borrow_mut().motion.rest(cx, id);
+        }
+        let side = if a < b { -width } else { width };
+        let (from, to) = (group_layer(cx, from), group_layer(cx, to));
+        match Switch::new(cx, from, to, side) {
+            Some(s) => {
+                s.show(cx);
+                self.stage.borrow_mut().switch = Some(s);
+            }
+            None => {
+                from.set_opacity(cx, 0.0);
+                to.set_opacity(cx, 1.0);
+            }
+        }
+    }
+}
+
+/// The layer of the group of workspace `id`.
+fn group_layer(cx: &mut ViewContext<'_, DesktopView>, id: WorkspaceId) -> livspeil_ui_core::Layer {
+    cx.layer(&format!("ws-{id:?}"))
 }
 
 impl Render for DesktopView {
@@ -139,168 +402,86 @@ impl Render for DesktopView {
         );
         // The workspace follows the window; this changes no view.
         live.update(cx, |l, _| l.set_area(area));
+        let changes = live.update(cx, |l, _| l.take_changes());
 
-        let (surfaces, focus, layouts, shown, shown_id) = {
+        let (workspaces, shown, focus) = {
             let desktop = live.read(cx).desktop();
-            let surfaces: Vec<Surface> = desktop.stack().cloned().collect();
-            let layouts: Vec<Layout> = desktop.workspaces().iter().map(|w| w.layout()).collect();
-            let shown = desktop.shown_workspace();
-            let shown_id = desktop.workspaces().get(shown).map(|w| w.id());
-            (surfaces, desktop.focus(), layouts, shown, shown_id)
-        };
-        let switched = self.last_workspace.is_some() && self.last_workspace != shown_id;
-        let moves = matches!(motion::spec(cx), livspeil_ui_theme::MotionSpec::Spring(_));
-
-        // A new workspace slides in; the one it replaces slides out, to
-        // the side of its place in the order.
-        let stage = cx.layer("stage");
-        if switched && moves {
-            let desktop = live.read(cx).desktop();
-            let before = self
-                .last_workspace
-                .and_then(|w| desktop.workspaces().iter().position(|x| x.id() == w));
-            if let (Some(from), Some(index)) = (self.last_workspace, before) {
-                let side = if index < shown {
-                    -viewport.width
-                } else {
-                    viewport.width
-                };
-                let slide = Slide::new(from, side);
-                stage.set_transform(cx, slide.transform());
-                *self.slide.borrow_mut() = Some(slide);
-            }
-        }
-
-        // Windows gone from the shown workspace without a switch closed or
-        // were sent away: they fade out where they were.
-        let now: HashMap<SurfaceId, Surface> =
-            surfaces.iter().map(|s| (s.id(), s.clone())).collect();
-        if !switched {
-            let gone: Vec<Surface> = self
-                .last_shown
-                .values()
-                .filter(|s| !now.contains_key(&s.id()))
-                .cloned()
+            let workspaces: Workspaces = desktop
+                .workspaces()
+                .iter()
+                .enumerate()
+                .map(|(i, w)| {
+                    (
+                        w.id(),
+                        w.layout(),
+                        desktop.stack_on(i).map(Surface::id).collect(),
+                    )
+                })
                 .collect();
-            for s in gone {
-                let layer = cx.layer(&format!("window-{}", s.id()));
-                if self.motion.borrow_mut().vanish(cx, s.id(), s.rect(), layer) {
-                    self.leaving.insert(s.id(), s);
-                }
-            }
-        }
-        {
-            let desktop = live.read(cx).desktop();
-            let alive = |id| desktop.surface(id).is_some();
-            self.motion.borrow_mut().keep(alive);
-        }
-        let motion_ref = self.motion.clone();
-        self.leaving
-            .retain(|&id, _| !now.contains_key(&id) && motion_ref.borrow().is_vanishing(id));
-        self.last_shown = now;
-        self.last_workspace = shown_id;
-
-        let shared = Shared {
-            live,
-            view: cx.view(),
-            env: self.env.clone(),
-            hover: self.hover.clone(),
-            motion: self.motion.clone(),
+            (workspaces, desktop.shown_workspace(), desktop.focus())
         };
+        let shown_id = workspaces[shown].0;
+        let everything = !self.started || changes.workspaces;
+        self.update_windows(cx, &workspaces, shown, focus, everything, changes.surfaces);
+        self.switch(cx, &workspaces, shown_id, viewport.width);
+        self.shown = Some(shown_id);
 
-        // While a tile is resized, its neighbours follow.
-        let mut previewed: HashMap<SurfaceId, Rect> = HashMap::new();
-        if let Some((id, rect)) = self.preview {
-            let desktop = live.read(cx).desktop();
-            match desktop.placed_tiles(id, rect) {
-                Some(tiles) => previewed.extend(tiles),
-                None => {
-                    previewed.insert(id, rect);
-                }
-            }
+        // Copies that are done, or whose workspace is gone, go.
+        let left = self.stage.borrow_mut().motion.take_left();
+        let exists = |w: WorkspaceId| workspaces.iter().any(|x| x.0 == w);
+        let (keep, gone): (Vec<Leaving>, Vec<Leaving>) = std::mem::take(&mut self.leaving)
+            .into_iter()
+            .partition(|c| !left.contains(&c.n) && exists(c.workspace));
+        self.leaving = keep;
+        for c in gone {
+            self.stage.borrow_mut().motion.drop_copy(c.n);
+            cx.release(c.view.id());
         }
 
         let mut stage_el =
             div()
                 .key("stage")
                 .name("stage")
-                .layer(stage)
                 .absolute(livspeil_ui_layout::Rect::new(
                     0.0,
                     0.0,
                     viewport.width,
                     viewport.height,
                 ));
-        let sliding = self.slide.borrow().as_ref().map(|s| (s.from, s.side));
-        if let Some((from, side)) = sliding {
-            let windows: Vec<Surface> = {
-                let desktop = live.read(cx).desktop();
-                let index = desktop.workspaces().iter().position(|w| w.id() == from);
-                index.map_or_else(Vec::new, |i| desktop.stack_on(i).cloned().collect())
-            };
-            let mut group = div().key("leaving").absolute(livspeil_ui_layout::Rect::new(
-                side,
-                0.0,
-                viewport.width,
-                viewport.height,
-            ));
-            for s in windows {
-                let layer = cx.layer(&format!("leaving-{}", s.id()));
-                let content = live.update(cx, |l, _| l.content(s.id(), &theme));
-                group = group.child(frame::window(
-                    &s,
-                    s.rect(),
-                    false,
-                    false,
-                    layer,
-                    &shared,
-                    content,
-                    &theme,
-                ));
+        let switching: Option<(livspeil_ui_core::Layer, livspeil_ui_core::Layer)> =
+            self.stage.borrow().switch.as_ref().map(|s| (s.from, s.to));
+        for (index, (ws, _, stack)) in workspaces.iter().enumerate() {
+            let layer = group_layer(cx, *ws);
+            let here = *ws == shown_id;
+            if !switching.is_some_and(|(a, b)| layer == a || layer == b) {
+                // At rest: the shown group in place, the others hidden.
+                layer.set_transform(cx, Transform2D::IDENTITY);
+                layer.set_opacity(cx, if here { 1.0 } else { 0.0 });
+            }
+            let mut group = div()
+                .key(format!("ws-{ws:?}"))
+                .name(format!("workspace:{}", index + 1))
+                .layer(layer)
+                .absolute(livspeil_ui_layout::Rect::new(
+                    0.0,
+                    0.0,
+                    viewport.width,
+                    viewport.height,
+                ))
+                .semantics(move |s: Semantics| s.hidden(!here));
+            for id in stack {
+                if let Some(win) = self.windows.get(id) {
+                    group = group.child(Element::view(&win.view).key(format!("w-{id}")));
+                }
+            }
+            for c in self.leaving.iter().filter(|c| c.workspace == *ws) {
+                group = group.child(Element::view(&c.view).key(format!("leaving-{}", c.n)));
             }
             stage_el = stage_el.child(group);
         }
 
-        let mut moving = false;
-        for surface in &surfaces {
-            let id = surface.id();
-            let rect = previewed.get(&id).copied().unwrap_or(surface.rect());
-            let layer = cx.layer(&format!("window-{id}"));
-            // A resize is drawn where it is; everything else moves to its
-            // new place from where it was seen.
-            if previewed.contains_key(&id) {
-                self.motion.borrow_mut().seen_at(id, rect);
-            }
-            moving |= self.motion.borrow_mut().lay(cx, id, rect, layer, !switched);
-            let content = live.update(cx, |l, _| l.content(id, &theme));
-            stage_el = stage_el.child(frame::window(
-                surface,
-                rect,
-                focus == Some(id),
-                true,
-                layer,
-                &shared,
-                content,
-                &theme,
-            ));
-        }
-        for s in self.leaving.values() {
-            let layer = cx.layer(&format!("window-{}", s.id()));
-            let rect = motion::shrunk(s.rect());
-            stage_el = stage_el.child(frame::window(
-                s,
-                rect,
-                false,
-                false,
-                layer,
-                &shared,
-                div(),
-                &theme,
-            ));
-            moving = true;
-        }
-
         let launched = self.launched.clone();
+        let layouts: Vec<Layout> = workspaces.iter().map(|w| w.1).collect();
         let mut root = div()
             .name("desktop")
             .w_full()
@@ -322,9 +503,13 @@ impl Render for DesktopView {
             ))
             .child(stage_el);
 
-        if moving || self.slide.borrow().is_some() {
+        let moving = {
+            let s = self.stage.borrow();
+            s.motion.is_moving() || s.switch.is_some()
+        };
+        if moving {
             let view = cx.view();
-            drive(cx, view, self.motion.clone(), self.slide.clone(), stage);
+            drive(cx, view, &self.stage);
         }
         root
     }
