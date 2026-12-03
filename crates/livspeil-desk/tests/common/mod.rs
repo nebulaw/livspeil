@@ -85,3 +85,40 @@ pub fn assert_rect(d: &Desktop, id: SurfaceId, want: Rect) {
     let got = rect(d, id);
     assert!(close(got, want), "{id}: got {got:?}, want {want:?}");
 }
+
+/// Open windows on the shown workspace, which tiles, until no tile has
+/// room for another; the windows opened, oldest first.
+pub fn fill_tiles(d: &mut Desktop) -> Vec<SurfaceId> {
+    let c = client(d);
+    let mut opened = Vec::new();
+    loop {
+        match d.request(
+            c,
+            Request::OpenWindow {
+                title: format!("tile {}", opened.len()),
+                app_id: "test.tile".into(),
+                size: Size::new(400.0, 300.0),
+            },
+        ) {
+            Ok(Reply::Opened(id)) => opened.push(id),
+            Err(livspeil_desk::Refused::TilesFull) => return opened,
+            other => panic!("open a tile: {other:?}"),
+        }
+    }
+}
+
+/// Every tile on the desktop is at least the smallest window.
+#[track_caller]
+pub fn assert_tiles_roomy(d: &Desktop) {
+    let min = livspeil_desk::limits::MIN_WINDOW;
+    for i in 0..d.workspaces().len() {
+        for s in d.stack_on(i).filter(|s| s.is_tiled()) {
+            let r = s.rect();
+            assert!(
+                r.width >= min.width - 0.01 && r.height >= min.height - 0.01,
+                "{} is {r:?}",
+                s.id()
+            );
+        }
+    }
+}

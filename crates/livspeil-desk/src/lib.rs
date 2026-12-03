@@ -31,6 +31,7 @@ mod id;
 mod layer;
 mod rules;
 mod surface;
+mod text;
 mod workspace;
 
 pub use arrange::{Arrangement, Direction, GAP, place, toward};
@@ -44,4 +45,5 @@ pub use rules::{
     ARRANGE_MENU_DELAY, Actions, Match, Pattern, Placement, RULES_FILE, Rule, Rules, RulesError,
 };
 pub use surface::{Role, Surface, WindowState};
+pub use text::clean_text;
 pub use workspace::{Layout, Workspace, WorkspaceId};

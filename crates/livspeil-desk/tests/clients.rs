@@ -459,3 +459,117 @@ fn c10_a_refused_command_changes_nothing_and_is_not_journaled() {
     assert_eq!(d.journal().count(), entries);
     assert!(d.take_events().is_empty());
 }
+
+/// Open a window titled `title` with the application id `app_id`.
+fn titled(
+    d: &mut livspeil_desk::Desktop,
+    c: livspeil_desk::ClientId,
+    title: &str,
+    app_id: &str,
+) -> Result<livspeil_desk::SurfaceId, Refused> {
+    match d.request(
+        c,
+        Request::OpenWindow {
+            title: title.into(),
+            app_id: app_id.into(),
+            size: Size::new(400.0, 300.0),
+        },
+    )? {
+        livspeil_desk::Reply::Opened(id) => Ok(id),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn b10_line_breaks_tabs_and_controls_in_a_title_become_one_space() {
+    let mut d = desk();
+    let c = client(&mut d);
+    let w = titled(&mut d, c, "Bank\r\nlogin\t\u{7}\u{1b}x\u{85}y", "a\u{0}b").unwrap();
+    let s = d.surface(w).unwrap();
+    assert_eq!((s.title(), s.app_id()), ("Bank login x y", "a b"));
+    assert_eq!(livspeil_desk::clean_text("a\u{7f}\u{2028}b"), "a b");
+}
+
+#[test]
+fn b11_characters_that_reorder_text_are_dropped() {
+    let mut d = desk();
+    let c = client(&mut d);
+    // Shown right to left, "\u{202E}fdp.exe" would read "exe.pdf".
+    let w = titled(
+        &mut d,
+        c,
+        "\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}fdp.exe \u{2066}\u{2067}\u{2068}x\u{2069}",
+        "app\u{202E}",
+    )
+    .unwrap();
+    let s = d.surface(w).unwrap();
+    assert_eq!((s.title(), s.app_id()), ("fdp.exe x", "app"));
+    // Other text, Georgian among it, is kept as it is.
+    assert_eq!(
+        livspeil_desk::clean_text("ქართული  ტექსტი"),
+        "ქართული  ტექსტი"
+    );
+}
+
+#[test]
+fn b12_the_byte_limit_counts_the_text_as_sent() {
+    let mut d = desk();
+    let c = client(&mut d);
+    let w = titled(&mut d, c, &"\n".repeat(256), "app").unwrap();
+    assert_eq!(d.surface(w).unwrap().title(), "");
+    assert!(matches!(
+        titled(&mut d, c, &format!("{}x", "\n".repeat(256)), "app"),
+        Err(Refused::TextTooLong { len: 257, .. })
+    ));
+}
+
+#[test]
+fn b13_spaces_at_either_end_are_trimmed() {
+    let mut d = desk();
+    let c = client(&mut d);
+    let w = titled(&mut d, c, "\t  Editor \u{2069}\n", " app ").unwrap();
+    let s = d.surface(w).unwrap();
+    assert_eq!((s.title(), s.app_id()), ("Editor", "app"));
+}
+
+#[test]
+fn b14_a_window_with_no_room_for_its_tile_is_not_made() {
+    let mut d = desk();
+    tile(&mut d);
+    fill_tiles(&mut d);
+    let c = client(&mut d);
+    let entries = d.journal().count();
+    d.take_events();
+    assert_eq!(titled(&mut d, c, "w", "app"), Err(Refused::TilesFull));
+    assert_eq!(shown(&d).len(), 16);
+    assert_eq!(d.journal().count(), entries);
+    assert!(d.take_events().is_empty());
+    // The app can still open 64 windows elsewhere.
+    user(&mut d, Command::AddWorkspace);
+    assert!(titled(&mut d, c, "w", "app").is_ok());
+}
+
+#[test]
+fn c11_a_retitle_or_new_app_id_is_cleaned_the_same_way() {
+    let mut d = desk();
+    let c = client(&mut d);
+    let w = open(&mut d, c, "w", 400.0, 300.0);
+    d.request(
+        c,
+        Request::SetTitle {
+            surface: w,
+            title: "\u{202E}Bank\nlogin ".into(),
+        },
+    )
+    .unwrap();
+    d.request(
+        c,
+        Request::SetAppId {
+            surface: w,
+            app_id: "\tbank\r".into(),
+        },
+    )
+    .unwrap();
+    let s = d.surface(w).unwrap();
+    assert_eq!((s.title(), s.app_id()), ("Bank login", "bank"));
+}

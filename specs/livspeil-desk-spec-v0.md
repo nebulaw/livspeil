@@ -68,6 +68,16 @@ an app id.
 - Ids are unforgeable: generation-counted handles that the desktop hands
   out. A stale or foreign id is refused, never reused silently.
 - A client can name only its own surfaces.
+- Titles and app ids are cleaned where they enter, by one function
+  (`clean_text`) on every path that carries them (opening a window, setting
+  its title or app id): text longer than 256 bytes as sent is refused;
+  then the characters that reorder text (bidi embeddings, overrides and
+  isolates, U+202A to U+202E and U+2066 to U+2069) are dropped, each run of
+  control characters (C0 and C1, tabs and line breaks among them, delete,
+  and the line and paragraph separators U+2028 and U+2029) becomes one
+  space, and spaces at either end are trimmed. The desktop keeps, shows and
+  matches rules against the cleaned text only, so a client cannot break
+  the title bar into lines or make it read backwards.
 
 **Layers.** An ordered stack of named layers, back to front. Each layer
 has a kind that says who may put surfaces in it and how they are placed:
@@ -107,8 +117,9 @@ asking for focus gets an attention marker instead, never the focus.
 Every change is a command with an origin: `user`, `shell`, `client(id)`,
 `rule`, `author`.
 
-- Window commands: open, close, focus, raise, move, resize, fill,
-  restore, set state (float, tile), move to workspace, move to layer.
+- Window commands: open, close, focus, raise, move, resize (by the
+  pointer, or by the keys one edge at a time: `Resize`), fill, restore,
+  set state (float, tile), move to workspace, move to layer.
 - Layer and workspace commands: add, remove, reorder, switch.
 - **Client requests** are the only commands a client can send: set its
   title and app id, ask for a size, ask for attention, close itself, open
@@ -130,9 +141,31 @@ behind one trait; adding one does not touch the core.
 
 - **Floating** (default): macOS behaviour. New windows open centred or
   cascaded, keep their size, move and resize freely.
-- **Dwindle** (Hyprland's default): a new window splits the focused one's
-  space, alternating direction by aspect; resizing moves the split.
-  A window can be floated inside a tiled workspace and tiled back.
+- **Dwindle** (Hyprland's default): a new window splits the largest tile
+  of its workspace (of tiles of one size, the one focused last, then the
+  newest), across that tile's longer side; a split keeps its direction
+  when its box later changes shape, so a tile only grows when its box
+  does. Resizing moves the split. A window can be floated inside a tiled
+  workspace and tiled back.
+- **Tiles have a minimum size**: no split may leave either half smaller
+  than the smallest window (200 by 120) after the gap, and no resize
+  (by the pointer or `Resize`) moves a split past that, for every tile on
+  either side. When no tile has room, a window that would become a tile
+  is not placed and the change is refused (`TilesFull`); Live tells the
+  person that the maximum number of windows in tiling mode is reached.
+  This holds for every way a tile is added: a window opening, a rule that
+  tiles it or sends it to a tiled workspace (at opening the window is
+  refused; on a retitle the rule's tiling or move is left out), tiling a
+  floating window, sending a window to a tiled workspace, switching a
+  workspace to dwindle (refused whole when not all its windows fit) and
+  removing a workspace whose windows would join a full tiled neighbour.
+  A refusal changes nothing and journals nothing.
+- **A smaller area is not refused.** When the area shrinks (the output
+  or the app window gets smaller), every tile is kept with its splits and
+  laid out in the new area, even where some become smaller than the
+  minimum; nothing is untiled or moved away. They grow back with the
+  area, no tile is added until one has room again, and a split that
+  cannot keep both sides large enough does not move.
 - **Grid** (authored, later slice): named cells an author defines; windows
   snap to cells, and rules assign them. Grids are data, not code.
 
@@ -252,7 +285,10 @@ One piece of work each, on `main` when the checks pass.
 - **L3: dwindle and workspaces**, with the motion of section 6.
   Built: `Layout::Dwindle` per workspace (`dwindle.rs`: a tree of splits
   across each box's longer side, 8 px gaps, ratios kept between 0.1 and
-  0.9); windows are `Floating`, `Tiled` or `Filled` (which remembers
+  0.9; since 2026-12-03 a new window splits the largest tile, splits keep
+  their direction, tiles keep the minimum size of section 6, `TilesFull`
+  refuses a tile with no room, and `Resize` moves one edge by the keys);
+  windows are `Floating`, `Tiled` or `Filled` (which remembers
   whether to go back to its tile). Commands `Swap`, `ToggleFloat`,
   `SetLayout`, `AddWorkspace`, `RemoveWorkspace` (its windows go to the
   neighbour), `ShowWorkspace`, `StepWorkspace`, `ToWorkspace` (the window
@@ -287,10 +323,11 @@ these slices make visible.
   off.
 - Config errors (a broken `rules.toml`) are printed in the terminal; they
   will become system notifications in the Shell's style.
-- A workspace holds any number of windows (only a client's own count is
-  limited, at 64). Many tiles get small; authored layers (L5) are to keep
-  windows at a usable size, for example by stacking or scrolling them on
-  a layer, rather than shrinking every tile.
+- A floating workspace holds any number of windows (only a client's own
+  count is limited, at 64). A tiled one holds as many as fit at the
+  smallest window size (16 in 1200 by 800); authored layers (L5) are to
+  hold more at a usable size, for example by stacking or scrolling them
+  on a layer.
 
 ## 11. Testing
 
@@ -300,7 +337,9 @@ Every case, automated and for the owner, is listed in
 - Core, headless: every command with its policy refusals; random command
   sequences from random origins check the invariants: at most one focused
   window and it exists; nothing is above the trusted band; a client's
-  command never changes another client's surface; stale ids are refused.
+  command never changes another client's surface; stale ids are refused;
+  no title or app id keeps a control or reordering character; no tile is
+  smaller than the smallest window except after the area shrank.
 - Layouts: dwindle and floating are pure functions, tested on their own.
 - App: `TestHost` flows (open, move, fill, close by pointer and by keys)
   and goldens of the window, looked at.
