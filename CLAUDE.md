@@ -36,7 +36,6 @@ Read `docs/claude-code-playbook.md`. In short: one milestone per branch and PR; 
 ## Conventions
 - Before building or changing UI, read `DESIGN.md` (the owner's design rules and why).
 - Default colours are black or near black, never tinted (D84): surfaces, windows, frames, backgrounds, the accent and the focus ring use chroma 0. Do not lighten the dark ramp towards grey or add a hue to neutral UI. Marks drawn on the accent (knobs, dots, checks, labels) use `on_color`, never a fixed white.
-- Window frames keep one edge colour all round: no lighter top line or inner highlight (the owner rejected it). Depth on black comes from shadows and the edge hairline only.
 - Rust edition 2024, stable toolchain (`rust-toolchain.toml`).
 - Golden tests use `livspeil-testkit`; refresh with `UPDATE_GOLDEN=1` and review the diff.
 - Error handling: typed errors in libraries, no `unwrap` outside tests.

@@ -314,8 +314,10 @@ a whole refresh for one; 1.5% at 2, measured in Live on an M4), and input
 handled before a redraw is visible in that frame.
 
 `dt` comes from `FrameScheduler`. The first frame after idle advances one
-nominal interval (taken from the monitor's refresh rate, 60 Hz when the
-monitor does not report one), and stalls are clamped to 50 ms. The host
+nominal interval (taken from the monitor's refresh rate; when the monitor
+does not report one, as on Wayland, learned from frames: the median of the
+last 15 intervals between back-to-back frames while something moves,
+starting from 60 Hz), and stalls are clamped to 50 ms. The host
 reads the rate again when the window moves or its scale factor changes,
 so a window dragged to another display follows that display
 (`FrameScheduler::set_interval`). `TestHost` stays at 60 Hz.
