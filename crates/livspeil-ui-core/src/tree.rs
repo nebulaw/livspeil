@@ -3,7 +3,7 @@
 
 //! The retained element tree and the diff (reconcile) from elements.
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::fmt::Write as _;
 use std::rc::Rc;
 use std::time::Duration;
@@ -563,7 +563,7 @@ pub(crate) fn reconcile(
     let mut ids = Vec::with_capacity(children.len());
     let mut layouts = Vec::with_capacity(children.len());
     let mut unkeyed = 0;
-    let mut seen_keys: HashSet<SharedString> = HashSet::new();
+    let mut seen_keys: HashSet<SharedString> = HashSet::default();
     for child in children {
         let cid = match &child.key {
             Some(k) => {

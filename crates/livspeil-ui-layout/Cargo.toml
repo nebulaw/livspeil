@@ -13,6 +13,8 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Fast hashing of integer ids in the hot maps (MIT or Apache-2.0).
+rustc-hash = "2.1"
 taffy = { version = "0.16.0", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout"] }
 
 [dev-dependencies]

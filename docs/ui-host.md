@@ -312,8 +312,11 @@ Latency: the surface uses a maximum frame latency of 1, and input
 handled before a redraw is visible in that frame.
 
 `dt` comes from `FrameScheduler`. The first frame after idle advances one
-nominal interval (taken from the monitor's refresh rate, 60 Hz by
-default), and stalls are clamped to 50 ms.
+nominal interval (taken from the monitor's refresh rate, 60 Hz when the
+monitor does not report one), and stalls are clamped to 50 ms. The host
+reads the rate again when the window moves or its scale factor changes,
+so a window dragged to another display follows that display
+(`FrameScheduler::set_interval`). `TestHost` stays at 60 Hz.
 
 Frame times (CPU time from redraw to present) are collected in
 `FrameTimes` (count, skipped, last, moving average, maximum), available as
@@ -447,6 +450,14 @@ adapter and build lines of the log.
 
 - Scale factor changes: positions are tracked in logical pixels. The
   following `Resized` reconfigures the surface and updates the viewport.
+  The host passes the scale to `App::set_scale_factor` when the window
+  opens and when it changes: layout and layer frames (`Layer::set_frame`)
+  snap to device pixels, so at 2x edges land on half logical pixels and
+  slow motion steps one device pixel at a time. Without a host (tests,
+  screenshots) the scale is 1 and edges snap to whole logical pixels.
+- Shortcut labels: `Host::new` sets `App::set_key_labels(KeyLabels::native())`,
+  so menus write shortcuts the macOS way on macOS (`⌃⌥⇧⌘Z`) and as words
+  elsewhere (`Ctrl+Alt+Shift+Super+Z`). Tests and screenshots keep words.
 - `Outdated` or `Lost` surfaces are reconfigured and redrawn, and
   `Suboptimal` surfaces are reconfigured after presenting. `Timeout` and
   `Occluded` skip the frame.

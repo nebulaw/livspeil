@@ -198,6 +198,7 @@ impl Render for Slider {
                         set_value(&view, cx, |s, v| s.snap(v));
                         cx.set_translate_velocity(thumb, Vec2::new(ev.velocity.x, 0.0));
                     }
+                    DragPhase::Cancel => {}
                 }
             })
             .on_action(actions::INCREMENT, step_action(1.0))

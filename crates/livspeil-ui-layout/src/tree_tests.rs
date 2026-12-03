@@ -256,7 +256,7 @@ fn plain(model: &[Option<Node>]) -> Vec<(usize, Rect)> {
     t.boundaries = false;
     let mut nodes = Vec::new();
     subtree(model, 0, &mut nodes);
-    let mut ids = HashMap::new();
+    let mut ids = HashMap::default();
     for &n in &nodes {
         let m = model[n].as_ref().unwrap();
         ids.insert(n, t.create(m.style.clone(), m.measure.clone()).unwrap());

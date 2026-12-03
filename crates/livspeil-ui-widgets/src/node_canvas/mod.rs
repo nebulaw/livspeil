@@ -811,7 +811,14 @@ fn background_drag<M: NodeGraphModel>(view: View<NodeCanvas<M>>, ev: &DragEvent,
             s.pan(ev.delta);
             s.camera_changed(vcx);
         }
-        if ev.phase == DragPhase::End {
+        if ev.phase == DragPhase::Cancel {
+            // The selection goes back to what it was; a pan stays.
+            if let Gesture::Rubber { base, .. } = &s.gesture {
+                s.selection = base.clone();
+                changed = true;
+            }
+        }
+        if matches!(ev.phase, DragPhase::End | DragPhase::Cancel) {
             s.gesture = Gesture::None;
         }
         if changed {
@@ -871,6 +878,8 @@ fn node_drag<M: NodeGraphModel>(view: View<NodeCanvas<M>>, ev: &DragEvent, cx: &
             s.press = None;
         }
         let out = match &s.gesture {
+            // A cancelled move puts the nodes back.
+            Gesture::Move(starts) if ev.phase == DragPhase::Cancel => starts.clone(),
             Gesture::Move(starts) => {
                 let d = ev.total() * (1.0 / s.canvas.zoom);
                 starts.iter().map(|(id, p)| (*id, *p + d)).collect()
@@ -881,7 +890,7 @@ fn node_drag<M: NodeGraphModel>(view: View<NodeCanvas<M>>, ev: &DragEvent, cx: &
             s.pan(ev.delta);
             s.camera_changed(vcx);
         }
-        if ev.phase == DragPhase::End {
+        if matches!(ev.phase, DragPhase::End | DragPhase::Cancel) {
             if matches!(s.gesture, Gesture::Move(_)) {
                 vcx.notify();
             }
@@ -889,7 +898,7 @@ fn node_drag<M: NodeGraphModel>(view: View<NodeCanvas<M>>, ev: &DragEvent, cx: &
         }
         out
     });
-    let ended = ev.phase == DragPhase::End;
+    let ended = matches!(ev.phase, DragPhase::End | DragPhase::Cancel);
     if !moves.is_empty() {
         model.update(cx, |g, mcx| {
             for (id, p) in moves {
@@ -916,9 +925,31 @@ fn port_drag<M: NodeGraphModel>(
         view.update(cx, |s, vcx| {
             s.pan(ev.delta);
             s.camera_changed(vcx);
-            if ev.phase == DragPhase::End {
+            if matches!(ev.phase, DragPhase::End | DragPhase::Cancel) {
                 s.gesture = Gesture::None;
             }
+        });
+        return;
+    }
+    if ev.phase == DragPhase::Cancel {
+        // Drop the pending wire; a link carried off an input goes back.
+        let carried = match view.read(cx).gesture {
+            Gesture::Wire { from, .. } if from != port && port.side == PortSide::Input => {
+                Some(Link { from, to: port })
+            }
+            _ => None,
+        };
+        view.update(cx, |s, vcx| {
+            s.gesture = Gesture::None;
+            vcx.notify();
+        });
+        let model = view.read(cx).model;
+        model.update(cx, |g, mcx| {
+            if let Some(link) = carried {
+                g.connect(link);
+            }
+            g.end_gesture();
+            mcx.notify();
         });
         return;
     }

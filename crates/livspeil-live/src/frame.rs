@@ -192,6 +192,11 @@ pub(crate) fn window(
                     }
                     redraw(view, cx);
                 }
+                DragPhase::Cancel => {
+                    motion.borrow_mut().seen_at(id, laid);
+                    layer.set_transform(cx, Transform2D::IDENTITY);
+                    redraw(view, cx);
+                }
             }
         })
     };
@@ -340,6 +345,10 @@ fn handle(edge: Edge, size: livspeil_desk::Size, surface: &Surface, shared: &Sha
                     view.update(cx, |v, _| v.preview_done());
                     motion.borrow_mut().seen_at(id, rect);
                     command(live, cx, Command::Place { surface: id, rect });
+                    redraw(view, cx);
+                }
+                DragPhase::Cancel => {
+                    view.update(cx, |v, _| v.preview_done());
                     redraw(view, cx);
                 }
             }

@@ -40,6 +40,18 @@ impl FrameScheduler {
         }
     }
 
+    /// The nominal frame interval.
+    #[must_use]
+    pub fn interval(&self) -> Duration {
+        self.nominal
+    }
+
+    /// Change the nominal interval (the window moved to a display with
+    /// another refresh rate); a running animation keeps its timing.
+    pub fn set_interval(&mut self, interval: Duration) {
+        self.nominal = interval;
+    }
+
     /// Whether the app wants a frame.
     #[must_use]
     pub fn should_draw(&self, app: &App) -> bool {

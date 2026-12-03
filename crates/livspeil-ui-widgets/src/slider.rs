@@ -43,6 +43,8 @@ pub struct Slider {
     /// Disabled.
     pub disabled: bool,
     dragging: bool,
+    /// The value before the press, restored when the drag is cancelled.
+    origin: Option<f32>,
 }
 
 impl Slider {
@@ -59,6 +61,7 @@ impl Slider {
             show_value: false,
             disabled: false,
             dragging: false,
+            origin: None,
         }
     }
 
@@ -223,6 +226,8 @@ impl Render for Slider {
                 .on_pointer_down(move |ev, cx| {
                     let track = cx.bounds();
                     let x = cx.layout_position(ev.position).x;
+                    let before = *view.read(cx).value.read(cx);
+                    view.update(cx, |s, _| s.origin = Some(before));
                     set_value(&view, cx, |s, _| s.snap(s.value_at(x, track)));
                 })
                 .on_drag(move |ev, cx| {
@@ -246,6 +251,16 @@ impl Render for Slider {
                             });
                             set_value(&view, cx, |s, v| s.snap(v));
                             cx.set_translate_velocity(thumb, Vec2::new(ev.velocity.x, 0.0));
+                        }
+                        DragPhase::Cancel => {
+                            let origin = view.update(cx, |s, vcx| {
+                                s.dragging = false;
+                                vcx.notify();
+                                s.origin.take()
+                            });
+                            if let Some(v) = origin {
+                                set_value(&view, cx, |_, _| v);
+                            }
                         }
                     }
                 })

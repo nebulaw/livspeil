@@ -511,15 +511,17 @@ fn drag(
         let Some(d) = p.drag.filter(|d| d.split == id) else {
             return;
         };
-        let travel = match axis {
-            SplitAxis::Row => total.x,
-            SplitAxis::Column => total.y,
+        let travel = match (phase, axis) {
+            // A cancelled drag puts the splitter back.
+            (DragPhase::Cancel, _) => 0.0,
+            (_, SplitAxis::Row) => total.x,
+            (_, SplitAxis::Column) => total.y,
         };
         let free = d.extent - GAP;
         if free > 0.0 {
             p.tree.set_share(id, d.share + travel / free, d.extent, GAP);
         }
-        if phase == DragPhase::End {
+        if matches!(phase, DragPhase::End | DragPhase::Cancel) {
             p.drag = None;
         }
         vcx.notify();
