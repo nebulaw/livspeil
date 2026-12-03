@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use livspeil_ui_core::{App, Element, SharedString, div, text};
 use livspeil_ui_layout::{Rect, Vec2};
-use livspeil_ui_text::{LayoutOptions, TextLayout, TextStyle};
+use livspeil_ui_text::{LayoutOptions, TextLayout};
 use livspeil_ui_theme::{Material, MotionClass};
 
 use crate::env::{Env, OverlayKey, OverlayKind};
@@ -17,6 +17,11 @@ use crate::style::metrics;
 
 /// Default hover delay.
 pub const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+
+/// Within this time of a tooltip hiding (the pointer left its anchor), the
+/// next tooltip opens at once, without its delay or fade, so moving along
+/// a toolbar reads its tooltips one after another.
+pub const TOOLTIP_SKIP: Duration = Duration::from_millis(300);
 
 /// Gap between the anchor and the bubble.
 const GAP: f32 = 6.0;
@@ -30,6 +35,8 @@ pub(crate) struct TooltipEntry {
     pub(crate) anchor: Rect,
     /// Delay in seconds.
     pub(crate) delay: f32,
+    /// Shown at once, without the fade (the skip window was open).
+    pub(crate) instant: bool,
 }
 
 /// Where a bubble of `size` goes for `anchor` in `viewport`: centered below
@@ -63,7 +70,7 @@ pub(crate) fn bubble(
         let l = TextLayout::new(
             &mut fonts,
             &t.text,
-            &TextStyle::sized(size),
+            &crate::style::ui_text_style(theme, size, 400.0),
             LayoutOptions::default(),
         );
         (l.width().ceil(), l.height().ceil())
@@ -75,6 +82,8 @@ pub(crate) fn bubble(
         Vec2::new(w + 2.0 * px, h + 2.0 * py),
         Vec2::new(vp.width, vp.height),
     );
+    // It slides out of the anchor: down when below it, up when above.
+    let enter = if r.y < t.anchor.y { 2.0 } else { -2.0 };
     let id = match key {
         OverlayKey::Tooltip(e) => format!("tooltip-{:016x}", e.0),
         OverlayKey::Popup(p) => format!("tooltip-{p:?}"),
@@ -88,7 +97,7 @@ pub(crate) fn bubble(
         .items_center()
         .justify_center()
         .opacity(if appearing { 0.0 } else { 1.0 })
-        .translate(Vec2::new(0.0, if appearing { -2.0 } else { 0.0 }))
+        .translate(Vec2::new(0.0, if appearing { enter } else { 0.0 }))
         .transition(MotionClass::Micro)
         .hit_test(false)
         .semantics(|s| {
@@ -106,8 +115,11 @@ pub(crate) fn bubble(
 
 /// A tooltip: attach it to any element. After the pointer has rested on
 /// the element for the delay (default 500 ms), a Glass bubble appears below
-/// it (above if there is no room) and fades in; it hides when the pointer
-/// leaves the element or any button is pressed. Needs [`Env::root`].
+/// it (above if there is no room) and fades in as it slides 2 px out of the
+/// anchor; it hides when the pointer leaves the element or any button is
+/// pressed. Within [`TOOLTIP_SKIP`] of one hiding as the pointer left its
+/// anchor, the next opens at once, without delay or fade. Needs
+/// [`Env::root`].
 #[derive(Clone, Debug)]
 pub struct Tooltip {
     text: SharedString,
@@ -149,13 +161,18 @@ impl Tooltip {
             text: self.text,
             anchor: Rect::ZERO,
             delay: self.delay.as_secs_f32(),
+            instant: false,
         };
-        anchor.on_pointer_move(move |_, cx| {
+        anchor.on_pointer_move(move |ev, cx| {
             let id = cx.element_id();
             let key = OverlayKey::Tooltip(id);
             if cx.is_hovered(id) && !env.has_overlay(cx, key) {
                 let mut e = entry.clone();
                 e.anchor = cx.visual_bounds(id).unwrap_or_else(|| cx.bounds());
+                if env.tooltip_skips(cx, ev.time) {
+                    e.delay = 0.0;
+                    e.instant = true;
+                }
                 env.show_overlay(cx, key, OverlayKind::Tooltip(e));
             }
         })

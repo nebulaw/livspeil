@@ -17,7 +17,16 @@ Livspeil UI (UI spec §9). Every widget is headless and tested with the core's
   indicators (16 → 14 px), switches (36×20 → 28×16) and paddings.
 - **Scheme.** Colors come from the theme's color roles (`surface.0..3`,
   `text.*`, `accent`, `danger`, `focus-ring`), so dark and light both work;
-  the accent is the contrast-clamped adaptive accent.
+  the accent is the contrast-clamped adaptive accent. The highlighted row of
+  a menu, menu bar, select list, picker and the gallery's lists is the
+  neutral `highlight.row` role (a light overlay on dark, a dark one on
+  light), and its text keeps its color.
+- **Depth.** Shadows come from the scheme's elevations: the dark scheme has
+  its own, stronger stack (`Tokens::elevations_dark`), since black on
+  near black needs more weight. On black, depth mostly comes from light:
+  `highlight.top` (white at 0.08) for a faint top inner highlight, and
+  `edge.focused` / `edge.unfocused` (white at 0.14 / 0.06) for window edges.
+  All are neutral (D84).
 - **States.** Hover, press and keyboard focus change visuals through element
   refinements animated with the motion profile's springs (micro for
   controls, standard for the segmented pill and the select popup). Disabled
@@ -67,6 +76,20 @@ with `min_size.width = 0`), it is as tall as its wrapped lines. Text never
 makes a flex item shrink by itself. The height comes from
 `TextMeasurer::wrapped_height`, whose default breaks greedily after spaces
 and hyphens.
+
+`text(..).truncate()` keeps a text on one line instead: its min-content
+width is zero, so it shrinks in a flex row (give it `.grow()` or a width),
+and when its box is narrower than the text the painter cuts it at a
+grapheme boundary and ends it with an ellipsis (`…`). The cut is logical,
+so right-to-left text loses its visual end and the ellipsis lands on the
+left; in mixed-direction text the logical end may sit inside the line. The
+full text stays the element's accessible label.
+
+Text is set with tracking: unless `Element::tracking(em)` sets it, a text
+element gets its type-scale step's value (`TypeScale::tracking`, Inter's
+dynamic metrics `-0.0223 + 0.185 * e^(-0.1745 * size)`, about +0.005 em at
+11 px and -0.021 em at 28 px; sizes off the scale use the formula). Widgets
+that measure text themselves use the same tracking.
 
 `Element::gradient_x(from, to, start, end)` fills an element with a
 left-to-right gradient (used by the tab fades).
@@ -341,7 +364,11 @@ spring; focus returns to the trigger after choosing.
 `Tooltip::new(text).attach(&env, element)`. After the pointer rests on the
 element for the delay (500 ms by default), a Glass bubble appears centered
 below it (above when there is no room, clamped to the window) and fades in.
-It hides when the pointer leaves the element or a button is pressed. While a
+It slides 2 px out of the anchor as it fades in: down when placed below,
+up when placed above. It hides when the pointer leaves the element or a
+button is pressed. Within 300 ms (`TOOLTIP_SKIP`) of a shown tooltip hiding
+because the pointer left its anchor, the next tooltip opens at once without
+its fade, so moving along a toolbar reads one tooltip after another. While a
 tooltip is pending the overlay renders once per frame; once shown the app is
 idle again.
 
@@ -428,7 +455,9 @@ Not yet: dragging panes elsewhere, tabs, saved layouts.
 (`icon("bx-copy")`, 14 px in the check-mark column; check-mark items show only
 the check mark, and submenu entries have no icon), shortcut text
 (`shortcut(...)`, or the action's last global binding in the keymap,
-formatted `Ctrl+Shift+Z`), a check mark (`checked`), `disabled`, and
+written in the app's `KeyLabels`: `Ctrl+Alt+Shift+Super+Z` in words, or on
+macOS `⌃⌥⇧⌘Z` with key symbols such as `↩ ⇥ ⎋ ⌫ ⌦ ← → ↑ ↓ ⇞ ⇟`; see
+`format_keystroke_as`), a check mark (`checked`), `disabled`, and
 `on_select`; choosing closes the menu, returns focus, runs `on_select` and
 dispatches the action from the focused element.
 
@@ -442,6 +471,18 @@ Hovering an item with a submenu opens it after 200 ms (`SUBMENU_DELAY`);
 hovering another item closes it after the same delay, so the pointer can
 cross items on the way into a submenu. Submenus open to the right of their
 item (left at the window edge); pressing outside closes.
+
+`open_menu(env, app, menu, anchor)` opens a menu that fades in;
+`open_menu_by_keyboard` highlights the first item and shows the menu at
+once (menu bar keys, Shift+F10 and keyboard-opened submenus do the same).
+Closing fades the levels out with the Standard spring; while they fade they
+take no input and have no names or semantics. Anchors: `Point` (context
+menus), `Below(rect)` (leading edges aligned, or trailing edges when the
+menu would run past the right edge of the window) and
+`BelowTrailing(rect)` (trailing edges aligned, for a button at the end of a
+toolbar). A menu or submenu taller than the window minus 4 px margins is
+capped to it and its rows scroll in a `ScrollView`; keyboard navigation
+scrolls the highlighted row into view.
 
 `MenuBar` (Frost) opens its menus on press below their titles; while open,
 hovering another title switches. Register it with `Env::set_menubar` for
@@ -576,7 +617,7 @@ The renderer draws a curve as one instance (64 bytes):
 - Caret blink, cursor shapes, IME placement, the system clipboard and
   window requests come from `livspeil-ui-host-winit` (`docs/ui-host.md`);
   headless hosts have none of them.
-- Select popups, menus and tooltips are removed without an exit animation (popovers, dialogs and toasts fade out).
+- Select popups and tooltips are removed without an exit animation (menus, popovers, dialogs and toasts fade out). Closing a submenu (Left, Escape) removes it at once.
 - Dialogs do not yet mark the content behind them inert for assistive technology (the scrim only blocks pointer input and Tab), and AccessKit's modal flag is not set.
 - Scrim colors are black with an alpha, not a theme token.
 - Scroll release is inferred from a 60 ms pause in pixel deltas (no touch

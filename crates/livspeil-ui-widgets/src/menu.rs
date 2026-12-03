@@ -9,15 +9,17 @@ use std::fmt;
 use std::rc::Rc;
 
 use livspeil_ui_core::{
-    App, Element, ElementId, EventCx, Key, Keymap, Keystroke, MouseButton, NamedKey, PointerKind,
-    Render, Role as CoreRole, SharedString, View, ViewContext, actions as core, div, icon, text,
+    App, Element, ElementId, EventCx, Key, KeyLabels, Keymap, Keystroke, MouseButton, NamedKey,
+    PointerKind, Render, Role as CoreRole, SharedString, View, ViewContext, actions as core, div,
+    icon, text,
 };
 use livspeil_ui_layout::{Point, Rect, Vec2};
-use livspeil_ui_text::{LayoutOptions, TextLayout, TextStyle};
+use livspeil_ui_text::{LayoutOptions, TextLayout};
 use livspeil_ui_theme::{Material, MotionClass, Theme};
 
 use crate::env::{Env, OverlayKey, OverlayKind, PopupBuilder};
 use crate::keymap::actions;
+use crate::scroll::ScrollView;
 use crate::semantics::{Role, SemanticAction, Semantics};
 use crate::style::{self, metrics};
 
@@ -208,52 +210,101 @@ impl Menu {
     }
 }
 
-/// Shortcut text of a keystroke (`Ctrl+Shift+Z`, `F10`, `Del`).
+/// Shortcut text of a keystroke in words (`Ctrl+Shift+Z`, `F10`, `Del`);
+/// see [`format_keystroke_as`].
 #[must_use]
 pub fn format_keystroke(k: &Keystroke) -> String {
+    format_keystroke_as(k, KeyLabels::Words)
+}
+
+/// Shortcut text of a keystroke in the convention `labels`:
+///
+/// - [`KeyLabels::Words`]: `Ctrl+Alt+Shift+Super+Z`, `Enter`, `Esc`,
+///   `Del`, `PgUp`, `F10`.
+/// - [`KeyLabels::Mac`]: modifier symbols in the order Control, Option,
+///   Shift, Command and no separators (`⌃⌥⇧⌘Z`), keys as macOS menus show
+///   them: Return `↩`, Tab `⇥`, Escape `⎋`, Delete (backspace) `⌫`,
+///   forward delete `⌦`, arrows `←→↑↓`, Home `↖`, End `↘`, Page Up `⇞`,
+///   Page Down `⇟`, `Space`, `F10`. Inter has every one of these glyphs.
+#[must_use]
+pub fn format_keystroke_as(k: &Keystroke, labels: KeyLabels) -> String {
+    let mac = labels == KeyLabels::Mac;
     let mut s = String::new();
-    for (on, name) in [
-        (k.modifiers.ctrl, "Ctrl+"),
-        (k.modifiers.alt, "Alt+"),
-        (k.modifiers.shift, "Shift+"),
-        (k.modifiers.cmd, "Cmd+"),
+    for (on, word, symbol) in [
+        (k.modifiers.ctrl, "Ctrl+", "\u{2303}"),
+        (k.modifiers.alt, "Alt+", "\u{2325}"),
+        (k.modifiers.shift, "Shift+", "\u{21E7}"),
+        (k.modifiers.cmd, "Super+", "\u{2318}"),
     ] {
         if on {
-            s.push_str(name);
+            s.push_str(if mac { symbol } else { word });
         }
     }
     match k.key {
         Key::Char(c) => s.extend(c.to_uppercase()),
-        Key::Named(n) => s.push_str(&match n {
-            NamedKey::Enter => "Enter".to_owned(),
-            NamedKey::Tab => "Tab".to_owned(),
-            NamedKey::Space => "Space".to_owned(),
-            NamedKey::Escape => "Esc".to_owned(),
-            NamedKey::Backspace => "Backspace".to_owned(),
-            NamedKey::Delete => "Del".to_owned(),
-            NamedKey::Left => "Left".to_owned(),
-            NamedKey::Right => "Right".to_owned(),
-            NamedKey::Up => "Up".to_owned(),
-            NamedKey::Down => "Down".to_owned(),
-            NamedKey::Home => "Home".to_owned(),
-            NamedKey::End => "End".to_owned(),
-            NamedKey::PageUp => "PgUp".to_owned(),
-            NamedKey::PageDown => "PgDn".to_owned(),
-            NamedKey::F(n) => format!("F{n}"),
-        }),
+        Key::Named(NamedKey::F(n)) => s.push_str(&format!("F{n}")),
+        Key::Named(n) => s.push_str(if mac { mac_key(n) } else { word_key(n) }),
     }
     s
 }
 
-/// The shortcut text of `action`: its last global binding in `keymap`.
+fn word_key(n: NamedKey) -> &'static str {
+    match n {
+        NamedKey::Enter => "Enter",
+        NamedKey::Tab => "Tab",
+        NamedKey::Space => "Space",
+        NamedKey::Escape => "Esc",
+        NamedKey::Backspace => "Backspace",
+        NamedKey::Delete => "Del",
+        NamedKey::Left => "Left",
+        NamedKey::Right => "Right",
+        NamedKey::Up => "Up",
+        NamedKey::Down => "Down",
+        NamedKey::Home => "Home",
+        NamedKey::End => "End",
+        NamedKey::PageUp => "PgUp",
+        NamedKey::PageDown => "PgDn",
+        NamedKey::F(_) => "F",
+    }
+}
+
+fn mac_key(n: NamedKey) -> &'static str {
+    match n {
+        NamedKey::Enter => "\u{21A9}",
+        NamedKey::Tab => "\u{21E5}",
+        NamedKey::Space => "Space",
+        NamedKey::Escape => "\u{238B}",
+        NamedKey::Backspace => "\u{232B}",
+        NamedKey::Delete => "\u{2326}",
+        NamedKey::Left => "\u{2190}",
+        NamedKey::Right => "\u{2192}",
+        NamedKey::Up => "\u{2191}",
+        NamedKey::Down => "\u{2193}",
+        NamedKey::Home => "\u{2196}",
+        NamedKey::End => "\u{2198}",
+        NamedKey::PageUp => "\u{21DE}",
+        NamedKey::PageDown => "\u{21DF}",
+        NamedKey::F(_) => "F",
+    }
+}
+
+/// The shortcut text of `action` in words: its last global binding in
+/// `keymap` (see [`shortcut_for_as`]).
 #[must_use]
 pub fn shortcut_for(keymap: &Keymap, action: &str) -> Option<String> {
+    shortcut_for_as(keymap, action, KeyLabels::Words)
+}
+
+/// The shortcut text of `action` in the convention `labels` (menus use
+/// [`App::key_labels`]).
+#[must_use]
+pub fn shortcut_for_as(keymap: &Keymap, action: &str, labels: KeyLabels) -> Option<String> {
     keymap
         .bindings()
         .iter()
         .rev()
         .find(|b| b.context.is_none() && &*b.action == action)
-        .map(|b| format_keystroke(&b.keystroke))
+        .map(|b| format_keystroke_as(&b.keystroke, labels))
 }
 
 /// Where a menu of `size` opens at the pointer `at`: to the right and
@@ -272,15 +323,34 @@ pub fn place_menu(at: Point, size: Vec2, viewport: Vec2) -> Rect {
     clamp_rect(Rect::new(x, y, size.x, size.y), viewport)
 }
 
-/// Where a menu opens below an anchor (a menu bar title or button): left
-/// aligned below it, above if there is no room, clamped.
+/// Where a menu opens below an anchor (a menu bar title or button): its
+/// leading edge on the anchor's, or, when that would run past the right
+/// edge of the viewport, its trailing edge on the anchor's (a button near
+/// the right edge); above the anchor if there is no room below; clamped.
 #[must_use]
 pub fn place_below(anchor: Rect, size: Vec2, viewport: Vec2) -> Rect {
+    let x = if anchor.x + size.x > viewport.x - MARGIN && anchor.right() - size.x >= MARGIN {
+        anchor.right() - size.x
+    } else {
+        anchor.x
+    };
+    below_at(anchor, x, size, viewport)
+}
+
+/// Where a menu opens below an anchor with its trailing edge on the
+/// anchor's ([`MenuAnchor::BelowTrailing`]); above if there is no room
+/// below; clamped.
+#[must_use]
+pub fn place_below_trailing(anchor: Rect, size: Vec2, viewport: Vec2) -> Rect {
+    below_at(anchor, anchor.right() - size.x, size, viewport)
+}
+
+fn below_at(anchor: Rect, x: f32, size: Vec2, viewport: Vec2) -> Rect {
     let mut y = anchor.bottom();
     if y + size.y > viewport.y - MARGIN && anchor.y - size.y >= MARGIN {
         y = anchor.y - size.y;
     }
-    clamp_rect(Rect::new(anchor.x, y, size.x, size.y), viewport)
+    clamp_rect(Rect::new(x, y, size.x, size.y), viewport)
 }
 
 /// Where a submenu opens next to its item: to the right (overlapping the
@@ -317,7 +387,7 @@ fn menu_size(env: &Env, app: &App, menu: &Menu) -> Vec2 {
     let theme = app.theme();
     let m = metrics(theme);
     let mut fonts = env.fonts();
-    let style = TextStyle::sized(m.font);
+    let style = style::ui_text_style(theme, m.font, 400.0);
     let measure = |s: &str, fonts: &mut livspeil_ui_text::FontSystem| {
         TextLayout::new(fonts, s, &style, LayoutOptions::default())
             .width()
@@ -348,7 +418,7 @@ fn shortcut_text(app: &App, i: &MenuItem) -> Option<String> {
     i.shortcut.as_deref().map(str::to_owned).or_else(|| {
         i.action
             .as_deref()
-            .and_then(|a| shortcut_for(app.keymap(), a))
+            .and_then(|a| shortcut_for_as(app.keymap(), a, app.key_labels()))
     })
 }
 
@@ -357,8 +427,23 @@ fn shortcut_text(app: &App, i: &MenuItem) -> Option<String> {
 pub enum MenuAnchor {
     /// At a point (context menus).
     Point(Point),
-    /// Below a rect (menu bar titles, buttons).
+    /// Below a rect (menu bar titles, buttons), leading edges aligned, or
+    /// trailing edges when the menu would run past the right edge of the
+    /// window ([`place_below`]).
     Below(Rect),
+    /// Below a rect with trailing edges aligned (a button at the trailing
+    /// end of a toolbar; [`place_below_trailing`]).
+    BelowTrailing(Rect),
+}
+
+impl MenuAnchor {
+    fn place(self, size: Vec2, viewport: Vec2) -> Rect {
+        match self {
+            MenuAnchor::Point(p) => place_menu(p, size, viewport),
+            MenuAnchor::Below(r) => place_below(r, size, viewport),
+            MenuAnchor::BelowTrailing(r) => place_below_trailing(r, size, viewport),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -369,20 +454,51 @@ struct Level {
     /// The item of the parent level that opened it.
     parent: Option<usize>,
     appearing: bool,
+    /// Taller than the window allows: capped, its rows scroll.
+    scrolls: bool,
 }
 
-impl Level {
-    fn item_rect(&self, i: usize, theme: &Theme) -> Rect {
-        let mut y = self.rect.y + PAD;
-        for e in self.menu.entries.iter().take(i) {
-            y += row_height(e, theme);
-        }
-        let h = self
-            .menu
-            .entries
-            .get(i)
-            .map_or(0.0, |e| row_height(e, theme));
-        Rect::new(self.rect.x + PAD, y, self.rect.width - 2.0 * PAD, h)
+/// The top of row `i` below the first row.
+fn row_top(menu: &Menu, i: usize, theme: &Theme) -> f32 {
+    menu.entries
+        .iter()
+        .take(i)
+        .map(|e| row_height(e, theme))
+        .sum()
+}
+
+/// A level for `menu` at its natural size placed by `place`, or, when it
+/// is taller than the window minus its margins, capped to that and
+/// scrolling.
+fn new_level(
+    env: &Env,
+    app: &App,
+    menu: Rc<Menu>,
+    place: impl FnOnce(Vec2, Vec2) -> Rect,
+    parent: Option<usize>,
+    keyboard: bool,
+) -> Level {
+    let vp = app.viewport();
+    let natural = menu_size(env, app, &menu);
+    let max_h = (vp.height - 2.0 * MARGIN).max(item_height(app.theme()) + 2.0 * PAD);
+    let scrolls = natural.y > max_h;
+    let rect = place(
+        Vec2::new(natural.x, natural.y.min(max_h)),
+        Vec2::new(vp.width, vp.height),
+    );
+    let highlighted = if keyboard {
+        style::edge_enabled(&menu.enabled(), 1)
+    } else {
+        None
+    };
+    Level {
+        menu,
+        rect,
+        highlighted,
+        parent,
+        // Opened from the keyboard: shown at once, without the fade.
+        appearing: !keyboard,
+        scrolls,
     }
 }
 
@@ -405,6 +521,11 @@ struct Intent {
 pub struct MenuPopup {
     env: Env,
     levels: Vec<Level>,
+    /// The levels of a menu that closed, shown inert while they fade out.
+    closing: Vec<Level>,
+    /// The scroll view of each level depth (made when a level first needs
+    /// one, then reused).
+    scrolls: Vec<View<ScrollView>>,
     intent: Option<Intent>,
     restore: Option<ElementId>,
     bar: Option<(View<MenuBar>, usize)>,
@@ -503,6 +624,8 @@ fn popup_view(env: &Env, app: &mut App) -> View<MenuPopup> {
     let v = app.new_view(MenuPopup {
         env: env.clone(),
         levels: Vec::new(),
+        closing: Vec::new(),
+        scrolls: Vec::new(),
         intent: None,
         restore: None,
         bar: None,
@@ -511,10 +634,21 @@ fn popup_view(env: &Env, app: &mut App) -> View<MenuPopup> {
     v
 }
 
-/// Open `menu` at `anchor`; it takes keyboard focus (returned on close).
-/// Replaces any open menu.
+/// Open `menu` at `anchor`; it takes keyboard focus (returned on close)
+/// and fades in. Replaces any open menu.
 pub fn open_menu(env: &Env, app: &mut App, menu: Menu, anchor: MenuAnchor) -> View<MenuPopup> {
     open_with(env, app, Rc::new(menu), anchor, None, None)
+}
+
+/// Open `menu` at `anchor` for the keyboard: its first enabled item is
+/// highlighted and it appears at once, without the fade.
+pub fn open_menu_by_keyboard(
+    env: &Env,
+    app: &mut App,
+    menu: Menu,
+    anchor: MenuAnchor,
+) -> View<MenuPopup> {
+    open_with(env, app, Rc::new(menu), anchor, None, Some(true))
 }
 
 fn open_with(
@@ -526,35 +660,28 @@ fn open_with(
     highlight_first: Option<bool>,
 ) -> View<MenuPopup> {
     let view = popup_view(env, app);
-    let vp = app.viewport();
-    let size = menu_size(env, app, &menu);
-    let vpv = Vec2::new(vp.width, vp.height);
-    let rect = match anchor {
-        MenuAnchor::Point(p) => place_menu(p, size, vpv),
-        MenuAnchor::Below(r) => place_below(r, size, vpv),
-    };
+    let level = new_level(
+        env,
+        app,
+        menu,
+        |size, vp| anchor.place(size, vp),
+        None,
+        highlight_first == Some(true),
+    );
     let was_open = view.read(app).is_open();
     let focused = app.focused();
     let restore_prev = view.read(app).restore;
-    let highlighted = if highlight_first == Some(true) {
-        style::edge_enabled(&menu.enabled(), 1)
-    } else {
-        None
-    };
     view.update(app, |p, cx| {
-        p.levels = vec![Level {
-            menu,
-            rect,
-            highlighted,
-            parent: None,
-            appearing: true,
-        }];
+        p.levels = vec![level];
+        p.closing.clear();
         p.intent = None;
         p.bar = bar;
         // Keep the original focus when switching between open menus.
         p.restore = if was_open { restore_prev } else { focused };
+        ensure_scroll(p, cx, view, 0);
         cx.notify();
     });
+    reset_scroll(view, app, 0);
     let build: PopupBuilder = Rc::new(move |_, _| vec![Element::view(&view).key(POPUP_KEY)]);
     env.show_overlay(app, OverlayKey::Popup(view.id()), OverlayKind::Popup(build));
     if let Some(id) = env.overlay_child(app, POPUP_KEY) {
@@ -572,12 +699,16 @@ pub fn close_menu(env: &Env, app: &mut App, refocus: bool) {
         return;
     }
     let (restore, bar) = view.update(app, |p, cx| {
-        p.levels.clear();
+        // The levels stay, inert, while they fade out.
+        p.closing = std::mem::take(&mut p.levels);
+        for l in &mut p.closing {
+            l.appearing = false;
+        }
         p.intent = None;
         cx.notify();
         (p.restore.take(), p.bar.take())
     });
-    env.hide_overlay(app, OverlayKey::Popup(view.id()));
+    env.leave_overlay(app, OverlayKey::Popup(view.id()));
     if let Some((bar, _)) = bar {
         bar.update(app, |b, cx| {
             b.open = None;
@@ -604,7 +735,10 @@ fn choose(view: View<MenuPopup>, app: &mut App, level: usize, index: usize) {
         let Some(e) = l.menu.entries.get(index) else {
             return;
         };
-        (p.env.clone(), e.clone(), l.item_rect(index, app.theme()))
+        let Some(r) = p.item_rect(app, level, index) else {
+            return;
+        };
+        (p.env.clone(), e.clone(), r)
     };
     match entry {
         MenuEntry::Separator => {}
@@ -635,29 +769,70 @@ fn open_submenu(
     keyboard: bool,
 ) {
     let env = view.read(app).env.clone();
-    let size = menu_size(&env, app, &menu);
-    let vp = app.viewport();
-    let rect = place_submenu(item, size, Vec2::new(vp.width, vp.height));
-    let highlighted = if keyboard {
-        style::edge_enabled(&menu.enabled(), 1)
-    } else {
-        None
-    };
+    let sub = new_level(
+        &env,
+        app,
+        menu,
+        |size, vp| place_submenu(item, size, vp),
+        Some(index),
+        keyboard,
+    );
     view.update(app, |p, cx| {
         p.levels.truncate(level + 1);
         if let Some(l) = p.levels.get_mut(level) {
             l.highlighted = Some(index);
         }
-        p.levels.push(Level {
-            menu,
-            rect,
-            highlighted,
-            parent: Some(index),
-            appearing: true,
-        });
+        p.levels.push(sub);
         p.intent = None;
+        ensure_scroll(p, cx, view, level + 1);
         cx.notify();
     });
+    reset_scroll(view, app, level + 1);
+}
+
+/// Make sure level `li` has its scroll view.
+fn ensure_scroll(p: &mut MenuPopup, app: &mut App, view: View<MenuPopup>, li: usize) {
+    while p.scrolls.len() <= li {
+        let at = p.scrolls.len();
+        let sv = ScrollView::new(&p.env, move |app, _| level_content(view, app, at))
+            .focusable(false)
+            .name(format!("menu-scroll-{at}"));
+        let sv = app.new_view(sv);
+        p.scrolls.push(sv);
+    }
+}
+
+/// Scroll a newly opened level `li` back to its top.
+fn reset_scroll(view: View<MenuPopup>, app: &mut App, li: usize) {
+    let sv = {
+        let p = view.read(app);
+        match (p.levels.get(li), p.scrolls.get(li)) {
+            (Some(l), Some(sv)) if l.scrolls => *sv,
+            _ => return,
+        }
+    };
+    ScrollView::jump_to(sv, app, Vec2::ZERO);
+}
+
+/// Scroll the deepest level so its highlighted row is in view.
+fn reveal(view: View<MenuPopup>, app: &mut App) {
+    let (sv, rect) = {
+        let p = view.read(app);
+        let Some(li) = p.levels.len().checked_sub(1) else {
+            return;
+        };
+        let l = &p.levels[li];
+        let (Some(i), Some(sv), true) = (l.highlighted, p.scrolls.get(li), l.scrolls) else {
+            return;
+        };
+        let theme = app.theme();
+        let h = l.menu.entries.get(i).map_or(0.0, |e| row_height(e, theme));
+        (
+            *sv,
+            Rect::new(0.0, row_top(&l.menu, i, theme), l.rect.width, h),
+        )
+    };
+    ScrollView::jump_into_view(sv, app, rect);
 }
 
 /// The pointer is over item `index` of `level`.
@@ -715,6 +890,7 @@ fn step(
             }
         }
     });
+    reveal(view, app);
 }
 
 fn key_right(view: View<MenuPopup>, app: &mut App) {
@@ -794,14 +970,175 @@ fn type_ahead(view: View<MenuPopup>, app: &mut App, t: &str) {
             cx.notify();
         }
     });
+    reveal(view, app);
+}
+
+/// The rows of level `l` (number `li`). Inert rows (a closing menu
+/// fading out) have no names, handlers or semantics.
+fn level_rows(view: View<MenuPopup>, app: &App, l: &Level, li: usize, inert: bool) -> Vec<Element> {
+    let theme = app.theme();
+    let m = metrics(theme);
+    let c = theme.colors();
+    let item_h = item_height(theme);
+    let sem = level_semantics(l);
+    let mut rows = Vec::with_capacity(l.menu.entries.len());
+    for (i, e) in l.menu.entries.iter().enumerate() {
+        let row = match e {
+            MenuEntry::Separator => {
+                let row = div()
+                    .key(format!("item-{i}"))
+                    .h(SEPARATOR)
+                    .flex_col()
+                    .justify_center()
+                    .hit_test(!inert)
+                    .child(
+                        div()
+                            .h(1.0)
+                            .bg(style::hairline(theme).with_alpha(0.12))
+                            .hit_test(!inert),
+                    );
+                if inert {
+                    row
+                } else {
+                    row.semantics(|s| s.role(CoreRole::Separator))
+                }
+            }
+            MenuEntry::Item(_) | MenuEntry::Submenu { .. } => {
+                let hl = l.highlighted == Some(i);
+                let enabled = e.enabled();
+                let fg = if enabled {
+                    c.text_primary
+                } else {
+                    c.text_tertiary
+                };
+                let (check, shortcut, arrow) = match e {
+                    MenuEntry::Item(it) => {
+                        (it.checked == Some(true), shortcut_text(app, it), false)
+                    }
+                    _ => (false, None, true),
+                };
+                let mark = match e {
+                    MenuEntry::Item(it) if it.checked.is_none() => it.icon.clone(),
+                    _ => None,
+                };
+                let mark = match mark {
+                    Some(name) => icon(name.clone())
+                        .name(format!("icon:{name}"))
+                        .size(MARK, MARK)
+                        .text_color(fg)
+                        .hit_test(false),
+                    None => text(if check { "✓" } else { "" })
+                        .font_size(m.font)
+                        .text_color(fg),
+                };
+                let mut row = div()
+                    .key(format!("item-{i}"))
+                    .h(item_h)
+                    .px((m.pad_x - PAD).max(4.0))
+                    .flex_row()
+                    .items_center()
+                    .gap(4.0)
+                    .rounded(theme.tokens.radii.xs)
+                    .bg(if hl {
+                        style::row_highlight(theme)
+                    } else {
+                        style::row_highlight(theme).with_alpha(0.0)
+                    })
+                    .child(div().key("mark").w(MARK).hit_test(false).child(mark))
+                    .child(
+                        text(SharedString::from(e.label()))
+                            .key("label")
+                            .font_size(m.font)
+                            .text_color(fg)
+                            .hit_test(false)
+                            .grow(),
+                    );
+                if let Some(s) = shortcut {
+                    row = row.child(
+                        text(s)
+                            .key("shortcut")
+                            .font_size(m.font)
+                            .text_color(if hl && enabled {
+                                c.text_secondary
+                            } else {
+                                c.text_tertiary
+                            })
+                            .hit_test(false),
+                    );
+                }
+                row = row.child(
+                    div().key("arrow").w(MARK).hit_test(false).child(
+                        text(if arrow { "›" } else { "" })
+                            .font_size(m.font)
+                            .text_color(fg),
+                    ),
+                );
+                if inert {
+                    row.hit_test(false)
+                } else {
+                    row = row
+                        .name(format!("menuitem:{}", e.label()))
+                        .on_pointer_move(move |_, cx| hover(view, cx, li, i));
+                    if enabled {
+                        row = row.on_click(move |_, cx| choose(view, cx, li, i));
+                    }
+                    row
+                }
+            }
+        };
+        let row = match sem.children.get(i) {
+            Some(part) if !inert => part.apply(row),
+            _ => row,
+        };
+        rows.push(row);
+    }
+    rows
+}
+
+/// The scrolled content of level `li` (the scroll view's builder).
+fn level_content(view: View<MenuPopup>, app: &App, li: usize) -> Element {
+    let p = view.read(app);
+    let (levels, inert) = p.shown();
+    let rows = levels
+        .get(li)
+        .map(|l| level_rows(view, app, l, li, inert))
+        .unwrap_or_default();
+    div().flex_col().w_full().children(rows)
+}
+
+impl MenuPopup {
+    /// The levels on screen: the open ones, or a closed menu's while it
+    /// fades out (then inert).
+    fn shown(&self) -> (&[Level], bool) {
+        if self.levels.is_empty() {
+            (&self.closing, true)
+        } else {
+            (&self.levels, false)
+        }
+    }
+
+    /// Item `i` of level `li` in window coordinates, after scrolling.
+    fn item_rect(&self, app: &App, li: usize, i: usize) -> Option<Rect> {
+        let l = self.levels.get(li)?;
+        let theme = app.theme();
+        let offset = match (l.scrolls, self.scrolls.get(li)) {
+            (true, Some(sv)) => sv.read(app).offset().y,
+            _ => 0.0,
+        };
+        let h = l.menu.entries.get(i).map_or(0.0, |e| row_height(e, theme));
+        Some(Rect::new(
+            l.rect.x + PAD,
+            l.rect.y + PAD + row_top(&l.menu, i, theme) - offset,
+            l.rect.width - 2.0 * PAD,
+            h,
+        ))
+    }
 }
 
 impl Render for MenuPopup {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let view = cx.view();
         let theme = cx.theme().clone();
-        let m = metrics(&theme);
-        let c = theme.colors();
         let vp = cx.viewport();
 
         // Hover intent: open or switch submenus after the delay.
@@ -810,7 +1147,10 @@ impl Render for MenuPopup {
             if it.elapsed >= SUBMENU_DELAY {
                 self.intent = None;
                 let level = self.levels.get(it.level).cloned();
-                if let Some(l) = level.filter(|l| l.highlighted == Some(it.index)) {
+                let item = self.item_rect(cx, it.level, it.index);
+                if let (Some(l), Some(item)) =
+                    (level.filter(|l| l.highlighted == Some(it.index)), item)
+                {
                     self.levels.truncate(it.level + 1);
                     if let Some(MenuEntry::Submenu {
                         menu,
@@ -818,19 +1158,21 @@ impl Render for MenuPopup {
                         ..
                     }) = l.menu.entries.get(it.index)
                     {
-                        let size = menu_size(&self.env, cx, menu);
-                        let rect = place_submenu(
-                            l.item_rect(it.index, &theme),
-                            size,
-                            Vec2::new(vp.width, vp.height),
+                        let sub = new_level(
+                            &self.env,
+                            cx,
+                            menu.clone(),
+                            |size, vp| place_submenu(item, size, vp),
+                            Some(it.index),
+                            false,
                         );
-                        self.levels.push(Level {
-                            menu: menu.clone(),
-                            rect,
-                            highlighted: None,
-                            parent: Some(it.index),
-                            appearing: true,
-                        });
+                        let scrolls = sub.scrolls;
+                        self.levels.push(sub);
+                        let li = self.levels.len() - 1;
+                        ensure_scroll(self, cx, view, li);
+                        if scrolls && let Some(sv) = self.scrolls.get(li).copied() {
+                            ScrollView::jump_to(sv, cx, Vec2::ZERO);
+                        }
                     }
                 }
                 cx.notify();
@@ -840,128 +1182,52 @@ impl Render for MenuPopup {
             }
         }
 
-        let item_h = item_height(&theme);
+        let inert = self.levels.is_empty();
         let mut root = div()
             .name("menu-popup")
-            .absolute(Rect::new(0.0, 0.0, vp.width, vp.height))
-            .tab_index(-1)
-            .focus_scope()
-            .key_context("Menu");
-        for (li, l) in self.levels.iter_mut().enumerate() {
-            let sem = level_semantics(l);
+            .absolute(Rect::new(0.0, 0.0, vp.width, vp.height));
+        root = if inert {
+            // Fading out: nothing here takes input.
+            root.hit_test(false)
+        } else {
+            root.tab_index(-1).focus_scope().key_context("Menu")
+        };
+        let scrolls = self.scrolls.clone();
+        let levels = if inert {
+            &mut self.closing
+        } else {
+            &mut self.levels
+        };
+        for (li, l) in levels.iter_mut().enumerate() {
             let appearing = std::mem::replace(&mut l.appearing, false);
             if appearing {
                 cx.notify();
             }
             let mut level = div()
                 .key(format!("level-{li}"))
-                .name(format!("menu-level-{li}"))
                 .absolute(l.rect)
                 .flex_col()
                 .p(PAD)
                 .rounded(theme.tokens.radii.sm + 2.0)
                 .material(Material::Glass)
-                .opacity(if appearing { 0.0 } else { 1.0 })
-                .transition(MotionClass::Standard)
-                .on_pointer_down(|_, cx| cx.stop_propagation());
-            for (i, e) in l.menu.entries.iter().enumerate() {
-                let row = match e {
-                    MenuEntry::Separator => div()
-                        .key(format!("item-{i}"))
-                        .h(SEPARATOR)
-                        .flex_col()
-                        .justify_center()
-                        .child(div().h(1.0).bg(style::hairline(&theme).with_alpha(0.12)))
-                        .semantics(|s| s.role(CoreRole::Separator)),
-                    MenuEntry::Item(_) | MenuEntry::Submenu { .. } => {
-                        let hl = l.highlighted == Some(i);
-                        let enabled = e.enabled();
-                        let fg = if !enabled {
-                            c.text_tertiary
-                        } else if hl {
-                            style::on_color(theme.accent())
-                        } else {
-                            c.text_primary
-                        };
-                        let (check, shortcut, arrow) = match e {
-                            MenuEntry::Item(it) => {
-                                (it.checked == Some(true), shortcut_text(cx, it), false)
-                            }
-                            _ => (false, None, true),
-                        };
-                        let mark = match e {
-                            MenuEntry::Item(it) if it.checked.is_none() => it.icon.clone(),
-                            _ => None,
-                        };
-                        let mark = match mark {
-                            Some(name) => icon(name.clone())
-                                .name(format!("icon:{name}"))
-                                .size(MARK, MARK)
-                                .text_color(fg)
-                                .hit_test(false),
-                            None => text(if check { "✓" } else { "" })
-                                .font_size(m.font)
-                                .text_color(fg),
-                        };
-                        let mut row = div()
-                            .key(format!("item-{i}"))
-                            .name(format!("menuitem:{}", e.label()))
-                            .h(item_h)
-                            .px((m.pad_x - PAD).max(4.0))
-                            .flex_row()
-                            .items_center()
-                            .gap(4.0)
-                            .rounded(theme.tokens.radii.xs)
-                            .bg(if hl {
-                                theme.accent()
-                            } else {
-                                theme.accent().with_alpha(0.0)
-                            })
-                            .child(div().key("mark").w(MARK).hit_test(false).child(mark))
-                            .child(
-                                text(SharedString::from(e.label()))
-                                    .key("label")
-                                    .font_size(m.font)
-                                    .text_color(fg)
-                                    .hit_test(false)
-                                    .grow(),
-                            );
-                        if let Some(s) = shortcut {
-                            row = row.child(
-                                text(s)
-                                    .key("shortcut")
-                                    .font_size(m.font)
-                                    .text_color(if hl && enabled {
-                                        fg.with_alpha(0.75)
-                                    } else {
-                                        c.text_tertiary
-                                    })
-                                    .hit_test(false),
-                            );
-                        }
-                        row = row.child(
-                            div().key("arrow").w(MARK).hit_test(false).child(
-                                text(if arrow { "›" } else { "" })
-                                    .font_size(m.font)
-                                    .text_color(fg),
-                            ),
-                        );
-                        let li2 = li;
-                        row = row.on_pointer_move(move |_, cx| hover(view, cx, li2, i));
-                        if enabled {
-                            row = row.on_click(move |_, cx| choose(view, cx, li2, i));
-                        }
-                        row
-                    }
-                };
-                let row = match sem.children.get(i) {
-                    Some(part) => part.apply(row),
-                    None => row,
-                };
-                level = level.child(row);
-            }
-            level = level.semantics(|s| s.role(CoreRole::Menu));
+                .opacity(if appearing || inert { 0.0 } else { 1.0 })
+                .transition(MotionClass::Standard);
+            level = if inert {
+                level.hit_test(false)
+            } else {
+                level
+                    .name(format!("menu-level-{li}"))
+                    .on_pointer_down(|_, cx| cx.stop_propagation())
+                    .semantics(|s| s.role(CoreRole::Menu))
+            };
+            level = match scrolls.get(li).filter(|_| l.scrolls) {
+                Some(sv) => level.child(Element::view(sv).key("scroll")),
+                None => level.children(level_rows(view, cx, l, li, inert)),
+            };
             root = root.child(level);
+        }
+        if inert {
+            return root;
         }
         let env = self.env.clone();
         let env2 = env.clone();
@@ -1256,9 +1522,9 @@ impl Render for MenuBar {
                 .items_center()
                 .rounded(theme.tokens.radii.xs)
                 .bg(if on {
-                    theme.accent().with_alpha(0.3)
+                    style::row_highlight(&theme)
                 } else {
-                    theme.accent().with_alpha(0.0)
+                    style::row_highlight(&theme).with_alpha(0.0)
                 })
                 .hover(|r| r.bg(c.surface[3].with_alpha(0.6)))
                 .transition(MotionClass::Micro)

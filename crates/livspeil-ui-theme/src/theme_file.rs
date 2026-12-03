@@ -19,8 +19,10 @@
 //! [metrics.pro]
 //! row_height = 22
 //!
-//! [elevation]
+//! [elevation]                 # both schemes
 //! e2 = ["0 4 12 / 0.24", "0 1 2 / 0.2"]
+//! [elevation_dark]            # one scheme (also elevation_light)
+//! e3 = ["0 14 40 / 0.6", "0 2 6 / 0.5"]
 //!
 //! [colors.dark]
 //! accent = "oklch(0.70 0.15 300)"
@@ -100,6 +102,7 @@ impl Theme {
         }
         if let Some(v) = raw.type_sizes {
             tokens.type_scale.sizes = sizes::<7>(v, &err)?;
+            tokens.type_scale.tracking = tokens.type_scale.sizes.map(crate::inter_tracking_em);
         }
         if let Some(v) = raw.icon_sizes {
             tokens.icons.0 = sizes::<4>(v, &err)?;
@@ -126,8 +129,13 @@ impl Theme {
                 apply_metrics(&mut tokens.pro, m, &err)?;
             }
         }
-        if let Some(e) = raw.elevation {
-            for (name, layers) in e {
+        // `[elevation]` sets both schemes; the per-scheme tables win.
+        for (table, light, dark) in [
+            (raw.elevation, true, true),
+            (raw.elevation_light, true, false),
+            (raw.elevation_dark, false, true),
+        ] {
+            for (name, layers) in table.into_iter().flatten() {
                 let span = name.span();
                 let index = match name.get_ref().as_str() {
                     "e1" => 0,
@@ -138,7 +146,13 @@ impl Theme {
                         return Err(err(span, format!("unknown elevation `{other}` (e1..e4)")));
                     }
                 };
-                tokens.elevations[index] = shadow(layers, &err)?;
+                let s = shadow(layers, &err)?;
+                if light {
+                    tokens.elevations[index] = s;
+                }
+                if dark {
+                    tokens.elevations_dark[index] = s;
+                }
             }
         }
         if let Some(c) = raw.colors {
@@ -291,6 +305,8 @@ struct RawTheme {
     icon_sizes: Option<Spanned<Vec<Spanned<f64>>>>,
     radii: Option<RawRadii>,
     elevation: Option<RawElevations>,
+    elevation_light: Option<RawElevations>,
+    elevation_dark: Option<RawElevations>,
     colors: Option<RawColors>,
     metrics: Option<RawDensities>,
 }

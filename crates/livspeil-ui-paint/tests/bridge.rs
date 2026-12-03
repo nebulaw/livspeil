@@ -99,6 +99,7 @@ fn run(text: &str, rect: Rect) -> PaintCmd {
         text: text.into(),
         font: FontSpec::sized(13.0),
         color: Color::WHITE,
+        truncate: false,
     })
 }
 
@@ -266,6 +267,7 @@ fn full_atlas_is_cleared_and_repainted() {
             text: "ABCDEFGHIJKLMNOPQRSTUVWXYZ".into(),
             font: FontSpec::sized(size),
             color: Color::WHITE,
+            truncate: false,
         }));
     }
     let small = Scene {
@@ -329,6 +331,7 @@ fn core_text_weight_and_features_reach_the_shaper() {
                     ..FontSpec::sized(13.0)
                 },
                 color: Color::WHITE,
+                truncate: false,
             }),
         ],
     };

@@ -104,6 +104,8 @@ row_height = 22
 
 [elevation]                 # e1..e4: one or two layers "x y blur [spread] [/ alpha]"
 e2 = ["0 4 12 / 0.24", "0 1 2 / 0.2"]
+[elevation_dark]            # one scheme only (also elevation_light)
+e3 = ["0 14 40 / 0.6", "0 2 6 / 0.5"]
 
 [colors.dark]               # per-scheme color roles
 accent = "oklch(0.70 0.15 300)"
@@ -115,8 +117,21 @@ Sizes must be between 0 and 1000. Colors are `oklch(L C H)`,
 `#rrggbbaa`.
 
 The color roles are `surface.0` to `surface.3`, `text.primary`,
-`text.secondary`, `text.tertiary`, `accent`, `danger`, `warning`, `success`
-and `focus-ring`. The accent is used with its lightness clamped for contrast
+`text.secondary`, `text.tertiary`, `accent`, `danger`, `warning`, `success`,
+`focus-ring`, `highlight.row` (the highlighted row of menus and lists),
+`highlight.top` (a faint top inner highlight on raised surfaces),
+`edge.focused` and `edge.unfocused` (window edges). The last four default
+to white overlays in dark (0.10, 0.08, 0.14, 0.06) and to neutral overlays
+in light.
+
+Elevations: `[elevation]` sets a shadow for both schemes, and
+`[elevation_dark]` / `[elevation_light]` for one (they win over
+`[elevation]`). The dark scheme has its own, stronger defaults, since a
+black shadow on a near-black surface needs more weight to be seen.
+
+Text tracking follows the type scale: each size gets Inter's dynamic
+metrics, `-0.0223 + 0.185 * e^(-0.1745 * size)` em; changing `type_sizes`
+recomputes it. It is not configurable in the file yet. The accent is used with its lightness clamped for contrast
 against `surface.1` (a lightness difference of at least 0.30).
 
 Material tiers work as follows: T2 uses the full recipe. T1 halves the blur

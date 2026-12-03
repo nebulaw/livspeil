@@ -32,10 +32,12 @@ fn text_problems(h: &TestHost, fonts: &mut FontSystem) -> Vec<String> {
     let mut out = Vec::new();
     for c in &h.scene().expect("a frame").commands {
         let PaintCmd::Text(t) = c else { continue };
-        if t.rect.width <= 0.0 || t.text.trim().is_empty() {
+        if t.rect.width <= 0.0 || t.text.trim().is_empty() || t.truncate {
             continue;
         }
-        let mut style = TextStyle::sized(t.font.size).with_weight(t.font.weight);
+        let mut style = TextStyle::sized(t.font.size)
+            .with_weight(t.font.weight)
+            .with_tracking(t.font.tracking);
         for f in &t.font.features {
             style = style.with_feature(livspeil_ui_text::FontFeature {
                 tag: f.tag,

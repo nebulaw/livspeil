@@ -251,9 +251,10 @@ impl Dialog {
         let pad = theme.tokens.spacing.step(4);
         let inner = width - 2.0 * pad;
         let (tsize, _) = title_size(theme);
-        let mut h = 2.0 * pad + style::measure_wrapped(&self.env, &self.title, tsize, 600.0, inner);
+        let mut h =
+            2.0 * pad + style::measure_wrapped(&self.env, theme, &self.title, tsize, 600.0, inner);
         if let Some(msg) = &self.message {
-            h += 6.0 + style::measure_wrapped(&self.env, msg, m.font, 400.0, inner);
+            h += 6.0 + style::measure_wrapped(&self.env, theme, msg, m.font, 400.0, inner);
         }
         if let Some((ch, _)) = &self.content {
             h += 12.0 + ch;
@@ -400,7 +401,7 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
     };
     let inner = w - 2.0 * pad;
     let (tsize, _) = title_size(theme);
-    let title_h = style::measure_wrapped(&d.env, &d.title, tsize, 600.0, inner);
+    let title_h = style::measure_wrapped(&d.env, theme, &d.title, tsize, 600.0, inner);
 
     let mut body = div().key("body").flex_col().gap(6.0).child(
         text(d.title.clone())
@@ -414,7 +415,7 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
             .hit_test(false),
     );
     if let Some(msg) = &d.message {
-        let mh = style::measure_wrapped(&d.env, msg, m.font, 400.0, inner);
+        let mh = style::measure_wrapped(&d.env, theme, msg, m.font, 400.0, inner);
         body = body.child(
             text(msg.clone())
                 .key("message")

@@ -54,6 +54,7 @@ pub struct TextBlock {
     natural: Size,
     key: u64,
     height_at: Rc<dyn Fn(f32) -> f32>,
+    truncate: bool,
 }
 
 impl TextBlock {
@@ -66,7 +67,17 @@ impl TextBlock {
             natural,
             key,
             height_at: Rc::new(height_at),
+            truncate: false,
         }
+    }
+
+    /// One line that is cut rather than wrapped: its min-content width is
+    /// zero (a flex item can shrink it) and its height stays the natural
+    /// one at any width.
+    #[must_use]
+    pub fn truncating(mut self) -> Self {
+        self.truncate = true;
+        self
     }
 
     /// The unwrapped size.
@@ -78,7 +89,7 @@ impl TextBlock {
 
 impl PartialEq for TextBlock {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key && self.natural == other.natural
+        self.key == other.key && self.natural == other.natural && self.truncate == other.truncate
     }
 }
 
@@ -100,7 +111,9 @@ pub enum Measure {
     Fixed(Size),
     /// Shaped text. Its intrinsic width is always the natural one (it never
     /// makes a flex item shrinkable); when the layout settles on a narrower
-    /// width, the height is that of the wrapped text.
+    /// width, the height is that of the wrapped text. A
+    /// [truncating](TextBlock::truncating) block has a min-content width
+    /// of zero and keeps its one-line height.
     Text(TextBlock),
     /// A text size estimate for when no shaper is available (the UI core
     /// uses it for text without an installed text measurer, e.g. headless
@@ -127,6 +140,13 @@ impl Measure {
         let (w, h) = match self {
             Measure::None => (0.0, 0.0),
             Measure::Fixed(s) => (s.width, s.height),
+            Measure::Text(t) if t.truncate => {
+                let width = match available.width {
+                    AvailableSpace::MinContent => 0.0,
+                    _ => t.natural.width,
+                };
+                (width, t.natural.height)
+            }
             Measure::Text(t) => {
                 // Half a pixel of rounding slack, as the painter allows.
                 let height = match known.width {

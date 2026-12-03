@@ -71,6 +71,31 @@ pub struct TypeScale {
     pub sizes: [f32; 7],
     /// 400, 500, 600.
     pub weights: [u16; 3],
+    /// Letter spacing of each size, in em (Inter's dynamic metrics, see
+    /// [`inter_tracking_em`]).
+    pub tracking: [f32; 7],
+}
+
+impl TypeScale {
+    /// The letter spacing for text of `size` px, in em: the step's value
+    /// when `size` is one of [`TypeScale::sizes`], else Inter's dynamic
+    /// metrics.
+    #[must_use]
+    pub fn tracking_for(&self, size: f32) -> f32 {
+        self.sizes
+            .iter()
+            .position(|s| (s - size).abs() < 1e-3)
+            .map_or_else(|| inter_tracking_em(size), |i| self.tracking[i])
+    }
+}
+
+/// Inter's dynamic metrics: the letter spacing for text of `size_px`, in
+/// em, `-0.0223 + 0.185 * e^(-0.1745 * size_px)`. Small text opens up a
+/// little, large text tightens (about +0.005 em at 11 px, 0 at 12 px,
+/// -0.021 em at 28 px).
+#[must_use]
+pub fn inter_tracking_em(size_px: f32) -> f32 {
+    -0.0223 + 0.185 * (-0.1745 * size_px).exp()
 }
 
 /// Metrics that depend on [`Density`].
@@ -109,10 +134,20 @@ pub struct ColorRoles {
     pub success: Color,
     /// Keyboard focus ring.
     pub focus_ring: Color,
+    /// The highlighted row of a menu or list: a neutral overlay on the
+    /// surface it sits on (light on dark, dark on light); text on it keeps
+    /// its color.
+    pub row_highlight: Color,
+    /// A faint inner highlight along the top edge of a raised surface.
+    pub top_highlight: Color,
+    /// The edge of the focused window.
+    pub edge_focused: Color,
+    /// The edge of an unfocused window.
+    pub edge_unfocused: Color,
 }
 
 /// Role names as used in `theme.toml`.
-pub const COLOR_ROLE_NAMES: [&str; 12] = [
+pub const COLOR_ROLE_NAMES: [&str; 16] = [
     "surface.0",
     "surface.1",
     "surface.2",
@@ -125,6 +160,10 @@ pub const COLOR_ROLE_NAMES: [&str; 12] = [
     "warning",
     "success",
     "focus-ring",
+    "highlight.row",
+    "highlight.top",
+    "edge.focused",
+    "edge.unfocused",
 ];
 
 impl ColorRoles {
@@ -143,6 +182,10 @@ impl ColorRoles {
             "warning" => &mut self.warning,
             "success" => &mut self.success,
             "focus-ring" => &mut self.focus_ring,
+            "highlight.row" => &mut self.row_highlight,
+            "highlight.top" => &mut self.top_highlight,
+            "edge.focused" => &mut self.edge_focused,
+            "edge.unfocused" => &mut self.edge_unfocused,
             _ => return None,
         })
     }
@@ -163,6 +206,11 @@ impl ColorRoles {
             warning: Color::oklch(0.80, 0.15, 80.0, 1.0),
             success: Color::oklch(0.72, 0.15, 150.0, 1.0),
             focus_ring: Color::oklch(0.92, 0.0, 0.0, 0.85),
+            // Depth on black comes from light, not shadow: white overlays.
+            row_highlight: Color::WHITE.with_alpha(0.10),
+            top_highlight: Color::WHITE.with_alpha(0.08),
+            edge_focused: Color::WHITE.with_alpha(0.14),
+            edge_unfocused: Color::WHITE.with_alpha(0.06),
         }
     }
 
@@ -187,6 +235,10 @@ impl ColorRoles {
             warning: Color::oklch(0.68, 0.16, 70.0, 1.0),
             success: Color::oklch(0.58, 0.15, 150.0, 1.0),
             focus_ring: Color::oklch(0.25, 0.0, 0.0, 0.85),
+            row_highlight: Color::BLACK.with_alpha(0.07),
+            top_highlight: Color::WHITE.with_alpha(0.60),
+            edge_focused: Color::BLACK.with_alpha(0.16),
+            edge_unfocused: Color::BLACK.with_alpha(0.08),
         }
     }
 }
@@ -300,8 +352,11 @@ pub struct Tokens {
     pub pro: DensityMetrics,
     /// Icon sizes.
     pub icons: IconSizes,
-    /// Shadows for e1..e4.
+    /// Shadows for e1..e4 in the light scheme.
     pub elevations: [Shadow; 4],
+    /// Shadows for e1..e4 in the dark scheme: stronger, since a black
+    /// shadow on a near-black surface needs more weight to be seen.
+    pub elevations_dark: [Shadow; 4],
     /// Dark scheme colors.
     pub dark: ColorRoles,
     /// Light scheme colors.
@@ -322,6 +377,7 @@ impl Default for Tokens {
             type_scale: TypeScale {
                 sizes: [11.0, 12.0, 13.0, 15.0, 17.0, 22.0, 28.0],
                 weights: [400, 500, 600],
+                tracking: [11.0, 12.0, 13.0, 15.0, 17.0, 22.0, 28.0].map(inter_tracking_em),
             },
             simple: DensityMetrics {
                 body: 13.0,
@@ -352,6 +408,24 @@ impl Default for Tokens {
                 Shadow {
                     key: ShadowLayer::new(0.0, 24.0, 64.0, 0.20),
                     contact: Some(ShadowLayer::new(0.0, 4.0, 12.0, 0.12)),
+                },
+            ],
+            elevations_dark: [
+                Shadow {
+                    key: ShadowLayer::new(0.0, 1.0, 3.0, 0.50),
+                    contact: None,
+                },
+                Shadow {
+                    key: ShadowLayer::new(0.0, 6.0, 20.0, 0.45),
+                    contact: Some(ShadowLayer::new(0.0, 1.0, 2.0, 0.40)),
+                },
+                Shadow {
+                    key: ShadowLayer::new(0.0, 14.0, 40.0, 0.55),
+                    contact: Some(ShadowLayer::new(0.0, 2.0, 6.0, 0.45)),
+                },
+                Shadow {
+                    key: ShadowLayer::new(0.0, 24.0, 64.0, 0.65),
+                    contact: Some(ShadowLayer::new(0.0, 4.0, 12.0, 0.50)),
                 },
             ],
             dark: ColorRoles::dark(),
@@ -394,10 +468,13 @@ impl Theme {
         }
     }
 
-    /// The shadow for `elevation`.
+    /// The shadow for `elevation` in the active scheme.
     #[must_use]
     pub fn shadow(&self, elevation: Elevation) -> Shadow {
-        self.tokens.elevations[elevation.index()]
+        match self.scheme {
+            Scheme::Dark => self.tokens.elevations_dark[elevation.index()],
+            Scheme::Light => self.tokens.elevations[elevation.index()],
+        }
     }
 
     /// The accent, with its lightness pushed away from `surface.1` until the

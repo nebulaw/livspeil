@@ -109,6 +109,10 @@ pub(crate) struct OverlayEntry {
 #[derive(Clone, Default)]
 pub(crate) struct OverlayState {
     pub(crate) entries: Vec<OverlayEntry>,
+    /// When (pointer event time) a shown tooltip last hid because the
+    /// pointer left its anchor: the next one within
+    /// [`tooltip::TOOLTIP_SKIP`] opens at once.
+    pub(crate) tooltip_hidden_at: Option<std::time::Duration>,
 }
 
 impl fmt::Debug for OverlayState {
@@ -282,12 +286,13 @@ impl Env {
 
     /// Add or replace an overlay entry.
     pub(crate) fn show_overlay(&self, app: &mut App, key: OverlayKey, kind: OverlayKind) {
-        let delay = match &kind {
-            OverlayKind::Tooltip(t) => Some(t.delay),
-            OverlayKind::Popup(_) | OverlayKind::Layer(_) => None,
+        let (delay, instant) = match &kind {
+            OverlayKind::Tooltip(t) => (Some(t.delay), t.instant),
+            OverlayKind::Popup(_) | OverlayKind::Layer(_) => (None, false),
         };
         self.inner.overlay.update(app, |s, cx| {
             let phase = match delay {
+                _ if instant => OverlayPhase::Shown,
                 Some(d) if d > 0.0 => OverlayPhase::Pending(0.0),
                 _ => OverlayPhase::Appearing,
             };
@@ -348,21 +353,48 @@ impl Env {
         })
     }
 
-    fn hide_tooltips(&self, cx: &mut EventCx<'_>, keep: impl Fn(&App, ElementId) -> bool) {
-        let gone: Vec<OverlayKey> = self
-            .inner
-            .overlay
-            .read(cx)
-            .entries
-            .iter()
-            .filter_map(|e| match e.key {
-                OverlayKey::Tooltip(a) if !keep(cx, a) => Some(e.key),
-                _ => None,
-            })
-            .collect();
+    /// Hide the tooltips whose anchor `keep` rejects. `left_at` is the
+    /// time of the pointer move that left an anchor (`None` for a press,
+    /// which does not open the skip window).
+    fn hide_tooltips(
+        &self,
+        cx: &mut EventCx<'_>,
+        left_at: Option<std::time::Duration>,
+        keep: impl Fn(&App, ElementId) -> bool,
+    ) {
+        let (gone, shown): (Vec<OverlayKey>, bool) = {
+            let entries = &self.inner.overlay.read(cx).entries;
+            let gone: Vec<(OverlayKey, bool)> = entries
+                .iter()
+                .filter_map(|e| match e.key {
+                    OverlayKey::Tooltip(a) if !keep(cx, a) => {
+                        Some((e.key, !matches!(e.phase, OverlayPhase::Pending(_))))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let shown = gone.iter().any(|(_, s)| *s);
+            (gone.into_iter().map(|(k, _)| k).collect(), shown)
+        };
+        if gone.is_empty() {
+            return;
+        }
+        self.inner.overlay.update(cx, |s, _| {
+            s.tooltip_hidden_at = if shown { left_at } else { s.tooltip_hidden_at };
+        });
         for k in gone {
             self.hide_overlay(cx, k);
         }
+    }
+
+    /// Whether a tooltip hid less than [`tooltip::TOOLTIP_SKIP`] before
+    /// `now` (pointer event time): the next one skips its delay and fade.
+    pub(crate) fn tooltip_skips(&self, app: &App, now: std::time::Duration) -> bool {
+        self.inner
+            .overlay
+            .read(app)
+            .tooltip_hidden_at
+            .is_some_and(|t| now.saturating_sub(t) < tooltip::TOOLTIP_SKIP)
     }
 }
 
@@ -458,13 +490,13 @@ impl Render for WidgetRoot {
             .tab_index(-1)
             .on_pointer(PointerFilter::Down, Phase::Capture, move |_, cx| {
                 e1.sync_focus(cx);
-                e1.hide_tooltips(cx, |_, _| false);
+                e1.hide_tooltips(cx, None, |_, _| false);
             })
             .on_pointer(PointerFilter::Up, Phase::Capture, move |_, cx| {
                 e2.sync_focus(cx);
             })
-            .on_pointer(PointerFilter::Move, Phase::Capture, move |_, cx| {
-                e3.hide_tooltips(cx, |app, anchor| app.is_hovered(anchor));
+            .on_pointer(PointerFilter::Move, Phase::Capture, move |ev, cx| {
+                e3.hide_tooltips(cx, Some(ev.time), |app, anchor| app.is_hovered(anchor));
             })
             .on_key(Phase::Bubble, move |ev, cx| {
                 e4.sync_focus(cx);

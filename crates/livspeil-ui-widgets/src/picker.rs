@@ -407,7 +407,7 @@ impl Render for Rows {
                 .hover(|r| r.bg(colors.surface[1]))
                 .on_click(move |_, cx| picker.parts.choose(cx, at));
             if lit {
-                row = row.bg(style::emphasize(&theme, colors.surface[2], 0.06));
+                row = row.bg(style::row_highlight(&theme));
             }
             let semantics = Semantics::new(Role::ListBoxOption)
                 .label(&*item.label)

@@ -214,7 +214,9 @@ impl TextMeasurer for BridgeMeasurer {
 /// The `livspeil-ui-text` style of a core font (UI family).
 #[must_use]
 pub fn text_style(font: &FontSpec) -> TextStyle {
-    let mut style = TextStyle::sized(font.size).with_weight(font.weight);
+    let mut style = TextStyle::sized(font.size)
+        .with_weight(font.weight)
+        .with_tracking(font.tracking);
     for f in &font.features {
         style = style.with_feature(livspeil_ui_text::FontFeature {
             tag: f.tag,
