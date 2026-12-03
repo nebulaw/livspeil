@@ -28,8 +28,8 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-desk/tests/invariants.rs` | Z                        |
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
 | `crates/livspeil-live/tests/goldens.rs`    | J50 (pictures)           |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N16 (the Floor)   |
-| `crates/livspeil-live/tests/nested.rs`     | N20 to N33 (nested Live) |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47 (the Floor) |
+| `crates/livspeil-live/tests/nested.rs`     | N20 to N34 (nested Live) |
 
 The area in the tests is 1200 by 800, so tiles lie inside
 (8, 8, 1184, 784) with 8 px gaps.
@@ -267,12 +267,12 @@ expected no fading at all.
 ## N. Nested: real Wayland clients (Linux)
 
 Real clients (the Floor's test client, `floor-test-client`) over socket
-pairs, with the Floor's server on its own thread; for N20 to N33 Live's
+pairs, with the Floor's server on its own thread; for N20 to N34 Live's
 desktop and views run in a test host too. No display, GPU or compositor.
 
 | Id  | Situation                                                         | Expected                                                                                  |
 | --- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| N01 | A client maps a toplevel                                          | Opened with its title, app id and size, then its picture (RGBA, opaque); decorations are server side |
+| N01 | A client maps a toplevel                                          | Opened with its title, app id and size, then its picture (B, G, R, A as the client wrote it); decorations are server side |
 | N02 | The client retitles its window                                    | Retitled                                                                                  |
 | N03 | Live configures it (size, activated, tiled), then filled          | The client is asked that size with those states, draws at it when its frame is done; then maximized, not activated |
 | N04 | Live closes it                                                    | `xdg_toplevel.close` reaches the client                                                   |
@@ -288,6 +288,14 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N14 | Two commits before Live showed the first picture                  | Only the first is sent; after the frame, only the newest of the two                      |
 | N15 | Ctrl then B, let go, C; then B with Ctrl the client never saw pressed, let go, C | Each B arrives with Ctrl held, each C without (the modifiers reach the client before the key) |
 | N16 | Modifiers with Ctrl, a press; modifiers with none, a release | The press arrives with Ctrl held, the release without                                     |
+| N40 | A commit damaging 30 by 5 pixels of a buffer that is 7 everywhere else | Only that area is read: the picture is new there, as before elsewhere; `changed` is that area |
+| N41 | Three commits while Live has the picture (not given back), the client keeping what it drew | Nothing is sent; given back, the newest buffer is read and both damages are joined |
+| N42 | An XRGB client, an ARGB one                                       | The first picture is opaque, the second not                                              |
+| N43 | Configure 600, then 700 and 710 before the client drew at 600     | 700 and 710 wait; once it commits at 600, 710 goes and 700 never does                    |
+| N44 | Configure 600, then 700 to a client that never draws              | 700 goes after 100 ms                                                                     |
+| N45 | Output at scale 2; the client draws 960 by 600 at buffer scale 2  | It is told 2 and 240/120; the picture is 960 by 600 pixels, 480 by 300 logical            |
+| N46 | Output at 1.5; the client draws 720 by 450 through a viewport to 480 by 300 | It is told 180/120 and 2; the picture is 720 by 450 pixels, 480 by 300 logical      |
+| N47 | Frame done without the picture, and an older picture given back   | Neither ends the lending: the next commit waits until the lent picture comes back        |
 | N20 | A toplevel maps                                                   | A Live window with its title and app id, its size plus the 36 px title bar, focused       |
 | N21 | It retitles                                                       | The Live window's title changes                                                           |
 | N22 | Opened, filled, restored, tiled                                   | Configured to the content (rect without title bar) each time; activated; maximized when filled; tiled on a tiling workspace |
@@ -302,10 +310,11 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N31 | A click on the content with Ctrl held but no Ctrl key seen, then a plain click | The first click's press and release arrive with Ctrl, the second's without               |
 | N32 | Drag a Wayland window's right edge 80 px in four steps, let go | Each step tells the client the size the pointer gives, resizing; the window is placed only on letting go, and the client is told that size without resizing |
 | N33 | Drag its right edge 100 px; Live draws before the app does; then the app draws | The content grows, the old picture stays at its size (not stretched); the new picture is laid out at the new size |
+| N34 | Live's scale becomes 2; the client draws 960 by 600 at buffer scale 2 | It is told 2 and 240/120; the window and its picture stay 480 by 300 logical (960 by 600 pixels) |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
-cases of M28 to M38 with real apps.
+cases of M28 to M41 with real apps.
 
 ## Z. Guarantees under random use
 
@@ -355,7 +364,7 @@ windows' tiles too. The desktop needed no change for it.
 ## M. For the owner, in a real window
 
 These are about feel and look, which tests cannot judge. Run the release
-build: `cargo run --release -p livspeil-live` (M28 to M38:
+build: `cargo run --release -p livspeil-live` (M28 to M41:
 `cargo run --release -p livspeil-live -- --nested --spawn foot`, on Linux).
 
 | Id  | Try                                                                                              | Look for                                                                                | My tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -398,6 +407,9 @@ build: `cargo run --release -p livspeil-live` (M28 to M38:
 | M36 | In foot run `tmux`, press Ctrl+B once, then `%` or `c`; type a capital letter right after pressing Shift | The first Ctrl+B is the prefix (no second press needed); the capital comes out capital |  |
 | M37 | In foot hold Shift (or a letter), switch to another window with the outer desktop, let go there, come back | Nothing stays held: no capitals, no repeating letter                                      |  |
 | M38 | Hold Ctrl in another window, come back to Live still holding it, then Ctrl+click a link or Ctrl+scroll in foot (or Ctrl+B in tmux) | foot reads Ctrl at once: the link opens or the font size changes; tmux takes the prefix |  |
+| M39 | Type fast and scroll a long file in foot and in alacritty; watch `top` for `livspeil-live` and the app | Smooth; Live's CPU stays low while typing (only changed rows are copied). Alacritty itself may use a lot of CPU: it draws on the CPU until DMA-BUF (N2) |  |
+| M40 | Resize alacritty quickly by its corner; then slowly                                            | It follows as fast as it can draw, never lags behind after you stop, never stretched     |  |
+| M41 | Optional, on a scaled monitor (Hyprland `monitor=...,1.5`): run nested foot and a GTK app        | Text is sharp, not blurry; windows have the same size as at scale 1                     |  |
 
 Follow-up to the notes above (2026-12-03):
 

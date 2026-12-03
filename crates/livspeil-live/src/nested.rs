@@ -36,7 +36,7 @@ use livspeil_ui_core::{
     ScrollDelta, div,
 };
 use livspeil_ui_host_winit::wgpu;
-use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource, SurfaceTexture};
 use livspeil_ui_theme::Theme;
 
 use crate::client::{Client, ClientEvent, Configure, Outbox};
@@ -102,6 +102,7 @@ pub struct Nested {
     store: Rc<RefCell<Store>>,
     pointer: Rc<PointerState>,
     output: (i32, i32),
+    scale: f32,
     stopped: bool,
 }
 
@@ -139,9 +140,10 @@ impl Nested {
             store: Rc::new(RefCell::new(Store::new(floor.clone()))),
             pointer: Rc::new(PointerState::new(floor)),
             output: options.output,
+            scale: options.scale as f32,
             stopped: false,
         };
-        nested.sync_output(area_size(area));
+        nested.sync_output(area_size(area), app.scale_factor());
         Ok(nested)
     }
 
@@ -181,15 +183,19 @@ impl Nested {
             self.handle(app, message);
         }
         let area = self.live.read(app).desktop().area();
-        self.sync_output(area_size(area));
+        self.sync_output(area_size(area), app.scale_factor());
     }
 
-    fn sync_output(&mut self, size: (i32, i32)) {
-        if size != self.output {
+    /// Tell the Floor the output's size and Live's scale, when they
+    /// changed: its clients draw at that scale.
+    fn sync_output(&mut self, size: (i32, i32), scale: f32) {
+        if (size, scale) != (self.output, self.scale) {
             self.output = size;
+            self.scale = scale;
             self.server.send(ToFloor::Output {
                 width: size.0,
                 height: size.1,
+                scale: f64::from(scale),
             });
         }
     }
@@ -696,7 +702,8 @@ fn axis(delta: ScrollDelta) -> ToFloor {
     }
 }
 
-/// The latest picture of each Wayland window, until the host draws it.
+/// The pictures of Wayland windows lent by the Floor, until the host
+/// draws them and gives them back.
 #[derive(Debug)]
 pub struct Store {
     floor: FloorSender,
@@ -706,7 +713,7 @@ pub struct Store {
     known: HashSet<WindowId>,
     /// Windows gone since the source last looked.
     gone: Vec<WindowId>,
-    /// The size of each window's latest picture.
+    /// The logical size of each window's latest picture.
     sizes: HashMap<WindowId, (u32, u32)>,
     /// The desktop's surface of each window.
     surfaces: HashMap<WindowId, SurfaceId>,
@@ -724,10 +731,15 @@ impl Store {
         }
     }
 
-    /// Keep `picture` for `window`. Returns whether its size changed.
-    fn set(&mut self, window: WindowId, picture: Picture) -> bool {
+    /// Keep `picture` for `window`. Returns whether its logical size
+    /// changed.
+    fn set(&mut self, window: WindowId, mut picture: Picture) -> bool {
         self.known.insert(window);
-        let size = (picture.width, picture.height);
+        let size = picture.logical;
+        if let Some(older) = self.fresh.remove(&window) {
+            // Not drawn yet: what it changed is still to upload.
+            picture.changed = picture.changed.union(older.changed);
+        }
         self.fresh.insert(window, picture);
         self.sizes.insert(window, size) != Some(size)
     }
@@ -740,8 +752,8 @@ impl Store {
         self.surfaces.get(&window).copied()
     }
 
-    /// The size of the latest picture of `window` (logical pixels: the
-    /// apps draw at scale 1), if it has had one.
+    /// The size of the latest picture of `window` in logical pixels, if
+    /// it has had one.
     #[must_use]
     pub fn size(&self, window: WindowId) -> Option<(u32, u32)> {
         self.sizes.get(&window).copied()
@@ -773,9 +785,20 @@ impl Store {
         self.fresh.remove(&window)
     }
 
-    /// A frame showed `window`: its client may draw again.
-    pub fn shown(&self, window: WindowId) {
-        self.floor.send(ToFloor::FrameDone(window));
+    /// A frame showed `window`: its client may draw again. The picture
+    /// taken for that frame, if one was, goes back to the Floor.
+    pub fn shown(&self, window: WindowId, picture: Option<Picture>) {
+        self.floor.send(ToFloor::FrameDone { window, picture });
+    }
+
+    /// Ask the Floor for the pictures of every window that has none
+    /// waiting (the textures were lost).
+    fn resend_all(&self) {
+        for &window in &self.known {
+            if !self.fresh.contains_key(&window) {
+                self.floor.send(ToFloor::Resend(window));
+            }
+        }
     }
 
     fn take_gone(&mut self) -> Vec<WindowId> {
@@ -787,12 +810,15 @@ impl Store {
 struct Texture {
     view: wgpu::TextureView,
     size: (u32, u32),
+    opaque: bool,
     texture: wgpu::Texture,
 }
 
-/// Draws the pictures of Wayland windows for the host: each committed
-/// picture is uploaded once (`queue.write_texture`) into a texture of its
-/// own on the UI's device.
+/// Draws the pictures of Wayland windows for the host: each window has a
+/// texture of its own on the UI's device (`Bgra8Unorm`: the pixels are
+/// uploaded as the client wrote them), and only the part of a picture
+/// that changed is uploaded (`queue.write_texture`), all of it when the
+/// texture is new.
 pub struct Pictures {
     store: Rc<RefCell<Store>>,
     gpu: Option<(wgpu::Device, wgpu::Queue)>,
@@ -826,20 +852,21 @@ impl Pictures {
             self.textures.remove(&window);
             return;
         }
-        let size = wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        };
         let reuse = self.textures.get(&window).is_some_and(|t| t.size == (w, h));
-        if !reuse {
+        let area = if reuse {
+            picture.changed
+        } else {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("wayland window"),
-                size,
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
+                format: wgpu::TextureFormat::Bgra8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
@@ -849,28 +876,73 @@ impl Pictures {
                 Texture {
                     view,
                     size: (w, h),
+                    opaque: picture.opaque,
                     texture,
                 },
             );
-        }
-        let Some(t) = self.textures.get(&window) else {
+            picture.whole()
+        };
+        let Some(t) = self.textures.get_mut(&window) else {
+            return;
+        };
+        t.opaque = picture.opaque;
+        let Some(copy) = Upload::of(area, (w, h)) else {
             return;
         };
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &t.texture,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
+                origin: wgpu::Origin3d {
+                    x: copy.x,
+                    y: copy.y,
+                    z: 0,
+                },
                 aspect: wgpu::TextureAspect::All,
             },
             &picture.pixels,
             wgpu::TexelCopyBufferLayout {
-                offset: 0,
+                offset: copy.offset,
                 bytes_per_row: Some(w * 4),
-                rows_per_image: Some(h),
+                rows_per_image: Some(copy.height),
             },
-            size,
+            wgpu::Extent3d {
+                width: copy.width,
+                height: copy.height,
+                depth_or_array_layers: 1,
+            },
         );
+    }
+}
+
+/// The part of a picture to upload: where it goes in the texture, its size,
+/// and where its first pixel is in the picture's bytes (rows of the whole
+/// picture's width).
+#[derive(Debug, PartialEq, Eq)]
+struct Upload {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    offset: u64,
+}
+
+impl Upload {
+    /// `area` of a `size` picture, clipped to it; `None` when nothing is
+    /// left.
+    fn of(area: livspeil_floor::server::Area, size: (u32, u32)) -> Option<Upload> {
+        let (w, h) = size;
+        let x = area.x.min(w);
+        let y = area.y.min(h);
+        let width = area.width.min(w - x);
+        let height = area.height.min(h - y);
+        (width > 0 && height > 0).then(|| Upload {
+            x,
+            y,
+            width,
+            height,
+            offset: (u64::from(y) * u64::from(w) + u64::from(x)) * 4,
+        })
     }
 }
 
@@ -878,11 +950,12 @@ impl SurfaceSource for Pictures {
     fn attach(&mut self, gpu: &SurfaceGpu<'_>) {
         self.gpu = Some((gpu.device.clone(), gpu.queue.clone()));
         self.textures.clear();
-        // Every window's picture is uploaded again when it next changes;
-        // until then it shows the placeholder.
+        // Every window's picture is uploaded whole again: those waiting
+        // when they are drawn, the others when the Floor sends them.
+        self.store.borrow().resend_all();
     }
 
-    fn picture(&mut self, _app: &mut App, request: SurfaceRequest) -> Option<wgpu::TextureView> {
+    fn picture(&mut self, _app: &mut App, request: SurfaceRequest) -> Option<SurfaceTexture> {
         let window = WindowId(request.id);
         let (fresh, gone) = {
             let mut store = self.store.borrow_mut();
@@ -894,10 +967,53 @@ impl SurfaceSource for Pictures {
         for w in gone {
             self.textures.remove(&w);
         }
-        if let Some(picture) = fresh {
-            self.upload(window, &picture);
+        if let Some(picture) = &fresh {
+            self.upload(window, picture);
         }
-        self.store.borrow().shown(window);
-        self.textures.get(&window).map(|t| t.view.clone())
+        self.store.borrow().shown(window, fresh);
+        self.textures.get(&window).map(|t| SurfaceTexture {
+            view: t.view.clone(),
+            opaque: t.opaque,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Upload;
+    use livspeil_floor::server::Area;
+
+    #[test]
+    fn only_what_changed_is_uploaded_from_where_it_is() {
+        let area = Area {
+            x: 10,
+            y: 20,
+            width: 30,
+            height: 5,
+        };
+        assert_eq!(
+            Upload::of(area, (480, 300)),
+            Some(Upload {
+                x: 10,
+                y: 20,
+                width: 30,
+                height: 5,
+                // Row 20 of 480 pixels, then 10 pixels, 4 bytes each.
+                offset: (20 * 480 + 10) * 4,
+            })
+        );
+        // Clipped to the picture; nothing when nothing is left.
+        let past = Area {
+            x: 470,
+            y: 295,
+            width: 30,
+            height: 30,
+        };
+        assert_eq!(
+            Upload::of(past, (480, 300)).map(|u| (u.width, u.height)),
+            Some((10, 5))
+        );
+        assert_eq!(Upload::of(Area::EMPTY, (480, 300)), None);
+        assert_eq!(Upload::of(Area { x: 480, ..area }, (480, 300)), None);
     }
 }

@@ -1,0 +1,101 @@
+<!--
+SPDX-FileCopyrightText: 2026 Livspeil contributors
+SPDX-License-Identifier: CC-BY-4.0
+-->
+
+# App pictures in nested Live
+
+How a Wayland app's picture gets from its memory to Live's screen
+(`livspeil wake --nested`), what Hyprland does for the same, what we took
+from it, and what comes next. Decision D90; spec slices N1b and N2.
+
+## The path
+
+1. The app draws into shared memory (`wl_shm`) and commits, saying which
+   part changed (damage).
+2. The Floor (its own thread) reads only the damaged rows with `pread`, in
+   one read when they lie together, straight into the window's picture: one
+   whole picture per window, B, G, R, A as the app wrote it. Nothing is
+   converted.
+3. The picture is lent to Live (`FromFloor::Picture`, with the `changed`
+   area). Live uploads only `changed` into the window's `Bgra8Unorm`
+   texture and gives the picture back with `ToFloor::FrameDone` when a
+   frame showed the window. That frame also answers the app's frame
+   callback, so it may draw again.
+4. While Live has the picture, the newest buffer waits unread (older ones
+   are released) and the damage adds up. A window on a hidden workspace is
+   never drawn, so its app gets no frame callbacks and stops drawing.
+
+XRGB pictures are drawn by an opaque surface pipeline (their fourth byte
+means nothing). A picture is shown at its own size from the top left,
+never stretched.
+
+Sizes: Live sends a configure for every size the pointer gives during a
+resize; the Floor sends the newest only once the app answered the last
+one (acked it and committed), or after 100 ms. Focus and state changes go
+at once.
+
+Scale: Live sends its scale with the output. Apps are told it as
+`wl_surface.preferred_buffer_scale` (rounded up) and as
+`wp_fractional_scale_v1`, with `wp_viewporter` served. A picture's
+logical size comes from its buffer scale and viewport, so an app drawing at
+Live's scale is shown one pixel for one.
+
+## Measured before this
+
+A 2560 by 1440 picture cost the Floor about 8 ms per frame (release build):
+2.5 ms to read and 5.6 ms to turn B, G, R, A into R, G, B, A, plus a fresh
+allocation. Then Live uploaded all of it again. At 144 Hz a frame is 6.9 ms.
+Now a terminal that changes a few rows reads and uploads those rows only.
+A whole-window change costs the read (about 2.5 ms on the Floor's thread)
+and the upload, with no conversion.
+
+Also found: Smithay adds every commit's damage to a list that the Floor
+never emptied, so it grew for as long as a window lived. It is emptied
+on every commit now.
+
+## Hyprland 0.57.2, compared
+
+Source read at tag `v0.57.2` (the version installed here).
+
+| What | Hyprland | Live now |
+|---|---|---|
+| Resize updates | Throttled to the fastest monitor's refresh (`layout/supplementary/DragController.cpp`, around line 362) | Paced by the app's own answers, 100 ms at most: a slow app is never sent sizes faster than it draws, a fast one gets every frame, and the last size always goes |
+| Same size twice | Not sent again (`desktop/view/window/WaylandBackend.cpp:311`); acked sizes tracked per serial | Not sent again (Smithay's pending state); acks tracked per window |
+| A smaller picture during a resize | Drawn at its own size from the top left (`render/pass/SurfacePassElement.cpp`, around line 37); during animations stretched to the window | Always at its own size, during animations too. Stretching during animations is an open design question |
+| Shared memory | Mapped (`protocols/core/Shm.cpp`), no `SIGBUS` guard: an app that shrinks its file can crash it | Never mapped: `pread` of the damaged rows; a bad file disconnects the app |
+| Upload | Texture kept while the size stays, only damaged rectangles uploaded (`protocols/types/SurfaceState.cpp:59`, `render/gl/GLTexture.cpp:144`) | The same, with one bounding rectangle per frame |
+| Byte order | GL formats take B, G, R, A as it is; XRGB marked opaque | `Bgra8Unorm`; XRGB through an opaque pipeline |
+| Frame callbacks | Sent after a monitor's frame, to visible windows (`render/Renderer.cpp:2799`) | Sent when a frame showed the window; hidden windows get none |
+| GPU apps | DMA-BUF imported with no copy (`protocols/LinuxDMABUF.cpp`), explicit sync (`protocols/DRMSyncobj.cpp`) | **Not yet.** GPU apps fall back to drawing on the CPU (llvmpipe) into shared memory: alacritty, browsers and GL/Vulkan apps pay for it |
+| Scale | `wp_fractional_scale_v1` (`protocols/FractionalScale.cpp:80`), `preferred_buffer_scale` rounded up (`desktop/view/WLSurface.cpp:218`), viewporter | The same |
+| Closing windows | Animated from a snapshot of the last frame | Wayland windows animate out empty |
+| Screen | Output damage tracking, direct scanout, VRR, tearing control | Not relevant nested; they belong to `--session` |
+
+## Next, in order
+
+1. **DMA-BUF (N2).** The biggest one left: GPU apps draw on the GPU and
+   Live shows their buffers with no copy. `linux-dmabuf-v1` v4 with
+   feedback naming the render node (`VK_EXT_physical_device_drm`), import
+   into the UI's Vulkan device through D88's crate
+   (`VK_EXT_external_memory_dma_buf`, `VK_EXT_image_drm_format_modifier`,
+   all offered by the NVIDIA 620.73 driver here), one texture per app
+   buffer kept while the buffer lives, released when the GPU is done with
+   it. Then `linux-drm-syncobj-v1`: NVIDIA needs explicit sync.
+2. **A snapshot for closing**: keep a closing window's last texture for its
+   close animation.
+3. **`wp_presentation`, `fifo-v1`, `commit-timing-v1`**, for video and
+   games.
+4. In `--session`: output damage, direct scanout of a full-screen window,
+   VRR, tearing control.
+
+Also to decide: a memory budget for pictures (one whole picture per
+window is kept, at most 8192 by 8192 pixels, 256 MB), and whether size
+animations stretch a picture as Hyprland does.
+
+## Not verified
+
+None of this has run on a real display: the tests drive real Wayland
+clients over socket pairs (plan, section N), and the opaque pipeline was
+checked on a headless GPU. Scales other than 1 have not been seen on a
+real monitor.

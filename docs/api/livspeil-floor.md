@@ -382,6 +382,8 @@ pub struct ClientConfig {
     /// Base grey level (0..=255); the content is neutral on purpose (D59).
     pub grey: u8,
     pub decorations: bool,
+    /// Draw XRGB buffers (no alpha) instead of ARGB.
+    pub opaque: bool,
 }
 // impl Default
 
@@ -413,6 +415,9 @@ pub struct TestClient {
     /// The depressed modifier mask each button event came with.
     pub button_mods: Vec<u32>,
     pub scrolled: f64,
+    /// The integer scale the server last asked for (`preferred_buffer_scale`), and the exact one (in 120ths, `wp_fractional_scale_v1`).
+    pub scale_told: i32,
+    pub fraction_told: Option<u32>,
 }
 // (and private fields)
 impl TestClient {
@@ -437,6 +442,21 @@ impl TestClient {
         height: i32,
         stride: i32,
     ) -> wl_buffer::WlBuffer;
+    /// Commit a new buffer at the current size whose pixel (x, y) is `grey(x, y)`, with only `damage` (x, y, width, height) damaged.
+    pub fn paint(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        damage: (i32, i32, i32, i32),
+        grey: impl Fn(i32, i32) -> u8,
+    );
+    /// Commit a buffer of `pixels` (width, height) at buffer scale `scale`, or through a viewport to `destination` (logical pixels): a client drawing for a scaled output.
+    pub fn draw_scaled(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        pixels: (u32, u32),
+        scale: i32,
+        destination: Option<(i32, i32)>,
+    );
     /// Attach `buffer` to the window and commit.
     pub fn attach(&mut self, buffer: &wl_buffer::WlBuffer, width: i32, height: i32);
 }
@@ -482,18 +502,60 @@ pub fn run(opts: Options) -> Result<(), NestedError>;
 ## `server`
 
 ```rust
+/// A rectangle of a picture, in pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Area {
+    /// Left.
+    pub x: u32,
+    /// Top.
+    pub y: u32,
+    /// Width.
+    pub width: u32,
+    /// Height.
+    pub height: u32,
+}
+impl Area {
+    /// Nothing.
+    pub const EMPTY: Area = Area {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+    };
+    /// All of a `width` by `height` picture.
+    pub fn whole(width: u32, height: u32) -> Area;
+    /// Whether it holds no pixel.
+    pub fn is_empty(&self) -> bool;
+    /// The smallest area holding both.
+    pub fn union(self, other: Area) -> Area;
+}
+
 /// The longest side of a buffer the server accepts, in pixels.
 pub const MAX_SIDE: i32 = 8192;
 
-/// A window's picture: `width` by `height` pixels, rows packed, each pixel R, G, B, A in gamma-encoded sRGB with premultiplied alpha (what `wl_shm`'s ARGB8888 holds, in another byte order).
+/// A window's picture, whole: `width` by `height` pixels, rows packed, each pixel B, G, R, A (gamma-encoded sRGB, premultiplied alpha), or B, G, R and a byte that means nothing when `opaque`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Picture {
     /// Width in pixels.
     pub width: u32,
     /// Height in pixels.
     pub height: u32,
+    /// Its size on the desktop, in logical pixels: the pixels over the scale the client drew at.
+    pub logical: (u32, u32),
+    /// Its alpha means nothing (an XRGB buffer): draw it opaque.
+    pub opaque: bool,
     /// `width * height * 4` bytes.
     pub pixels: Vec<u8>,
+    /// What changed since Live last had it.
+    pub changed: Area,
+    /// Which lending this is: set by the server, given back unchanged.
+    pub lend: u64,
+}
+impl Picture {
+    /// A black `width` by `height` picture, all of it changed.
+    pub fn new(width: u32, height: u32) -> Picture;
+    /// All of it.
+    pub fn whole(&self) -> Area;
 }
 // impl Debug
 
@@ -539,11 +601,11 @@ pub enum FromFloor {
         /// The id.
         app_id: String,
     },
-    /// A window committed a new picture (its window geometry only).
+    /// A window committed a new picture (its window geometry only): its picture, whole, lent until Live gives it back with [`ToFloor::FrameDone`].
     Picture {
         /// The window.
         window: WindowId,
-        /// The pixels, copied out of the client's memory.
+        /// The picture.
         picture: Picture,
     },
     /// A window asks for the person's attention (`xdg_activation`).
@@ -657,13 +719,22 @@ pub enum ToFloor {
         mods: Mods,
     },
     /// Live drew a frame showing this window: its frame callbacks are done, so its client may draw again.
-    FrameDone(WindowId),
-    /// The output's size in logical pixels.
+    FrameDone {
+        /// The window.
+        window: WindowId,
+        /// Its picture.
+        picture: Option<Picture>,
+    },
+    /// Live lost the window's picture (its textures were made again): send it again whole.
+    Resend(WindowId),
+    /// The output: its size in logical pixels and its scale (pixels per logical pixel, Live's).
     Output {
         /// Width.
         width: i32,
         /// Height.
         height: i32,
+        /// Scale.
+        scale: f64,
     },
     /// Serve a client connected over `stream` (tests, or a launcher that made the socket pair itself).
     AddClient(UnixStream),
@@ -676,6 +747,8 @@ pub enum ToFloor {
 pub struct ServerOptions {
     /// The output's size in logical pixels.
     pub output: (i32, i32),
+    /// Its scale: pixels per logical pixel.
+    pub scale: f64,
     /// Listen on a socket in `XDG_RUNTIME_DIR` (`wayland-N`).
     pub listen: bool,
 }

@@ -357,10 +357,10 @@ impl Renderer {
         update: &AtlasUpdate,
     ) -> Result<(), RenderError>;
     /// The textures to draw surfaces from, by id, replacing those given before: a surface left out is drawn as its placeholder, and its texture let go.
-    pub fn set_surfaces(
+    pub fn set_surfaces<T: Into<SurfaceTexture>>(
         &mut self,
         device: &wgpu::Device,
-        views: impl IntoIterator<Item = (u64, wgpu::TextureView)>,
+        views: impl IntoIterator<Item = (u64, T)>,
     );
     /// Applies several atlas updates in order.
     pub fn update_atlases<'a>(
@@ -388,6 +388,16 @@ impl Renderer {
         target: &wgpu::Texture,
     ) -> Result<(), RenderError>;
 }
+
+/// The texture a surface is drawn from (see [`Renderer::set_surfaces`]).
+#[derive(Clone, Debug)]
+pub struct SurfaceTexture {
+    /// The view to sample.
+    pub view: wgpu::TextureView,
+    /// Its alpha means nothing (an XRGB picture): it is drawn opaque.
+    pub opaque: bool,
+}
+// impl From
 
 /// Format of the offscreen targets made by [`GpuContext::render_to_image`].
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;

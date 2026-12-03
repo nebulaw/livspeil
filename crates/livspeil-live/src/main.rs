@@ -194,6 +194,7 @@ fn nested(
     #[allow(clippy::cast_possible_truncation)]
     let server = ServerOptions {
         output: (SIZE.0 as i32, SIZE.1 as i32),
+        scale: f64::from(app.scale_factor()),
         listen: true,
     };
     let mut nested = Nested::start(app, mounted.live, server, move || wake.wake())

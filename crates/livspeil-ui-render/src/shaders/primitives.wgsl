@@ -706,3 +706,15 @@ fn fs_surface(in: VsOut) -> @location(0) vec4<f32> {
     let c = textureSampleLevel(surface_tex, surface_sampler, uv, 0.0);
     return c * (coverage(sd_shape(p, s.rect, s.ext, s.exps), prop.ppu) * visibility(prop, px));
 }
+
+// A surface whose texture's alpha means nothing (XRGB): drawn opaque.
+@fragment
+fn fs_surface_opaque(in: VsOut) -> @location(0) vec4<f32> {
+    let s = load_surface(in.instance & OFFSET_MASK);
+    let prop = properties[s.prop];
+    let px = in.position.xy;
+    let p = local_pos(prop, px);
+    let uv = clamp((p - s.rect.xy) / max(s.rect.zw, vec2(1e-6)), vec2(0.0), vec2(1.0));
+    let c = vec4(textureSampleLevel(surface_tex, surface_sampler, uv, 0.0).rgb, 1.0);
+    return c * (coverage(sd_shape(p, s.rect, s.ext, s.exps), prop.ppu) * visibility(prop, px));
+}

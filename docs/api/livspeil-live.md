@@ -204,11 +204,11 @@ impl Nested {
 }
 // impl Debug
 
-/// The latest picture of each Wayland window, until the host draws it.
+/// The pictures of Wayland windows lent by the Floor, until the host draws them and gives them back.
 #[derive(Debug)]
 pub struct Store { /* private fields */ }
 impl Store {
-    /// The size of the latest picture of `window` (logical pixels: the apps draw at scale 1), if it has had one.
+    /// The size of the latest picture of `window` in logical pixels, if it has had one.
     pub fn size(&self, window: WindowId) -> Option<(u32, u32)>;
     /// The size of the picture waiting for `window`, if one is.
     pub fn waiting(&self, window: WindowId) -> Option<(u32, u32)>;
@@ -217,10 +217,10 @@ impl Store {
     /// Take the picture waiting for `window`.
     pub fn take(&mut self, window: WindowId) -> Option<Picture>;
     /// A frame showed `window`: its client may draw again.
-    pub fn shown(&self, window: WindowId);
+    pub fn shown(&self, window: WindowId, picture: Option<Picture>);
 }
 
-/// Draws the pictures of Wayland windows for the host: each committed picture is uploaded once (`queue.write_texture`) into a texture of its own on the UI's device.
+/// Draws the pictures of Wayland windows for the host: each window has a texture of its own on the UI's device (`Bgra8Unorm`: the pixels are uploaded as the client wrote them), and only the part of a picture that changed is uploaded (`queue.wr...
 pub struct Pictures { /* private fields */ }
 // impl Debug, SurfaceSource
 ```

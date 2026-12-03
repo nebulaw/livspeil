@@ -389,7 +389,7 @@ mod tests {
                 ..Default::default()
             }));
             gpu.queue.submit([encoder.finish()]);
-            Some(picture.clone())
+            Some(picture.clone().into())
         };
         let mut renderer = PaintRenderer::new(
             PaintBridge::new(livspeil_ui_paint::FontSystem::test()),

@@ -60,8 +60,8 @@ pub use error::HostError;
 pub use gpu_info::{FormatReport, GpuReport, gpu_info};
 pub use host::{Host, HostEvent, run};
 pub use hud::HudOptions;
-pub use livspeil_ui_render::SurfaceRequest;
 pub use livspeil_ui_render::{BlurPath, BlurSupport};
+pub use livspeil_ui_render::{SurfaceRequest, SurfaceTexture};
 pub use options::FrameDriver;
 pub use options::{
     ActionHook, CloseHook, ConfigHook, FRAME_LATENCY_ENV, HostOptions, PRESENT_MODE_ENV,

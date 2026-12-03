@@ -416,7 +416,35 @@ One piece of work each, on `main` when the checks pass.
   resize asked by the client (`xdg_toplevel.move`) are ignored, and a
   client cannot fill or fullscreen itself (it is sent its current state).
   Tested headless with real clients over socket pairs (plan, section N);
-  not yet tried by the owner with real apps (M28 to M38).
+  not yet tried by the owner with real apps (M28 to M41).
+
+- **N1b: pictures and scale (D90).** Built (2026-12-03), after a look at
+  how Hyprland 0.57.2 does it (`docs/app-pictures.md`). Each window has
+  one picture, whole, lent between the Floor and Live: a commit's damage
+  (buffer damage, surface damage times the buffer scale, all of it when
+  none is given) is read into it with `pread`, only those rows (one read
+  when they lie together), and it goes to Live (`FromFloor::Picture`, its
+  `changed` area and a lending number); Live uploads only `changed` into a
+  `Bgra8Unorm` texture (the bytes as the client wrote them; XRGB is drawn
+  with an opaque pipeline, `SurfaceTexture::opaque`) and gives it back
+  with `ToFloor::FrameDone`. Meanwhile the newest buffer is kept unread,
+  older ones released, and their damage joined. `ToFloor::Resend` asks for
+  a picture whole after the textures were made again. The damage list is
+  emptied on every commit (it grew forever before). Configures are paced:
+  a new size goes once the client answered the last configure (acked and
+  committed) or after 100 ms; focus and states go at once. Scale: Live
+  sends its scale with the output; clients are told it as
+  `preferred_buffer_scale` (rounded up) and `wp_fractional_scale_v1`, and
+  `wp_viewporter` is served; a picture's logical size comes from its buffer
+  scale and viewport and is the window's size, so a client drawing at
+  Live's scale is shown one pixel for one. Next: DMA-BUF (N2).
+
+- **N2: DMA-BUF.** `linux-dmabuf-v1` (v4, feedback naming the render
+  node), imported into the UI's Vulkan device (D88's crate:
+  `VK_EXT_external_memory_dma_buf`, `VK_EXT_image_drm_format_modifier`),
+  one texture per client buffer, released when the GPU is done with it;
+  then `linux-drm-syncobj-v1` (explicit sync). Until then GPU clients fall
+  back to drawing on the CPU (Mesa's llvmpipe) into `wl_shm`.
 
 - **L1: one window.** `livspeil-desk` with surfaces, the default layers,
   focus, the command bus and policy, tested headless. In the app, one

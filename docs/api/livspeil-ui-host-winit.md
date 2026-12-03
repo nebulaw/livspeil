@@ -20,9 +20,10 @@ Also here, listed in their own module below:
 
 Also re-exported here, not expanded (from another crate, or made by a macro):
 
-- `livspeil_ui_render::SurfaceRequest`
 - `livspeil_ui_render::BlurPath`
 - `livspeil_ui_render::BlurSupport`
+- `livspeil_ui_render::SurfaceRequest`
+- `livspeil_ui_render::SurfaceTexture`
 - `accesskit_winit`
 - `wgpu`
 - `winit`
@@ -427,7 +428,7 @@ pub fn service_clipboard(
 pub fn window_action(request: WindowRequest, maximized: bool) -> WindowAction;
 
 /// The picture of a surface a frame shows, if there is one.
-pub type Pictures<'a> = dyn FnMut(SurfaceRequest) -> Option<wgpu::TextureView> + 'a;
+pub type Pictures<'a> = dyn FnMut(SurfaceRequest) -> Option<SurfaceTexture> + 'a;
 
 /// The surface texture of one frame.
 #[derive(Debug)]
@@ -523,7 +524,7 @@ pub trait SurfaceSource {
         &mut self,
         app: &mut App,
         request: SurfaceRequest,
-    ) -> Option<wgpu::TextureView>;
+    ) -> Option<SurfaceTexture>;
 }
 
 /// Run on the UI thread after [`Waker::wake`].
