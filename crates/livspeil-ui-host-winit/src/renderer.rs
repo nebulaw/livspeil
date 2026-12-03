@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use livspeil_ui_core::Scene;
-use livspeil_ui_render::{GpuContext, SurfaceRequest};
+use livspeil_ui_render::{GpuContext, SurfaceRequest, SurfaceTexture};
 
 use crate::HostError;
 
@@ -54,7 +54,7 @@ pub struct RenderTimings {
 }
 
 /// The picture of a surface a frame shows, if there is one.
-pub type Pictures<'a> = dyn FnMut(SurfaceRequest) -> Option<wgpu::TextureView> + 'a;
+pub type Pictures<'a> = dyn FnMut(SurfaceRequest) -> Option<SurfaceTexture> + 'a;
 
 /// Draws a [`Scene`] into a surface texture.
 ///

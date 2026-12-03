@@ -7,23 +7,25 @@ use std::os::unix::net::UnixStream;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
-    delegate_compositor, delegate_data_device, delegate_output, delegate_seat,
-    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_compositor, delegate_data_device, delegate_fractional_scale, delegate_output,
+    delegate_seat, delegate_viewporter, delegate_xdg_activation, delegate_xdg_decoration,
+    delegate_xdg_shell,
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::{KeyboardTarget, Keycode, XkbConfig},
         pointer::{AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent},
     },
-    output::{Mode as OutputMode, Output, PhysicalProperties, Subpixel},
+    output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
         calloop::{
-            EventLoop, Interest, LoopSignal, Mode as PollMode, PostAction,
+            EventLoop, Interest, LoopHandle, LoopSignal, Mode as PollMode, PostAction,
             channel::{Channel, Event as ChannelEvent},
             generic::Generic,
+            timer::{TimeoutAction, Timer},
         },
         wayland_protocols::xdg::{
             decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
@@ -38,9 +40,12 @@ use smithay::{
     utils::{Serial, SerialCounter, Transform},
     wayland::{
         compositor::{
-            BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
-            SurfaceAttributes, TraversalAction, get_parent, with_states,
-            with_surface_tree_downward,
+            BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, Damage,
+            SurfaceAttributes, SurfaceData, TraversalAction, get_parent, send_surface_state,
+            with_states, with_surface_tree_downward,
+        },
+        fractional_scale::{
+            FractionalScaleHandler, FractionalScaleManagerState, with_fractional_scale,
         },
         output::OutputHandler,
         selection::{
@@ -50,18 +55,19 @@ use smithay::{
             },
         },
         shell::xdg::{
-            PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
-            XdgShellState, XdgToplevelSurfaceData,
+            Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
+            XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
             decoration::{XdgDecorationHandler, XdgDecorationState},
         },
         socket::ListeningSocketSource,
+        viewporter::{ViewportCachedState, ViewporterState},
         xdg_activation::{
             XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
         },
     },
 };
 
-use super::picture::Picture;
+use super::picture::{Area, Crop, Picture};
 use super::shm::{self, ReadError};
 use super::{
     ClientKey, Edges, FromFloor, Mods, Outbox, ServerError, ServerOptions, ToFloor, WindowId,
@@ -70,6 +76,10 @@ use super::{
 /// Frame callbacks a surface may keep waiting; older ones are answered at
 /// once, so a client that asks every commit cannot grow the list forever.
 const MAX_CALLBACKS: usize = 16;
+
+/// How long a window's newer state waits for its client to answer the
+/// last configure (ack it and commit) before it is sent anyway.
+const ANSWER_WAIT: Duration = Duration::from_millis(100);
 
 /// Serials of input and focus events.
 static SERIALS: SerialCounter = SerialCounter::new();
@@ -107,12 +117,29 @@ struct Window {
     mapped: bool,
     /// Where its window geometry starts in its surface, logical pixels.
     offset: (i32, i32),
-    /// A picture was sent and no frame showed the window since.
-    in_flight: bool,
-    /// The newest picture, kept back while one is in flight: a client
-    /// that draws faster than Live shows (or while it is hidden) has at
-    /// most one picture on its way and one waiting.
-    held: Option<Picture>,
+    /// Its picture, while the server has it: Live has it from when it is
+    /// sent until a frame shows the window ([`ToFloor::FrameDone`]).
+    picture: Option<Picture>,
+    /// Live has the picture: the number of that lending.
+    lent: Option<u64>,
+    /// The newest buffer committed while Live has the picture, unread
+    /// (the client may not touch it until it is released), with what
+    /// changed since the picture was sent, in buffer pixels. A client
+    /// that draws faster than Live shows (or while it is hidden) has one
+    /// buffer kept and its older ones released.
+    held: Option<(WlBuffer, Area)>,
+    /// The next picture is read whole (it was unmapped).
+    whole: bool,
+    /// The configure sent and not answered yet, and when.
+    configured: Option<(Serial, Instant)>,
+    /// The size last sent.
+    sent_size: Option<(i32, i32)>,
+    /// The last configure the client acked.
+    acked: Option<Serial>,
+    /// A newer state waits for the answer.
+    waiting: bool,
+    /// A timer will send it if the answer is late.
+    timer: bool,
 }
 
 /// The server's state.
@@ -128,6 +155,16 @@ pub(crate) struct ServerState {
     seat_state: SeatState<ServerState>,
     seat: Seat<ServerState>,
     output: Output,
+    /// Live's scale: pixels per logical pixel.
+    scale: f64,
+    /// Kept alive: they own their globals.
+    _fractional: FractionalScaleManagerState,
+    _viewporter: ViewporterState,
+    /// Room for reading rows that are not packed, kept between reads.
+    scratch: Vec<u8>,
+    /// The last lending's number.
+    next_lend: u64,
+    handle: LoopHandle<'static, Data>,
     windows: Vec<Window>,
     next_window: u64,
     next_client: u64,
@@ -186,8 +223,8 @@ fn serve(
         EventLoop::try_new().map_err(|e| fail("event loop", e))?;
     let mut display: Display<ServerState> = Display::new().map_err(|e| fail("display", e))?;
     let dh = display.handle();
-    let state = ServerState::new(&dh, options.output, out, event_loop.get_signal());
     let handle = event_loop.handle();
+    let state = ServerState::new(&dh, &options, out, event_loop.get_signal(), handle.clone());
 
     let socket = if options.listen {
         let socket = ListeningSocketSource::new_auto().map_err(|e| fail("wayland socket", e))?;
@@ -247,9 +284,23 @@ fn root_of(surface: &WlSurface) -> WlSurface {
 }
 
 /// The buffer a surface's last commit attached, taken so it is handled
-/// once.
-fn take_buffer(surface: &WlSurface) -> Option<BufferAssignment> {
-    with_states(surface, |states| {
+/// once, and the damage of the commits since, in buffer pixels (all of
+/// the buffer when the client gave none, or gave it in surface pixels
+/// through a viewport). The damage is taken every time: it piles up
+/// otherwise.
+fn take_commit(surface: &WlSurface) -> (Option<BufferAssignment>, Area) {
+    with_states(surface, commit_of)
+}
+
+/// [`take_commit`], from a surface's states.
+fn commit_of(states: &SurfaceData) -> (Option<BufferAssignment>, Area) {
+    {
+        let viewport = states
+            .cached_state
+            .get::<ViewportCachedState>()
+            .current()
+            .size()
+            .is_some();
         let mut attributes = states.cached_state.get::<SurfaceAttributes>();
         let current = attributes.current();
         // Keep the frame callbacks bounded.
@@ -257,7 +308,109 @@ fn take_buffer(surface: &WlSurface) -> Option<BufferAssignment> {
         for callback in current.frame_callbacks.drain(..extra) {
             callback.done(0);
         }
-        current.buffer.take()
+        let scale = i64::from(current.buffer_scale.clamp(1, 8));
+        let damage = std::mem::take(&mut current.damage);
+        let all = Area::whole(u32::MAX, u32::MAX);
+        let area = if damage.is_empty() {
+            all
+        } else {
+            damage.iter().fold(Area::EMPTY, |area, d| {
+                let (x, y, w, h) = match d {
+                    Damage::Buffer(r) => (
+                        i64::from(r.loc.x),
+                        i64::from(r.loc.y),
+                        i64::from(r.size.w),
+                        i64::from(r.size.h),
+                    ),
+                    Damage::Surface(_) if viewport => return all,
+                    Damage::Surface(r) => (
+                        i64::from(r.loc.x) * scale,
+                        i64::from(r.loc.y) * scale,
+                        i64::from(r.size.w) * scale,
+                        i64::from(r.size.h) * scale,
+                    ),
+                };
+                area.union(Area::clipped(x, y, w, h, u32::MAX, u32::MAX))
+            })
+        };
+        (current.buffer.take(), area)
+    }
+}
+
+/// How a buffer of a surface is shown.
+struct View {
+    /// The part of the buffer that is the window, in buffer pixels.
+    crop: Crop,
+    /// Its size in logical pixels.
+    logical: (u32, u32),
+    /// Where the window starts in the surface, logical pixels.
+    offset: (i32, i32),
+    /// Its alpha is ignored.
+    opaque: bool,
+}
+
+/// How `buffer`, committed on `surface`, is shown: its buffer scale and
+/// viewport (`wp_viewporter`: a source rectangle, a destination size) make
+/// the surface's logical size; the window geometry, in logical pixels,
+/// is the part shown.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn view_of(surface: &WlSurface, buffer: &WlBuffer) -> Option<View> {
+    let layout = shm::layout(buffer)?;
+    let (geometry, scale, viewport) = with_states(surface, |states| {
+        let geometry = states
+            .cached_state
+            .get::<SurfaceCachedState>()
+            .current()
+            .geometry;
+        let scale = states
+            .cached_state
+            .get::<SurfaceAttributes>()
+            .current()
+            .buffer_scale;
+        let viewport = *states.cached_state.get::<ViewportCachedState>().current();
+        (geometry, scale.clamp(1, 8), viewport)
+    });
+    let s = f64::from(scale);
+    let (bw, bh) = (f64::from(layout.width), f64::from(layout.height));
+    // The source, in buffer pixels.
+    let (sx, sy, sw, sh) = match viewport.src {
+        Some(r) => (r.loc.x * s, r.loc.y * s, r.size.w * s, r.size.h * s),
+        None => (0.0, 0.0, bw, bh),
+    };
+    // The surface, in logical pixels.
+    let (lw, lh) = match (viewport.dst, viewport.src) {
+        (Some(d), _) => (f64::from(d.w), f64::from(d.h)),
+        (None, Some(r)) => (r.size.w, r.size.h),
+        (None, None) => (bw / s, bh / s),
+    };
+    let ok = |v: f64| v.is_finite() && v > 0.0;
+    if !(ok(lw) && ok(lh) && ok(sw) && ok(sh)) {
+        return None;
+    }
+    // Buffer pixels per logical pixel.
+    let (rx, ry) = (sw / lw, sh / lh);
+    let (gx, gy, gw, gh) = match geometry {
+        Some(g) => (
+            f64::from(g.loc.x),
+            f64::from(g.loc.y),
+            f64::from(g.size.w),
+            f64::from(g.size.h),
+        ),
+        None => (0.0, 0.0, lw, lh),
+    };
+    let px = |v: f64| v.round().clamp(-1e9, 1e9) as i32;
+    let crop = layout.crop(Some((
+        px(sx + gx * rx),
+        px(sy + gy * ry),
+        px(gw * rx),
+        px(gh * ry),
+    )))?;
+    let logical = |v: u32, r: f64| ((f64::from(v) / r).round() as u32).max(1);
+    Some(View {
+        crop,
+        logical: (logical(crop.width, rx), logical(crop.height, ry)),
+        offset: (px(gx), px(gy)),
+        opaque: layout.opaque(),
     })
 }
 
@@ -274,7 +427,13 @@ fn clamp_size(v: u32) -> i32 {
 }
 
 impl ServerState {
-    fn new(dh: &DisplayHandle, output_size: (i32, i32), out: Outbox, signal: LoopSignal) -> Self {
+    fn new(
+        dh: &DisplayHandle,
+        options: &ServerOptions,
+        out: Outbox,
+        signal: LoopSignal,
+        handle: LoopHandle<'static, Data>,
+    ) -> Self {
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(dh, "livspeil");
         // The keymap comes from the XKB_DEFAULT_* environment, else xkb's
@@ -305,6 +464,12 @@ impl ServerState {
             seat_state,
             seat,
             output,
+            scale: 1.0,
+            _fractional: FractionalScaleManagerState::new::<ServerState>(dh),
+            _viewporter: ViewporterState::new::<ServerState>(dh),
+            scratch: Vec::new(),
+            next_lend: 0,
+            handle,
             windows: Vec::new(),
             next_window: 1,
             next_client: 1,
@@ -314,7 +479,7 @@ impl ServerState {
         };
         // Our own wl_shm (see `shm`), version 1.
         dh.create_global::<ServerState, smithay::reexports::wayland_server::protocol::wl_shm::WlShm, ()>(1, ());
-        state.set_output(output_size.0, output_size.1);
+        state.set_output(options.output.0, options.output.1, options.scale);
         state
     }
 
@@ -322,18 +487,50 @@ impl ServerState {
         u32::try_from(self.start.elapsed().as_millis() % u128::from(u32::MAX)).unwrap_or(0)
     }
 
-    fn set_output(&mut self, width: i32, height: i32) {
+    /// The output is `width` by `height` logical pixels at `scale`.
+    #[allow(clippy::cast_possible_truncation)]
+    fn set_output(&mut self, width: i32, height: i32, scale: f64) {
+        let scale = if scale.is_finite() {
+            scale.clamp(0.25, 8.0)
+        } else {
+            1.0
+        };
+        // A mode is in pixels.
+        let px = |v: i32| (f64::from(v.clamp(1, 32_768)) * scale).round() as i32;
         let mode = OutputMode {
-            size: (width.clamp(1, 32_768), height.clamp(1, 32_768)).into(),
+            size: (px(width), px(height)).into(),
             refresh: 60_000,
         };
         self.output.change_current_state(
             Some(mode),
             Some(Transform::Normal),
-            None,
+            Some(Scale::Fractional(scale)),
             Some((0, 0).into()),
         );
         self.output.set_preferred(mode);
+        if (scale - self.scale).abs() > f64::EPSILON {
+            self.scale = scale;
+            let surfaces: Vec<WlSurface> = self
+                .windows
+                .iter()
+                .map(|w| w.toplevel.wl_surface().clone())
+                .collect();
+            for surface in &surfaces {
+                self.send_scale(surface);
+            }
+        }
+    }
+
+    /// Tell `surface` the scale to draw at: the integer one it may use
+    /// (`wl_surface.preferred_buffer_scale`) and the exact one
+    /// (`wp_fractional_scale_v1`), drawn with a viewport.
+    #[allow(clippy::cast_possible_truncation)]
+    fn send_scale(&self, surface: &WlSurface) {
+        let scale = self.scale;
+        with_states(surface, |states| {
+            send_surface_state(surface, states, scale.ceil() as i32, Transform::Normal);
+            with_fractional_scale(states, |fs| fs.set_preferred_scale(scale));
+        });
     }
 
     fn add_client(&mut self, stream: UnixStream) {
@@ -398,6 +595,7 @@ impl ServerState {
                 tiled,
                 resizing,
             } => self.configure(window, size, (activated, maximized, resizing), tiled),
+            ToFloor::Resend(window) => self.resend(window),
             ToFloor::Close(window) => {
                 if let Some(w) = self.window(window) {
                     w.toplevel.send_close();
@@ -414,8 +612,12 @@ impl ServerState {
                 mods,
             } => self.key(code, pressed, mods),
             ToFloor::Modifiers(mods) => self.modifiers(mods),
-            ToFloor::FrameDone(window) => self.frame_done(window),
-            ToFloor::Output { width, height } => self.set_output(width, height),
+            ToFloor::FrameDone { window, picture } => self.frame_done(window, picture),
+            ToFloor::Output {
+                width,
+                height,
+                scale,
+            } => self.set_output(width, height, scale),
             ToFloor::AddClient(stream) => self.add_client(stream),
             ToFloor::Shutdown => self.signal.stop(),
         }
@@ -441,8 +643,71 @@ impl ServerState {
             set(&mut s.states, ToplevelState::TiledTop, tiled.top);
             set(&mut s.states, ToplevelState::TiledBottom, tiled.bottom);
         });
-        if w.toplevel.is_initial_configure_sent() {
-            w.toplevel.send_pending_configure();
+        if let Some(index) = self.windows.iter().position(|w| w.id == window) {
+            self.send_configure(index);
+        }
+    }
+
+    /// Send window `index` its pending state. A new size waits while the
+    /// client has not answered the last configure (acked it and
+    /// committed), [`ANSWER_WAIT`] at most: a client is never asked for
+    /// sizes faster than it draws them, and always gets the last one.
+    /// Other changes (focus, states) go at once.
+    fn send_configure(&mut self, index: usize) {
+        let w = &mut self.windows[index];
+        if !w.toplevel.is_initial_configure_sent() {
+            // The first goes when the client first commits.
+            return;
+        }
+        let size = w
+            .toplevel
+            .with_pending_state(|s| s.size.map(|s| (s.w, s.h)));
+        let resized = size.is_some() && size != w.sent_size;
+        if resized && let Some((_, at)) = w.configured {
+            let waited = at.elapsed();
+            if waited < ANSWER_WAIT {
+                w.waiting = true;
+                if !w.timer {
+                    w.timer = true;
+                    let id = w.id;
+                    let timer = Timer::from_duration(ANSWER_WAIT - waited);
+                    let set = self.handle.insert_source(timer, move |_, (), data| {
+                        data.state.answer_late(id);
+                        TimeoutAction::Drop
+                    });
+                    if set.is_err() {
+                        // No timer: it goes at once.
+                        let w = &mut self.windows[index];
+                        w.timer = false;
+                        w.configured = None;
+                        return self.send_configure(index);
+                    }
+                }
+                return;
+            }
+        }
+        let w = &mut self.windows[index];
+        w.waiting = false;
+        if let Some(serial) = w.toplevel.send_pending_configure() {
+            w.configured = Some((serial, Instant::now()));
+            w.sent_size = size;
+        }
+    }
+
+    /// The answer of window `id`'s client is late: send what waits.
+    fn answer_late(&mut self, id: WindowId) {
+        let Some(index) = self.windows.iter().position(|w| w.id == id) else {
+            return;
+        };
+        let w = &mut self.windows[index];
+        w.timer = false;
+        if w.waiting {
+            if w.configured
+                .is_some_and(|(_, at)| at.elapsed() >= ANSWER_WAIT)
+            {
+                w.configured = None;
+            }
+            self.send_configure(index);
         }
     }
 
@@ -599,17 +864,27 @@ impl ServerState {
         }
     }
 
-    fn frame_done(&mut self, window: WindowId) {
-        let Some(w) = self.windows.iter_mut().find(|w| w.id == window) else {
+    /// Live showed `window` (the client may draw again), maybe giving
+    /// its picture back: then a buffer kept meanwhile is read and sent. A
+    /// picture of an older lending (the window was unmapped since) is
+    /// dropped.
+    fn frame_done(&mut self, window: WindowId, picture: Option<Picture>) {
+        let Some(index) = self.windows.iter().position(|w| w.id == window) else {
             return;
         };
-        let surface = w.toplevel.wl_surface().clone();
-        // Live showed it: the picture kept back goes now.
-        w.in_flight = false;
-        if let Some(picture) = w.held.take() {
-            w.in_flight = true;
-            self.out.send(FromFloor::Picture { window, picture });
+        let w = &mut self.windows[index];
+        if let Some(mut picture) = picture
+            && w.lent == Some(picture.lend)
+        {
+            w.lent = None;
+            picture.changed = Area::EMPTY;
+            w.picture = Some(picture);
+            if let Some((buffer, damage)) = w.held.take() {
+                self.show(index, &buffer, damage);
+                buffer.release();
+            }
         }
+        let surface = self.windows[index].toplevel.wl_surface().clone();
         let time = self.time();
         with_surface_tree_downward(
             &surface,
@@ -625,47 +900,75 @@ impl ServerState {
         );
     }
 
-    /// The picture of window `index` from `buffer`, and where its window
-    /// geometry starts. A buffer that cannot be read disconnects its
+    /// Live lost `window`'s picture (its textures were made again): send
+    /// it whole, if the server has it.
+    fn resend(&mut self, window: WindowId) {
+        let Some(w) = self.windows.iter_mut().find(|w| w.id == window) else {
+            return;
+        };
+        if w.lent.is_some() || !w.mapped {
+            return;
+        }
+        if let Some(mut picture) = w.picture.take() {
+            picture.changed = picture.whole();
+            self.next_lend += 1;
+            picture.lend = self.next_lend;
+            w.lent = Some(picture.lend);
+            self.out.send(FromFloor::Picture { window, picture });
+        }
+    }
+
+    /// Read what changed of `buffer` (`damage`, buffer pixels) into window
+    /// `index`'s picture and lend it to Live (telling Live the window is
+    /// open the first time). A buffer that cannot be read disconnects its
     /// client.
-    fn picture(&self, index: usize, buffer: &WlBuffer) -> Option<(Picture, (i32, i32))> {
-        let surface = self.windows[index].toplevel.wl_surface();
-        let layout = shm::layout(buffer)?;
-        let (geometry, scale) = with_states(surface, |states| {
-            let geometry = states
-                .cached_state
-                .get::<SurfaceCachedState>()
-                .current()
-                .geometry;
-            let scale = states
-                .cached_state
-                .get::<SurfaceAttributes>()
-                .current()
-                .buffer_scale;
-            (geometry, scale.clamp(1, 8))
-        });
-        let geometry = geometry.map(|g| {
-            (
-                g.loc.x.saturating_mul(scale),
-                g.loc.y.saturating_mul(scale),
-                g.size.w.saturating_mul(scale),
-                g.size.h.saturating_mul(scale),
-            )
-        });
-        let crop = layout.crop(geometry)?;
-        match shm::read(buffer, crop) {
-            Ok(picture) => {
-                let x = i32::try_from(crop.x).unwrap_or(0) / scale;
-                let y = i32::try_from(crop.y).unwrap_or(0) / scale;
-                Some((picture, (x, y)))
+    fn show(&mut self, index: usize, buffer: &WlBuffer, damage: Area) {
+        let surface = self.windows[index].toplevel.wl_surface().clone();
+        let Some(view) = view_of(&surface, buffer) else {
+            return;
+        };
+        let w = &mut self.windows[index];
+        let (width, height) = (view.crop.width, view.crop.height);
+        let whole = std::mem::take(&mut w.whole);
+        let kept = w
+            .picture
+            .take()
+            .filter(|p| p.width == width && p.height == height && !whole);
+        let (mut picture, area) = match kept {
+            Some(p) => (p, view.crop.damage(damage)),
+            None => {
+                let p = Picture::new(width, height);
+                let all = p.whole();
+                (p, all)
             }
-            Err(ReadError::Foreign) => None,
+        };
+        match shm::read_into(buffer, view.crop, area, &mut picture, &mut self.scratch) {
+            Ok(()) => {}
+            Err(ReadError::Foreign) => return,
             Err(ReadError::Io(e)) => {
                 tracing::info!("floor server: unreadable buffer ({e}): client disconnected");
                 buffer.post_error(2u32, format!("the buffer cannot be read: {e}"));
-                None
+                return;
             }
         }
+        picture.opaque = view.opaque;
+        picture.logical = view.logical;
+        picture.changed = picture.changed.union(area);
+        let w = &mut self.windows[index];
+        w.offset = view.offset;
+        let id = w.id;
+        if !w.mapped {
+            w.mapped = true;
+            let opened = self.opened(index, view.logical);
+            self.out.send(opened);
+        }
+        self.next_lend += 1;
+        picture.lend = self.next_lend;
+        self.windows[index].lent = Some(picture.lend);
+        self.out.send(FromFloor::Picture {
+            window: id,
+            picture,
+        });
     }
 
     /// Release every buffer a subsurface or popup of this tree attached:
@@ -675,9 +978,9 @@ impl ServerState {
             root,
             (),
             |_, _, ()| TraversalAction::DoChildren(()),
-            |surface, _, ()| {
+            |surface, states, ()| {
                 if surface != root
-                    && let Some(BufferAssignment::NewBuffer(buffer)) = take_buffer(surface)
+                    && let (Some(BufferAssignment::NewBuffer(buffer)), _) = commit_of(states)
                 {
                     buffer.release();
                 }
@@ -766,7 +1069,7 @@ impl CompositorHandler for ServerState {
         Self::release_children(&root);
         let Some(index) = self.index_of(&root) else {
             // A popup or a surface with no role: its picture is not shown.
-            if let Some(BufferAssignment::NewBuffer(buffer)) = take_buffer(&root) {
+            if let (Some(BufferAssignment::NewBuffer(buffer)), _) = take_commit(&root) {
                 buffer.release();
             }
             return;
@@ -779,37 +1082,45 @@ impl CompositorHandler for ServerState {
             // The client chooses its first size; Live sizes it once open.
             toplevel.send_configure();
         }
-        match take_buffer(&root) {
+        // A commit after acking the configure sent answers it: what waited
+        // goes now.
+        let w = &mut self.windows[index];
+        if let (Some((sent, _)), Some(acked)) = (w.configured, w.acked)
+            && acked.is_no_older_than(&sent)
+        {
+            w.configured = None;
+            if w.waiting {
+                self.send_configure(index);
+            }
+        }
+        let (assignment, damage) = take_commit(&root);
+        match assignment {
             Some(BufferAssignment::NewBuffer(buffer)) => {
-                let picture = self.picture(index, &buffer);
-                buffer.release();
-                let Some((picture, offset)) = picture else {
+                let w = &mut self.windows[index];
+                if w.lent.is_some() {
+                    // Live has the picture: this buffer waits, the one it
+                    // replaces is let go, and what both changed is read.
+                    let damage = match w.held.take() {
+                        Some((older, before)) => {
+                            older.release();
+                            before.union(damage)
+                        }
+                        None => damage,
+                    };
+                    w.held = Some((buffer, damage));
                     return;
-                };
-                let w = &mut self.windows[index];
-                w.offset = offset;
-                let id = w.id;
-                if !w.mapped {
-                    w.mapped = true;
-                    self.output.enter(&root);
-                    let opened = self.opened(index, (picture.width, picture.height));
-                    self.out.send(opened);
                 }
-                let w = &mut self.windows[index];
-                if w.in_flight {
-                    w.held = Some(picture);
-                } else {
-                    w.in_flight = true;
-                    self.out.send(FromFloor::Picture {
-                        window: id,
-                        picture,
-                    });
-                }
+                self.show(index, &buffer, damage);
+                buffer.release();
             }
             Some(BufferAssignment::Removed) => {
                 let w = &mut self.windows[index];
-                w.in_flight = false;
-                w.held = None;
+                if let Some((buffer, _)) = w.held.take() {
+                    buffer.release();
+                }
+                w.picture = None;
+                w.lent = None;
+                w.whole = true;
                 if std::mem::take(&mut w.mapped) {
                     self.out.send(FromFloor::Closed(w.id));
                 }
@@ -864,15 +1175,37 @@ impl XdgShellHandler for ServerState {
         surface.with_pending_state(|s| s.decoration_mode = Some(DecorationMode::ServerSide));
         let id = WindowId(self.next_window);
         self.next_window += 1;
+        // On the output from the start, so it draws its first picture at
+        // the output's scale.
+        self.output.enter(surface.wl_surface());
+        self.send_scale(surface.wl_surface());
         self.windows.push(Window {
             id,
             client,
             toplevel: surface,
             mapped: false,
             offset: (0, 0),
-            in_flight: false,
+            picture: None,
+            lent: None,
             held: None,
+            whole: false,
+            configured: None,
+            sent_size: None,
+            acked: None,
+            waiting: false,
+            timer: false,
         });
+    }
+
+    fn ack_configure(&mut self, surface: WlSurface, configure: Configure) {
+        if let Configure::Toplevel(c) = configure
+            && let Some(w) = self
+                .windows
+                .iter_mut()
+                .find(|w| w.toplevel.wl_surface() == &surface)
+        {
+            w.acked = Some(c.serial);
+        }
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
@@ -930,6 +1263,17 @@ impl XdgShellHandler for ServerState {
     }
 }
 delegate_xdg_shell!(ServerState);
+
+impl FractionalScaleHandler for ServerState {
+    fn new_fractional_scale(&mut self, surface: WlSurface) {
+        let scale = self.scale;
+        with_states(&surface, |states| {
+            with_fractional_scale(states, |fs| fs.set_preferred_scale(scale));
+        });
+    }
+}
+delegate_fractional_scale!(ServerState);
+delegate_viewporter!(ServerState);
 
 impl XdgDecorationHandler for ServerState {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {

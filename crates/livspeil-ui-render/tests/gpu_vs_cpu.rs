@@ -8,7 +8,7 @@ use livspeil_ui_render::{
     Affine, AtlasStore, AtlasUpdate, Backdrop, Border, Color, CornerStyle, Curve, DisplayList,
     Fill, FrameOptions, GlyphSprite, Glyphs, GpuContext, GradientStop, Highlight, HighlightKind,
     Op, Quad, Radii, Rect, RenderError, Renderer, RgbaImage, Shadow, Surface, SurfaceRequest,
-    TARGET_FORMAT, encode, render_cpu, render_cpu_with,
+    SurfaceTexture, TARGET_FORMAT, encode, render_cpu, render_cpu_with,
 };
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -574,6 +574,84 @@ fn painted(ctx: &GpuContext, [r, g, b]: [u8; 3]) -> wgpu::TextureView {
         size,
     );
     texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// A 2 by 2 `Bgra8Unorm` texture of one colour, stored as B, G, R, A.
+fn painted_bgra(ctx: &GpuContext, [r, g, b, a]: [u8; 4]) -> wgpu::TextureView {
+    let size = wgpu::Extent3d {
+        width: 2,
+        height: 2,
+        depth_or_array_layers: 1,
+    };
+    let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("painted bgra"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Bgra8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    ctx.queue.write_texture(
+        texture.as_image_copy(),
+        &[b, g, r, a].repeat(4),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(8),
+            rows_per_image: Some(2),
+        },
+        size,
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+#[test]
+fn an_opaque_surface_ignores_its_textures_alpha() {
+    let mut list = DisplayList::new();
+    list.add(Surface::new(
+        7,
+        Rect::new(0.0, 0.0, 32.0, 32.0),
+        Color::BLACK,
+    ));
+    // Over white, a transparent picture shows white and an opaque one
+    // its colour.
+    let options = FrameOptions {
+        width: 32,
+        height: 32,
+        scale: 1.0,
+        clear: Color::WHITE,
+    };
+    let frame = encode(&list, options).unwrap();
+    let Some((_gpu, ctx, mut renderer)) = gpu() else {
+        return;
+    };
+    // XRGB as a client sends it: B, G, R in memory and an X byte that
+    // means nothing, here 0 (so as alpha the texel is fully transparent).
+    let xrgb = [0, 0, 0, 0];
+    renderer.set_surfaces(
+        &ctx.device,
+        [(
+            7,
+            SurfaceTexture {
+                view: painted_bgra(&ctx, xrgb),
+                opaque: true,
+            },
+        )],
+    );
+    let image = ctx.render_to_image(&mut renderer, &frame).unwrap();
+    assert_eq!(image.pixel(16, 16), Some([0, 0, 0, 255]), "opaque: black");
+    renderer.set_surfaces(&ctx.device, [(7, painted_bgra(&ctx, xrgb))]);
+    let image = ctx.render_to_image(&mut renderer, &frame).unwrap();
+    assert_eq!(
+        image.pixel(16, 16),
+        Some([255, 255, 255, 255]),
+        "with alpha: transparent"
+    );
+    // B, G, R order: a Bgra8Unorm picture shows its colours right.
+    renderer.set_surfaces(&ctx.device, [(7, painted_bgra(&ctx, [200, 30, 10, 255]))]);
+    let image = ctx.render_to_image(&mut renderer, &frame).unwrap();
+    assert_eq!(image.pixel(16, 16), Some([200, 30, 10, 255]));
 }
 
 #[test]

@@ -55,6 +55,7 @@ fn fx() -> Fx {
     h.run_until_idle(1000);
     let options = ServerOptions {
         output: (1200, 800),
+        scale: 1.0,
         listen: false,
     };
     let nested = Nested::start(&h.app, m.live, options, || {}).expect("server");
@@ -153,6 +154,21 @@ impl Fx {
             repeat: false,
             scancode: Some(code),
         }));
+        self.step();
+    }
+
+    /// What the host's picture source does for each frame: every picture
+    /// waiting is taken (uploaded) and given back, and the window's client
+    /// may draw again.
+    fn host_frame(&mut self) {
+        let store = self.nested.store();
+        for id in 1..=8 {
+            let window = WindowId(id);
+            if store.borrow().has(window) {
+                let taken = store.borrow_mut().take(window);
+                store.borrow().shown(window, taken);
+            }
+        }
         self.step();
     }
 
@@ -482,16 +498,46 @@ fn n33_a_picture_is_shown_at_its_own_size_never_stretched() {
         (480.0, 300.0),
         "the old picture, not stretched"
     );
-    // The host showed the first picture (what its picture source does):
-    // the app may draw again, at the new size, and its picture is laid
-    // out at it.
+    // The host draws frames (what its picture source does: each picture
+    // waiting is taken and given back): the app draws again, at the new
+    // size, and its picture is laid out at it.
     let store = fx.nested.store();
     let window = WindowId(1);
-    let _ = store.borrow_mut().take(window);
-    store.borrow().shown(window);
-    fx.until("the new picture", |fx| picture(fx) == (580.0, 300.0));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while picture(&fx) != (580.0, 300.0) {
+        assert!(Instant::now() < deadline, "never: the new picture");
+        let taken = store.borrow_mut().take(window);
+        store.borrow().shown(window, taken);
+        fx.step();
+    }
     fx.h.pointer_up(edge.x + 100.0, edge.y);
     fx.step();
+}
+
+#[test]
+fn n34_apps_draw_at_lives_scale_and_show_at_their_logical_size() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    fx.until("drawn", |fx| fx.client(i).frames_drawn > 0);
+    // Live's window is on a 2x display: its apps are told so.
+    fx.h.app.set_scale_factor(2.0);
+    fx.step();
+    fx.until("told the scale", |fx| {
+        fx.client(i).scale_told == 2 && fx.client(i).fraction_told == Some(240)
+    });
+    // The app draws twice as many pixels; the window stays as large.
+    let store = fx.nested.store();
+    let window = WindowId(1);
+    let qh = fx.clients[i].queue.handle();
+    fx.clients[i].client.draw_scaled(&qh, (960, 600), 2, None);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while store.borrow().waiting(window) != Some((960, 600)) {
+        assert!(Instant::now() < deadline, "never: the 2x picture");
+        fx.host_frame();
+    }
+    assert_eq!(store.borrow().size(window), Some((480, 300)));
+    let r = part(&fx, "one", &["content", "wayland", "picture"]);
+    assert_eq!((r.width, r.height), (480.0, 300.0));
 }
 
 #[test]
@@ -527,7 +573,7 @@ fn n29_a_shown_picture_answers_the_frame_callback() {
     // What the host's picture source does when a frame shows the window.
     let picture = store.borrow_mut().take(WindowId(1)).expect("picture");
     assert_eq!(picture.pixels.len(), 480 * 300 * 4);
-    store.borrow().shown(WindowId(1));
+    store.borrow().shown(WindowId(1), Some(picture));
     fx.until("frame done", |fx| fx.client(i).frames_done > 0);
 }
 

@@ -3,8 +3,8 @@
 
 //! `wl_shm`, served by the server itself rather than Smithay's, so that
 //! shared memory is never mapped: a pool is the client's file, checked to
-//! be a regular file, and a buffer's rows are read from it with `pread`
-//! when it is committed. Reading needs no `unsafe`, and a client that
+//! be a regular file, and the rows a commit changed are read from it with
+//! `pread` into the window's picture. Reading needs no `unsafe`, and a client that
 //! shrinks its file gets a read error (and is disconnected) instead of
 //! crashing the server with `SIGBUS`.
 
@@ -22,7 +22,7 @@ use smithay::reexports::wayland_server::{
     },
 };
 
-use super::picture::{BadBuffer, Crop, Format, Layout, Picture};
+use super::picture::{Area, BadBuffer, Crop, Format, Layout, Picture};
 use super::state::ServerState;
 
 /// A client's pool: its file and the size it declared.
@@ -48,18 +48,47 @@ pub(crate) enum ReadError {
     Io(String),
 }
 
-/// The picture of `crop` of `buffer`, read from its client's file.
-pub(crate) fn read(buffer: &WlBuffer, crop: Crop) -> Result<Picture, ReadError> {
+/// Scratch space kept between reads; let go when it grew past this.
+const SCRATCH_KEPT: usize = 32 << 20;
+
+/// Read `area` (in `crop`'s pixels) of `buffer` from its client's file
+/// into `picture` (`crop`'s size). Rows that lie one after the other in
+/// the file go straight into the picture in one read; others go through
+/// `scratch`.
+pub(crate) fn read_into(
+    buffer: &WlBuffer,
+    crop: Crop,
+    area: Area,
+    picture: &mut Picture,
+    scratch: &mut Vec<u8>,
+) -> Result<(), ReadError> {
     let data = buffer.data::<ShmBuffer>().ok_or(ReadError::Foreign)?;
-    let (start, len) = data.layout.span(crop);
-    let mut bytes = vec![0; len];
-    data.pool
-        .file
-        .read_exact_at(&mut bytes, start)
-        .map_err(|e| ReadError::Io(e.to_string()))?;
-    data.layout
-        .picture(crop, &bytes)
-        .ok_or_else(|| ReadError::Io("short read".to_owned()))
+    if area.is_empty() {
+        return Ok(());
+    }
+    let layout = data.layout;
+    let (start, len) = layout.span(crop, area);
+    let io = |e: std::io::Error| ReadError::Io(e.to_string());
+    if layout.packed(crop, area) {
+        let at = area.y as usize * picture.width as usize * 4;
+        let into = picture
+            .pixels
+            .get_mut(at..at + len)
+            .ok_or_else(|| ReadError::Io("picture too small".to_owned()))?;
+        return data.pool.file.read_exact_at(into, start).map_err(io);
+    }
+    scratch.clear();
+    scratch.resize(len, 0);
+    let read = data.pool.file.read_exact_at(scratch, start).map_err(io);
+    let copied = read.and_then(|()| {
+        layout
+            .copy(area, scratch, picture)
+            .ok_or_else(|| ReadError::Io("short read".to_owned()))
+    });
+    if scratch.capacity() > SCRATCH_KEPT {
+        *scratch = Vec::new();
+    }
+    copied
 }
 
 /// The buffer's layout, when it is one of this server's.

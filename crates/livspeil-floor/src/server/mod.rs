@@ -18,10 +18,24 @@
 //! that shrinks its file under the server gets a read error and is
 //! disconnected; nothing here panics on a client's input.
 //!
+//! Pictures: each window has one, whole, that goes back and forth between
+//! the server and Live. A commit's damage is read into it (only those
+//! rows, with one `pread` when they lie together) and it is lent to Live,
+//! which uploads only that part and gives it back with "frame done";
+//! meanwhile the newest buffer is kept unread and its damage added up.
+//! Nothing is converted (the GPU reads B, G, R, A itself; XRGB is drawn
+//! opaque). Configures are paced: a client is sent its newest state only
+//! once it answered the last (acked and committed), or 100 ms passed.
+//! Scale: the output has Live's scale; clients are told it as
+//! `preferred_buffer_scale` and `wp_fractional_scale_v1`, and draw with
+//! `wp_viewporter`; a picture's logical size comes from its buffer scale
+//! and viewport.
+//!
 //! Not served yet: DMA-BUF (`linux-dmabuf` is not advertised, clients use
-//! `wl_shm`), popups (dismissed at once with `popup_done`), the pictures
-//! of subsurfaces (only a toplevel's main surface is shown), clipboard,
-//! layer-shell, XWayland, output scales other than 1.
+//! `wl_shm`; GPU clients fall back to drawing on the CPU), popups
+//! (dismissed at once with `popup_done`), the pictures of subsurfaces
+//! (only a toplevel's main surface is shown), clipboard, layer-shell,
+//! XWayland, buffer transforms.
 
 mod picture;
 mod shm;
@@ -33,7 +47,7 @@ use std::thread::JoinHandle;
 
 use smithay::reexports::calloop;
 
-pub use picture::{MAX_SIDE, Picture};
+pub use picture::{Area, MAX_SIDE, Picture};
 
 /// A toplevel window of a client, numbered by the server from 1. A window
 /// that is unmapped and mapped again keeps its number.
@@ -80,11 +94,14 @@ pub enum FromFloor {
         /// The id.
         app_id: String,
     },
-    /// A window committed a new picture (its window geometry only).
+    /// A window committed a new picture (its window geometry only): its
+    /// picture, whole, lent until Live gives it back with
+    /// [`ToFloor::FrameDone`]. Only `picture.changed` is new; until it is
+    /// given back the window's client gets no new picture through.
     Picture {
         /// The window.
         window: WindowId,
-        /// The pixels, copied out of the client's memory.
+        /// The picture.
         picture: Picture,
     },
     /// A window asks for the person's attention (`xdg_activation`).
@@ -211,14 +228,27 @@ pub enum ToFloor {
         mods: Mods,
     },
     /// Live drew a frame showing this window: its frame callbacks are
-    /// done, so its client may draw again.
-    FrameDone(WindowId),
-    /// The output's size in logical pixels.
+    /// done, so its client may draw again. The picture lent with
+    /// [`FromFloor::Picture`] comes back with it (`None` when Live let it
+    /// go: the next one is read whole).
+    FrameDone {
+        /// The window.
+        window: WindowId,
+        /// Its picture.
+        picture: Option<Picture>,
+    },
+    /// Live lost the window's picture (its textures were made again): send
+    /// it again whole.
+    Resend(WindowId),
+    /// The output: its size in logical pixels and its scale (pixels per
+    /// logical pixel, Live's). Clients are told the scale to draw at.
     Output {
         /// Width.
         width: i32,
         /// Height.
         height: i32,
+        /// Scale.
+        scale: f64,
     },
     /// Serve a client connected over `stream` (tests, or a launcher that
     /// made the socket pair itself).
@@ -232,6 +262,8 @@ pub enum ToFloor {
 pub struct ServerOptions {
     /// The output's size in logical pixels.
     pub output: (i32, i32),
+    /// Its scale: pixels per logical pixel.
+    pub scale: f64,
     /// Listen on a socket in `XDG_RUNTIME_DIR` (`wayland-N`). Without it
     /// clients come only through [`ToFloor::AddClient`].
     pub listen: bool,
@@ -241,6 +273,7 @@ impl Default for ServerOptions {
     fn default() -> Self {
         ServerOptions {
             output: (1280, 800),
+            scale: 1.0,
             listen: true,
         }
     }

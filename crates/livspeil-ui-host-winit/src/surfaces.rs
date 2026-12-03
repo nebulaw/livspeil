@@ -13,7 +13,7 @@
 //! ([`App::request_frame`](livspeil_ui_core::App::request_frame)).
 
 use livspeil_ui_core::App;
-use livspeil_ui_render::{GPU_TIMER_FEATURES, SurfaceRequest};
+use livspeil_ui_render::{GPU_TIMER_FEATURES, SurfaceRequest, SurfaceTexture};
 
 /// The host's GPU, for a source to make its own resources on. The handles
 /// are cheap to clone.
@@ -58,7 +58,7 @@ pub trait SurfaceSource {
     /// same. A picture not complete yet asks for another frame
     /// ([`App::request_frame`]); what changes the app here shows from the
     /// next frame.
-    fn picture(&mut self, app: &mut App, request: SurfaceRequest) -> Option<wgpu::TextureView>;
+    fn picture(&mut self, app: &mut App, request: SurfaceRequest) -> Option<SurfaceTexture>;
 }
 
 /// The features and limits to request: the UI's, and what a source needs as

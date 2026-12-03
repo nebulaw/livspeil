@@ -8,6 +8,10 @@
 //! the seat and records what its keyboard and pointer are told, and can
 //! attach buffers from a file of the test's choosing (bad ones included).
 
+use smithay_client_toolkit::reexports::protocols::wp::{
+    fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1},
+    viewporter::client::{wp_viewport, wp_viewporter},
+};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
     delegate_compositor, delegate_output, delegate_registry, delegate_shm, delegate_xdg_shell,
@@ -40,6 +44,8 @@ pub struct ClientConfig {
     /// Base grey level (0..=255); the content is neutral on purpose (D59).
     pub grey: u8,
     pub decorations: bool,
+    /// Draw XRGB buffers (no alpha) instead of ARGB.
+    pub opaque: bool,
 }
 
 impl Default for ClientConfig {
@@ -49,6 +55,7 @@ impl Default for ClientConfig {
             size: (480, 300),
             grey: 40,
             decorations: true,
+            opaque: false,
         }
     }
 }
@@ -91,7 +98,16 @@ pub struct TestClient {
     /// The depressed modifier mask each button event came with.
     pub button_mods: Vec<u32>,
     pub scrolled: f64,
+    /// The integer scale the server last asked for
+    /// (`preferred_buffer_scale`), and the exact one (in 120ths,
+    /// `wp_fractional_scale_v1`).
+    pub scale_told: i32,
+    pub fraction_told: Option<u32>,
     seat: Option<wl_seat::WlSeat>,
+    viewporter: Option<wp_viewporter::WpViewporter>,
+    viewport: Option<wp_viewport::WpViewport>,
+    /// Kept alive: it carries the fractional scale events.
+    _fractional: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
     redraw: bool,
 }
 
@@ -147,6 +163,17 @@ impl TestClient {
         window.commit();
         let pool = SlotPool::new((cfg.size.0 * cfg.size.1 * 4) as usize, &shm).map_err(err)?;
         let seat = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=5, ()).ok();
+        let viewporter = globals
+            .bind::<wp_viewporter::WpViewporter, _, _>(&qh, 1..=1, ())
+            .ok();
+        let fractional = globals
+            .bind::<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, _, _>(
+                &qh,
+                1..=1,
+                (),
+            )
+            .ok()
+            .map(|m| m.get_fractional_scale(window.wl_surface(), &qh, ()));
         let client = TestClient {
             registry_state: RegistryState::new(&globals),
             output_state: OutputState::new(&globals, &qh),
@@ -173,7 +200,12 @@ impl TestClient {
             buttons: Vec::new(),
             button_mods: Vec::new(),
             scrolled: 0.0,
+            scale_told: 1,
+            fraction_told: None,
             seat,
+            viewporter,
+            viewport: None,
+            _fractional: fractional,
             redraw: false,
         };
         Ok((client, event_queue))
@@ -218,6 +250,71 @@ impl TestClient {
         buffer
     }
 
+    /// Commit a new buffer at the current size whose pixel (x, y) is
+    /// `grey(x, y)`, with only `damage` (x, y, width, height) damaged.
+    pub fn paint(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        damage: (i32, i32, i32, i32),
+        grey: impl Fn(i32, i32) -> u8,
+    ) {
+        let (w, h) = self.size;
+        let Ok((buffer, canvas)) =
+            self.pool
+                .create_buffer(w as i32, h as i32, w as i32 * 4, wl_shm::Format::Argb8888)
+        else {
+            return;
+        };
+        let (ax, ay, aw, ah) = damage;
+        for (i, px) in canvas.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let v = grey((i as u32 % w) as i32, (i as u32 / w) as i32);
+            *px = [v, v, v, 255];
+        }
+        let surface = self.window.wl_surface();
+        surface.damage_buffer(ax, ay, aw, ah);
+        surface.frame(qh, surface.clone());
+        if buffer.attach_to(surface).is_ok() {
+            self.window.commit();
+            self.frames_drawn += 1;
+        }
+    }
+
+    /// Commit a buffer of `pixels` (width, height) at buffer scale
+    /// `scale`, or through a viewport to `destination` (logical pixels):
+    /// a client drawing for a scaled output.
+    pub fn draw_scaled(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        pixels: (u32, u32),
+        scale: i32,
+        destination: Option<(i32, i32)>,
+    ) {
+        let (w, h) = pixels;
+        let Ok((buffer, canvas)) =
+            self.pool
+                .create_buffer(w as i32, h as i32, w as i32 * 4, wl_shm::Format::Argb8888)
+        else {
+            return;
+        };
+        canvas.fill(90);
+        let surface = self.window.wl_surface().clone();
+        surface.set_buffer_scale(scale);
+        if let Some((dw, dh)) = destination
+            && let Some(viewporter) = &self.viewporter
+        {
+            let viewport = self
+                .viewport
+                .get_or_insert_with(|| viewporter.get_viewport(&surface, qh, ()));
+            viewport.set_destination(dw, dh);
+        }
+        surface.damage_buffer(0, 0, w as i32, h as i32);
+        surface.frame(qh, surface.clone());
+        if buffer.attach_to(&surface).is_ok() {
+            self.window.commit();
+            self.frames_drawn += 1;
+        }
+    }
+
     /// Attach `buffer` to the window and commit.
     pub fn attach(&mut self, buffer: &wl_buffer::WlBuffer, width: i32, height: i32) {
         let surface = self.window.wl_surface();
@@ -229,9 +326,12 @@ impl TestClient {
     fn draw(&mut self, qh: &QueueHandle<TestClient>) {
         let (w, h) = self.size;
         let stride = w as i32 * 4;
-        let Ok((buffer, canvas)) =
-            self.pool
-                .create_buffer(w as i32, h as i32, stride, wl_shm::Format::Argb8888)
+        let format = if self.cfg.opaque {
+            wl_shm::Format::Xrgb8888
+        } else {
+            wl_shm::Format::Argb8888
+        };
+        let Ok((buffer, canvas)) = self.pool.create_buffer(w as i32, h as i32, stride, format)
         else {
             return;
         };
@@ -267,8 +367,9 @@ impl CompositorHandler for TestClient {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_surface::WlSurface,
-        _: i32,
+        scale: i32,
     ) {
+        self.scale_told = scale;
     }
     fn transform_changed(
         &mut self,
@@ -475,6 +576,57 @@ impl Dispatch<wl_buffer::WlBuffer, Raw> for TestClient {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+    }
+}
+
+impl Dispatch<wp_viewporter::WpViewporter, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_viewporter::WpViewporter,
+        _: wp_viewporter::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_viewport::WpViewport, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_viewport::WpViewport,
+        _: wp_viewport::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+        _: wp_fractional_scale_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for TestClient {
+    fn event(
+        state: &mut Self,
+        _: &wp_fractional_scale_v1::WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            state.fraction_told = Some(scale);
+        }
     }
 }
 

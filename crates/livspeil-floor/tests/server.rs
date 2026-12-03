@@ -15,7 +15,9 @@ use std::{
 };
 
 use livspeil_floor::{
-    server::{Edges, FromFloor, MAX_SIDE, Mods, Server, ServerOptions, ToFloor, WindowId},
+    server::{
+        Area, Edges, FromFloor, MAX_SIDE, Mods, Picture, Server, ServerOptions, ToFloor, WindowId,
+    },
     testclient::{ClientConfig, TestClient},
 };
 use smithay_client_toolkit::reexports::csd_frame::WindowState;
@@ -35,6 +37,7 @@ fn server() -> (Server, Receiver<FromFloor>) {
     Server::start(
         ServerOptions {
             output: (1280, 800),
+            scale: 1.0,
             listen: false,
         },
         || {},
@@ -99,6 +102,33 @@ impl Fx {
             );
             self.step();
         }
+    }
+
+    /// The pictures sent so far.
+    fn pictures(&self) -> Vec<&Picture> {
+        self.log
+            .iter()
+            .filter_map(|m| match m {
+                FromFloor::Picture { picture, .. } => Some(picture),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Wait for picture number `n` (from 1), and give it back as Live does
+    /// once a frame showed it.
+    fn show(&mut self, window: WindowId, n: usize) -> Picture {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.pictures().len() < n {
+            assert!(Instant::now() < deadline, "picture {n} never came");
+            self.step();
+        }
+        let picture = self.pictures()[n - 1].clone();
+        self.server.send(ToFloor::FrameDone {
+            window,
+            picture: Some(picture.clone()),
+        });
+        picture
     }
 
     /// The client's window, once it is open.
@@ -192,7 +222,7 @@ fn n03_a_configure_sizes_the_client_with_its_states() {
     assert!(state.contains(WindowState::TILED));
     assert!(!state.contains(WindowState::MAXIMIZED));
     // The client draws at the new size when its frame is done.
-    fx.server.send(ToFloor::FrameDone(window));
+    fx.show(window, 1);
     let size = fx.expect(|m| match m {
         FromFloor::Picture { picture, .. } if picture.width == 600 => {
             Some((picture.width, picture.height))
@@ -262,7 +292,10 @@ fn n06_a_frame_done_answers_the_frame_callback() {
     let window = fx.opened();
     fx.until(|c| c.frames_drawn > 0);
     assert_eq!(fx.client.frames_done, 0, "no frame was shown yet");
-    fx.server.send(ToFloor::FrameDone(window));
+    fx.server.send(ToFloor::FrameDone {
+        window,
+        picture: None,
+    });
     fx.until(|c| c.frames_done > 0);
 }
 
@@ -286,7 +319,7 @@ fn n14_pictures_wait_for_the_frame_that_shows_the_last() {
         fx.step();
     }
     assert_eq!(pictures(&fx), 1);
-    fx.server.send(ToFloor::FrameDone(window));
+    fx.show(window, 1);
     let deadline = Instant::now() + Duration::from_secs(5);
     while pictures(&fx) < 2 && Instant::now() < deadline {
         fx.step();
@@ -297,10 +330,257 @@ fn n14_pictures_wait_for_the_frame_that_shows_the_last() {
     assert_eq!(pictures(&fx), 2, "only the newest of the two");
 }
 
+/// The grey of pixel (x, y) of `picture` (its first byte, B).
+fn grey(picture: &Picture, x: u32, y: u32) -> u8 {
+    picture.pixels[((y * picture.width + x) * 4) as usize]
+}
+
+#[test]
+fn n40_only_the_damaged_part_is_read() {
+    let mut fx = fx();
+    let window = fx.opened();
+    let first = fx.show(window, 1);
+    let before = grey(&first, 5, 5);
+    // A buffer that is 99 in the damaged part and 7 elsewhere: only the
+    // damage may be read, so no 7 shows.
+    let qh = fx.queue.handle();
+    fx.client.paint(&qh, (10, 20, 30, 5), |x, y| {
+        if (10..40).contains(&x) && (20..25).contains(&y) {
+            99
+        } else {
+            7
+        }
+    });
+    let second = fx.show(window, 2);
+    assert_eq!(
+        second.changed,
+        Area {
+            x: 10,
+            y: 20,
+            width: 30,
+            height: 5
+        }
+    );
+    assert_eq!(grey(&second, 10, 20), 99);
+    assert_eq!(grey(&second, 39, 24), 99);
+    assert_eq!(grey(&second, 5, 5), before, "outside the damage is kept");
+    assert_eq!(grey(&second, 40, 24), grey(&first, 40, 24));
+}
+
+#[test]
+fn n41_buffers_wait_while_live_has_the_picture_and_join_their_damage() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.show(window, 1);
+    fx.expect(|m| matches!(m, FromFloor::Picture { .. }).then_some(()));
+    let n = fx.pictures().len();
+    // The second picture is with Live (not given back) while the client
+    // commits twice more: nothing is sent, the newest buffer waits.
+    let qh = fx.queue.handle();
+    fx.client.paint(&qh, (0, 0, 480, 300), |_, _| 50);
+    fx.step();
+    let lent = fx.pictures().len();
+    assert_eq!(lent, n + 1, "the first commit goes at once");
+    // A client that keeps what it drew: area A is 60, then B is 70.
+    fx.client.paint(
+        &qh,
+        (0, 0, 10, 10),
+        |x, y| {
+            if x < 10 && y < 10 { 60 } else { 50 }
+        },
+    );
+    fx.client.paint(&qh, (100, 100, 10, 10), |x, y| {
+        if x < 10 && y < 10 {
+            60
+        } else if (100..110).contains(&x) && (100..110).contains(&y) {
+            70
+        } else {
+            50
+        }
+    });
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(fx.pictures().len(), lent, "nothing sent while lent");
+    // Live gives it back: the newest buffer is read, both damages joined.
+    let given = fx.show(window, lent);
+    assert_eq!(grey(&given, 200, 200), 50);
+    let next = fx.show(window, lent + 1);
+    assert_eq!(
+        next.changed,
+        Area {
+            x: 0,
+            y: 0,
+            width: 110,
+            height: 110
+        }
+    );
+    assert_eq!((grey(&next, 5, 5), grey(&next, 105, 105)), (60, 70));
+}
+
+#[test]
+fn n42_an_xrgb_picture_is_opaque() {
+    let (server, rx) = server();
+    let (client, queue) = client_of(
+        &server,
+        ClientConfig {
+            opaque: true,
+            ..ClientConfig::default()
+        },
+    );
+    let mut fx = Fx {
+        server,
+        rx,
+        log: Vec::new(),
+        client,
+        queue,
+        broken: false,
+    };
+    let picture = fx.expect(|m| match m {
+        FromFloor::Picture { picture, .. } => Some(picture.clone()),
+        _ => None,
+    });
+    assert!(picture.opaque);
+    // ARGB is not (the fixture's default).
+    let mut argb = fx_default();
+    let picture = argb.expect(|m| match m {
+        FromFloor::Picture { picture, .. } => Some(picture.clone()),
+        _ => None,
+    });
+    assert!(!picture.opaque);
+}
+
+fn fx_default() -> Fx {
+    fx()
+}
+
+/// Configure `window` to `size`.
+fn configure(fx: &Fx, window: WindowId, size: (u32, u32)) {
+    fx.server.send(ToFloor::Configure {
+        window,
+        size,
+        activated: true,
+        maximized: false,
+        tiled: Edges::default(),
+        resizing: true,
+    });
+}
+
+#[test]
+fn n43_a_newer_size_waits_until_the_client_answered_the_last() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.show(window, 1);
+    configure(&fx, window, (600, 400));
+    fx.until(|c| c.asked == (Some(600), Some(400)));
+    // The client acked but has not drawn: 700 waits.
+    configure(&fx, window, (700, 500));
+    configure(&fx, window, (710, 510));
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(fx.client.asked, (Some(600), Some(400)), "not asked yet");
+    // It draws at 600 (committing after its ack): the newest size goes,
+    // not 700.
+    let qh = fx.queue.handle();
+    fx.client.draw_now(&qh);
+    fx.until(|c| c.asked == (Some(710), Some(510)));
+    let asked: Vec<_> = fx.client.history.iter().map(|c| (c.0, c.1)).collect();
+    assert!(!asked.contains(&(Some(700), Some(500))), "{asked:?}");
+}
+
+#[test]
+fn n44_a_client_that_does_not_answer_gets_the_newest_size_after_100_ms() {
+    let mut fx = fx();
+    let window = fx.opened();
+    configure(&fx, window, (600, 400));
+    fx.until(|c| c.asked == (Some(600), Some(400)));
+    // Its frames are never done, so it never draws at 600.
+    let sent = Instant::now();
+    configure(&fx, window, (700, 500));
+    fx.until(|c| c.asked == (Some(700), Some(500)));
+    assert!(
+        sent.elapsed() >= Duration::from_millis(90),
+        "{:?}",
+        sent.elapsed()
+    );
+}
+
+#[test]
+fn n45_at_scale_2_clients_are_told_it_and_pictures_are_half_as_large_logically() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.server.send(ToFloor::Output {
+        width: 1280,
+        height: 800,
+        scale: 2.0,
+    });
+    fx.until(|c| c.scale_told == 2 && c.fraction_told == Some(240));
+    fx.show(window, 1);
+    let qh = fx.queue.handle();
+    fx.client.draw_scaled(&qh, (960, 600), 2, None);
+    let picture = fx.show(window, 2);
+    assert_eq!((picture.width, picture.height), (960, 600));
+    assert_eq!(picture.logical, (480, 300));
+}
+
+#[test]
+fn n46_a_viewport_gives_the_logical_size_at_a_fractional_scale() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.server.send(ToFloor::Output {
+        width: 1280,
+        height: 800,
+        scale: 1.5,
+    });
+    // 1.5 is 180 in 120ths; the integer scale is rounded up.
+    fx.until(|c| c.fraction_told == Some(180) && c.scale_told == 2);
+    fx.show(window, 1);
+    let qh = fx.queue.handle();
+    fx.client.draw_scaled(&qh, (720, 450), 1, Some((480, 300)));
+    let picture = fx.show(window, 2);
+    assert_eq!((picture.width, picture.height), (720, 450));
+    assert_eq!(picture.logical, (480, 300));
+}
+
+#[test]
+fn n47_only_the_picture_lent_last_ends_the_lending() {
+    let mut fx = fx();
+    let window = fx.opened();
+    let first = fx.show(window, 1);
+    fx.expect(|m| matches!(m, FromFloor::Picture { .. }).then_some(()));
+    let qh = fx.queue.handle();
+    fx.client.paint(&qh, (0, 0, 8, 8), |_, _| 50);
+    fx.step();
+    let lent = fx.pictures().len();
+    // A frame that did not take the picture, and the first picture given
+    // back a second time: neither ends the lending, so the next commit
+    // waits.
+    fx.server.send(ToFloor::FrameDone {
+        window,
+        picture: None,
+    });
+    fx.server.send(ToFloor::FrameDone {
+        window,
+        picture: Some(first),
+    });
+    fx.client.paint(&qh, (0, 0, 8, 8), |_, _| 60);
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(fx.pictures().len(), lent, "still lent");
+    let given = fx.show(window, lent);
+    assert_eq!(grey(&given, 1, 1), 50);
+    let next = fx.show(window, lent + 1);
+    assert_eq!(grey(&next, 1, 1), 60);
+}
+
 /// A client that sends `bad` is cut off, and the server takes the next.
 fn cut_off(bad: impl FnOnce(&mut Fx)) {
     let mut fx = fx();
-    let _ = fx.opened();
+    let window = fx.opened();
+    // Live showed the first picture: the next commit is read at once.
+    fx.show(window, 1);
     bad(&mut fx);
     fx.expect(|m| matches!(m, FromFloor::Disconnected(_)).then_some(()));
     assert!(fx.broken, "the client saw its connection end");

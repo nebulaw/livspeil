@@ -190,6 +190,7 @@ pub struct Renderer {
     primitive_pipeline: wgpu::RenderPipeline,
     backdrop_pipeline: wgpu::RenderPipeline,
     surface_pipeline: wgpu::RenderPipeline,
+    surface_opaque_pipeline: wgpu::RenderPipeline,
     /// The textures of the surfaces, by id.
     surfaces: HashMap<u64, GpuSurface>,
     down_pipeline: wgpu::RenderPipeline,
@@ -220,7 +221,26 @@ pub struct Renderer {
 #[derive(Debug)]
 struct GpuSurface {
     view: wgpu::TextureView,
+    opaque: bool,
     bind_group: wgpu::BindGroup,
+}
+
+/// The texture a surface is drawn from (see [`Renderer::set_surfaces`]).
+#[derive(Clone, Debug)]
+pub struct SurfaceTexture {
+    /// The view to sample.
+    pub view: wgpu::TextureView,
+    /// Its alpha means nothing (an XRGB picture): it is drawn opaque.
+    pub opaque: bool,
+}
+
+impl From<wgpu::TextureView> for SurfaceTexture {
+    fn from(view: wgpu::TextureView) -> Self {
+        SurfaceTexture {
+            view,
+            opaque: false,
+        }
+    }
 }
 
 /// One R8 coverage atlas on the GPU.
@@ -521,6 +541,16 @@ impl Renderer {
             Some(premul),
             &instance_buffers,
         );
+        let surface_opaque_pipeline = pipeline(
+            "surface opaque",
+            &[Some(&globals_layout), Some(&texture_layout)],
+            &primitive_module,
+            "vs_main",
+            "fs_surface_opaque",
+            format,
+            Some(premul),
+            &instance_buffers,
+        );
         // Everything blur needs is built inside a validation scope: a
         // device that rejects it must not take the whole UI down (D63).
         let blur_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -615,6 +645,7 @@ impl Renderer {
             primitive_pipeline,
             backdrop_pipeline,
             surface_pipeline,
+            surface_opaque_pipeline,
             surfaces: HashMap::new(),
             down_pipeline,
             up_pipeline,
@@ -693,17 +724,19 @@ impl Renderer {
     /// The textures to draw surfaces from, by id, replacing those given
     /// before: a surface left out is drawn as its placeholder, and its
     /// texture let go. Each view is of a filterable float format that
-    /// holds gamma-encoded sRGB with premultiplied alpha (`Rgba8Unorm`, or
-    /// such a view of an sRGB texture), in a texture with
-    /// `TEXTURE_BINDING` usage. Its size is best the one the frame asks for
-    /// ([`Frame::surfaces`]); otherwise it is scaled to fit.
-    pub fn set_surfaces(
+    /// holds gamma-encoded sRGB with premultiplied alpha (`Rgba8Unorm` or
+    /// `Bgra8Unorm`, or such a view of an sRGB texture), in a texture with
+    /// `TEXTURE_BINDING` usage; an opaque one's alpha is ignored. Its size
+    /// is best the one the frame asks for ([`Frame::surfaces`]); otherwise
+    /// it is scaled to fit.
+    pub fn set_surfaces<T: Into<SurfaceTexture>>(
         &mut self,
         device: &wgpu::Device,
-        views: impl IntoIterator<Item = (u64, wgpu::TextureView)>,
+        views: impl IntoIterator<Item = (u64, T)>,
     ) {
         let mut before = std::mem::take(&mut self.surfaces);
-        for (id, view) in views {
+        for (id, texture) in views {
+            let SurfaceTexture { view, opaque } = texture.into();
             // The same picture as last frame keeps its binding.
             let kept = before.remove(&id).filter(|s| s.view == view);
             let surface = kept.unwrap_or_else(|| GpuSurface {
@@ -722,7 +755,9 @@ impl Renderer {
                     ],
                 }),
                 view,
+                opaque,
             });
+            let surface = GpuSurface { opaque, ..surface };
             self.surfaces.insert(id, surface);
         }
     }
@@ -1046,7 +1081,11 @@ impl Renderer {
                     pass.set_bind_group(0, &globals_bg, &[]);
                     pass.set_vertex_buffer(0, instances.slice(..));
                     if let Some(surface) = self.surfaces.get(&request.id) {
-                        pass.set_pipeline(&self.surface_pipeline);
+                        pass.set_pipeline(if surface.opaque {
+                            &self.surface_opaque_pipeline
+                        } else {
+                            &self.surface_pipeline
+                        });
                         pass.set_bind_group(1, &surface.bind_group, &[]);
                     } else {
                         // The placeholder, as the primitive pipeline draws it.
