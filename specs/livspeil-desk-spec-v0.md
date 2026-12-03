@@ -321,6 +321,10 @@ these slices make visible.
 
 - Stepping through workspaces wraps around; an option will turn the wrap
   off.
+- Switching workspace again during a slide starts the new slide from the
+  start, so the screen jumps back: kept on purpose for fast stepping. An
+  option will choose between this jump and a slide that continues from
+  where the stage is.
 - Config errors (a broken `rules.toml`) are printed in the terminal; they
   will become system notifications in the Shell's style.
 - A floating workspace holds any number of windows (only a client's own
