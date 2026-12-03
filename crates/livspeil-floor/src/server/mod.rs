@@ -1,0 +1,365 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The Floor as a protocol-only Wayland server for Live (D89, desk spec
+//! slice N1).
+//!
+//! It runs on a thread of its own with its own calloop loop and draws
+//! nothing: it serves `wl_compositor`, `wl_subcompositor`, its own
+//! `wl_shm`, `xdg_shell` toplevels with server-side decorations, a seat
+//! with pointer and keyboard, one `wl_output` and `xdg_activation`, and
+//! hands Live windows, pictures and requests as messages ([`FromFloor`]).
+//! Live answers with messages too ([`ToFloor`]): configures, closes,
+//! focus, input and "frame done". Nothing is shared between the two.
+//!
+//! Every value a client sends is untrusted. Buffers are checked when they
+//! are made (size, stride, offset, format, a regular file behind the
+//! pool) and read with `pread` when committed, never mapped, so a client
+//! that shrinks its file under the server gets a read error and is
+//! disconnected; nothing here panics on a client's input.
+//!
+//! Not served yet: DMA-BUF (`linux-dmabuf` is not advertised, clients use
+//! `wl_shm`), popups (dismissed at once with `popup_done`), the pictures
+//! of subsurfaces (only a toplevel's main surface is shown), clipboard,
+//! layer-shell, XWayland, output scales other than 1.
+
+mod picture;
+mod shm;
+mod state;
+
+use std::os::unix::net::UnixStream;
+use std::sync::{Arc, mpsc};
+use std::thread::JoinHandle;
+
+use smithay::reexports::calloop;
+
+pub use picture::{MAX_SIDE, Picture};
+
+/// A toplevel window of a client, numbered by the server from 1. A window
+/// that is unmapped and mapped again keeps its number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WindowId(pub u64);
+
+/// A client connection, numbered by the server from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClientKey(pub u64);
+
+/// What the server tells Live.
+#[derive(Debug)]
+pub enum FromFloor {
+    /// A toplevel showed its first picture (it is mapped). `size` is its
+    /// window geometry in logical pixels, without any frame; `min` and
+    /// `max` are its size limits (0 means none).
+    Opened {
+        /// The window.
+        window: WindowId,
+        /// Its client.
+        client: ClientKey,
+        /// Its title (may be empty).
+        title: String,
+        /// Its application id (may be empty).
+        app_id: String,
+        /// Its size.
+        size: (u32, u32),
+        /// Smallest size it accepts.
+        min: (u32, u32),
+        /// Largest size it accepts.
+        max: (u32, u32),
+    },
+    /// A mapped window has a new title.
+    Retitled {
+        /// The window.
+        window: WindowId,
+        /// The title.
+        title: String,
+    },
+    /// A mapped window has a new application id.
+    AppId {
+        /// The window.
+        window: WindowId,
+        /// The id.
+        app_id: String,
+    },
+    /// A window committed a new picture (its window geometry only).
+    Picture {
+        /// The window.
+        window: WindowId,
+        /// The pixels, copied out of the client's memory.
+        picture: Picture,
+    },
+    /// A window asks for the person's attention (`xdg_activation`).
+    Attention(WindowId),
+    /// A window is gone: its client destroyed or unmapped it.
+    Closed(WindowId),
+    /// A client disconnected (or was disconnected); its windows were
+    /// closed before.
+    Disconnected(ClientKey),
+    /// The server stopped and will send nothing more.
+    Stopped(String),
+}
+
+/// Which edges of a window touch a neighbour or the area's edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Edges {
+    /// Left edge.
+    pub left: bool,
+    /// Right edge.
+    pub right: bool,
+    /// Top edge.
+    pub top: bool,
+    /// Bottom edge.
+    pub bottom: bool,
+}
+
+impl Edges {
+    /// All four.
+    pub const ALL: Edges = Edges {
+        left: true,
+        right: true,
+        top: true,
+        bottom: true,
+    };
+}
+
+/// Modifiers held with a key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    /// Shift.
+    pub shift: bool,
+    /// Control.
+    pub ctrl: bool,
+    /// Alt.
+    pub alt: bool,
+    /// Super (logo).
+    pub logo: bool,
+}
+
+/// What Live tells the server.
+#[derive(Debug)]
+pub enum ToFloor {
+    /// Give a window this size (logical pixels, its content without
+    /// Live's frame) and these states.
+    Configure {
+        /// The window.
+        window: WindowId,
+        /// Width and height.
+        size: (u32, u32),
+        /// It has the keyboard focus.
+        activated: bool,
+        /// It fills the workspace (`maximized`).
+        maximized: bool,
+        /// Edges that touch a neighbour (`tiled_*`).
+        tiled: Edges,
+    },
+    /// Ask a window's client to close it (`xdg_toplevel.close`).
+    Close(WindowId),
+    /// Give the keyboard to a window, or take it from one: a window that
+    /// is not focused loses the keyboard only if it has it, so the order
+    /// of two windows' messages does not matter.
+    KeyboardFocus {
+        /// The window.
+        window: WindowId,
+        /// Whether it has the focus now.
+        focused: bool,
+    },
+    /// The pointer is at (`x`, `y`) in the window's content (logical
+    /// pixels from its top-left corner; outside it during a press).
+    PointerMotion {
+        /// The window.
+        window: WindowId,
+        /// Across.
+        x: f64,
+        /// Down.
+        y: f64,
+    },
+    /// The pointer left every window.
+    PointerLeave,
+    /// A pointer button (evdev code, `0x110` is the left one).
+    PointerButton {
+        /// The button.
+        button: u32,
+        /// Pressed or released.
+        pressed: bool,
+    },
+    /// Scrolling in logical pixels (positive is right and down), with
+    /// wheel steps in 120ths when it came from a wheel.
+    PointerAxis {
+        /// Across.
+        x: f64,
+        /// Down.
+        y: f64,
+        /// Wheel steps across and down, in 120ths of a step.
+        steps: Option<(i32, i32)>,
+    },
+    /// A key (evdev code) pressed or released, with the modifiers held.
+    /// A release of a key the focused client was not told about is
+    /// dropped.
+    Key {
+        /// The evdev code.
+        code: u32,
+        /// Pressed or released.
+        pressed: bool,
+        /// The modifiers.
+        mods: Mods,
+    },
+    /// Live drew a frame showing this window: its frame callbacks are
+    /// done, so its client may draw again.
+    FrameDone(WindowId),
+    /// The output's size in logical pixels.
+    Output {
+        /// Width.
+        width: i32,
+        /// Height.
+        height: i32,
+    },
+    /// Serve a client connected over `stream` (tests, or a launcher that
+    /// made the socket pair itself).
+    AddClient(UnixStream),
+    /// Stop.
+    Shutdown,
+}
+
+/// How to start the server.
+#[derive(Clone, Copy, Debug)]
+pub struct ServerOptions {
+    /// The output's size in logical pixels.
+    pub output: (i32, i32),
+    /// Listen on a socket in `XDG_RUNTIME_DIR` (`wayland-N`). Without it
+    /// clients come only through [`ToFloor::AddClient`].
+    pub listen: bool,
+}
+
+impl Default for ServerOptions {
+    fn default() -> Self {
+        ServerOptions {
+            output: (1280, 800),
+            listen: true,
+        }
+    }
+}
+
+/// Why the server did not start.
+#[derive(Debug)]
+pub struct ServerError(pub String);
+
+impl std::fmt::Display for ServerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ServerError {}
+
+/// Sends messages to the server. Cheap to clone, usable from any thread;
+/// a message to a server that stopped is dropped.
+#[derive(Clone, Debug)]
+pub struct FloorSender(calloop::channel::Sender<ToFloor>);
+
+impl FloorSender {
+    /// Send `message`.
+    pub fn send(&self, message: ToFloor) {
+        let _ = self.0.send(message);
+    }
+}
+
+/// Where the server's messages go: a channel, and a call that wakes the
+/// receiver.
+#[derive(Clone)]
+pub(crate) struct Outbox {
+    tx: mpsc::Sender<FromFloor>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Outbox {
+    pub(crate) fn send(&self, message: FromFloor) {
+        if self.tx.send(message).is_ok() {
+            (self.wake)();
+        }
+    }
+}
+
+impl std::fmt::Debug for Outbox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Outbox")
+    }
+}
+
+/// The running server. Dropping it stops the server and waits for its
+/// thread.
+#[derive(Debug)]
+pub struct Server {
+    sender: FloorSender,
+    socket: Option<String>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Server {
+    /// Start the server on a thread of its own. Its messages arrive on the
+    /// returned receiver; `wake` is called after each one is sent, from
+    /// the server's thread.
+    ///
+    /// # Errors
+    /// When the thread, the event loop or the socket cannot be made.
+    pub fn start(
+        options: ServerOptions,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<(Server, mpsc::Receiver<FromFloor>), ServerError> {
+        let (tx, rx) = mpsc::channel();
+        let outbox = Outbox {
+            tx,
+            wake: Arc::new(wake),
+        };
+        let (sender, channel) = calloop::channel::channel::<ToFloor>();
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let thread = std::thread::Builder::new()
+            .name("livspeil-floor".to_owned())
+            .spawn(move || state::run(options, outbox, channel, &ready_tx))
+            .map_err(|e| ServerError(format!("server thread: {e}")))?;
+        let socket = match ready_rx.recv() {
+            Ok(Ok(socket)) => socket,
+            Ok(Err(e)) => {
+                let _ = thread.join();
+                return Err(e);
+            }
+            Err(_) => {
+                let _ = thread.join();
+                return Err(ServerError("the server stopped while starting".to_owned()));
+            }
+        };
+        Ok((
+            Server {
+                sender: FloorSender(sender),
+                socket,
+                thread: Some(thread),
+            },
+            rx,
+        ))
+    }
+
+    /// The socket's name for `WAYLAND_DISPLAY` (`wayland-N`), when it
+    /// listens.
+    #[must_use]
+    pub fn socket_name(&self) -> Option<&str> {
+        self.socket.as_deref()
+    }
+
+    /// A sender for messages to the server.
+    #[must_use]
+    pub fn sender(&self) -> FloorSender {
+        self.sender.clone()
+    }
+
+    /// Send `message`.
+    pub fn send(&self, message: ToFloor) {
+        self.sender.send(message);
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.sender.send(ToFloor::Shutdown);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
