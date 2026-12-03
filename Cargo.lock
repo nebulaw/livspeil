@@ -2182,6 +2182,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "livspeil-gpu-interop"
+version = "0.0.0"
+dependencies = [
+ "ash",
+ "gbm",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "livspeil-graph"
 version = "0.0.0"
 dependencies = [
@@ -2198,8 +2208,10 @@ dependencies = [
 name = "livspeil-live"
 version = "0.0.0"
 dependencies = [
+ "gbm",
  "livspeil-desk",
  "livspeil-floor",
+ "livspeil-gpu-interop",
  "livspeil-ui-core",
  "livspeil-ui-host-winit",
  "livspeil-ui-layout",
@@ -2209,6 +2221,7 @@ dependencies = [
  "livspeil-ui-text",
  "livspeil-ui-theme",
  "livspeil-ui-widgets",
+ "pollster",
  "smithay-client-toolkit",
  "wayland-client",
 ]
