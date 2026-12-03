@@ -107,6 +107,7 @@ fn configure_of(surface: &Surface, focused: bool) -> Configure {
         focused,
         filled: surface.is_filled(),
         tiled: surface.is_tiled(),
+        resizing: false,
     }
 }
 
@@ -120,6 +121,8 @@ pub(crate) struct Changes {
     /// Another workspace is shown, workspaces were added or removed, or a
     /// window went to another one.
     pub(crate) workspaces: bool,
+    /// Windows whose content is to be built again (it changed shape).
+    pub(crate) redraw: HashSet<SurfaceId>,
 }
 
 impl std::fmt::Debug for Live {
@@ -353,16 +356,49 @@ impl Live {
         }
     }
 
+    /// While `surface` is resized by hand, tell its client the size the
+    /// pointer gives it (`rect`, its frame included, in whole pixels), so
+    /// it draws at that size before the desktop places it there.
+    pub fn resizing(&mut self, surface: SurfaceId, rect: Rect) {
+        self.reconfigure_as(surface, |c| {
+            c.size = Size::new(
+                rect.width.round(),
+                (rect.height - TITLE_BAR).round().max(1.0),
+            );
+            c.resizing = true;
+        });
+    }
+
+    /// The content of `surface` changed shape (a client's picture of
+    /// another size): its window builds it again on the next frame.
+    /// Notify the model after.
+    pub fn redraw(&mut self, surface: SurfaceId) {
+        self.changes.redraw.insert(surface);
+    }
+
+    /// A resize by hand of `surface` ended or was cancelled: tell its
+    /// client how it is shown now.
+    pub fn resized(&mut self, surface: SurfaceId) {
+        self.reconfigure(surface);
+    }
+
     /// Tell the client of `surface` how it is shown, if that changed.
     fn reconfigure(&mut self, surface: SurfaceId) {
+        self.reconfigure_as(surface, |_| {});
+    }
+
+    /// Tell the client of `surface` how it is shown, changed by `change`,
+    /// if that is not what it was last told.
+    fn reconfigure_as(&mut self, surface: SurfaceId, change: impl FnOnce(&mut Configure)) {
         let focus = self.desktop.focus();
-        let Some((owner, configure)) = self
+        let Some((owner, mut configure)) = self
             .desktop
             .surface(surface)
             .map(|s| (s.owner(), configure_of(s, focus == Some(surface))))
         else {
             return;
         };
+        change(&mut configure);
         if self.configured.get(&surface) == Some(&configure) {
             return;
         }

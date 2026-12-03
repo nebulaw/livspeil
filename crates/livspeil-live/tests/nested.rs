@@ -400,6 +400,100 @@ fn n31_a_click_with_ctrl_held_comes_with_ctrl() {
     assert_eq!(held, [true, true, false, false]);
 }
 
+/// The bounds of window `title`'s part at `path` (keys below the window).
+fn part(fx: &Fx, title: &str, path: &[&str]) -> livspeil_ui_layout::Rect {
+    let id = path.iter().fold(
+        fx.h.app.find(&format!("window:{title}")).expect("window"),
+        |id, key| id.child(key),
+    );
+    fx.h.app.visual_bounds(id).expect("laid out")
+}
+
+#[test]
+fn n32_a_window_resized_by_hand_is_told_each_size_then_the_last() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    fx.until("drawn", |fx| fx.client(i).frames_drawn > 0);
+    let (w, h) = (480, 300);
+    let told = fx.client(i).history.len();
+    let edge = part(&fx, "one", &["right"]).center();
+    fx.h.pointer_down(edge.x, edge.y);
+    fx.step();
+    for k in 1..=4 {
+        fx.h.pointer_move(edge.x + 20.0 * k as f32, edge.y);
+        fx.step();
+        let want = (Some(w + 20 * k), Some(h), true);
+        fx.until("told the size the pointer gives", |fx| {
+            fx.client(i).history.last() == Some(&want)
+        });
+    }
+    // Nothing is placed until it is let go.
+    assert_eq!(fx.window("one").expect("window").rect().width, w as f32);
+    fx.h.pointer_up(edge.x + 80.0, edge.y);
+    fx.step();
+    let last = (Some(w + 80), Some(h), false);
+    fx.until("told the last size, not resizing", |fx| {
+        fx.client(i).history.last() == Some(&last)
+    });
+    assert_eq!(
+        fx.window("one").expect("window").rect().width,
+        (w + 80) as f32
+    );
+    // From the first size the drag gave, each says resizing but the last.
+    let during: Vec<_> = fx.client(i).history[told..]
+        .iter()
+        .copied()
+        .skip_while(|c| !c.2)
+        .collect();
+    let widths: Vec<_> = during.iter().map(|c| (c.0, c.2)).collect();
+    assert_eq!(
+        widths,
+        [
+            (Some(w + 20), true),
+            (Some(w + 40), true),
+            (Some(w + 60), true),
+            (Some(w + 80), true),
+            (Some(w + 80), false)
+        ],
+        "{during:?}"
+    );
+}
+
+#[test]
+fn n33_a_picture_is_shown_at_its_own_size_never_stretched() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    fx.until("drawn", |fx| fx.client(i).frames_drawn > 0);
+    let picture = |fx: &Fx| {
+        let r = part(fx, "one", &["content", "wayland", "picture"]);
+        (r.width, r.height)
+    };
+    let content = |fx: &Fx| part(fx, "one", &["content", "wayland"]).width;
+    fx.until("shown", |fx| picture(fx) == (480.0, 300.0));
+    let edge = part(&fx, "one", &["right"]).center();
+    fx.h.pointer_down(edge.x, edge.y);
+    fx.h.step();
+    fx.h.pointer_move(edge.x + 100.0, edge.y);
+    // Live only: the content grew, the app has not drawn yet.
+    fx.h.step();
+    assert_eq!(content(&fx), 580.0);
+    assert_eq!(
+        picture(&fx),
+        (480.0, 300.0),
+        "the old picture, not stretched"
+    );
+    // The host showed the first picture (what its picture source does):
+    // the app may draw again, at the new size, and its picture is laid
+    // out at it.
+    let store = fx.nested.store();
+    let window = WindowId(1);
+    let _ = store.borrow_mut().take(window);
+    store.borrow().shown(window);
+    fx.until("the new picture", |fx| picture(fx) == (580.0, 300.0));
+    fx.h.pointer_up(edge.x + 100.0, edge.y);
+    fx.step();
+}
+
 #[test]
 fn n28_the_pointer_reaches_the_content_and_leaves_at_the_title_bar() {
     let mut fx = fx();

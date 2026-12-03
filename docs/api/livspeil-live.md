@@ -79,6 +79,8 @@ pub struct Configure {
     pub filled: bool,
     /// It is a tile of a tiling layout.
     pub tiled: bool,
+    /// It is being resized by hand: `size` is where the pointer has it now, and more sizes follow until one without this.
+    pub resizing: bool,
 }
 
 /// The requests a client sends back.
@@ -150,6 +152,12 @@ impl Live {
     pub fn key(&mut self, key: &KeyEvent) -> bool;
     /// The pointer moved on the desktop: every client hears of it before (`before`) and after the content under it saw the move.
     pub fn pointer_moved(&mut self, before: bool);
+    /// While `surface` is resized by hand, tell its client the size the pointer gives it (`rect`, its frame included, in whole pixels), so it draws at that size before the desktop places it there.
+    pub fn resizing(&mut self, surface: SurfaceId, rect: Rect);
+    /// The content of `surface` changed shape (a client's picture of another size): its window builds it again on the next frame.
+    pub fn redraw(&mut self, surface: SurfaceId);
+    /// A resize by hand of `surface` ended or was cancelled: tell its client how it is shown now.
+    pub fn resized(&mut self, surface: SurfaceId);
 }
 // impl Debug
 ```
@@ -200,6 +208,8 @@ impl Nested {
 #[derive(Debug)]
 pub struct Store { /* private fields */ }
 impl Store {
+    /// The size of the latest picture of `window` (logical pixels: the apps draw at scale 1), if it has had one.
+    pub fn size(&self, window: WindowId) -> Option<(u32, u32)>;
     /// The size of the picture waiting for `window`, if one is.
     pub fn waiting(&self, window: WindowId) -> Option<(u32, u32)>;
     /// Whether `window` has had a picture and is not gone.

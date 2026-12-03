@@ -615,23 +615,44 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
     };
     match ev.phase {
         DragPhase::Start | DragPhase::Move => {
-            // While a tile is resized, its neighbours follow.
-            let mut stage = shared.stage.borrow_mut();
-            for (tile, at) in tiles {
-                stage.motion.place(cx, tile, at);
+            // While a tile is resized, its neighbours follow, and every
+            // client draws at the size it is being given.
+            {
+                let mut stage = shared.stage.borrow_mut();
+                for &(tile, at) in &tiles {
+                    stage.motion.place(cx, tile, at);
+                }
             }
+            live.update(cx, |l, _| {
+                for (tile, at) in tiles {
+                    l.resizing(tile, at);
+                }
+            });
         }
         DragPhase::End => {
             let _ = command(live, cx, Command::Place { surface: id, rect });
             let desktop = live.read(cx).desktop();
             let placed: Vec<(SurfaceId, Rect)> =
                 desktop.stack().map(|s| (s.id(), s.rect())).collect();
+            // The resize is over: each client is told where it is now,
+            // even one whose place did not change.
+            live.update(cx, |l, _| {
+                for &(s, _) in &placed {
+                    l.resized(s);
+                }
+            });
             shared.stage.borrow_mut().motion.settle_all(cx, |s| {
                 placed.iter().find(|(p, _)| *p == s).map(|(_, r)| *r)
             });
             shared.drive(cx);
         }
         DragPhase::Cancel => {
+            live.update(cx, |l, _| {
+                let all: Vec<SurfaceId> = l.desktop().stack().map(Surface::id).collect();
+                for s in all {
+                    l.resized(s);
+                }
+            });
             shared.stage.borrow_mut().motion.release_all(cx);
             shared.drive(cx);
         }

@@ -396,7 +396,8 @@ impl ServerState {
                 activated,
                 maximized,
                 tiled,
-            } => self.configure(window, size, activated, maximized, tiled),
+                resizing,
+            } => self.configure(window, size, (activated, maximized, resizing), tiled),
             ToFloor::Close(window) => {
                 if let Some(w) = self.window(window) {
                     w.toplevel.send_close();
@@ -424,8 +425,7 @@ impl ServerState {
         &mut self,
         window: WindowId,
         size: (u32, u32),
-        activated: bool,
-        maximized: bool,
+        (activated, maximized, resizing): (bool, bool, bool),
         tiled: Edges,
     ) {
         let Some(w) = self.window(window) else {
@@ -435,6 +435,7 @@ impl ServerState {
             s.size = Some((clamp_size(size.0), clamp_size(size.1)).into());
             set(&mut s.states, ToplevelState::Activated, activated);
             set(&mut s.states, ToplevelState::Maximized, maximized);
+            set(&mut s.states, ToplevelState::Resizing, resizing);
             set(&mut s.states, ToplevelState::TiledLeft, tiled.left);
             set(&mut s.states, ToplevelState::TiledRight, tiled.right);
             set(&mut s.states, ToplevelState::TiledTop, tiled.top);

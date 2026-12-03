@@ -397,6 +397,8 @@ pub struct TestClient {
     pub state: Option<smithay_client_toolkit::reexports::csd_frame::WindowState>,
     /// The size the last configure asked for (`None`: the client chooses).
     pub asked: (Option<u32>, Option<u32>),
+    /// Every configure: the size it asked for and whether it said the window is being resized.
+    pub history: Vec<(Option<u32>, Option<u32>, bool)>,
     /// Frame callbacks the server answered.
     pub frames_done: u32,
     /// The keyboard: whether it is focused here, keys (evdev code, pressed), the depressed modifier mask each key came with, and the mask now.
@@ -604,6 +606,8 @@ pub enum ToFloor {
         maximized: bool,
         /// Edges that touch a neighbour (`tiled_*`).
         tiled: Edges,
+        /// It is being resized by hand (`resizing`): more sizes follow quickly, until one without it.
+        resizing: bool,
     },
     /// Ask a window's client to close it (`xdg_toplevel.close`).
     Close(WindowId),

@@ -71,6 +71,9 @@ pub struct TestClient {
     pub state: Option<smithay_client_toolkit::reexports::csd_frame::WindowState>,
     /// The size the last configure asked for (`None`: the client chooses).
     pub asked: (Option<u32>, Option<u32>),
+    /// Every configure: the size it asked for and whether it said the
+    /// window is being resized.
+    pub history: Vec<(Option<u32>, Option<u32>, bool)>,
     /// Frame callbacks the server answered.
     pub frames_done: u32,
     /// The keyboard: whether it is focused here, keys (evdev code,
@@ -159,6 +162,7 @@ impl TestClient {
             configures: 0,
             state: None,
             asked: (None, None),
+            history: Vec::new(),
             frames_done: 0,
             keyboard_focus: false,
             keys: Vec::new(),
@@ -335,6 +339,13 @@ impl WindowHandler for TestClient {
             configure.new_size.0.map(|v| v.get()),
             configure.new_size.1.map(|v| v.get()),
         );
+        self.history.push((
+            self.asked.0,
+            self.asked.1,
+            configure
+                .state
+                .contains(smithay_client_toolkit::reexports::csd_frame::WindowState::RESIZING),
+        ));
         self.size = (
             configure.new_size.0.map_or(self.cfg.size.0, |v| v.get()),
             configure.new_size.1.map_or(self.cfg.size.1, |v| v.get()),

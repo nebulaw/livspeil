@@ -183,6 +183,7 @@ fn n03_a_configure_sizes_the_client_with_its_states() {
         activated: true,
         maximized: false,
         tiled: Edges::ALL,
+        resizing: false,
     });
     fx.until(|c| c.configures > before);
     assert_eq!(fx.client.asked, (Some(600), Some(400)));
@@ -206,6 +207,7 @@ fn n03_a_configure_sizes_the_client_with_its_states() {
         activated: false,
         maximized: true,
         tiled: Edges::default(),
+        resizing: false,
     });
     let before = fx.client.configures;
     fx.until(|c| c.configures > before);
