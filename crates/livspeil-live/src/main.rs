@@ -9,7 +9,10 @@ use std::process::ExitCode;
 use livspeil_desk::{Launch, Rect};
 use livspeil_live::{Blank, Live, RULES_TAG, load_rules, mount, rules_changed, rules_path};
 use livspeil_ui_core::{App, KEYMAP_FILE};
-use livspeil_ui_host_winit::{HostOptions, PaintRenderer, Titlebar, run};
+use livspeil_ui_host_winit::frame_stats::default_log_path;
+use livspeil_ui_host_winit::{
+    HostOptions, HudOptions, PaintRenderer, SurfaceOptions, Titlebar, run,
+};
 use livspeil_ui_paint::{FontSystem, PaintBridge};
 use livspeil_ui_theme::{ConfigKind, ConfigWatcher, config_dir};
 use livspeil_ui_widgets::Env;
@@ -39,10 +42,27 @@ fn main() -> ExitCode {
     }
     let mounted = mount(&mut app, &env, live, inset);
 
+    // Frame times on the real GPU: F3 shows them, F4 writes the log;
+    // `LIVSPEIL_HUD=1` starts with them shown.
+    let hud_visible =
+        std::env::var("LIVSPEIL_HUD").is_ok_and(|v| !matches!(v.as_str(), "" | "0" | "false"));
+    let log_path = default_log_path("live-frames.log");
+    if let Some(p) = &log_path {
+        eprintln!(
+            "livspeil-live: frame log: {} (F3 HUD, F4 dump)",
+            p.display()
+        );
+    }
     let mut options = HostOptions::default()
         .title("Livspeil")
         .size(f64::from(SIZE.0), f64::from(SIZE.1))
-        .titlebar(Titlebar::Hidden);
+        .titlebar(Titlebar::Hidden)
+        .frame_hud(HudOptions {
+            visible: hud_visible,
+            log_path,
+            ..HudOptions::default()
+        });
+    options.surface = SurfaceOptions::default().with_env(|k| std::env::var(k).ok());
     // Hot reload the desktop's rules and the UI's theme, motion and keymap.
     if let Some(ui) = config_dir() {
         let mut watcher = ConfigWatcher::new();

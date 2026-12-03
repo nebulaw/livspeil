@@ -344,7 +344,7 @@ and Left widen and narrow the focused window by 64 px, mod+Ctrl+Shift+Down
 and Up make it taller and shorter (they move its right or bottom edge; on
 a tile, that split). Holding a key repeats only moves, focus moves,
 resizes and mod+[ / mod+]; the rest happens once per press. A key that
-cannot do anything bumps the window a little.
+cannot do anything bumps the workspace a little.
 
 Tiling and workspaces: mod+L switches the shown workspace between floating
 and tiled (Hyprland's dwindle: each new window splits the focused one),

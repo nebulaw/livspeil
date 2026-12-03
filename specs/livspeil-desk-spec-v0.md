@@ -283,9 +283,10 @@ and `desk.workspace.next` / `prev`; every other action happens once per
 press, so holding mod+F or mod+Q does not flip or close again and again.
 A key whose action is refused, or that should move the focused window and
 leaves it where it was (a tile with nothing that way, an edge at its
-limit), bumps that window about 8 px toward the key's direction (sideways
-when it has none) and springs back without overshoot: not on a repeat,
-not under Reduce Motion, and not when the refusal is told in words.
+limit), bumps the whole shown workspace about 8 px toward the key's
+direction (sideways when it has none) and springs back without overshoot,
+on the `workspaces` scope: not on a repeat, not during a switch, not
+under Reduce Motion, and not when the refusal is told in words.
 
 ## 9. The window frame
 
@@ -319,8 +320,8 @@ another's frame and every window looks alike.
 - The focused window's frame is visibly distinct by colour only (its edge
   and title; the title keeps one weight, so nothing reflows), changing
   with a Micro transition. Frames are neutral (D84): dark elevation
-  shadows, a 1 px top highlight inside, the `edge.focused` and
-  `edge.unfocused` hairlines. The buttons light a step more and give to
+  shadows and the `edge.focused` and `edge.unfocused` hairlines, one
+  colour all round (a lighter top line was tried and dropped). The buttons light a step more and give to
   95% when pressed.
 - A window that asks for attention has a 6 px neutral dot before its
   title, fading in, gone as soon as it takes the focus. A hidden

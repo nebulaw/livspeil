@@ -297,8 +297,7 @@ pub(crate) fn window(
             move |s: Semantics| s.label(name)
         })
         .child(title_bar)
-        .child(body)
-        .child(top_highlight(radius, colors.top_highlight));
+        .child(body);
     if !interactive {
         return frame.child(buttons(id, false, filled, shared, theme));
     }
@@ -316,23 +315,6 @@ pub(crate) fn window(
     }
     // Last, so the buttons are above the resize handles where they meet.
     frame.child(buttons(id, true, filled, shared, theme))
-}
-
-/// A faint line along the inside of the frame's top edge, between the
-/// rounded corners.
-fn top_highlight(radius: f32, color: Color) -> Element {
-    use livspeil_ui_layout::style::{Dimension, LengthPercentageAuto, Position};
-    div()
-        .key("top-highlight")
-        .hit_test(false)
-        .bg(color)
-        .style(move |s| {
-            s.position = Position::Absolute;
-            s.inset.top = LengthPercentageAuto::length(0.0);
-            s.inset.left = LengthPercentageAuto::length(radius);
-            s.inset.right = LengthPercentageAuto::length(radius);
-            s.size.height = Dimension::length(1.0);
-        })
 }
 
 /// The overlay that marks a tile as where a dragged tile would go: shown
@@ -465,26 +447,34 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
             // Dropped on another tile, it trades places; elsewhere it goes
             // back. Either way it carries the pointer's speed.
             shared.set_target(cx, None);
-            {
-                let mut stage = shared.stage.borrow_mut();
-                stage.motion.release(cx, id, ev.velocity, Origin::Pointer);
-                if other.is_some() {
-                    stage.released.insert(id);
-                }
-            }
             if let Some(other) = other {
                 let _ = command(live, cx, Command::Swap(id, other));
+            }
+            let placed = live.read(cx).desktop().surface(id).map(Surface::rect);
+            {
+                let mut stage = shared.stage.borrow_mut();
+                match placed {
+                    Some(rect) => {
+                        stage
+                            .motion
+                            .settle(cx, id, rect, ev.velocity, Origin::Pointer);
+                    }
+                    None => stage.motion.release(cx, id, ev.velocity, Origin::Pointer),
+                }
             }
             shared.drive(cx);
         }
         DragPhase::End => {
-            // A floating window stays where it was let go.
-            shared
-                .stage
-                .borrow_mut()
-                .motion
-                .release(cx, id, Vec2::ZERO, Origin::Command);
+            // A floating window stays where it was let go: the move is
+            // made first, so nothing springs towards where it was before.
             let _ = command(live, cx, Command::Move { surface: id, to });
+            let placed = live.read(cx).desktop().surface(id).map(Surface::rect);
+            if let Some(rect) = placed {
+                let mut stage = shared.stage.borrow_mut();
+                stage
+                    .motion
+                    .settle(cx, id, rect, Vec2::ZERO, Origin::Command);
+            }
             shared.drive(cx);
         }
         DragPhase::Cancel => {
@@ -632,8 +622,13 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
             }
         }
         DragPhase::End => {
-            shared.stage.borrow_mut().motion.release_all(cx);
             let _ = command(live, cx, Command::Place { surface: id, rect });
+            let desktop = live.read(cx).desktop();
+            let placed: Vec<(SurfaceId, Rect)> =
+                desktop.stack().map(|s| (s.id(), s.rect())).collect();
+            shared.stage.borrow_mut().motion.settle_all(cx, |s| {
+                placed.iter().find(|(p, _)| *p == s).map(|(_, r)| *r)
+            });
             shared.drive(cx);
         }
         DragPhase::Cancel => {

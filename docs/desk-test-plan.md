@@ -246,13 +246,15 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J41 | Hold mod+F, mod+Q, mod+V, mod+Enter (repeats); hold mod+Shift+Right, mod+Ctrl+Shift+Down, mod+] | Fill, close, float and open happen once; moves, resizes and workspace steps repeat |
 | J42 | Open windows on a tiled 640 by 420 workspace until it is full, three more times; a program asking for three more | One notice "Maximum number of windows in tiling mode reached", not stacked, no bump; it goes by itself; the program's refused request is told the same |
 | J43 | `rules.toml` with an error, another error, then fixed; an error read before the first window | A notice with the line and column that stays; replaced by the new error (one notice); gone with the fix; shown as soon as the desktop is |
-| J44 | mod+Shift+Left on a filled window; mod+7 with no workspace 7; a repeat; mod+Shift+Right on the right tile; again under Reduce Motion | It bumps about 8 px left and springs back exactly, no overshoot; sideways for mod+7; nothing on a repeat; a tile with nothing that way bumps; nothing under Reduce Motion |
+| J44 | mod+Shift+Left on a filled window; mod+7 with no workspace 7; a repeat; mod+Shift+Right on the right tile; again under Reduce Motion | The whole shown workspace (every window on it) bumps about 8 px left and springs back exactly, no overshoot; sideways for mod+7; nothing on a repeat; a tile with nothing that way bumps, the other tile with it; nothing under Reduce Motion |
 | J45 | Three workspaces, mod+L; 32 workspaces; then 480 px wide; with the macOS inset | The dots are centred and do not move when the label changes; the label sits beside them; dots stay 6 by 6; "32 / 32" when they do not fit; clear of the traffic lights |
 | J46 | A program's second window (not focused); then focusing it; a rule sends a window to workspace 2 | A 6 px dot before its title, fading in; gone at once when it takes the focus; the focused window has none; dot 2 of the strip is a ring until workspace 2 is shown |
 | J47 | Drag a tile over its neighbour, then drop it | The neighbour's overlay fades in, and only when the target changes (no view drawn while it moves); the dragged tile at 0.9 opacity; fades out after the drop, tiles traded, opacity 1 |
 | J48 | mod+Ctrl+Shift+Right, Left, Down, Up; then on a left tile | 64 px wider, back, 64 px taller, back; the tile's split moves and its neighbour follows |
 | J49 | Press and hold Close, release elsewhere | Close at 95% scale while pressed, back to 100%; no click |
 | J50 | Goldens (`tests/goldens.rs`, `goldens/*.png`): focused and unfocused frames, a cut title, the attention dot; the arrange menu; the strip with 3 and 32 workspaces (dots and count); a notice | The pictures match |
+| J51 | Drag a floating window by its title bar and let go; then drag its right edge and let go | On every frame after letting go it is exactly where it was let go: it does not dip back toward where it was before |
+| J52 | Two workspaces, the second shown with a window; remove it (mod+Shift+N) | The first slides back in from the left; the removed one's window stays where it was seen and then glides to its place in the first |
 
 A window's still copy on its way out is named `leaving:<title>`, so tests
 can tell it from the window; workspace groups are `workspace:<n>`. J17 was
@@ -361,6 +363,22 @@ Frame round (2026-12-03): the owner's M06 and M10 notes and the measured
 problems (a 256-byte title put Close about 930 px outside its window; the
 top-right resize corner covered Close's top right 8 by 8) are J37 to J50.
 M10's notice is now in Live (J43); M19 to M27 are the frame round's feel.
+
+After the owner tried the frame round (2026-12-03):
+
+- The top of each frame was a different colour (a 1 px highlight line):
+  removed, the edge is one colour all round again.
+- A floating window let go after a drag sprang back about 18 px and
+  returned: the drop started a spring toward the old place before the
+  move was made. Now the move is made first and the window settles where
+  it lands; tile drops and resize ends take the same path (J51).
+- Removing the shown workspace did not slide: the neighbour now slides
+  back in, carrying the removed one's windows from where they were seen
+  (J52).
+- A refused key bumps the whole shown workspace, not only the focused
+  window (J44).
+- Live now has the frame HUD (F3) and frame log (F4) for frame times on
+  the real GPU.
 
 Not covered by anything yet: the GPU's pixels (the J50 goldens are the CPU
 reference renderer), keys on Linux (Super), screen readers on the frame
