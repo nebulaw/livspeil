@@ -911,6 +911,8 @@ pub struct KeyEvent {
     pub pressed: bool,
     /// Auto-repeat.
     pub repeat: bool,
+    /// The key's place on the keyboard as the platform numbers it, when the host knows it (on Linux the evdev code, on macOS the virtual key code).
+    pub scancode: Option<u32>,
 }
 impl KeyEvent {
     /// The keystroke of this event.

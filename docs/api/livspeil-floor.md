@@ -392,6 +392,22 @@ pub struct TestClient {
     pub closed: bool,
     pub decoration_mode: Option<DecorationMode>,
     pub frames_drawn: u32,
+    /// Configures received, and the states of the last one.
+    pub configures: u32,
+    pub state: Option<smithay_client_toolkit::reexports::csd_frame::WindowState>,
+    /// The size the last configure asked for (`None`: the client chooses).
+    pub asked: (Option<u32>, Option<u32>),
+    /// Frame callbacks the server answered.
+    pub frames_done: u32,
+    /// The keyboard: whether it is focused here, keys (evdev code, pressed) and the depressed modifier mask.
+    pub keyboard_focus: bool,
+    pub keys: Vec<(u32, bool)>,
+    pub mods_depressed: u32,
+    /// The pointer: whether it is over the window, where, buttons (code, pressed) and the sum of vertical scrolling.
+    pub pointer_focus: bool,
+    pub pointer_at: (f64, f64),
+    pub buttons: Vec<(u32, bool)>,
+    pub scrolled: f64,
 }
 // (and private fields)
 impl TestClient {
@@ -400,8 +416,30 @@ impl TestClient {
         conn: &Connection,
         cfg: ClientConfig,
     ) -> Result<(TestClient, EventQueue<TestClient>), ClientError>;
+    /// Retitle the window.
+    pub fn set_title(&mut self, title: &str);
+    /// Draw again now, at the current size.
+    pub fn draw_now(&mut self, qh: &QueueHandle<TestClient>);
+    /// Whether the seat was bound.
+    pub fn has_seat(&self) -> bool;
+    /// A buffer of `width` by `height` with `stride` from a pool of `pool_size` bytes over `file`: the way to hand the server a bad buffer on purpose.
+    pub fn raw_buffer(
+        &self,
+        qh: &QueueHandle<TestClient>,
+        file: &std::fs::File,
+        pool_size: i32,
+        width: i32,
+        height: i32,
+        stride: i32,
+    ) -> wl_buffer::WlBuffer;
+    /// Attach `buffer` to the window and commit.
+    pub fn attach(&mut self, buffer: &wl_buffer::WlBuffer, width: i32, height: i32);
 }
-// impl Debug, CompositorHandler, OutputHandler, ShmHandler, WindowHandler, ProvidesRegistryState
+// impl Debug, CompositorHandler, OutputHandler, ShmHandler, WindowHandler, Dispatch, ProvidesRegistryState
+
+/// User data of the buffers and pools a test makes from its own file.
+#[derive(Debug, Clone, Copy)]
+pub struct Raw;
 
 /// Failure to set the fixture client up.
 #[derive(Debug)]
@@ -434,6 +472,237 @@ pub type NestedError = BackendError;
 
 /// Run the nested compositor until the window is closed (or the benchmark or screenshot finishes).
 pub fn run(opts: Options) -> Result<(), NestedError>;
+```
+
+## `server`
+
+```rust
+/// The longest side of a buffer the server accepts, in pixels.
+pub const MAX_SIDE: i32 = 8192;
+
+/// A window's picture: `width` by `height` pixels, rows packed, each pixel R, G, B, A in gamma-encoded sRGB with premultiplied alpha (what `wl_shm`'s ARGB8888 holds, in another byte order).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// `width * height * 4` bytes.
+    pub pixels: Vec<u8>,
+}
+// impl Debug
+
+/// A toplevel window of a client, numbered by the server from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WindowId(pub u64);
+
+/// A client connection, numbered by the server from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClientKey(pub u64);
+
+/// What the server tells Live.
+#[derive(Debug)]
+pub enum FromFloor {
+    /// A toplevel showed its first picture (it is mapped).
+    Opened {
+        /// The window.
+        window: WindowId,
+        /// Its client.
+        client: ClientKey,
+        /// Its title (may be empty).
+        title: String,
+        /// Its application id (may be empty).
+        app_id: String,
+        /// Its size.
+        size: (u32, u32),
+        /// Smallest size it accepts.
+        min: (u32, u32),
+        /// Largest size it accepts.
+        max: (u32, u32),
+    },
+    /// A mapped window has a new title.
+    Retitled {
+        /// The window.
+        window: WindowId,
+        /// The title.
+        title: String,
+    },
+    /// A mapped window has a new application id.
+    AppId {
+        /// The window.
+        window: WindowId,
+        /// The id.
+        app_id: String,
+    },
+    /// A window committed a new picture (its window geometry only).
+    Picture {
+        /// The window.
+        window: WindowId,
+        /// The pixels, copied out of the client's memory.
+        picture: Picture,
+    },
+    /// A window asks for the person's attention (`xdg_activation`).
+    Attention(WindowId),
+    /// A window is gone: its client destroyed or unmapped it.
+    Closed(WindowId),
+    /// A client disconnected (or was disconnected); its windows were closed before.
+    Disconnected(ClientKey),
+    /// The server stopped and will send nothing more.
+    Stopped(String),
+}
+
+/// Which edges of a window touch a neighbour or the area's edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Edges {
+    /// Left edge.
+    pub left: bool,
+    /// Right edge.
+    pub right: bool,
+    /// Top edge.
+    pub top: bool,
+    /// Bottom edge.
+    pub bottom: bool,
+}
+impl Edges {
+    /// All four.
+    pub const ALL: Edges = Edges {
+        left: true,
+        right: true,
+        top: true,
+        bottom: true,
+    };
+}
+
+/// Modifiers held with a key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    /// Shift.
+    pub shift: bool,
+    /// Control.
+    pub ctrl: bool,
+    /// Alt.
+    pub alt: bool,
+    /// Super (logo).
+    pub logo: bool,
+}
+
+/// What Live tells the server.
+#[derive(Debug)]
+pub enum ToFloor {
+    /// Give a window this size (logical pixels, its content without Live's frame) and these states.
+    Configure {
+        /// The window.
+        window: WindowId,
+        /// Width and height.
+        size: (u32, u32),
+        /// It has the keyboard focus.
+        activated: bool,
+        /// It fills the workspace (`maximized`).
+        maximized: bool,
+        /// Edges that touch a neighbour (`tiled_*`).
+        tiled: Edges,
+    },
+    /// Ask a window's client to close it (`xdg_toplevel.close`).
+    Close(WindowId),
+    /// Give the keyboard to a window, or take it from one: a window that is not focused loses the keyboard only if it has it, so the order of two windows' messages does not matter.
+    KeyboardFocus {
+        /// The window.
+        window: WindowId,
+        /// Whether it has the focus now.
+        focused: bool,
+    },
+    /// The pointer is at (`x`, `y`) in the window's content (logical pixels from its top-left corner; outside it during a press).
+    PointerMotion {
+        /// The window.
+        window: WindowId,
+        /// Across.
+        x: f64,
+        /// Down.
+        y: f64,
+    },
+    /// The pointer left every window.
+    PointerLeave,
+    /// A pointer button (evdev code, `0x110` is the left one).
+    PointerButton {
+        /// The button.
+        button: u32,
+        /// Pressed or released.
+        pressed: bool,
+    },
+    /// Scrolling in logical pixels (positive is right and down), with wheel steps in 120ths when it came from a wheel.
+    PointerAxis {
+        /// Across.
+        x: f64,
+        /// Down.
+        y: f64,
+        /// Wheel steps across and down, in 120ths of a step.
+        steps: Option<(i32, i32)>,
+    },
+    /// A key (evdev code) pressed or released, with the modifiers held.
+    Key {
+        /// The evdev code.
+        code: u32,
+        /// Pressed or released.
+        pressed: bool,
+        /// The modifiers.
+        mods: Mods,
+    },
+    /// Live drew a frame showing this window: its frame callbacks are done, so its client may draw again.
+    FrameDone(WindowId),
+    /// The output's size in logical pixels.
+    Output {
+        /// Width.
+        width: i32,
+        /// Height.
+        height: i32,
+    },
+    /// Serve a client connected over `stream` (tests, or a launcher that made the socket pair itself).
+    AddClient(UnixStream),
+    /// Stop.
+    Shutdown,
+}
+
+/// How to start the server.
+#[derive(Clone, Copy, Debug)]
+pub struct ServerOptions {
+    /// The output's size in logical pixels.
+    pub output: (i32, i32),
+    /// Listen on a socket in `XDG_RUNTIME_DIR` (`wayland-N`).
+    pub listen: bool,
+}
+// impl Default
+
+/// Why the server did not start.
+#[derive(Debug)]
+pub struct ServerError(pub String);
+// impl Display, Error
+
+/// Sends messages to the server.
+#[derive(Clone, Debug)]
+pub struct FloorSender(_);
+// (and private fields)
+impl FloorSender {
+    /// Send `message`.
+    pub fn send(&self, message: ToFloor);
+}
+
+/// The running server.
+#[derive(Debug)]
+pub struct Server { /* private fields */ }
+impl Server {
+    /// Start the server on a thread of its own.
+    pub fn start(
+        options: ServerOptions,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<(Server, mpsc::Receiver<FromFloor>), ServerError>;
+    /// The socket's name for `WAYLAND_DISPLAY` (`wayland-N`), when it listens.
+    pub fn socket_name(&self) -> Option<&str>;
+    /// A sender for messages to the server.
+    pub fn sender(&self) -> FloorSender;
+    /// Send `message`.
+    pub fn send(&self, message: ToFloor);
+}
+// impl Drop
 ```
 
 ## `tty`

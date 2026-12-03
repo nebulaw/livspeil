@@ -24,6 +24,7 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 - `livspeil_ui_render::BlurPath`
 - `livspeil_ui_render::BlurSupport`
 - `accesskit_winit`
+- `wgpu`
 - `winit`
 
 ```rust
@@ -147,11 +148,13 @@ impl<R: SceneRenderer> Host<R> {
 }
 // impl Debug, ApplicationHandler
 
-/// User events of the host's event loop: requests from the platform accessibility adapter.
+/// User events of the host's event loop: requests from the platform accessibility adapter, and wakes from other threads.
 #[derive(Debug)]
 pub enum HostEvent {
     /// An `accesskit_winit` event (initial tree request, action request, deactivation).
     Accessibility(accesskit_winit::Event),
+    /// A [`Waker`](crate::Waker) was woken: run the wake hook.
+    Wake,
 }
 // impl From
 
@@ -215,6 +218,8 @@ pub struct HostOptions {
     pub close_requested: Option<CloseHook>,
     /// Draws the pictures of surfaces; without one they show their placeholder.
     pub surfaces: Option<Surfaces>,
+    /// Runs on the UI thread after its [`Waker`](crate::Waker) was woken.
+    pub on_wake: Option<WakeHook>,
 }
 impl HostOptions {
     /// Set the title.
@@ -239,6 +244,12 @@ impl HostOptions {
     ) -> Self;
     /// Draw the pictures of surfaces with `source`.
     pub fn surfaces(mut self, source: impl SurfaceSource + 'static) -> Self;
+    /// Run `f` on the UI thread whenever `waker` was woken, from any thread (see [`Waker`](crate::Waker)).
+    pub fn on_wake(
+        mut self,
+        waker: &crate::Waker,
+        f: impl FnMut(&mut App) + 'static,
+    ) -> Self;
     /// Turn on the frame HUD (F3 shows or hides it, F4 dumps the frame log).
     pub fn frame_hud(mut self, hud: HudOptions) -> Self;
     /// Watch config files with `watcher`.
@@ -514,6 +525,30 @@ pub trait SurfaceSource {
         request: SurfaceRequest,
     ) -> Option<wgpu::TextureView>;
 }
+
+/// Run on the UI thread after [`Waker::wake`].
+pub struct WakeHook { /* private fields */ }
+impl WakeHook {
+    /// `hook` runs after `waker` was woken.
+    pub fn new(waker: &Waker, hook: impl FnMut(&mut App) + 'static) -> Self;
+    /// Run the hook (the host does this; public for custom event loops and tests).
+    pub fn run(&mut self, app: &mut App);
+}
+// impl Debug
+
+/// Wakes the host's event loop from any thread.
+#[derive(Clone, Default)]
+pub struct Waker(_);
+// (and private fields)
+impl Waker {
+    /// A waker not yet tied to a host.
+    pub fn new() -> Self;
+    /// Ask the host to run its wake hook soon.
+    pub fn wake(&self);
+    /// Whether a wake is waiting to be handled.
+    pub fn is_pending(&self) -> bool;
+}
+// impl Debug
 ```
 
 ## `frame_stats`
@@ -887,6 +922,9 @@ pub fn named_key(key: keyboard::NamedKey) -> Option<Key>;
 
 /// The US-layout character of a physical key (letters lowercase), used for shortcuts when the layout or Option/Alt turns the logical key into another character (`alt-a` is `å` on a Mac; `ctrl-ф` on a Russian layout should still match `ctrl-a`)...
 pub fn physical_char(code: KeyCode) -> Option<char>;
+
+/// The platform's code for the key's place on the keyboard (on Linux the evdev code, the XKB keycode minus 8), when winit knows it.
+pub fn scancode(physical: PhysicalKey) -> Option<u32>;
 
 /// The core key for a key event: named keys map directly; character keys use the logical character, unless a shortcut modifier (Ctrl, Alt, Cmd) is held and the logical character is not ASCII, in which case the physical key's US-layout characte...
 pub fn key(

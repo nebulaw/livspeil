@@ -18,6 +18,7 @@ Also here, listed in their own module below:
 - `client::Blank`
 - `client::Client`
 - `client::ClientEvent`
+- `client::Configure`
 - `client::Outbox`
 - `live::Live`
 
@@ -55,7 +56,7 @@ pub fn rules_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent);
 
 ```rust
 /// What a client is told about its own windows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ClientEvent {
     /// A window it asked for is open.
     Opened(SurfaceId),
@@ -63,6 +64,21 @@ pub enum ClientEvent {
     CloseRequested(SurfaceId),
     /// This window is gone.
     Closed(SurfaceId),
+    /// How this window is shown now: told when it opens and whenever its size, state or focus changes.
+    Configure(SurfaceId, Configure),
+}
+
+/// How a window is shown, as its client needs to know.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Configure {
+    /// The size of its content: its rect without the frame's title bar.
+    pub size: Size,
+    /// It has the keyboard focus.
+    pub focused: bool,
+    /// It fills the workspace.
+    pub filled: bool,
+    /// It is a tile of a tiling layout.
+    pub tiled: bool,
 }
 
 /// The requests a client sends back.
@@ -82,6 +98,14 @@ pub trait Client {
     fn event(&mut self, event: ClientEvent, out: &mut Outbox);
     /// What it shows inside the window `surface`, below the frame.
     fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
+    /// Messages for it arrived from outside (another thread or process): send what they ask for.
+    fn poll(&mut self, _out: &mut Outbox);
+    /// The desktop's answers to the requests it just sent, in order.
+    fn answered(&mut self, _answers: &[Result<Reply, Refused>]);
+    /// A key for its focused window `surface`, which Live's own keys did not take.
+    fn key(&mut self, _surface: SurfaceId, _key: &KeyEvent) -> bool;
+    /// The pointer moved on the desktop: called once before the content under it sees the move (`before`), and once after.
+    fn pointer_moved(&mut self, _before: bool);
 }
 
 /// A client with one empty window, which closes when asked.
@@ -118,6 +142,75 @@ impl Live {
     pub fn command(&mut self, command: Command) -> Result<(), Refused>;
     /// What the client of `surface` shows in it, or what is shown instead when that client failed.
     pub fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
+    /// Messages arrived for the client `id` from outside: let it send what they ask for, then carry the desktop's events.
+    pub fn poll(&mut self, id: ClientId);
+    /// The client `id` is gone (its program quit or was cut off): its windows close without asking it.
+    pub fn disconnect(&mut self, id: ClientId);
+    /// A key Live's own keys did not take: the focused window's client may take it.
+    pub fn key(&mut self, key: &KeyEvent) -> bool;
+    /// The pointer moved on the desktop: every client hears of it before (`before`) and after the content under it saw the move.
+    pub fn pointer_moved(&mut self, before: bool);
 }
 // impl Debug
+```
+
+## `nested`
+
+Also re-exported here, not expanded (from another crate, or made by a macro):
+
+- `livspeil_floor::server`
+
+```rust
+/// Programs started for the nested desktop; stopped when it closes.
+#[derive(Debug, Default)]
+pub struct Children(_);
+// (and private fields)
+impl Children {
+    /// Start `cmd` through `sh -c` as a client of the socket `socket`: `WAYLAND_DISPLAY` is set to it, and the parent's display (`WAYLAND_SOCKET`, `DISPLAY` for X11) is removed so the program cannot open on the desktop Live runs in.
+    pub fn spawn(&mut self, cmd: &str, socket: &str) -> std::io::Result<()>;
+}
+// impl Drop
+
+/// Live's side of the Floor: reads its messages and routes them.
+pub struct Nested { /* private fields */ }
+impl Nested {
+    /// Start the Floor for the desktop `live`; `wake` is called from the Floor's thread whenever it sent something ([`Nested::pump`] reads it).
+    pub fn start(
+        app: &App,
+        live: Model<Live>,
+        options: ServerOptions,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Nested, ServerError>;
+    /// The socket's name for `WAYLAND_DISPLAY`.
+    pub fn socket_name(&self) -> Option<&str>;
+    /// A sender for messages to the Floor.
+    pub fn sender(&self) -> FloorSender;
+    /// Where pictures wait for the host; give it [`Pictures`] over it.
+    pub fn pictures(&self) -> Pictures;
+    /// The pictures waiting, to read.
+    pub fn store(&self) -> Rc<RefCell<Store>>;
+    /// Whether the Floor stopped.
+    pub fn is_stopped(&self) -> bool;
+    /// Read every message the Floor sent and carry it out.
+    pub fn pump(&mut self, app: &mut App);
+}
+// impl Debug
+
+/// The latest picture of each Wayland window, until the host draws it.
+#[derive(Debug)]
+pub struct Store { /* private fields */ }
+impl Store {
+    /// The size of the picture waiting for `window`, if one is.
+    pub fn waiting(&self, window: WindowId) -> Option<(u32, u32)>;
+    /// Whether `window` has had a picture and is not gone.
+    pub fn has(&self, window: WindowId) -> bool;
+    /// Take the picture waiting for `window`.
+    pub fn take(&mut self, window: WindowId) -> Option<Picture>;
+    /// A frame showed `window`: its client may draw again.
+    pub fn shown(&self, window: WindowId);
+}
+
+/// Draws the pictures of Wayland windows for the host: each committed picture is uploaded once (`queue.write_texture`) into a texture of its own on the UI's device.
+pub struct Pictures { /* private fields */ }
+// impl Debug, SurfaceSource
 ```
