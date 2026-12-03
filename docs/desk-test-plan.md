@@ -200,6 +200,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J19 | An app that crashes while drawing, or while asked to close | Its window says it stopped responding; one press of close closes it |
 | J20 | `rules.toml` changes, breaks, is removed                   | Applied; the last good rules stay; no rules                         |
 | J21 | Fill a window, and tile a filled one | Mid-motion the title bar is 36 px high and as wide as the window: nothing squashes or balloons |
+| J22 | Resize the Live window, with no click or key after | The desktop takes the new size and the tiles lay out again in the same frame |
 
 ## Z. Guarantees under random use
 
@@ -264,6 +265,11 @@ Follow-up to the notes above (2026-12-03):
   evenly, which keeps proportions.
 - M12 (floating places lost after tiling): fixed. A window remembers where
   it last floated and returns there (G12, G17, H12).
+- M12, second note (resizing the Live window changed nothing until a
+  click inside): fixed in the UI core, not in Live. A view that reads the
+  window size while rendering is now subscribed to it and renders again
+  when the window is resized. Menus, toasts and the widget overlay read it
+  the same way and had the same gap (J22).
 - M03 (wrap on or off), M10 (errors as system notifications), M11 (any
   number of windows per workspace, kept at a usable size with layers):
   planned in the spec, section 10, "Later".

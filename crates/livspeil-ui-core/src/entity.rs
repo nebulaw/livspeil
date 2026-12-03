@@ -7,6 +7,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 
+use livspeil_ui_layout::Size;
 use livspeil_ui_theme::{MotionConfig, Theme};
 
 use crate::app::App;
@@ -310,6 +311,13 @@ impl<V: Render> ViewContext<'_, V> {
     /// do not need a pointer event to learn it.
     pub fn layout_bounds(&mut self) -> Option<livspeil_ui_layout::Rect> {
         self.app.watch_layout(self.id)
+    }
+
+    /// The viewport size in logical pixels. Calling it subscribes the
+    /// view to the viewport: when the window is resized the view renders
+    /// again in that frame, without waiting for an input event.
+    pub fn viewport(&mut self) -> Size {
+        self.app.watch_viewport(self.id)
     }
 
     /// The motion configuration.
