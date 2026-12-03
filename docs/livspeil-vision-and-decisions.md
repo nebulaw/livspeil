@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Livspeil: Vision, Decisions, Roadmap (hub)
 
-Status: living doc. Rev 19 (2026-11-29). This repository copy is the source of truth. Details live in the specs:
+Status: living doc. Rev 20 (2026-12-04). This repository copy is the source of truth. Details live in the specs:
 - `livspeil-kernel-spec-v0.md` (kernel as built, v0.3)
 - `livspeil-dream-spec-v0.md` (Dream Mode app, first slice)
 - `livspeil-viewport-spec-v0.md` (3D viewport; accepted)
@@ -203,7 +203,7 @@ The `CLA` workflow stayed on.
 4. Bevy churn.
 5. Floor renderer choice.
 6. Third-party app menus/titlebars inconsistent.
-7. DMA-BUF window textures in wgpu.
+7. DMA-BUF window textures in wgpu: built (D91) and checked headless on the RTX 5070 Ti; queue family ownership and image layouts are not followed (fine on NVIDIA, a risk on AMD and Intel), and implicit sync is unproven on NVIDIA.
 8. Scope and asset art cost.
 9. License hygiene (CLA friction; MPL/GPL boundary for published Charms).
 10. Golden-image nondeterminism across GPUs (CI uses lavapipe; GPU tests are serialized after a parallel-device crash).
@@ -216,6 +216,31 @@ The `CLA` workflow stayed on.
 17. Kernel complexity is substantial; keep the randomized differential tests as the safety net for every scheduler change.
 18. Upstream Taffy 0.16 bugs worked around locally; re-check on each Taffy upgrade and report upstream.
 19. Usage limits interrupt parallel agents; mitigated by small tracks, resuming agents, and committing early.
+
+## Live Mode: open items
+Where nested Live (`livspeil wake --nested`, D86 to D91) stands, so that nothing found while building it is lost. Details: `docs/app-pictures.md` (how app pictures reach the screen, compared with Hyprland), `specs/livspeil-desk-spec-v0.md` (slices N1, N1b, N2), `docs/desk-test-plan.md` (rows M and N).
+
+**Waiting for the owner to try in a real window** (rows of `docs/desk-test-plan.md`):
+- M39 to M41, the picture path (D90): CPU use while typing in foot, resizing alacritty fast, a monitor at scale 1.5 (optional).
+- M42 to M44, GPU apps (D91): alacritty's CPU use in `top`, `vkcube --wsi wayland` naming the NVIDIA GPU, `gtk4-demo` drawing on the GPU and resizing.
+
+**Risks**
+1. Implicit sync on NVIDIA is unproven: a commit waits until the app's DMA-BUF polls readable, which needs the driver to attach its fence. Flicker, torn or half-drawn frames in alacritty or vkcube would mean it does not; the fix is N2b.
+2. `livspeil-gpu-interop` does not acquire imported images from `VK_QUEUE_FAMILY_FOREIGN_EXT` and takes them as already in the sampled layout. NVIDIA needs neither; only single-plane (uncompressed) layouts are offered, which keeps AMD and Intel mostly safe, but they are untested.
+3. One whole picture per shared-memory window stays in memory (up to 256 MB for an 8192 by 8192 window); a client can make many. No budget yet.
+
+**Next work, in order**
+1. N2b explicit sync: `linux-drm-syncobj-v1` in the Floor (Smithay's `drm_syncobj`): a commit waits on its acquire point, the release point is signalled when Live gives the buffer back.
+2. A snapshot for closing: a closing Wayland window animates out empty; keep its last texture for the close animation, as Hyprland does.
+3. `wp_presentation`, `fifo-v1`, `commit-timing-v1`, for video and games.
+4. Multi-plane formats (video, NV12) in `livspeil-gpu-interop`.
+5. What N1 left out: popups and menus (dismissed at once now), subsurfaces, the app's own cursor, clipboard between apps, size limits, moves and resizes asked by the app, fullscreen asked by the app, layer-shell, XWayland.
+6. In `--session` (not started): DRM/KMS output, output damage tracking, direct scanout of a full-screen window, VRR, tearing control.
+7. From the desk spec's Later list: Motion Jump (one setting for all motion), workspace wrap, L5 layers and grids, L6 Shell.
+
+**Decisions for the owner**
+1. During size animations, stretch an app's picture to the animated size (as Hyprland does) or keep it at its own size with an empty strip until the app redraws (now)?
+2. A memory budget for pictures (risk 3): how much, and what happens past it?
 
 ## Open questions, round 15
 1. What must the Floor do before it can replace Hyprland (D68)? To be specified when it starts. A first list: native and XWayland apps (terminal, browser, editor), keyboard layouts and shortcuts, multiple monitors at their refresh rate, NVIDIA, clipboard, screen lock, screenshots and screen sharing, notifications, and always a way back to Hyprland. Its TTY build has never set a display mode.
