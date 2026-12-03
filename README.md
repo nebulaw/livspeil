@@ -335,7 +335,8 @@ resize. A title too long for its bar is cut with an ellipsis and shown
 whole when hovered; a dot before the title marks a window asking for
 attention.
 
-Keys use Option on macOS and Super on Linux (`mod`): mod+Enter opens
+Keys use Alt, Option on a Mac keyboard (`mod`), on macOS and Linux alike;
+Super stays with the desktop Live runs in. mod+Enter opens
 another window, mod+F fills or restores, mod+Q closes, mod+arrows move the
 focus to the nearest window that way, mod+Shift+arrows move the window,
 mod+Tab and mod+Shift+Tab cycle, mod+Ctrl+Left/Right take a half,

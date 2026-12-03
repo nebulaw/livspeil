@@ -1,0 +1,70 @@
+<!--
+SPDX-FileCopyrightText: 2026 Livspeil contributors
+SPDX-License-Identifier: CC-BY-4.0
+-->
+
+# Design rules
+
+The owner's taste, as rules with their reasons. Read this before building or
+changing UI. Numbered decisions (D...) are in
+`docs/livspeil-vision-and-decisions.md`; this file holds what applies across
+components.
+
+## Color
+
+- **Neutral UI has chroma 0: surfaces, windows, frames, the desktop, the
+  accent, the focus ring, edges and highlighted rows. Never lighten the dark
+  ramp toward grey, never give neutral UI a hue.** Colour is only for danger,
+  warning and success, port types in the node canvas, and what authors
+  choose (D84). Marks drawn on the accent use `on_color`, never a fixed
+  white.
+  Why: defaults are black or near black, not tinted.
+  <!-- 2026-12-03: "colors by default should be black or near black colors, not tinted colors at all"; "accent color should move to that neutral colors" -->
+
+- **A highlighted row in a menu, select, picker or list uses the
+  `row_highlight` colour role (`highlight.row` in `theme.toml`), never the
+  accent. The row's text keeps its colour.**
+  Why: the accent is near white in dark mode, so an accent row reads as a
+  white bar that does not sit in the scheme.
+  <!-- 2026-12-03: "that context menu has also whitish highlighting on hovering item that does not really sits in this dark mode" -->
+
+## Motion
+
+- **A new input never waits for a running animation. It takes over at once:
+  the motion jumps to the new state, or retargets from where it is seen.
+  Nothing is queued behind an animation in progress.** Which of the two
+  (jump, or continue from the current position) is one setting for all
+  motion, "Motion Jump", planned in `specs/livspeil-desk-spec-v0.md`
+  ("Later"); until it exists, a workspace switch during a slide jumps.
+  Why: fast input is a power-user tool; animations must adapt to the keys,
+  not hold them up.
+  <!-- 2026-12-03: "the animations should jump back or adapt based on the key inputs, so they won't wait for the ongoing animation that is the power user tool for me" -->
+
+- **Nothing started by a key, a button or a menu overshoots, for a single
+  press or a held repeat: use `SpringSpec::without_overshoot()`. Only an
+  element released after a pointer drag may keep the profile's damping,
+  carried by the release velocity.**
+  Why: nothing was thrown, so a bounce has no cause.
+  <!-- 2026-12-03: "Keyboard moves or workspace slide should not overshoot ... not keybinding should work like that" -->
+
+- **An element that moves somewhere else (another workspace, another
+  container) leaves toward where it goes and fades. It never uses the exit
+  of an element that is closed or deleted.**
+  Why (inferred): the motion tells the person the thing still exists and
+  where it went.
+  <!-- 2026-12-03: "Yup sideways slide is the right" -->
+
+- **Under Reduce Motion, movement stops and fades stay: elements appear and
+  leave with an opacity fade, and a view swap crossfades. Resolve
+  `PropertyKind::Appearance` separately from `PropertyKind::Movement`.**
+  Why (inferred): Reduce Motion softens feedback, it does not remove it.
+  <!-- 2026-12-03: "B6. Yup fix that" -->
+
+## Copy
+
+- **Every keyboard shortcut shown to the person uses the platform's labels:
+  `shortcut_for_as` or `format_keystroke_as` with `app.key_labels()`
+  (symbols ⌃⌥⇧⌘ on macOS, words elsewhere). Never print fixed words such as
+  "Ctrl+Alt" on every platform.**
+  Why: the labels must match the system the person is on.
+  <!-- 2026-12-03: "the keys printed in this context menu are not adjusted to the operating system - on macos it still shows the windows buttons ctrl + alt" -->
