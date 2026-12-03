@@ -198,6 +198,22 @@ pub fn physical_char(code: KeyCode) -> Option<char> {
     Some(c)
 }
 
+/// The platform's code for the key's place on the keyboard (on Linux the
+/// evdev code, the XKB keycode minus 8), when winit knows it.
+#[must_use]
+pub fn scancode(physical: PhysicalKey) -> Option<u32> {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        use winit::platform::scancode::PhysicalKeyExtScancode;
+        physical.to_scancode()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = physical;
+        None
+    }
+}
+
 /// The core key for a key event: named keys map directly; character keys
 /// use the logical character, unless a shortcut modifier (Ctrl, Alt,
 /// Cmd) is held and the logical character is not ASCII, in which case the
@@ -412,6 +428,7 @@ impl InputTranslator {
                 modifiers: self.modifiers,
                 pressed,
                 repeat: input.repeat,
+                scancode: scancode(input.physical),
             }));
         }
         if pressed
@@ -615,6 +632,7 @@ mod tests {
                     modifiers: Modifiers::NONE,
                     pressed: true,
                     repeat: false,
+                    scancode: scancode(PhysicalKey::Code(KeyCode::KeyA)),
                 }),
                 InputEvent::Text("a".into()),
             ]

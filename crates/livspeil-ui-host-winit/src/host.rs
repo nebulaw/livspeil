@@ -35,6 +35,7 @@ use crate::platform::{
     window_action,
 };
 use crate::surfaces::{DeviceNeeds, SurfaceGpu, device_request};
+use crate::waker::WakeHook;
 use crate::widget_platform::{
     CaretBlink, apply_config_event, role_cursor, scene_without, text_focus,
 };
@@ -71,12 +72,14 @@ pub fn run<R: SceneRenderer>(app: App, renderer: R, options: HostOptions) -> Res
 }
 
 /// User events of the host's event loop: requests from the platform
-/// accessibility adapter.
+/// accessibility adapter, and wakes from other threads.
 #[derive(Debug)]
 pub enum HostEvent {
     /// An `accesskit_winit` event (initial tree request, action request,
     /// deactivation).
     Accessibility(accesskit_winit::Event),
+    /// A [`Waker`](crate::Waker) was woken: run the wake hook.
+    Wake,
 }
 
 impl From<accesskit_winit::Event> for HostEvent {
@@ -155,6 +158,7 @@ pub struct Host<R> {
     close_requested: Option<CloseHook>,
     on_config: Option<ConfigHook>,
     surfaces: Option<Surfaces>,
+    on_wake: Option<WakeHook>,
     /// The driver finished: exit at the end of the event batch.
     quit: bool,
     /// Length of the scene before the HUD overlay was appended to it.
@@ -295,6 +299,7 @@ impl<R: SceneRenderer> Host<R> {
             close_requested: options.close_requested,
             on_config: options.on_config,
             surfaces: options.surfaces,
+            on_wake: options.on_wake,
             quit: false,
             overlay_from: None,
         }
@@ -303,6 +308,9 @@ impl<R: SceneRenderer> Host<R> {
     /// The event loop proxy the accessibility adapter sends its requests
     /// through ([`run`] sets it; without one there is no adapter).
     pub fn set_proxy(&mut self, proxy: EventLoopProxy<HostEvent>) {
+        if let Some(wake) = &self.on_wake {
+            wake.waker.connect(proxy.clone());
+        }
         self.proxy = Some(proxy);
     }
 
@@ -1049,6 +1057,11 @@ impl<R: SceneRenderer> ApplicationHandler<HostEvent> for Host<R> {
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: HostEvent) {
         match event {
             HostEvent::Accessibility(e) => self.accessibility_event(e.window_event),
+            HostEvent::Wake => {
+                if let Some(wake) = &mut self.on_wake {
+                    wake.run(&mut self.app);
+                }
+            }
         }
     }
 

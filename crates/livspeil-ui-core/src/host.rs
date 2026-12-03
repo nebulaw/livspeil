@@ -316,6 +316,7 @@ impl TestHost {
             modifiers,
             pressed,
             repeat: false,
+            scancode: None,
         }));
     }
 

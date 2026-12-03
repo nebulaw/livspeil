@@ -129,6 +129,21 @@ so in goldens, a surface is a flat placeholder.
 The host leaves the device's error and device-lost callbacks alone; a source
 that installs its own owns what they then mean for the UI too.
 
+## Waking from another thread
+
+Work that runs beside the UI (a Wayland server on a thread of its own, a
+loader) hands its results over by messages and calls `Waker::wake`, from
+any thread. The host then runs the hook given with
+`HostOptions::on_wake(&waker, hook)` on the UI thread, where it reads the
+messages and changes the app (and asks for a frame if a picture changed).
+Wakes made while one is pending are one wake; a wake made before the host
+starts is delivered when it does. The waker is the host's event loop proxy
+(`HostEvent::Wake`) and knows nothing of what it wakes for.
+
+Key events carry `scancode`, the platform's code for the key's place on the
+keyboard (the evdev code on Linux, from winit's `to_scancode`), for passing
+keys on to programs that read the keyboard themselves.
+
 ## Input
 
 `input::InputTranslator` maps winit events to core `InputEvent`s. It is
