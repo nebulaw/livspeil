@@ -127,7 +127,7 @@ fn file(len: u64) -> File {
 }
 
 #[test]
-fn n1_a_toplevel_opens_with_its_title_size_and_picture() {
+fn n01_a_toplevel_opens_with_its_title_size_and_picture() {
     let mut fx = fx();
     let (title, app_id, size) = fx.expect(|m| match m {
         FromFloor::Opened {
@@ -161,7 +161,7 @@ fn n1_a_toplevel_opens_with_its_title_size_and_picture() {
 }
 
 #[test]
-fn n2_a_new_title_is_told() {
+fn n02_a_new_title_is_told() {
     let mut fx = fx();
     let window = fx.opened();
     fx.client.set_title("hello");
@@ -173,7 +173,7 @@ fn n2_a_new_title_is_told() {
 }
 
 #[test]
-fn n3_a_configure_sizes_the_client_with_its_states() {
+fn n03_a_configure_sizes_the_client_with_its_states() {
     let mut fx = fx();
     let window = fx.opened();
     let before = fx.client.configures;
@@ -215,7 +215,7 @@ fn n3_a_configure_sizes_the_client_with_its_states() {
 }
 
 #[test]
-fn n4_close_from_live_reaches_the_client() {
+fn n04_close_from_live_reaches_the_client() {
     let mut fx = fx();
     let window = fx.opened();
     fx.server.send(ToFloor::Close(window));
@@ -223,7 +223,7 @@ fn n4_close_from_live_reaches_the_client() {
 }
 
 #[test]
-fn n5_a_disconnect_closes_the_window() {
+fn n05_a_disconnect_closes_the_window() {
     let mut fx = fx();
     let window = fx.opened();
     let Fx {
@@ -255,13 +255,44 @@ fn n5_a_disconnect_closes_the_window() {
 }
 
 #[test]
-fn n6_a_frame_done_answers_the_frame_callback() {
+fn n06_a_frame_done_answers_the_frame_callback() {
     let mut fx = fx();
     let window = fx.opened();
     fx.until(|c| c.frames_drawn > 0);
     assert_eq!(fx.client.frames_done, 0, "no frame was shown yet");
     fx.server.send(ToFloor::FrameDone(window));
     fx.until(|c| c.frames_done > 0);
+}
+
+#[test]
+fn n14_pictures_wait_for_the_frame_that_shows_the_last() {
+    let mut fx = fx();
+    let window = fx.opened();
+    let pictures = |fx: &Fx| {
+        fx.log
+            .iter()
+            .filter(|m| matches!(m, FromFloor::Picture { window: w, .. } if *w == window))
+            .count()
+    };
+    fx.expect(|m| matches!(m, FromFloor::Picture { .. }).then_some(()));
+    // Two more commits before Live showed the first: none is sent yet,
+    // the newest is kept.
+    let qh = fx.queue.handle();
+    fx.client.draw_now(&qh);
+    fx.client.draw_now(&qh);
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(pictures(&fx), 1);
+    fx.server.send(ToFloor::FrameDone(window));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pictures(&fx) < 2 && Instant::now() < deadline {
+        fx.step();
+    }
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(pictures(&fx), 2, "only the newest of the two");
 }
 
 /// A client that sends `bad` is cut off, and the server takes the next.
@@ -290,7 +321,7 @@ fn cut_off(bad: impl FnOnce(&mut Fx)) {
 }
 
 #[test]
-fn n7_a_wrong_stride_cuts_the_client_off() {
+fn n07_a_wrong_stride_cuts_the_client_off() {
     cut_off(|fx| {
         let f = file(4000);
         let qh = fx.queue.handle();
@@ -300,7 +331,7 @@ fn n7_a_wrong_stride_cuts_the_client_off() {
 }
 
 #[test]
-fn n8_a_buffer_too_big_cuts_the_client_off() {
+fn n08_a_buffer_too_big_cuts_the_client_off() {
     cut_off(|fx| {
         let w = MAX_SIDE + 1;
         let len = w * 4;
@@ -312,7 +343,7 @@ fn n8_a_buffer_too_big_cuts_the_client_off() {
 }
 
 #[test]
-fn n9_a_pool_beyond_its_file_cuts_the_client_off() {
+fn n09_a_pool_beyond_its_file_cuts_the_client_off() {
     cut_off(|fx| {
         let f = file(100);
         let qh = fx.queue.handle();
