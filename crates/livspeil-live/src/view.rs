@@ -15,16 +15,18 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use livspeil_desk::{Launch, Layout, Rect, Surface, SurfaceId, WindowState, WorkspaceId};
-use livspeil_ui_core::{App, Element, Model, Render, Semantics, View, ViewContext, div, text};
-use livspeil_ui_layout::Transform2D;
-use livspeil_ui_theme::Color;
-use livspeil_ui_widgets::Env;
+use livspeil_ui_core::{
+    App, Element, EntityId, Model, Phase, Render, Semantics, View, ViewContext, div, text,
+};
+use livspeil_ui_layout::{Transform2D, Vec2};
+use livspeil_ui_theme::{Color, MotionClass};
+use livspeil_ui_widgets::{Env, Toast, ToastId, Toasts};
 
 use crate::client::Blank;
-use crate::frame::{self, Hover, Shared, command};
+use crate::frame::{self, DROP, Hover, Layers, MARKER, Shared, command};
 use crate::keys::{self, Act};
-use crate::live::Live;
-use crate::motion::{Exit, Origin, Stage, Switch};
+use crate::live::{Live, Notice, Topic, notice_for};
+use crate::motion::{Exit, Origin, Stage, Switch, fade};
 
 /// What a window's frame shows of it: when this changes, it is drawn again.
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +82,13 @@ pub(crate) struct DesktopView {
     started: bool,
     /// Windows opened with the launch key, for their titles.
     launched: Rc<Cell<u32>>,
+    /// Whether the last key was a held key's repeat.
+    repeat: Rc<Cell<bool>>,
+    /// The tile a dragged tile would trade places with.
+    target: Rc<Cell<Option<SurfaceId>>>,
+    /// Where system notices are shown, and the one shown per topic.
+    toasts: Option<View<Toasts>>,
+    told: HashMap<Topic, (ToastId, String)>,
 }
 
 impl DesktopView {
@@ -97,8 +106,77 @@ impl DesktopView {
             focus: None,
             started: false,
             launched: Rc::new(Cell::new(1)),
+            repeat: Rc::default(),
+            target: Rc::default(),
+            toasts: None,
+            told: HashMap::new(),
         }
     }
+
+    /// Show system notices in `toasts`.
+    pub(crate) fn set_toasts(&mut self, toasts: View<Toasts>) {
+        self.toasts = Some(toasts);
+    }
+
+    /// Show what the desktop has to tell the person. A notice whose topic
+    /// is still shown with the same words is not shown again, so
+    /// refusals in quick succession do not stack; new words about it
+    /// replace the old.
+    fn tell(&mut self, cx: &mut ViewContext<'_, Self>, notices: Vec<Notice>) {
+        let Some(toasts) = self.toasts else {
+            return;
+        };
+        for notice in notices {
+            let topic = match &notice {
+                Notice::Show { topic, .. } | Notice::Clear(topic) => *topic,
+            };
+            let active = toasts.read(cx).active();
+            let shown = self
+                .told
+                .get(&topic)
+                .filter(|(id, _)| active.contains(id))
+                .cloned();
+            match notice {
+                Notice::Clear(_) => {
+                    if let Some((id, _)) = shown {
+                        Toasts::dismiss(toasts, cx, id);
+                    }
+                    self.told.remove(&topic);
+                }
+                Notice::Show {
+                    title,
+                    text,
+                    sticky,
+                    ..
+                } => {
+                    if let Some((id, was)) = shown {
+                        if was == text {
+                            continue;
+                        }
+                        Toasts::dismiss(toasts, cx, id);
+                    }
+                    let mut toast = Toast::new(text.clone());
+                    if let Some(title) = title {
+                        toast = toast.title(title);
+                    }
+                    if sticky {
+                        toast = toast.sticky();
+                    }
+                    let id = Toasts::show(toasts, cx, toast);
+                    self.told.insert(topic, (id, text));
+                }
+            }
+        }
+    }
+}
+
+/// The view of window `id`, if it is on the stage.
+pub(crate) fn window_view(
+    app: &App,
+    desktop: View<DesktopView>,
+    id: SurfaceId,
+) -> Option<EntityId> {
+    desktop.read(app).windows.get(&id).map(|w| w.view.id())
 }
 
 /// One window, or a still copy of one leaving.
@@ -108,12 +186,26 @@ pub(crate) struct WindowView {
     focused: bool,
     /// A copy is laid out here and does nothing.
     copy: Option<Rect>,
+    /// Whether its attention marker was drawn last time.
+    marked: bool,
 }
 
 impl Render for WindowView {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let theme = cx.theme().clone();
-        let layer = cx.layer(FRAME);
+        let layers = Layers {
+            frame: cx.layer(FRAME),
+            drop: cx.layer(DROP),
+            marker: cx.layer(MARKER),
+        };
+        // The attention marker fades in when it appears; it goes at once.
+        let marked = self.surface.wants_attention() && !self.focused;
+        if marked && !self.marked && self.copy.is_none() {
+            let owner = cx.view().id();
+            layers.marker.set_opacity(cx, 0.0);
+            fade(cx, owner, MARKER, layers.marker, 1.0, MotionClass::Standard);
+        }
+        self.marked = marked;
         let id = self.surface.id();
         let (rect, content) = match self.copy {
             Some(rect) => (rect, div()),
@@ -127,7 +219,7 @@ impl Render for WindowView {
             rect,
             self.focused,
             self.copy.is_none(),
-            layer,
+            layers,
             &self.shared,
             content,
             &theme,
@@ -138,11 +230,55 @@ impl Render for WindowView {
 /// The key of a window view's layer.
 const FRAME: &str = "frame";
 
-/// Do what `act` does, to the focused window if it is about one.
-fn run(live: Model<Live>, app: &mut App, act: Act) {
-    let cmd = act.command(live.read(app).desktop());
-    if let Some(cmd) = cmd {
-        command(live, app, cmd);
+/// What a desktop key needs besides the desktop: the stage to bump a
+/// window on, and whether the key is a repeat.
+#[derive(Clone)]
+struct Keys {
+    live: Model<Live>,
+    view: View<DesktopView>,
+    stage: Rc<RefCell<Stage>>,
+    repeat: Rc<Cell<bool>>,
+}
+
+/// Do what `act` does, to the focused window if it is about one. A
+/// refusal that needs no words (and an act that should move the focused
+/// window but leaves it where it was) bumps the focused window toward the
+/// act's direction, or sideways, unless the key is held and repeating.
+fn run(keys: &Keys, app: &mut App, act: Act) {
+    let live = keys.live;
+    let (cmd, before) = {
+        let desktop = live.read(app).desktop();
+        let focused = desktop
+            .focus()
+            .and_then(|f| desktop.surface(f))
+            .map(|s| (s.id(), s.rect()));
+        (act.command(desktop), focused)
+    };
+    let Some(cmd) = cmd else {
+        return;
+    };
+    let refused = match command(live, app, cmd) {
+        Err(e) => notice_for(&e).is_none(),
+        Ok(()) => {
+            act.moves_focused() && {
+                let desktop = live.read(app).desktop();
+                before
+                    .is_some_and(|(id, rect)| desktop.surface(id).is_some_and(|s| s.rect() == rect))
+            }
+        }
+    };
+    if !refused || keys.repeat.get() {
+        return;
+    }
+    let Some((id, _)) = before else {
+        return;
+    };
+    let toward = act.direction().map_or(Vec2::new(1.0, 0.0), |d| {
+        let p = d.step(1.0);
+        Vec2::new(p.x, p.y)
+    });
+    if keys.stage.borrow_mut().motion.bump(app, id, toward) {
+        drive(app, keys.view, &keys.stage);
     }
 }
 
@@ -151,9 +287,8 @@ fn launch(live: Model<Live>, app: &mut App, count: &Cell<u32>) {
     let n = count.get() + 1;
     count.set(n);
     live.update(app, |l, cx| {
-        if let Err(e) = l.launch(Launch::User, Box::new(Blank::new(format!("Window {n}")))) {
-            eprintln!("livspeil-live: {e}");
-        }
+        // A refusal is printed, and told when it needs words.
+        let _ = l.launch(Launch::User, Box::new(Blank::new(format!("Window {n}"))));
         cx.notify();
     });
 }
@@ -217,6 +352,7 @@ impl DesktopView {
             view: cx.view(),
             env: self.env.clone(),
             hover: self.hover.clone(),
+            target: self.target.clone(),
             stage: self.stage.clone(),
         };
         let released = std::mem::take(&mut self.stage.borrow_mut().released);
@@ -248,8 +384,12 @@ impl DesktopView {
                     surface,
                     focused: look.focused,
                     copy: None,
+                    marked: false,
                 });
                 cx.own(view.id());
+                // The drop target overlay shows only while a tile is
+                // dragged over this one.
+                App::layer(cx, view.id(), DROP).set_opacity(cx, 0.0);
                 let layer = App::layer(cx, view.id(), FRAME);
                 let open = animate(look.workspace) && self.started;
                 let first = !self.started && look.workspace == shown_id;
@@ -335,6 +475,7 @@ impl DesktopView {
             surface,
             focused: false,
             copy: Some(plan.rect),
+            marked: false,
         });
         cx.own(view.id());
         let layer = App::layer(cx, view.id(), FRAME);
@@ -403,6 +544,8 @@ impl Render for DesktopView {
         // The workspace follows the window; this changes no view.
         live.update(cx, |l, _| l.set_area(area));
         let changes = live.update(cx, |l, _| l.take_changes());
+        let notices = live.update(cx, |l, _| l.take_notices());
+        self.tell(cx, notices);
 
         let (workspaces, shown, focus) = {
             let desktop = live.read(cx).desktop();
@@ -481,7 +624,21 @@ impl Render for DesktopView {
         }
 
         let launched = self.launched.clone();
-        let layouts: Vec<Layout> = workspaces.iter().map(|w| w.1).collect();
+        let dots: Vec<Dot> = {
+            let desktop = live.read(cx).desktop();
+            workspaces
+                .iter()
+                .enumerate()
+                .map(|(i, (_, layout, stack))| Dot {
+                    layout: *layout,
+                    attention: i != shown
+                        && stack
+                            .iter()
+                            .any(|&s| desktop.surface(s).is_some_and(Surface::wants_attention)),
+                })
+                .collect()
+        };
+        let repeat = self.repeat.clone();
         let mut root = div()
             .name("desktop")
             .w_full()
@@ -489,18 +646,24 @@ impl Render for DesktopView {
             .bg(Color::BLACK)
             // Desktop keys reach here from whatever is focused inside.
             .focusable()
+            .on_key(Phase::Capture, move |ev, _| {
+                if ev.pressed {
+                    repeat.set(ev.repeat);
+                }
+            })
             .on_action(keys::LAUNCH, move |cx| launch(live, cx, &launched));
+        let ks = Keys {
+            live,
+            view: cx.view(),
+            stage: self.stage.clone(),
+            repeat: self.repeat.clone(),
+        };
         for &(action, _, act) in keys::ACTIONS {
-            root = root.on_action(action, move |cx| run(live, cx, act));
+            let ks = ks.clone();
+            root = root.on_action(action, move |cx| run(&ks, cx, act));
         }
         let root = root
-            .child(indicator(
-                &layouts,
-                shown,
-                self.inset,
-                viewport.width,
-                &theme,
-            ))
+            .child(indicator(&dots, shown, self.inset, viewport.width, &theme))
             .child(stage_el);
 
         let moving = {
@@ -515,50 +678,112 @@ impl Render for DesktopView {
     }
 }
 
-/// The workspaces, as dots at the top: the shown one bright, and the
-/// layout of the shown one beside them.
+/// A workspace as the top strip shows it.
+#[derive(Clone, Copy, Debug)]
+struct Dot {
+    layout: Layout,
+    /// A window there asks for attention (only for workspaces not shown).
+    attention: bool,
+}
+
+/// Side of a workspace dot, and the space between dots.
+const DOT: f32 = 6.0;
+const DOT_GAP: f32 = 6.0;
+/// The slot of the layout label beside the dots, and the space before it.
+const LABEL: f32 = 64.0;
+const LABEL_GAP: f32 = 10.0;
+/// The width of "3 / 32" when the dots do not fit.
+const COUNT: f32 = 48.0;
+/// Room kept at the left of the strip for the host window's buttons (the
+/// macOS traffic lights) when there is an inset, and at either end.
+const LIGHTS: f32 = 80.0;
+const END: f32 = 8.0;
+
+/// The workspaces, as dots centred at the top (the shown one bright, a
+/// hidden one with a window asking for attention as a ring), or as
+/// "3 / 32" when the dots do not fit between the host window's buttons
+/// and the edge. The layout of the shown one sits in a slot of its own to
+/// the right, so its words never move the dots.
 fn indicator(
-    workspaces: &[Layout],
+    workspaces: &[Dot],
     shown: usize,
     inset: f32,
     width: f32,
     theme: &livspeil_ui_theme::Theme,
 ) -> Element {
+    use livspeil_ui_layout::Rect as R;
     let colors = theme.colors();
     let height = inset.max(20.0);
-    let dots = workspaces.iter().enumerate().map(|(i, _)| {
-        div()
-            .key(format!("dot-{i}"))
-            .size(6.0, 6.0)
-            .rounded(3.0)
-            .bg(if i == shown {
-                colors.text_primary
-            } else {
-                colors.text_tertiary
-            })
-    });
-    let layout = match workspaces.get(shown) {
-        Some(Layout::Dwindle) => "Tiled",
-        _ => "Floating",
+    let n = workspaces.len() as f32;
+    let dots_w = n * DOT + (n - 1.0).max(0.0) * DOT_GAP;
+    let start = if inset > 0.0 { LIGHTS } else { END };
+    let half = width / 2.0;
+    let fits = |centre: f32| {
+        half - centre / 2.0 >= start && half + centre / 2.0 + LABEL_GAP + LABEL <= width - END
     };
-    div()
+    let centre_w = if fits(dots_w) { dots_w } else { COUNT };
+    let centre = R::new(half - centre_w / 2.0, 0.0, centre_w, height);
+    let mut strip = div()
         .key("workspaces")
         .name("workspaces")
-        .absolute(livspeil_ui_layout::Rect::new(0.0, 0.0, width, height))
+        .absolute(R::new(0.0, 0.0, width, height))
+        .hit_test(false);
+    let middle = div()
+        .key("centre")
+        .absolute(centre)
         .flex_row()
         .items_center()
         .justify_center()
-        .gap(6.0)
-        .hit_test(false)
-        .children(dots)
-        .child(
-            text(layout)
-                .key("layout")
-                .name("layout")
+        .gap(DOT_GAP);
+    strip = strip.child(if centre_w == dots_w {
+        middle
+            .name("dots")
+            .children(workspaces.iter().enumerate().map(|(i, w)| {
+                let dot = div()
+                    .key(format!("dot-{i}"))
+                    .name(format!("dot:{}", i + 1))
+                    .size(DOT, DOT)
+                    .rounded(DOT / 2.0)
+                    .style(|s| s.flex_shrink = 0.0);
+                if i == shown {
+                    dot.bg(colors.text_primary)
+                } else if w.attention {
+                    dot.name(format!("dot:{}:attention", i + 1))
+                        .border(1.5, colors.text_primary)
+                } else {
+                    dot.bg(colors.text_tertiary)
+                }
+            }))
+    } else {
+        middle.name("count").child(
+            text(format!("{} / {}", shown + 1, workspaces.len()))
+                .key("count")
                 .font_size(11.0)
-                .text_color(colors.text_tertiary)
-                .style(|s| {
-                    s.margin.left = livspeil_ui_layout::style::LengthPercentageAuto::length(6.0);
-                }),
+                .font_feature(livspeil_ui_core::FontFeature::TNUM)
+                .text_color(colors.text_secondary),
         )
+    });
+    let layout = match workspaces.get(shown).map(|w| w.layout) {
+        Some(Layout::Dwindle) => "Tiled",
+        _ => "Floating",
+    };
+    strip.child(
+        div()
+            .key("layout-slot")
+            .absolute(R::new(
+                centre.x + centre.width + LABEL_GAP,
+                0.0,
+                LABEL,
+                height,
+            ))
+            .flex_row()
+            .items_center()
+            .child(
+                text(layout)
+                    .key("layout")
+                    .name("layout")
+                    .font_size(11.0)
+                    .text_color(colors.text_tertiary),
+            ),
+    )
 }

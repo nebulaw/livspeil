@@ -1,0 +1,223 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The window frame and the top strip, rendered headless and compared with
+//! `goldens/<name>.png` (plan section J, J50). `UPDATE_GOLDEN=1` accepts
+//! new pictures; look at them.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use livspeil_desk::{Command, Launch, Layout, Rect, Request, Rules, Size, SurfaceId};
+use livspeil_live::{Blank, Client, ClientEvent, Live, MOD, Mounted, Outbox, mount};
+use livspeil_ui_core::{App, Element, TestHost, div};
+use livspeil_ui_layout::Size as ViewSize;
+use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
+use livspeil_ui_render::{AtlasStore, Color, DisplayList, FrameOptions, encode, render_cpu_with};
+use livspeil_ui_shot::{Tolerance, compare, read_png, shots_dir, write_png};
+use livspeil_ui_text::FontSystem;
+use livspeil_ui_theme::Theme;
+use livspeil_ui_widgets::Env;
+
+struct Fx {
+    h: TestHost,
+    m: Mounted,
+    bridge: PaintBridge,
+    atlases: AtlasStore,
+    size: ViewSize,
+}
+
+/// The desktop in a window of `w` by `h` with `inset` kept free at the
+/// top, after `setup` opened its windows.
+fn fx(w: f32, h: f32, inset: f32, setup: impl FnOnce(&mut Live)) -> Fx {
+    let bridge = PaintBridge::new(PaintFonts::test());
+    let mut app = App::new();
+    app.set_text_measurer(bridge.text.measurer());
+    let env = Env::new(&mut app, FontSystem::test());
+    let mut live = Live::new(Rect::new(0.0, inset, w, h - inset));
+    setup(&mut live);
+    let m = mount(&mut app, &env, live, inset);
+    let size = ViewSize::new(w, h);
+    let mut h = TestHost::new(app, size);
+    h.run_until_idle(1000);
+    Fx {
+        h,
+        m,
+        bridge,
+        atlases: AtlasStore::default(),
+        size,
+    }
+}
+
+impl Fx {
+    fn id(&self, title: &str) -> SurfaceId {
+        let desktop = self.m.live.read(&self.h.app).desktop();
+        desktop
+            .stack()
+            .find(|s| s.title() == title)
+            .map(|s| s.id())
+            .unwrap_or_else(|| panic!("no window {title}"))
+    }
+
+    fn command(&mut self, command: Command) {
+        let live = self.m.live;
+        live.update(&mut self.h.app, |l, cx| {
+            cx.notify();
+            l.command(command).unwrap();
+        });
+        self.h.run_until_idle(2000);
+    }
+
+    fn place(&mut self, title: &str, rect: Rect) {
+        let surface = self.id(title);
+        self.command(Command::Place { surface, rect });
+    }
+
+    /// Compare the window with `goldens/<name>.png`.
+    fn golden(&mut self, name: &str) {
+        self.h.app.request_frame();
+        self.h.step();
+        let scene = self.h.scene().expect("a frame").clone();
+        let mut list = DisplayList::new();
+        self.bridge.text.width_slack = 1.0;
+        let atlas = self.bridge.paint_scene(&scene, 1.0, &mut list).unwrap();
+        let options = FrameOptions {
+            width: self.size.width as u32,
+            height: self.size.height as u32,
+            scale: 1.0,
+            clear: Color::BLACK,
+        };
+        self.atlases.apply_all(&atlas).unwrap();
+        let image = render_cpu_with(&encode(&list, options).unwrap(), &self.atlases);
+        let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("goldens")
+            .join(format!("{name}.png"));
+        let actual = shots_dir().join(format!("live-{name}.actual.png"));
+        write_png(&actual, &image).unwrap();
+        if std::env::var_os("UPDATE_GOLDEN").is_some() {
+            write_png(&golden, &image).unwrap();
+            return;
+        }
+        let expected = read_png(&golden).unwrap_or_else(|e| panic!("{e}"));
+        let result = compare(&image, &expected, Tolerance::CPU);
+        assert!(
+            result.passed,
+            "{name} differs from its golden; see {}",
+            actual.display()
+        );
+    }
+}
+
+/// A program with two windows; the second does not take the focus, so it
+/// asks for attention.
+struct Pair;
+
+impl Client for Pair {
+    fn start(&mut self, out: &mut Outbox) {
+        for title in ["Unfocused window", "Asks for attention"] {
+            out.send(Request::OpenWindow {
+                title: title.into(),
+                app_id: "test.pair".into(),
+                size: Size::new(300.0, 200.0),
+            });
+        }
+    }
+
+    fn event(&mut self, _: ClientEvent, _: &mut Outbox) {}
+
+    fn content(&mut self, _: SurfaceId, _: &Theme) -> Element {
+        div()
+    }
+}
+
+const LONG: &str = "A focused window whose title is much too long for its title bar";
+
+#[test]
+fn j50_frames() {
+    let mut f = fx(760.0, 480.0, 0.0, |live| {
+        live.launch(Launch::User, Box::new(Pair)).unwrap();
+        live.launch(Launch::User, Box::new(Blank::new(LONG)))
+            .unwrap();
+    });
+    f.place("Unfocused window", Rect::new(24.0, 24.0, 340.0, 200.0));
+    f.place("Asks for attention", Rect::new(24.0, 256.0, 340.0, 200.0));
+    f.place(LONG, Rect::new(396.0, 24.0, 340.0, 200.0));
+    let long = f.id(LONG);
+    f.command(Command::Focus(long));
+    f.golden("frames");
+}
+
+#[test]
+fn j50_frame_with_its_arrange_menu() {
+    let mut f = fx(760.0, 520.0, 0.0, |live| {
+        live.launch(Launch::User, Box::new(Blank::new("Window 1")))
+            .unwrap();
+    });
+    f.place("Window 1", Rect::new(24.0, 24.0, 520.0, 300.0));
+    let window = f.h.app.find("window:Window 1").unwrap();
+    let arrange = window.child("buttons").child("Arrange");
+    let c = f.h.app.visual_bounds(arrange).unwrap().center();
+    f.h.pointer_move(c.x, c.y);
+    f.h.advance(Duration::from_millis(1000));
+    assert!(f.h.app.find("menu-level-0").is_some());
+    f.golden("frame-menu");
+}
+
+/// The top strip under the macOS traffic lights, with `count` workspaces
+/// and the third (if any) holding a window that asks for attention.
+fn strip(width: f32, count: usize, tiled: bool) -> Fx {
+    let mut f = fx(width, 64.0, 28.0, |live| {
+        let rules =
+            Rules::parse("[[rule]]\nmatch = { title = \"Mail\" }\nworkspace = 3\n").unwrap();
+        live.set_rules(rules);
+    });
+    for _ in 1..count {
+        f.command(Command::AddWorkspace);
+    }
+    f.command(Command::ShowWorkspace(0));
+    if tiled {
+        f.command(Command::SetLayout(Layout::Dwindle));
+    }
+    let live = f.m.live;
+    live.update(&mut f.h.app, |l, cx| {
+        cx.notify();
+        l.launch(Launch::User, Box::new(Blank::new("Mail")))
+            .unwrap();
+    });
+    f.h.run_until_idle(2000);
+    f
+}
+
+#[test]
+fn j50_top_strip() {
+    strip(640.0, 3, true).golden("strip-3");
+    strip(1000.0, 32, false).golden("strip-32-dots");
+    strip(480.0, 32, false).golden("strip-32-count");
+}
+
+#[test]
+fn j50_notice() {
+    let mut f = fx(640.0, 420.0, 0.0, |live| {
+        live.command(Command::SetLayout(Layout::Dwindle)).unwrap();
+        for n in 1..=4 {
+            live.launch(Launch::User, Box::new(Blank::new(format!("Window {n}"))))
+                .unwrap();
+        }
+    });
+    let words = "Maximum number of windows in tiling mode reached";
+    for _ in 0..12 {
+        if f.h.app.dump_scene(f.h.scene().unwrap()).contains(words) {
+            break;
+        }
+        f.h.key(&format!("{MOD}-enter"));
+        for _ in 0..3 {
+            f.h.step();
+        }
+    }
+    // The windows settle; the notice stays a while longer.
+    for _ in 0..60 {
+        f.h.step();
+    }
+    assert!(f.h.app.dump_scene(f.h.scene().unwrap()).contains(words));
+    f.golden("notice");
+}

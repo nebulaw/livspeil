@@ -8,60 +8,85 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use livspeil_desk::{Arrangement, Command, Point, Rect, Surface, SurfaceId};
+use livspeil_desk::{Arrangement, Command, Point, Rect, Refused, Surface, SurfaceId};
 use livspeil_ui_core::{
     App, CursorShape, DragEvent, DragPhase, Element, ElementId, EventCx, Layer, Model, Role,
     Semantics, View, div, text,
 };
 use livspeil_ui_layout::{Corners, Transform2D, Vec2};
-use livspeil_ui_theme::{Color, Elevation, MotionClass, Theme};
-use livspeil_ui_widgets::{Env, Menu, MenuAnchor, MenuItem, open_menu, shortcut_for};
+use livspeil_ui_theme::{Color, Elevation, MotionClass, Scheme, Theme};
+use livspeil_ui_widgets::{Env, Menu, MenuAnchor, MenuItem, Tooltip, open_menu, shortcut_for_as};
 
 use crate::keys;
 use crate::live::Live;
-use crate::motion::{Origin, Stage};
-use crate::view::{DesktopView, drive};
+use crate::motion::{Origin, Stage, fade};
+use crate::view::{DesktopView, drive, window_view};
 
 /// Height of the title bar.
 pub const TITLE_BAR: f32 = 36.0;
 /// Side of a title bar button.
 const BUTTON: f32 = 24.0;
+/// Space between the buttons, and between the title and the buttons.
+const BUTTON_GAP: f32 = 4.0;
+/// Space after the last button.
+const BUTTONS_END: f32 = 6.0;
+/// Width the buttons take at the right of the title bar.
+const BUTTONS: f32 = 2.0 * BUTTON + BUTTON_GAP + BUTTONS_END;
+/// Space before the title.
+const TITLE_START: f32 = 12.0;
+/// Size of the title.
+const TITLE_SIZE: f32 = 13.0;
+/// Weight of the title, focused or not, so it never reflows.
+const TITLE_WEIGHT: f32 = 600.0;
+/// Side of the attention marker before the title, and the space after it.
+const MARK: f32 = 6.0;
+const MARK_GAP: f32 = 6.0;
 /// Thickness of the resizing edges, inside the frame.
 const EDGE: f32 = 6.0;
 /// Side of the resizing corners.
 const CORNER: f32 = 14.0;
+/// How far the pointer may drift on arrange and still count as resting.
+const REST_SLOP: f32 = 3.0;
+/// The window view's layer of the drop target overlay.
+pub(crate) const DROP: &str = "drop";
+/// The window view's layer of the attention marker.
+pub(crate) const MARKER: &str = "attention";
 
-/// Apply `command` and show the result.
-pub(crate) fn command(live: Model<Live>, app: &mut App, command: Command) {
+/// Apply `command` and show the result; a refusal is printed and, when it
+/// needs words, shown as a notice (see [`Live::command`]).
+pub(crate) fn command(live: Model<Live>, app: &mut App, command: Command) -> Result<(), Refused> {
     live.update(app, |l, mcx| {
-        if let Err(e) = l.command(command) {
-            eprintln!("livspeil-live: {e}");
-        }
         mcx.notify();
-    });
+        l.command(command)
+    })
 }
 
 /// Where the arrange button's hover delay is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub(crate) enum Hover {
-    /// The pointer is not resting on an arrange button.
+    /// The pointer is not on an arrange button.
     #[default]
     Idle,
-    /// It rests on one; the menu opens when the delay is over.
-    Waiting,
+    /// It is on one, resting since it was at (`x`, `y`) `waited` seconds
+    /// ago; the menu opens when the delay is over.
+    Waiting { x: f32, y: f32, waited: f32 },
     /// The menu opened; it opens again only after the pointer leaves.
     Opened,
+    /// The button was pressed (or a drag began on it): no menu until the
+    /// pointer leaves.
+    Pressed,
 }
 
 /// What every frame shares: the desktop, the view that draws it, the
-/// widget environment, the arrange button's hover state and the motion on
-/// the stage.
+/// widget environment, the arrange button's hover state, the tile a
+/// dragged tile would trade places with, and the motion on the stage.
 #[derive(Clone)]
 pub(crate) struct Shared {
     pub(crate) live: Model<Live>,
     pub(crate) view: View<DesktopView>,
     pub(crate) env: Env,
     pub(crate) hover: Rc<Cell<Hover>>,
+    pub(crate) target: Rc<Cell<Option<SurfaceId>>>,
     pub(crate) stage: Rc<RefCell<Stage>>,
 }
 
@@ -69,6 +94,20 @@ impl Shared {
     /// Keep the stage moving until it rests.
     fn drive(&self, app: &mut App) {
         drive(app, self.view, &self.stage);
+    }
+
+    /// Show the drop target overlay on `to` instead of where it was.
+    fn set_target(&self, app: &mut App, to: Option<SurfaceId>) {
+        let was = self.target.replace(to);
+        if was == to {
+            return;
+        }
+        for (window, opacity) in [(was, 0.0), (to, 1.0)] {
+            if let Some(owner) = window.and_then(|w| window_view(app, self.view, w)) {
+                let layer = App::layer(app, owner, DROP);
+                fade(app, owner, DROP, layer, opacity, MotionClass::Micro);
+            }
+        }
     }
 }
 
@@ -82,17 +121,49 @@ fn shown(live: Model<Live>, app: &App, id: SurfaceId) -> bool {
         .is_some_and(|s| shown.is_some_and(|w| w.id() == s.workspace()))
 }
 
+/// The name a window is known by: its title, else its app id, else
+/// "Untitled window".
+pub(crate) fn window_name(surface: &Surface) -> String {
+    [surface.title(), surface.app_id()]
+        .into_iter()
+        .find(|t| !t.is_empty())
+        .unwrap_or("Untitled window")
+        .to_owned()
+}
+
+/// Whether `title` is wider than `room` in the title's type.
+fn cut(env: &Env, theme: &Theme, title: &str, room: f32) -> bool {
+    use livspeil_ui_text::{LayoutOptions, TextLayout, TextStyle};
+    if title.is_empty() {
+        return false;
+    }
+    let style = TextStyle::sized(TITLE_SIZE)
+        .with_weight(TITLE_WEIGHT)
+        .with_tracking(theme.tokens.type_scale.tracking_for(TITLE_SIZE));
+    let mut fonts = env.fonts();
+    TextLayout::new(&mut fonts, title, &style, LayoutOptions::default()).width() > room + 0.5
+}
+
+/// The layers a window view draws on: the window, its drop target
+/// overlay and its attention marker.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Layers {
+    pub(crate) frame: Layer,
+    pub(crate) drop: Layer,
+    pub(crate) marker: Layer,
+}
+
 /// The frame of `surface` at `rect` (where it is, or where a resize is
-/// taking it), with `content` inside. `layer` carries the window while it
-/// is dragged, so a move renders nothing until it ends. Without
+/// taking it), with `content` inside. `layers.frame` carries the window
+/// while it is dragged, so a move renders nothing until it ends. Without
 /// `interactive` it only looks like the window (one on its way out).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(crate) fn window(
     surface: &Surface,
     rect: Rect,
     focused: bool,
     interactive: bool,
-    layer: Layer,
+    layers: Layers,
     shared: &Shared,
     content: Element,
     theme: &Theme,
@@ -106,62 +177,71 @@ pub(crate) fn window(
     } else {
         theme.tokens.radii.window
     };
-    let hairline = Color::WHITE.with_alpha(if focused { 0.10 } else { 0.06 });
+    let edge = if focused {
+        colors.edge_focused
+    } else {
+        colors.edge_unfocused
+    };
     let title_color = if focused {
         colors.text_primary
     } else {
         colors.text_tertiary
     };
+    let attention = surface.wants_attention() && !focused;
 
-    let arrange = button(
-        "Arrange",
-        arrange_glyph(colors.text_secondary),
-        theme,
-        interactive.then_some(move |cx: &mut EventCx<'_>| {
-            command(live, cx, Command::ToggleFill(id));
-        }),
-    );
-    let arrange = if interactive {
-        let shared = shared.clone();
-        arrange.on_pointer_move(move |_, cx| {
-            let button = cx.element_id();
-            wait_for_menu(&shared, cx, id, filled, button);
-        })
+    // The title takes the room the buttons leave and is cut with an
+    // ellipsis when longer; then the full title shows when it is hovered.
+    let mut room = rect.width - 2.0 - TITLE_START - BUTTONS - BUTTON_GAP;
+    if attention {
+        room -= MARK + MARK_GAP;
+    }
+    let title = text(surface.title().to_owned())
+        .key("title")
+        .name("title")
+        .font_size(TITLE_SIZE)
+        .font_weight(TITLE_WEIGHT)
+        .text_color(title_color)
+        .truncate()
+        .grow()
+        .style(|s| {
+            s.min_size.width = livspeil_ui_layout::style::LengthPercentageAuto::length(0.0);
+        });
+    let title = if interactive && cut(&shared.env, theme, surface.title(), room) {
+        Tooltip::new(surface.title().to_owned()).attach(&shared.env, title)
     } else {
-        arrange
+        title.hit_test(false)
     };
-    let title_bar = div()
+    let mut title_bar = div()
         .key("title-bar")
         .name("title-bar")
         .w_full()
         .h(TITLE_BAR)
         .flex_row()
         .items_center()
-        .gap(4.0)
+        .clip()
         .style(|s| {
             use livspeil_ui_layout::style::LengthPercentage;
-            s.padding.left = LengthPercentage::length(12.0);
-            s.padding.right = LengthPercentage::length(6.0);
-        })
-        .child(
-            text(surface.title().to_owned())
-                .key("title")
-                .name("title")
-                .font_size(13.0)
-                .font_weight(if focused { 600.0 } else { 500.0 })
-                .text_color(title_color)
-                .hit_test(false),
-        )
-        .child(div().key("space").grow().hit_test(false))
-        .child(arrange)
-        .child(button(
-            "Close",
-            close_glyph(colors.text_secondary),
-            theme,
-            interactive.then_some(move |cx: &mut EventCx<'_>| {
-                command(live, cx, Command::Close(id));
-            }),
-        ));
+            s.padding.left = LengthPercentage::length(TITLE_START);
+            s.padding.right = LengthPercentage::length(BUTTONS + BUTTON_GAP);
+        });
+    if attention {
+        title_bar = title_bar.child(
+            div()
+                .key("attention")
+                .name("attention")
+                .layer(layers.marker)
+                .size(MARK, MARK)
+                .rounded(MARK / 2.0)
+                .bg(colors.text_secondary)
+                .hit_test(false)
+                .style(|s| {
+                    s.flex_shrink = 0.0;
+                    s.margin.right =
+                        livspeil_ui_layout::style::LengthPercentageAuto::length(MARK_GAP);
+                }),
+        );
+    }
+    let title_bar = title_bar.child(title);
     // A filled window does not move; arrange restores it first. A tile
     // follows the pointer and trades places with the tile it is dropped on.
     // The drag starts where the window is seen, even mid-motion.
@@ -194,7 +274,7 @@ pub(crate) fn window(
         } else {
             format!("leaving:{}", surface.title())
         })
-        .layer(layer)
+        .layer(layers.frame)
         .absolute(livspeil_ui_layout::Rect::new(
             rect.x,
             rect.y,
@@ -204,30 +284,143 @@ pub(crate) fn window(
         .flex_col()
         .rounded(radius)
         .bg(colors.surface[1])
-        .border(1.0, hairline)
+        .border(1.0, edge)
+        .transition(MotionClass::Micro)
         .elevation(if focused {
             Elevation::E4
         } else {
             Elevation::E2
         })
         .role(Role::Window)
-        .semantics(|s: Semantics| s.label(surface.title().to_owned()))
+        .semantics({
+            let name = window_name(surface);
+            move |s: Semantics| s.label(name)
+        })
         .child(title_bar)
-        .child(body);
+        .child(body)
+        .child(top_highlight(radius, colors.top_highlight));
     if !interactive {
-        return frame;
+        return frame.child(buttons(id, false, filled, shared, theme));
     }
-    frame = frame.on_pointer_down(move |_, cx| {
-        if shown(live, cx, id) {
-            command(live, cx, Command::Focus(id));
-        }
-    });
+    frame = frame
+        .on_pointer_down(move |_, cx| {
+            if shown(live, cx, id) {
+                let _ = command(live, cx, Command::Focus(id));
+            }
+        })
+        .child(drop_overlay(radius, layers.drop, theme));
     if !filled {
         for edge in EDGES {
             frame = frame.child(handle(edge, id, shared));
         }
     }
-    frame
+    // Last, so the buttons are above the resize handles where they meet.
+    frame.child(buttons(id, true, filled, shared, theme))
+}
+
+/// A faint line along the inside of the frame's top edge, between the
+/// rounded corners.
+fn top_highlight(radius: f32, color: Color) -> Element {
+    use livspeil_ui_layout::style::{Dimension, LengthPercentageAuto, Position};
+    div()
+        .key("top-highlight")
+        .hit_test(false)
+        .bg(color)
+        .style(move |s| {
+            s.position = Position::Absolute;
+            s.inset.top = LengthPercentageAuto::length(0.0);
+            s.inset.left = LengthPercentageAuto::length(radius);
+            s.inset.right = LengthPercentageAuto::length(radius);
+            s.size.height = Dimension::length(1.0);
+        })
+}
+
+/// The overlay that marks a tile as where a dragged tile would go: shown
+/// through its layer, so it fades in and out without drawing the window.
+fn drop_overlay(radius: f32, layer: Layer, theme: &Theme) -> Element {
+    use livspeil_ui_layout::style::{LengthPercentageAuto, Position};
+    let color = match theme.scheme {
+        Scheme::Dark => Color::WHITE,
+        Scheme::Light => Color::BLACK,
+    }
+    .with_alpha(0.06);
+    div()
+        .key("drop")
+        .name("drop-target")
+        .layer(layer)
+        .hit_test(false)
+        .rounded(radius)
+        .bg(color)
+        .style(|s| {
+            let zero = LengthPercentageAuto::length(0.0);
+            s.position = Position::Absolute;
+            s.inset.top = zero;
+            s.inset.left = zero;
+            s.inset.right = zero;
+            s.inset.bottom = zero;
+        })
+}
+
+/// Arrange and close, at the right of the title bar. They are drawn over
+/// the frame after the resize handles, so where a corner meets a button
+/// the button takes the pointer.
+fn buttons(
+    id: SurfaceId,
+    interactive: bool,
+    filled: bool,
+    shared: &Shared,
+    theme: &Theme,
+) -> Element {
+    use livspeil_ui_layout::style::{Dimension, LengthPercentage, LengthPercentageAuto, Position};
+    let colors = theme.colors();
+    let live = shared.live;
+    let arrange = button(
+        "Arrange",
+        arrange_glyph(colors.text_secondary),
+        theme,
+        interactive.then_some(move |cx: &mut EventCx<'_>| {
+            let _ = command(live, cx, Command::ToggleFill(id));
+        }),
+    );
+    let arrange = if interactive {
+        let (moved, pressed) = (shared.clone(), shared.clone());
+        arrange
+            .on_pointer_move(move |ev, cx| {
+                let button = cx.element_id();
+                wait_for_menu(&moved, cx, id, filled, button, ev.position);
+            })
+            .on_pointer_down(move |_, cx| {
+                let button = cx.element_id();
+                pressed.hover.set(Hover::Pressed);
+                watch_arrange(&pressed, cx, id, filled, button);
+            })
+    } else {
+        arrange
+    };
+    let close = button(
+        "Close",
+        close_glyph(colors.text_secondary),
+        theme,
+        interactive.then_some(move |cx: &mut EventCx<'_>| {
+            let _ = command(live, cx, Command::Close(id));
+        }),
+    );
+    div()
+        .key("buttons")
+        .name("buttons")
+        .hit_test(false)
+        .flex_row()
+        .items_center()
+        .gap(BUTTON_GAP)
+        .style(|s| {
+            s.position = Position::Absolute;
+            s.inset.top = LengthPercentageAuto::length(0.0);
+            s.inset.right = LengthPercentageAuto::length(0.0);
+            s.size.height = Dimension::length(TITLE_BAR);
+            s.padding.right = LengthPercentage::length(BUTTONS_END);
+        })
+        .child(arrange)
+        .child(close)
 }
 
 /// The title bar of window `id` is dragged.
@@ -237,7 +430,7 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
         if !shown(live, cx, id) {
             return;
         }
-        shared.stage.borrow_mut().motion.grab(cx, id);
+        shared.stage.borrow_mut().motion.grab(cx, id, tiled);
         // A window still fading in goes on fading.
         shared.drive(cx);
     }
@@ -251,21 +444,27 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
         let desktop = live.read(cx).desktop();
         desktop.reachable(id, wanted).unwrap_or(from.origin())
     };
+    // The tile a dragged tile would trade places with, under the pointer.
+    let other = tiled.then(|| {
+        let at = Point::new(ev.position.x, ev.position.y);
+        let desktop = live.read(cx).desktop();
+        desktop
+            .window_at_except(at, id)
+            .filter(|&o| desktop.surface(o).is_some_and(Surface::is_tiled))
+    });
+    let other = other.flatten();
     match ev.phase {
         DragPhase::Start | DragPhase::Move => {
             let offset = Vec2::new(to.x - from.x, to.y - from.y);
             shared.stage.borrow_mut().motion.drag(cx, id, offset);
+            if tiled {
+                shared.set_target(cx, other);
+            }
         }
         DragPhase::End if tiled => {
             // Dropped on another tile, it trades places; elsewhere it goes
             // back. Either way it carries the pointer's speed.
-            let at = Point::new(ev.position.x, ev.position.y);
-            let other = {
-                let desktop = live.read(cx).desktop();
-                desktop
-                    .window_at_except(at, id)
-                    .filter(|&o| desktop.surface(o).is_some_and(Surface::is_tiled))
-            };
+            shared.set_target(cx, None);
             {
                 let mut stage = shared.stage.borrow_mut();
                 stage.motion.release(cx, id, ev.velocity, Origin::Pointer);
@@ -274,7 +473,7 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
                 }
             }
             if let Some(other) = other {
-                command(live, cx, Command::Swap(id, other));
+                let _ = command(live, cx, Command::Swap(id, other));
             }
             shared.drive(cx);
         }
@@ -285,10 +484,11 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
                 .borrow_mut()
                 .motion
                 .release(cx, id, Vec2::ZERO, Origin::Command);
-            command(live, cx, Command::Move { surface: id, to });
+            let _ = command(live, cx, Command::Move { surface: id, to });
             shared.drive(cx);
         }
         DragPhase::Cancel => {
+            shared.set_target(cx, None);
             shared
                 .stage
                 .borrow_mut()
@@ -407,7 +607,7 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
         if !shown(live, cx, id) {
             return;
         }
-        shared.stage.borrow_mut().motion.grab(cx, id);
+        shared.stage.borrow_mut().motion.grab(cx, id, false);
         shared.drive(cx);
     }
     let Some(base) = shared.stage.borrow().motion.taken_at(id) else {
@@ -433,7 +633,7 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
         }
         DragPhase::End => {
             shared.stage.borrow_mut().motion.release_all(cx);
-            command(live, cx, Command::Place { surface: id, rect });
+            let _ = command(live, cx, Command::Place { surface: id, rect });
             shared.drive(cx);
         }
         DragPhase::Cancel => {
@@ -464,38 +664,66 @@ fn resized(base: Rect, edge: Edge, dx: f32, dy: f32) -> Rect {
     Rect::new(left, top, right - left, bottom - top)
 }
 
-/// Start the arrange button's hover delay, unless it runs or its menu is
-/// already open for this hover.
+/// The pointer moved to `at` on the arrange button `button`: start its
+/// hover delay, or start it again when the pointer moved more than
+/// [`REST_SLOP`] since it began resting, so passing over the button never
+/// opens the menu. Nothing while the menu is open or after a press, until
+/// the pointer leaves.
 fn wait_for_menu(
     shared: &Shared,
     cx: &mut EventCx<'_>,
     id: SurfaceId,
     filled: bool,
     button: ElementId,
+    at: livspeil_ui_layout::Point,
 ) {
-    if shared.hover.get() != Hover::Idle {
+    match shared.hover.get() {
+        Hover::Opened | Hover::Pressed => {}
+        Hover::Waiting { x, y, .. } if (at.x - x).hypot(at.y - y) <= REST_SLOP => {}
+        Hover::Waiting { .. } | Hover::Idle => {
+            shared.hover.set(Hover::Waiting {
+                x: at.x,
+                y: at.y,
+                waited: 0.0,
+            });
+        }
+    }
+    watch_arrange(shared, cx, id, filled, button);
+}
+
+/// Count the arrange button's hover delay each frame while the pointer is
+/// on it, open the menu when it is over, and forget everything when the
+/// pointer leaves.
+fn watch_arrange(
+    shared: &Shared,
+    cx: &mut EventCx<'_>,
+    id: SurfaceId,
+    filled: bool,
+    button: ElementId,
+) {
+    let owner = shared.view.id();
+    if cx.is_animating(owner, "arrange-hover") {
         return;
     }
-    shared.hover.set(Hover::Waiting);
     let shared = shared.clone();
-    let mut waited = 0.0_f32;
-    let owner = shared.view.id();
     cx.animate(owner, "arrange-hover", move |app, dt| {
         if !app.is_hovered(button) {
             shared.hover.set(Hover::Idle);
             return false;
         }
-        if shared.hover.get() == Hover::Waiting {
-            waited += dt;
+        if let Hover::Waiting { x, y, waited } = shared.hover.get() {
+            let waited = waited + dt;
             let delay = shared.live.read(app).desktop().rules().arrange_menu_delay;
-            if waited >= delay.as_secs_f32() {
+            if waited < delay.as_secs_f32() {
+                shared.hover.set(Hover::Waiting { x, y, waited });
+            } else {
                 shared.hover.set(Hover::Opened);
                 if let Some(anchor) = app.visual_bounds(button) {
                     open_menu(
                         &shared.env,
                         app,
                         arrange_menu(app, shared.live, id, filled),
-                        MenuAnchor::Below(anchor),
+                        MenuAnchor::BelowTrailing(anchor),
                     );
                 }
             }
@@ -516,11 +744,12 @@ fn arrange_menu(app: &App, live: Model<Live>, id: SurfaceId, filled: bool) -> Me
         .is_some_and(|w| w.layout() == livspeil_desk::Layout::Dwindle);
     let (count, shown) = (desktop.workspaces().len(), desktop.shown_workspace());
     let keymap = app.keymap().clone();
+    let labels = app.key_labels();
     let item = |label: &str, action: &str, command: Command| {
         let mut item = MenuItem::new(label.to_owned()).on_select(move |app| {
-            self::command(live, app, command);
+            let _ = self::command(live, app, command);
         });
-        if let Some(keys) = shortcut_for(&keymap, action) {
+        if let Some(keys) = shortcut_for_as(&keymap, action, labels) {
             item = item.shortcut(keys);
         }
         item
@@ -590,14 +819,21 @@ fn arrange_menu(app: &App, live: Model<Live>, id: SurfaceId, filled: bool) -> Me
 }
 
 /// A title bar button: `glyph` on a square that lights up under the
-/// pointer.
+/// pointer and, pressed, lights a step more and gives a little. It never
+/// shrinks, however long the title.
 fn button(
     label: &'static str,
     glyph: Element,
     theme: &Theme,
     on_click: Option<impl Fn(&mut EventCx<'_>) + 'static>,
 ) -> Element {
-    let hover = theme.colors().surface[3];
+    let surface = &theme.colors().surface;
+    let hover = surface[3];
+    // One step of the surface ramp past the hover fill, either scheme.
+    let pressed = Color {
+        l: (hover.l + (surface[3].l - surface[2].l)).clamp(0.0, 1.0),
+        ..hover
+    };
     let el = div()
         .key(label)
         .name(format!("button:{label}"))
@@ -606,12 +842,14 @@ fn button(
         .flex_row()
         .items_center()
         .justify_center()
+        .style(|s| s.flex_shrink = 0.0)
         .role(Role::Button)
         .semantics(|s: Semantics| s.label(label))
         .child(glyph.hit_test(false));
     match on_click {
         Some(f) => el
             .hover(|r| r.bg(hover))
+            .active(|r| r.bg(pressed).scale(0.95))
             .transition(MotionClass::Micro)
             .on_click(move |_, cx| f(cx)),
         None => el,
@@ -630,6 +868,7 @@ fn close_glyph(color: Color) -> Element {
             .absolute(livspeil_ui_layout::Rect::new(-1.0, 5.25, 14.0, 1.5))
             .rounded(0.75)
             .bg(color)
+            .hit_test(false)
             .transform(Transform2D::rotate(angle))
     };
     div()

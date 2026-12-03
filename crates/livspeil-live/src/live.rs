@@ -29,6 +29,64 @@ pub struct Live {
     desktop: Desktop,
     clients: HashMap<ClientId, Slot>,
     changes: Changes,
+    notices: Vec<Notice>,
+}
+
+/// What a system notice is about. Notices of one kind do not stack: a
+/// second one while the first is shown is the same notice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Topic {
+    /// No tile has room for another window.
+    TilesFull,
+    /// As many workspaces as the desktop allows.
+    Workspaces,
+    /// As many apps, or windows of one app, as the desktop allows.
+    Clients,
+    /// `rules.toml` could not be read, or parts of it cannot apply.
+    Rules,
+}
+
+/// A system notice for the person, shown by the view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Notice {
+    /// Show `text` about `topic`; a `sticky` one stays until it is
+    /// cleared or dismissed.
+    Show {
+        topic: Topic,
+        title: Option<&'static str>,
+        text: String,
+        sticky: bool,
+    },
+    /// What was said about `topic` no longer holds.
+    Clear(Topic),
+}
+
+/// The notice a refusal deserves, if the person must be told in words.
+/// Refusals that only mean a key had nothing to do (a filled window
+/// cannot move, there is no workspace 7, the last workspace stays) get
+/// none; the window bumps instead. Refusals of a client's request that
+/// come from its own mistakes (a foreign or stale handle, a title too
+/// long, a size that is not valid) are for the terminal only.
+pub(crate) fn notice_for(refused: &Refused) -> Option<Notice> {
+    let (topic, text) = match refused {
+        Refused::TilesFull => (
+            Topic::TilesFull,
+            "Maximum number of windows in tiling mode reached",
+        ),
+        Refused::TooManyWorkspaces => (Topic::Workspaces, "Maximum number of workspaces reached"),
+        Refused::TooManyClients => (Topic::Clients, "Maximum number of apps reached"),
+        Refused::TooManySurfaces(_) => (
+            Topic::Clients,
+            "Maximum number of windows for this app reached",
+        ),
+        _ => return None,
+    };
+    Some(Notice::Show {
+        topic,
+        title: None,
+        text: text.to_owned(),
+        sticky: false,
+    })
 }
 
 /// What changed on the desktop since the view last looked, from its
@@ -60,6 +118,26 @@ impl Live {
             desktop: Desktop::new(area),
             clients: HashMap::new(),
             changes: Changes::default(),
+            notices: Vec::new(),
+        }
+    }
+
+    /// Notices for the person since the last call.
+    pub(crate) fn take_notices(&mut self) -> Vec<Notice> {
+        std::mem::take(&mut self.notices)
+    }
+
+    /// Tell the person something (shown with the next drawing).
+    pub(crate) fn notify(&mut self, notice: Notice) {
+        self.notices.push(notice);
+    }
+
+    /// Note `refused`: printed on the terminal, and told to the person
+    /// when it needs words.
+    fn refused(&mut self, what: &str, refused: &Refused) {
+        eprintln!("livspeil-live: {what}: {refused}");
+        if let Some(n) = notice_for(refused) {
+            self.notices.push(n);
         }
     }
 
@@ -90,7 +168,13 @@ impl Live {
 
     /// Connect `client` and start it.
     pub fn launch(&mut self, launch: Launch, client: Box<dyn Client>) -> Result<ClientId, Refused> {
-        let id = self.desktop.connect(launch)?;
+        let id = match self.desktop.connect(launch) {
+            Ok(id) => id,
+            Err(e) => {
+                self.refused("refused to start an app", &e);
+                return Err(e);
+            }
+        };
         self.clients.insert(
             id,
             Slot {
@@ -106,6 +190,9 @@ impl Live {
     /// Apply a command from the person.
     pub fn command(&mut self, command: Command) -> Result<(), Refused> {
         let done = self.desktop.command(Actor::User, command);
+        if let Err(e) = &done {
+            self.refused("refused", e);
+        }
         self.pump();
         done
     }
@@ -162,7 +249,7 @@ impl Live {
         }
         for request in out.take() {
             if let Err(e) = self.desktop.request(id, request) {
-                eprintln!("livspeil-live: refused a request from {id}: {e}");
+                self.refused(&format!("refused a request from {id}"), &e);
             }
         }
     }

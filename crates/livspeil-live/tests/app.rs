@@ -7,11 +7,13 @@
 
 use std::time::Duration;
 
-use livspeil_desk::{Desktop, Launch, Layout, Rect, Request, Size, SurfaceId, WindowState};
+use livspeil_desk::{
+    Command, Desktop, Launch, Layout, Rect, Request, Size, SurfaceId, WindowState,
+};
 use livspeil_live::{
     Blank, Client, ClientEvent, Live, MOD, Mounted, Outbox, RULES_TAG, mount, rules_changed,
 };
-use livspeil_ui_core::{App, Element, ElementId, TestHost, div};
+use livspeil_ui_core::{App, Element, ElementId, InputEvent, KeyEvent, Keystroke, TestHost, div};
 use livspeil_ui_layout::{Point, Size as ViewSize};
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
 use livspeil_ui_text::FontSystem;
@@ -33,16 +35,22 @@ fn fx() -> Fx {
 
 /// The desktop with one blank window, after `setup` had its say.
 fn fx_with(setup: impl FnOnce(&mut Live)) -> Fx {
+    fx_in(W, H, 0.0, "Window 1", setup)
+}
+
+/// The desktop in a window of `w` by `h` keeping `inset` free at the top,
+/// with one blank window titled `title`, after `setup` had its say.
+fn fx_in(w: f32, h: f32, inset: f32, title: &str, setup: impl FnOnce(&mut Live)) -> Fx {
     let bridge = PaintBridge::new(PaintFonts::test());
     let mut app = App::new();
     app.set_text_measurer(bridge.text.measurer());
     let env = Env::new(&mut app, FontSystem::test());
-    let mut live = Live::new(Rect::new(0.0, 0.0, W, H));
+    let mut live = Live::new(Rect::new(0.0, inset, w, h - inset));
     setup(&mut live);
-    live.launch(Launch::User, Box::new(Blank::new("Window 1")))
+    live.launch(Launch::User, Box::new(Blank::new(title)))
         .unwrap();
-    let m = mount(&mut app, &env, live, 0.0);
-    let mut h = TestHost::new(app, ViewSize::new(W, H));
+    let m = mount(&mut app, &env, live, inset);
+    let mut h = TestHost::new(app, ViewSize::new(w, h));
     h.run_until_idle(1000);
     Fx {
         h,
@@ -106,6 +114,40 @@ impl Fx {
 
     fn settle(&mut self) {
         self.h.run_until_idle(2000);
+    }
+
+    /// The desktop modifier with `keys`, sent as a held key's repeat.
+    fn repeat(&mut self, keys: &str) {
+        let k = Keystroke::parse(&format!("{MOD}-{keys}")).unwrap();
+        self.h.app.dispatch(InputEvent::Key(KeyEvent {
+            key: k.key,
+            modifiers: k.modifiers,
+            pressed: true,
+            repeat: true,
+        }));
+        self.settle();
+    }
+
+    /// A few frames, less than a notice stays.
+    fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            self.h.step();
+        }
+    }
+
+    /// Run `f` on the desktop, as the person.
+    fn command(&mut self, command: Command) {
+        let live = self.m.live;
+        live.update(&mut self.h.app, |l, cx| {
+            cx.notify();
+            l.command(command).unwrap();
+        });
+        self.settle();
+    }
+
+    /// How many times `words` are written in the window.
+    fn count(&self, words: &str) -> usize {
+        self.text().matches(words).count()
     }
 
     fn drag(&mut self, from: Point, to: Point) {
@@ -214,10 +256,10 @@ fn j03_a_window_dragged_off_the_desktop_stays_within_reach() {
 fn j04_arrange_fills_and_restores() {
     let mut f = fx();
     let before = f.rect("Window 1");
-    let arrange = f.part("Window 1", &["title-bar", "Arrange"]);
+    let arrange = f.part("Window 1", &["buttons", "Arrange"]);
     f.press(arrange);
     assert_eq!(f.rect("Window 1"), Rect::new(0.0, 0.0, W, H));
-    let arrange = f.part("Window 1", &["title-bar", "Arrange"]);
+    let arrange = f.part("Window 1", &["buttons", "Arrange"]);
     f.press(arrange);
     assert_eq!(f.rect("Window 1"), before);
 }
@@ -225,7 +267,7 @@ fn j04_arrange_fills_and_restores() {
 #[test]
 fn j05_close_asks_the_client_and_the_window_goes() {
     let mut f = fx();
-    let closer = f.part("Window 1", &["title-bar", "Close"]);
+    let closer = f.part("Window 1", &["buttons", "Close"]);
     f.press(closer);
     assert!(f.windows().is_empty());
     assert!(
@@ -236,28 +278,49 @@ fn j05_close_asks_the_client_and_the_window_goes() {
 
 #[test]
 fn j06_resting_on_arrange_opens_its_menu_after_the_delay() {
+    assert_eq!(
+        livspeil_desk::Rules::default().arrange_menu_delay,
+        Duration::from_millis(700)
+    );
     let mut f = fx();
-    let arrange = f.part("Window 1", &["title-bar", "Arrange"]);
+    let arrange = f.part("Window 1", &["buttons", "Arrange"]);
     let c = f.seen(arrange).center();
     f.h.pointer_move(c.x, c.y);
-    f.h.advance(Duration::from_millis(250));
+    f.h.advance(Duration::from_millis(600));
     assert!(
         f.h.app.find("menuitem:Left half").is_none(),
-        "not before 0.4 s"
+        "not before 0.7 s"
     );
-    f.h.pointer_move(c.x + 1.0, c.y);
-    f.h.advance(Duration::from_millis(300));
+    // A drift of a pixel or two is still resting.
+    f.h.pointer_move(c.x + 1.0, c.y + 1.0);
+    f.h.advance(Duration::from_millis(150));
     assert!(f.h.app.find("menuitem:Left half").is_some(), "{}", f.text());
     assert!(f.text().contains("Right half"));
+    // It opens under the button, trailing edges aligned.
+    let menu = f.seen(f.el("menu-level-0"));
+    let button = f.seen(arrange);
+    assert!(
+        menu.y >= button.y + button.height - 0.5,
+        "{menu:?} {button:?}"
+    );
+    assert!(
+        (menu.x + menu.width - (button.x + button.width)).abs() < 1.0,
+        "{menu:?} {button:?}"
+    );
+}
+
+/// Rest on the arrange button of `title` long enough for its menu.
+fn open_arrange_menu(f: &mut Fx, title: &str) {
+    let arrange = f.part(title, &["buttons", "Arrange"]);
+    let c = f.seen(arrange).center();
+    f.h.pointer_move(c.x, c.y);
+    f.h.advance(Duration::from_millis(800));
 }
 
 #[test]
 fn j07_choosing_from_the_arrange_menu_arranges() {
     let mut f = fx();
-    let arrange = f.part("Window 1", &["title-bar", "Arrange"]);
-    let c = f.seen(arrange).center();
-    f.h.pointer_move(c.x, c.y);
-    f.h.advance(Duration::from_millis(600));
+    open_arrange_menu(&mut f, "Window 1");
     let item = f.el("menuitem:Left half");
     f.press(item);
     assert_eq!(f.rect("Window 1"), Rect::new(8.0, 8.0, 588.0, 784.0));
@@ -269,10 +332,7 @@ fn j08_the_menu_offers_tiling_and_other_workspaces_when_they_apply() {
     f.key("l");
     f.key("n");
     f.key("1");
-    let arrange = f.part("Window 1", &["title-bar", "Arrange"]);
-    let c = f.seen(arrange).center();
-    f.h.pointer_move(c.x, c.y);
-    f.h.advance(Duration::from_millis(600));
+    open_arrange_menu(&mut f, "Window 1");
     assert!(f.h.app.find("menuitem:Float").is_some(), "{}", f.text());
     assert!(f.h.app.find("menuitem:Move to workspace").is_some());
 }
@@ -545,7 +605,7 @@ fn j19_a_failing_client_is_contained_and_its_window_can_still_close() {
     assert!(f.windows().contains(&"Window 1".to_owned()));
     // Window 1 opened over it: bring it forward first.
     f.key("tab");
-    let closer = f.part("Broken", &["title-bar", "Close"]);
+    let closer = f.part("Broken", &["buttons", "Close"]);
     f.press(closer);
     assert_eq!(f.windows(), ["Window 1"]);
 
@@ -554,7 +614,7 @@ fn j19_a_failing_client_is_contained_and_its_window_can_still_close() {
             .unwrap();
     });
     f.key("tab");
-    let closer = f.part("Broken", &["title-bar", "Close"]);
+    let closer = f.part("Broken", &["buttons", "Close"]);
     f.press(closer);
     // It failed while asked: one press closes it without it.
     assert_eq!(f.windows(), ["Window 1"]);
@@ -1073,4 +1133,560 @@ fn j36_a_second_switch_during_a_slide_starts_again_from_the_start() {
     f.settle();
     assert_eq!(f.seen(f.el("workspace:3")).x, 0.0);
     assert_eq!(f.h.app.opacity_of(f.el("workspace:2")), Some(0.0));
+}
+
+/// A long title, close to the 256 bytes a title may have.
+fn long_title() -> String {
+    "A window whose title goes on and on ".repeat(7)
+}
+
+fn inside(inner: livspeil_ui_layout::Rect, outer: livspeil_ui_layout::Rect) -> bool {
+    inner.x >= outer.x - 0.5
+        && inner.y >= outer.y - 0.5
+        && inner.x + inner.width <= outer.x + outer.width + 0.5
+        && inner.y + inner.height <= outer.y + outer.height + 0.5
+}
+
+#[test]
+fn j37_a_long_title_is_cut_and_the_buttons_stay_inside() {
+    let title = long_title().trim_end().to_owned();
+    assert!(title.len() > 240 && title.len() <= 256);
+    let mut f = fx_in(W, H, 0.0, &title, |_| {});
+    let window = f.seen(f.el(&format!("window:{title}")));
+    let bar = f.seen(f.part(&title, &["title-bar"]));
+    let shown_title = f.seen(f.part(&title, &["title-bar", "title"]));
+    for name in ["Arrange", "Close"] {
+        let b = f.seen(f.part(&title, &["buttons", name]));
+        assert!(inside(b, window), "{name} {b:?} outside {window:?}");
+        assert!((b.width - 24.0).abs() < 0.5 && (b.height - 24.0).abs() < 0.5);
+        assert!(
+            shown_title.x + shown_title.width <= b.x,
+            "the title runs under {name}"
+        );
+    }
+    assert!(inside(shown_title, bar), "{shown_title:?} in {bar:?}");
+    // Hovering the cut title shows all of it.
+    let c = shown_title.center();
+    f.h.pointer_move(c.x, c.y);
+    f.h.advance(Duration::from_millis(700));
+    let tip = f.el("tooltip");
+    assert_eq!(
+        f.h.app.semantic_node(tip).unwrap().label(),
+        Some(title.as_str())
+    );
+    // A title that fits has none.
+    let mut f = fx();
+    let c = f.seen(f.part("Window 1", &["title-bar", "title"])).center();
+    f.h.pointer_move(c.x, c.y);
+    f.h.advance(Duration::from_millis(700));
+    assert!(f.h.app.find("tooltip").is_none());
+    // At the smallest window, both buttons are still inside.
+    let mut f = fx_in(W, H, 0.0, &title, |_| {});
+    let id = f.id(&title);
+    f.command(Command::Place {
+        surface: id,
+        rect: Rect::new(100.0, 100.0, 200.0, 120.0),
+    });
+    let window = f.seen(f.el(&format!("window:{title}")));
+    assert_eq!(window.width, 200.0);
+    for name in ["Arrange", "Close"] {
+        let b = f.seen(f.part(&title, &["buttons", name]));
+        assert!(inside(b, window), "{name} {b:?} outside {window:?}");
+    }
+}
+
+#[test]
+fn j38_an_untitled_window_is_named_by_its_app() {
+    let f = fx_in(W, H, 0.0, "", |_| {});
+    let window = f.el("window:");
+    let node = f.h.app.semantic_node(window).unwrap();
+    assert_eq!(node.label(), Some("livspeil.blank"));
+}
+
+#[test]
+fn j39_the_buttons_take_the_pointer_where_resize_handles_meet_them() {
+    let check = |f: &Fx, title: &str| {
+        let app = &f.h.app;
+        for name in ["Arrange", "Close"] {
+            let id = f.part(title, &["buttons", name]);
+            let b = f.seen(id);
+            let (l, r) = (b.x + 0.5, b.x + b.width - 0.5);
+            let (t, btm) = (b.y + 0.5, b.y + b.height - 0.5);
+            for (x, y) in [
+                (l, t),
+                (r, t),
+                (l, btm),
+                (r, btm),
+                (b.center().x, b.center().y),
+            ] {
+                assert_eq!(
+                    app.hit_test(Point::new(x, y)),
+                    Some(id),
+                    "{name} at {x},{y} of {b:?}"
+                );
+            }
+        }
+        // Every handle still has its own place at the window's edge.
+        let w = f.seen(f.el(&format!("window:{title}")));
+        let (l, r) = (w.x + 1.0, w.x + w.width - 1.0);
+        let (t, b) = (w.y + 1.0, w.y + w.height - 1.0);
+        let (cx, cy) = (w.center().x, w.center().y);
+        for (key, x, y) in [
+            ("top-left", l, t),
+            ("top-right", r, t),
+            ("bottom-left", l, b),
+            ("bottom-right", r, b),
+            ("left", l, cy),
+            ("right", r, cy + 20.0),
+            ("top", cx - 40.0, t),
+            ("bottom", cx, b),
+        ] {
+            let id = f.part(title, &[key]);
+            assert_eq!(app.hit_test(Point::new(x, y)), Some(id), "{key} at {x},{y}");
+        }
+    };
+    let mut f = fx();
+    check(&f, "Window 1");
+    let id = f.id("Window 1");
+    f.command(Command::Place {
+        surface: id,
+        rect: Rect::new(300.0, 300.0, 200.0, 120.0),
+    });
+    check(&f, "Window 1");
+    // A press at Close's top right corner closes, it does not resize.
+    let b = f.seen(f.part("Window 1", &["buttons", "Close"]));
+    f.h.click(b.x + b.width - 1.0, b.y + 1.0);
+    f.settle();
+    assert!(f.windows().is_empty());
+}
+
+#[test]
+fn j40_the_arrange_menu_waits_for_the_pointer_to_rest() {
+    // Passing over the button never opens it.
+    let mut f = fx();
+    let arrange = f.part("Window 1", &["buttons", "Arrange"]);
+    let b = f.seen(arrange);
+    for i in 0..10 {
+        let x = b.x + 2.0 + (i % 5) as f32 * 5.0;
+        f.h.pointer_move(x, b.center().y);
+        f.h.advance(Duration::from_millis(150));
+    }
+    assert!(f.h.app.find("menu-popup").is_none(), "1.5 s of moving");
+    // A press holds it off until the pointer leaves.
+    let c = b.center();
+    f.h.pointer_move(c.x, c.y);
+    f.h.pointer_down(c.x, c.y);
+    f.h.advance(Duration::from_millis(1000));
+    assert!(f.h.app.find("menu-popup").is_none(), "pressed");
+    f.h.pointer_move(c.x, c.y + 80.0);
+    f.h.pointer_up(c.x, c.y + 80.0);
+    f.settle();
+    let r = f.rect("Window 1");
+    assert_ne!(r, Rect::new(0.0, 0.0, W, H), "no click");
+    f.h.pointer_move(c.x, c.y);
+    f.h.advance(Duration::from_millis(800));
+    assert!(f.h.app.find("menu-popup").is_some(), "back and resting");
+    // Its keys are written the platform's way.
+    let labels = f.h.app.key_labels();
+    let fill = livspeil_ui_widgets::shortcut_for_as(f.h.app.keymap(), "desk.fill", labels);
+    assert!(f.text().contains(&fill.unwrap()));
+    // The delay comes from the rules.
+    let mut f = fx();
+    let live = f.m.live;
+    rules_changed(
+        &mut f.h.app,
+        live,
+        &ConfigEvent::Raw {
+            tag: RULES_TAG,
+            contents: Some("arrange_menu_delay = 0.2\n".into()),
+        },
+    );
+    f.settle();
+    let c = f.seen(f.part("Window 1", &["buttons", "Arrange"])).center();
+    f.h.pointer_move(c.x, c.y);
+    f.h.advance(Duration::from_millis(300));
+    assert!(f.h.app.find("menu-popup").is_some());
+}
+
+#[test]
+fn j41_held_keys_repeat_only_moves_and_steps() {
+    let mut f = Fx::with_windows(3);
+    f.key("f");
+    f.repeat("f");
+    f.repeat("f");
+    let focused = f.desktop().focus().unwrap();
+    assert!(
+        f.desktop().surface(focused).unwrap().is_filled(),
+        "filled once"
+    );
+    f.key("f");
+    f.key("q");
+    f.repeat("q");
+    f.repeat("q");
+    assert_eq!(f.windows().len(), 2, "one window closed");
+    f.key("v");
+    f.repeat("v");
+    f.key("enter");
+    f.repeat("enter");
+    assert_eq!(f.windows().len(), 3, "one window opened");
+    // Moves, focus moves, resizes and workspace steps repeat.
+    let before = f.rect("Window 4");
+    f.key("shift-right");
+    f.repeat("shift-right");
+    assert_eq!(f.rect("Window 4").x, before.x + 128.0);
+    f.key("ctrl-shift-down");
+    f.repeat("ctrl-shift-down");
+    assert_eq!(f.rect("Window 4").height, before.height + 128.0);
+    f.key("n");
+    f.key("n");
+    f.key("1");
+    f.key("]");
+    f.repeat("]");
+    assert_eq!(f.desktop().shown_workspace(), 2);
+}
+
+#[test]
+fn j42_a_full_tiling_workspace_says_so_once() {
+    let words = "Maximum number of windows in tiling mode reached";
+    let mut f = fx_in(640.0, 420.0, 0.0, "Window 1", |_| {});
+    f.key("l");
+    let mut opened = 1;
+    while f.count(words) == 0 {
+        f.h.key(&format!("{MOD}-enter"));
+        f.frames(3);
+        opened += 1;
+        assert!(opened < 40, "never full");
+    }
+    let tiles = f.windows().len();
+    assert!(f.h.app.find("toast").is_some());
+    let once = f.count(words);
+    // The last window opened settles; the notice is still there.
+    f.frames(90);
+    assert_eq!(f.count(words), once);
+    // Again and again: still one notice, and nothing bumps.
+    let focused = f.desktop().focus().unwrap();
+    let at = f.desktop().surface(focused).unwrap().rect();
+    for _ in 0..3 {
+        f.h.key(&format!("{MOD}-enter"));
+        f.frames(3);
+    }
+    assert_eq!(f.count(words), once);
+    assert_eq!(f.windows().len(), tiles);
+    let title = f.desktop().surface(focused).unwrap().title().to_owned();
+    assert_eq!(f.seen(f.el(&format!("window:{title}"))), as_view(at));
+    // It goes by itself.
+    f.settle();
+    assert_eq!(f.count(words), 0);
+
+    // A program asking for a window there is told the same.
+    struct Many;
+    impl Client for Many {
+        fn start(&mut self, out: &mut Outbox) {
+            for _ in 0..3 {
+                out.send(Request::OpenWindow {
+                    title: "Many".into(),
+                    app_id: "test.many".into(),
+                    size: Size::new(300.0, 200.0),
+                });
+            }
+        }
+        fn event(&mut self, _: ClientEvent, _: &mut Outbox) {}
+        fn content(&mut self, _: SurfaceId, _: &Theme) -> Element {
+            div()
+        }
+    }
+    let live = f.m.live;
+    live.update(&mut f.h.app, |l, cx| {
+        cx.notify();
+        l.launch(Launch::User, Box::new(Many)).unwrap();
+    });
+    f.frames(3);
+    assert!(f.count(words) > 0, "{}", f.text());
+}
+
+#[test]
+fn j43_a_rules_error_is_a_notice_until_fixed() {
+    let mut f = fx();
+    let live = f.m.live;
+    let bad = ConfigEvent::Raw {
+        tag: RULES_TAG,
+        contents: Some("arrange_menu_delay = 0.5\n[[rule]]\nmatch = {}\n".into()),
+    };
+    rules_changed(&mut f.h.app, live, &bad);
+    f.settle();
+    let text = f.text();
+    assert!(text.contains("Window rules not applied"), "{text}");
+    assert!(text.contains("rules.toml:3:"), "line and column: {text}");
+    // It stays.
+    f.h.advance(Duration::from_secs(10));
+    assert!(f.text().contains("rules.toml:3:"));
+    // Another mistake replaces it; a fix clears it.
+    let other = ConfigEvent::Raw {
+        tag: RULES_TAG,
+        contents: Some("arrange_menu_delay = 99\n".into()),
+    };
+    rules_changed(&mut f.h.app, live, &other);
+    f.settle();
+    assert!(f.text().contains("rules.toml:1:"));
+    assert!(!f.text().contains("rules.toml:3:"));
+    assert_eq!(f.count("Window rules not applied"), 1);
+    let good = ConfigEvent::Raw {
+        tag: RULES_TAG,
+        contents: Some("arrange_menu_delay = 0.5\n".into()),
+    };
+    rules_changed(&mut f.h.app, live, &good);
+    f.settle();
+    assert!(!f.text().contains("Window rules not applied"));
+    // Read before the first window, it is shown as soon as the desktop is.
+    let dir = std::env::temp_dir().join(format!("livspeil-live-j43-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rules.toml");
+    std::fs::write(&path, "[[rule]]\nmatch = {}\n").unwrap();
+    let f = fx_with(|live| livspeil_live::load_rules(live, &path));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(f.text().contains("rules.toml:2:"), "{}", f.text());
+}
+
+/// The smallest and largest x `title` is seen at while everything settles.
+fn travel(f: &mut Fx, title: &str) -> (f32, f32) {
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for _ in 0..400 {
+        if !f.h.app.needs_frame() {
+            break;
+        }
+        f.h.step();
+        let x = f.seen(f.el(&format!("window:{title}"))).x;
+        lo = lo.min(x);
+        hi = hi.max(x);
+    }
+    (lo, hi)
+}
+
+#[test]
+fn j44_a_refused_key_bumps_the_window_and_springs_back() {
+    let mut f = fx();
+    f.key("f");
+    // A filled window cannot move: it bumps left and comes back.
+    f.h.key(&format!("{MOD}-shift-left"));
+    let (lo, hi) = travel(&mut f, "Window 1");
+    assert!(lo < -4.0 && lo > -8.5, "about 8 px: {lo}");
+    assert!(hi < 0.5, "no overshoot: {hi}");
+    assert_eq!(f.seen(f.el("window:Window 1")), as_view(f.rect("Window 1")));
+    // Without a direction, sideways.
+    f.h.key(&format!("{MOD}-7"));
+    let (lo, hi) = travel(&mut f, "Window 1");
+    assert!(hi > 4.0 && hi < 8.5 && lo > -0.5, "{lo} {hi}");
+    // Not on a repeat.
+    f.repeat("shift-left");
+    let (lo, _) = travel(&mut f, "Window 1");
+    assert!(lo > -0.5, "{lo}");
+    // A tile with nothing that way: refused in effect.
+    let mut f = fx();
+    f.key("enter");
+    f.key("l");
+    f.h.key(&format!("{MOD}-shift-right"));
+    let (_, hi) = travel(&mut f, "Window 2");
+    assert!(hi > 604.0 + 4.0, "{hi}");
+    // Nothing under Reduce Motion.
+    f.h.app.set_motion(MotionConfig {
+        reduce_motion: true,
+        ..MotionConfig::default()
+    });
+    f.settle();
+    f.h.key(&format!("{MOD}-shift-right"));
+    let (_, hi) = travel(&mut f, "Window 2");
+    assert!(hi < 604.5, "{hi}");
+}
+
+#[test]
+fn j45_the_workspace_dots_stay_put_and_give_way_to_a_count() {
+    let mut f = fx();
+    f.key("n");
+    f.key("n");
+    let dots = f.seen(f.el("dots"));
+    assert!((dots.center().x - W / 2.0).abs() < 0.5, "centred: {dots:?}");
+    f.key("l");
+    assert!(f.text().contains("Tiled"));
+    assert_eq!(f.seen(f.el("dots")), dots, "the label does not move them");
+    let label = f.seen(f.el("layout"));
+    assert!(label.x > dots.x + dots.width, "beside them: {label:?}");
+    for _ in 3..32 {
+        f.key("n");
+    }
+    assert_eq!(f.desktop().workspaces().len(), 32);
+    let dot = f.seen(f.el("dot:1"));
+    assert_eq!((dot.width, dot.height), (6.0, 6.0), "dots never shrink");
+    assert!(f.h.app.find("count").is_none());
+    // Narrow, or between the traffic lights and the edge: "32 / 32".
+    f.h.app.set_viewport(ViewSize::new(480.0, 600.0));
+    f.settle();
+    assert!(f.h.app.find("dots").is_none());
+    assert!(f.text().contains("32 / 32"), "{}", f.text());
+    let mut f = fx_in(480.0, 600.0, 28.0, "Window 1", |_| {});
+    f.key("n");
+    f.key("n");
+    let dots = f.seen(f.el("dots"));
+    assert!(dots.x >= 80.0, "clear of the traffic lights: {dots:?}");
+    for _ in 3..32 {
+        f.key("n");
+    }
+    assert!(f.h.app.find("dots").is_none(), "{}", f.text());
+    let count = f.seen(f.el("count"));
+    assert!(count.x >= 80.0, "{count:?}");
+}
+
+/// A program with two windows.
+struct Asker;
+
+impl Client for Asker {
+    fn start(&mut self, out: &mut Outbox) {
+        for title in ["Asker", "Asker 2"] {
+            out.send(Request::OpenWindow {
+                title: title.into(),
+                app_id: "test.asker".into(),
+                size: Size::new(400.0, 300.0),
+            });
+        }
+    }
+
+    fn event(&mut self, _: ClientEvent, _: &mut Outbox) {}
+
+    fn content(&mut self, _: SurfaceId, _: &Theme) -> Element {
+        div()
+    }
+}
+
+#[test]
+fn j46_a_window_asking_for_attention_is_marked_until_focused() {
+    let mut f = fx();
+    let live = f.m.live;
+    live.update(&mut f.h.app, |l, cx| {
+        cx.notify();
+        l.launch(Launch::User, Box::new(Asker)).unwrap();
+    });
+    f.frames(2);
+    // The second window of a program does not take the focus: it asks.
+    assert_eq!(f.focused().as_deref(), Some("Asker"));
+    let marker = f.part("Asker 2", &["title-bar", "attention"]);
+    let o = f.h.app.opacity_of(marker).unwrap();
+    assert!(o < 1.0, "fading in: {o}");
+    f.settle();
+    assert_eq!(f.h.app.opacity_of(marker), Some(1.0));
+    let m = f.seen(marker);
+    let title = f.seen(f.part("Asker 2", &["title-bar", "title"]));
+    assert_eq!((m.width, m.height), (6.0, 6.0));
+    assert!(m.x + m.width <= title.x, "before the title");
+    let other = f.part("Asker", &["title-bar", "attention"]);
+    assert!(f.h.app.bounds(other).is_none(), "the focused one has none");
+    // Focused, it goes at once.
+    let id = f.id("Asker 2");
+    let live = f.m.live;
+    live.update(&mut f.h.app, |l, cx| {
+        cx.notify();
+        l.command(Command::Focus(id)).unwrap();
+    });
+    f.h.step();
+    assert!(f.h.app.bounds(marker).is_none());
+
+    // A hidden workspace's dot is marked for a window waiting there.
+    let mut f = fx_with(|live| {
+        let rules =
+            livspeil_desk::Rules::parse("[[rule]]\nmatch = { title = \"Mail\" }\nworkspace = 2\n")
+                .unwrap();
+        live.set_rules(rules);
+    });
+    let live = f.m.live;
+    live.update(&mut f.h.app, |l, cx| {
+        cx.notify();
+        l.launch(Launch::User, Box::new(Blank::new("Mail")))
+            .unwrap();
+    });
+    f.settle();
+    assert!(f.h.app.find("dot:2:attention").is_some(), "{}", f.text());
+    f.key("2");
+    assert!(f.h.app.find("dot:2:attention").is_none());
+}
+
+#[test]
+fn j47_a_dragged_tile_shows_where_it_would_go() {
+    let mut f = fx();
+    f.key("enter");
+    f.key("l");
+    let from = f.title_bar("Window 1");
+    let two = f.rect("Window 2");
+    let to = Point::new(two.x + two.width / 2.0, two.y + two.height / 2.0);
+    let target = f.part("Window 2", &["drop"]);
+    assert_eq!(f.h.app.opacity_of(target), Some(0.0));
+    f.h.pointer_move(from.x, from.y);
+    f.h.pointer_down(from.x, from.y);
+    f.h.pointer_move(from.x + 20.0, from.y);
+    f.settle();
+    assert_eq!(f.h.app.opacity_of(target), Some(0.0), "not over it yet");
+    assert!((f.opacity("window:Window 1") - 0.9).abs() < 0.01);
+    let mut drawn = 0;
+    for i in 1..=12 {
+        let t = i as f32 / 12.0;
+        f.h.pointer_move(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+        drawn += f.h.step().map_or(0, |fr| fr.stats.views_rendered);
+    }
+    f.settle();
+    assert_eq!(drawn, 0, "no view drawn while it moves");
+    assert_eq!(f.h.app.opacity_of(target), Some(1.0));
+    // Back over nothing, it fades; dropped there, it trades places.
+    f.h.pointer_move(to.x, to.y);
+    f.h.pointer_up(to.x, to.y);
+    f.h.step();
+    let o = f.h.app.opacity_of(target).unwrap();
+    assert!(o < 1.0, "fading out: {o}");
+    f.settle();
+    assert_eq!(f.h.app.opacity_of(f.part("Window 2", &["drop"])), Some(0.0));
+    assert_eq!(f.rect("Window 1"), two);
+    assert_eq!(f.opacity("window:Window 1"), 1.0);
+}
+
+#[test]
+fn j48_keys_resize_the_focused_window() {
+    let mut f = fx();
+    let r = f.rect("Window 1");
+    f.key("ctrl-shift-right");
+    assert_eq!(
+        f.rect("Window 1"),
+        Rect::new(r.x, r.y, r.width + 64.0, r.height)
+    );
+    f.key("ctrl-shift-left");
+    assert_eq!(f.rect("Window 1"), r);
+    f.key("ctrl-shift-down");
+    assert_eq!(
+        f.rect("Window 1"),
+        Rect::new(r.x, r.y, r.width, r.height + 64.0)
+    );
+    f.key("ctrl-shift-up");
+    assert_eq!(f.rect("Window 1"), r);
+    // A tile moves its split; its neighbour follows.
+    f.key("enter");
+    f.key("l");
+    f.key("tab");
+    assert_eq!(f.focused().as_deref(), Some("Window 1"));
+    f.key("ctrl-shift-right");
+    assert_eq!(f.rect("Window 1").width, 588.0 + 64.0);
+    assert_eq!(f.rect("Window 2").x, 604.0 + 64.0);
+    f.key("ctrl-shift-left");
+    assert_eq!(f.rect("Window 1").width, 588.0);
+}
+
+#[test]
+fn j49_the_frame_buttons_give_when_pressed() {
+    let mut f = fx();
+    let close = f.part("Window 1", &["buttons", "Close"]);
+    let c = f.seen(close).center();
+    f.h.pointer_move(c.x, c.y);
+    f.h.pointer_down(c.x, c.y);
+    f.h.advance(Duration::from_millis(300));
+    let s = f.h.app.scale_of(close).unwrap();
+    assert!((s - 0.95).abs() < 0.01, "{s}");
+    f.h.pointer_move(c.x, c.y + 100.0);
+    f.h.pointer_up(c.x, c.y + 100.0);
+    f.settle();
+    assert_eq!(f.h.app.scale_of(close), Some(1.0));
+    assert_eq!(f.windows(), ["Window 1"], "released elsewhere: no click");
 }
