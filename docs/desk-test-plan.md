@@ -14,7 +14,7 @@ it is about how it feels.
 Run all automated cases:
 
 ```sh
-cargo test -p livspeil-desk -p livspeil-wake
+cargo test -p livspeil-desk -p livspeil-live
 PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper random search
 ```
 
@@ -25,8 +25,8 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-desk/tests/tiling.rs`     | G, H                     |
 | `crates/livspeil-desk/tests/rules.rs`      | I                        |
 | `crates/livspeil-desk/tests/invariants.rs` | Z                        |
-| `crates/livspeil-wake/tests/app.rs`        | J (the window, headless) |
-| `crates/livspeil-wake/tests/goldens.rs`    | J50 (pictures)           |
+| `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
+| `crates/livspeil-live/tests/goldens.rs`    | J50 (pictures)           |
 
 The area in the tests is 1200 by 800, so tiles lie inside
 (8, 8, 1184, 784) with 8 px gaps.
@@ -140,7 +140,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | G18 | A fourth window with a small tile focused                         | It splits the largest tile, not the focused one             |
 | G19 | Two tiles as large, one focused last                              | That one splits                                             |
 | G20 | Tiles as large that were never focused (sent by a rule to a hidden workspace) | The newest splits                                |
-| G21 | Windows open on a tiled 1200×800 workspace until no tile has room | 16 tiles of 290×190; the 17th is refused (`TilesFull`), nothing journaled, no events (Wake is to show "maximum number of windows in tiling mode reached") |
+| G21 | Windows open on a tiled 1200×800 workspace until no tile has room | 16 tiles of 290×190; the 17th is refused (`TilesFull`), nothing journaled, no events (Live is to show "maximum number of windows in tiling mode reached") |
 | G22 | mod+V to tile a floating window when the tiles are full           | Refused; it floats where it was                             |
 | G23 | mod+L on a workspace of 17 floating windows                       | Refused whole: still floating, nothing moves; with 16 it tiles |
 | G24 | You drag a tile's edge towards tiles that are split further       | It stops where the nearest of those tiles is at the smallest size |
@@ -203,7 +203,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 
 | Id  | Situation                                                  | Expected                                                            |
 | --- | ---------------------------------------------------------- | ------------------------------------------------------------------- |
-| J01 | Wake Mode starts                                           | One window, focused; the desktop has the keyboard                   |
+| J01 | Live Mode starts                                           | One window, focused; the desktop has the keyboard                   |
 | J02 | Drag the title bar                                         | It moves by exactly the drag, drawn where the desktop has it        |
 | J03 | Drag far off the screen                                    | Reachable                                                           |
 | J04 | Press arrange twice                                        | Fills, then restores                                                |
@@ -224,7 +224,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J19 | An app that crashes while drawing, or while asked to close | Its window says it stopped responding; one press of close closes it |
 | J20 | `rules.toml` changes, breaks, is removed                   | Applied; the last good rules stay; no rules                         |
 | J21 | Fill a window, and tile a filled one | Mid-motion the title bar is 36 px high and as wide as the window: nothing squashes or balloons |
-| J22 | Resize the Wake window, with no click or key after | The desktop takes the new size and the tiles lay out again in the same frame |
+| J22 | Resize the Live window, with no click or key after | The desktop takes the new size and the tiles lay out again in the same frame |
 | J23 | Fill, focus, open, close with 3 windows and with 12 | The same views are drawn either way: the desktop and only the windows whose look changed |
 | J24 | mod+N, then mod+1 | The windows stay mounted: hidden group (no opacity, no pointer, hidden from semantics); a switch draws only the desktop and the windows whose focus changed |
 | J25 | Drag a tile's edge, then release | No view is drawn while it moves; the neighbour and the resize handles follow; one command at the end |
@@ -309,7 +309,7 @@ windows' tiles too. The desktop needed no change for it.
 ## M. For the owner, in a real window
 
 These are about feel and look, which tests cannot judge. Run the release
-build: `cargo run --release -p livspeil-wake`.
+build: `cargo run --release -p livspeil-live`.
 
 | Id  | Try                                                                                              | Look for                                                                                | My tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | --- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -324,7 +324,7 @@ build: `cargo run --release -p livspeil-wake`.
 | M09 | Several windows                                                                                  | Frames are black or near black (D84); the focused one is clearly distinct               | works as expected                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | M10 | Edit `rules.toml` while it runs, with a mistake, then fixed                                      | The error appears in the terminal with its line; the fix applies without a restart      | works and later we can change system notification style                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | M11 | 20 windows, tiled, then floating, then switching workspaces                                      | Still smooth (release build)                                                            | as I had many windows opened their titles and etc were shown during the workspace transition but they disappeared as I moved which is expected behavior but I think in general we can unlimitely allow applications on a single workspace but very later I will add layers to it, so applications won't be that small in scales, just plan this somewhere. also the when I opened many windows in floating mode, and then I made the workspace tiled, the animation made some titlebars very large like they flickered or something and then they scaled down |
-| M12 | Resize the Wake window itself                                                                    | Windows refit, tiles relayout, nothing is lost off screen                               | in floating I had position of windows in a way then I tiled them, but when I switched back to floating it did not save floating positions                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| M12 | Resize the Live window itself                                                                    | Windows refit, tiles relayout, nothing is lost off screen                               | in floating I had position of windows in a way then I tiled them, but when I switched back to floating it did not save floating positions                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | M13 | After any motion ends                                                                            | Text is sharp: nothing stays scaled                                                     | yuppie                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | M14 | Trackpad and mouse                                                                               | Drags and clicks behave the same                                                        | workss                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | M15 | Catch a window while it moves (mod+Ctrl+Left, then grab it); close one while it opens            | It stays under the pointer; the close starts where it is, no flash                      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -350,8 +350,8 @@ Follow-up to the notes above (2026-12-03):
   evenly, which keeps proportions.
 - M12 (floating places lost after tiling): fixed. A window remembers where
   it last floated and returns there (G12, G17, H12).
-- M12, second note (resizing the Wake window changed nothing until a
-  click inside): fixed in the UI core, not in Wake. A view that reads the
+- M12, second note (resizing the Live window changed nothing until a
+  click inside): fixed in the UI core, not in Live. A view that reads the
   window size while rendering is now subscribed to it and renders again
   when the window is resized. Menus, toasts and the widget overlay read it
   the same way and had the same gap (J22).
@@ -362,7 +362,7 @@ Follow-up to the notes above (2026-12-03):
 Frame round (2026-12-03): the owner's M06 and M10 notes and the measured
 problems (a 256-byte title put Close about 930 px outside its window; the
 top-right resize corner covered Close's top right 8 by 8) are J37 to J50.
-M10's notice is now in Wake (J43); M19 to M27 are the frame round's feel.
+M10's notice is now in Live (J43); M19 to M27 are the frame round's feel.
 
 After the owner tried the frame round (2026-12-03):
 
@@ -377,7 +377,7 @@ After the owner tried the frame round (2026-12-03):
   (J52).
 - A refused key bumps the whole shown workspace, not only the focused
   window (J44).
-- Wake now has the frame HUD (F3) and frame log (F4) for frame times on
+- Live now has the frame HUD (F3) and frame log (F4) for frame times on
   the real GPU.
 
 Not covered by anything yet: the GPU's pixels (the J50 goldens are the CPU

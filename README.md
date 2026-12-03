@@ -1,6 +1,6 @@
 # Livspeil
 
-An Arch-based operating system whose desktop is a scene you author: 2D or 3D, built from **Charms** (typed-port node-graph widgets), edited in place in **Dream Mode** and used in **Wake Mode**. Think Houdini/Blender/Affinity-grade tools as the substrate, not a set of example scenes.
+An Arch-based operating system whose desktop is a scene you author: 2D or 3D, built from **Charms** (typed-port node-graph widgets), edited in place in **Dream Mode** and used in **Live Mode**. Think Houdini/Blender/Affinity-grade tools as the substrate, not a set of example scenes.
 
 Status: **Phase 0 (kernel) and Phase 1 (UI toolkit)**. This repository holds the headless, cross-platform kernel and the Livspeil UI crates (state and views, layout, theme, rendering, text, widgets, accessibility and a desktop host). The kernel needs no GPU or window; the UI crates are tested headlessly too (CPU reference rasterizer, `TestHost`). Everything builds on macOS and Linux.
 
@@ -32,7 +32,7 @@ Status: **Phase 0 (kernel) and Phase 1 (UI toolkit)**. This repository holds the
 | `crates/livspeil-ui-host-winit` | Desktop host: winit window, wgpu surface and `PaintRenderer`, frame pacing, input, IME, cursors, clipboard and AccessKit (macOS first) |
 | `crates/livspeil-dream` | Dream Mode app, first slice: build or open a room, edit its graph and watch it run |
 | `crates/livspeil-desk` | The desktop as a headless model: layers, clients, surfaces, focus, commands and policy (`specs/livspeil-desk-spec-v0.md`) |
-| `crates/livspeil-wake` | Wake Mode as an app: the desktop in a window |
+| `crates/livspeil-live` | Live Mode as an app: the desktop in a window |
 | `crates/livspeil-ui-gallery` | Component gallery: every widget, material, the type scale and motion settings, live (app and headless pages) |
 | `sdk/python` | Python SDK for scripts (MPL-2.0, standard library only) |
 | `xtask` | Project automation (`cargo xtask check`) |
@@ -319,11 +319,11 @@ saves as a new room folder, Ctrl+N starts a new room
 (`specs/livspeil-dream-spec-v0.md`). Work on a copy of an example, or save it
 under another name first (Ctrl+Shift+S).
 
-## Try Wake Mode
+## Try Live Mode
 
 ```sh
-cargo run --release -p livspeil-wake
-# or, once both are built (cargo build --release -p livspeil-cli -p livspeil-wake):
+cargo run --release -p livspeil-live
+# or, once both are built (cargo build --release -p livspeil-cli -p livspeil-live):
 target/release/livspeil wake
 ```
 
@@ -338,7 +338,7 @@ whole when hovered; a dot before the title marks a window asking for
 attention.
 
 Keys use Alt, Option on a Mac keyboard (`mod`), on macOS and Linux alike;
-Super stays with the desktop Wake runs in. mod+Enter opens
+Super stays with the desktop Live runs in. mod+Enter opens
 another window, mod+F fills or restores, mod+Q closes, mod+arrows move the
 focus to the nearest window that way, mod+Shift+arrows move the window,
 mod+Tab and mod+Shift+Tab cycle, mod+Ctrl+Left/Right take a half,

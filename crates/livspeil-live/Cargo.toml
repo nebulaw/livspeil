@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 [package]
-name = "livspeil-wake"
-description = "Livspeil Wake Mode, as an app: the desktop in a window"
+name = "livspeil-live"
+description = "Livspeil Live Mode, as an app: the desktop in a window"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

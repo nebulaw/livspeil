@@ -310,7 +310,7 @@ and tested by simulating the event loop with the real `FrameScheduler`.
 
 Latency: the surface uses a maximum frame latency of 1 (2 on macOS, where
 with 1 Core Animation has only two drawables and about 6% of frames waited
-a whole refresh for one; 1.5% at 2, measured in Wake on an M4), and input
+a whole refresh for one; 1.5% at 2, measured in Live on an M4), and input
 handled before a redraw is visible in that frame.
 
 `dt` comes from `FrameScheduler`. The first frame after idle advances one

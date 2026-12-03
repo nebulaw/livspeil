@@ -16,7 +16,7 @@ Status: living doc. Rev 19 (2026-11-29). This repository copy is the source of t
 - In the repo: `docs/benchmarks.md`, `docs/nodes.md` (generated node reference), `docs/widgets.md`, `docs/ui-host.md`, `docs/ui-config.md`, `docs/accessibility.md`, `docs/known-issues.md` (upstream bugs and workarounds), `README.md` (CLI and gallery), `CONTRIBUTING.md`, `.claude/` (shared Claude Code setup).
 
 ## Thesis
-Livspeil is an Arch-based OS with a creative platform built in. The desktop is whatever the user authors: from a plain, polished, macOS-like setup out of the box up to a procedural 2D/3D world. Two modes: **Wake** (use) and **Dream** (edit, in place).
+Livspeil is an Arch-based OS with a creative platform built in. The desktop is whatever the user authors: from a plain, polished, macOS-like setup out of the box up to a procedural 2D/3D world. Two modes: **Live** (use) and **Dream** (edit, in place).
 The product is the substrate (kernel), the editor (Dream Mode) and the UI system (Livspeil UI). Scenes are demos built with them, and scenes can be published together with their own Charms and widgets (D33).
 
 ## Decisions log
@@ -29,7 +29,7 @@ Round 1
 - D6 No hardware floor imposed.
 - D7 Solo dev with parallel Claude Code agents: thin kernel, small isolated tasks, strong tests, written specs.
 - D8 Dream Mode edits in place.
-- D9 Vocabulary: Charms, Dream Mode, Wake Mode.
+- D9 Vocabulary: Charms, Dream Mode, Live Mode.
 - D10 First demo: "Black Room" (minimal black setup, Dream Mode, Affinity-like feel).
 Round 2
 - D11 World runtime base: Bevy (pinned, behind our interface).
@@ -117,15 +117,15 @@ Round 15 (2026-11-28)
 - D75 Dream Mode is laid out in panes after Houdini: scene view large, parameters and network stacked on the right, playbar below.
 - D76 The viewport spike passed (viewport spec, section 7.1): the viewport is Bevy. MIT-0 is allowed for dependencies.
 - D77 While the product is in development, work goes straight to `main`: no pull requests, and the `CI` and `Licenses` workflows are disabled on GitHub (they delayed every change). The local checks are the gate. Only the waiting is dropped: the quality bar is unchanged. REUSE is not checked meanwhile (new files still get SPDX headers). This lasts until the owner says to bring it back; see "Before production".
-- D78 Bevy is set aside for now: the work is a 2D editor of the workspace, not 3D rendering. `livspeil-world` and Dream's scene view are removed (last in commit `9cbd384`); Dream keeps the network, parameters and playbar. The `Scene` values and `core.scene.*` nodes stay in the kernel. Wake Mode starts as its own app, `livspeil-wake`, whose desktop is a black window and nothing else; what comes next is decided step by step by the owner.
-- D79 The desktop (`specs/livspeil-desk-spec-v0.md`) is system code, not a mock: a headless model (`livspeil-desk`) with commands, policy, layers and layouts, shown by `livspeil-wake` now and by the Floor later. Clients are adversarial: they own their content and only ask.
+- D78 Bevy is set aside for now: the work is a 2D editor of the workspace, not 3D rendering. `livspeil-world` and Dream's scene view are removed (last in commit `9cbd384`); Dream keeps the network, parameters and playbar. The `Scene` values and `core.scene.*` nodes stay in the kernel. Live Mode starts as its own app, `livspeil-live`, whose desktop is a black window and nothing else; what comes next is decided step by step by the owner.
+- D79 The desktop (`specs/livspeil-desk-spec-v0.md`) is system code, not a mock: a headless model (`livspeil-desk`) with commands, policy, layers and layouts, shown by `livspeil-live` now and by the Floor later. Clients are adversarial: they own their content and only ask.
 - D80 Floating (macOS-like) by default, Dwindle tiling (Hyprland) as an option, keyboard first. Layers, their order, grids and the Shell's placement and style are authorable; only the trusted band (lock screen, permission prompts, recording indicators) is fixed above everything.
 - D81 Window frames are drawn by the desktop, macOS-like, with two buttons on the right: arrange (click fills or restores, resting the pointer on it opens the arrange menu after 0.7 s; moving restarts the wait and a press cancels it, set by `arrange_menu_delay`) and close.
 - D82 The desktop modifier is Alt (Option on a Mac keyboard) in the app, on macOS and Linux alike, and Super on the Floor. The app runs inside another desktop, which keeps Cmd (macOS) and Super (Linux compositors such as Hyprland) for itself.
 - D83 One workspace by default, as on macOS; the person adds and removes more.
 - D84 Default colours are black or near black and never tinted: surfaces, windows, frames and the desktop use chroma 0 (D59), from pure black up only a few small steps. This rejects the lighter grey ramp proposed in `docs/design-critique.md`, item 1. The accent and the focus ring are neutral too: near white in dark, near black in light. Colour stays only for danger, warning and success, for port types in the node canvas, and for what authors choose.
 - D85 A tile split keeps the direction it was made with (across the longer side of the box it split); closing tiles or resizing the area never turns it. This is Hyprland's `preserve_split` behaviour, not its default. It keeps tiles from being pushed below the smallest window when a neighbour closes. A new tile splits the largest tile with room; when none has room for two tiles of at least 200 by 120, the window is refused and the person is told (spec section on tiling).
-- D86 Live Mode is renamed **Wake Mode** (the owner did not like "live"): you author the scene in Dream and wake into it. The program and crate are `livspeil-wake` (was `livspeil-live`, GPL); `livspeil wake [OPTIONS]` starts it, the headless `livspeil` tool handing off to the `livspeil-wake` program so it never links the UI. Its modes to come: a window (macOS and Linux), `--nested` (a compositor in a window, Linux) and `--session` (the real session, Linux). Earlier decisions that say Live Mode mean Wake Mode.
+- D86 Live Mode is started with `livspeil wake [OPTIONS]`. The names stay Live (Live Mode, the `livspeil-live` crate and program); only the command says wake. The headless `livspeil` tool hands off to the `livspeil-live` program, so it never links the UI. The modes to come are options of that command: a window (macOS and Linux), `--nested` (a compositor in a window, Linux) and `--session` (the real session, Linux).
 
 ## Architecture overview
 - **Floor**: Smithay compositor (windows, input, outputs, XWayland, layer-shell, titlebars, shadows, rounded masks, blur, window tokens).

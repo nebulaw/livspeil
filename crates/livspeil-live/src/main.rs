@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `livspeil-wake`: Wake Mode in a window (`specs/livspeil-desk-spec-v0.md`).
+//! `livspeil-live`: Live Mode in a window (`specs/livspeil-desk-spec-v0.md`).
 //! One empty window to begin with; mod+Enter opens more.
 
 use std::process::ExitCode;
 
 use livspeil_desk::{Launch, Rect};
+use livspeil_live::{Blank, Live, RULES_TAG, load_rules, mount, rules_changed, rules_path};
 use livspeil_ui_core::{App, KEYMAP_FILE};
 use livspeil_ui_host_winit::frame_stats::default_log_path;
 use livspeil_ui_host_winit::{
@@ -15,15 +16,14 @@ use livspeil_ui_host_winit::{
 use livspeil_ui_paint::{FontSystem, PaintBridge};
 use livspeil_ui_theme::{ConfigKind, ConfigWatcher, config_dir};
 use livspeil_ui_widgets::Env;
-use livspeil_wake::{Blank, RULES_TAG, Wake, load_rules, mount, rules_changed, rules_path};
 
 const SIZE: (f32, f32) = (1280.0, 800.0);
 
 const HELP: &str = "\
-livspeil-wake: Wake Mode, the desktop, in a window
+livspeil-live: Live Mode, the desktop, in a window
 
 USAGE:
-    livspeil-wake [OPTIONS]     (or: livspeil wake [OPTIONS])
+    livspeil wake [OPTIONS]     (or: livspeil-live [OPTIONS])
 
 OPTIONS:
     -h, --help      Print this and exit
@@ -40,7 +40,7 @@ fn main() -> ExitCode {
             print!("{HELP}");
             return ExitCode::SUCCESS;
         }
-        eprintln!("livspeil-wake: unknown option '{arg}'\n");
+        eprintln!("livspeil-live: unknown option '{arg}'\n");
         eprint!("{HELP}");
         return ExitCode::from(2);
     }
@@ -56,24 +56,24 @@ fn main() -> ExitCode {
     } else {
         0.0
     };
-    let mut wake = Wake::new(Rect::new(0.0, inset, SIZE.0, SIZE.1 - inset));
+    let mut live = Live::new(Rect::new(0.0, inset, SIZE.0, SIZE.1 - inset));
     // The rules apply from the first window on; later edits are watched.
     if let Some(path) = rules_path() {
-        load_rules(&mut wake, &path);
+        load_rules(&mut live, &path);
     }
-    if let Err(e) = wake.launch(Launch::User, Box::new(Blank::new("Window 1"))) {
-        eprintln!("livspeil-wake: {e}");
+    if let Err(e) = live.launch(Launch::User, Box::new(Blank::new("Window 1"))) {
+        eprintln!("livspeil-live: {e}");
     }
-    let mounted = mount(&mut app, &env, wake, inset);
+    let mounted = mount(&mut app, &env, live, inset);
 
     // Frame times on the real GPU: F3 shows them, F4 writes the log;
     // `LIVSPEIL_HUD=1` starts with them shown.
     let hud_visible =
         std::env::var("LIVSPEIL_HUD").is_ok_and(|v| !matches!(v.as_str(), "" | "0" | "false"));
-    let log_path = default_log_path("wake-frames.log");
+    let log_path = default_log_path("live-frames.log");
     if let Some(p) = &log_path {
         eprintln!(
-            "livspeil-wake: frame log: {} (F3 HUD, F4 dump)",
+            "livspeil-live: frame log: {} (F3 HUD, F4 dump)",
             p.display()
         );
     }
@@ -95,18 +95,18 @@ fn main() -> ExitCode {
             watcher.watch(ui.join(KEYMAP_FILE), ConfigKind::Raw("keymap"));
         }
         if let Some(path) = rules_path() {
-            eprintln!("livspeil-wake: window rules: {}", path.display());
+            eprintln!("livspeil-live: window rules: {}", path.display());
             watcher.watch(path, ConfigKind::Raw(RULES_TAG));
         }
-        let wake = mounted.wake;
+        let live = mounted.live;
         options = options
             .config(watcher)
-            .on_config(move |app, event| rules_changed(app, wake, event));
+            .on_config(move |app, event| rules_changed(app, live, event));
     }
     match run(app, renderer, options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("livspeil-wake: {e}");
+            eprintln!("livspeil-live: {e}");
             ExitCode::FAILURE
         }
     }
