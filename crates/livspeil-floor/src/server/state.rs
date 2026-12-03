@@ -107,6 +107,12 @@ struct Window {
     mapped: bool,
     /// Where its window geometry starts in its surface, logical pixels.
     offset: (i32, i32),
+    /// A picture was sent and no frame showed the window since.
+    in_flight: bool,
+    /// The newest picture, kept back while one is in flight: a client
+    /// that draws faster than Live shows (or while it is hidden) has at
+    /// most one picture on its way and one waiting.
+    held: Option<Picture>,
 }
 
 /// The server's state.
@@ -579,9 +585,16 @@ impl ServerState {
     }
 
     fn frame_done(&mut self, window: WindowId) {
-        let Some(surface) = self.window(window).map(|w| w.toplevel.wl_surface().clone()) else {
+        let Some(w) = self.windows.iter_mut().find(|w| w.id == window) else {
             return;
         };
+        let surface = w.toplevel.wl_surface().clone();
+        // Live showed it: the picture kept back goes now.
+        w.in_flight = false;
+        if let Some(picture) = w.held.take() {
+            w.in_flight = true;
+            self.out.send(FromFloor::Picture { window, picture });
+        }
         let time = self.time();
         with_surface_tree_downward(
             &surface,
@@ -767,13 +780,21 @@ impl CompositorHandler for ServerState {
                     let opened = self.opened(index, (picture.width, picture.height));
                     self.out.send(opened);
                 }
-                self.out.send(FromFloor::Picture {
-                    window: id,
-                    picture,
-                });
+                let w = &mut self.windows[index];
+                if w.in_flight {
+                    w.held = Some(picture);
+                } else {
+                    w.in_flight = true;
+                    self.out.send(FromFloor::Picture {
+                        window: id,
+                        picture,
+                    });
+                }
             }
             Some(BufferAssignment::Removed) => {
                 let w = &mut self.windows[index];
+                w.in_flight = false;
+                w.held = None;
                 if std::mem::take(&mut w.mapped) {
                     self.out.send(FromFloor::Closed(w.id));
                 }
@@ -834,6 +855,8 @@ impl XdgShellHandler for ServerState {
             toplevel: surface,
             mapped: false,
             offset: (0, 0),
+            in_flight: false,
+            held: None,
         });
     }
 
