@@ -228,7 +228,7 @@ if set), strict like the other config files (an error names line and
 column; the last good rules stay), hot-reloaded:
 
 ```toml
-arrange_menu_delay = 0.4    # seconds resting on arrange before its menu
+arrange_menu_delay = 0.7    # seconds resting on arrange before its menu
 
 [[rule]]
 match = { app_id = "terminal" }
@@ -275,6 +275,17 @@ macOS, where Cmd belongs to the system.
 | `desk.workspace.next` / `desk.workspace.prev` | mod + ] / mod + [ |
 | `desk.layout.next` | mod + L |
 | `desk.cycle` / `desk.cycle_back` | mod + Tab / mod + shift + Tab |
+| `desk.resize.wider` / `desk.resize.narrower` | mod + ctrl + shift + Right / Left (the right edge, 64 px) |
+| `desk.resize.taller` / `desk.resize.shorter` | mod + ctrl + shift + Down / Up (the bottom edge, 64 px) |
+
+Holding a key repeats only focus moves, moves (`desk.move.*`), resizes
+and `desk.workspace.next` / `prev`; every other action happens once per
+press, so holding mod+F or mod+Q does not flip or close again and again.
+A key whose action is refused, or that should move the focused window and
+leaves it where it was (a tile with nothing that way, an edge at its
+limit), bumps that window about 8 px toward the key's direction (sideways
+when it has none) and springs back without overshoot: not on a repeat,
+not under Reduce Motion, and not when the refusal is told in words.
 
 ## 9. The window frame
 
@@ -285,15 +296,51 @@ another's frame and every window looks alike.
   title at the leading edge.
 - **Two buttons, on the right**: arrange, then close.
   - **Arrange**: a click fills the window, a second click restores it.
-    Hovering for 0.4 s (configurable) opens the arrange menu, as macOS does on its green button:
-    fill, restore, left and right halves, quarters, centre, float or tile,
-    move to workspace. Every entry is a command with its key shown.
+    Resting on it for 0.7 s (configurable; 0.4 s until the owner found it
+    too eager, 2026-12-03) opens the arrange menu under it, trailing edges
+    aligned, as macOS does on its green button: fill, restore, left and
+    right halves, quarters, centre, float or tile, move to workspace. Every
+    entry is a command with its key shown the platform's way (symbols on
+    macOS). The pointer must rest: the delay starts again whenever it moves
+    more than 3 px, and a press (or a drag begun) on the button holds the
+    menu off until the pointer leaves.
   - **Close** asks the client to close. A client that does not answer in
     time is offered to be closed by force.
 - Dragging the title bar moves the window; edges and corners resize it.
   In a tiled workspace a drag swaps tiles, and a resize moves the split.
-- The focused window's frame is visibly distinct; one that asks for
-  attention is marked.
+  The buttons are above the resize handles: where a corner meets a button,
+  the button takes the pointer. While a tile is dragged, the tile it would
+  trade places with shows a faint neutral overlay (fading in and out), and
+  the dragged tile is at 90% opacity.
+- The title is cut with an ellipsis when it does not fit; the buttons
+  never shrink or leave the window. A cut title shows whole in a tooltip
+  when hovered. An empty title is named by the app id for assistive
+  technology, else "Untitled window".
+- The focused window's frame is visibly distinct by colour only (its edge
+  and title; the title keeps one weight, so nothing reflows), changing
+  with a Micro transition. Frames are neutral (D84): dark elevation
+  shadows, a 1 px top highlight inside, the `edge.focused` and
+  `edge.unfocused` hairlines. The buttons light a step more and give to
+  95% when pressed.
+- A window that asks for attention has a 6 px neutral dot before its
+  title, fading in, gone as soon as it takes the focus. A hidden
+  workspace holding one has its dot drawn as a ring in the top strip.
+- **The top strip**: the workspace dots are centred on their own, never
+  shrink and keep clear of the host window's buttons (the macOS traffic
+  lights); the shown workspace's layout ("Tiled", "Floating") sits in a
+  slot of its own beside them, so it never moves them. When the dots do
+  not fit, the strip says "3 / 32" instead.
+- **Notices**: Live tells the person, with the toast widget in its neutral
+  style at the bottom right, what they must know: no room for another
+  tile (`TilesFull`, from the person or from a program's request:
+  "Maximum number of windows in tiling mode reached"), 32 workspaces
+  (`TooManyWorkspaces`), too many apps or windows of one app
+  (`TooManyClients`, `TooManySurfaces`), and a `rules.toml` that does not
+  parse or cannot apply (with its line and column; it stays until a later
+  version parses, and is printed in the terminal too). Other refusals are
+  for the terminal (a program's own mistakes) or a bump (a key with
+  nothing to do). A notice about something already shown with the same
+  words is not shown again, so refusals in quick succession do not stack.
 
 ## 10. Slices
 
@@ -365,8 +412,9 @@ these slices make visible.
   start, so the screen jumps back: kept on purpose for fast stepping. An
   option will choose between this jump and a slide that continues from
   where the stage is.
-- Config errors (a broken `rules.toml`) are printed in the terminal; they
-  will become system notifications in the Shell's style.
+- Config errors (a broken `rules.toml`) are printed in the terminal and
+  shown as a notice in Live (section 9); they will take the Shell's style
+  when the Shell exists.
 - A floating workspace holds any number of windows (only a client's own
   count is limited, at 64). A tiled one holds as many as fit at the
   smallest window size (16 in 1200 by 800); authored layers (L5) are to
@@ -396,6 +444,7 @@ Every case, automated and for the owner, is listed in
    (D80).
 3. The frame is drawn by the desktop, macOS-like, with two buttons on the
    right: arrange (click fills or restores; hover opens the menu after
-   0.4 s, configurable) and close (D81).
+   0.4 s, configurable; the default is 0.7 s since 2026-12-03) and close
+   (D81).
 4. `mod` is Option in the app on macOS and Super on the Floor (D82).
 5. One workspace by default; the person adds and removes them (D83).

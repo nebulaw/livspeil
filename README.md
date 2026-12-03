@@ -328,14 +328,23 @@ cargo run --release -p livspeil-live
 The desktop (`specs/livspeil-desk-spec-v0.md`) on a black backdrop, with
 one empty window. Drag its title bar to move it; a press anywhere on it
 focuses and raises it. On the right of the title bar, **arrange** fills the
-desktop with the window and restores it, and **close** closes it. Hovering arrange for 0.4 s opens the arrange menu (halves, quarters,
-centre). Edges and corners resize.
+desktop with the window and restores it, and **close** closes it. Resting
+the pointer on arrange for 0.7 s opens the arrange menu (halves, quarters,
+centre); passing over it or pressing it does not. Edges and corners
+resize. A title too long for its bar is cut with an ellipsis and shown
+whole when hovered; a dot before the title marks a window asking for
+attention.
 
 Keys use Option on macOS and Super on Linux (`mod`): mod+Enter opens
 another window, mod+F fills or restores, mod+Q closes, mod+arrows move the
 focus to the nearest window that way, mod+Shift+arrows move the window,
 mod+Tab and mod+Shift+Tab cycle, mod+Ctrl+Left/Right take a half,
-mod+Ctrl+U/I/J/K a quarter and mod+Ctrl+C the centre.
+mod+Ctrl+U/I/J/K a quarter and mod+Ctrl+C the centre. mod+Ctrl+Shift+Right
+and Left widen and narrow the focused window by 64 px, mod+Ctrl+Shift+Down
+and Up make it taller and shorter (they move its right or bottom edge; on
+a tile, that split). Holding a key repeats only moves, focus moves,
+resizes and mod+[ / mod+]; the rest happens once per press. A key that
+cannot do anything bumps the window a little.
 
 Tiling and workspaces: mod+L switches the shown workspace between floating
 and tiled (Hyprland's dwindle: each new window splits the focused one),
@@ -344,13 +353,17 @@ mod+Shift+arrows and dragging a tile onto another trade places, and
 resizing a tile moves its split. mod+N adds a workspace and shows it,
 mod+Shift+N removes the shown one, mod+1..9 and mod+[ / mod+] show one,
 mod+Shift+1..9 send the focused window there. The dots at the top are the
-workspaces. Windows move on the `windows` spring of `motion.toml`.
+workspaces (a ring marks one where a window asks for attention; with too
+many to fit, "3 / 32"). Windows move on the `windows` spring of
+`motion.toml`. When something is refused for a reason you should know
+(a full tiled workspace, 32 workspaces) or `rules.toml` has a mistake, a
+notice says so at the bottom right.
 
 Window rules live in `~/.config/livspeil/desk/rules.toml` and are reloaded
 as you edit them (`specs/livspeil-desk-spec-v0.md`, section 7):
 
 ```toml
-arrange_menu_delay = 0.4
+arrange_menu_delay = 0.7
 
 [[rule]]
 match = { title = "Window 2" }      # the second window you open
