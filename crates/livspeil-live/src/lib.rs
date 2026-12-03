@@ -8,6 +8,7 @@
 //! - [`client`]: programs on the desktop, behind a message boundary.
 //! - [`Live`]: the desktop with its clients.
 //! - [`mount`]: the desktop as the app's root view.
+//! - `nested` (Linux): real Wayland clients through the Floor.
 
 #![forbid(unsafe_code)]
 
@@ -16,6 +17,8 @@ mod frame;
 mod keys;
 pub mod live;
 mod motion;
+#[cfg(target_os = "linux")]
+pub mod nested;
 mod view;
 
 use std::path::PathBuf;
@@ -25,7 +28,7 @@ use livspeil_ui_core::{App, Model};
 use livspeil_ui_theme::{ConfigEvent, config_dir};
 use livspeil_ui_widgets::Env;
 
-pub use client::{Blank, Client, ClientEvent, Outbox};
+pub use client::{Blank, Client, ClientEvent, Configure, Outbox};
 pub use frame::TITLE_BAR;
 pub use keys::MOD;
 pub use live::Live;

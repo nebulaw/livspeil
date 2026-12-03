@@ -1,0 +1,375 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#![cfg(target_os = "linux")]
+
+//! Nested Live with real Wayland clients, headless: the Floor's server on
+//! its thread, real clients over socket pairs, and Live's desktop and
+//! views in a test host (no window, no GPU). Case ids are those of
+//! `docs/desk-test-plan.md`, section N.
+
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
+
+use livspeil_desk::{Command, Desktop, Launch, Rect, Surface, SurfaceId};
+use livspeil_floor::testclient::{ClientConfig, TestClient};
+use livspeil_live::nested::Nested;
+use livspeil_live::nested::server::{ServerOptions, ToFloor, WindowId};
+use livspeil_live::{Blank, Live, Mounted, TITLE_BAR, mount};
+use livspeil_ui_core::{App, InputEvent, Key, KeyEvent, Modifiers, TestHost};
+use livspeil_ui_layout::Size as ViewSize;
+use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
+use livspeil_ui_text::FontSystem;
+use livspeil_ui_widgets::Env;
+use smithay_client_toolkit::reexports::csd_frame::WindowState as XdgState;
+use wayland_client::{Connection, EventQueue};
+
+const W: f32 = 1200.0;
+const H: f32 = 800.0;
+/// Windows start below the strip at the top.
+const TOP: f32 = 20.0;
+
+struct App1 {
+    client: TestClient,
+    queue: EventQueue<TestClient>,
+    broken: bool,
+}
+
+struct Fx {
+    h: TestHost,
+    m: Mounted,
+    nested: Nested,
+    clients: Vec<App1>,
+    _bridge: PaintBridge,
+}
+
+fn fx() -> Fx {
+    let bridge = PaintBridge::new(PaintFonts::test());
+    let mut app = App::new();
+    app.set_text_measurer(bridge.text.measurer());
+    let env = Env::new(&mut app, FontSystem::test());
+    let live = Live::new(Rect::new(0.0, 0.0, W, H));
+    let m = mount(&mut app, &env, live, 0.0);
+    let mut h = TestHost::new(app, ViewSize::new(W, H));
+    h.run_until_idle(1000);
+    let options = ServerOptions {
+        output: (1200, 800),
+        listen: false,
+    };
+    let nested = Nested::start(&h.app, m.live, options, || {}).expect("server");
+    Fx {
+        h,
+        m,
+        nested,
+        clients: Vec::new(),
+        _bridge: bridge,
+    }
+}
+
+impl Fx {
+    /// Connect another client titled `title`; returns its index.
+    fn connect(&mut self, title: &str) -> usize {
+        let (ours, theirs) = UnixStream::pair().expect("socket pair");
+        self.nested.sender().send(ToFloor::AddClient(ours));
+        let conn = Connection::from_socket(theirs).expect("connection");
+        let cfg = ClientConfig {
+            title: title.to_owned(),
+            ..ClientConfig::default()
+        };
+        let (client, queue) = TestClient::new(&conn, cfg).expect("client");
+        self.clients.push(App1 {
+            client,
+            queue,
+            broken: false,
+        });
+        self.clients.len() - 1
+    }
+
+    /// Let everyone talk once: the clients and the server, then Live.
+    fn step(&mut self) {
+        for c in &mut self.clients {
+            if !c.broken && c.queue.roundtrip(&mut c.client).is_err() {
+                c.broken = true;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        self.nested.pump(&mut self.h.app);
+        self.h.run_until_idle(2000);
+    }
+
+    fn until(&mut self, what: &str, mut done: impl FnMut(&Fx) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done(self) {
+            assert!(Instant::now() < deadline, "never: {what}");
+            self.step();
+        }
+    }
+
+    fn desktop(&self) -> &Desktop {
+        self.m.live.read(&self.h.app).desktop()
+    }
+
+    fn window(&self, title: &str) -> Option<&Surface> {
+        self.desktop().stack().find(|s| s.title() == title)
+    }
+
+    fn id(&self, title: &str) -> SurfaceId {
+        self.window(title).map(Surface::id).expect("window")
+    }
+
+    fn client(&self, i: usize) -> &TestClient {
+        &self.clients[i].client
+    }
+
+    fn command(&mut self, command: Command) {
+        let _ = self
+            .m
+            .live
+            .update(&mut self.h.app, |l, _| l.command(command));
+        self.step();
+    }
+
+    /// A key with its evdev code, as the winit host sends it.
+    fn key(&mut self, key: Key, modifiers: Modifiers, code: u32) {
+        for pressed in [true, false] {
+            self.h.app.dispatch(InputEvent::Key(KeyEvent {
+                key,
+                modifiers,
+                pressed,
+                repeat: false,
+                scancode: Some(code),
+            }));
+        }
+        self.step();
+    }
+
+    /// Open one client titled `title` and wait for its Live window.
+    fn open(&mut self, title: &str) -> usize {
+        let i = self.connect(title);
+        let t = title.to_owned();
+        self.until("the window opens", move |fx| fx.window(&t).is_some());
+        i
+    }
+}
+
+#[test]
+fn n20_a_toplevel_becomes_a_live_window_at_its_size() {
+    let mut fx = fx();
+    fx.open("one");
+    let s = fx.window("one").expect("window");
+    assert_eq!(s.app_id(), "org.livspeil.floor-test-client");
+    // The client's size, with Live's title bar above it.
+    assert_eq!(s.rect().width, 480.0);
+    assert_eq!(s.rect().height, 300.0 + TITLE_BAR);
+    assert_eq!(fx.desktop().focus(), Some(s.id()));
+    // Its picture waits for the host.
+    let store = fx.nested.store();
+    assert!(store.borrow().has(WindowId(1)));
+}
+
+#[test]
+fn n21_a_new_title_retitles_the_window() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    fx.clients[i].client.set_title("renamed");
+    fx.until("retitled", |fx| fx.window("renamed").is_some());
+    assert!(fx.window("one").is_none());
+}
+
+#[test]
+fn n22_the_desk_rect_becomes_a_configure_of_the_content() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    // Opened: told its content size, and that it has the focus.
+    fx.until("configured", |fx| {
+        fx.client(i).asked == (Some(480), Some(300))
+    });
+    let state = fx.client(i).state.expect("state");
+    assert!(state.contains(XdgState::ACTIVATED));
+    assert!(!state.contains(XdgState::MAXIMIZED));
+    // Filled: the whole area, without the title bar.
+    let id = fx.id("one");
+    fx.command(Command::Fill(id));
+    let (w, h) = (W as u32, (H - TOP - TITLE_BAR) as u32);
+    fx.until("filled", |fx| fx.client(i).asked == (Some(w), Some(h)));
+    assert!(
+        fx.client(i)
+            .state
+            .expect("state")
+            .contains(XdgState::MAXIMIZED)
+    );
+    // Restored, then tiled.
+    fx.command(Command::Restore(id));
+    fx.until("restored", |fx| {
+        fx.client(i).asked == (Some(480), Some(300))
+    });
+    fx.command(Command::SetLayout(livspeil_desk::Layout::Dwindle));
+    fx.until("tiled", |fx| {
+        fx.client(i)
+            .state
+            .is_some_and(|s| s.contains(XdgState::TILED))
+    });
+    let rect = fx.window("one").expect("window").rect();
+    let asked = fx.client(i).asked;
+    assert_eq!(
+        asked,
+        (
+            Some(rect.width.round() as u32),
+            Some((rect.height - TITLE_BAR).round() as u32)
+        )
+    );
+}
+
+#[test]
+fn n23_close_from_live_reaches_the_client() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    let id = fx.id("one");
+    fx.command(Command::Close(id));
+    fx.until("asked to close", |fx| fx.client(i).closed);
+    // The client did not agree (the fixture does not destroy its
+    // window): it stays.
+    assert!(fx.window("one").is_some());
+}
+
+#[test]
+fn n24_a_disconnect_closes_its_windows() {
+    let mut fx = fx();
+    fx.open("one");
+    fx.open("two");
+    let gone = fx.clients.remove(0);
+    drop(gone);
+    fx.until("closed", |fx| fx.window("one").is_none());
+    assert!(fx.window("two").is_some());
+    assert_eq!(fx.desktop().focus(), Some(fx.id("two")));
+}
+
+#[test]
+fn n25_a_client_with_a_bad_buffer_is_cut_off_and_live_goes_on() {
+    let mut fx = fx();
+    let i = fx.open("bad");
+    fx.open("good");
+    let f = tempfile_of(4000);
+    let qh = fx.clients[i].queue.handle();
+    let buffer = fx.clients[i].client.raw_buffer(&qh, &f, 4000, 10, 10, 39);
+    fx.clients[i].client.attach(&buffer, 10, 10);
+    fx.until("cut off", |fx| fx.window("bad").is_none());
+    assert!(fx.clients[i].broken);
+    assert!(fx.window("good").is_some());
+    // Live goes on: another client and a sample client still open.
+    fx.open("later");
+    let launched = fx.m.live.update(&mut fx.h.app, |l, _| {
+        l.launch(Launch::User, Box::new(Blank::new("sample")))
+    });
+    assert!(launched.is_ok());
+    fx.step();
+    assert!(fx.window("sample").is_some());
+}
+
+#[test]
+fn n26_keyboard_focus_follows_desk_focus() {
+    let mut fx = fx();
+    let a = fx.open("a");
+    let b = fx.open("b");
+    fx.until("b has the keyboard", |fx| {
+        fx.client(b).keyboard_focus && !fx.client(a).keyboard_focus
+    });
+    let id = fx.id("a");
+    fx.command(Command::Focus(id));
+    fx.until("a has the keyboard", |fx| {
+        fx.client(a).keyboard_focus && !fx.client(b).keyboard_focus
+    });
+    assert!(
+        fx.client(a)
+            .state
+            .expect("state")
+            .contains(XdgState::ACTIVATED)
+    );
+    assert!(
+        !fx.client(b)
+            .state
+            .expect("state")
+            .contains(XdgState::ACTIVATED)
+    );
+}
+
+#[test]
+fn n27_keys_go_to_the_focused_window_except_lives_own() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    fx.until("keyboard", |fx| fx.client(i).keyboard_focus);
+    // A plain key: the client gets it (evdev 30 is A).
+    fx.key(Key::Char('a'), Modifiers::NONE, 30);
+    fx.until("typed", |fx| fx.client(i).keys == [(30, true), (30, false)]);
+    // Alt with a key Live does not bind: the client gets it, with Alt.
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::NONE
+    };
+    fx.key(Key::Char('b'), alt, 48);
+    fx.until("alt-b typed", |fx| fx.client(i).keys.contains(&(48, true)));
+    assert_ne!(fx.client(i).mods_depressed, 0);
+    // Alt+F is Live's (fill): the window fills, the client sees no F.
+    fx.key(Key::Char('f'), alt, 33);
+    let id = fx.id("one");
+    fx.until("filled", |fx| {
+        fx.desktop().surface(id).is_some_and(Surface::is_filled)
+    });
+    // Alt+Q is Live's too: the client is asked to close, sees no Q.
+    fx.key(Key::Char('q'), alt, 16);
+    fx.until("asked to close", |fx| fx.client(i).closed);
+    fx.step();
+    let keys: Vec<u32> = fx.client(i).keys.iter().map(|&(k, _)| k).collect();
+    assert!(!keys.contains(&33) && !keys.contains(&16), "{keys:?}");
+}
+
+#[test]
+fn n28_the_pointer_reaches_the_content_and_leaves_at_the_title_bar() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    let rect = fx.window("one").expect("window").rect();
+    let content = fx.h.app.find("wayland").expect("content element");
+    let b = fx.h.app.visual_bounds(content).expect("laid out");
+    assert!(
+        (b.y - (rect.y + TITLE_BAR)).abs() < 1.0,
+        "content under the bar"
+    );
+    fx.h.click(b.x + 40.0, b.y + 30.0);
+    fx.until("clicked", |fx| {
+        fx.client(i).buttons == [(0x110, true), (0x110, false)]
+    });
+    let (x, y) = fx.client(i).pointer_at;
+    assert!((x - 40.0).abs() < 1.0 && (y - 30.0).abs() < 1.0, "{x}, {y}");
+    // Onto the title bar: the client loses the pointer.
+    fx.h.pointer_move(rect.x + 60.0, rect.y + 18.0);
+    fx.until("left", |fx| !fx.client(i).pointer_focus);
+}
+
+#[test]
+fn n29_a_shown_picture_answers_the_frame_callback() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    fx.until("drawn", |fx| fx.client(i).frames_drawn > 0);
+    let store = fx.nested.store();
+    assert_eq!(store.borrow().waiting(WindowId(1)), Some((480, 300)));
+    assert_eq!(fx.client(i).frames_done, 0);
+    // What the host's picture source does when a frame shows the window.
+    let picture = store.borrow_mut().take(WindowId(1)).expect("picture");
+    assert_eq!(picture.pixels.len(), 480 * 300 * 4);
+    store.borrow().shown(WindowId(1));
+    fx.until("frame done", |fx| fx.client(i).frames_done > 0);
+}
+
+/// A file of `len` bytes, already unlinked.
+fn tempfile_of(len: u64) -> std::fs::File {
+    let path = std::env::temp_dir().join(format!("livspeil-live-test-{}", std::process::id()));
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&path)
+        .expect("temp file");
+    let _ = std::fs::remove_file(&path);
+    f.set_len(len).expect("size");
+    f
+}

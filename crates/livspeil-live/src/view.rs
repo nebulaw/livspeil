@@ -16,7 +16,8 @@ use std::rc::Rc;
 
 use livspeil_desk::{Launch, Layout, Rect, Surface, SurfaceId, WindowState, WorkspaceId};
 use livspeil_ui_core::{
-    App, Element, EntityId, Model, Phase, Render, Semantics, View, ViewContext, div, text,
+    App, Element, EntityId, Model, Phase, PointerFilter, Render, Semantics, View, ViewContext, div,
+    text,
 };
 use livspeil_ui_layout::{Transform2D, Vec2};
 use livspeil_ui_theme::{Color, MotionClass};
@@ -708,6 +709,23 @@ impl Render for DesktopView {
                     repeat.set(ev.repeat);
                 }
             })
+            // A key Live's own bindings do not take goes to the focused
+            // window's client, if it reads keys (a Wayland client).
+            .on_key(Phase::Bubble, move |ev, cx| {
+                if keys::is_live_key(cx, ev) {
+                    return;
+                }
+                if live.update(cx, |l, _| l.key(ev)) {
+                    cx.stop_propagation();
+                }
+            })
+            // Before and after the content under the pointer saw a move,
+            // the clients hear of it (so one can tell the pointer left its
+            // window).
+            .on_pointer(PointerFilter::Move, Phase::Capture, move |_, cx| {
+                live.update(cx, |l, _| l.pointer_moved(true));
+            })
+            .on_pointer_move(move |_, cx| live.update(cx, |l, _| l.pointer_moved(false)))
             .on_action(keys::LAUNCH, move |cx| launch(live, cx, &launched));
         let ks = Keys {
             live,

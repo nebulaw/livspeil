@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `livspeil-live`: Live Mode in a window (`specs/livspeil-desk-spec-v0.md`).
-//! One empty window to begin with; mod+Enter opens more.
+//! Augmented (the default): one empty window to begin with; mod+Enter opens
+//! more. Nested (`--nested`, Linux): real Wayland clients on Live's own
+//! socket, served by the Floor.
 
 use std::process::ExitCode;
 
@@ -26,22 +28,65 @@ USAGE:
     livspeil wake [OPTIONS]     (or: livspeil-live [OPTIONS])
 
 OPTIONS:
+    --nested        Serve real Wayland clients on a socket of Live's own
+                    (Linux); prints WAYLAND_DISPLAY=wayland-N
+    --spawn CMD     With --nested: start CMD (through sh -c) as a client
+                    of that socket; may be given more than once
     -h, --help      Print this and exit
+
+EXAMPLES:
+    livspeil wake
+    livspeil wake --nested --spawn foot
 
 ENVIRONMENT:
     LIVSPEIL_HUD=1  Start with the frame HUD shown (F3 toggles, F4 logs)
 ";
 
+/// What the command line asks for.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Args {
+    nested: bool,
+    spawn: Vec<String>,
+}
+
+/// Read the options; `Err` is the message for a mistake.
+fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String> {
+    let mut out = Args::default();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(None),
+            "--nested" => out.nested = true,
+            "--spawn" => match args.next() {
+                Some(cmd) if !cmd.trim().is_empty() => out.spawn.push(cmd),
+                _ => return Err("--spawn needs a command".to_owned()),
+            },
+            _ => return Err(format!("unknown option '{arg}'")),
+        }
+    }
+    if !out.spawn.is_empty() && !out.nested {
+        return Err("--spawn needs --nested".to_owned());
+    }
+    Ok(Some(out))
+}
+
 fn main() -> ExitCode {
     // Options are checked before anything opens: an unknown one stops
     // here rather than starting a desktop the caller did not ask for.
-    if let Some(arg) = std::env::args().nth(1) {
-        if matches!(arg.as_str(), "-h" | "--help") {
+    let args = match parse(std::env::args().skip(1)) {
+        Ok(Some(args)) => args,
+        Ok(None) => {
             print!("{HELP}");
             return ExitCode::SUCCESS;
         }
-        eprintln!("livspeil-live: unknown option '{arg}'\n");
-        eprint!("{HELP}");
+        Err(e) => {
+            eprintln!("livspeil-live: {e}\n");
+            eprint!("{HELP}");
+            return ExitCode::from(2);
+        }
+    };
+    if args.nested && !cfg!(target_os = "linux") {
+        eprintln!("livspeil-live: --nested needs Linux (it serves Wayland clients)");
         return ExitCode::from(2);
     }
     let mut app = App::new();
@@ -61,7 +106,10 @@ fn main() -> ExitCode {
     if let Some(path) = rules_path() {
         load_rules(&mut live, &path);
     }
-    if let Err(e) = live.launch(Launch::User, Box::new(Blank::new("Window 1"))) {
+    // Nested, the desktop starts empty: its windows are the clients'.
+    if !args.nested
+        && let Err(e) = live.launch(Launch::User, Box::new(Blank::new("Window 1")))
+    {
         eprintln!("livspeil-live: {e}");
     }
     let mounted = mount(&mut app, &env, live, inset);
@@ -103,11 +151,91 @@ fn main() -> ExitCode {
             .config(watcher)
             .on_config(move |app, event| rules_changed(app, live, event));
     }
-    match run(app, renderer, options) {
+    #[cfg(target_os = "linux")]
+    if args.nested {
+        return match nested(&app, mounted, &args.spawn, options) {
+            Ok((options, children)) => finish(run(app, renderer, options), children),
+            Err(e) => {
+                eprintln!("livspeil-live: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    finish(run(app, renderer, options), ())
+}
+
+/// The exit code for how the host ended; `children` are stopped after it.
+fn finish<C>(result: Result<(), livspeil_ui_host_winit::HostError>, children: C) -> ExitCode {
+    let code = match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("livspeil-live: {e}");
             ExitCode::FAILURE
         }
+    };
+    drop(children);
+    code
+}
+
+/// Start the Floor and the clients asked for, and hand the host what
+/// draws their pictures and what reads the Floor's messages.
+#[cfg(target_os = "linux")]
+fn nested(
+    app: &App,
+    mounted: livspeil_live::Mounted,
+    spawn: &[String],
+    options: HostOptions,
+) -> Result<(HostOptions, livspeil_live::nested::Children), String> {
+    use livspeil_live::nested::{Children, Nested, server::ServerOptions};
+    use livspeil_ui_host_winit::Waker;
+
+    let waker = Waker::new();
+    let wake = waker.clone();
+    #[allow(clippy::cast_possible_truncation)]
+    let server = ServerOptions {
+        output: (SIZE.0 as i32, SIZE.1 as i32),
+        listen: true,
+    };
+    let mut nested = Nested::start(app, mounted.live, server, move || wake.wake())
+        .map_err(|e| format!("cannot start the Wayland server: {e}"))?;
+    let socket = nested
+        .socket_name()
+        .ok_or("the Wayland server has no socket")?
+        .to_owned();
+    println!("WAYLAND_DISPLAY={socket}");
+    let mut children = Children::default();
+    for cmd in spawn {
+        if let Err(e) = children.spawn(cmd, &socket) {
+            eprintln!("livspeil-live: cannot start {cmd:?}: {e}");
+        }
+    }
+    let options = options
+        .surfaces(nested.pictures())
+        .on_wake(&waker, move |app| nested.pump(app));
+    Ok((options, children))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Result<Option<Args>, String> {
+        parse(list.iter().map(|s| (*s).to_owned()))
+    }
+
+    #[test]
+    fn options_are_read_before_anything_starts() {
+        assert_eq!(args(&[]), Ok(Some(Args::default())));
+        assert_eq!(args(&["--help"]), Ok(None));
+        assert_eq!(
+            args(&["--nested", "--spawn", "foot", "--spawn", "gtk4-demo"]),
+            Ok(Some(Args {
+                nested: true,
+                spawn: vec!["foot".to_owned(), "gtk4-demo".to_owned()],
+            }))
+        );
+        assert!(args(&["--spawn", "foot"]).is_err());
+        assert!(args(&["--nested", "--spawn"]).is_err());
+        assert!(args(&["--frobnicate"]).is_err());
     }
 }

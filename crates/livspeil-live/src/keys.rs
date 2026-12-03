@@ -192,6 +192,16 @@ pub(crate) fn actions() -> impl Iterator<Item = &'static str> {
     ACTIONS.iter().map(|&(a, _, _)| a).chain([LAUNCH])
 }
 
+/// Whether `key` is one of Live's own (a desktop binding): those are never
+/// passed on to a client.
+pub(crate) fn is_live_key(app: &livspeil_ui_core::App, key: &livspeil_ui_core::KeyEvent) -> bool {
+    key.pressed
+        && app
+            .keymap()
+            .action_for(&key.keystroke(), &[])
+            .is_some_and(|action| actions().any(|a| a == &*action))
+}
+
 /// The desktop's bindings.
 pub(crate) fn keymap() -> Keymap {
     let mut km = Keymap::default();
