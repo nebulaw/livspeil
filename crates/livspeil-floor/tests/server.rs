@@ -457,6 +457,44 @@ fn n15_a_key_comes_with_the_modifiers_held_before_it() {
 }
 
 #[test]
+fn n16_a_click_comes_with_the_modifiers_sent_before_it() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(TestClient::has_seat);
+    fx.server.send(ToFloor::KeyboardFocus {
+        window,
+        focused: true,
+    });
+    fx.until(|c| c.keyboard_focus);
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 10.0,
+        y: 10.0,
+    });
+    fx.until(|c| c.pointer_focus);
+    // Ctrl held with no key the client heard (pressed while Live's window
+    // was not focused): the click is read with it.
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    for (mods, pressed) in [(ctrl, true), (Mods::default(), false)] {
+        fx.server.send(ToFloor::Modifiers(mods));
+        fx.server.send(ToFloor::PointerButton {
+            button: 0x110,
+            pressed,
+        });
+        fx.until(|c| c.buttons.last() == Some(&(0x110, pressed)));
+    }
+    let held: Vec<bool> = fx.client.button_mods.iter().map(|&m| m != 0).collect();
+    assert_eq!(
+        held,
+        [true, false],
+        "Ctrl with the press, none with the release"
+    );
+}
+
+#[test]
 fn n12_the_pointer_reaches_the_window_under_it() {
     let mut fx = fx();
     let window = fx.opened();

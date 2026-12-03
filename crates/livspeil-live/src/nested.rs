@@ -32,8 +32,8 @@ use livspeil_floor::server::{
     ToFloor, WindowId,
 };
 use livspeil_ui_core::{
-    App, Element, EventCx, KeyEvent, Model, MouseButton, PointerEvent, PointerKind, ScrollDelta,
-    div,
+    App, Element, EventCx, KeyEvent, Model, Modifiers, MouseButton, PointerEvent, PointerKind,
+    ScrollDelta, div,
 };
 use livspeil_ui_host_winit::wgpu;
 use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
@@ -309,10 +309,14 @@ impl PointerState {
         }
     }
 
-    /// The pointer is at `x`, `y` in `window`'s content.
-    fn at(&self, window: WindowId, x: f32, y: f32) {
+    /// The pointer is at `x`, `y` in `window`'s content, with `held`
+    /// modifiers. They go first: the client reads the pointer event that
+    /// follows (a move, a click, a scroll) with them, even when one went
+    /// down while Live's window was not focused.
+    fn at(&self, window: WindowId, x: f32, y: f32, held: Modifiers) {
         self.claimed.set(true);
         self.inside.set(Some(window));
+        self.floor.send(ToFloor::Modifiers(mods(held)));
         self.floor.send(ToFloor::PointerMotion {
             window,
             x: f64::from(x),
@@ -327,6 +331,16 @@ impl PointerState {
         } else if !self.claimed.get() && self.inside.take().is_some() {
             self.floor.send(ToFloor::PointerLeave);
         }
+    }
+}
+
+/// The Floor's modifiers for the host's (Super is `cmd`).
+fn mods(m: Modifiers) -> Mods {
+    Mods {
+        shift: m.shift,
+        ctrl: m.ctrl,
+        alt: m.alt,
+        logo: m.cmd,
     }
 }
 
@@ -528,16 +542,10 @@ impl Client for Wayland {
         };
         // The client repeats held keys itself.
         if !key.repeat {
-            let m = key.modifiers;
             self.floor.send(ToFloor::Key {
                 code,
                 pressed: key.pressed,
-                mods: Mods {
-                    shift: m.shift,
-                    ctrl: m.ctrl,
-                    alt: m.alt,
-                    logo: m.cmd,
-                },
+                mods: mods(key.modifiers),
             });
         }
         true
@@ -591,12 +599,12 @@ fn content(window: WindowId, pointer: &Rc<PointerState>, floor: &FloorSender) ->
         .surface(livspeil_ui_core::SurfaceId(window.0))
         .on_pointer_move(move |ev, cx| {
             let (x, y) = local(ev, cx);
-            moved.at(window, x, y);
+            moved.at(window, x, y, ev.modifiers);
         })
         .on_pointer_down(move |ev, cx| {
             let (x, y) = local(ev, cx);
             let (pointer, floor) = &pressed;
-            pointer.at(window, x, y);
+            pointer.at(window, x, y, ev.modifiers);
             if let PointerKind::Down(b) = ev.kind
                 && let Some(button) = button_code(b)
             {
@@ -609,7 +617,7 @@ fn content(window: WindowId, pointer: &Rc<PointerState>, floor: &FloorSender) ->
         .on_pointer_up(move |ev, cx| {
             let (x, y) = local(ev, cx);
             let (pointer, floor) = &released;
-            pointer.at(window, x, y);
+            pointer.at(window, x, y, ev.modifiers);
             if let PointerKind::Up(b) = ev.kind
                 && let Some(button) = button_code(b)
             {
@@ -622,7 +630,7 @@ fn content(window: WindowId, pointer: &Rc<PointerState>, floor: &FloorSender) ->
         .on_scroll(move |ev, cx| {
             let (x, y) = local(ev, cx);
             let (pointer, floor) = &scrolled;
-            pointer.at(window, x, y);
+            pointer.at(window, x, y, ev.modifiers);
             if let PointerKind::Scroll(delta) = ev.kind {
                 floor.send(axis(delta));
             }

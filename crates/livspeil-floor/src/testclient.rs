@@ -85,6 +85,8 @@ pub struct TestClient {
     pub pointer_focus: bool,
     pub pointer_at: (f64, f64),
     pub buttons: Vec<(u32, bool)>,
+    /// The depressed modifier mask each button event came with.
+    pub button_mods: Vec<u32>,
     pub scrolled: f64,
     seat: Option<wl_seat::WlSeat>,
     redraw: bool,
@@ -165,6 +167,7 @@ impl TestClient {
             pointer_focus: false,
             pointer_at: (0.0, 0.0),
             buttons: Vec::new(),
+            button_mods: Vec::new(),
             scrolled: 0.0,
             seat,
             redraw: false,
@@ -424,9 +427,12 @@ impl Dispatch<wl_pointer::WlPointer, ()> for TestClient {
                 button,
                 state: WEnum::Value(s),
                 ..
-            } => state
-                .buttons
-                .push((button, s == wl_pointer::ButtonState::Pressed)),
+            } => {
+                state
+                    .buttons
+                    .push((button, s == wl_pointer::ButtonState::Pressed));
+                state.button_mods.push(state.mods_depressed);
+            }
             wl_pointer::Event::Axis {
                 axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
                 value,
