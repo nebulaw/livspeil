@@ -8,7 +8,7 @@ Design specs for Livspeil:
 - [`livspeil-dream-spec-v0.md`](livspeil-dream-spec-v0.md) (Dream Mode app, first slice)
 - [`livspeil-viewport-spec-v0.md`](livspeil-viewport-spec-v0.md) (3D viewport in Dream Mode; set aside by D78)
 - [`livspeil-subnets-spec-v0.md`](livspeil-subnets-spec-v0.md) (subnets and Charms in Dream Mode; proposed)
-- [`livspeil-desk-spec-v0.md`](livspeil-desk-spec-v0.md) (the desktop: Live Mode's model, layers, layouts, rules, window frame; accepted)
+- [`livspeil-desk-spec-v0.md`](livspeil-desk-spec-v0.md) (the desktop: Wake Mode's model, layers, layouts, rules, window frame; accepted)
 
 Project documents live in `docs/`:
 

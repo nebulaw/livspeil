@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Live Mode driven through its window, headless: pointer, keys, menus,
+//! Wake Mode driven through its window, headless: pointer, keys, menus,
 //! motion and clients that fail (plan section J). Case ids are those of
 //! `docs/desk-test-plan.md`.
 
@@ -10,15 +10,15 @@ use std::time::Duration;
 use livspeil_desk::{
     Command, Desktop, Launch, Layout, Rect, Request, Size, SurfaceId, WindowState,
 };
-use livspeil_live::{
-    Blank, Client, ClientEvent, Live, MOD, Mounted, Outbox, RULES_TAG, mount, rules_changed,
-};
 use livspeil_ui_core::{App, Element, ElementId, InputEvent, KeyEvent, Keystroke, TestHost, div};
 use livspeil_ui_layout::{Point, Size as ViewSize};
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
 use livspeil_ui_text::FontSystem;
 use livspeil_ui_theme::{ConfigEvent, MotionConfig, Theme};
 use livspeil_ui_widgets::Env;
+use livspeil_wake::{
+    Blank, Client, ClientEvent, MOD, Mounted, Outbox, RULES_TAG, Wake, mount, rules_changed,
+};
 
 const W: f32 = 1200.0;
 const H: f32 = 800.0;
@@ -46,22 +46,22 @@ fn fx() -> Fx {
 }
 
 /// The desktop with one blank window, after `setup` had its say.
-fn fx_with(setup: impl FnOnce(&mut Live)) -> Fx {
+fn fx_with(setup: impl FnOnce(&mut Wake)) -> Fx {
     fx_in(W, H, 0.0, "Window 1", setup)
 }
 
 /// The desktop in a window of `w` by `h` keeping `inset` free at the top,
 /// with one blank window titled `title`, after `setup` had its say.
-fn fx_in(w: f32, h: f32, inset: f32, title: &str, setup: impl FnOnce(&mut Live)) -> Fx {
+fn fx_in(w: f32, h: f32, inset: f32, title: &str, setup: impl FnOnce(&mut Wake)) -> Fx {
     let bridge = PaintBridge::new(PaintFonts::test());
     let mut app = App::new();
     app.set_text_measurer(bridge.text.measurer());
     let env = Env::new(&mut app, FontSystem::test());
-    let mut live = Live::new(Rect::new(0.0, inset, w, h - inset));
-    setup(&mut live);
-    live.launch(Launch::User, Box::new(Blank::new(title)))
+    let mut wake = Wake::new(Rect::new(0.0, inset, w, h - inset));
+    setup(&mut wake);
+    wake.launch(Launch::User, Box::new(Blank::new(title)))
         .unwrap();
-    let m = mount(&mut app, &env, live, inset);
+    let m = mount(&mut app, &env, wake, inset);
     let mut h = TestHost::new(app, ViewSize::new(w, h));
     h.run_until_idle(1000);
     Fx {
@@ -73,7 +73,7 @@ fn fx_in(w: f32, h: f32, inset: f32, title: &str, setup: impl FnOnce(&mut Live))
 
 impl Fx {
     fn desktop(&self) -> &Desktop {
-        self.m.live.read(&self.h.app).desktop()
+        self.m.wake.read(&self.h.app).desktop()
     }
 
     fn id(&self, title: &str) -> SurfaceId {
@@ -149,8 +149,8 @@ impl Fx {
 
     /// Run `f` on the desktop, as the person.
     fn command(&mut self, command: Command) {
-        let live = self.m.live;
-        live.update(&mut self.h.app, |l, cx| {
+        let wake = self.m.wake;
+        wake.update(&mut self.h.app, |l, cx| {
             cx.notify();
             l.command(command).unwrap();
         });
@@ -609,8 +609,8 @@ impl Client for Broken {
 
 #[test]
 fn j19_a_failing_client_is_contained_and_its_window_can_still_close() {
-    let mut f = fx_with(|live| {
-        live.launch(Launch::User, Box::new(Broken { in_content: true }))
+    let mut f = fx_with(|wake| {
+        wake.launch(Launch::User, Box::new(Broken { in_content: true }))
             .unwrap();
     });
     assert!(f.text().contains("This window stopped responding."));
@@ -621,8 +621,8 @@ fn j19_a_failing_client_is_contained_and_its_window_can_still_close() {
     f.press(closer);
     assert_eq!(f.windows(), ["Window 1"]);
 
-    let mut f = fx_with(|live| {
-        live.launch(Launch::User, Box::new(Broken { in_content: false }))
+    let mut f = fx_with(|wake| {
+        wake.launch(Launch::User, Box::new(Broken { in_content: false }))
             .unwrap();
     });
     f.key("tab");
@@ -635,12 +635,12 @@ fn j19_a_failing_client_is_contained_and_its_window_can_still_close() {
 #[test]
 fn j20_a_rules_file_change_applies_and_a_bad_one_is_ignored() {
     let mut f = fx();
-    let live = f.m.live;
+    let wake = f.m.wake;
     let good = ConfigEvent::Raw {
         tag: RULES_TAG,
         contents: Some("arrange_menu_delay = 1.5\n[[rule]]\nmatch = { title = \"Window 2\" }\nstate = \"filled\"\n".into()),
     };
-    rules_changed(&mut f.h.app, live, &good);
+    rules_changed(&mut f.h.app, wake, &good);
     assert_eq!(
         f.desktop().rules().arrange_menu_delay,
         Duration::from_millis(1500)
@@ -649,7 +649,7 @@ fn j20_a_rules_file_change_applies_and_a_bad_one_is_ignored() {
         tag: RULES_TAG,
         contents: Some("[[rule]]\nmatch = {}\n".into()),
     };
-    rules_changed(&mut f.h.app, live, &bad);
+    rules_changed(&mut f.h.app, wake, &bad);
     assert_eq!(
         f.desktop().rules().rules.len(),
         1,
@@ -661,7 +661,7 @@ fn j20_a_rules_file_change_applies_and_a_bad_one_is_ignored() {
         tag: RULES_TAG,
         contents: None,
     };
-    rules_changed(&mut f.h.app, live, &gone);
+    rules_changed(&mut f.h.app, wake, &gone);
     assert!(f.desktop().rules().rules.is_empty());
 }
 
@@ -673,7 +673,7 @@ fn j21_a_window_growing_or_shrinking_keeps_its_title_bar_size() {
         let window = f.seen(f.el("window:Window 2"));
         let bar = f.seen(f.part("Window 2", &["title-bar"]));
         assert!(
-            (bar.height - livspeil_live::TITLE_BAR).abs() < 0.5,
+            (bar.height - livspeil_wake::TITLE_BAR).abs() < 0.5,
             "{what}: the title bar is {bar:?}"
         );
         assert!(
@@ -1304,10 +1304,10 @@ fn j40_the_arrange_menu_waits_for_the_pointer_to_rest() {
     assert!(f.text().contains(&fill.unwrap()));
     // The delay comes from the rules.
     let mut f = fx();
-    let live = f.m.live;
+    let wake = f.m.wake;
     rules_changed(
         &mut f.h.app,
-        live,
+        wake,
         &ConfigEvent::Raw {
             tag: RULES_TAG,
             contents: Some("arrange_menu_delay = 0.2\n".into()),
@@ -1407,8 +1407,8 @@ fn j42_a_full_tiling_workspace_says_so_once() {
             div()
         }
     }
-    let live = f.m.live;
-    live.update(&mut f.h.app, |l, cx| {
+    let wake = f.m.wake;
+    wake.update(&mut f.h.app, |l, cx| {
         cx.notify();
         l.launch(Launch::User, Box::new(Many)).unwrap();
     });
@@ -1419,12 +1419,12 @@ fn j42_a_full_tiling_workspace_says_so_once() {
 #[test]
 fn j43_a_rules_error_is_a_notice_until_fixed() {
     let mut f = fx();
-    let live = f.m.live;
+    let wake = f.m.wake;
     let bad = ConfigEvent::Raw {
         tag: RULES_TAG,
         contents: Some("arrange_menu_delay = 0.5\n[[rule]]\nmatch = {}\n".into()),
     };
-    rules_changed(&mut f.h.app, live, &bad);
+    rules_changed(&mut f.h.app, wake, &bad);
     f.settle();
     let text = f.text();
     assert!(text.contains("Window rules not applied"), "{text}");
@@ -1437,7 +1437,7 @@ fn j43_a_rules_error_is_a_notice_until_fixed() {
         tag: RULES_TAG,
         contents: Some("arrange_menu_delay = 99\n".into()),
     };
-    rules_changed(&mut f.h.app, live, &other);
+    rules_changed(&mut f.h.app, wake, &other);
     f.settle();
     assert!(f.text().contains("rules.toml:1:"));
     assert!(!f.text().contains("rules.toml:3:"));
@@ -1446,15 +1446,15 @@ fn j43_a_rules_error_is_a_notice_until_fixed() {
         tag: RULES_TAG,
         contents: Some("arrange_menu_delay = 0.5\n".into()),
     };
-    rules_changed(&mut f.h.app, live, &good);
+    rules_changed(&mut f.h.app, wake, &good);
     f.settle();
     assert!(!f.text().contains("Window rules not applied"));
     // Read before the first window, it is shown as soon as the desktop is.
-    let dir = std::env::temp_dir().join(format!("livspeil-live-j43-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("livspeil-wake-j43-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("rules.toml");
     std::fs::write(&path, "[[rule]]\nmatch = {}\n").unwrap();
-    let f = fx_with(|live| livspeil_live::load_rules(live, &path));
+    let f = fx_with(|wake| livspeil_wake::load_rules(wake, &path));
     let _ = std::fs::remove_dir_all(&dir);
     assert!(f.text().contains("rules.toml:2:"), "{}", f.text());
 }
@@ -1588,8 +1588,8 @@ impl Client for Asker {
 #[test]
 fn j46_a_window_asking_for_attention_is_marked_until_focused() {
     let mut f = fx();
-    let live = f.m.live;
-    live.update(&mut f.h.app, |l, cx| {
+    let wake = f.m.wake;
+    wake.update(&mut f.h.app, |l, cx| {
         cx.notify();
         l.launch(Launch::User, Box::new(Asker)).unwrap();
     });
@@ -1609,8 +1609,8 @@ fn j46_a_window_asking_for_attention_is_marked_until_focused() {
     assert!(f.h.app.bounds(other).is_none(), "the focused one has none");
     // Focused, it goes at once.
     let id = f.id("Asker 2");
-    let live = f.m.live;
-    live.update(&mut f.h.app, |l, cx| {
+    let wake = f.m.wake;
+    wake.update(&mut f.h.app, |l, cx| {
         cx.notify();
         l.command(Command::Focus(id)).unwrap();
     });
@@ -1618,14 +1618,14 @@ fn j46_a_window_asking_for_attention_is_marked_until_focused() {
     assert!(f.h.app.bounds(marker).is_none());
 
     // A hidden workspace's dot is marked for a window waiting there.
-    let mut f = fx_with(|live| {
+    let mut f = fx_with(|wake| {
         let rules =
             livspeil_desk::Rules::parse("[[rule]]\nmatch = { title = \"Mail\" }\nworkspace = 2\n")
                 .unwrap();
-        live.set_rules(rules);
+        wake.set_rules(rules);
     });
-    let live = f.m.live;
-    live.update(&mut f.h.app, |l, cx| {
+    let wake = f.m.wake;
+    wake.update(&mut f.h.app, |l, cx| {
         cx.notify();
         l.launch(Launch::User, Box::new(Blank::new("Mail")))
             .unwrap();

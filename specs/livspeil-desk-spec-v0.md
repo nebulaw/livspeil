@@ -10,8 +10,8 @@ the black window of D78. Roadmap P2, ahead of the Floor (P3).
 
 ## 1. What it is for
 
-Live Mode is the desktop people use. It is built now, as an app
-(`livspeil-live`), so that it can be designed and lived with before the
+Wake Mode is the desktop people use. It is built now, as an app
+(`livspeil-wake`), so that it can be designed and lived with before the
 Floor exists. It is not a mock: the model, the policy, the layouts and the
 Shell built here are the ones the Floor will run. Only the backend changes.
 
@@ -49,13 +49,13 @@ livspeil-desk     headless model, commands, policy, layouts, rules.
 Shell and chrome  window frames, the arrange menu, later the menubar and
 (Livspeil UI)     launcher: views that render the model and send commands.
       |
-backend           livspeil-live: winit window, clients in process.
+backend           livspeil-wake: winit window, clients in process.
                   livspeil-floor (later): Smithay, Wayland clients.
 ```
 
 - `livspeil-desk` depends on no UI, windowing or GPU crate, like the
   kernel crates. The Floor will depend on it.
-- The Shell and frames start inside `livspeil-live` and move to a crate of
+- The Shell and frames start inside `livspeil-wake` and move to a crate of
   their own when the Floor needs them.
 
 ## 4. The model
@@ -151,7 +151,7 @@ behind one trait; adding one does not touch the core.
   than the smallest window (200 by 120) after the gap, and no resize
   (by the pointer or `Resize`) moves a split past that, for every tile on
   either side. When no tile has room, a window that would become a tile
-  is not placed and the change is refused (`TilesFull`); Live tells the
+  is not placed and the change is refused (`TilesFull`); Wake tells the
   person that the maximum number of windows in tiling mode is reached.
   This holds for every way a tile is added: a window opening, a rule that
   tiles it or sends it to a tiled workspace (at opening the window is
@@ -332,7 +332,7 @@ another's frame and every window looks alike.
   lights); the shown workspace's layout ("Tiled", "Floating") sits in a
   slot of its own beside them, so it never moves them. When the dots do
   not fit, the strip says "3 / 32" instead.
-- **Notices**: Live tells the person, with the toast widget in its neutral
+- **Notices**: Wake tells the person, with the toast widget in its neutral
   style at the bottom right, what they must know: no room for another
   tile (`TilesFull`, from the person or from a program's request:
   "Maximum number of windows in tiling mode reached"), 32 workspaces
@@ -352,7 +352,7 @@ One piece of work each, on `main` when the checks pass.
   focus, the command bus and policy, tested headless. In the app, one
   window with the frame of section 9 around an empty client: focus, move
   by its title bar, raise, close, arrange click. Built: `livspeil-desk`,
-  and `livspeil-live` with the `Blank` client; mod+F and mod+Q too.
+  and `livspeil-wake` with the `Blank` client; mod+F and mod+Q too.
   Not yet: resizing by edges (L2), the arrange menu (L2).
   Checked by the owner in a real window on macOS (M4) on 2026-12-02:
   moving, focus, arrange, close and the keys work.
@@ -417,7 +417,7 @@ these slices make visible.
   purpose for fast stepping); the setting will cover every motion through
   one mechanism, not per animation.
 - Config errors (a broken `rules.toml`) are printed in the terminal and
-  shown as a notice in Live (section 9); they will take the Shell's style
+  shown as a notice in Wake (section 9); they will take the Shell's style
   when the Shell exists.
 - A floating workspace holds any number of windows (only a client's own
   count is limited, at 64). A tiled one holds as many as fit at the

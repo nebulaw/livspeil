@@ -2195,22 +2195,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "livspeil-live"
-version = "0.0.0"
-dependencies = [
- "livspeil-desk",
- "livspeil-ui-core",
- "livspeil-ui-host-winit",
- "livspeil-ui-layout",
- "livspeil-ui-paint",
- "livspeil-ui-render",
- "livspeil-ui-shot",
- "livspeil-ui-text",
- "livspeil-ui-theme",
- "livspeil-ui-widgets",
-]
-
-[[package]]
 name = "livspeil-node-api"
 version = "0.0.0"
 dependencies = [
@@ -2406,6 +2390,22 @@ dependencies = [
  "livspeil-ui-text",
  "livspeil-ui-theme",
  "proptest",
+]
+
+[[package]]
+name = "livspeil-wake"
+version = "0.0.0"
+dependencies = [
+ "livspeil-desk",
+ "livspeil-ui-core",
+ "livspeil-ui-host-winit",
+ "livspeil-ui-layout",
+ "livspeil-ui-paint",
+ "livspeil-ui-render",
+ "livspeil-ui-shot",
+ "livspeil-ui-text",
+ "livspeil-ui-theme",
+ "livspeil-ui-widgets",
 ]
 
 [[package]]

@@ -3,7 +3,7 @@
 
 //! The Livspeil desktop as a headless model (`specs/livspeil-desk-spec-v0.md`).
 //!
-//! The same model runs in `livspeil-live`, which shows it in a window, and
+//! The same model runs in `livspeil-wake`, which shows it in a window, and
 //! later in the Floor, which shows it on outputs. It knows no UI, window
 //! system or GPU.
 //!
