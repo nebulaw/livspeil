@@ -390,10 +390,14 @@ One piece of work each, on `main` when the checks pass.
   client. A window has at most one picture on its way to Live and the
   newest kept back until a frame shows it. In Live each Wayland client is
   a `Client` (`nested.rs`) sending the same requests as a sample client;
-  clients now hear `Configure` (content size, focus, filled, tiled), may
+  clients now hear `Configure` (content size, focus, filled, tiled, and
+  `resizing` with each size the pointer gives while a window is resized
+  by hand, then the size it is placed at without it), may
   be polled for outside messages, see the answers to their requests, and
   may take keys and follow the pointer. The content is
-  `Element::surface`, uploaded by a `SurfaceSource` with
+  `Element::surface` at the picture's own size from the top left, clipped
+  to the content and never stretched (a picture of a new size lays its
+  window out again, `Live::redraw`), uploaded by a `SurfaceSource` with
   `queue.write_texture`; the host is woken by `Waker`. Keys go to the
   client unless they are one of Live's desktop bindings; key events carry
   the evdev scancode. Modifier keys and other keys with no name in the UI

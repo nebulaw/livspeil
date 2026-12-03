@@ -197,7 +197,15 @@ impl Nested {
     fn handle(&mut self, app: &mut App, message: FromFloor) {
         match message {
             FromFloor::Picture { window, picture } => {
-                self.store.borrow_mut().set(window, picture);
+                let resized = self.store.borrow_mut().set(window, picture);
+                // A picture of another size is laid out again at its size.
+                let surface = self.store.borrow().surface(window);
+                if let (true, Some(surface)) = (resized, surface) {
+                    self.live.update(app, |l, cx| {
+                        l.redraw(surface);
+                        cx.notify();
+                    });
+                }
                 app.request_frame();
             }
             FromFloor::Opened { window, client, .. } => {
@@ -211,6 +219,7 @@ impl Nested {
                         route.inbox.clone(),
                         self.server.sender(),
                         self.pointer.clone(),
+                        self.store.clone(),
                     );
                     let launched = self.live.update(app, |l, cx| {
                         cx.notify();
@@ -375,6 +384,7 @@ struct Wayland {
     inbox: Inbox,
     floor: FloorSender,
     pointer: Rc<PointerState>,
+    store: Rc<RefCell<Store>>,
     /// For each request of the last outbox, the window it opens, if any.
     sent: Vec<Option<WindowId>>,
     /// Windows asked for and not answered yet.
@@ -384,11 +394,17 @@ struct Wayland {
 }
 
 impl Wayland {
-    fn new(inbox: Inbox, floor: FloorSender, pointer: Rc<PointerState>) -> Self {
+    fn new(
+        inbox: Inbox,
+        floor: FloorSender,
+        pointer: Rc<PointerState>,
+        store: Rc<RefCell<Store>>,
+    ) -> Self {
         Wayland {
             inbox,
             floor,
             pointer,
+            store,
             sent: Vec::new(),
             waiting: HashSet::new(),
             windows: HashMap::new(),
@@ -496,6 +512,7 @@ impl Client for Wayland {
                 Ok(Reply::Opened(surface)) => {
                     self.windows.insert(window, *surface);
                     self.surfaces.insert(*surface, window);
+                    self.store.borrow_mut().link(window, *surface);
                 }
                 // Refused (too many windows, or no room for a tile): the
                 // app is asked to close it.
@@ -530,7 +547,8 @@ impl Client for Wayland {
         let Some(&window) = self.surfaces.get(&surface) else {
             return div().w_full().h_full();
         };
-        content(window, &self.pointer, &self.floor)
+        let size = self.store.borrow().size(window);
+        content(window, size, &self.pointer, &self.floor)
     }
 
     fn key(&mut self, surface: SurfaceId, key: &KeyEvent) -> bool {
@@ -570,6 +588,7 @@ fn configure(floor: &FloorSender, window: WindowId, c: Configure) {
         } else {
             Edges::default()
         },
+        resizing: c.resizing,
     });
     floor.send(ToFloor::KeyboardFocus {
         window,
@@ -577,8 +596,17 @@ fn configure(floor: &FloorSender, window: WindowId, c: Configure) {
     });
 }
 
-/// The window's content: its picture, taking the pointer.
-fn content(window: WindowId, pointer: &Rc<PointerState>, floor: &FloorSender) -> Element {
+/// The window's content: its picture, taking the pointer. The picture is
+/// shown at its own size (`size`, logical pixels) from the top left,
+/// never stretched: while the window is resized faster than the app
+/// draws, its last picture stays sharp and the rest of the content is
+/// empty, or the picture is cut off at the frame.
+fn content(
+    window: WindowId,
+    size: Option<(u32, u32)>,
+    pointer: &Rc<PointerState>,
+    floor: &FloorSender,
+) -> Element {
     /// Where `ev` is in the content.
     fn local(ev: &PointerEvent, cx: &EventCx<'_>) -> (f32, f32) {
         let p = cx.layout_position(ev.position);
@@ -591,12 +619,22 @@ fn content(window: WindowId, pointer: &Rc<PointerState>, floor: &FloorSender) ->
         (pointer.clone(), floor.clone()),
         (pointer.clone(), floor.clone()),
     );
+    #[allow(clippy::cast_precision_loss)]
+    let picture = match size {
+        Some((w, h)) => div().absolute(livspeil_ui_layout::Rect::new(0.0, 0.0, w as f32, h as f32)),
+        // Nothing drawn yet: the placeholder fills the content.
+        None => div().w_full().h_full(),
+    };
+    let picture = picture
+        .key("picture")
+        .surface(livspeil_ui_core::SurfaceId(window.0));
     div()
         .key("wayland")
         .name("wayland")
         .w_full()
         .h_full()
-        .surface(livspeil_ui_core::SurfaceId(window.0))
+        .clip()
+        .child(picture)
         .on_pointer_move(move |ev, cx| {
             let (x, y) = local(ev, cx);
             moved.at(window, x, y, ev.modifiers);
@@ -668,6 +706,10 @@ pub struct Store {
     known: HashSet<WindowId>,
     /// Windows gone since the source last looked.
     gone: Vec<WindowId>,
+    /// The size of each window's latest picture.
+    sizes: HashMap<WindowId, (u32, u32)>,
+    /// The desktop's surface of each window.
+    surfaces: HashMap<WindowId, SurfaceId>,
 }
 
 impl Store {
@@ -677,15 +719,37 @@ impl Store {
             fresh: HashMap::new(),
             known: HashSet::new(),
             gone: Vec::new(),
+            sizes: HashMap::new(),
+            surfaces: HashMap::new(),
         }
     }
 
-    fn set(&mut self, window: WindowId, picture: Picture) {
+    /// Keep `picture` for `window`. Returns whether its size changed.
+    fn set(&mut self, window: WindowId, picture: Picture) -> bool {
         self.known.insert(window);
+        let size = (picture.width, picture.height);
         self.fresh.insert(window, picture);
+        self.sizes.insert(window, size) != Some(size)
+    }
+
+    fn link(&mut self, window: WindowId, surface: SurfaceId) {
+        self.surfaces.insert(window, surface);
+    }
+
+    fn surface(&self, window: WindowId) -> Option<SurfaceId> {
+        self.surfaces.get(&window).copied()
+    }
+
+    /// The size of the latest picture of `window` (logical pixels: the
+    /// apps draw at scale 1), if it has had one.
+    #[must_use]
+    pub fn size(&self, window: WindowId) -> Option<(u32, u32)> {
+        self.sizes.get(&window).copied()
     }
 
     fn remove(&mut self, window: WindowId) {
+        self.sizes.remove(&window);
+        self.surfaces.remove(&window);
         self.fresh.remove(&window);
         if self.known.remove(&window) {
             self.gone.push(window);

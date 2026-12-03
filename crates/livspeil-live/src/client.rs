@@ -39,6 +39,9 @@ pub struct Configure {
     pub filled: bool,
     /// It is a tile of a tiling layout.
     pub tiled: bool,
+    /// It is being resized by hand: `size` is where the pointer has it
+    /// now, and more sizes follow until one without this.
+    pub resizing: bool,
 }
 
 /// The requests a client sends back.

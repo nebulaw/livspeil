@@ -29,7 +29,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
 | `crates/livspeil-live/tests/goldens.rs`    | J50 (pictures)           |
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N16 (the Floor)   |
-| `crates/livspeil-live/tests/nested.rs`     | N20 to N31 (nested Live) |
+| `crates/livspeil-live/tests/nested.rs`     | N20 to N33 (nested Live) |
 
 The area in the tests is 1200 by 800, so tiles lie inside
 (8, 8, 1184, 784) with 8 px gaps.
@@ -267,7 +267,7 @@ expected no fading at all.
 ## N. Nested: real Wayland clients (Linux)
 
 Real clients (the Floor's test client, `floor-test-client`) over socket
-pairs, with the Floor's server on its own thread; for N20 to N31 Live's
+pairs, with the Floor's server on its own thread; for N20 to N33 Live's
 desktop and views run in a test host too. No display, GPU or compositor.
 
 | Id  | Situation                                                         | Expected                                                                                  |
@@ -300,6 +300,8 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N29 | The host's picture source shows the window                        | The picture waits in the store at its size; showing it answers the frame callback        |
 | N30 | Ctrl and B held, then the releases the host makes when Live's window loses focus | The client hears B and Ctrl let go and holds no modifiers                                 |
 | N31 | A click on the content with Ctrl held but no Ctrl key seen, then a plain click | The first click's press and release arrive with Ctrl, the second's without               |
+| N32 | Drag a Wayland window's right edge 80 px in four steps, let go | Each step tells the client the size the pointer gives, resizing; the window is placed only on letting go, and the client is told that size without resizing |
+| N33 | Drag its right edge 100 px; Live draws before the app does; then the app draws | The content grows, the old picture stays at its size (not stretched); the new picture is laid out at the new size |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
@@ -388,7 +390,7 @@ build: `cargo run --release -p livspeil-live` (M28 to M38:
 | M28 | Linux: `livspeil wake --nested --spawn foot`                                                      | `WAYLAND_DISPLAY=wayland-N` printed; foot opens in a Live frame, its own title in the bar, no second title bar |  |
 | M29 | Type in foot: letters, Shift, Ctrl+C, arrows, Alt+B; hold a key                                   | Everything arrives as typed; held keys repeat at foot's rate; Alt+F and Alt+Q still fill and close |  |
 | M30 | Click and select text in foot, scroll with wheel and trackpad, move the pointer onto the title bar | Selection follows the pointer, scrolling goes the right way, the title bar is Live's (drag moves the window) |  |
-| M31 | Resize foot by Live's edges and corners; fill it with Alt+F                                       | foot redraws at the new size after the resize ends; no stretched picture stays            |  |
+| M31 | Resize foot (and alacritty) by Live's edges and corners, slowly and fast; fill it with Alt+F      | The app redraws at the new size while dragging; its picture is never stretched (at worst a strip of empty content or a cut-off edge for a moment) |  |
 | M32 | `--spawn foot --spawn foot --spawn foot`, then Alt+L to tile                                      | Three tiles, each terminal sized to its tile; focus moves with Alt+arrows and the keyboard follows |  |
 | M33 | Close foot from Live's close button, and by typing `exit` in it                                   | Both close the window; the next one takes the focus                                       |  |
 | M34 | A GTK app: `--spawn gtk4-demo` or `--spawn gnome-text-editor`, if installed                       | It opens and takes input; its own header bar shows under Live's (GTK draws its own); menus close at once (popups are not shown yet) |  |

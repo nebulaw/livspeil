@@ -619,6 +619,11 @@ impl Render for DesktopView {
         let shown_id = workspaces[shown].0;
         let everything = !self.started || changes.workspaces;
         self.update_windows(cx, &workspaces, shown, focus, everything, changes.surfaces);
+        for id in changes.redraw {
+            if let Some(win) = self.windows.get(&id) {
+                App::notify(cx, win.view.id());
+            }
+        }
         self.switch(cx, &workspaces, shown_id, viewport.width);
         self.shown = Some(shown_id);
         self.shown_at = Some(shown);

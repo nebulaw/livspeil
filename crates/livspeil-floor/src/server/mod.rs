@@ -150,6 +150,9 @@ pub enum ToFloor {
         maximized: bool,
         /// Edges that touch a neighbour (`tiled_*`).
         tiled: Edges,
+        /// It is being resized by hand (`resizing`): more sizes follow
+        /// quickly, until one without it.
+        resizing: bool,
     },
     /// Ask a window's client to close it (`xdg_toplevel.close`).
     Close(WindowId),
