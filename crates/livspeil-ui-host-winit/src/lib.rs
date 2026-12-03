@@ -45,6 +45,7 @@ mod paint_renderer;
 mod platform;
 mod renderer;
 mod surfaces;
+mod waker;
 pub mod widget_platform;
 
 pub use accessibility::Accessibility;
@@ -68,9 +69,11 @@ pub use platform::{
 };
 pub use renderer::{Pictures, RenderTarget, RenderTimings, SceneRenderer};
 pub use surfaces::{DeviceNeeds, SurfaceGpu, SurfaceSource};
+pub use waker::{WakeHook, Waker};
 #[cfg(feature = "widgets")]
 pub use widget_platform::WidgetClipboard;
 
 pub use accesskit_winit;
 
+pub use wgpu;
 pub use winit;

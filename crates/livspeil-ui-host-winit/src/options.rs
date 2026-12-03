@@ -4,6 +4,7 @@
 //! Window and surface options, and the surface configuration they imply.
 
 use crate::SurfaceSource;
+use crate::waker::WakeHook;
 use std::time::Duration;
 
 use livspeil_ui_core::App;
@@ -245,6 +246,8 @@ pub struct HostOptions {
     /// Draws the pictures of surfaces; without one they show their
     /// placeholder.
     pub surfaces: Option<Surfaces>,
+    /// Runs on the UI thread after its [`Waker`](crate::Waker) was woken.
+    pub on_wake: Option<WakeHook>,
 }
 
 impl Default for HostOptions {
@@ -262,6 +265,7 @@ impl Default for HostOptions {
             driver: None,
             close_requested: None,
             surfaces: None,
+            on_wake: None,
         }
     }
 }
@@ -326,6 +330,14 @@ impl HostOptions {
     #[must_use]
     pub fn surfaces(mut self, source: impl SurfaceSource + 'static) -> Self {
         self.surfaces = Some(Surfaces(Box::new(source)));
+        self
+    }
+
+    /// Run `f` on the UI thread whenever `waker` was woken, from any
+    /// thread (see [`Waker`](crate::Waker)).
+    #[must_use]
+    pub fn on_wake(mut self, waker: &crate::Waker, f: impl FnMut(&mut App) + 'static) -> Self {
+        self.on_wake = Some(WakeHook::new(waker, f));
         self
     }
 

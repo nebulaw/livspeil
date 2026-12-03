@@ -136,6 +136,7 @@ impl Fx {
             modifiers: k.modifiers,
             pressed: true,
             repeat: true,
+            scancode: None,
         }));
         self.settle();
     }
