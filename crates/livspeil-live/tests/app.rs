@@ -22,6 +22,18 @@ use livspeil_ui_widgets::Env;
 
 const W: f32 = 1200.0;
 const H: f32 = 800.0;
+/// Windows start below the strip at the top (no host inset in tests).
+const TOP: f32 = 20.0;
+
+/// The whole desktop area: what a filled window covers.
+fn full() -> Rect {
+    Rect::new(0.0, TOP, W, H - TOP)
+}
+
+/// The left of two tiles in a `w` by `h` window.
+fn left_tile(w: f32, h: f32) -> Rect {
+    Rect::new(8.0, TOP + 8.0, w / 2.0 - 12.0, h - TOP - 16.0)
+}
 
 struct Fx {
     h: TestHost,
@@ -258,7 +270,7 @@ fn j04_arrange_fills_and_restores() {
     let before = f.rect("Window 1");
     let arrange = f.part("Window 1", &["buttons", "Arrange"]);
     f.press(arrange);
-    assert_eq!(f.rect("Window 1"), Rect::new(0.0, 0.0, W, H));
+    assert_eq!(f.rect("Window 1"), full());
     let arrange = f.part("Window 1", &["buttons", "Arrange"]);
     f.press(arrange);
     assert_eq!(f.rect("Window 1"), before);
@@ -323,7 +335,7 @@ fn j07_choosing_from_the_arrange_menu_arranges() {
     open_arrange_menu(&mut f, "Window 1");
     let item = f.el("menuitem:Left half");
     f.press(item);
-    assert_eq!(f.rect("Window 1"), Rect::new(8.0, 8.0, 588.0, 784.0));
+    assert_eq!(f.rect("Window 1"), left_tile(W, H));
 }
 
 #[test]
@@ -346,9 +358,9 @@ fn j09_keys_open_focus_arrange_and_close() {
     f.key("tab");
     assert_eq!(f.focused().as_deref(), Some("Window 1"));
     f.key("ctrl-left");
-    assert_eq!(f.rect("Window 1"), Rect::new(8.0, 8.0, 588.0, 784.0));
+    assert_eq!(f.rect("Window 1"), left_tile(W, H));
     f.key("f");
-    assert_eq!(f.rect("Window 1"), Rect::new(0.0, 0.0, W, H));
+    assert_eq!(f.rect("Window 1"), full());
     f.key("f");
     f.key("q");
     assert_eq!(f.windows(), ["Window 2"]);
@@ -360,9 +372,9 @@ fn j10_keys_tile_and_move_between_workspaces() {
     f.key("enter");
     f.key("l");
     assert_eq!(f.desktop().workspaces()[0].layout(), Layout::Dwindle);
-    assert_eq!(f.rect("Window 1"), Rect::new(8.0, 8.0, 588.0, 784.0));
+    assert_eq!(f.rect("Window 1"), left_tile(W, H));
     f.key("shift-left");
-    assert_eq!(f.rect("Window 2"), Rect::new(8.0, 8.0, 588.0, 784.0));
+    assert_eq!(f.rect("Window 2"), left_tile(W, H));
     f.key("n");
     assert_eq!(f.desktop().shown_workspace(), 1);
     assert!(f.windows().is_empty());
@@ -644,7 +656,7 @@ fn j20_a_rules_file_change_applies_and_a_bad_one_is_ignored() {
         "the last good rules stay"
     );
     f.key("enter");
-    assert_eq!(f.rect("Window 2"), Rect::new(0.0, 0.0, W, H));
+    assert_eq!(f.rect("Window 2"), full());
     let gone = ConfigEvent::Raw {
         tag: RULES_TAG,
         contents: None,
@@ -690,12 +702,12 @@ fn j22_resizing_the_window_lays_the_desktop_out_again_without_input() {
     let mut f = fx();
     f.key("enter");
     f.key("l");
-    assert_eq!(f.rect("Window 1"), Rect::new(8.0, 8.0, 588.0, 784.0));
+    assert_eq!(f.rect("Window 1"), left_tile(W, H));
     f.h.app.set_viewport(ViewSize::new(800.0, 600.0));
     f.settle();
-    assert_eq!(f.desktop().area(), Rect::new(0.0, 0.0, 800.0, 600.0));
+    assert_eq!(f.desktop().area(), Rect::new(0.0, TOP, 800.0, 600.0 - TOP));
     let left = f.rect("Window 1");
-    assert_eq!(left, Rect::new(8.0, 8.0, 388.0, 584.0));
+    assert_eq!(left, left_tile(800.0, 600.0));
     let shown = f.seen(f.el("window:Window 1"));
     assert!((shown.width - left.width).abs() < 0.5, "{shown:?}");
     assert!((shown.height - left.height).abs() < 0.5, "{shown:?}");
@@ -1282,7 +1294,7 @@ fn j40_the_arrange_menu_waits_for_the_pointer_to_rest() {
     f.h.pointer_up(c.x, c.y + 80.0);
     f.settle();
     let r = f.rect("Window 1");
-    assert_ne!(r, Rect::new(0.0, 0.0, W, H), "no click");
+    assert_ne!(r, full(), "no click");
     f.h.pointer_move(c.x, c.y);
     f.h.advance(Duration::from_millis(800));
     assert!(f.h.app.find("menu-popup").is_some(), "back and resting");

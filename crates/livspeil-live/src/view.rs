@@ -535,12 +535,10 @@ impl Render for DesktopView {
         let theme = cx.theme().clone();
         let live = self.live;
         let viewport = cx.viewport();
-        let area = Rect::new(
-            0.0,
-            self.inset,
-            viewport.width,
-            (viewport.height - self.inset).max(1.0),
-        );
+        // Windows start below the strip, whether or not the host window
+        // has an inset of its own.
+        let top = strip_height(self.inset);
+        let area = Rect::new(0.0, top, viewport.width, (viewport.height - top).max(1.0));
         // The workspace follows the window; this changes no view.
         live.update(cx, |l, _| l.set_area(area));
         let changes = live.update(cx, |l, _| l.take_changes());
@@ -698,6 +696,14 @@ const COUNT: f32 = 48.0;
 /// macOS traffic lights) when there is an inset, and at either end.
 const LIGHTS: f32 = 80.0;
 const END: f32 = 8.0;
+/// The strip's height when the host window has no inset of its own.
+const STRIP: f32 = 20.0;
+
+/// The height of the strip at the top: the host window's inset, or enough
+/// for the dots and the layout label.
+fn strip_height(inset: f32) -> f32 {
+    inset.max(STRIP)
+}
 
 /// The workspaces, as dots centred at the top (the shown one bright, a
 /// hidden one with a window asking for attention as a ring), or as
@@ -713,7 +719,7 @@ fn indicator(
 ) -> Element {
     use livspeil_ui_layout::Rect as R;
     let colors = theme.colors();
-    let height = inset.max(20.0);
+    let height = strip_height(inset);
     let n = workspaces.len() as f32;
     let dots_w = n * DOT + (n - 1.0).max(0.0) * DOT_GAP;
     let start = if inset > 0.0 { LIGHTS } else { END };
