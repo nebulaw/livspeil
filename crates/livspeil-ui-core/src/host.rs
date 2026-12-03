@@ -20,13 +20,30 @@ use crate::paint::{Painter, Scene};
 /// after handling events; if true it requests a redraw, and on redraw calls
 /// [`FrameScheduler::begin`] → [`App::draw_frame`] → [`FrameScheduler::end`].
 /// When nothing is dirty or moving, nothing is drawn.
+///
+/// The nominal interval is the display's refresh when the host knows it
+/// ([`FrameScheduler::set_interval`]). When it does not (Wayland reports no
+/// refresh rate), [`FrameScheduler::learn_interval`] makes the scheduler
+/// learn it from the time between back-to-back frames while something
+/// moves: the median of the last [`LEARN_SAMPLES`], so a missed frame does
+/// not count.
 #[derive(Clone, Copy, Debug)]
 pub struct FrameScheduler {
     nominal: Duration,
     max_dt: Duration,
     last: Option<Duration>,
     running: bool,
+    /// Whether the interval is learned from frames, and what was seen.
+    learning: bool,
+    samples: [Duration; LEARN_SAMPLES],
+    seen: usize,
 }
+
+/// Frame intervals the learned interval is the median of.
+pub const LEARN_SAMPLES: usize = 15;
+/// Learned intervals are kept between 360 Hz and 24 Hz.
+const LEARN_MIN: Duration = Duration::from_micros(2_777);
+const LEARN_MAX: Duration = Duration::from_micros(41_667);
 
 impl FrameScheduler {
     /// A scheduler for a display refreshing every `interval`.
@@ -37,6 +54,9 @@ impl FrameScheduler {
             max_dt: Duration::from_millis(50),
             last: None,
             running: false,
+            learning: false,
+            samples: [Duration::ZERO; LEARN_SAMPLES],
+            seen: 0,
         }
     }
 
@@ -47,9 +67,40 @@ impl FrameScheduler {
     }
 
     /// Change the nominal interval (the window moved to a display with
-    /// another refresh rate); a running animation keeps its timing.
+    /// another refresh rate); a running animation keeps its timing. The
+    /// interval is known from now on, not learned.
     pub fn set_interval(&mut self, interval: Duration) {
         self.nominal = interval;
+        self.learning = false;
+    }
+
+    /// The display's refresh is not known: learn the interval from frames,
+    /// starting from the current one until enough frames were seen.
+    pub fn learn_interval(&mut self) {
+        if !self.learning {
+            self.learning = true;
+            self.seen = 0;
+        }
+    }
+
+    /// Whether the interval is learned from frames.
+    #[must_use]
+    pub fn is_learning(&self) -> bool {
+        self.learning
+    }
+
+    /// Note the time between two back-to-back frames.
+    fn learn(&mut self, dt: Duration) {
+        if !self.learning || !(LEARN_MIN..=LEARN_MAX * 2).contains(&dt) {
+            return;
+        }
+        self.samples[self.seen % LEARN_SAMPLES] = dt;
+        self.seen += 1;
+        if self.seen >= LEARN_SAMPLES {
+            let mut sorted = self.samples;
+            sorted.sort_unstable();
+            self.nominal = sorted[LEARN_SAMPLES / 2].clamp(LEARN_MIN, LEARN_MAX);
+        }
     }
 
     /// Whether the app wants a frame.
@@ -63,7 +114,11 @@ impl FrameScheduler {
     /// time), and long stalls are clamped to 50 ms.
     pub fn begin(&mut self, now: Duration) -> f32 {
         let dt = match (self.running, self.last) {
-            (true, Some(last)) => now.saturating_sub(last).min(self.max_dt),
+            (true, Some(last)) => {
+                let dt = now.saturating_sub(last);
+                self.learn(dt);
+                dt.min(self.max_dt)
+            }
             _ => self.nominal,
         };
         self.last = Some(now);

@@ -234,15 +234,25 @@ impl Hud {
 
 const DEFAULT_INTERVAL: Duration = Duration::from_micros(16_667);
 
-/// One refresh of the display `window` is on, 60 Hz if it is unknown.
-fn refresh_interval(window: &Window) -> Duration {
+/// One refresh of the display `window` is on, if the display says.
+fn refresh_interval(window: &Window) -> Option<Duration> {
     window
         .current_monitor()
         .and_then(|m| m.refresh_rate_millihertz())
         .filter(|mhz| *mhz > 0)
-        .map_or(DEFAULT_INTERVAL, |mhz| {
-            Duration::from_secs_f64(1000.0 / f64::from(mhz))
-        })
+        .map(|mhz| Duration::from_secs_f64(1000.0 / f64::from(mhz)))
+}
+
+/// Pace `scheduler` by the refresh of the display `window` is on, or learn
+/// it from frames when the display does not say (Wayland).
+fn follow_refresh(scheduler: &mut FrameScheduler, window: &Window) {
+    match refresh_interval(window) {
+        Some(interval) if interval != scheduler.interval() || scheduler.is_learning() => {
+            scheduler.set_interval(interval);
+        }
+        Some(_) => {}
+        None => scheduler.learn_interval(),
+    }
 }
 
 impl<R: SceneRenderer> Host<R> {
@@ -770,10 +780,7 @@ impl<R: SceneRenderer> Host<R> {
     /// Follow the refresh rate of the display the window is on.
     fn update_refresh_rate(&mut self) {
         if let Some(gfx) = &self.gfx {
-            let interval = refresh_interval(&gfx.window);
-            if interval != self.scheduler.interval() {
-                self.scheduler.set_interval(interval);
-            }
+            follow_refresh(&mut self.scheduler, &gfx.window);
         }
     }
 
@@ -963,7 +970,7 @@ impl<R: SceneRenderer> ApplicationHandler<HostEvent> for Host<R> {
         match self.create_gfx(event_loop) {
             Ok(gfx) => {
                 let window = gfx.window.clone();
-                self.scheduler.set_interval(refresh_interval(&window));
+                follow_refresh(&mut self.scheduler, &window);
                 self.translator = InputTranslator::new(window.scale_factor());
                 #[allow(clippy::cast_possible_truncation)]
                 self.app.set_scale_factor(window.scale_factor() as f32);
