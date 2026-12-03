@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The desktop's keys (desk spec, section 8). `mod` is Option on macOS,
-//! where Cmd belongs to the system, and Super elsewhere (D82).
+//! The desktop's keys (desk spec, section 8). `mod` is Alt (Option on a Mac
+//! keyboard) in the app on every system (D82): the desktop the app runs
+//! inside keeps Cmd on macOS and Super on Linux (Hyprland, GNOME, KDE take
+//! Super for themselves). Super is for the Floor, which owns the session.
 
 use livspeil_desk::{Arrangement, Command, Desktop, Direction, SurfaceId};
 use livspeil_ui_core::{Keymap, Keystroke};
@@ -16,13 +18,9 @@ pub(crate) const FLOAT: &str = "desk.float";
 /// Open a new window (a test client, until there is a launcher).
 pub(crate) const LAUNCH: &str = "desk.launch";
 
-/// The desktop modifier, as `keymap.toml` writes it: `alt` (Option) on
-/// macOS, `super` elsewhere.
-pub const MOD: &str = if cfg!(target_os = "macos") {
-    "alt"
-} else {
-    "super"
-};
+/// The desktop modifier, as `keymap.toml` writes it: `alt` (Option on a
+/// Mac keyboard), on every system the app runs on.
+pub const MOD: &str = "alt";
 
 /// What a key does to the desktop.
 #[derive(Clone, Copy, Debug)]

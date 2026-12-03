@@ -259,8 +259,9 @@ layer = "pinned"            # a window layer by name (L5 makes more)
 ## 8. Keys
 
 Every action is a keymap action in `keymap.toml`'s format, rebindable.
-`mod` is the desktop's modifier: Super on the Floor, Option in the app on
-macOS, where Cmd belongs to the system.
+`mod` is the desktop's modifier: Super on the Floor, Alt (Option) in the
+app on every system, since the desktop the app runs in keeps Cmd (macOS)
+and Super (Linux compositors such as Hyprland) for itself.
 
 | Action | Default |
 |---|---|
@@ -409,10 +410,12 @@ these slices make visible.
 
 - Stepping through workspaces wraps around; an option will turn the wrap
   off.
-- Switching workspace again during a slide starts the new slide from the
-  start, so the screen jumps back: kept on purpose for fast stepping. An
-  option will choose between this jump and a slide that continues from
-  where the stage is.
+- Motion Jump, one setting for all motion (`[x]` or `[ ]`): a new input
+  during a running animation either jumps to the new state at once or
+  continues from where the motion is seen. Never is an input queued behind
+  an animation. Today a workspace switch during a slide jumps (kept on
+  purpose for fast stepping); the setting will cover every motion through
+  one mechanism, not per animation.
 - Config errors (a broken `rules.toml`) are printed in the terminal and
   shown as a notice in Live (section 9); they will take the Shell's style
   when the Shell exists.
@@ -447,5 +450,6 @@ Every case, automated and for the owner, is listed in
    right: arrange (click fills or restores; hover opens the menu after
    0.4 s, configurable; the default is 0.7 s since 2026-12-03) and close
    (D81).
-4. `mod` is Option in the app on macOS and Super on the Floor (D82).
+4. `mod` is Alt (Option) in the app on every system and Super on the
+   Floor (D82).
 5. One workspace by default; the person adds and removes them (D83).

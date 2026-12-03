@@ -381,6 +381,6 @@ After the owner tried the frame round (2026-12-03):
   the real GPU.
 
 Not covered by anything yet: the GPU's pixels (the J50 goldens are the CPU
-reference renderer), keys on Linux (Super), screen readers on the frame
+reference renderer), keys on Linux (Alt, under Hyprland), screen readers on the frame
 (the semantics are checked, not a reader), real key repeat timing, and
 many windows' cost on a weak GPU.
