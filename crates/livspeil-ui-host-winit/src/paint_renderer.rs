@@ -25,7 +25,7 @@ type BlurObserver = Box<dyn FnMut(&render::BlurPath)>;
 /// - Backdrop blur samples what was drawn so far. A surface that can be
 ///   sampled (Vulkan) is drawn into directly; a render-only one (Metal
 ///   drawables) goes through an internal texture and a blit
-///   ([`BlurPath`]). When blur cannot run at all (the device rejected the
+///   ([`BlurPath`](crate::BlurPath)). When blur cannot run at all (the device rejected the
 ///   blur pipelines, or the surface is not renderable), every backdrop
 ///   becomes an opaque quad of its own colour, one warning is logged with
 ///   the reason, and [`PaintRenderer::on_blur_path`] observers are told

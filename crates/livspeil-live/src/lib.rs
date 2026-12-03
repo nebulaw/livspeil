@@ -5,10 +5,40 @@
 //! `livspeil-desk` shown over a black backdrop, with its window frames,
 //! keys, motion and rules.
 //!
-//! - [`client`]: programs on the desktop, behind a message boundary.
-//! - [`Live`]: the desktop with its clients.
-//! - [`mount`]: the desktop as the app's root view.
-//! - `nested` (Linux): real Wayland clients through the Floor.
+//! Started with `livspeil wake` (D86), it runs one of three ways (D87,
+//! D89): augmented (a window with sample clients, macOS and Linux),
+//! `--nested` (a Wayland compositor in a window, Linux) and later
+//! `--session` (the real session, Linux). The desktop is the same in all.
+//!
+//! # How the parts fit
+//!
+//! - [`client`]: programs on the desktop, behind a message boundary. A
+//!   [`Client`] only asks: it puts desk `Request`s in an [`Outbox`] and is
+//!   told [`ClientEvent`]s (opened, configure, close requested, closed).
+//!   [`Blank`] is the sample client; in nested mode each Wayland client is
+//!   one more `Client`, an adapter to the Floor.
+//! - [`Live`] holds the `livspeil-desk` model and the clients. It sends the
+//!   person's commands to the model, carries the model's events to the
+//!   clients and their requests back through policy, and contains a client
+//!   that panics (its windows close without asking it).
+//! - [`mount`] makes the desktop the app's root view: one view per window
+//!   with the frame drawn by Live (title bar of [`TITLE_BAR`], arrange and
+//!   close, eight resize edges), one group per workspace, the strip of
+//!   workspace dots, notices (toasts), the keys of [`MOD`], and the motion
+//!   (springs from the `windows` and `workspaces` motion scopes). Window
+//!   rules come from [`rules_path`] and are reloaded while it runs.
+//! - `nested` (Linux): runs the Floor's protocol server, turns its
+//!   messages into windows, pictures and input, and spawns clients.
+//!
+//! # Rules it keeps
+//!
+//! - A client never changes the desktop directly, and never blocks it: a
+//!   failing client is cut off, the rest go on.
+//! - Motion never makes input wait, nothing started by a key overshoots,
+//!   and Reduce Motion keeps the fades (`DESIGN.md`).
+//! - What the model says is what is shown: every move ends exactly on the
+//!   model's rect, and a window the model has closed (or sent away) is
+//!   only drawn as a copy while it leaves.
 
 #![forbid(unsafe_code)]
 
