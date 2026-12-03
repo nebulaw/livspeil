@@ -412,6 +412,7 @@ impl ServerState {
                 pressed,
                 mods,
             } => self.key(code, pressed, mods),
+            ToFloor::Modifiers(mods) => self.modifiers(mods),
             ToFloor::FrameDone(window) => self.frame_done(window),
             ToFloor::Output { width, height } => self.set_output(width, height),
             ToFloor::AddClient(stream) => self.add_client(stream),
@@ -564,7 +565,25 @@ impl ServerState {
         // window was not focused): the client hears them before the key,
         // so the key is read with them. (Smithay sends a key's own
         // modifier change after the key, which is right only for a
-        // modifier key.) Locks are kept as they are.
+        // modifier key.)
+        self.modifiers(mods);
+        let key_state = if pressed {
+            KeyState::Pressed
+        } else {
+            KeyState::Released
+        };
+        let ((), mods_changed) = keyboard.input_intercept(self, keycode, key_state, |_, _, _| ());
+        let serial = SERIALS.next_serial();
+        let time = self.time();
+        keyboard.input_forward(self, keycode, key_state, serial, time, mods_changed);
+    }
+
+    /// Hold `mods` (locks are kept as they are) and tell the focused
+    /// client if that changed them.
+    fn modifiers(&mut self, mods: Mods) {
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
         let mut state = keyboard.modifier_state();
         state.shift = mods.shift;
         state.ctrl = mods.ctrl;
@@ -577,15 +596,6 @@ impl ServerState {
             let now = keyboard.modifier_state();
             KeyboardTarget::modifiers(&focus, &seat, self, now, SERIALS.next_serial());
         }
-        let key_state = if pressed {
-            KeyState::Pressed
-        } else {
-            KeyState::Released
-        };
-        let ((), mods_changed) = keyboard.input_intercept(self, keycode, key_state, |_, _, _| ());
-        let serial = SERIALS.next_serial();
-        let time = self.time();
-        keyboard.input_forward(self, keycode, key_state, serial, time, mods_changed);
     }
 
     fn frame_done(&mut self, window: WindowId) {

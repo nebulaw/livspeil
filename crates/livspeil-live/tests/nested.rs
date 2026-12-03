@@ -15,7 +15,9 @@ use livspeil_floor::testclient::{ClientConfig, TestClient};
 use livspeil_live::nested::Nested;
 use livspeil_live::nested::server::{ServerOptions, ToFloor, WindowId};
 use livspeil_live::{Blank, Live, Mounted, TITLE_BAR, mount};
-use livspeil_ui_core::{App, InputEvent, Key, KeyEvent, Modifiers, TestHost};
+use livspeil_ui_core::{
+    App, InputEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerKind, TestHost,
+};
 use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
 use livspeil_ui_text::FontSystem;
@@ -358,6 +360,44 @@ fn n30_keys_held_when_live_loses_focus_are_let_go() {
         fx.client(i).keys[2..] == [(48, false), (29, false)]
     });
     assert_eq!(fx.client(i).mods_depressed, 0, "nothing is held");
+}
+
+#[test]
+fn n31_a_click_with_ctrl_held_comes_with_ctrl() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    fx.until("keyboard", |fx| fx.client(i).keyboard_focus);
+    let content = fx.h.app.find("wayland").expect("content element");
+    let b = fx.h.app.visual_bounds(content).expect("laid out");
+    let at = livspeil_ui_layout::Point::new(b.x + 40.0, b.y + 30.0);
+    // Ctrl went down while Live's window was not focused: no key told the
+    // client, only the host's modifiers know.
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::NONE
+    };
+    let click = |fx: &mut Fx, modifiers| {
+        for kind in [
+            PointerKind::Move,
+            PointerKind::Down(MouseButton::Left),
+            PointerKind::Up(MouseButton::Left),
+        ] {
+            fx.h.app.dispatch(InputEvent::Pointer(PointerEvent {
+                kind,
+                position: at,
+                modifiers,
+                time: Duration::ZERO,
+            }));
+        }
+        fx.step();
+    };
+    click(&mut fx, ctrl);
+    fx.until("clicked", |fx| fx.client(i).buttons.len() == 2);
+    // A plain click after Ctrl was let go.
+    click(&mut fx, Modifiers::NONE);
+    fx.until("clicked again", |fx| fx.client(i).buttons.len() == 4);
+    let held: Vec<bool> = fx.client(i).button_mods.iter().map(|&m| m != 0).collect();
+    assert_eq!(held, [true, true, false, false]);
 }
 
 #[test]

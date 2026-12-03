@@ -191,6 +191,11 @@ pub enum ToFloor {
         /// Wheel steps across and down, in 120ths of a step.
         steps: Option<(i32, i32)>,
     },
+    /// The modifiers held now. Live sends them before pointer input,
+    /// so a click or a scroll is read with the modifiers held (one may
+    /// have gone down while Live's window was not focused); the focused
+    /// client is told only when they changed.
+    Modifiers(Mods),
     /// A key (evdev code) pressed or released, with the modifiers held.
     /// A release of a key the focused client was not told about is
     /// dropped.

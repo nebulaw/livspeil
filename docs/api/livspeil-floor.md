@@ -408,6 +408,8 @@ pub struct TestClient {
     pub pointer_focus: bool,
     pub pointer_at: (f64, f64),
     pub buttons: Vec<(u32, bool)>,
+    /// The depressed modifier mask each button event came with.
+    pub button_mods: Vec<u32>,
     pub scrolled: f64,
 }
 // (and private fields)
@@ -639,6 +641,8 @@ pub enum ToFloor {
         /// Wheel steps across and down, in 120ths of a step.
         steps: Option<(i32, i32)>,
     },
+    /// The modifiers held now.
+    Modifiers(Mods),
     /// A key (evdev code) pressed or released, with the modifiers held.
     Key {
         /// The evdev code.

@@ -400,15 +400,19 @@ One piece of work each, on `main` when the checks pass.
   (Caps Lock, Insert) go as `Key::Unnamed` with their scancode, so the
   client's modifiers follow its keys; Live's modifiers also come with each
   key, and when they differ (a modifier pressed while Live was not
-  focused) the client is told them before the key. When Live's window
-  loses focus the host lets go of every key it holds, so no key stays
-  down in a client. Also not yet: popups are dismissed at once
+  focused) the client is told them before the key; before pointer
+  input Live sends them alone (`ToFloor::Modifiers`), so a click or a
+  scroll is read with them too. When Live's window loses focus the
+  host lets go of every key it holds, so no key stays down in a
+  client. Other keys held when it gets the focus back are not told
+  (winit on Wayland does not report them, and a client must not type
+  them); their releases are dropped. Also not yet: popups are dismissed at once
   (`popup_done`), the pictures of subsurfaces are not shown, the client's
   cursor is not drawn, size limits are not applied, interactive move and
   resize asked by the client (`xdg_toplevel.move`) are ignored, and a
   client cannot fill or fullscreen itself (it is sent its current state).
   Tested headless with real clients over socket pairs (plan, section N);
-  not yet tried by the owner with real apps (M28 to M37).
+  not yet tried by the owner with real apps (M28 to M38).
 
 - **L1: one window.** `livspeil-desk` with surfaces, the default layers,
   focus, the command bus and policy, tested headless. In the app, one

@@ -28,8 +28,8 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-desk/tests/invariants.rs` | Z                        |
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
 | `crates/livspeil-live/tests/goldens.rs`    | J50 (pictures)           |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N15 (the Floor)   |
-| `crates/livspeil-live/tests/nested.rs`     | N20 to N30 (nested Live) |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N16 (the Floor)   |
+| `crates/livspeil-live/tests/nested.rs`     | N20 to N31 (nested Live) |
 
 The area in the tests is 1200 by 800, so tiles lie inside
 (8, 8, 1184, 784) with 8 px gaps.
@@ -267,7 +267,7 @@ expected no fading at all.
 ## N. Nested: real Wayland clients (Linux)
 
 Real clients (the Floor's test client, `floor-test-client`) over socket
-pairs, with the Floor's server on its own thread; for N20 to N30 Live's
+pairs, with the Floor's server on its own thread; for N20 to N31 Live's
 desktop and views run in a test host too. No display, GPU or compositor.
 
 | Id  | Situation                                                         | Expected                                                                                  |
@@ -287,6 +287,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N13 | The server is dropped                                             | It says it stopped                                                                        |
 | N14 | Two commits before Live showed the first picture                  | Only the first is sent; after the frame, only the newest of the two                      |
 | N15 | Ctrl then B, let go, C; then B with Ctrl the client never saw pressed, let go, C | Each B arrives with Ctrl held, each C without (the modifiers reach the client before the key) |
+| N16 | Modifiers with Ctrl, a press; modifiers with none, a release | The press arrives with Ctrl held, the release without                                     |
 | N20 | A toplevel maps                                                   | A Live window with its title and app id, its size plus the 36 px title bar, focused       |
 | N21 | It retitles                                                       | The Live window's title changes                                                           |
 | N22 | Opened, filled, restored, tiled                                   | Configured to the content (rect without title bar) each time; activated; maximized when filled; tiled on a tiling workspace |
@@ -298,10 +299,11 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N28 | Click in the content, then move onto the title bar                | The client gets the click at content coordinates; leaving to the title bar is a pointer leave |
 | N29 | The host's picture source shows the window                        | The picture waits in the store at its size; showing it answers the frame callback        |
 | N30 | Ctrl and B held, then the releases the host makes when Live's window loses focus | The client hears B and Ctrl let go and holds no modifiers                                 |
+| N31 | A click on the content with Ctrl held but no Ctrl key seen, then a plain click | The first click's press and release arrive with Ctrl, the second's without               |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
-cases of M28 to M37 with real apps.
+cases of M28 to M38 with real apps.
 
 ## Z. Guarantees under random use
 
@@ -351,7 +353,7 @@ windows' tiles too. The desktop needed no change for it.
 ## M. For the owner, in a real window
 
 These are about feel and look, which tests cannot judge. Run the release
-build: `cargo run --release -p livspeil-live` (M28 to M37:
+build: `cargo run --release -p livspeil-live` (M28 to M38:
 `cargo run --release -p livspeil-live -- --nested --spawn foot`, on Linux).
 
 | Id  | Try                                                                                              | Look for                                                                                | My tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -393,6 +395,7 @@ build: `cargo run --release -p livspeil-live` (M28 to M37:
 | M35 | Kill a client (`pkill foot`) while Live runs                                                      | Its window closes; Live goes on                                                           |  |
 | M36 | In foot run `tmux`, press Ctrl+B once, then `%` or `c`; type a capital letter right after pressing Shift | The first Ctrl+B is the prefix (no second press needed); the capital comes out capital |  |
 | M37 | In foot hold Shift (or a letter), switch to another window with the outer desktop, let go there, come back | Nothing stays held: no capitals, no repeating letter                                      |  |
+| M38 | Hold Ctrl in another window, come back to Live still holding it, then Ctrl+click a link or Ctrl+scroll in foot (or Ctrl+B in tmux) | foot reads Ctrl at once: the link opens or the font size changes; tmux takes the prefix |  |
 
 Follow-up to the notes above (2026-12-03):
 
