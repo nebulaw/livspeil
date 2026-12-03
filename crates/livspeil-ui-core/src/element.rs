@@ -238,15 +238,21 @@ pub struct TextSpec {
     pub(crate) weight: Option<f32>,
     pub(crate) features: Vec<FontFeature>,
     pub(crate) color: Option<Color>,
+    pub(crate) tracking: Option<f32>,
+    pub(crate) truncate: bool,
 }
 
 impl TextSpec {
-    /// The resolved font.
+    /// The resolved font; unset tracking comes from the theme's type scale.
     pub(crate) fn font(&self, theme: &livspeil_ui_theme::Theme) -> FontSpec {
+        let size = self.size.unwrap_or_else(|| theme.metrics().body);
         FontSpec {
-            size: self.size.unwrap_or_else(|| theme.metrics().body),
+            size,
             weight: self.weight.unwrap_or(FontSpec::REGULAR),
             features: self.features.clone(),
+            tracking: self
+                .tracking
+                .unwrap_or_else(|| theme.tokens.type_scale.tracking_for(size)),
         }
     }
 }
@@ -304,6 +310,8 @@ pub fn text(text: impl Into<SharedString>) -> Element {
         weight: None,
         features: Vec::new(),
         color: None,
+        tracking: None,
+        truncate: false,
     }))
 }
 
@@ -696,6 +704,31 @@ impl Element {
         if let ElementKind::Text(t) = &mut self.kind {
             t.features.retain(|f| f.tag != feature.tag);
             t.features.push(feature);
+        }
+        self
+    }
+
+    /// Letter spacing in em (text elements). Unset, it follows the
+    /// theme's type scale (Inter's dynamic metrics:
+    /// [`TypeScale::tracking_for`](livspeil_ui_theme::TypeScale::tracking_for)).
+    #[must_use]
+    pub fn tracking(mut self, em: f32) -> Self {
+        if let ElementKind::Text(t) = &mut self.kind {
+            t.tracking = Some(em);
+        }
+        self
+    }
+
+    /// Keep the text on one line and, when its box is narrower than the
+    /// text, cut it at a grapheme boundary and end it with an ellipsis
+    /// (text elements). Its min-content width is zero, so it shrinks in
+    /// flex rows instead of pushing its siblings out; give it
+    /// [`Element::grow`] or a width to let it take the room there is. The
+    /// full text stays in the element's semantics (its accessible label).
+    #[must_use]
+    pub fn truncate(mut self) -> Self {
+        if let ElementKind::Text(t) = &mut self.kind {
+            t.truncate = true;
         }
         self
     }

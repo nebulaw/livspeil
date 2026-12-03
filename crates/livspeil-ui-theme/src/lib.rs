@@ -27,7 +27,7 @@ pub use theme_file::THEME_FILE;
 pub use tokens::{
     COLOR_ROLE_NAMES, ColorRoles, Density, DensityMetrics, Elevation, IconSizes, Material,
     MaterialRecipe, Radii, Scheme, Shadow, ShadowLayer, Spacing, Theme, Tier, Tokens, TypeScale,
-    clamp_contrast, material_recipe,
+    clamp_contrast, inter_tracking_em, material_recipe,
 };
 pub use watch::{
     Clock, ConfigEvent, ConfigFs, ConfigKind, ConfigWatcher, StdFs, SystemClock, config_dir,

@@ -38,6 +38,7 @@ fn scene() -> Scene {
             text: format!("{} {}", words[i as usize % words.len()], i).into(),
             font: FontSpec::sized(if i % 3 == 0 { 12.0 } else { 13.0 }),
             color: Color::WHITE,
+            truncate: false,
         }));
     }
     Scene { commands }

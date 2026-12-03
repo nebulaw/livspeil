@@ -78,6 +78,8 @@ pub struct TextRun {
     pub font: FontSpec,
     /// Color.
     pub color: Color,
+    /// One line, cut with an ellipsis when wider than `rect`.
+    pub truncate: bool,
 }
 
 /// An icon: the renderer rasterizes the named shape for its size on screen
@@ -255,6 +257,9 @@ impl Scene {
                             t.font.features.iter().map(ToString::to_string).collect();
                         let _ = write!(out, " features={}", f.join(","));
                     }
+                    if t.truncate {
+                        out.push_str(" truncate");
+                    }
                     let _ = write!(out, " color={}", color(t.color));
                 }
                 PaintCmd::Icon(i) => {
@@ -421,6 +426,7 @@ fn paint_node(
             text: t.text.clone(),
             font: t.font(input.theme),
             color: t.color.unwrap_or(input.theme.colors().text_primary),
+            truncate: t.truncate,
         }));
     }
     if let Some(i) = &node.icon {

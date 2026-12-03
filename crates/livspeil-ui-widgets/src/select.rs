@@ -298,9 +298,9 @@ fn popup(view: View<Select>, app: &App, appearing: bool) -> Vec<Element> {
             .gap(m.gap)
             .rounded(theme.tokens.radii.xs)
             .bg(if hl {
-                theme.accent().with_alpha(0.3)
+                style::row_highlight(theme)
             } else {
-                theme.accent().with_alpha(0.0)
+                style::row_highlight(theme).with_alpha(0.0)
             })
             .transition(MotionClass::Micro)
             .child(

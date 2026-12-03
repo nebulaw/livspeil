@@ -287,7 +287,7 @@ impl Render for Sidebar {
                 .items_center()
                 .rounded(theme.tokens.radii.sm);
             let row = if selected {
-                row.bg(theme.accent().with_alpha(0.28))
+                row.bg(theme.colors().row_highlight)
             } else {
                 row
             };

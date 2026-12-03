@@ -104,6 +104,13 @@ pub(crate) fn on_color(c: Color) -> Color {
     }
 }
 
+/// The background of the highlighted row of a menu, list box or picker:
+/// a neutral overlay that sits in the scheme (light on dark, dark on
+/// light). Text on it keeps its usual color.
+pub(crate) fn row_highlight(theme: &Theme) -> Color {
+    theme.colors().row_highlight
+}
+
 /// Selection highlight behind text.
 pub(crate) fn selection(theme: &Theme, focused: bool) -> Color {
     if focused {
@@ -113,14 +120,28 @@ pub(crate) fn selection(theme: &Theme, focused: bool) -> Color {
     }
 }
 
+/// The UI font at `size` and `weight` with the theme's tracking for that
+/// size: what a text element of that size draws with.
+pub(crate) fn ui_text_style(theme: &Theme, size: f32, weight: f32) -> livspeil_ui_text::TextStyle {
+    livspeil_ui_text::TextStyle::sized(size)
+        .with_weight(weight)
+        .with_tracking(theme.tokens.type_scale.tracking_for(size))
+}
+
 /// Width and height of `s` set in the UI font at `size` and `weight`.
-pub(crate) fn measure_text(env: &crate::Env, s: &str, size: f32, weight: f32) -> (f32, f32) {
-    use livspeil_ui_text::{LayoutOptions, TextLayout, TextStyle};
+pub(crate) fn measure_text(
+    env: &crate::Env,
+    theme: &Theme,
+    s: &str,
+    size: f32,
+    weight: f32,
+) -> (f32, f32) {
+    use livspeil_ui_text::{LayoutOptions, TextLayout};
     let mut fonts = env.fonts();
     let l = TextLayout::new(
         &mut fonts,
         s,
-        &TextStyle::sized(size).with_weight(weight),
+        &ui_text_style(theme, size, weight),
         LayoutOptions::default(),
     );
     (l.width().ceil(), l.height().ceil())
@@ -129,17 +150,18 @@ pub(crate) fn measure_text(env: &crate::Env, s: &str, size: f32, weight: f32) ->
 /// Height of `s` set in the UI font, wrapped at `width`.
 pub(crate) fn measure_wrapped(
     env: &crate::Env,
+    theme: &Theme,
     s: &str,
     size: f32,
     weight: f32,
     width: f32,
 ) -> f32 {
-    use livspeil_ui_text::{LayoutOptions, TextLayout, TextStyle};
+    use livspeil_ui_text::{LayoutOptions, TextLayout};
     let mut fonts = env.fonts();
     let l = TextLayout::new(
         &mut fonts,
         s,
-        &TextStyle::sized(size).with_weight(weight),
+        &ui_text_style(theme, size, weight),
         LayoutOptions::wrap(width),
     );
     l.height().ceil()

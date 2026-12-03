@@ -179,6 +179,14 @@ impl TextStyle {
         self
     }
 
+    /// Letter spacing in em (a fraction of the size): `-0.02` tightens
+    /// by 2% of the size after each character.
+    #[must_use]
+    pub fn with_tracking(mut self, em: f32) -> Self {
+        self.letter_spacing = em * self.size;
+        self
+    }
+
     #[must_use]
     pub fn with_color(mut self, color: ColorRole) -> Self {
         self.color = color;

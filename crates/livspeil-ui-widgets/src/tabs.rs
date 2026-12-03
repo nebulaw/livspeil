@@ -268,7 +268,8 @@ impl Tabs {
         let m = metrics(theme);
         (0..self.items.len())
             .map(|i| {
-                let (w, _) = style::measure_text(&self.env, &self.items[i].title, m.font, 600.0);
+                let (w, _) =
+                    style::measure_text(&self.env, theme, &self.items[i].title, m.font, 600.0);
                 let close = if self.has_close(i) {
                     CLOSE_SIZE + 4.0
                 } else {

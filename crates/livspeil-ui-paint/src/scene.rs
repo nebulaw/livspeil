@@ -333,18 +333,25 @@ fn text_run(
     list: &mut DisplayList,
 ) -> Result<(), PaintError> {
     let style = crate::text::text_style(&t.font);
-    // Labels are laid out at their measured width; only wrap when the box
-    // is narrower than the text (a paragraph given a width by its view).
-    let natural = text.natural_width(&t.text, &style);
     let width = if t.rect.width > 0.0 {
         t.rect.width + text.width_slack
     } else {
         0.0
     };
-    let max_width = (width > 0.0 && natural > width + 0.5).then_some(width);
+    // Truncating text stays on one line, cut with an ellipsis when its box
+    // is narrower than it.
+    let cut = if t.truncate {
+        livspeil_ui_text::truncate_end(&t.text, width, |s| text.natural_width(s, &style))
+    } else {
+        None
+    };
+    // Labels are laid out at their measured width; only wrap when the box
+    // is narrower than the text (a paragraph given a width by its view).
+    let natural = text.natural_width(&t.text, &style);
+    let max_width = (!t.truncate && width > 0.0 && natural > width + 0.5).then_some(width);
     draw_text(
         text,
-        &t.text,
+        cut.as_deref().unwrap_or(&t.text),
         &style,
         TextDraw {
             origin: (t.rect.x, t.rect.y),

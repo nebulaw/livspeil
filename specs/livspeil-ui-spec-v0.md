@@ -95,7 +95,8 @@ speed = 1.2
 - **Row heights**: Simple 32, Pro 24.
 - **Icon sizes**: 14, 16, 20, 24.
 - **Color roles (dark-first, OKLCH)**: `surface.0..3` neutral (chroma 0): dark L ~0.10, 0.15, 0.19, 0.23; light #FAFAFA then L ~0.95, 0.92, 0.89 (D59, D62). `text.primary/secondary/tertiary` (high, 62%, 42% alpha), `accent` (neutral by D84: near white in dark, near black in light; clamped for contrast), `danger`, `warning`, `success`, `focus-ring`.
-- **Elevation** (shadow stacks): e1 `0 1 2` + low alpha; e2 `0 4 12` + `0 1 2`; e3 `0 12 32` + `0 2 6`; e4 `0 24 64` + `0 4 12`. Always two layers: ambient plus contact.
+- **Elevation** (shadow stacks): e1 `0 1 2` + low alpha; e2 `0 4 12` + `0 1 2`; e3 `0 12 32` + `0 2 6`; e4 `0 24 64` + `0 4 12`. Always two layers: ambient plus contact. The dark scheme has its own, stronger stack; on black, depth also comes from neutral light: `highlight.top` (white 0.08), `edge.focused` / `edge.unfocused` (white 0.14 / 0.06), and list highlights use `highlight.row`.
+- **Tracking**: per type step from Inter's dynamic metrics, `-0.0223 + 0.185 * e^(-0.1745 * size)` em.
 
 ## 8. Materials
 | Material | Use | Recipe (T2) |

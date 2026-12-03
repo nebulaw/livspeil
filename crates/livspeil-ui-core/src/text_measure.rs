@@ -62,19 +62,22 @@ pub struct FontSpec {
     pub weight: f32,
     /// OpenType features.
     pub features: Vec<FontFeature>,
+    /// Letter spacing in em (0: the font's own spacing).
+    pub tracking: f32,
 }
 
 impl FontSpec {
     /// Regular weight.
     pub const REGULAR: f32 = 400.0;
 
-    /// Regular text at `size` with no features.
+    /// Regular text at `size` with no features and no tracking.
     #[must_use]
     pub fn sized(size: f32) -> Self {
         FontSpec {
             size,
             weight: Self::REGULAR,
             features: Vec::new(),
+            tracking: 0.0,
         }
     }
 }
@@ -154,13 +157,26 @@ pub(crate) fn text_measure(app: &App, t: &TextSpec) -> Measure {
             t.text.hash(&mut key);
             font.size.to_bits().hash(&mut key);
             font.weight.to_bits().hash(&mut key);
+            font.tracking.to_bits().hash(&mut key);
             for f in &font.features {
                 (f.tag, f.value).hash(&mut key);
+            }
+            if t.truncate {
+                return Measure::Text(
+                    TextBlock::new(natural, key.finish(), move |_| natural.height).truncating(),
+                );
             }
             let (m, text) = (m.clone(), t.text.clone());
             Measure::Text(TextBlock::new(natural, key.finish(), move |width| {
                 m.wrapped_height(&text, &font, width)
             }))
+        }
+        None if t.truncate => {
+            // The placeholder's estimate, on one line.
+            let chars = t.text.chars().count();
+            #[allow(clippy::cast_precision_loss)]
+            let natural = Size::new(chars as f32 * size * 0.55, (size * 1.3).round());
+            Measure::Text(TextBlock::new(natural, 0, move |_| natural.height).truncating())
         }
         None => Measure::TextPlaceholder {
             chars: u32::try_from(t.text.chars().count()).unwrap_or(u32::MAX),

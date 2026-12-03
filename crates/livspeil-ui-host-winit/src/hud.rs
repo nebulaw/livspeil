@@ -95,6 +95,7 @@ pub fn hud_commands(lines: &[String], viewport: Size, theme: &Theme) -> Vec<Pain
             text: clip_line(line).into(),
             font: font.clone(),
             color: colors.text_primary,
+            truncate: false,
         }));
     }
     out
@@ -122,6 +123,7 @@ pub fn banner_commands(message: &str, viewport: Size, theme: &Theme) -> Vec<Pain
             text: message.into(),
             font: FontSpec::sized(FONT_SIZE),
             color: livspeil_ui_theme::Color::WHITE,
+            truncate: false,
         }),
     ]
 }

@@ -374,7 +374,7 @@ fn layers_panel(app: &App, layer: Model<usize>, visible: [Model<bool>; 5]) -> El
                     .opacity(if shown { 1.0 } else { 0.5 }),
             );
         r = if selected {
-            r.bg(theme.accent().with_alpha(0.28))
+            r.bg(c.row_highlight)
         } else {
             r.hover(|h| h.bg(c.text_primary.with_alpha(0.06)))
         };

@@ -12,7 +12,7 @@ use livspeil_ui_layout::{Point, Rect};
 use livspeil_ui_text::{
     Direction, Editor, FontFeature, LayoutOptions, TextCursor, TextLayout, TextStyle,
 };
-use livspeil_ui_theme::{Color, Theme};
+use livspeil_ui_theme::{Color, Theme, inter_tracking_em};
 
 use crate::env::Env;
 use crate::keymap::actions;
@@ -61,8 +61,11 @@ impl std::fmt::Debug for TextBox {
     }
 }
 
+/// The editing layout's style. Its tracking is Inter's dynamic metrics,
+/// and the text elements drawn from it use the same value, so carets and
+/// selections sit on the glyphs.
 fn style_for(size: f32, tnum: bool) -> TextStyle {
-    let s = TextStyle::sized(size);
+    let s = TextStyle::sized(size).with_tracking(inter_tracking_em(size));
     if tnum {
         s.with_feature(FontFeature::TNUM)
     } else {
@@ -313,6 +316,7 @@ impl TextBox {
                         .absolute(Rect::new(pad_x, y, 1.0, lh))
                         .style(|s| s.size.width = livspeil_ui_layout::style::Dimension::auto())
                         .font_size(size)
+                        .tracking(inter_tracking_em(size))
                         .text_color(theme.colors().text_tertiary)
                         .hit_test(false),
                 );
@@ -323,6 +327,7 @@ impl TextBox {
                     .key("text")
                     .absolute(Rect::new(x0, y, layout.width().max(1.0), lh))
                     .font_size(size)
+                    .tracking(inter_tracking_em(size))
                     .text_color(text_color)
                     .hit_test(false),
             );

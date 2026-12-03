@@ -622,7 +622,7 @@ fn sidebar_list(theme: &Theme, current: Page, model: Model<Page>) -> Element {
                 );
             }
             row = if selected {
-                row.bg(theme.accent().with_alpha(0.24))
+                row.bg(c.row_highlight)
             } else {
                 row.hover(|r| r.bg(c.text_primary.with_alpha(0.06)))
             };

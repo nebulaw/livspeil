@@ -31,6 +31,7 @@ mod fonts;
 mod layout;
 mod raster;
 mod style;
+mod truncate;
 
 pub use atlas::{AtlasEntry, AtlasKey, AtlasRect, DirtyRect, GlyphAtlas};
 pub use editor::{Direction, EditKind, EditOp, Editor, Preedit, Selection};
@@ -42,3 +43,4 @@ pub use layout::{
 };
 pub use raster::{GlyphKey, GlyphMask, GlyphRasterizer, SubpixelMode};
 pub use style::{ColorRole, FamilySpec, FontFeature, LineHeight, StyleSpan, TextStyle};
+pub use truncate::{ELLIPSIS, truncate_end};

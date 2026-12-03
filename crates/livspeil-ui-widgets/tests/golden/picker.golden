@@ -11,7 +11,7 @@ clip 106,116 428x360 r=0
   clip 114,136 412x15 r=0
     text detail 114,136 48x15 "number 1" size=11 color=oklch(0.97 0 0 / 0.62)
   pop
-  quad pick:item10 106,156 428x40 r=6 fill=oklch(0.25 0 0 / 1)
+  quad pick:item10 106,156 428x40 r=6 fill=oklch(1 0 0 / 0.1)
   text label 114,159 412x17 "item10" size=13 color=oklch(0.97 0 0 / 0.92)
   clip 114,176 412x15 r=0
     text detail 114,176 54x15 "number 10" size=11 color=oklch(0.97 0 0 / 0.62)

@@ -382,7 +382,7 @@ fn dock_panels(scale: f32) -> Result<Shot, ShotError> {
                             }),
                         );
                         p = p.child(if sel {
-                            row.bg(theme.accent().with_alpha(0.28))
+                            row.bg(theme.colors().row_highlight)
                         } else {
                             row
                         });
