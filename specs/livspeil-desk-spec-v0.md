@@ -455,9 +455,28 @@ One piece of work each, on `main` when the checks pass.
   geometry cuts it. A buffer goes back (`ToFloor::Release`) once nothing
   shows it and the GPU work that read it is done (`on_submitted_work_done`);
   one replaced before any frame drew it goes back at once; a destroyed one
-  is let go when no longer shown (`FromFloor::Forget`). Not done: explicit
-  sync (`linux-drm-syncobj-v1`, N2b), queue family ownership and image
-  layouts (crate docs), multi-plane (video) formats.
+  is let go when no longer shown (`FromFloor::Forget`). Not done: queue
+  family ownership and image layouts (crate docs), multi-plane (video)
+  formats.
+- **N2b: explicit sync (D92).** Built (2026-12-04). With Live's first
+  `ToFloor::Dmabuf` the Floor opens Live's render node (the file in
+  `/dev/dri` with that `dev_t`) and, if its kernel can wait on a syncobj
+  point with an eventfd, offers `linux-drm-syncobj-v1` (Smithay's
+  `drm_syncobj`); otherwise, or if opening fails, clients keep implicit
+  sync. A commit with an acquire point waits on that point instead of the
+  DMA-BUF's implicit fence. Each commit's release point is kept with the
+  buffer's number and signalled by the Floor when Live releases the buffer
+  (`ToFloor::Release`, just before `wl_buffer.release`); also when the
+  client destroys the buffer or disconnects, and at once when the commit's
+  buffer is not sent to Live. Past 16 kept points for one buffer the
+  oldest is signalled (the newer commits still hold it). The protocol's
+  errors: Smithay raises those for points without a buffer, one point
+  without the other, conflicting points and points with a `wl_shm`
+  buffer; the Floor adds `no_acquire_point` for a buffer committed with
+  no points on a surface using explicit sync. Nothing of a commit that
+  drew a protocol error is shown, and a commit waiting on a point goes
+  with its client. Not done: Live's own GPU fence exported into the
+  release point (the CPU signals it after Live's GPU work is done).
 
 - **L1: one window.** `livspeil-desk` with surfaces, the default layers,
   focus, the command bus and policy, tested headless. In the app, one

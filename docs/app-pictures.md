@@ -7,7 +7,8 @@ SPDX-License-Identifier: CC-BY-4.0
 
 How a Wayland app's picture gets from its memory to Live's screen
 (`livspeil wake --nested`), what Hyprland does for the same, what we took
-from it, and what comes next. Decisions D90 and D91; spec slices N1b and N2.
+from it, and what comes next. Decisions D90 to D92; spec slices N1b, N2
+and N2b.
 
 ## The path
 
@@ -67,23 +68,26 @@ Source read at tag `v0.57.2` (the version installed here).
 | Upload | Texture kept while the size stays, only damaged rectangles uploaded (`protocols/types/SurfaceState.cpp:59`, `render/gl/GLTexture.cpp:144`) | The same, with one bounding rectangle per frame |
 | Byte order | GL formats take B, G, R, A as it is; XRGB marked opaque | `Bgra8Unorm`; XRGB through an opaque pipeline |
 | Frame callbacks | Sent after a monitor's frame, to visible windows (`render/Renderer.cpp:2799`) | Sent when a frame showed the window; hidden windows get none |
-| GPU apps | DMA-BUF imported with no copy (`protocols/LinuxDMABUF.cpp`), explicit sync (`protocols/DRMSyncobj.cpp`) | DMA-BUF imported with no copy into the UI's Vulkan device (D91), a cut window copied on the GPU; implicit sync only, explicit sync next |
+| GPU apps | DMA-BUF imported with no copy (`protocols/LinuxDMABUF.cpp`), explicit sync (`protocols/DRMSyncobj.cpp`) | DMA-BUF imported with no copy into the UI's Vulkan device (D91), a cut window copied on the GPU; explicit sync when the render node supports syncobj eventfd (D92: acquire points block commits, release points signalled by the CPU when Live gives a buffer back), implicit sync otherwise |
 | Scale | `wp_fractional_scale_v1` (`protocols/FractionalScale.cpp:80`), `preferred_buffer_scale` rounded up (`desktop/view/WLSurface.cpp:218`), viewporter | The same |
 | Closing windows | Animated from a snapshot of the last frame | Wayland windows animate out empty |
 | Screen | Output damage tracking, direct scanout, VRR, tearing control | Not relevant nested; they belong to `--session` |
 
 ## Next, in order
 
-1. **Explicit sync (N2b)**: `linux-drm-syncobj-v1` (Smithay's
-   `drm_syncobj`, in the Floor), if implicit sync proves unreliable with
-   NVIDIA's driver: a commit waits on its acquire point, and a release
-   point is signalled when Live gives the buffer back.
-2. **A snapshot for closing**: keep a closing window's last texture for its
+1. **A snapshot for closing**: keep a closing window's last texture for its
    close animation.
-3. **`wp_presentation`, `fifo-v1`, `commit-timing-v1`**, for video and
+2. **`wp_presentation`, `fifo-v1`, `commit-timing-v1`**, for video and
    games.
+3. **Live's GPU fence in the release point**: export the fence of the GPU
+   work that read a buffer into its release point, instead of signalling
+   it from the CPU once that work is done (D92).
 4. In `--session`: output damage, direct scanout of a full-screen window,
    VRR, tearing control.
+
+Done: **explicit sync (N2b, D92)**, `linux-drm-syncobj-v1` in the Floor
+(Smithay's `drm_syncobj`): a commit waits on its acquire point, and its
+release point is signalled when Live gives the buffer back.
 
 Also to decide: a memory budget for pictures (one whole picture per
 window is kept, at most 8192 by 8192 pixels, 256 MB), and whether size
@@ -101,6 +105,13 @@ drawn as it is; when the window geometry cuts it (an app drawing its own
 shadows), the window's part is copied on the GPU. It goes back to its
 app once nothing shows it and the GPU work that read it is done.
 
+Explicit sync (N2b, D92): when the render node's kernel can wait on a
+syncobj point with an eventfd, the Floor offers `linux-drm-syncobj-v1`,
+which NVIDIA's EGL libraries use when offered. A commit then waits on its
+acquire point instead of the buffer's implicit fence, and its release
+point is signalled by the Floor (from the CPU) when Live gives the buffer
+back, right before `wl_buffer.release`.
+
 ## Not verified
 
 None of this has run on a real display: the tests drive real Wayland
@@ -109,6 +120,7 @@ checked on a headless GPU. Scales other than 1 have not been seen on a
 real monitor. The GPU path was checked headless on the RTX 5070 Ti: a
 linear DMA-BUF imported reads back its pixels, a tiled one imports, and
 GBM buffers go from a client through the Floor into Live's picture
-source and back (N36). Not checked: real GPU apps, and whether
-implicit sync is enough on NVIDIA (a torn or half-drawn frame would say
-it is not).
+source and back (N36). Explicit sync was checked with timelines made
+on the render node by the tests (N55 to N59), not with a real driver's.
+Not checked: real GPU apps, with explicit sync (NVIDIA's EGL) or
+without it (whether implicit sync is enough there).

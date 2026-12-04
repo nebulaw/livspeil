@@ -131,6 +131,7 @@ Round 15 (2026-11-28)
 - D89 The Floor (`livspeil-floor`, GPL, Linux only) becomes Live's Wayland backend for `--nested` and `--session`: it serves the protocol and hands Live windows, buffers and input; Live stays the desktop (model, Shell, frames, motion) in all three ways. The Floor's own GLES renderer stays as research until Live draws everything.
 - D90 App pictures from shared memory travel as one whole picture per window, lent between the Floor and Live: the Floor reads only the damaged rows with `pread` (never maps a client's memory), Live uploads only that part into a BGRA texture (XRGB drawn opaque) and gives the picture back with "frame done". New sizes are paced by the client's answers (ack and commit, 100 ms at most); focus and states go at once. Clients are told Live's scale (`preferred_buffer_scale`, `wp_fractional_scale_v1` with `wp_viewporter`). GPU clients get DMA-BUF next, through D88's crate. Why and how it compares with Hyprland: `docs/app-pictures.md`.
 - D91 GPU buffers (DMA-BUF) are shown with no copy. `livspeil-gpu-interop` is D88's crate: it lists the single-plane layouts the UI's Vulkan device imports and imports a buffer as a `wgpu::Texture` (through wgpu-hal), and nothing else; the Floor offers `linux-dmabuf-v1` with exactly those layouts and Live's render node once Live's device exists, and `--spawn` clients start after that. A commit waits for the client's GPU (implicit sync); a buffer goes back to its client only when nothing shows it and the GPU work that read it is done. Explicit sync (`linux-drm-syncobj-v1`) comes next if implicit sync proves unreliable on NVIDIA.
+- D92 Explicit sync (`linux-drm-syncobj-v1`) is offered by the Floor once Live has said what its GPU imports, if Live's render node supports syncobj eventfd (otherwise clients keep implicit sync). A commit with an acquire point waits until that point is signalled, instead of waiting on the buffer's implicit fence. Release points are kept with the buffer and signalled by the Floor from the CPU when Live gives the buffer back, which Live does only after its GPU work that read the buffer is done; they are also signalled when the client destroys the buffer. Exporting Live's own GPU fence into the release point, so the client can queue work without that wait, is later.
 
 ## Architecture overview
 - **Floor**: Smithay compositor (windows, input, outputs, XWayland, layer-shell, titlebars, shadows, rounded masks, blur, window tokens).
@@ -203,7 +204,7 @@ The `CLA` workflow stayed on.
 4. Bevy churn.
 5. Floor renderer choice.
 6. Third-party app menus/titlebars inconsistent.
-7. DMA-BUF window textures in wgpu: built (D91) and checked headless on the RTX 5070 Ti; queue family ownership and image layouts are not followed (fine on NVIDIA, a risk on AMD and Intel), and implicit sync is unproven on NVIDIA.
+7. DMA-BUF window textures in wgpu: built (D91) and checked headless on the RTX 5070 Ti; queue family ownership and image layouts are not followed (fine on NVIDIA, a risk on AMD and Intel). Explicit sync is offered (D92); neither it nor implicit sync has run with a real GPU app.
 8. Scope and asset art cost.
 9. License hygiene (CLA friction; MPL/GPL boundary for published Charms).
 10. Golden-image nondeterminism across GPUs (CI uses lavapipe; GPU tests are serialized after a parallel-device crash).
@@ -218,19 +219,19 @@ The `CLA` workflow stayed on.
 19. Usage limits interrupt parallel agents; mitigated by small tracks, resuming agents, and committing early.
 
 ## Live Mode: open items
-Where nested Live (`livspeil wake --nested`, D86 to D91) stands, so that nothing found while building it is lost. Details: `docs/app-pictures.md` (how app pictures reach the screen, compared with Hyprland), `specs/livspeil-desk-spec-v0.md` (slices N1, N1b, N2), `docs/desk-test-plan.md` (rows M and N).
+Where nested Live (`livspeil wake --nested`, D86 to D92) stands, so that nothing found while building it is lost. Details: `docs/app-pictures.md` (how app pictures reach the screen, compared with Hyprland), `specs/livspeil-desk-spec-v0.md` (slices N1, N1b, N2, N2b), `docs/desk-test-plan.md` (rows M and N).
 
 **Waiting for the owner to try in a real window** (rows of `docs/desk-test-plan.md`):
 - M39 to M41, the picture path (D90): CPU use while typing in foot, resizing alacritty fast, a monitor at scale 1.5 (optional).
 - M42 to M44, GPU apps (D91): alacritty's CPU use in `top`, `vkcube --wsi wayland` naming the NVIDIA GPU, `gtk4-demo` drawing on the GPU and resizing.
 
 **Risks**
-1. Implicit sync on NVIDIA is unproven: a commit waits until the app's DMA-BUF polls readable, which needs the driver to attach its fence. Flicker, torn or half-drawn frames in alacritty or vkcube would mean it does not; the fix is N2b.
+1. Synchronisation with real GPU apps is unproven. Explicit sync (N2b, D92) is offered when the render node supports syncobj eventfd (it does here: Linux 7.3, NVIDIA 620.73), and NVIDIA's EGL uses it; it was tested only with timelines the tests make, not a driver's. Apps that do not use it (or a kernel without syncobj eventfd) fall back to implicit sync, which needs the driver to attach its fence to the DMA-BUF. Flicker, torn or half-drawn frames in alacritty or vkcube would show either is wrong. Smithay 0.7 never frees the handle of an imported timeline until the Floor stops, so a client that imports timelines without end grows the Floor's handle table.
 2. `livspeil-gpu-interop` does not acquire imported images from `VK_QUEUE_FAMILY_FOREIGN_EXT` and takes them as already in the sampled layout. NVIDIA needs neither; only single-plane (uncompressed) layouts are offered, which keeps AMD and Intel mostly safe, but they are untested.
 3. One whole picture per shared-memory window stays in memory (up to 256 MB for an 8192 by 8192 window); a client can make many. No budget yet.
 
 **Next work, in order**
-1. N2b explicit sync: `linux-drm-syncobj-v1` in the Floor (Smithay's `drm_syncobj`): a commit waits on its acquire point, the release point is signalled when Live gives the buffer back.
+1. Explicit sync is built (N2b, D92). Next for it: export Live's GPU fence into the release point instead of signalling it from the CPU after Live's GPU work is done, and check it with real GPU apps (M42 to M44).
 2. A snapshot for closing: a closing Wayland window animates out empty; keep its last texture for the close animation, as Hyprland does.
 3. `wp_presentation`, `fifo-v1`, `commit-timing-v1`, for video and games.
 4. Multi-plane formats (video, NV12) in `livspeil-gpu-interop`.
