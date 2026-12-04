@@ -40,6 +40,14 @@ Status: **Phase 0 (kernel) and Phase 1 (UI toolkit)**. This repository holds the
 | `docs/` | Licensing, contribution and component documentation (nodes, scripting, UI host, widgets, accessibility, known upstream issues) |
 | `.claude/` | Claude Code setup: shared permissions, agents and skills; see [docs/claude-code-playbook.md](docs/claude-code-playbook.md) |
 
+## Everyday commands
+
+`make` lists shortcuts for the commands used day to day: `make check` (the
+full local gate), `make api`, `make build`, `make nested SPAWN="foot
+alacritty"`, `make test-gpu`, `make probe`, `make goldens CRATE=...`, and
+others. Targets marked (owner) open windows; agents use only the headless
+ones.
+
 ## Command line
 
 `livspeil` works on room packages (`Name.room/` or its `room.kdl`):
