@@ -211,6 +211,7 @@ pub(crate) struct Handlers {
     pub(crate) key: Vec<(Phase, KeyHandler)>,
     pub(crate) text: Option<TextHandler>,
     pub(crate) ime: Option<ImeHandler>,
+    pub(crate) grab: Option<crate::grab::GrabHandler>,
     pub(crate) actions: Vec<(SharedString, ActionHandler)>,
 }
 
@@ -810,7 +811,7 @@ impl Element {
         self
     }
 
-    fn handlers_mut(&mut self) -> &mut Handlers {
+    pub(crate) fn handlers_mut(&mut self) -> &mut Handlers {
         self.handlers.get_or_insert_with(Box::default)
     }
 

@@ -30,8 +30,9 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/goldens.rs`    | J50, K10 (pictures)      |
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N64 (the Floor; N56 to N62 and N64 skipped without render node 226:128 or syncobj eventfd) |
-| `crates/livspeil-live/tests/nested.rs`     | N20 to N37 (nested Live; N36 and N37 on this machine's GPU) |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73 (the Floor; N56 to N62 and N64 skipped without render node 226:128 or syncobj eventfd) |
+| `crates/livspeil-live/tests/nested.rs`     | N20 to N37, N74 to N77 (nested Live; N36 and N37 on this machine's GPU) |
+| `crates/livspeil-ui-host-winit/src/input.rs`, `platform.rs`, `crates/livspeil-ui-core/src/grab.rs` (unit tests) | The pointer grab of N3: raw motion only while held, the end on focus loss, the grab modes |
 
 The area in the tests is 1200 by 800, so tiles lie inside
 (8, 8, 1184, 784) with 8 px gaps.
@@ -120,6 +121,14 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | F06 | Centre on a filled window                | Its size before filling, floating            |
 | F07 | Arranging a tile                         | It floats there and the other tiles close up |
 | F08 | Fill a tile, then restore                | It returns to its tile                       |
+| F09 | The focused window's app asks for fullscreen, asks again, then leaves (output with a 20 px strip) | It covers the output, strip included, in front, focused, and takes the pointer there; asking again changes nothing; it returns where it floated |
+| F10 | A window without the focus asks for fullscreen; one not fullscreen asks to leave | Refused (`NotFocused`), nothing changes; leaving changes nothing and says nothing |
+| F11 | A tile goes fullscreen, then back                 | Its tile stays (empty), the other tile stays put; it returns to its tile |
+| F12 | A filled window goes fullscreen (mod+Shift+F), back, then restored | Back to filling the area; restore returns it where it floated |
+| F13 | One fullscreen; a background app opens a window; the person focuses another; one the person starts; cycling back | The background window opens behind it without the focus; each of the others ends fullscreen |
+| F14 | Two windows fullscreen in turn; a third on another workspace; back to the first workspace | Only the second stays fullscreen; one per workspace; back, the fullscreen one has the focus |
+| F15 | Move, place, arrange, resize, nudge, fill, toggle fill and float a fullscreen window; restore it; send one to another workspace | Each refused (`Fullscreen`) and nothing moves; restore ends fullscreen; sent away it floats |
+| F16 | The area shrinks, then the output grows; an output that is not valid | It stays over the output, then covers the new one; refused (invalid) |
 
 ## G. Tiling
 
@@ -259,6 +268,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J49 | Press and hold Close, release elsewhere | Close at 95% scale while pressed, back to 100%; no click |
 | J50 | Goldens (`tests/goldens.rs`, `goldens/*.png`): focused and unfocused frames, a cut title, the attention dot; the arrange menu; the strip with 3 and 32 workspaces (dots and count); a notice | The pictures match |
 | J51 | Drag a floating window by its title bar and let go; then drag its right edge and let go | On every frame after letting go it is exactly where it was let go: it does not dip back toward where it was before |
+| J53 | mod+Shift+F on a floating window, mod+F, mod+Shift+F again | It covers the whole window, strip included, in front, with no title bar or frame, growing there without passing the edges (no overshoot); mod+F is refused; it returns where it was, framed |
 | J52 | Two workspaces, the second shown with a window; remove it (mod+Shift+N) | The first slides back in from the left; the removed one's window stays where it was seen and then glides to its place in the first |
 
 A window's still copy on its way out is named `leaving:<title>`, so tests
@@ -341,6 +351,15 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N62 | One DMA-BUF committed twice (release points 1 and 2 on a timeline of their own); Live gives back up to commit 1, then up to 2 | Commits 1 and 2 are sent; the first release reaches 1 only and no `wl_buffer.release`; the second reaches 2 and the client gets `wl_buffer.release` |
 | N63 | A DMA-BUF sent and given back by Live, then Live asks for the window again; then the client commits it again | Not sent again (the client may be drawing into it); its next commit is sent, commit 2 |
 | N64 | A commit held with its release point, its timeline object destroyed; another client imports a timeline and disconnects (the render node is opened again); then Live gives the commit back | The release point is still signalled (the old file stays open while the commit is held) and the client gets `wl_buffer.release` |
+| N65 | Two clients; the focused one offers `text/plain;charset=utf-8` on the clipboard; the keyboard goes to the other | The other is offered nothing until it has the keyboard; then it is offered that type and reads the bytes through a pipe |
+| N66 | The same with the primary selection                               | The same                                                                                  |
+| N67 | A client without the keyboard sets the clipboard and the primary selection | The focused client is offered neither                                             |
+| N68 | A client locks the pointer; the pointer is on its window, then it gets the keyboard | Not locked with the pointer alone; locked once it has both, and Live is told (locked) |
+| N69 | Locked: absolute motion, then relative motion with and without unaccelerated values | The client gets no absolute motion and stays at its position; it gets both relative motions, the unaccelerated values the same as the others when not given |
+| N70 | Locked; the keyboard goes; comes back; the pointer leaves every window; comes back; the client destroys the lock | Unlocked and released, locked again, released, locked again, released: Live is told each |
+| N71 | A client confines the pointer and has the keyboard and the pointer | Confined (Live is told); absolute and relative motion both reach it |
+| N72 | The client asks for fullscreen; Live configures it fullscreen at the output's size; it leaves; it asks again and Live answers with the state it has | Each request is told; the client gets the fullscreen state and the size, then a configure without it; a configure that changes nothing is still sent |
+| N73 | The client asks for fullscreen before its window maps             | Told just after the window opens                                                          |
 | N20 | A toplevel maps                                                   | A Live window with its title and app id, its size plus the 36 px title bar, focused       |
 | N21 | It retitles                                                       | The Live window's title changes                                                           |
 | N22 | Opened, filled, restored, tiled                                   | Configured to the content (rect without title bar) each time; activated; maximized when filled; tiled on a tiling workspace |
@@ -359,6 +378,10 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N35 | Two DMA-BUFs committed before any frame drew the first            | The first goes back to the client at once, the second waits; the window has the buffer's size |
 | N36 | On this machine's GPU: GBM DMA-BUFs through the Floor into Live's picture source; a second; then a window geometry that cuts the third | The first is imported and drawn as it is, goes back once the second is shown and the GPU is done; the third's part is copied, the second and third go back, the window is the geometry's size (skipped without a Vulkan device that imports DMA-BUFs) |
 | N37 | On this machine's GPU: a window shows a GBM DMA-BUF as it is, then closes (unmapped), the only window; the host asks for it during its close animation | Its buffer goes back to the client once the GPU is done (skipped as N36) |
+| N74 | A Wayland window's app asks for fullscreen, then leaves           | The window covers the whole output, strip included; the client is told the full size and the state; no title bar or frame is drawn and its content fills it; leaving, it is back where it was with its frame and size |
+| N75 | mod+Shift+F twice on a Wayland window                             | Fullscreen, then not; the client gets neither key                                         |
+| N76 | A window without the focus asks for fullscreen                    | Refused; the client is still answered with a configure, not fullscreen                    |
+| N77 | A client locks the pointer and the pointer is on its content; raw motion from the host; Alt+F; the host lets the pointer go; locked again, then another window takes the focus | Live asks its host to hold the pointer (locked); the client gets the motion as relative motion; Alt+F fills and the client gets no F; letting go frees the grab and unlocks the client; a focus change releases both |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
@@ -375,8 +398,11 @@ handles, workspace changes and screen sizes. After every step:
 - every window is in exactly one layer, a window layer;
 - filled windows fill the area, tiles lie inside it and only on tiling
   workspaces, floating windows are reachable and no larger than the area;
+- fullscreen windows cover the output; a workspace has at most one, in
+  front of its stack, and on the shown workspace it has the focus;
 - a request from one app never changes another app's title or app id,
-  and a retitle or attention request never moves another app's window;
+  and a retitle, attention or fullscreen request never moves another
+  app's window;
 - a request about a window that is not the app's is refused; a command
   naming a closed window is refused;
 - no title or app id has a control character, a line or paragraph
@@ -464,6 +490,10 @@ build: `cargo run --release -p livspeil-live` (M28 to M44:
 | M45 | `make nested SPAWN=`: Alt+Space, type "foot", Enter; again for "alacritty"                       | The launcher opens at once near the top over the windows; your apps are listed; foot and alacritty open in Live on the shown workspace, focused |  |
 | M46 | Alt+Space: type fast and press Enter at once; Escape; Alt+Space twice; a click outside; arrows through the list | Nothing typed is lost; the fade and growth feel short, the close quicker, never a bounce; the keyboard goes back to the window you were in, which does not think Alt is still held |  |
 | M47 | A terminal app (htop) from the launcher; reopen the launcher; quit and start Live again           | htop opens inside foot; the apps you opened last are first, also after a restart (`~/.local/state/livspeil/launcher.toml`) |  |
+| M48 | Copy text in foot (select, Ctrl+Shift+C), paste in another app (Ctrl+V or Ctrl+Shift+V); select text and middle-click in another foot | Pasted in both ways; copying into Live from the outer desktop is not expected to work (nested Live keeps its own clipboard) |
+| M49 | Minecraft (or another game with mouse look) in nested Live: click into the game | The real pointer is hidden and held in Live's window; looking around is smooth and does not stop at the window's edge; mod keys still work |
+| M50 | While the game holds the pointer, switch to another window of the outer desktop (its own keys), come back | The pointer is free as soon as Live loses the focus; clicking back in, the game takes it again |
+| M51 | A game or video player goes fullscreen (F11 or its own button), then leaves; then mod+Shift+F on any window | Edge to edge over the whole Live window, strip and frame gone, no bounce; it comes back where it was; the key does the same |
 
 Follow-up to the notes above (2026-12-03):
 

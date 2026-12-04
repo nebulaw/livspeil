@@ -279,6 +279,27 @@ no window (tested headlessly):
   move ends and the release usually never arrives; a late release is
   dropped.
 
+## Pointer grab
+
+An app that wants the pointer held (mouse look, a nested compositor whose
+client locked the pointer) asks with `App::grab_pointer(PointerGrab::
+Locked)` or `Confined`; the request is state, read by the host before it
+waits (`about_to_wait`), so it is applied after input, after a wake and
+after accessibility actions alike. The host holds the pointer only while
+its window has the keyboard focus (a request made without it waits):
+`Window::set_cursor_grab` with the modes `platform::grab_modes` gives, the
+other mode when the platform lacks one (X11 and Windows only confine,
+macOS only locks); a locked pointer is hidden (`grab_hides_cursor`) and
+stays hidden whatever cursor is asked for. While it holds the pointer, the
+device's raw motion (`DeviceEvent::MouseMotion`, before acceleration on
+Linux) reaches the app as `InputEvent::Grab(GrabEvent::Motion)`, handled by
+the deepest `Element::on_grab` on the focused path; without a grab the
+translator drops raw motion, so apps that never grab see nothing new. When
+the window loses the focus the translator emits `GrabEvent::Ended` first
+(before the key and button releases), the app's request goes back to
+`Free`, and the host releases the real pointer. Not verified in a real
+window yet (owner rows M46 and M47 of `docs/desk-test-plan.md`).
+
 ## Cursor and clipboard
 
 - Cursor: handlers call `App::request_cursor(shape)` during pointer events.

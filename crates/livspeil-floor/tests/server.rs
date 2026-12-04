@@ -18,7 +18,8 @@ use std::{
 
 use livspeil_floor::{
     server::{
-        Area, Edges, FromFloor, MAX_SIDE, Mods, Picture, Server, ServerOptions, ToFloor, WindowId,
+        Area, Constraint, Edges, FromFloor, MAX_SIDE, Mods, Picture, Server, ServerOptions,
+        ToFloor, WindowId,
     },
     testclient::{ClientConfig, TestClient},
 };
@@ -226,6 +227,7 @@ fn n03_a_configure_sizes_the_client_with_its_states() {
         maximized: false,
         tiled: Edges::ALL,
         resizing: false,
+        fullscreen: false,
     });
     fx.until(|c| c.configures > before);
     assert_eq!(fx.client.asked, (Some(600), Some(400)));
@@ -250,6 +252,7 @@ fn n03_a_configure_sizes_the_client_with_its_states() {
         maximized: true,
         tiled: Edges::default(),
         resizing: false,
+        fullscreen: false,
     });
     let before = fx.client.configures;
     fx.until(|c| c.configures > before);
@@ -476,6 +479,7 @@ fn configure(fx: &Fx, window: WindowId, size: (u32, u32)) {
         maximized: false,
         tiled: Edges::default(),
         resizing: true,
+        fullscreen: false,
     });
 }
 
@@ -1369,4 +1373,399 @@ fn n13_the_server_stops_when_dropped() {
         .recv_timeout(Duration::from_secs(5))
         .expect("a last message");
     assert!(matches!(stopped, FromFloor::Stopped(_)), "{stopped:?}");
+}
+
+/// Text as apps put it on the clipboard.
+const TEXT: &str = "text/plain;charset=utf-8";
+
+/// A second client of the fixture's server.
+struct Other {
+    client: TestClient,
+    queue: EventQueue<TestClient>,
+}
+
+impl Fx {
+    /// Another client, with its window open.
+    fn other(&mut self) -> (Other, WindowId) {
+        let first = self.opened();
+        let (client, queue) = client_of(&self.server, ClientConfig::default());
+        let mut other = Other { client, queue };
+        let window = loop {
+            let found = self.log.iter().find_map(|m| match m {
+                FromFloor::Opened { window, .. } if *window != first => Some(*window),
+                _ => None,
+            });
+            if let Some(w) = found {
+                break w;
+            }
+            self.both(&mut other);
+        };
+        (other, window)
+    }
+
+    /// Let both clients and the server talk once.
+    fn both(&mut self, other: &mut Other) {
+        other
+            .queue
+            .roundtrip(&mut other.client)
+            .expect("the other client");
+        self.step();
+    }
+
+    /// Talk until `done` holds of the other client, or five seconds pass.
+    fn until_other(&mut self, other: &mut Other, mut done: impl FnMut(&TestClient) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done(&other.client) && Instant::now() < deadline {
+            self.both(other);
+        }
+        assert!(done(&other.client), "the other client never got there");
+    }
+
+    fn focus(&self, window: WindowId, focused: bool) {
+        self.server.send(ToFloor::KeyboardFocus { window, focused });
+    }
+}
+
+/// Read `reader` to its end while both clients keep talking (the owner
+/// of the selection writes when it hears the request).
+fn read_all(fx: &mut Fx, other: &mut Other, reader: std::io::PipeReader) -> Vec<u8> {
+    use std::io::Read as _;
+    // The request reaches the server, then the owner, which writes and
+    // closes its end.
+    for _ in 0..4 {
+        fx.both(other);
+    }
+    let mut out = Vec::new();
+    let mut reader = reader;
+    reader.read_to_end(&mut out).expect("read the pipe");
+    out
+}
+
+/// N65 (clipboard) and N66 (primary selection): what the focused client
+/// offers reaches the client focused next, which reads its bytes.
+fn selection_moves_between_clients(primary: bool) {
+    let mut fx = fx();
+    let first = fx.opened();
+    let (mut other, second) = fx.other();
+    fx.until(TestClient::has_seat);
+    fx.focus(first, true);
+    fx.until(|c| c.keyboard_focus);
+    let qh = fx.queue.handle();
+    assert!(
+        fx.client
+            .offer(&qh, primary, TEXT, b"hello from one".to_vec())
+    );
+    for _ in 0..3 {
+        fx.both(&mut other);
+    }
+    let offered = |c: &TestClient| {
+        if primary {
+            c.primary.as_ref().map(|p| p.1.clone())
+        } else {
+            c.selection.as_ref().map(|p| p.1.clone())
+        }
+    };
+    assert_eq!(offered(&other.client), None, "not focused: nothing offered");
+    // The keyboard goes to the other client: so does the selection.
+    fx.focus(first, false);
+    fx.focus(second, true);
+    fx.until_other(&mut other, |c| c.keyboard_focus && offered(c).is_some());
+    assert_eq!(offered(&other.client), Some(vec![TEXT.to_owned()]));
+    let reader = other.client.receive(primary, TEXT).expect("an offer");
+    let bytes = read_all(&mut fx, &mut other, reader);
+    assert_eq!(bytes, b"hello from one");
+}
+
+#[test]
+fn n65_the_clipboard_moves_between_clients_with_the_keyboard() {
+    selection_moves_between_clients(false);
+}
+
+#[test]
+fn n66_the_primary_selection_moves_between_clients_with_the_keyboard() {
+    selection_moves_between_clients(true);
+}
+
+#[test]
+fn n67_a_client_without_the_keyboard_cannot_set_the_clipboard() {
+    let mut fx = fx();
+    let first = fx.opened();
+    let (mut other, _second) = fx.other();
+    fx.until(TestClient::has_seat);
+    fx.focus(first, true);
+    fx.until(|c| c.keyboard_focus);
+    let qh = other.queue.handle();
+    assert!(other.client.offer(&qh, false, TEXT, b"sneaky".to_vec()));
+    assert!(other.client.offer(&qh, true, TEXT, b"sneaky".to_vec()));
+    for _ in 0..4 {
+        fx.both(&mut other);
+    }
+    assert!(
+        fx.client.selection.is_none(),
+        "the focused client is offered nothing"
+    );
+    assert!(fx.client.primary.is_none());
+}
+
+/// The fixture's window, locked (or confined) by its client, with the
+/// pointer on it at (10, 20) and the keyboard.
+fn constrained(confine: bool) -> (Fx, WindowId) {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(TestClient::has_pointer);
+    let qh = fx.queue.handle();
+    assert!(fx.client.constrain(&qh, confine));
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 10.0,
+        y: 20.0,
+    });
+    fx.until(|c| c.pointer_focus);
+    (fx, window)
+}
+
+/// The constraints Live was told of, in order.
+fn told(fx: &Fx) -> Vec<Constraint> {
+    fx.log
+        .iter()
+        .filter_map(|m| match m {
+            FromFloor::Pointer { constraint, .. } => Some(*constraint),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn n68_a_lock_is_active_while_its_window_has_the_pointer_and_the_keyboard() {
+    let (mut fx, window) = constrained(false);
+    for _ in 0..3 {
+        fx.step();
+    }
+    assert!(!fx.client.constrained, "the pointer alone does not lock it");
+    assert!(told(&fx).is_empty());
+    fx.focus(window, true);
+    fx.until(|c| c.constrained);
+    let said = fx.expect(|m| match m {
+        FromFloor::Pointer {
+            window: w,
+            constraint,
+        } => Some((*w, *constraint)),
+        _ => None,
+    });
+    assert_eq!(said, (window, Constraint::Locked));
+}
+
+#[test]
+fn n69_while_locked_the_client_gets_relative_motion_only() {
+    let (mut fx, window) = constrained(false);
+    fx.focus(window, true);
+    fx.until(|c| c.constrained);
+    let motions = fx.client.motions;
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 200.0,
+        y: 100.0,
+    });
+    fx.server.send(ToFloor::RelativeMotion {
+        dx: 3.0,
+        dy: -2.0,
+        unaccelerated: Some((1.5, -1.0)),
+    });
+    fx.server.send(ToFloor::RelativeMotion {
+        dx: 4.0,
+        dy: 0.5,
+        unaccelerated: None,
+    });
+    fx.until(|c| c.relative_moves.len() == 2);
+    assert_eq!(
+        fx.client.relative_moves,
+        [(3.0, -2.0, 1.5, -1.0), (4.0, 0.5, 4.0, 0.5)]
+    );
+    assert_eq!(
+        fx.client.motions, motions,
+        "no absolute motion while locked"
+    );
+    assert_eq!(fx.client.pointer_at, (10.0, 20.0));
+}
+
+#[test]
+fn n70_a_lock_ends_when_its_window_loses_the_keyboard_or_the_pointer() {
+    let (mut fx, window) = constrained(false);
+    fx.focus(window, true);
+    fx.until(|c| c.constrained);
+    // The keyboard goes: the lock ends, and Live is told.
+    fx.focus(window, false);
+    fx.until(|c| !c.constrained);
+    fx.expect(|m| {
+        matches!(
+            m,
+            FromFloor::Pointer {
+                constraint: Constraint::Released,
+                ..
+            }
+        )
+        .then_some(())
+    });
+    // Back (a persistent lock comes back with the focus).
+    fx.focus(window, true);
+    fx.until(|c| c.constrained);
+    // The pointer leaves every window (Live's window lost the focus).
+    fx.server.send(ToFloor::PointerLeave);
+    fx.until(|c| !c.constrained);
+    for _ in 0..3 {
+        fx.step();
+    }
+    assert_eq!(
+        told(&fx),
+        [
+            Constraint::Locked,
+            Constraint::Released,
+            Constraint::Locked,
+            Constraint::Released
+        ]
+    );
+    // Back over the window: locked again; then the client lets it go.
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 10.0,
+        y: 20.0,
+    });
+    fx.until(|c| c.constrained);
+    fx.client.unconstrain();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while told(&fx).len() < 6 && Instant::now() < deadline {
+        fx.step();
+    }
+    assert_eq!(
+        told(&fx)[4..],
+        [Constraint::Locked, Constraint::Released],
+        "destroying the lock releases the pointer"
+    );
+}
+
+#[test]
+fn n71_a_confined_pointer_still_moves() {
+    let (mut fx, window) = constrained(true);
+    fx.focus(window, true);
+    fx.until(|c| c.constrained);
+    assert_eq!(told(&fx), [Constraint::Confined]);
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 30.0,
+        y: 40.0,
+    });
+    fx.server.send(ToFloor::RelativeMotion {
+        dx: 20.0,
+        dy: 20.0,
+        unaccelerated: None,
+    });
+    fx.until(|c| c.pointer_at == (30.0, 40.0) && !c.relative_moves.is_empty());
+}
+
+/// Configure the fixture's window as Live does.
+fn configure_full(fx: &Fx, window: WindowId, size: (u32, u32), fullscreen: bool) {
+    fx.server.send(ToFloor::Configure {
+        window,
+        size,
+        activated: true,
+        maximized: false,
+        tiled: Edges::default(),
+        resizing: false,
+        fullscreen,
+    });
+}
+
+/// What the client last asked about fullscreen, as Live was told.
+fn asked_fullscreen(fx: &Fx) -> Vec<bool> {
+    fx.log
+        .iter()
+        .filter_map(|m| match m {
+            FromFloor::Fullscreen { fullscreen, .. } => Some(*fullscreen),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn n72_fullscreen_asked_is_told_and_always_answered() {
+    let mut fx = fx();
+    let window = fx.opened();
+    configure_full(&fx, window, (480, 300), false);
+    fx.until(|c| c.configures > 0);
+    fx.client.set_fullscreen(true);
+    fx.expect(|m| {
+        matches!(m, FromFloor::Fullscreen { window: w, fullscreen: true } if *w == window)
+            .then_some(())
+    });
+    // Live agrees: the whole output, fullscreen.
+    let before = fx.client.configures;
+    configure_full(&fx, window, (1280, 800), true);
+    fx.until(|c| c.configures > before);
+    assert_eq!(fx.client.asked, (Some(1280), Some(800)));
+    let state = fx.client.state.expect("state");
+    assert!(state.contains(WindowState::FULLSCREEN));
+    // It leaves: told, and answered.
+    fx.client.set_fullscreen(false);
+    fx.expect(|m| {
+        matches!(
+            m,
+            FromFloor::Fullscreen {
+                fullscreen: false,
+                ..
+            }
+        )
+        .then_some(())
+    });
+    // The client drew at the full size first, so the smaller size goes.
+    fx.show(window, 1);
+    let before = fx.client.configures;
+    configure_full(&fx, window, (480, 300), false);
+    fx.until(|c| c.configures > before);
+    assert!(
+        !fx.client
+            .state
+            .expect("state")
+            .contains(WindowState::FULLSCREEN)
+    );
+    // Live refuses (it answers with the state the window has): the
+    // client is still answered.
+    fx.client.set_fullscreen(true);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while asked_fullscreen(&fx).len() < 3 && Instant::now() < deadline {
+        fx.step();
+    }
+    assert_eq!(asked_fullscreen(&fx), [true, false, true]);
+    let before = fx.client.configures;
+    configure_full(&fx, window, (480, 300), false);
+    fx.until(|c| c.configures > before);
+    assert!(
+        !fx.client
+            .state
+            .expect("state")
+            .contains(WindowState::FULLSCREEN)
+    );
+}
+
+#[test]
+fn n73_fullscreen_asked_before_the_window_maps_is_told_after_it_opens() {
+    let mut fx = fx();
+    fx.client.set_fullscreen(true);
+    let window = fx.opened();
+    let opened = fx
+        .log
+        .iter()
+        .position(|m| matches!(m, FromFloor::Opened { .. }));
+    let asked = fx.expect(|m| match m {
+        FromFloor::Fullscreen {
+            window: w,
+            fullscreen,
+        } if *w == window => Some(*fullscreen),
+        _ => None,
+    });
+    assert!(asked);
+    let at = fx
+        .log
+        .iter()
+        .position(|m| matches!(m, FromFloor::Fullscreen { .. }));
+    assert!(opened < at, "after it opened: {:?}", fx.log);
 }

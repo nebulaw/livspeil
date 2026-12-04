@@ -9,8 +9,11 @@
 //! [`Scene`](livspeil_ui_core::Scene) to a [`SceneRenderer`], which owns
 //! all GPU work. The host also applies the app's platform requests: cursor
 //! shape, IME enablement and candidate window position, clipboard
-//! copy/paste and window requests (move, zoom, minimize from a custom
-//! titlebar), and polls config files for hot reload when asked to. A
+//! copy/paste, window requests (move, zoom, minimize from a custom
+//! titlebar) and pointer grabs (lock or confine the pointer while the
+//! window has the focus, delivering raw motion meanwhile; see
+//! [`livspeil_ui_core::PointerGrab`]), and polls config files for hot
+//! reload when asked to. A
 //! [`SurfaceSource`] draws pictures that elements show, on the same device.
 //! Another thread wakes the UI thread through a [`Waker`]
 //! ([`HostOptions::on_wake`]), for example when a picture arrives.
@@ -72,7 +75,7 @@ pub use options::{
 pub use paint_renderer::{PaintRenderer, clear_color, widen_text_runs, without_backdrops};
 pub use platform::{
     Clipboard, ImeState, MemoryClipboard, SystemClipboard, WindowAction, cursor_icon,
-    service_clipboard, window_action,
+    grab_hides_cursor, grab_modes, service_clipboard, window_action,
 };
 pub use renderer::{Pictures, RenderTarget, RenderTimings, SceneRenderer};
 pub use surfaces::{DeviceNeeds, SurfaceGpu, SurfaceSource};

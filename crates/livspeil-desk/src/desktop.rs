@@ -59,6 +59,9 @@ struct Client {
 /// The desktop of one output.
 pub struct Desktop {
     area: Rect,
+    /// The whole output: the area and what the backend keeps around it
+    /// (the workspace strip). Fullscreen windows cover it.
+    output: Rect,
     layers: Vec<Layer>,
     workspaces: Vec<Workspace>,
     /// The position of the shown workspace.
@@ -94,6 +97,7 @@ impl Desktop {
     pub fn new(area: Rect) -> Self {
         Desktop {
             area,
+            output: area,
             layers: default_stack(),
             workspaces: vec![Workspace::new(WorkspaceId(0))],
             shown: 0,
@@ -134,6 +138,8 @@ impl Desktop {
             };
             match s.state {
                 WindowState::Filled { .. } => self.set_rect(id, area, None),
+                // It covers the output, which did not change.
+                WindowState::Fullscreen { .. } => {}
                 WindowState::Floating => {
                     let size = fit(s.rect.size(), area);
                     let rect = Rect::from_parts(keep_reachable(s.rect.origin(), size, area), size);
@@ -144,6 +150,36 @@ impl Desktop {
         }
         for i in 0..self.workspaces.len() {
             self.relayout(i);
+        }
+        Ok(())
+    }
+
+    /// The whole output, the area and what the backend keeps around it (a
+    /// strip at the top): what a fullscreen window covers. The area until
+    /// it is set.
+    #[must_use]
+    pub fn output(&self) -> Rect {
+        self.output
+    }
+
+    /// Change the output (it was resized, or the backend keeps another
+    /// strip): fullscreen windows cover the new one.
+    pub fn set_output(&mut self, output: Rect) -> Result<(), Refused> {
+        if !output.is_valid() {
+            return Err(Refused::InvalidGeometry);
+        }
+        if output == self.output {
+            return Ok(());
+        }
+        self.output = output;
+        let full: Vec<SurfaceId> = self
+            .surfaces
+            .iter()
+            .filter(|(_, s)| s.is_fullscreen())
+            .map(|(id, _)| id)
+            .collect();
+        for id in full {
+            self.set_rect(id, output, None);
         }
         Ok(())
     }
@@ -207,13 +243,19 @@ impl Desktop {
 
     /// The surfaces on the workspace at `index`, from back to front (none
     /// for a position past the last).
+    /// A fullscreen window comes last, in front of the others of its
+    /// workspace whatever their layers.
     pub fn stack_on(&self, index: usize) -> impl Iterator<Item = &Surface> {
         let ws = self.workspaces.get(index).map(|w| w.id);
-        self.layers
+        let on = move |s: &&Surface| Some(s.workspace) == ws;
+        let all = self
+            .layers
             .iter()
             .flat_map(|l| l.surfaces.iter())
             .filter_map(|&id| self.surfaces.get(id))
-            .filter(move |s| Some(s.workspace) == ws)
+            .filter(on);
+        let full = all.clone().filter(|s| s.is_fullscreen());
+        all.filter(|s| !s.is_fullscreen()).chain(full)
     }
 
     /// The surface `id`, if it exists.
@@ -339,6 +381,7 @@ impl Desktop {
                 match s.state {
                     WindowState::Filled { .. } => return Err(Refused::Filled(surface)),
                     WindowState::Tiled => return Err(Refused::Tiled(surface)),
+                    WindowState::Fullscreen { .. } => return Err(Refused::Fullscreen(surface)),
                     WindowState::Floating => {}
                 }
                 if !to.is_finite() {
@@ -353,6 +396,7 @@ impl Desktop {
                 let s = self.window(surface)?;
                 let current = match s.state {
                     WindowState::Filled { restore, .. } => restore,
+                    WindowState::Fullscreen { .. } => return Err(Refused::Fullscreen(surface)),
                     WindowState::Floating | WindowState::Tiled => s.rect,
                 };
                 let rect = arrange::place(to, current, self.area);
@@ -387,6 +431,21 @@ impl Desktop {
                     self.restore(id)?;
                 } else {
                     self.fill(id)?;
+                }
+            }
+            Command::ToggleFullscreen(id) => {
+                if self.window(id)?.is_fullscreen() {
+                    self.leave_fullscreen(id);
+                } else {
+                    // As a click would: its workspace is shown, it takes
+                    // the focus, then it covers the output.
+                    let ws = self.window(id)?.workspace;
+                    let index = self.index_of(ws);
+                    if index != self.shown {
+                        self.show_workspace(index)?;
+                    }
+                    self.set_focus(Some(id));
+                    self.enter_fullscreen(id);
                 }
             }
             Command::Close(id) => {
@@ -495,8 +554,44 @@ impl Desktop {
                         };
                         self.set_rect(*surface, self.area, Some(state));
                     }
+                    // So does a fullscreen floating window.
+                    WindowState::Fullscreen {
+                        restore,
+                        tiled: false,
+                        filled,
+                    } => {
+                        let restore = Rect::from_parts(
+                            keep_reachable(restore.origin(), size, self.area),
+                            size,
+                        );
+                        let state = WindowState::Fullscreen {
+                            restore,
+                            tiled: false,
+                            filled,
+                        };
+                        self.set_state(*surface, state);
+                    }
                     // A tile's size is its layout's.
-                    WindowState::Tiled | WindowState::Filled { tiled: true, .. } => {}
+                    WindowState::Tiled
+                    | WindowState::Filled { tiled: true, .. }
+                    | WindowState::Fullscreen { tiled: true, .. } => {}
+                }
+                Reply::Done
+            }
+            Request::SetFullscreen {
+                surface,
+                fullscreen,
+            } => {
+                let s = self.owned(client, *surface)?;
+                if *fullscreen && !s.is_fullscreen() {
+                    // A client never takes the focus, so a window behind
+                    // others cannot cover them.
+                    if self.focus != Some(*surface) {
+                        return Err(Refused::NotFocused(*surface));
+                    }
+                    self.enter_fullscreen(*surface);
+                } else if !*fullscreen {
+                    self.leave_fullscreen(*surface);
                 }
                 Reply::Done
             }
@@ -724,11 +819,29 @@ impl Desktop {
                     };
                     self.set_state(id, state);
                 }
+                WindowState::Fullscreen {
+                    tiled: false,
+                    filled,
+                    ..
+                } => {
+                    let state = WindowState::Fullscreen {
+                        restore: self.area.centre(size),
+                        tiled: false,
+                        filled,
+                    };
+                    self.set_state(id, state);
+                }
                 // A tile's size is its layout's.
-                WindowState::Tiled | WindowState::Filled { tiled: true, .. } => {}
+                WindowState::Tiled
+                | WindowState::Filled { tiled: true, .. }
+                | WindowState::Fullscreen { tiled: true, .. } => {}
             }
         }
-        if let Some(placement) = a.state {
+        // A fullscreen window keeps covering the output: its app chose it.
+        let full = self.surfaces.get(id).is_some_and(Surface::is_fullscreen);
+        if let Some(placement) = a.state
+            && !full
+        {
             self.place_as(id, placement, a.size);
         }
     }
@@ -823,6 +936,7 @@ impl Desktop {
     fn place(&mut self, id: SurfaceId, rect: Rect) -> Result<(), Refused> {
         let s = self.window(id)?;
         match s.state {
+            WindowState::Fullscreen { .. } => return Err(Refused::Fullscreen(id)),
             WindowState::Tiled => {
                 let i = self.index_of(s.workspace);
                 let tiles = self.resized_tiles(i, s.rect, id, rect);
@@ -889,6 +1003,7 @@ impl Desktop {
         let r = s.rect;
         let rect = match s.state {
             WindowState::Filled { .. } => return Err(Refused::Filled(id)),
+            WindowState::Fullscreen { .. } => return Err(Refused::Fullscreen(id)),
             // The edge moves as a resize by the pointer would move it.
             WindowState::Tiled => match side {
                 Direction::Left => Rect::new(r.x - by, r.y, r.width + by, r.height),
@@ -921,6 +1036,7 @@ impl Desktop {
         let s = self.window(id)?;
         match s.state {
             WindowState::Filled { .. } => Err(Refused::Filled(id)),
+            WindowState::Fullscreen { .. } => Err(Refused::Fullscreen(id)),
             // A tile trades places with its neighbour that way.
             WindowState::Tiled => {
                 let from = s.rect;
@@ -967,6 +1083,7 @@ impl Desktop {
         let i = self.index_of(workspace);
         match state {
             WindowState::Filled { .. } => return Err(Refused::Filled(id)),
+            WindowState::Fullscreen { .. } => return Err(Refused::Fullscreen(id)),
             WindowState::Tiled => {
                 // It floats where it last floated; one that never did
                 // floats where its tile was, a little smaller, so it reads
@@ -1039,6 +1156,19 @@ impl Desktop {
                                 },
                             );
                         }
+                        // It returns to its tile.
+                        WindowState::Fullscreen {
+                            restore, filled, ..
+                        } => {
+                            self.set_state(
+                                w,
+                                WindowState::Fullscreen {
+                                    restore,
+                                    tiled: true,
+                                    filled,
+                                },
+                            );
+                        }
                         WindowState::Tiled => {}
                     }
                 }
@@ -1069,7 +1199,33 @@ impl Desktop {
                                 },
                             );
                         }
-                        WindowState::Floating | WindowState::Filled { .. } => {}
+                        // It returns to where it floated, or filling a
+                        // floating workspace.
+                        WindowState::Fullscreen {
+                            restore,
+                            tiled: true,
+                            filled,
+                        } => {
+                            let restore = if filled {
+                                self.area.centre(fit(
+                                    Size::new(self.area.width * 0.6, self.area.height * 0.6),
+                                    self.area,
+                                ))
+                            } else {
+                                self.floated_place(w).unwrap_or(restore)
+                            };
+                            self.set_state(
+                                w,
+                                WindowState::Fullscreen {
+                                    restore,
+                                    tiled: false,
+                                    filled,
+                                },
+                            );
+                        }
+                        WindowState::Floating
+                        | WindowState::Filled { .. }
+                        | WindowState::Fullscreen { .. } => {}
                     }
                 }
             }
@@ -1131,8 +1287,10 @@ impl Desktop {
         self.workspaces[self.shown].last_focus = self.focus;
         self.shown = index;
         let ws = self.workspaces[index].id;
-        let back = self.workspaces[index]
-            .last_focus
+        // A fullscreen window there has the focus back.
+        let back = self
+            .fullscreen_on(ws)
+            .or(self.workspaces[index].last_focus)
             .filter(|&f| self.surfaces.get(f).is_some_and(|s| s.workspace == ws))
             .or_else(|| self.shown_windows().last().copied());
         self.focus = None;
@@ -1173,6 +1331,8 @@ impl Desktop {
     /// workspace tiles (and it is not to `float`). The caller has checked
     /// that a tile has room.
     fn move_to(&mut self, id: SurfaceId, index: usize, float: bool) {
+        // A window that goes elsewhere is no longer fullscreen.
+        self.leave_fullscreen(id);
         let Some(s) = self.surfaces.get(id) else {
             return;
         };
@@ -1195,6 +1355,16 @@ impl Desktop {
         };
         let state = match (state, tiled) {
             (WindowState::Filled { restore, .. }, t) => WindowState::Filled { restore, tiled: t },
+            (
+                WindowState::Fullscreen {
+                    restore, filled, ..
+                },
+                t,
+            ) => WindowState::Fullscreen {
+                restore,
+                tiled: t,
+                filled,
+            },
             (_, true) => WindowState::Tiled,
             (_, false) => WindowState::Floating,
         };
@@ -1233,8 +1403,11 @@ impl Desktop {
             return;
         }
         if back {
-            // The focused window goes to the back; the new front one
-            // takes the focus.
+            // The focused window goes to the back (out of fullscreen); the
+            // new front one takes the focus.
+            if let Some(f) = self.focus {
+                self.leave_fullscreen(f);
+            }
             if let Some(f) = self.focus
                 && let Some(layer) = self.surfaces.get(f).map(|s| s.layer)
                 && let Some(l) = self.layers.iter_mut().find(|l| l.id == layer)
@@ -1253,6 +1426,7 @@ impl Desktop {
     fn fill(&mut self, id: SurfaceId) -> Result<(), Refused> {
         let s = self.window(id)?;
         let state = match s.state {
+            WindowState::Fullscreen { .. } => return Err(Refused::Fullscreen(id)),
             WindowState::Floating => WindowState::Filled {
                 restore: s.rect,
                 tiled: false,
@@ -1285,9 +1459,80 @@ impl Desktop {
                 self.set_state(id, WindowState::Tiled);
                 self.relayout(i);
             }
+            WindowState::Fullscreen { .. } => self.leave_fullscreen(id),
             WindowState::Floating | WindowState::Tiled => {}
         }
         Ok(())
+    }
+
+    /// The fullscreen window on workspace `ws`, if there is one.
+    fn fullscreen_on(&self, ws: WorkspaceId) -> Option<SurfaceId> {
+        self.surfaces
+            .iter()
+            .find(|(_, s)| s.workspace == ws && s.is_fullscreen())
+            .map(|(id, _)| id)
+    }
+
+    /// Make window `id` cover the output, in front of its workspace; one
+    /// fullscreen window per workspace, so another one there leaves.
+    fn enter_fullscreen(&mut self, id: SurfaceId) {
+        let Some(s) = self.surfaces.get(id) else {
+            return;
+        };
+        if s.is_fullscreen() {
+            return;
+        }
+        let (ws, state, rect, floated) = (s.workspace, s.state, s.rect, s.floated);
+        if let Some(other) = self.fullscreen_on(ws) {
+            self.leave_fullscreen(other);
+        }
+        let state = match state {
+            WindowState::Floating => WindowState::Fullscreen {
+                restore: rect,
+                tiled: false,
+                filled: false,
+            },
+            WindowState::Tiled => WindowState::Fullscreen {
+                restore: floated.unwrap_or(rect),
+                tiled: true,
+                filled: false,
+            },
+            WindowState::Filled { restore, tiled } => WindowState::Fullscreen {
+                restore,
+                tiled,
+                filled: true,
+            },
+            WindowState::Fullscreen { .. } => return,
+        };
+        // A tile keeps its tile, empty under it, as a filled tile does.
+        self.set_rect(id, self.output, Some(state));
+        self.raise(id);
+    }
+
+    /// Return a fullscreen window `id` to the state it left.
+    fn leave_fullscreen(&mut self, id: SurfaceId) {
+        let Some(s) = self.surfaces.get(id) else {
+            return;
+        };
+        let WindowState::Fullscreen {
+            restore,
+            tiled,
+            filled,
+        } = s.state
+        else {
+            return;
+        };
+        let i = self.index_of(s.workspace);
+        if filled {
+            self.set_rect(id, self.area, Some(WindowState::Filled { restore, tiled }));
+        } else if tiled {
+            self.set_state(id, WindowState::Tiled);
+            self.relayout(i);
+        } else {
+            let size = fit(restore.size(), self.area);
+            let rect = Rect::from_parts(keep_reachable(restore.origin(), size, self.area), size);
+            self.set_rect(id, rect, Some(WindowState::Floating));
+        }
     }
 
     /// Take `id` out of its workspace's tiles, if it is one.
@@ -1365,13 +1610,17 @@ impl Desktop {
             .collect()
     }
 
-    /// The windows on the shown workspace, from back to front.
+    /// The windows on the shown workspace, from back to front (a
+    /// fullscreen one in front).
     fn shown_windows(&self) -> Vec<SurfaceId> {
         let shown = self.shown_id();
-        self.windows()
+        let (mut windows, full): (Vec<SurfaceId>, Vec<SurfaceId>) = self
+            .windows()
             .into_iter()
             .filter(|&w| self.surfaces.get(w).is_some_and(|s| s.workspace == shown))
-            .collect()
+            .partition(|&w| !self.surfaces.get(w).is_some_and(Surface::is_fullscreen));
+        windows.extend(full);
+        windows
     }
 
     /// The window `id`.
@@ -1446,7 +1695,17 @@ impl Desktop {
         }
     }
 
+    /// Give `focus` the keyboard. Another window of its workspace that is
+    /// fullscreen leaves fullscreen: what has the keyboard is always seen.
     fn set_focus(&mut self, focus: Option<SurfaceId>) {
+        if let Some(ws) = focus
+            .and_then(|f| self.surfaces.get(f))
+            .map(|s| s.workspace)
+            && let Some(full) = self.fullscreen_on(ws)
+            && Some(full) != focus
+        {
+            self.leave_fullscreen(full);
+        }
         if let Some(id) = focus {
             self.raise(id);
             self.clock += 1;

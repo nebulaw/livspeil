@@ -424,6 +424,20 @@ pub struct TestClient {
     pub syncobj: Option<wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1>,
     /// Buffers made with [`TestClient::raw_buffer`] or [`TestClient::attach_dmabuf`] the server released, in order.
     pub released: Vec<wayland_client::backend::ObjectId>,
+    /// The clipboard the server offers this client now, with its types.
+    pub selection: Option<(wl_data_offer::WlDataOffer, Vec<String>)>,
+    /// The primary selection the server offers this client now, with its types.
+    pub primary: Option<
+        (zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1, Vec<String>),
+    >,
+    /// Selections of this client that another one replaced.
+    pub cancelled: u32,
+    /// Whether its lock or confinement is active (`locked`, `confined`).
+    pub constrained: bool,
+    /// Relative motion it was sent: (dx, dy, unaccelerated dx, dy).
+    pub relative_moves: Vec<(f64, f64, f64, f64)>,
+    /// Absolute pointer motion events it was sent (enter excluded).
+    pub motions: u32,
 }
 // (and private fields)
 impl TestClient {
@@ -438,6 +452,24 @@ impl TestClient {
     pub fn draw_now(&mut self, qh: &QueueHandle<TestClient>);
     /// Whether the seat was bound.
     pub fn has_seat(&self) -> bool;
+    /// Whether it has its pointer object (the seat said it has one).
+    pub fn has_pointer(&self) -> bool;
+    /// Offer `bytes` as `mime` on the clipboard (`wl_data_device`), or as the primary selection with `primary`.
+    pub fn offer(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        primary: bool,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> bool;
+    /// Ask for the clipboard (or with `primary` the primary selection) offered now as `mime`: the bytes arrive on the returned pipe once its owner wrote them.
+    pub fn receive(&self, primary: bool, mime: &str) -> Option<std::io::PipeReader>;
+    /// Lock the pointer on the window (or confine it, with `confine`), for as long as the object lives, and listen to relative motion.
+    pub fn constrain(&mut self, qh: &QueueHandle<TestClient>, confine: bool) -> bool;
+    /// Destroy the lock or confinement.
+    pub fn unconstrain(&mut self);
+    /// Ask to be fullscreen, or with `false` not to be.
+    pub fn set_fullscreen(&self, on: bool);
     /// A buffer of `width` by `height` with `stride` from a pool of `pool_size` bytes over `file`: the way to hand the server a bad buffer on purpose.
     pub fn raw_buffer(
         &self,
@@ -516,6 +548,15 @@ impl TestClient {
     pub fn attach(&mut self, buffer: &wl_buffer::WlBuffer, width: i32, height: i32);
 }
 // impl Debug, CompositorHandler, OutputHandler, ShmHandler, WindowHandler, Dispatch, ProvidesRegistryState
+
+/// The types of a clipboard or primary selection offer.
+#[derive(Debug, Default)]
+pub struct Mimes(_);
+// (and private fields)
+
+/// What a selection source of this client gives when it is read.
+#[derive(Debug, Clone)]
+pub struct Bytes(pub Vec<u8>);
 
 /// User data of the buffers and pools a test makes from its own file.
 #[derive(Debug, Clone, Copy)]
@@ -674,6 +715,20 @@ pub enum FromFloor {
     Forget(u64),
     /// A window asks for the person's attention (`xdg_activation`).
     Attention(WindowId),
+    /// A window asks to fill the output without a frame (`xdg_toplevel.set_fullscreen`), or to stop (`unset_fullscreen`).
+    Fullscreen {
+        /// The window.
+        window: WindowId,
+        /// Whether it wants to be fullscreen.
+        fullscreen: bool,
+    },
+    /// A pointer constraint of a window became active (the window has the pointer and the keyboard), or the active one ended.
+    Pointer {
+        /// The window whose constraint it is.
+        window: WindowId,
+        /// What holds the pointer now.
+        constraint: Constraint,
+    },
     /// A window is gone: its client destroyed or unmapped it.
     Closed(WindowId),
     /// A client disconnected (or was disconnected); its windows were closed before.
@@ -714,6 +769,17 @@ pub struct DmabufPlane {
     pub offset: u32,
     /// Bytes from one row to the next.
     pub stride: u32,
+}
+
+/// What a window's pointer constraint does to the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Constraint {
+    /// Locked in place (`zwp_locked_pointer_v1`): the client gets only relative motion, as for mouse look in a game.
+    Locked,
+    /// Kept inside the window (`zwp_confined_pointer_v1`): the client gets absolute and relative motion.
+    Confined,
+    /// Free again: the constraint ended.
+    Released,
 }
 
 /// Which edges of a window touch a neighbour or the area's edge.
@@ -768,6 +834,8 @@ pub enum ToFloor {
         tiled: Edges,
         /// It is being resized by hand (`resizing`): more sizes follow quickly, until one without it.
         resizing: bool,
+        /// It fills the output without a frame (`fullscreen`).
+        fullscreen: bool,
     },
     /// Ask a window's client to close it (`xdg_toplevel.close`).
     Close(WindowId),
@@ -789,6 +857,15 @@ pub enum ToFloor {
     },
     /// The pointer left every window.
     PointerLeave,
+    /// The pointer moved by (`dx`, `dy`) logical pixels, as the device reported it (raw motion while Live holds the pointer for a constraint): sent to the client with the pointer as relative motion.
+    RelativeMotion {
+        /// Across.
+        dx: f64,
+        /// Down.
+        dy: f64,
+        /// Before acceleration, across and down.
+        unaccelerated: Option<(f64, f64)>,
+    },
     /// A pointer button (evdev code, `0x110` is the left one).
     PointerButton {
         /// The button.

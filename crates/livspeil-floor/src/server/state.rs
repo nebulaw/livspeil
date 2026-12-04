@@ -19,12 +19,16 @@ use smithay::{
     backend::drm::DrmDeviceFd,
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fractional_scale,
-    delegate_output, delegate_seat, delegate_viewporter, delegate_xdg_activation,
+    delegate_output, delegate_pointer_constraints, delegate_primary_selection,
+    delegate_relative_pointer, delegate_seat, delegate_viewporter, delegate_xdg_activation,
     delegate_xdg_decoration, delegate_xdg_shell,
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::{KeyboardTarget, Keycode, XkbConfig},
-        pointer::{AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent},
+        pointer::{
+            AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent, PointerHandle,
+            RelativeMotionEvent,
+        },
     },
     output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
@@ -51,7 +55,9 @@ use smithay::{
         wayland_server::{
             Client, DataInit, Dispatch, Display, DisplayHandle, Resource,
             backend::{ClientData, ClientId, DisconnectReason, ObjectId, protocol::ProtocolError},
-            protocol::{wl_buffer::WlBuffer, wl_seat::WlSeat, wl_surface::WlSurface},
+            protocol::{
+                wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface,
+            },
         },
     },
     utils::{DeviceFd, Serial, SerialCounter, Transform},
@@ -76,10 +82,19 @@ use smithay::{
             FractionalScaleHandler, FractionalScaleManagerState, with_fractional_scale,
         },
         output::OutputHandler,
+        pointer_constraints::{
+            PointerConstraint, PointerConstraintsHandler, PointerConstraintsState,
+            with_pointer_constraint,
+        },
+        relative_pointer::RelativePointerManagerState,
         selection::{
             SelectionHandler,
             data_device::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+                set_data_device_focus,
+            },
+            primary_selection::{
+                PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
             },
         },
         shell::xdg::{
@@ -98,8 +113,8 @@ use smithay::{
 use super::picture::{Area, Crop, Picture, crop_of};
 use super::shm::{self, ReadError};
 use super::{
-    ClientKey, DmabufPlane, Edges, FromFloor, GpuBuffer, Mods, Outbox, ServerError, ServerOptions,
-    ToFloor, WindowId,
+    ClientKey, Constraint, DmabufPlane, Edges, FromFloor, GpuBuffer, Mods, Outbox, ServerError,
+    ServerOptions, ToFloor, WindowId,
 };
 
 /// Frame callbacks a surface may keep waiting; older ones are answered at
@@ -264,6 +279,12 @@ struct Window {
     waiting: bool,
     /// A timer will send it if the answer is late.
     timer: bool,
+    /// The next configure goes even if nothing changed: the client asked
+    /// for a state (fullscreen) and must be answered.
+    force: bool,
+    /// What it asked for fullscreen before it was mapped, told to Live
+    /// once it is.
+    wants_fullscreen: Option<bool>,
 }
 
 /// The server's state.
@@ -276,6 +297,7 @@ pub(crate) struct ServerState {
     _decoration: XdgDecorationState,
     activation: XdgActivationState,
     data_device: DataDeviceState,
+    primary_selection: PrimarySelectionState,
     seat_state: SeatState<ServerState>,
     seat: Seat<ServerState>,
     output: Output,
@@ -284,6 +306,10 @@ pub(crate) struct ServerState {
     /// Kept alive: they own their globals.
     _fractional: FractionalScaleManagerState,
     _viewporter: ViewporterState,
+    _constraints: PointerConstraintsState,
+    _relative: RelativePointerManagerState,
+    /// The pointer constraint active now, as Live was told.
+    constraint: Option<(WindowId, Constraint)>,
     /// Room for reading rows that are not packed, kept between reads.
     scratch: Vec<u8>,
     /// The last lending's number.
@@ -417,6 +443,8 @@ fn serve(
                 tracing::debug!("floor server: flush: {e}");
             }
             data.state.tell_gone();
+            // A client may have destroyed its constraint.
+            data.state.update_constraint();
             data.state.reopen_if_due();
             data.state.prune_devices();
         })
@@ -658,12 +686,16 @@ impl ServerState {
             _decoration: XdgDecorationState::new::<ServerState>(dh),
             activation: XdgActivationState::new::<ServerState>(dh),
             data_device: DataDeviceState::new::<ServerState>(dh),
+            primary_selection: PrimarySelectionState::new::<ServerState>(dh),
             seat_state,
             seat,
             output,
             scale: 1.0,
             _fractional: FractionalScaleManagerState::new::<ServerState>(dh),
             _viewporter: ViewporterState::new::<ServerState>(dh),
+            _constraints: PointerConstraintsState::new::<ServerState>(dh),
+            _relative: RelativePointerManagerState::new::<ServerState>(dh),
+            constraint: None,
             scratch: Vec::new(),
             next_lend: 0,
             dmabuf: DmabufState::new(),
@@ -822,7 +854,13 @@ impl ServerState {
                 maximized,
                 tiled,
                 resizing,
-            } => self.configure(window, size, (activated, maximized, resizing), tiled),
+                fullscreen,
+            } => self.configure(
+                window,
+                size,
+                (activated, maximized, resizing, fullscreen),
+                tiled,
+            ),
             ToFloor::Resend(window) => self.resend(window),
             ToFloor::Dmabuf {
                 render_node,
@@ -837,6 +875,11 @@ impl ServerState {
             ToFloor::KeyboardFocus { window, focused } => self.keyboard_focus(window, focused),
             ToFloor::PointerMotion { window, x, y } => self.pointer_motion(window, x, y),
             ToFloor::PointerLeave => self.pointer_leave(),
+            ToFloor::RelativeMotion {
+                dx,
+                dy,
+                unaccelerated,
+            } => self.relative_motion(dx, dy, unaccelerated),
             ToFloor::PointerButton { button, pressed } => self.pointer_button(button, pressed),
             ToFloor::PointerAxis { x, y, steps } => self.pointer_axis(x, y, steps),
             ToFloor::Key {
@@ -860,7 +903,7 @@ impl ServerState {
         &mut self,
         window: WindowId,
         size: (u32, u32),
-        (activated, maximized, resizing): (bool, bool, bool),
+        (activated, maximized, resizing, fullscreen): (bool, bool, bool, bool),
         tiled: Edges,
     ) {
         let Some(w) = self.window(window) else {
@@ -870,6 +913,7 @@ impl ServerState {
             s.size = Some((clamp_size(size.0), clamp_size(size.1)).into());
             set(&mut s.states, ToplevelState::Activated, activated);
             set(&mut s.states, ToplevelState::Maximized, maximized);
+            set(&mut s.states, ToplevelState::Fullscreen, fullscreen);
             set(&mut s.states, ToplevelState::Resizing, resizing);
             set(&mut s.states, ToplevelState::TiledLeft, tiled.left);
             set(&mut s.states, ToplevelState::TiledRight, tiled.right);
@@ -921,7 +965,12 @@ impl ServerState {
         }
         let w = &mut self.windows[index];
         w.waiting = false;
-        if let Some(serial) = w.toplevel.send_pending_configure() {
+        let sent = if std::mem::take(&mut w.force) {
+            Some(w.toplevel.send_configure())
+        } else {
+            w.toplevel.send_pending_configure()
+        };
+        if let Some(serial) = sent {
             w.configured = Some((serial, Instant::now()));
             w.sent_size = size;
         }
@@ -957,6 +1006,7 @@ impl ServerState {
         } else if keyboard.current_focus().as_ref() == Some(&surface) {
             keyboard.set_focus(self, None, serial);
         }
+        self.update_constraint();
     }
 
     fn pointer_motion(&mut self, window: WindowId, x: f64, y: f64) {
@@ -973,6 +1023,11 @@ impl ServerState {
         if !x.is_finite() || !y.is_finite() {
             return;
         }
+        // A locked pointer stays where it is: its client hears only
+        // relative motion.
+        if matches!(self.constraint, Some((_, Constraint::Locked))) {
+            return;
+        }
         // The surface's origin, in the window's content coordinates.
         let origin = (f64::from(-offset.0), f64::from(-offset.1));
         let event = MotionEvent {
@@ -982,6 +1037,124 @@ impl ServerState {
         };
         pointer.motion(self, Some((surface, origin.into())), &event);
         pointer.frame(self);
+        self.update_constraint();
+    }
+
+    /// Relative motion for the client with the pointer (see
+    /// [`ToFloor::RelativeMotion`]).
+    fn relative_motion(&mut self, dx: f64, dy: f64, unaccelerated: Option<(f64, f64)>) {
+        let (ux, uy) = unaccelerated.unwrap_or((dx, dy));
+        if ![dx, dy, ux, uy].iter().all(|v| v.is_finite()) {
+            return;
+        }
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        let Some(surface) = pointer.current_focus() else {
+            return;
+        };
+        let Some(offset) = self
+            .windows
+            .iter()
+            .find(|w| w.toplevel.wl_surface() == &surface)
+            .map(|w| w.offset)
+        else {
+            return;
+        };
+        let origin = (f64::from(-offset.0), f64::from(-offset.1));
+        let utime = u64::try_from(self.start.elapsed().as_micros()).unwrap_or(u64::MAX);
+        let event = RelativeMotionEvent {
+            delta: (dx, dy).into(),
+            delta_unaccel: (ux, uy).into(),
+            utime,
+        };
+        pointer.relative_motion(self, Some((surface, origin.into())), &event);
+        pointer.frame(self);
+    }
+
+    /// The constraint that should be active now: that of the window with
+    /// both the pointer and the keyboard, if its region holds the pointer.
+    fn wanted_constraint(&self, pointer: &PointerHandle<Self>) -> Option<(WindowId, Constraint)> {
+        let surface = pointer.current_focus()?;
+        let keyboard = self.seat.get_keyboard()?;
+        if keyboard.current_focus().as_ref() != Some(&surface) {
+            return None;
+        }
+        let w = self
+            .windows
+            .iter()
+            .find(|w| w.mapped && w.toplevel.wl_surface() == &surface)?;
+        // Where the pointer is on the surface (its window geometry starts
+        // at `offset`).
+        let at = pointer.current_location();
+        #[allow(clippy::cast_possible_truncation)]
+        let local = (
+            (at.x + f64::from(w.offset.0)).floor() as i32,
+            (at.y + f64::from(w.offset.1)).floor() as i32,
+        );
+        let kind = with_pointer_constraint(&surface, pointer, |c| {
+            let c = c?;
+            if c.region().is_some_and(|r| !r.contains(local)) {
+                return None;
+            }
+            Some(match &*c {
+                PointerConstraint::Locked(_) => Constraint::Locked,
+                PointerConstraint::Confined(_) => Constraint::Confined,
+            })
+        })?;
+        Some((w.id, kind))
+    }
+
+    /// Make the right pointer constraint active (see
+    /// [`Self::wanted_constraint`]) and end the one that no longer is,
+    /// telling Live of each change.
+    pub(crate) fn update_constraint(&mut self) {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        let want = self.wanted_constraint(&pointer);
+        let surface_of = |state: &Self, id: WindowId| {
+            state
+                .window(id)
+                .map(|w| w.toplevel.wl_surface().clone())
+                .filter(Resource::is_alive)
+        };
+        if let Some((window, kind)) = self.constraint {
+            let active = surface_of(self, window).is_some_and(|s| {
+                with_pointer_constraint(&s, &pointer, |c| c.is_some_and(|c| c.is_active()))
+            });
+            if want == Some((window, kind)) && active {
+                return;
+            }
+            if active && let Some(s) = surface_of(self, window) {
+                with_pointer_constraint(&s, &pointer, |c| {
+                    if let Some(c) = c {
+                        c.deactivate();
+                    }
+                });
+            }
+            self.constraint = None;
+            self.out.send(FromFloor::Pointer {
+                window,
+                constraint: Constraint::Released,
+            });
+        }
+        let Some((window, kind)) = want else {
+            return;
+        };
+        let Some(surface) = surface_of(self, window) else {
+            return;
+        };
+        with_pointer_constraint(&surface, &pointer, |c| {
+            if let Some(c) = c {
+                c.activate();
+            }
+        });
+        self.constraint = Some((window, kind));
+        self.out.send(FromFloor::Pointer {
+            window,
+            constraint: kind,
+        });
     }
 
     fn pointer_leave(&mut self) {
@@ -995,6 +1168,7 @@ impl ServerState {
         };
         pointer.motion(self, None, &event);
         pointer.frame(self);
+        self.update_constraint();
     }
 
     fn pointer_button(&mut self, button: u32, pressed: bool) {
@@ -1571,8 +1745,7 @@ impl ServerState {
         let id = w.id;
         if !w.mapped {
             w.mapped = true;
-            let opened = self.opened(index, view.logical);
-            self.out.send(opened);
+            self.tell_opened(index, view.logical);
         }
         self.next_lend += 1;
         picture.lend = self.next_lend;
@@ -1601,6 +1774,39 @@ impl ServerState {
             },
             |_, _, ()| true,
         );
+    }
+
+    /// Tell Live window `index` is open at `size`, then what it asked
+    /// for before (fullscreen).
+    fn tell_opened(&mut self, index: usize, size: (u32, u32)) {
+        let opened = self.opened(index, size);
+        self.out.send(opened);
+        let w = &mut self.windows[index];
+        if w.wants_fullscreen.take() == Some(true) {
+            w.force = true;
+            self.out.send(FromFloor::Fullscreen {
+                window: w.id,
+                fullscreen: true,
+            });
+        }
+    }
+
+    /// Window `surface` asks to be fullscreen or not: Live is told (it
+    /// answers with a configure, which goes even if nothing changed); a
+    /// window not mapped yet tells it once it is.
+    fn ask_fullscreen(&mut self, surface: &ToplevelSurface, fullscreen: bool) {
+        let Some(w) = self.windows.iter_mut().find(|w| &w.toplevel == surface) else {
+            return;
+        };
+        if !w.mapped {
+            w.wants_fullscreen = Some(fullscreen);
+            return;
+        }
+        w.force = true;
+        self.out.send(FromFloor::Fullscreen {
+            window: w.id,
+            fullscreen,
+        });
     }
 
     fn opened(&self, index: usize, size: (u32, u32)) -> FromFloor {
@@ -1804,8 +2010,7 @@ impl CompositorHandler for ServerState {
                         return;
                     };
                     self.windows[index].mapped = true;
-                    let opened = self.opened(index, view.logical);
-                    self.out.send(opened);
+                    self.tell_opened(index, view.logical);
                 }
                 if self.show_gpu(&root, id, &buffer, number, commit) {
                     self.hold(number, commit, id, release);
@@ -1862,7 +2067,14 @@ impl SeatHandler for ServerState {
         &mut self.seat_state
     }
 
-    fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&WlSurface>) {}
+    /// The clipboard and the primary selection follow the keyboard: only
+    /// the focused client is offered them (and only it may set them,
+    /// which Smithay checks).
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+        let client = focused.and_then(|s| self.dh.get_client(s.id()).ok());
+        set_data_device_focus(&self.dh, seat, client.clone());
+        set_primary_focus(&self.dh, seat, client);
+    }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, _image: CursorImageStatus) {
         // Live's own cursor shows; client cursors are not drawn yet.
@@ -1881,6 +2093,13 @@ impl DataDeviceHandler for ServerState {
 impl ClientDndGrabHandler for ServerState {}
 impl ServerDndGrabHandler for ServerState {}
 delegate_data_device!(ServerState);
+
+impl PrimarySelectionHandler for ServerState {
+    fn primary_selection_state(&self) -> &PrimarySelectionState {
+        &self.primary_selection
+    }
+}
+delegate_primary_selection!(ServerState);
 
 impl OutputHandler for ServerState {}
 delegate_output!(ServerState);
@@ -1917,6 +2136,8 @@ impl XdgShellHandler for ServerState {
             acked: None,
             waiting: false,
             timer: false,
+            force: false,
+            wants_fullscreen: None,
         });
     }
 
@@ -1939,6 +2160,14 @@ impl XdgShellHandler for ServerState {
 
     fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
 
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
+        self.ask_fullscreen(&surface, true);
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        self.ask_fullscreen(&surface, false);
+    }
+
     fn reposition_request(
         &mut self,
         surface: PopupSurface,
@@ -1955,6 +2184,7 @@ impl XdgShellHandler for ServerState {
                 self.out.send(FromFloor::Closed(w.id));
             }
         }
+        self.update_constraint();
     }
 
     fn title_changed(&mut self, surface: ToplevelSurface) {
@@ -2089,6 +2319,24 @@ impl Dispatch<WpLinuxDrmSyncobjManagerV1, ()> for ServerState {
     }
 }
 delegate_viewporter!(ServerState);
+
+impl PointerConstraintsHandler for ServerState {
+    fn new_constraint(&mut self, _surface: &WlSurface, _pointer: &PointerHandle<Self>) {
+        // It may hold the pointer already.
+        self.update_constraint();
+    }
+
+    fn cursor_position_hint(
+        &mut self,
+        _surface: &WlSurface,
+        _pointer: &PointerHandle<Self>,
+        _location: smithay::utils::Point<f64, smithay::utils::Logical>,
+    ) {
+        // Live's pointer is not moved to the hint when a lock ends.
+    }
+}
+delegate_pointer_constraints!(ServerState);
+delegate_relative_pointer!(ServerState);
 
 impl XdgDecorationHandler for ServerState {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {

@@ -10,7 +10,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use livspeil_desk::{
     Actor, ClientId, Command, Desktop, Event, Launch, Rect, Refused, Size, Surface, SurfaceId,
 };
-use livspeil_ui_core::{Element, KeyEvent, div, text};
+use livspeil_ui_core::{Element, GrabEvent, KeyEvent, div, text};
 use livspeil_ui_theme::Theme;
 
 use crate::client::{Client, ClientEvent, Configure, Outbox};
@@ -104,12 +104,16 @@ pub(crate) fn notice_for(refused: &Refused) -> Option<Notice> {
 /// How `surface` is shown, for its client.
 fn configure_of(surface: &Surface, focused: bool) -> Configure {
     let rect = surface.rect();
+    let fullscreen = surface.is_fullscreen();
+    // A fullscreen window has no frame: its content is all of it.
+    let bar = if fullscreen { 0.0 } else { TITLE_BAR };
     Configure {
-        size: Size::new(rect.width, (rect.height - TITLE_BAR).max(1.0)),
+        size: Size::new(rect.width, (rect.height - bar).max(1.0)),
         focused,
         filled: surface.is_filled(),
         tiled: surface.is_tiled(),
         resizing: false,
+        fullscreen,
     }
 }
 
@@ -183,6 +187,14 @@ impl Live {
     /// The workspace changed size.
     pub fn set_area(&mut self, area: Rect) {
         if self.desktop.set_area(area).is_ok() {
+            self.pump();
+        }
+    }
+
+    /// The whole output changed: the area and the strip above it, what a
+    /// fullscreen window covers.
+    pub fn set_output(&mut self, output: Rect) {
+        if self.desktop.set_output(output).is_ok() {
             self.pump();
         }
     }
@@ -341,6 +353,29 @@ impl Live {
                 slot.failed = Some("it stopped while handling a key".to_owned());
                 false
             }
+        }
+    }
+
+    /// While the host holds the pointer: the focused window's client hears
+    /// its raw motion, or that the hold ended.
+    pub fn grab(&mut self, event: &GrabEvent) {
+        let Some((surface, owner)) = self
+            .desktop
+            .focus()
+            .and_then(|f| self.desktop.surface(f))
+            .map(|s| (s.id(), s.owner()))
+        else {
+            return;
+        };
+        let Some(slot) = self.clients.get_mut(&owner) else {
+            return;
+        };
+        if slot.failed.is_some() {
+            return;
+        }
+        let client = slot.client.as_mut();
+        if catch_unwind(AssertUnwindSafe(|| client.grab(surface, event))).is_err() {
+            slot.failed = Some("it stopped while following the pointer".to_owned());
         }
     }
 

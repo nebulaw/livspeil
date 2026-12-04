@@ -38,6 +38,11 @@ pub enum Refused {
     Filled(SurfaceId),
     /// A tiled window is placed by its layout; float it first.
     Tiled(SurfaceId),
+    /// A fullscreen window is placed by being fullscreen; it leaves
+    /// fullscreen first.
+    Fullscreen(SurfaceId),
+    /// Only the window with the keyboard focus may go fullscreen.
+    NotFocused(SurfaceId),
     /// There is no workspace at this position.
     UnknownWorkspace(usize),
     /// The last workspace cannot be removed.
@@ -67,6 +72,8 @@ impl fmt::Display for Refused {
             Refused::InvalidGeometry => write!(f, "size or position is not valid"),
             Refused::Filled(s) => write!(f, "{s} fills the workspace"),
             Refused::Tiled(s) => write!(f, "{s} is tiled"),
+            Refused::Fullscreen(s) => write!(f, "{s} is fullscreen"),
+            Refused::NotFocused(s) => write!(f, "{s} does not have the focus"),
             Refused::UnknownWorkspace(i) => write!(f, "there is no workspace {}", i + 1),
             Refused::LastWorkspace => write!(f, "the last workspace stays"),
             Refused::TooManyWorkspaces => write!(f, "too many workspaces"),

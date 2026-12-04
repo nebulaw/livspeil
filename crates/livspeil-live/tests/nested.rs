@@ -895,3 +895,169 @@ fn tempfile_of(len: u64) -> std::fs::File {
     f.set_len(len).expect("size");
     f
 }
+
+#[test]
+fn n74_an_app_goes_fullscreen_over_the_whole_window_without_a_frame() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    fx.until("configured", |fx| {
+        fx.client(i).asked == (Some(480), Some(300))
+    });
+    let id = fx.id("one");
+    let was = fx.window("one").expect("window").rect();
+    fx.clients[i].client.set_fullscreen(true);
+    fx.until("fullscreen", |fx| {
+        fx.client(i)
+            .state
+            .is_some_and(|s| s.contains(XdgState::FULLSCREEN))
+    });
+    // The client is told the whole output, the strip included.
+    assert_eq!(fx.client(i).asked, (Some(W as u32), Some(H as u32)));
+    assert_eq!(
+        fx.window("one").expect("window").rect(),
+        Rect::new(0.0, 0.0, W, H)
+    );
+    // Drawn edge to edge with no frame: no title bar, no buttons.
+    let el =
+        fx.h.app
+            .find("fullscreen:one")
+            .expect("the fullscreen window");
+    let b = fx.h.app.visual_bounds(el).expect("laid out");
+    assert!(
+        b.x.abs() < 0.5
+            && b.y.abs() < 0.5
+            && (b.width - W).abs() < 0.5
+            && (b.height - H).abs() < 0.5,
+        "{b:?}"
+    );
+    assert!(fx.h.app.find("window:one").is_none());
+    assert!(fx.h.app.find("title-bar").is_none());
+    let content = fx.h.app.find("wayland").expect("content element");
+    let c = fx.h.app.visual_bounds(content).expect("laid out");
+    assert!(c.y.abs() < 0.5 && (c.height - H).abs() < 0.5, "{c:?}");
+    // The app leaves: back where it was, with its frame.
+    fx.clients[i].client.set_fullscreen(false);
+    fx.until("restored", |fx| {
+        fx.desktop().surface(id).is_some_and(|s| !s.is_fullscreen())
+    });
+    assert_eq!(fx.window("one").expect("window").rect(), was);
+    fx.until("told", |fx| fx.client(i).asked == (Some(480), Some(300)));
+    assert!(fx.h.app.find("title-bar").is_some());
+}
+
+#[test]
+fn n75_mod_shift_f_makes_the_focused_window_fullscreen_and_back() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    fx.until("keyboard", |fx| fx.client(i).keyboard_focus);
+    let id = fx.id("one");
+    let alt_shift = Modifiers {
+        alt: true,
+        shift: true,
+        ..Modifiers::NONE
+    };
+    fx.key(Key::Char('f'), alt_shift, 33);
+    fx.until("fullscreen", |fx| {
+        fx.client(i)
+            .state
+            .is_some_and(|s| s.contains(XdgState::FULLSCREEN))
+    });
+    assert!(fx.desktop().surface(id).is_some_and(Surface::is_fullscreen));
+    fx.key(Key::Char('f'), alt_shift, 33);
+    fx.until("restored", |fx| {
+        fx.client(i)
+            .state
+            .is_some_and(|s| !s.contains(XdgState::FULLSCREEN))
+    });
+    let keys: Vec<u32> = fx.client(i).keys.iter().map(|&(k, _)| k).collect();
+    assert!(!keys.contains(&33), "Live's key: {keys:?}");
+}
+
+#[test]
+fn n76_a_window_without_the_focus_is_refused_fullscreen_and_still_answered() {
+    let mut fx = fx();
+    let a = fx.open("one");
+    let b = fx.open("two");
+    fx.until("two focused", |fx| fx.client(b).keyboard_focus);
+    fx.until("one configured", |fx| fx.client(a).configures > 0);
+    // Let the configure of losing the focus arrive first.
+    for _ in 0..5 {
+        fx.step();
+    }
+    let before = fx.client(a).configures;
+    fx.clients[a].client.set_fullscreen(true);
+    fx.until("answered", |fx| fx.client(a).configures > before);
+    let id = fx.id("one");
+    assert!(!fx.desktop().surface(id).is_some_and(Surface::is_fullscreen));
+    assert!(
+        !fx.client(a)
+            .state
+            .expect("state")
+            .contains(XdgState::FULLSCREEN)
+    );
+}
+
+#[test]
+fn n77_a_locked_pointer_has_lives_host_hold_it_and_carries_raw_motion() {
+    use livspeil_ui_core::{GrabEvent, PointerGrab, RawMotion};
+    use livspeil_ui_layout::Vec2;
+    let mut fx = fx();
+    let i = fx.open("one");
+    fx.until("keyboard", |fx| fx.client(i).keyboard_focus);
+    fx.until("pointer", |fx| fx.client(i).has_pointer());
+    let qh = fx.clients[i].queue.handle();
+    assert!(fx.clients[i].client.constrain(&qh, false));
+    let content = fx.h.app.find("wayland").expect("content element");
+    let b = fx.h.app.visual_bounds(content).expect("laid out");
+    let enter = |fx: &mut Fx| {
+        fx.h.pointer_move(b.x + 40.0, b.y + 30.0);
+        fx.step();
+    };
+    enter(&mut fx);
+    fx.until("locked", |fx| fx.client(i).constrained);
+    fx.until("held", |fx| fx.h.app.pointer_grab() == PointerGrab::Locked);
+    // Raw motion from the host reaches the client as relative motion.
+    let motion = |dx: f32, dy: f32| {
+        InputEvent::Grab(GrabEvent::Motion(RawMotion {
+            delta: Vec2::new(dx, dy),
+            time: Duration::ZERO,
+        }))
+    };
+    fx.h.app.dispatch(motion(5.0, -3.0));
+    fx.until("moved", |fx| !fx.client(i).relative_moves.is_empty());
+    assert_eq!(fx.client(i).relative_moves, [(5.0, -3.0, 5.0, -3.0)]);
+    // Live's own keys still work: Alt+F fills, the client sees no F.
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::NONE
+    };
+    fx.key(Key::Char('f'), alt, 33);
+    let id = fx.id("one");
+    fx.until("filled", |fx| {
+        fx.desktop().surface(id).is_some_and(Surface::is_filled)
+    });
+    assert!(!fx.client(i).keys.iter().any(|&(k, _)| k == 33));
+    // Live's window loses the focus: the host lets go, the lock ends.
+    fx.h.app.dispatch(InputEvent::Grab(GrabEvent::Ended));
+    fx.step();
+    assert_eq!(fx.h.app.pointer_grab(), PointerGrab::Free);
+    fx.until("unlocked", |fx| !fx.client(i).constrained);
+    // Back over it, locked again; then the window loses the desk's focus.
+    let b =
+        fx.h.app
+            .visual_bounds(fx.h.app.find("wayland").expect("content"))
+            .expect("laid out");
+    fx.h.pointer_move(b.x + 50.0, b.y + 40.0);
+    fx.step();
+    fx.until("locked again", |fx| {
+        fx.client(i).constrained && fx.h.app.pointer_grab() == PointerGrab::Locked
+    });
+    let other = fx.m.live.update(&mut fx.h.app, |l, _| {
+        l.launch(Launch::User, Box::new(Blank::new("blank")))
+    });
+    assert!(other.is_ok());
+    fx.step();
+    fx.until("released", |fx| {
+        !fx.client(i).constrained && fx.h.app.pointer_grab() == PointerGrab::Free
+    });
+}

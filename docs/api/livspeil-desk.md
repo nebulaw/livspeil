@@ -178,6 +178,8 @@ pub enum Command {
     Restore(SurfaceId),
     /// Fill, or restore if filled.
     ToggleFill(SurfaceId),
+    /// Make the window fullscreen and give it the focus, or end its fullscreen (desk spec, slice N3).
+    ToggleFullscreen(SurfaceId),
     /// Ask the window's client to close it.
     Close(SurfaceId),
     /// Remove the window without asking its client.
@@ -282,6 +284,13 @@ pub enum Request {
     },
     /// Ask for the person's attention.
     AskAttention(SurfaceId),
+    /// Ask for one of its windows to be fullscreen, or not.
+    SetFullscreen {
+        /// The window.
+        surface: SurfaceId,
+        /// Whether it wants to be fullscreen.
+        fullscreen: bool,
+    },
     /// Close one of its windows.
     Destroy(SurfaceId),
 }
@@ -295,6 +304,10 @@ impl Desktop {
     pub fn area(&self) -> Rect;
     /// Change the area (the output was resized).
     pub fn set_area(&mut self, area: Rect) -> Result<(), Refused>;
+    /// The whole output, the area and what the backend keeps around it (a strip at the top): what a fullscreen window covers.
+    pub fn output(&self) -> Rect;
+    /// Change the output (it was resized, or the backend keeps another strip): fullscreen windows cover the new one.
+    pub fn set_output(&mut self, output: Rect) -> Result<(), Refused>;
     /// The window rules.
     pub fn rules(&self) -> &Rules;
     /// Replace the window rules.
@@ -387,6 +400,10 @@ pub enum Refused {
     Filled(SurfaceId),
     /// A tiled window is placed by its layout; float it first.
     Tiled(SurfaceId),
+    /// A fullscreen window is placed by being fullscreen; it leaves fullscreen first.
+    Fullscreen(SurfaceId),
+    /// Only the window with the keyboard focus may go fullscreen.
+    NotFocused(SurfaceId),
     /// There is no workspace at this position.
     UnknownWorkspace(usize),
     /// The last workspace cannot be removed.
@@ -621,6 +638,8 @@ impl Surface {
     pub fn is_tiled(&self) -> bool;
     /// Whether it fills the workspace.
     pub fn is_filled(&self) -> bool;
+    /// Whether it is fullscreen: the whole output, no frame.
+    pub fn is_fullscreen(&self) -> bool;
     /// The title its client gave it.
     pub fn title(&self) -> &str;
     /// The application id its client gave it, for rules.
@@ -646,6 +665,15 @@ pub enum WindowState {
         restore: Rect,
         /// Whether it returns to its tile instead.
         tiled: bool,
+    },
+    /// Covering the whole output, the workspace strip included, without a frame and above the other windows of its workspace (its app asked, or the person).
+    Fullscreen {
+        /// The rectangle a floating window returns to (a filled one's `restore`).
+        restore: Rect,
+        /// Whether it returns to its tile.
+        tiled: bool,
+        /// Whether it returns to filling the workspace.
+        filled: bool,
     },
 }
 

@@ -15,6 +15,8 @@ pub(crate) const FILL: &str = "desk.fill";
 pub(crate) const CLOSE: &str = "desk.close";
 /// Float the focused window, or tile it.
 pub(crate) const FLOAT: &str = "desk.float";
+/// Make the focused window fullscreen, or end its fullscreen.
+pub(crate) const FULLSCREEN: &str = "desk.fullscreen";
 /// Open a new window (a test client).
 pub(crate) const LAUNCH: &str = "desk.launch";
 /// Open the app launcher, or close it.
@@ -94,6 +96,11 @@ use Direction::{Down, Left, Right, Up};
 /// Every desktop action: its name, its keys after `mod`, and what it does.
 pub(crate) const ACTIONS: &[(&str, &str, Act)] = &[
     (FILL, "f", Act::Focused(Command::ToggleFill)),
+    (
+        FULLSCREEN,
+        "shift-f",
+        Act::Focused(Command::ToggleFullscreen),
+    ),
     (CLOSE, "q", Act::Focused(Command::Close)),
     (FLOAT, "v", Act::Focused(Command::ToggleFloat)),
     ("desk.layout.next", "l", Act::NextLayout),

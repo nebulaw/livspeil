@@ -1791,3 +1791,53 @@ fn j52_removing_the_shown_workspace_slides_back_to_its_neighbour() {
     assert_eq!(f.seen(f.el("window:Window 1")), as_view(home));
     assert_eq!(f.seen(f.el("window:Window 2")), as_view(f.rect("Window 2")));
 }
+
+#[test]
+fn j53_fullscreen_covers_the_strip_without_a_frame_and_restores() {
+    let mut f = fx();
+    f.key("enter");
+    f.key("tab");
+    assert_eq!(f.focused().as_deref(), Some("Window 1"));
+    let was = f.rect("Window 1");
+    // mod+Shift+F: the whole window, strip included, in front.
+    f.h.key(&format!("{MOD}-shift-f"));
+    // It grows without overshoot: never past the window's edges.
+    for _ in 0..400 {
+        if !f.h.app.needs_frame() {
+            break;
+        }
+        f.h.step();
+        if let Some(el) = f.h.app.find("fullscreen:Window 1") {
+            let b = f.seen(el);
+            assert!(
+                b.x >= -0.5 && b.y >= -0.5 && b.right() <= W + 0.5 && b.bottom() <= H + 0.5,
+                "overshoot: {b:?}"
+            );
+        }
+    }
+    f.settle();
+    assert_eq!(f.rect("Window 1"), Rect::new(0.0, 0.0, W, H));
+    assert_eq!(f.windows().last().map(String::as_str), Some("Window 1"));
+    let el = f.el("fullscreen:Window 1");
+    assert!(close(
+        Rect::new(
+            f.seen(el).x,
+            f.seen(el).y,
+            f.seen(el).width,
+            f.seen(el).height
+        ),
+        Rect::new(0.0, 0.0, W, H)
+    ));
+    // No frame: no title bar, no buttons.
+    assert!(f.h.app.find("window:Window 1").is_none());
+    assert!(f.h.app.bounds(el.child("title-bar")).is_none());
+    assert!(f.h.app.bounds(el.child("content")).is_some());
+    // Filling is refused while fullscreen; nothing moves.
+    f.key("f");
+    assert_eq!(f.rect("Window 1"), Rect::new(0.0, 0.0, W, H));
+    // mod+Shift+F again: back where it was, framed.
+    f.h.key(&format!("{MOD}-shift-f"));
+    f.settle();
+    assert_eq!(f.rect("Window 1"), was);
+    f.part("Window 1", &["title-bar"]);
+}

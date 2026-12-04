@@ -29,6 +29,19 @@ pub enum WindowState {
         /// Whether it returns to its tile instead.
         tiled: bool,
     },
+    /// Covering the whole output, the workspace strip included, without a
+    /// frame and above the other windows of its workspace (its app asked,
+    /// or the person). It returns to the state it left: a tile keeps its
+    /// tile meanwhile, a filled window fills again.
+    Fullscreen {
+        /// The rectangle a floating window returns to (a filled one's
+        /// `restore`).
+        restore: Rect,
+        /// Whether it returns to its tile.
+        tiled: bool,
+        /// Whether it returns to filling the workspace.
+        filled: bool,
+    },
 }
 
 /// A surface on the desktop.
@@ -108,6 +121,12 @@ impl Surface {
     #[must_use]
     pub fn is_filled(&self) -> bool {
         matches!(self.state, WindowState::Filled { .. })
+    }
+
+    /// Whether it is fullscreen: the whole output, no frame.
+    #[must_use]
+    pub fn is_fullscreen(&self) -> bool {
+        matches!(self.state, WindowState::Fullscreen { .. })
     }
 
     /// The title its client gave it.

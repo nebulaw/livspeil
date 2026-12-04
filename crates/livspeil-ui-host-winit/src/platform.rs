@@ -1,11 +1,31 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Cursor shapes, window requests, IME placement and the clipboard.
+//! Cursor shapes, window requests, pointer grabs, IME placement and the
+//! clipboard.
 
-use livspeil_ui_core::{CursorShape, WindowRequest};
+use livspeil_ui_core::{CursorShape, PointerGrab, WindowRequest};
 use livspeil_ui_layout::Rect;
-use winit::window::CursorIcon;
+use winit::window::{CursorGrabMode, CursorIcon};
+
+/// The winit grab modes to try for `grab`, in order: each platform has
+/// only some (X11 and Windows confine, macOS locks, Wayland does both),
+/// so the other is the fallback. Empty for [`PointerGrab::Free`].
+#[must_use]
+pub fn grab_modes(grab: PointerGrab) -> &'static [CursorGrabMode] {
+    match grab {
+        PointerGrab::Free => &[],
+        PointerGrab::Locked => &[CursorGrabMode::Locked, CursorGrabMode::Confined],
+        PointerGrab::Confined => &[CursorGrabMode::Confined, CursorGrabMode::Locked],
+    }
+}
+
+/// Whether the cursor is hidden while the pointer is held as `grab` says
+/// (a locked pointer does not move, so it is not shown).
+#[must_use]
+pub fn grab_hides_cursor(grab: PointerGrab) -> bool {
+    grab == PointerGrab::Locked
+}
 
 /// The winit cursor for a core cursor shape; `None` hides the cursor.
 #[must_use]
@@ -197,6 +217,22 @@ mod tests {
             Some(CursorIcon::EwResize)
         );
         assert_eq!(cursor_icon(CursorShape::None), None);
+    }
+
+    #[test]
+    fn grabs_try_the_other_mode_and_only_a_lock_hides_the_cursor() {
+        assert!(grab_modes(PointerGrab::Free).is_empty());
+        assert_eq!(
+            grab_modes(PointerGrab::Locked),
+            [CursorGrabMode::Locked, CursorGrabMode::Confined]
+        );
+        assert_eq!(
+            grab_modes(PointerGrab::Confined),
+            [CursorGrabMode::Confined, CursorGrabMode::Locked]
+        );
+        assert!(grab_hides_cursor(PointerGrab::Locked));
+        assert!(!grab_hides_cursor(PointerGrab::Confined));
+        assert!(!grab_hides_cursor(PointerGrab::Free));
     }
 
     #[test]

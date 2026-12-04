@@ -7,7 +7,9 @@
 //! `tests/server.rs` drive it over a socket pair with no display. It binds
 //! the seat and records what its keyboard and pointer are told, and can
 //! attach buffers from a file of the test's choosing (bad ones included),
-//! with explicit sync points when the server offers them.
+//! with explicit sync points when the server offers them. It can offer
+//! and read the clipboard and the primary selection, lock or confine the
+//! pointer (recording relative motion), and ask to be fullscreen.
 
 use smithay_client_toolkit::reexports::protocols::wp::{
     fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1},
@@ -16,6 +18,14 @@ use smithay_client_toolkit::reexports::protocols::wp::{
         wp_linux_drm_syncobj_manager_v1, wp_linux_drm_syncobj_surface_v1,
         wp_linux_drm_syncobj_timeline_v1,
     },
+    pointer_constraints::zv1::client::{
+        zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
+    },
+    primary_selection::zv1::client::{
+        zwp_primary_selection_device_manager_v1, zwp_primary_selection_device_v1,
+        zwp_primary_selection_offer_v1, zwp_primary_selection_source_v1,
+    },
+    relative_pointer::zv1::client::{zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1},
     viewporter::client::{wp_viewport, wp_viewporter},
 };
 use smithay_client_toolkit::{
@@ -38,7 +48,8 @@ use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, WEnum,
     globals::registry_queue_init,
     protocol::{
-        wl_buffer, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+        wl_buffer, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
+        wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_shm_pool, wl_surface,
     },
 };
 
@@ -126,6 +137,62 @@ pub struct TestClient {
     /// Kept alive: it carries the fractional scale events.
     _fractional: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
     redraw: bool,
+    /// The serial of the last keyboard focus or key event.
+    serial: u32,
+    data_device: Option<wl_data_device::WlDataDevice>,
+    data_manager: Option<wl_data_device_manager::WlDataDeviceManager>,
+    primary_device: Option<zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1>,
+    primary_manager:
+        Option<zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1>,
+    /// The clipboard the server offers this client now, with its types.
+    pub selection: Option<(wl_data_offer::WlDataOffer, Vec<String>)>,
+    /// The primary selection the server offers this client now, with its
+    /// types.
+    pub primary: Option<(
+        zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1,
+        Vec<String>,
+    )>,
+    /// Selections of this client that another one replaced.
+    pub cancelled: u32,
+    pointer: Option<wl_pointer::WlPointer>,
+    constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
+    relative_manager: Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
+    relative: Option<zwp_relative_pointer_v1::ZwpRelativePointerV1>,
+    locked: Option<zwp_locked_pointer_v1::ZwpLockedPointerV1>,
+    confined: Option<zwp_confined_pointer_v1::ZwpConfinedPointerV1>,
+    /// Whether its lock or confinement is active (`locked`, `confined`).
+    pub constrained: bool,
+    /// Relative motion it was sent: (dx, dy, unaccelerated dx, dy).
+    pub relative_moves: Vec<(f64, f64, f64, f64)>,
+    /// Absolute pointer motion events it was sent (enter excluded).
+    pub motions: u32,
+}
+
+/// The types of a clipboard or primary selection offer.
+#[derive(Debug, Default)]
+pub struct Mimes(std::sync::Mutex<Vec<String>>);
+
+impl Mimes {
+    fn push(&self, mime: String) {
+        if let Ok(mut m) = self.0.lock() {
+            m.push(mime);
+        }
+    }
+
+    fn list(&self) -> Vec<String> {
+        self.0.lock().map(|m| m.clone()).unwrap_or_default()
+    }
+}
+
+/// What a selection source of this client gives when it is read.
+#[derive(Debug, Clone)]
+pub struct Bytes(pub Vec<u8>);
+
+/// Write `bytes` to `fd` and close it.
+fn give(bytes: &Bytes, fd: std::os::fd::OwnedFd) {
+    use std::io::Write as _;
+    let mut file = std::fs::File::from(fd);
+    let _ = file.write_all(&bytes.0);
 }
 
 /// User data of the buffers and pools a test makes from its own file.
@@ -193,6 +260,34 @@ impl TestClient {
                 (),
             )
             .ok();
+        let data_manager = globals
+            .bind::<wl_data_device_manager::WlDataDeviceManager, _, _>(&qh, 1..=3, ())
+            .ok();
+        let data_device = match (&data_manager, &seat) {
+            (Some(m), Some(seat)) => Some(m.get_data_device(seat, &qh, ())),
+            _ => None,
+        };
+        let primary_manager = globals
+            .bind::<zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1, _, _>(
+                &qh,
+                1..=1,
+                (),
+            )
+            .ok();
+        let primary_device = match (&primary_manager, &seat) {
+            (Some(m), Some(seat)) => Some(m.get_device(seat, &qh, ())),
+            _ => None,
+        };
+        let constraints = globals
+            .bind::<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1, _, _>(&qh, 1..=1, ())
+            .ok();
+        let relative_manager = globals
+            .bind::<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1, _, _>(
+                &qh,
+                1..=1,
+                (),
+            )
+            .ok();
         let fractional = globals
             .bind::<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, _, _>(
                 &qh,
@@ -239,6 +334,23 @@ impl TestClient {
             viewport: None,
             _fractional: fractional,
             redraw: false,
+            serial: 0,
+            data_device,
+            data_manager,
+            primary_device,
+            primary_manager,
+            selection: None,
+            primary: None,
+            cancelled: 0,
+            pointer: None,
+            constraints,
+            relative_manager,
+            relative: None,
+            locked: None,
+            confined: None,
+            constrained: false,
+            relative_moves: Vec::new(),
+            motions: 0,
         };
         Ok((client, event_queue))
     }
@@ -257,6 +369,102 @@ impl TestClient {
     /// Whether the seat was bound.
     pub fn has_seat(&self) -> bool {
         self.seat.is_some()
+    }
+
+    /// Whether it has its pointer object (the seat said it has one).
+    pub fn has_pointer(&self) -> bool {
+        self.pointer.is_some()
+    }
+
+    /// Offer `bytes` as `mime` on the clipboard (`wl_data_device`), or as
+    /// the primary selection with `primary`. False without the protocol.
+    pub fn offer(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        primary: bool,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> bool {
+        let serial = self.serial;
+        if primary {
+            let (Some(m), Some(d)) = (&self.primary_manager, &self.primary_device) else {
+                return false;
+            };
+            let source = m.create_source(qh, Bytes(bytes));
+            source.offer(mime.to_owned());
+            d.set_selection(Some(&source), serial);
+        } else {
+            let (Some(m), Some(d)) = (&self.data_manager, &self.data_device) else {
+                return false;
+            };
+            let source = m.create_data_source(qh, Bytes(bytes));
+            source.offer(mime.to_owned());
+            d.set_selection(Some(&source), serial);
+        }
+        true
+    }
+
+    /// Ask for the clipboard (or with `primary` the primary selection)
+    /// offered now as `mime`: the bytes arrive on the returned pipe once
+    /// its owner wrote them. `None` when nothing is offered.
+    pub fn receive(&self, primary: bool, mime: &str) -> Option<std::io::PipeReader> {
+        use std::os::fd::AsFd;
+        let (reader, writer) = std::io::pipe().ok()?;
+        if primary {
+            self.primary
+                .as_ref()?
+                .0
+                .receive(mime.to_owned(), writer.as_fd());
+        } else {
+            self.selection
+                .as_ref()?
+                .0
+                .receive(mime.to_owned(), writer.as_fd());
+        }
+        Some(reader)
+    }
+
+    /// Lock the pointer on the window (or confine it, with `confine`),
+    /// for as long as the object lives, and listen to relative motion.
+    /// False without the protocols or a pointer.
+    pub fn constrain(&mut self, qh: &QueueHandle<TestClient>, confine: bool) -> bool {
+        let (Some(constraints), Some(pointer)) = (&self.constraints, &self.pointer) else {
+            return false;
+        };
+        let surface = self.window.wl_surface();
+        let lifetime = zwp_pointer_constraints_v1::Lifetime::Persistent;
+        if confine {
+            self.confined =
+                Some(constraints.confine_pointer(surface, pointer, None, lifetime, qh, ()));
+        } else {
+            self.locked = Some(constraints.lock_pointer(surface, pointer, None, lifetime, qh, ()));
+        }
+        if self.relative.is_none()
+            && let Some(m) = &self.relative_manager
+        {
+            self.relative = Some(m.get_relative_pointer(pointer, qh, ()));
+        }
+        true
+    }
+
+    /// Destroy the lock or confinement.
+    pub fn unconstrain(&mut self) {
+        if let Some(l) = self.locked.take() {
+            l.destroy();
+        }
+        if let Some(c) = self.confined.take() {
+            c.destroy();
+        }
+        self.constrained = false;
+    }
+
+    /// Ask to be fullscreen, or with `false` not to be.
+    pub fn set_fullscreen(&self, on: bool) {
+        if on {
+            self.window.set_fullscreen(None);
+        } else {
+            self.window.unset_fullscreen();
+        }
     }
 
     /// A buffer of `width` by `height` with `stride` from a pool of
@@ -616,7 +824,7 @@ impl WindowHandler for TestClient {
 
 impl Dispatch<wl_seat::WlSeat, ()> for TestClient {
     fn event(
-        _state: &mut Self,
+        state: &mut Self,
         seat: &wl_seat::WlSeat,
         event: wl_seat::Event,
         _: &(),
@@ -630,8 +838,8 @@ impl Dispatch<wl_seat::WlSeat, ()> for TestClient {
             if caps.contains(wl_seat::Capability::Keyboard) {
                 seat.get_keyboard(qh, ());
             }
-            if caps.contains(wl_seat::Capability::Pointer) {
-                seat.get_pointer(qh, ());
+            if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                state.pointer = Some(seat.get_pointer(qh, ()));
             }
         }
     }
@@ -647,13 +855,18 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for TestClient {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            wl_keyboard::Event::Enter { .. } => state.keyboard_focus = true,
+            wl_keyboard::Event::Enter { serial, .. } => {
+                state.keyboard_focus = true;
+                state.serial = serial;
+            }
             wl_keyboard::Event::Leave { .. } => state.keyboard_focus = false,
             wl_keyboard::Event::Key {
                 key,
                 state: WEnum::Value(s),
+                serial,
                 ..
             } => {
+                state.serial = serial;
                 state.keys.push((key, s == wl_keyboard::KeyState::Pressed));
                 state.key_mods.push(state.mods_depressed);
             }
@@ -688,7 +901,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for TestClient {
                 surface_x,
                 surface_y,
                 ..
-            } => state.pointer_at = (surface_x, surface_y),
+            } => {
+                state.pointer_at = (surface_x, surface_y);
+                state.motions += 1;
+            }
             wl_pointer::Event::Button {
                 button,
                 state: WEnum::Value(s),
@@ -843,6 +1059,231 @@ impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for TestClient {
     ) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
             state.fraction_told = Some(scale);
+        }
+    }
+}
+
+impl Dispatch<wl_data_device_manager::WlDataDeviceManager, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_data_device_manager::WlDataDeviceManager,
+        _: wl_data_device_manager::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_data_device::WlDataDevice, ()> for TestClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_data_device::WlDataDevice,
+        event: wl_data_device::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_data_device::Event::Selection { id } = event {
+            state.selection = id.map(|offer| {
+                let mimes = wayland_client::Proxy::data::<Mimes>(&offer)
+                    .map(Mimes::list)
+                    .unwrap_or_default();
+                (offer, mimes)
+            });
+        }
+    }
+
+    wayland_client::event_created_child!(TestClient, wl_data_device::WlDataDevice, [
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (wl_data_offer::WlDataOffer, Mimes::default()),
+    ]);
+}
+
+impl Dispatch<wl_data_offer::WlDataOffer, Mimes> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_data_offer::WlDataOffer,
+        event: wl_data_offer::Event,
+        mimes: &Mimes,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_data_offer::Event::Offer { mime_type } = event {
+            mimes.push(mime_type);
+        }
+    }
+}
+
+impl Dispatch<wl_data_source::WlDataSource, Bytes> for TestClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_data_source::WlDataSource,
+        event: wl_data_source::Event,
+        bytes: &Bytes,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_source::Event::Send { fd, .. } => give(bytes, fd),
+            wl_data_source::Event::Cancelled => state.cancelled += 1,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1, ()>
+    for TestClient
+{
+    fn event(
+        _: &mut Self,
+        _: &zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
+        _: zwp_primary_selection_device_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1, ()> for TestClient {
+    fn event(
+        state: &mut Self,
+        _: &zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1,
+        event: zwp_primary_selection_device_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_primary_selection_device_v1::Event::Selection { id } = event {
+            state.primary = id.map(|offer| {
+                let mimes = wayland_client::Proxy::data::<Mimes>(&offer)
+                    .map(Mimes::list)
+                    .unwrap_or_default();
+                (offer, mimes)
+            });
+        }
+    }
+
+    wayland_client::event_created_child!(
+        TestClient,
+        zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1,
+        [
+            zwp_primary_selection_device_v1::EVT_DATA_OFFER_OPCODE => (
+                zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1,
+                Mimes::default()
+            ),
+        ]
+    );
+}
+
+impl Dispatch<zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1, Mimes> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1,
+        event: zwp_primary_selection_offer_v1::Event,
+        mimes: &Mimes,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_primary_selection_offer_v1::Event::Offer { mime_type } = event {
+            mimes.push(mime_type);
+        }
+    }
+}
+
+impl Dispatch<zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1, Bytes> for TestClient {
+    fn event(
+        state: &mut Self,
+        _: &zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1,
+        event: zwp_primary_selection_source_v1::Event,
+        bytes: &Bytes,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_primary_selection_source_v1::Event::Send { fd, .. } => give(bytes, fd),
+            zwp_primary_selection_source_v1::Event::Cancelled => state.cancelled += 1,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
+        _: zwp_pointer_constraints_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwp_locked_pointer_v1::ZwpLockedPointerV1, ()> for TestClient {
+    fn event(
+        state: &mut Self,
+        _: &zwp_locked_pointer_v1::ZwpLockedPointerV1,
+        event: zwp_locked_pointer_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_locked_pointer_v1::Event::Locked => state.constrained = true,
+            zwp_locked_pointer_v1::Event::Unlocked => state.constrained = false,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_confined_pointer_v1::ZwpConfinedPointerV1, ()> for TestClient {
+    fn event(
+        state: &mut Self,
+        _: &zwp_confined_pointer_v1::ZwpConfinedPointerV1,
+        event: zwp_confined_pointer_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_confined_pointer_v1::Event::Confined => state.constrained = true,
+            zwp_confined_pointer_v1::Event::Unconfined => state.constrained = false,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
+        _: zwp_relative_pointer_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for TestClient {
+    fn event(
+        state: &mut Self,
+        _: &zwp_relative_pointer_v1::ZwpRelativePointerV1,
+        event: zwp_relative_pointer_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_relative_pointer_v1::Event::RelativeMotion {
+            dx,
+            dy,
+            dx_unaccel,
+            dy_unaccel,
+            ..
+        } = event
+        {
+            state.relative_moves.push((dx, dy, dx_unaccel, dy_unaccel));
         }
     }
 }

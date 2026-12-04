@@ -10,15 +10,15 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use livspeil_ui_core::{App, CursorShape, FrameScheduler, InputEvent, Keymap, Scene};
+use livspeil_ui_core::{App, CursorShape, FrameScheduler, InputEvent, Keymap, PointerGrab, Scene};
 use livspeil_ui_render::GpuContext;
 use livspeil_ui_theme::ConfigWatcher;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
-use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, NamedKey};
-use winit::window::{Window, WindowAttributes, WindowId};
+use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 
 use crate::accessibility::Accessibility;
 use crate::frame_stats::{FrameLog, FrameSample, FrameStats, GpuReport, HUD_WINDOW, dump_text};
@@ -31,8 +31,8 @@ use crate::options::{
 };
 use crate::pacing::{FrameTimes, Pacer, Wake};
 use crate::platform::{
-    Clipboard, ImeState, SystemClipboard, WindowAction, cursor_icon, service_clipboard,
-    window_action,
+    Clipboard, ImeState, SystemClipboard, WindowAction, cursor_icon, grab_hides_cursor, grab_modes,
+    service_clipboard, window_action,
 };
 use crate::surfaces::{DeviceNeeds, SurfaceGpu, device_request};
 use crate::waker::WakeHook;
@@ -142,6 +142,10 @@ pub struct Host<R> {
     events: Vec<InputEvent>,
     ime: ImeState,
     cursor: CursorShape,
+    /// How the pointer is held for the app now, and whether the window has
+    /// the keyboard focus (a grab is held only then).
+    grab: PointerGrab,
+    focused: bool,
     clipboard: Box<dyn Clipboard>,
     last_scene: Option<Scene>,
     times: FrameTimes,
@@ -283,6 +287,8 @@ impl<R: SceneRenderer> Host<R> {
             events: Vec::new(),
             ime: ImeState::OFF,
             cursor: CursorShape::Default,
+            grab: PointerGrab::Free,
+            focused: true,
             clipboard: Box::new(SystemClipboard::default()),
             last_scene: None,
             times: FrameTimes::default(),
@@ -914,14 +920,52 @@ impl<R: SceneRenderer> Host<R> {
         }
         self.cursor = shape;
         if let Some(gfx) = &self.gfx {
+            // A locked pointer stays hidden whatever shape is asked for.
+            let hidden = grab_hides_cursor(self.grab);
             match cursor_icon(shape) {
                 Some(icon) => {
-                    gfx.window.set_cursor_visible(true);
+                    gfx.window.set_cursor_visible(!hidden);
                     gfx.window.set_cursor(icon);
                 }
                 None => gfx.window.set_cursor_visible(false),
             }
         }
+    }
+
+    /// Hold the pointer as the app asks ([`App::pointer_grab`]), while the
+    /// window has the focus; a request without it waits. A mode the
+    /// platform lacks falls back to the other ([`grab_modes`]).
+    fn sync_grab(&mut self) {
+        let want = if self.focused {
+            self.app.pointer_grab()
+        } else {
+            PointerGrab::Free
+        };
+        if want == self.grab {
+            return;
+        }
+        let Some(gfx) = &self.gfx else {
+            return;
+        };
+        let window = &gfx.window;
+        if want == PointerGrab::Free {
+            if let Err(e) = window.set_cursor_grab(CursorGrabMode::None) {
+                log::warn!("pointer grab: {e}");
+            }
+        } else {
+            let held = grab_modes(want).iter().any(|&mode| {
+                window
+                    .set_cursor_grab(mode)
+                    .inspect_err(|e| log::debug!("pointer grab {mode:?}: {e}"))
+                    .is_ok()
+            });
+            if !held {
+                log::warn!("pointer grab: the platform cannot hold the pointer");
+            }
+        }
+        window.set_cursor_visible(!grab_hides_cursor(want) && cursor_icon(self.cursor).is_some());
+        self.grab = want;
+        self.translator.set_grabbed(want != PointerGrab::Free);
     }
 
     fn sync_ime(&mut self) {
@@ -1032,7 +1076,10 @@ impl<R: SceneRenderer> ApplicationHandler<HostEvent> for Host<R> {
             // The window may now be on another display.
             WindowEvent::Moved(_) => self.update_refresh_rate(),
             WindowEvent::Occluded(occluded) => self.pacer.set_occluded(occluded),
-            WindowEvent::Focused(focused) => t.focused(focused, now, out),
+            WindowEvent::Focused(focused) => {
+                self.focused = focused;
+                t.focused(focused, now, out);
+            }
             WindowEvent::ModifiersChanged(m) => t.modifiers_changed(m.state()),
             WindowEvent::CursorMoved { position, .. } => t.cursor_moved(position, now, out),
             WindowEvent::CursorLeft { .. } => t.cursor_left(out),
@@ -1052,6 +1099,14 @@ impl<R: SceneRenderer> ApplicationHandler<HostEvent> for Host<R> {
             _ => {}
         }
         self.dispatch_events();
+    }
+
+    fn device_event(&mut self, _event_loop: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
+        if let DeviceEvent::MouseMotion { delta } = event {
+            let now = self.now();
+            self.translator.raw_motion(delta, now, &mut self.events);
+            self.dispatch_events();
+        }
     }
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: HostEvent) {
@@ -1074,6 +1129,7 @@ impl<R: SceneRenderer> ApplicationHandler<HostEvent> for Host<R> {
             self.app.dispatch(InputEvent::Text(text));
         }
         self.sync_ime();
+        self.sync_grab();
         if self.quit {
             event_loop.exit();
             return;
