@@ -3,7 +3,11 @@
 
 //! The server's state, its protocol handlers and its loop.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::fs::{File, OpenOptions};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixStream;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -12,10 +16,11 @@ use std::time::{Duration, Instant};
 
 use smithay::{
     backend::allocator::{Buffer as _, Format as DrmFormat, Fourcc, Modifier, dmabuf::Dmabuf},
+    backend::drm::DrmDeviceFd,
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
-    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fractional_scale,
-    delegate_output, delegate_seat, delegate_viewporter, delegate_xdg_activation,
-    delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_drm_syncobj,
+    delegate_fractional_scale, delegate_output, delegate_seat, delegate_viewporter,
+    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::{KeyboardTarget, Keycode, XkbConfig},
@@ -25,13 +30,19 @@ use smithay::{
     reexports::{
         calloop::{
             EventLoop, Interest, LoopHandle, LoopSignal, Mode as PollMode, PostAction,
+            RegistrationToken,
             channel::{Channel, Event as ChannelEvent},
             generic::Generic,
             timer::{TimeoutAction, Timer},
         },
-        wayland_protocols::xdg::{
-            decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
-            shell::server::xdg_toplevel::State as ToplevelState,
+        wayland_protocols::{
+            wp::linux_drm_syncobj::v1::server::wp_linux_drm_syncobj_surface_v1::{
+                Error as SyncobjError, WpLinuxDrmSyncobjSurfaceV1,
+            },
+            xdg::{
+                decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
+                shell::server::xdg_toplevel::State as ToplevelState,
+            },
         },
         wayland_server::{
             Client, Display, DisplayHandle, Resource,
@@ -39,7 +50,7 @@ use smithay::{
             protocol::{wl_buffer::WlBuffer, wl_seat::WlSeat, wl_surface::WlSurface},
         },
     },
-    utils::{Serial, SerialCounter, Transform},
+    utils::{DeviceFd, Serial, SerialCounter, Transform},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -50,6 +61,10 @@ use smithay::{
         dmabuf::{
             DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
             get_dmabuf,
+        },
+        drm_syncobj::{
+            DrmSyncPoint, DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState,
+            supports_syncobj_eventfd,
         },
         fractional_scale::{
             FractionalScaleHandler, FractionalScaleManagerState, with_fractional_scale,
@@ -88,6 +103,13 @@ const MAX_CALLBACKS: usize = 16;
 /// How long a window's newer state waits for its client to answer the
 /// last configure (ack it and commit) before it is sent anyway.
 const ANSWER_WAIT: Duration = Duration::from_millis(100);
+
+/// Release points kept for one GPU buffer (one per commit of it that Live
+/// has not given back). Past this many the oldest is signalled at once:
+/// the newer commits still hold the buffer, so the client may not reuse
+/// it yet (`set_release_point`), and a client that commits one buffer
+/// over and over cannot grow the list.
+const MAX_RELEASES: usize = 16;
 
 /// Serials of input and focus events.
 static SERIALS: SerialCounter = SerialCounter::new();
@@ -185,6 +207,18 @@ pub(crate) struct ServerState {
     /// Numbers whose plane Live was sent.
     gpu_sent: HashSet<u64>,
     next_gpu: u64,
+    /// The `linux-drm-syncobj-v1` global and its device (Live's render
+    /// node), when the device can wait on a point with an eventfd.
+    syncobj: Option<DrmSyncobjState>,
+    /// Making it was tried (once, with the first `ToFloor::Dmabuf`).
+    syncobj_tried: bool,
+    /// Release points of commits of GPU buffers Live was sent, by number,
+    /// signalled when Live gives the buffer back or it is destroyed.
+    releases: HashMap<u64, Vec<DrmSyncPoint>>,
+    /// Commits waiting on an acquire point, by number: their client and
+    /// the source that wakes them, removed when the client goes.
+    waits: HashMap<u64, (ClientKey, RegistrationToken)>,
+    next_wait: u64,
     handle: LoopHandle<'static, Data>,
     windows: Vec<Window>,
     next_window: u64,
@@ -358,6 +392,52 @@ fn commit_of(states: &SurfaceData) -> (Option<BufferAssignment>, Area) {
     }
 }
 
+/// The release point of the commit a surface's states last applied,
+/// taken so it is handled once (and so Smithay does not signal it when
+/// the next commit with points is applied, or the surface is destroyed).
+fn release_of(states: &SurfaceData) -> Option<DrmSyncPoint> {
+    let mut cached = states.cached_state.get::<DrmSyncobjCachedState>();
+    let current = cached.current();
+    current.acquire_point = None;
+    current.release_point.take()
+}
+
+/// Signal `point`: the client may use its buffer again.
+fn signal(point: Option<DrmSyncPoint>) {
+    if let Some(point) = point
+        && let Err(e) = point.signal()
+    {
+        tracing::debug!("floor server: cannot signal a release point: {e}");
+    }
+}
+
+/// Open the device file of `dev` (a `dev_t`) in `/dev/dri` to read and
+/// write.
+fn open_device(dev: u64) -> std::io::Result<File> {
+    for entry in std::fs::read_dir("/dev/dri")? {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let path = entry.path();
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.file_type().is_char_device() || meta.rdev() != dev {
+            continue;
+        }
+        let file = OpenOptions::new().read(true).write(true).open(&path)?;
+        // The same device still (not replaced since it was looked at).
+        let meta = file.metadata()?;
+        if meta.file_type().is_char_device() && meta.rdev() == dev {
+            return Ok(file);
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "no device in /dev/dri has that number",
+    ))
+}
+
 /// How a buffer of a surface is shown.
 struct View {
     /// The part of the buffer that is the window, in buffer pixels.
@@ -500,6 +580,11 @@ impl ServerState {
             gpu_ids: HashMap::new(),
             gpu_sent: HashSet::new(),
             next_gpu: 0,
+            syncobj: None,
+            syncobj_tried: false,
+            releases: HashMap::new(),
+            waits: HashMap::new(),
+            next_wait: 0,
             handle,
             windows: Vec::new(),
             next_window: 1,
@@ -585,6 +670,19 @@ impl ServerState {
             Err(_) => return,
         };
         for key in gone {
+            // Commits of its that wait on an acquire point never will:
+            // their sources go (its timelines may never be signalled).
+            let waits: Vec<u64> = self
+                .waits
+                .iter()
+                .filter(|(_, (client, _))| *client == key)
+                .map(|(&n, _)| n)
+                .collect();
+            for n in waits {
+                if let Some((_, token)) = self.waits.remove(&n) {
+                    self.handle.remove(token);
+                }
+            }
             // A window whose destruction was not reported still closes.
             let ids: Vec<WindowId> = self
                 .windows
@@ -603,6 +701,15 @@ impl ServerState {
     fn client_key(&self, surface: &WlSurface) -> Option<ClientKey> {
         let client = self.dh.get_client(surface.id()).ok()?;
         client.get_data::<ClientState>().map(|c| c.key)
+    }
+
+    /// Whether `surface`'s client was cut off (a protocol error) and is
+    /// waiting to be cleaned up.
+    fn cut_off(&self, surface: &WlSurface) -> bool {
+        let Some(key) = self.client_key(surface) else {
+            return true;
+        };
+        self.gone.lock().is_ok_and(|gone| gone.contains(&key))
     }
 
     fn index_of(&self, surface: &WlSurface) -> Option<usize> {
@@ -632,6 +739,7 @@ impl ServerState {
                 layouts,
             } => self.offer_dmabuf(render_node, layouts),
             ToFloor::Release(id) => {
+                self.signal_releases(id);
                 if let Some(buffer) = self.gpu.get(&id) {
                     buffer.release();
                 }
@@ -973,17 +1081,19 @@ impl ServerState {
 
     /// Send Live GPU `buffer`, committed on `surface` by `window`: its
     /// number, its plane the first time, and how it is shown. It is not
-    /// released: Live says when it is done with it.
-    fn show_gpu(&mut self, surface: &WlSurface, window: WindowId, buffer: &WlBuffer) {
-        let Ok(dmabuf) = get_dmabuf(buffer) else {
-            return;
-        };
+    /// released: Live says when it is done with it. Returns its number
+    /// when it was sent.
+    fn show_gpu(
+        &mut self,
+        surface: &WlSurface,
+        window: WindowId,
+        buffer: &WlBuffer,
+    ) -> Option<u64> {
+        let dmabuf = get_dmabuf(buffer).ok()?;
         let size = dmabuf.size();
         let format = dmabuf.format();
         let opaque = matches!(format.code, Fourcc::Xrgb8888 | Fourcc::Xbgr8888);
-        let Some(view) = view_at(surface, (size.w, size.h), opaque) else {
-            return;
-        };
+        let view = view_at(surface, (size.w, size.h), opaque)?;
         let id = match self.gpu_ids.get(&buffer.id()) {
             Some(&id) => id,
             None => {
@@ -1004,7 +1114,7 @@ impl ServerState {
             let (Some(fd), Some(offset), Some(stride)) =
                 (fd, dmabuf.offsets().next(), dmabuf.strides().next())
             else {
-                return;
+                return None;
             };
             self.gpu_sent.insert(id);
             Some(DmabufPlane {
@@ -1035,6 +1145,83 @@ impl ServerState {
                 opaque,
             },
         });
+        Some(id)
+    }
+
+    /// Keep `release`, the release point of a commit of GPU buffer `id`
+    /// that Live was sent, until Live gives the buffer back.
+    fn keep_release(&mut self, id: u64, release: Option<DrmSyncPoint>) {
+        let Some(release) = release else {
+            return;
+        };
+        let kept = self.releases.entry(id).or_default();
+        kept.push(release);
+        if kept.len() > MAX_RELEASES {
+            signal(Some(kept.remove(0)));
+        }
+    }
+
+    /// Signal every release point kept for GPU buffer `id`, and forget
+    /// them.
+    fn signal_releases(&mut self, id: u64) {
+        for point in self.releases.remove(&id).unwrap_or_default() {
+            signal(Some(point));
+        }
+    }
+
+    /// Offer `linux-drm-syncobj-v1` on render node `dev` (a `dev_t`), if
+    /// its device can wait on a point with an eventfd; otherwise clients
+    /// keep implicit sync.
+    fn offer_syncobj(&mut self, dev: u64) {
+        if std::mem::replace(&mut self.syncobj_tried, true) {
+            return;
+        }
+        let file = match open_device(dev) {
+            Ok(file) => file,
+            Err(e) => {
+                tracing::info!("floor server: no explicit sync (render node: {e})");
+                return;
+            }
+        };
+        let device = DrmDeviceFd::new(DeviceFd::from(OwnedFd::from(file)));
+        if !supports_syncobj_eventfd(&device) {
+            tracing::info!("floor server: no explicit sync (no syncobj eventfd)");
+            return;
+        }
+        self.syncobj = Some(DrmSyncobjState::new::<ServerState>(&self.dh, device));
+    }
+
+    /// Block the commit pending on `surface` until `point` is signalled.
+    /// False when it cannot wait on it.
+    fn wait_for_point(&mut self, surface: &WlSurface, point: &DrmSyncPoint) -> bool {
+        let (Some(client), Some(key)) = (surface.client(), self.client_key(surface)) else {
+            return false;
+        };
+        let (blocker, source) = match point.generate_blocker() {
+            Ok(made) => made,
+            Err(e) => {
+                tracing::debug!("floor server: cannot wait on an acquire point: {e}");
+                return false;
+            }
+        };
+        self.next_wait += 1;
+        let n = self.next_wait;
+        let inserted = self.handle.insert_source(source, move |(), _, data| {
+            data.state.waits.remove(&n);
+            let dh = data.state.dh.clone();
+            data.state
+                .client_compositor_state(&client)
+                .blocker_cleared(&mut data.state, &dh);
+            Ok(())
+        });
+        match inserted {
+            Ok(token) => {
+                self.waits.insert(n, (key, token));
+                add_blocker(surface, blocker);
+                true
+            }
+            Err(_) => false,
+        }
     }
 
     /// Offer `linux-dmabuf-v1` with `layouts` on `render_node` (the
@@ -1061,6 +1248,7 @@ impl ServerState {
                     .create_global_with_default_feedback::<ServerState>(&self.dh, &feedback);
                 self.dmabuf_global = Some(global);
                 self.layouts = layouts.into_iter().collect();
+                self.offer_syncobj(render_node);
             }
             Err(e) => tracing::warn!("floor server: no dmabuf feedback: {e}"),
         }
@@ -1127,10 +1315,12 @@ impl ServerState {
             (),
             |_, _, ()| TraversalAction::DoChildren(()),
             |surface, states, ()| {
-                if surface != root
-                    && let (Some(BufferAssignment::NewBuffer(buffer)), _) = commit_of(states)
-                {
-                    buffer.release();
+                if surface != root {
+                    let release = release_of(states);
+                    if let (Some(BufferAssignment::NewBuffer(buffer)), _) = commit_of(states) {
+                        buffer.release();
+                    }
+                    signal(release);
                 }
             },
             |_, _, ()| true,
@@ -1213,20 +1403,49 @@ impl CompositorHandler for ServerState {
     }
 
     fn new_surface(&mut self, surface: &WlSurface) {
-        // A GPU buffer is used once the client's GPU finished drawing it
-        // (implicit sync: its file polls readable then); until then the
-        // commit waits.
+        // A GPU buffer is used once the client's GPU finished drawing it;
+        // until then the commit waits. With explicit sync the commit's
+        // acquire point says when (it is signalled); without, its file
+        // polls readable then (implicit sync).
         add_pre_commit_hook::<Self, _>(surface, |state, _dh, surface| {
-            let dmabuf = with_states(surface, |states| {
+            let (dmabuf, acquire, unsynced) = with_states(surface, |states| {
                 let mut attributes = states.cached_state.get::<SurfaceAttributes>();
-                match attributes.pending().buffer.as_ref() {
-                    Some(BufferAssignment::NewBuffer(buffer)) => get_dmabuf(buffer).cloned().ok(),
+                let buffer = match attributes.pending().buffer.as_ref() {
+                    Some(BufferAssignment::NewBuffer(buffer)) => Some(buffer.clone()),
                     _ => None,
-                }
+                };
+                let dmabuf = buffer.as_ref().and_then(|b| get_dmabuf(b).cloned().ok());
+                let mut points = states.cached_state.get::<DrmSyncobjCachedState>();
+                let pending = points.pending();
+                let acquire = pending.acquire_point.clone();
+                let no_points = acquire.is_none() && pending.release_point.is_none();
+                // A surface with explicit sync must have both points with
+                // every buffer (Smithay checks the other cases).
+                let unsynced = if buffer.is_some() && no_points {
+                    states
+                        .data_map
+                        .get::<RefCell<Option<WpLinuxDrmSyncobjSurfaceV1>>>()
+                        .and_then(|cell| cell.try_borrow().ok().and_then(|s| s.clone()))
+                } else {
+                    None
+                };
+                (dmabuf, acquire, unsynced)
             });
+            if let Some(syncobj) = unsynced {
+                syncobj.post_error(
+                    SyncobjError::NoAcquirePoint,
+                    "a buffer without an acquire point",
+                );
+                return;
+            }
             let Some(dmabuf) = dmabuf else {
                 return;
             };
+            if let Some(acquire) = acquire
+                && state.wait_for_point(surface, &acquire)
+            {
+                return;
+            }
             let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ) else {
                 // Already done.
                 return;
@@ -1248,10 +1467,16 @@ impl CompositorHandler for ServerState {
     }
 
     fn commit(&mut self, surface: &WlSurface) {
+        if self.cut_off(surface) {
+            // A protocol error in this commit (Smithay applies it all the
+            // same): nothing of it is shown.
+            return;
+        }
         let root = root_of(surface);
         Self::release_children(&root);
         let Some(index) = self.index_of(&root) else {
             // A popup or a surface with no role: its picture is not shown.
+            signal(with_states(&root, release_of));
             if let (Some(BufferAssignment::NewBuffer(buffer)), _) = take_commit(&root) {
                 buffer.release();
             }
@@ -1277,26 +1502,34 @@ impl CompositorHandler for ServerState {
             }
         }
         let (assignment, damage) = take_commit(&root);
+        // Kept with a GPU buffer Live was sent; any other is signalled
+        // at once (the buffer is read or let go now).
+        let release = with_states(&root, release_of);
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
                 let w = &mut self.windows[index];
                 w.gpu = Some(buffer.clone());
                 let id = w.id;
                 if !w.mapped {
-                    let Ok(dmabuf) = get_dmabuf(&buffer) else {
-                        return;
-                    };
-                    let size = dmabuf.size();
-                    let Some(view) = view_at(&root, (size.w, size.h), false) else {
+                    let view = get_dmabuf(&buffer)
+                        .ok()
+                        .map(|d| d.size())
+                        .and_then(|size| view_at(&root, (size.w, size.h), false));
+                    let Some(view) = view else {
+                        signal(release);
                         return;
                     };
                     self.windows[index].mapped = true;
                     let opened = self.opened(index, view.logical);
                     self.out.send(opened);
                 }
-                self.show_gpu(&root, id, &buffer);
+                match self.show_gpu(&root, id, &buffer) {
+                    Some(number) => self.keep_release(number, release),
+                    None => signal(release),
+                }
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
+                signal(release);
                 let w = &mut self.windows[index];
                 w.gpu = None;
                 if w.lent.is_some() {
@@ -1316,6 +1549,7 @@ impl CompositorHandler for ServerState {
                 buffer.release();
             }
             Some(BufferAssignment::Removed) => {
+                signal(release);
                 let w = &mut self.windows[index];
                 w.gpu = None;
                 if let Some((buffer, _)) = w.held.take() {
@@ -1328,7 +1562,7 @@ impl CompositorHandler for ServerState {
                     self.out.send(FromFloor::Closed(w.id));
                 }
             }
-            None => {}
+            None => signal(release),
         }
     }
 }
@@ -1481,6 +1715,9 @@ delegate_fractional_scale!(ServerState);
 impl BufferHandler for ServerState {
     fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
         if let Some(id) = self.gpu_ids.remove(&buffer.id()) {
+            // No commit will name it again: its client may have its
+            // memory back (what Live made of it stays its own).
+            self.signal_releases(id);
             self.gpu.remove(&id);
             self.gpu_sent.remove(&id);
             self.out.send(FromFloor::Forget(id));
@@ -1518,6 +1755,13 @@ impl DmabufHandler for ServerState {
     }
 }
 delegate_dmabuf!(ServerState);
+
+impl DrmSyncobjHandler for ServerState {
+    fn drm_syncobj_state(&mut self) -> Option<&mut DrmSyncobjState> {
+        self.syncobj.as_mut()
+    }
+}
+delegate_drm_syncobj!(ServerState);
 delegate_viewporter!(ServerState);
 
 impl XdgDecorationHandler for ServerState {
