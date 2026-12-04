@@ -346,8 +346,8 @@ whole when hovered; a dot before the title marks a window asking for
 attention.
 
 Keys use Alt, Option on a Mac keyboard (`mod`), on macOS and Linux alike;
-Super stays with the desktop Live runs in. mod+Enter opens
-another window, mod+F fills or restores, mod+Q closes, mod+arrows move the
+Super stays with the desktop Live runs in. mod+Space opens the launcher
+(below), mod+Enter opens another window, mod+F fills or restores, mod+Q closes, mod+arrows move the
 focus to the nearest window that way, mod+Shift+arrows move the window,
 mod+Tab and mod+Shift+Tab cycle, mod+Ctrl+Left/Right take a half,
 mod+Ctrl+U/I/J/K a quarter and mod+Ctrl+C the centre. mod+Ctrl+Shift+Right
@@ -407,6 +407,18 @@ Live asks the app, which may ask you first. Not yet: popups (menus of GTK
 apps close at once), the pictures of subsurfaces, the app's own cursor,
 clipboard, XWayland, scales other than 1, and GPU buffers (apps fall back
 to shared memory).
+
+### The launcher
+
+mod+Space opens a search over your apps (their `.desktop` files in
+`~/.local/share/applications` and `/usr/share/applications`), floating near
+the top. Type to filter, Up and Down to choose, Enter to launch, Escape (or
+mod+Space, or a click outside) to close. With nothing typed the apps you
+opened last come first; they are kept in
+`~/.local/state/livspeil/launcher.toml`. Apps start only in nested Live
+(`make nested`, Linux), on the shown workspace; terminal apps (htop) open in
+foot. In augmented Live the launcher lists your apps but starts none: they
+would open on the desktop Live runs in.
 
 ## Try the gallery
 

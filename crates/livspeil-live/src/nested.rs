@@ -72,6 +72,33 @@ impl Children {
         self.0.borrow_mut().0.push(child);
         Ok(())
     }
+
+    /// Start the program `argv[0]` with the arguments after it, not through
+    /// a shell, as a client of the socket `socket`, as [`Children::spawn`]
+    /// does; its input is empty. Programs that have ended are let go
+    /// first.
+    ///
+    /// # Errors
+    /// When `argv` is empty or the program cannot be started.
+    pub fn spawn_args(&mut self, argv: &[String], socket: &str) -> std::io::Result<()> {
+        let Some((program, args)) = argv.split_first() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "no program to start",
+            ));
+        };
+        let running = &mut self.0.borrow_mut().0;
+        running.retain_mut(|c| !matches!(c.try_wait(), Ok(Some(_))));
+        let child = std::process::Command::new(program)
+            .args(args)
+            .env("WAYLAND_DISPLAY", socket)
+            .env_remove("WAYLAND_SOCKET")
+            .env_remove("DISPLAY")
+            .stdin(std::process::Stdio::null())
+            .spawn()?;
+        running.push(child);
+        Ok(())
+    }
 }
 
 impl Drop for Running {

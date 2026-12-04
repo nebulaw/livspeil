@@ -6,7 +6,7 @@ SPDX-License-Identifier: CC-BY-4.0
 # Desktop test plan
 
 Every case of the desktop (`specs/livspeil-desk-spec-v0.md`): what a person
-or a program does, and what must happen. Each case has an id. Cases A to J,
+or a program does, and what must happen. Each case has an id. Cases A to K,
 N and Z are automated; the test of a case starts with its id
 (`a03_…`, `j12_…`). Section M is for the owner, in a real window, because
 it is about how it feels.
@@ -27,7 +27,9 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-desk/tests/rules.rs`      | I                        |
 | `crates/livspeil-desk/tests/invariants.rs` | Z                        |
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
-| `crates/livspeil-live/tests/goldens.rs`    | J50 (pictures)           |
+| `crates/livspeil-live/tests/goldens.rs`    | J50, K10 (pictures)      |
+| `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
+| `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N64 (the Floor; N56 to N62 and N64 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N37 (nested Live; N36 and N37 on this machine's GPU) |
 
@@ -264,6 +266,34 @@ can tell it from the window; workspace groups are `workspace:<n>`. J17 was
 rewritten with the owner's change to Reduce Motion (2026-12-03): before, it
 expected no fading at all.
 
+## K. The launcher
+
+The launcher of slice S1 (`specs/livspeil-desk-spec-v0.md`), headless.
+The tests' desktop has two windows ("Keys", focused, which records the
+keys it gets, and "Other") and four apps from desktop entries: Alacritty
+and Foot (generic name Terminal), Firefox (`Exec=firefox --new-window %u`)
+and htop (`Terminal=true`).
+
+| Id  | Situation | Expected |
+| --- | --------- | -------- |
+| K01 | mod+Space, with htop and Foot launched last | Open, the keyboard in its query field; htop, Foot, then the others by name; centred, a fifth of the way down; no title, no note; the desktop's focus unchanged |
+| K02 | Type "term", then "inal", erase it, type "fx", then "zz", then Enter | Alacritty and Foot at once; still; all four; Firefox; "No app matches", and Enter keeps it open and starts nothing |
+| K03 | Down, Down, Up, Enter; then mod+Space, type "htop", Enter | The hook is given `firefox --new-window` (field code gone) and it closes; Firefox is first next time; htop is given as `foot -e htop`; the recents are htop, Firefox |
+| K04 | Type, Down, Escape; then a key | It closes, nothing starts, the keyboard is back where it was, the same window focused; the window got none of the launcher's keys and gets the next one; opening again starts with an empty query |
+| K05 | mod+Space twice; then open and press on another window | Toggles closed; the press closes it and does not reach the window (the focus stays); desktop keys work again |
+| K06 | No hook (augmented Live): open, Enter | Lists the apps with the note "Apps start only in nested Live"; Enter closes, starts nothing, remembers nothing, and a notice says "Apps start only in nested Live (make nested)" |
+| K07 | The hook fails | A notice "App not started", "Foot: <the error>"; nothing remembered |
+| K08 | Open, then Escape, frame by frame | Grows from 97% and fades in over about 150 ms, never above 100%; fades out (to 97%) in about 100 ms, faster than it came; gone after the leave time |
+| K09 | Type and Enter two frames after mod+Space, while it still fades in; Reduce Motion on | The app starts at once; under Reduce Motion it is seen only at its full size, fading |
+| K10 | Goldens (`tests/goldens.rs`): open with nothing typed and two recent apps; open in augmented Live with "te" typed and the second row selected | The pictures (`goldens/launcher-recent.png`, `goldens/launcher-query.png`) match |
+| K20 | Desktop entries: names, generic names, keywords, `Terminal`, escapes, spaces around `=`, localised keys and other groups | Read as written; `Name[de]` and `[Desktop Action]` keys ignored |
+| K21 | Entries not offered: no group, not `Type=Application`, `Hidden`, `NoDisplay`, `OnlyShowIn` without Livspeil, `NotShowIn=Livspeil`, no name, no `Exec`, an `Exec` of only field codes, a bad `Exec` | Each skipped with its reason; broken lines and garbage never panic |
+| K22 | `Exec` field codes and quoting | `%f %F %u %U %i %c %k` (and the deprecated ones) go, an argument of only codes goes, `%%` is `%`; quoted arguments with `\"`, `` \` ``, `\$`, `\\` read as the spec says; an unclosed quote or unknown code is an error |
+| K23 | Folders: the same id in the person's and the system's folder, a hidden entry hiding a system one, a subfolder, a binary file, a 70 KB file, files that are not `.desktop`, `TryExec` of a missing and of an installed program | The earlier folder wins (even hidden); `kde/konsole.desktop` is `kde-konsole.desktop`; the broken ones are skipped; only the installed `TryExec` shows; sorted by name |
+| K24 | `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `XDG_STATE_HOME`: unset, set, relative | Defaults `~/.local/share`, `/usr/local/share:/usr/share`, `~/.local/state`; relative paths ignored; folders listed once |
+| K25 | Matching: an exact name, a name's start, a word's start, a generic name or keyword, letters in order; recency | In that order; ties by recency, then name; a recent app never jumps over a better match; case ignored |
+| K26 | Recents file: none, written, read back, odd characters, more than 32, broken files, a folder that cannot be made | Empty; most recent first without repeats; kept; at most 32; a broken file is no recents and is replaced; writing fails quietly |
+
 ## N. Nested: real Wayland clients (Linux)
 
 Real clients (the Floor's test client, `floor-test-client`) over socket
@@ -431,6 +461,9 @@ build: `cargo run --release -p livspeil-live` (M28 to M44:
 | M42 | `--spawn alacritty`; type, scroll a long file; watch `top`                                    | Alacritty draws on the GPU now: its CPU use is a fraction of before; no flicker, no torn or half-drawn frames |  |
 | M43 | `--spawn "vkcube --wsi wayland"` (vulkan-tools)                                                 | A spinning cube, smooth; the terminal it was started from names the NVIDIA GPU, not llvmpipe |  |
 | M44 | A GTK 4 app (`gtk4-demo`) and resize it                                                        | It draws on the GPU; its own shadows are cut off (only the window is shown); resizing as in M40 |  |
+| M45 | `make nested SPAWN=`: Alt+Space, type "foot", Enter; again for "alacritty"                       | The launcher opens at once near the top over the windows; your apps are listed; foot and alacritty open in Live on the shown workspace, focused |  |
+| M46 | Alt+Space: type fast and press Enter at once; Escape; Alt+Space twice; a click outside; arrows through the list | Nothing typed is lost; the fade and growth feel short, the close quicker, never a bounce; the keyboard goes back to the window you were in, which does not think Alt is still held |  |
+| M47 | A terminal app (htop) from the launcher; reopen the launcher; quit and start Live again           | htop opens inside foot; the apps you opened last are first, also after a restart (`~/.local/state/livspeil/launcher.toml`) |  |
 
 Follow-up to the notes above (2026-12-03):
 

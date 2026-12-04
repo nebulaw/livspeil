@@ -4,12 +4,14 @@
 //! `livspeil-live`: Live Mode in a window (`specs/livspeil-desk-spec-v0.md`).
 //! Augmented (the default): one empty window to begin with; mod+Enter opens
 //! more. Nested (`--nested`, Linux): real Wayland clients on Live's own
-//! socket, served by the Floor.
+//! socket, served by the Floor; the launcher (mod+Space) starts apps there.
+//! Augmented, the launcher lists apps and starts none.
 
 use std::process::ExitCode;
 
 use livspeil_desk::{Launch, Rect};
-use livspeil_live::{Blank, Live, RULES_TAG, load_rules, mount, rules_changed, rules_path};
+use livspeil_live::launcher::{Recents, recents_path};
+use livspeil_live::{Blank, Live, RULES_TAG, apps, load_rules, mount, rules_changed, rules_path};
 use livspeil_ui_core::{App, KEYMAP_FILE};
 use livspeil_ui_host_winit::frame_stats::default_log_path;
 use livspeil_ui_host_winit::{
@@ -113,6 +115,12 @@ fn main() -> ExitCode {
         eprintln!("livspeil-live: {e}");
     }
     let mounted = mount(&mut app, &env, live, inset);
+    // The launcher's apps and the ones opened last (a missing or bad
+    // recents file is no recents).
+    mounted.launcher.set_apps(&app, apps::installed());
+    if let Some(path) = recents_path(|k| std::env::var(k).ok()) {
+        mounted.launcher.set_recents(&app, Recents::load(path));
+    }
 
     // Frame times on the real GPU: F3 shows them, F4 writes the log;
     // `LIVSPEIL_HUD=1` starts with them shown.
@@ -207,6 +215,11 @@ fn nested(
     // They start once the window's GPU is known (see `start_when_ready`).
     let children = Children::default();
     nested.start_when_ready(spawn.to_vec(), children.clone());
+    // The launcher starts apps as clients of the socket too.
+    let launched = children.clone();
+    mounted
+        .launcher
+        .set_hook(app, move |argv| launched.clone().spawn_args(argv, &socket));
     let options = options
         .surfaces(nested.pictures())
         .on_wake(&waker, move |app| nested.pump(app));

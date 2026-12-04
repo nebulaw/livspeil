@@ -106,6 +106,10 @@ impl Dialog {
     pub fn new(env: &Env, title: impl Into<SharedString>) -> Self;
     /// Attach to the window's top edge instead of floating in the center.
     pub fn sheet(mut self) -> Self;
+    /// Float `top` px below the window's top edge, as a search panel does (a launcher): the title is not drawn (it still names the dialog for assistive technology), the scrim is clear but still takes presses, and the panel fades in growing from 97...
+    pub fn floating(mut self, top: f32) -> Self;
+    /// [`Dialog::floating`] for a dialog already made.
+    pub fn set_floating(&mut self, top: f32);
     /// Explanatory text under the title (wraps).
     pub fn message(mut self, m: impl Into<SharedString>) -> Self;
     /// Custom content of `height` px between the message and the buttons.
@@ -775,6 +779,14 @@ impl Picker {
         placeholder: impl Into<SharedString>,
         nothing: impl Into<SharedString>,
     );
+    /// Float near the top of the window, `top` px below its edge, as a launcher does ([`Dialog::floating`]): no title drawn, a clear scrim (a press on it closes the picker), a short fade and scale.
+    pub fn float_at_top(self, app: &mut App, top: f32);
+    /// Show `rows` rows at once (at least one; 9 unless set); more scroll.
+    pub fn set_rows(self, app: &mut App, rows: usize);
+    /// A line of secondary text under the list (`""`: none).
+    pub fn set_note(self, app: &mut App, note: impl Into<SharedString>);
+    /// The action `action` closes the picker too while it has the keyboard: bind it to the key that opens it, and that key toggles.
+    pub fn close_on(self, app: &mut App, action: &'static str);
     /// Open with an empty query and the keyboard in it.
     pub fn open(self, app: &mut App);
     /// Close without choosing.

@@ -296,6 +296,8 @@ and Super (Linux compositors such as Hyprland) for itself.
 | `desk.cycle` / `desk.cycle_back` | mod + Tab / mod + shift + Tab |
 | `desk.resize.wider` / `desk.resize.narrower` | mod + ctrl + shift + Right / Left (the right edge, 64 px) |
 | `desk.resize.taller` / `desk.resize.shorter` | mod + ctrl + shift + Down / Up (the bottom edge, 64 px) |
+| `desk.launcher` (open or close the launcher, slice S1) | mod + Space |
+| `desk.launch` (a blank test window) | mod + Enter |
 
 Holding a key repeats only focus moves, moves (`desk.move.*`), resizes
 and `desk.workspace.next` / `prev`; every other action happens once per
@@ -488,6 +490,56 @@ One piece of work each, on `main` when the checks pass.
   drew a protocol error is shown, and a commit waiting on a point goes
   with its client. Not done: Live's own GPU fence exported into the
   release point (the CPU signals it after Live's GPU work is done).
+- **S1: the launcher.** Built (2026-12-05), step 2.2 of the hub's desktop
+  plan. mod+Space (`desk.launcher`, once per press) opens a search over
+  the installed apps, floating near the top of the desktop above the
+  windows (centred, a fifth of the way down, 460 px wide, eight rows of
+  40 px; more scroll). It is the widget `Picker` made to float
+  (`Picker::float_at_top`, `Dialog::floating`): no title drawn, a clear
+  scrim that still takes presses, opening in 150 ms (fade, and scale from
+  97%), closing in 100 ms (fade), eased tweens that never overshoot;
+  under Reduce Motion only the fades stay. Typing filters at once, Up and
+  Down (Page Up and Down) move the selection, Enter launches it, Escape,
+  mod+Space again or a press outside close it (the press reaches nothing
+  under it), and the keyboard goes back to where it was; the desktop's
+  focus never moves. Keys and typing work from the first frame it is
+  shown, while it fades in. Desktop keys do not act while it is open.
+  Apps (`apps.rs`): desktop entries (XDG Desktop Entry 1.5) under
+  `$XDG_DATA_HOME/applications` (default `~/.local/share`) then each of
+  `$XDG_DATA_DIRS` (default `/usr/local/share:/usr/share`), subfolders
+  included (id `kde-foo.desktop` for `kde/foo.desktop`); the first folder
+  with an id wins, even when its entry is hidden or broken. Offered:
+  `Type=Application` with a `Name` and an `Exec`, not `Hidden` or
+  `NoDisplay`, `TryExec` installed if given, and `OnlyShowIn` /
+  `NotShowIn` respected for the desktop name `Livspeil`. Read: `Name`,
+  `GenericName`, `Keywords`, `Exec` (string escapes, then the spec's
+  quoting; field codes removed, an argument of only codes dropped, `%%`
+  is `%`; an unknown code or an open quote skips the entry), `Terminal`.
+  Files are untrusted: not UTF-8, over 64 KB, past 8192 files or four
+  folders deep are skipped. Localised keys and icons are not read yet.
+  Matching (`launcher::rank`): an exact name, then a name starting with
+  the query, a word of the name starting with it, the generic name or a
+  keyword (or a word of them) starting with it, the query's letters in
+  order in the name, then in the generic name; ties by recency, then by
+  name. With nothing typed, the apps launched last come first, then all
+  by name. Recents: `$XDG_STATE_HOME/livspeil/launcher.toml` (default
+  `~/.local/state`), `recent = [ids]`, most recent first, at most 32,
+  written through a file beside it; a missing or broken file is no
+  recents. Launching: Live decides nothing about starting a program; the
+  launcher gives the command (`Exec`, inside `foot -e` when `Terminal`)
+  to a hook its runner sets (`Launcher::set_hook`). Nested Live starts
+  it as a client of its socket (`Children::spawn_args`: no shell,
+  `WAYLAND_DISPLAY` set, the parent's display removed, empty input,
+  ended programs reaped); session Live will do the same. Augmented Live
+  sets no hook: the launcher lists apps with the note "Apps start only in
+  nested Live" and Enter starts nothing (a notice says so). A failed start
+  is a notice. The app's window opens on the shown workspace, as every new
+  window does. Rows show the name and the generic name (or the program).
+  Not yet: icons, localised names, desktop actions, `DBusActivatable`
+  apps without `Exec`, watching the folders for new apps (they are read
+  when Live starts), and telling the focused app it lost the keyboard
+  while the launcher is open (it sees mod pressed and not released until
+  its next key or pointer input, which carries Live's modifiers).
 
 - **L1: one window.** `livspeil-desk` with surfaces, the default layers,
   focus, the command bus and policy, tested headless. In the app, one

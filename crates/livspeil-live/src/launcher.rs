@@ -1,0 +1,600 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The app launcher (desk spec, slice S1): mod+Space opens a search over
+//! the installed apps ([`crate::apps`]) floating near the top of the
+//! desktop, above the windows.
+//!
+//! Typing filters at once ([`rank`]); with nothing typed, the apps opened
+//! last come first ([`Recents`]). Up and Down move the selection, Enter
+//! launches it, Escape, mod+Space or a press outside close it, and the
+//! keyboard goes back to where it was. It is the widget [`Picker`] made
+//! to float ([`Picker::float_at_top`]).
+//!
+//! Live does not start programs itself: whoever runs it sets a hook
+//! ([`Launcher::set_hook`]) that is given the command. Nested Live starts
+//! it as a client of its socket; augmented Live has no hook, so the
+//! launcher lists apps but says that they start only in nested Live, and
+//! launches nothing (a real app would open on the desktop Live runs in).
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use livspeil_ui_core::{App, Model};
+use livspeil_ui_widgets::{Env, Picker, PickerItem};
+
+use crate::apps::AppEntry;
+use crate::keys;
+use crate::live::{Live, Notice, Topic};
+
+/// The terminal a `Terminal=true` app runs in, with its argument before
+/// the app's command.
+pub const TERMINAL: [&str; 2] = ["foot", "-e"];
+
+/// Rows shown at once; more scroll.
+const ROWS: usize = 8;
+
+/// How many recent apps are remembered.
+const KEEP: usize = 32;
+
+/// The largest recents file read.
+const MAX_RECENTS_FILE: u64 = 256 * 1024;
+
+/// What the launcher says when there is no hook.
+const NOT_HERE: &str = "Apps start only in nested Live";
+
+/// Starts a command: given the program and its arguments.
+pub type LaunchHook = Rc<dyn Fn(&[String]) -> std::io::Result<()>>;
+
+/// The command that starts `app`: its `Exec`, inside [`TERMINAL`] when it
+/// runs in a terminal.
+#[must_use]
+pub fn command(app: &AppEntry) -> Vec<String> {
+    let mut argv = Vec::with_capacity(app.exec.len() + 2);
+    if app.terminal {
+        argv.extend(TERMINAL.iter().map(|s| (*s).to_owned()));
+    }
+    argv.extend(app.exec.iter().cloned());
+    argv
+}
+
+/// How well `app` matches `query` (lower first), if it does. The query is
+/// lowercased and trimmed, and not empty.
+///
+/// 0: the name is the query. 1: the name starts with it. 2: a word of the
+/// name starts with it ("code" in "Visual Studio Code"). 3: the generic
+/// name or a keyword starts with it, or a word of them does. 4: its
+/// letters are in the name in order ("vsc", "frfx"). 5: they are in the
+/// generic name in order.
+fn tier(app: &AppEntry, query: &str) -> Option<u8> {
+    let name = app.name.to_lowercase();
+    if name == query {
+        return Some(0);
+    }
+    if name.starts_with(query) {
+        return Some(1);
+    }
+    if word_start(&name, query) {
+        return Some(2);
+    }
+    let generic = app.generic_name.to_lowercase();
+    let starts = |field: &str| field.starts_with(query) || word_start(field, query);
+    if starts(&generic) || app.keywords.iter().any(|k| starts(&k.to_lowercase())) {
+        return Some(3);
+    }
+    let letters: String = query.chars().filter(|c| !c.is_whitespace()).collect();
+    if subsequence(&name, &letters) {
+        return Some(4);
+    }
+    if subsequence(&generic, &letters) {
+        return Some(5);
+    }
+    None
+}
+
+/// Whether `query` is in `text` where a word starts (after a character
+/// that is not a letter or digit).
+fn word_start(text: &str, query: &str) -> bool {
+    text.match_indices(query).any(|(at, _)| {
+        text[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric())
+    })
+}
+
+/// Whether the characters of `letters` are in `text` in order.
+fn subsequence(text: &str, letters: &str) -> bool {
+    let mut chars = text.chars();
+    letters.chars().all(|l| chars.any(|c| c == l))
+}
+
+/// The indices of the `apps` that `query` finds, best first.
+///
+/// With an empty query: every app, the `recent` ones first (most recent
+/// first), then the rest by name. Otherwise those that match (see the
+/// tiers of the match), better tiers first; within a tier recent apps
+/// first, then by name.
+#[must_use]
+pub fn rank(apps: &[AppEntry], query: &str, recent: &[String]) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    let recency = |app: &AppEntry| {
+        recent
+            .iter()
+            .position(|id| *id == app.id)
+            .unwrap_or(usize::MAX)
+    };
+    let mut found: Vec<(u8, usize, String, usize)> = apps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, app)| {
+            let tier = if query.is_empty() {
+                0
+            } else {
+                tier(app, &query)?
+            };
+            Some((tier, recency(app), app.name.to_lowercase(), i))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(.., i)| i).collect()
+}
+
+/// The apps launched last, kept in a file between runs (best effort: a
+/// file that is missing or cannot be read is no recents, one that cannot
+/// be written is left as it was).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recents {
+    path: Option<PathBuf>,
+    ids: Vec<String>,
+}
+
+impl Recents {
+    /// Recents in memory only, most recent first.
+    #[must_use]
+    pub fn new(ids: Vec<String>) -> Self {
+        let mut r = Recents { path: None, ids };
+        r.ids.truncate(KEEP);
+        r
+    }
+
+    /// The recents kept in the file at `path` (see [`recents_path`]);
+    /// launches are written back to it.
+    #[must_use]
+    pub fn load(path: PathBuf) -> Self {
+        let ids = read_recents(&path).unwrap_or_default();
+        Recents {
+            path: Some(path),
+            ids,
+        }
+    }
+
+    /// The desktop file ids, most recent first.
+    #[must_use]
+    pub fn ids(&self) -> &[String] {
+        &self.ids
+    }
+
+    /// `id` was launched: it comes first, and the file is written.
+    pub fn note(&mut self, id: &str) {
+        self.ids.retain(|i| i != id);
+        self.ids.insert(0, id.to_owned());
+        self.ids.truncate(KEEP);
+        if let Some(path) = &self.path
+            && let Err(e) = write_recents(path, &self.ids)
+        {
+            eprintln!("livspeil-live: {}: {e}", path.display());
+        }
+    }
+}
+
+/// Where the recents are kept: `livspeil/launcher.toml` under
+/// `$XDG_STATE_HOME` (default `~/.local/state`). `env` reads an
+/// environment variable.
+pub fn recents_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let absolute = |p: String| {
+        let p = PathBuf::from(p);
+        p.is_absolute().then_some(p)
+    };
+    let state = env("XDG_STATE_HOME").and_then(absolute).or_else(|| {
+        env("HOME")
+            .and_then(absolute)
+            .map(|h| h.join(".local/state"))
+    })?;
+    Some(state.join("livspeil").join("launcher.toml"))
+}
+
+/// The ids in a recents file: `recent = ["foot.desktop", ...]`.
+fn read_recents(path: &Path) -> Option<Vec<String>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut text = String::new();
+    file.take(MAX_RECENTS_FILE).read_to_string(&mut text).ok()?;
+    let table: toml::Table = text.parse().ok()?;
+    let list = table.get("recent")?.as_array()?;
+    let mut ids: Vec<String> = Vec::new();
+    for id in list.iter().filter_map(toml::Value::as_str) {
+        if !id.is_empty() && !ids.iter().any(|i| i == id) {
+            ids.push(id.to_owned());
+        }
+    }
+    ids.truncate(KEEP);
+    Some(ids)
+}
+
+/// Write the recents file, through a file beside it so a crash never
+/// leaves half of one.
+fn write_recents(path: &Path, ids: &[String]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut text =
+        String::from("# Apps opened from Live's launcher, most recent first.\nrecent = [\n");
+    for id in ids {
+        text.push_str("  \"");
+        text.push_str(&toml_escape(id));
+        text.push_str("\",\n");
+    }
+    text.push_str("]\n");
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// `s` as the inside of a TOML basic string.
+fn toml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// What the launcher offers, shared with the picker's callbacks.
+#[derive(Default)]
+struct Catalog {
+    apps: Vec<AppEntry>,
+    recents: Recents,
+    hook: Option<LaunchHook>,
+    /// The apps last offered, as indices into `apps`, in order.
+    shown: Vec<usize>,
+}
+
+/// The row of `app`: its name, and its generic name (or its program).
+fn item(app: &AppEntry) -> PickerItem {
+    let detail = if app.generic_name.is_empty() {
+        app.exec.first().cloned().unwrap_or_default()
+    } else {
+        app.generic_name.clone()
+    };
+    PickerItem::new(app.name.clone(), detail)
+}
+
+/// The launcher's state, held in a model so [`Launcher`] stays a handle.
+struct State {
+    catalog: Rc<RefCell<Catalog>>,
+}
+
+/// The app launcher of a mounted desktop ([`crate::Mounted::launcher`]).
+/// It starts with no apps and no hook: [`Launcher::set_apps`],
+/// [`Launcher::set_recents`] and [`Launcher::set_hook`] give it them.
+///
+/// Its query field is named `launcher-query`, its rows
+/// `launcher:<name>`, the line under them `launcher-note`.
+#[derive(Clone, Copy, Debug)]
+pub struct Launcher {
+    picker: Picker,
+    state: Model<State>,
+}
+
+impl Launcher {
+    /// The launcher of the desktop `live`.
+    pub(crate) fn new(app: &mut App, env: &Env, live: Model<Live>) -> Launcher {
+        let catalog = Rc::new(RefCell::new(Catalog::default()));
+        let source = {
+            let catalog = catalog.clone();
+            move |query: &str| {
+                let c = &mut *catalog.borrow_mut();
+                c.shown = rank(&c.apps, query, c.recents.ids());
+                c.shown.iter().map(|&i| item(&c.apps[i])).collect()
+            }
+        };
+        let on_pick = {
+            let catalog = catalog.clone();
+            move |picked: &PickerItem, app: &mut App| {
+                // Rows are made from the apps in order: the first one that
+                // looks like the row is it.
+                let found = {
+                    let c = catalog.borrow();
+                    c.shown
+                        .iter()
+                        .find(|&&i| item(&c.apps[i]) == *picked)
+                        .map(|&i| c.apps[i].clone())
+                };
+                if let Some(entry) = found {
+                    launch(&catalog, live, app, &entry);
+                }
+            }
+        };
+        let picker = Picker::new(app, env, "launcher", "Apps", source, on_pick);
+        picker.set_hints(app, "Search apps", "No app matches");
+        picker.set_rows(app, ROWS);
+        picker.close_on(app, keys::LAUNCHER);
+        let state = app.new_model(State { catalog });
+        Launcher { picker, state }
+    }
+
+    /// Offer `apps` (see [`crate::apps::installed`]).
+    pub fn set_apps(self, app: &App, apps: Vec<AppEntry>) {
+        let mut c = self.state.read(app).catalog.borrow_mut();
+        c.apps = apps;
+        c.shown.clear();
+    }
+
+    /// Put the apps launched last first, and remember launches there.
+    pub fn set_recents(self, app: &App, recents: Recents) {
+        self.state.read(app).catalog.borrow_mut().recents = recents;
+    }
+
+    /// The apps launched last, most recent first.
+    #[must_use]
+    pub fn recents(self, app: &App) -> Vec<String> {
+        self.state.read(app).catalog.borrow().recents.ids().to_vec()
+    }
+
+    /// Start chosen apps with `hook`, given the program and its arguments
+    /// ([`command`]). Without a hook the launcher starts nothing.
+    pub fn set_hook(self, app: &App, hook: impl Fn(&[String]) -> std::io::Result<()> + 'static) {
+        self.state.read(app).catalog.borrow_mut().hook = Some(Rc::new(hook));
+    }
+
+    /// Open it with an empty query and the keyboard in it.
+    pub fn open(self, app: &mut App) {
+        let hooked = self.state.read(app).catalog.borrow().hook.is_some();
+        self.picker
+            .set_note(app, if hooked { "" } else { NOT_HERE });
+        // Near the top, as a search panel: a fifth of the way down.
+        let top = (app.viewport().height * 0.2).round().max(24.0);
+        self.picker.float_at_top(app, top);
+        self.picker.open(app);
+    }
+
+    /// Close it without launching anything.
+    pub fn close(self, app: &mut App) {
+        self.picker.close(app);
+    }
+
+    /// Whether it is open.
+    #[must_use]
+    pub fn is_open(self, app: &App) -> bool {
+        self.picker.is_open(app)
+    }
+}
+
+/// Launch `entry` through the hook, or say why it cannot be.
+fn launch(catalog: &Rc<RefCell<Catalog>>, live: Model<Live>, app: &mut App, entry: &AppEntry) {
+    let hook = catalog.borrow().hook.clone();
+    let Some(hook) = hook else {
+        tell(live, app, None, format!("{NOT_HERE} (make nested)"));
+        return;
+    };
+    let argv = command(entry);
+    match hook(&argv) {
+        Ok(()) => {
+            catalog.borrow_mut().recents.note(&entry.id);
+            live.update(app, |l, cx| {
+                l.notify(Notice::Clear(Topic::Launcher));
+                cx.notify();
+            });
+        }
+        Err(e) => {
+            eprintln!("livspeil-live: cannot start {:?}: {e}", argv.join(" "));
+            tell(
+                live,
+                app,
+                Some("App not started"),
+                format!("{}: {e}", entry.name),
+            );
+        }
+    }
+}
+
+/// Show a notice about launching.
+fn tell(live: Model<Live>, app: &mut App, title: Option<&'static str>, text: String) {
+    live.update(app, |l, cx| {
+        l.notify(Notice::Show {
+            topic: Topic::Launcher,
+            title,
+            text,
+            sticky: false,
+        });
+        cx.notify();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(id: &str, name: &str, generic: &str, keywords: &[&str]) -> AppEntry {
+        AppEntry {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            generic_name: generic.to_owned(),
+            keywords: keywords.iter().map(|k| (*k).to_owned()).collect(),
+            exec: vec![name.to_lowercase()],
+            terminal: false,
+            try_exec: None,
+        }
+    }
+
+    fn apps() -> Vec<AppEntry> {
+        vec![
+            app("alacritty.desktop", "Alacritty", "Terminal", &["shell"]),
+            app(
+                "code.desktop",
+                "Visual Studio Code",
+                "Text Editor",
+                &["vscode"],
+            ),
+            app(
+                "firefox.desktop",
+                "Firefox",
+                "Web Browser",
+                &["internet", "www"],
+            ),
+            app("foot.desktop", "Foot", "Terminal", &["shell", "prompt"]),
+            app("footclient.desktop", "Foot Client", "Terminal", &[]),
+            app(
+                "gimp.desktop",
+                "GNU Image Manipulation Program",
+                "Image Editor",
+                &[],
+            ),
+            app("nautilus.desktop", "Files", "File Manager", &["folder"]),
+        ]
+    }
+
+    fn names(query: &str, recent: &[&str]) -> Vec<String> {
+        let apps = apps();
+        let recent: Vec<String> = recent.iter().map(|s| (*s).to_owned()).collect();
+        rank(&apps, query, &recent)
+            .into_iter()
+            .map(|i| apps[i].name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn an_empty_query_puts_recent_apps_first() {
+        assert_eq!(
+            names("", &[]),
+            [
+                "Alacritty",
+                "Files",
+                "Firefox",
+                "Foot",
+                "Foot Client",
+                "GNU Image Manipulation Program",
+                "Visual Studio Code"
+            ]
+        );
+        assert_eq!(
+            names("  ", &["foot.desktop", "gone.desktop", "code.desktop"])[..3],
+            ["Foot", "Visual Studio Code", "Alacritty"]
+        );
+    }
+
+    #[test]
+    fn names_before_words_before_other_fields_before_letters() {
+        // Exact, then starts with.
+        assert_eq!(names("foot", &[]), ["Foot", "Foot Client"]);
+        // A name starting with it, a word of a name, a generic name.
+        assert_eq!(names("fi", &[]), ["Files", "Firefox", "Foot Client"]);
+        assert_eq!(names("client", &[]), ["Foot Client"]);
+        assert_eq!(names("code", &[]), ["Visual Studio Code"]);
+        // Generic names and keywords.
+        assert_eq!(names("term", &[]), ["Alacritty", "Foot", "Foot Client"]);
+        assert_eq!(names("www", &[]), ["Firefox"]);
+        assert_eq!(names("web browser", &[]), ["Firefox"]);
+        // Letters in order, in the name and then in the generic name.
+        assert_eq!(names("vsc", &[]), ["Visual Studio Code"]);
+        assert_eq!(names("frfx", &[]), ["Firefox"]);
+        assert_eq!(names("imgedtr", &[]), ["GNU Image Manipulation Program"]);
+        assert_eq!(names("zzz", &[]), Vec::<String>::new());
+        // Case does not matter.
+        assert_eq!(names("FIREFOX", &[]), ["Firefox"]);
+    }
+
+    #[test]
+    fn the_better_match_wins_over_recency_but_recency_breaks_ties() {
+        // "Files" starts with "f"; so do Firefox, Foot and Foot Client.
+        assert_eq!(names("f", &[])[..2], ["Files", "Firefox"]);
+        assert_eq!(names("f", &["foot.desktop"])[..2], ["Foot", "Files"]);
+        // A recent app that only matches by its letters stays behind a
+        // name that starts with the query.
+        assert_eq!(
+            names("fo", &["firefox.desktop"]),
+            ["Foot", "Foot Client", "Files", "Firefox"]
+        );
+    }
+
+    #[test]
+    fn terminal_apps_run_in_foot() {
+        let mut htop = app("htop.desktop", "htop", "Process Viewer", &[]);
+        assert_eq!(command(&htop), ["htop"]);
+        htop.terminal = true;
+        htop.exec = vec!["htop".into(), "-d".into(), "10".into()];
+        assert_eq!(command(&htop), ["foot", "-e", "htop", "-d", "10"]);
+    }
+
+    #[test]
+    fn recents_are_kept_in_a_file() {
+        let dir = std::env::temp_dir().join(format!("livspeil-recents-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("livspeil").join("launcher.toml");
+        // No file yet: no recents.
+        let mut r = Recents::load(path.clone());
+        assert!(r.ids().is_empty());
+        r.note("foot.desktop");
+        r.note("odd \"name\"\\\u{1}.desktop");
+        r.note("foot.desktop");
+        assert_eq!(r.ids(), ["foot.desktop", "odd \"name\"\\\u{1}.desktop"]);
+        let again = Recents::load(path.clone());
+        assert_eq!(again.ids(), r.ids());
+        // At most KEEP, the oldest go.
+        for n in 0..40 {
+            r.note(&format!("{n}.desktop"));
+        }
+        assert_eq!(r.ids().len(), KEEP);
+        assert_eq!(r.ids()[0], "39.desktop");
+        // A bad file is no recents, and is replaced at the next launch.
+        for bad in [
+            "not toml [",
+            "recent = 3",
+            "recent = [1, \"\", \"a\", \"a\"]",
+        ] {
+            std::fs::write(&path, bad).unwrap();
+            let mut r = Recents::load(path.clone());
+            assert!(r.ids().len() <= 1, "{bad}");
+            r.note("b.desktop");
+            assert_eq!(Recents::load(path.clone()).ids()[0], "b.desktop");
+        }
+        // A folder that cannot be made: nothing is written, nothing fails.
+        let blocked = dir.join("file");
+        std::fs::write(&blocked, "").unwrap();
+        let mut r = Recents::load(blocked.join("launcher.toml"));
+        r.note("a.desktop");
+        assert_eq!(r.ids(), ["a.desktop"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_recents_file_follows_the_base_directory_specification() {
+        let env = |vars: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                vars.iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        assert_eq!(
+            recents_path(env(&[("HOME", "/home/a")])),
+            Some(PathBuf::from("/home/a/.local/state/livspeil/launcher.toml"))
+        );
+        assert_eq!(
+            recents_path(env(&[("HOME", "/home/a"), ("XDG_STATE_HOME", "/s")])),
+            Some(PathBuf::from("/s/livspeil/launcher.toml"))
+        );
+        assert_eq!(
+            recents_path(env(&[("HOME", "/home/a"), ("XDG_STATE_HOME", "s")])),
+            Some(PathBuf::from("/home/a/.local/state/livspeil/launcher.toml"))
+        );
+        assert_eq!(recents_path(env(&[])), None);
+    }
+}
