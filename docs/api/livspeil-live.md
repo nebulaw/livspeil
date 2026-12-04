@@ -169,6 +169,21 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 - `livspeil_floor::server`
 
 ```rust
+/// How many pictures and GPU buffers went through a [`Store`] since it was made, to read (probes and tests); counting changes nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Shared-memory pictures that arrived.
+    pub pictures: u64,
+    /// GPU buffers committed (each commit, a buffer committed again too).
+    pub gpu_buffers: u64,
+    /// GPU buffers that came with their plane: each buffer the first time it is sent, and again after a resend.
+    pub gpu_planes: u64,
+    /// GPU buffers given back to their clients ([`ToFloor::Release`]).
+    pub released: u64,
+    /// GPU buffers that could not be imported.
+    pub refused: u64,
+}
+
 /// Draws the pictures of Wayland windows for the host.
 pub struct Pictures { /* private fields */ }
 // impl Debug, SurfaceSource
@@ -181,6 +196,8 @@ impl Store {
     pub fn gpu_waiting(&self, window: WindowId) -> Option<u64>;
     /// The GPU buffer `window` shows as it is, if it does (not a copy).
     pub fn shows_gpu(&self, window: WindowId) -> Option<u64>;
+    /// How many pictures and GPU buffers went through so far.
+    pub fn counts(&self) -> Counts;
     /// The size of the latest picture of `window` in logical pixels, if it has had one.
     pub fn size(&self, window: WindowId) -> Option<(u32, u32)>;
     /// The size of the picture waiting for `window`, if one is.

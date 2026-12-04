@@ -586,6 +586,12 @@ fn n35_a_gpu_buffer_replaced_before_any_frame_drew_it_goes_back_at_once() {
     });
     assert!(!fx.client(i).released.contains(&second), "the second waits");
     assert_eq!(store.borrow().size(window), Some((480, 300)));
+    // Counted: two GPU buffers, each with its plane, the first given back,
+    // after the shared-memory pictures of before.
+    let counts = store.borrow().counts();
+    assert_eq!((counts.gpu_buffers, counts.gpu_planes), (2, 2));
+    assert_eq!((counts.released, counts.refused), (1, 0));
+    assert!(counts.pictures > 0);
 }
 
 /// A Vulkan adapter and device that import DMA-BUFs, with their instance,

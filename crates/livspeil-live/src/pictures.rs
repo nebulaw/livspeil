@@ -19,6 +19,8 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use livspeil_desk::SurfaceId;
 use livspeil_floor::server::{
@@ -33,11 +35,32 @@ use livspeil_ui_host_winit::{
 
 use crate::nested::Children;
 
+/// How many pictures and GPU buffers went through a [`Store`] since it
+/// was made, to read (probes and tests); counting changes nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Shared-memory pictures that arrived.
+    pub pictures: u64,
+    /// GPU buffers committed (each commit, a buffer committed again too).
+    pub gpu_buffers: u64,
+    /// GPU buffers that came with their plane: each buffer the first time
+    /// it is sent, and again after a resend.
+    pub gpu_planes: u64,
+    /// GPU buffers given back to their clients ([`ToFloor::Release`]).
+    pub released: u64,
+    /// GPU buffers that could not be imported.
+    pub refused: u64,
+}
+
 /// The pictures of Wayland windows lent by the Floor, until the host
 /// draws them and gives them back.
 #[derive(Debug)]
 pub struct Store {
     floor: FloorSender,
+    /// What went through, to read ([`Store::counts`]); the releases are
+    /// shared with GPU callbacks.
+    counts: Counts,
+    released: Arc<AtomicU64>,
     /// Pictures not uploaded yet.
     fresh: HashMap<WindowId, Picture>,
     /// Windows that have had a picture.
@@ -65,6 +88,8 @@ impl Store {
     pub(crate) fn new(floor: FloorSender) -> Self {
         Store {
             floor,
+            counts: Counts::default(),
+            released: Arc::new(AtomicU64::new(0)),
             fresh: HashMap::new(),
             known: HashSet::new(),
             gone: Vec::new(),
@@ -83,7 +108,9 @@ impl Store {
     /// to its client at once. Returns whether the logical size changed.
     pub(crate) fn set_gpu(&mut self, window: WindowId, mut buffer: GpuBuffer) -> bool {
         self.known.insert(window);
+        self.counts.gpu_buffers += 1;
         if let Some(plane) = buffer.plane.take() {
+            self.counts.gpu_planes += 1;
             self.planes.insert(buffer.id, plane);
         }
         if let Some(picture) = self.fresh.remove(&window) {
@@ -96,7 +123,7 @@ impl Store {
             && older.id != id
             && self.showing.get(&window) != Some(&older.id)
         {
-            self.floor.send(ToFloor::Release(older.id));
+            self.release(older.id);
         }
         self.sizes.insert(window, size) != Some(size)
     }
@@ -160,10 +187,26 @@ impl Store {
         self.floor.send(message);
     }
 
+    /// Give GPU buffer `id` back to its client.
+    fn release(&self, id: u64) {
+        self.released.fetch_add(1, Ordering::Relaxed);
+        self.floor.send(ToFloor::Release(id));
+    }
+
+    /// How many pictures and GPU buffers went through so far.
+    #[must_use]
+    pub fn counts(&self) -> Counts {
+        Counts {
+            released: self.released.load(Ordering::Relaxed),
+            ..self.counts
+        }
+    }
+
     /// Keep `picture` for `window`. Returns whether its logical size
     /// changed.
     pub(crate) fn set(&mut self, window: WindowId, mut picture: Picture) -> bool {
         self.known.insert(window);
+        self.counts.pictures += 1;
         let size = picture.logical;
         if let Some(older) = self.fresh.remove(&window) {
             // Not drawn yet: what it changed is still to upload.
@@ -172,7 +215,7 @@ impl Store {
         if let Some(buffer) = self.gpu.remove(&window)
             && self.showing.get(&window) != Some(&buffer.id)
         {
-            self.floor.send(ToFloor::Release(buffer.id));
+            self.release(buffer.id);
         }
         self.fresh.insert(window, picture);
         self.sizes.insert(window, size) != Some(size)
@@ -200,7 +243,7 @@ impl Store {
         if let Some(buffer) = self.gpu.remove(&window)
             && self.showing.get(&window) != Some(&buffer.id)
         {
-            self.floor.send(ToFloor::Release(buffer.id));
+            self.release(buffer.id);
         }
         if self.known.remove(&window) {
             self.gone.push(window);
@@ -425,7 +468,7 @@ impl Upload {
 impl Pictures {
     /// Give GPU buffer `id` back to its client now: nothing read it.
     fn release_now(&self, id: u64) {
-        self.store.borrow().send(ToFloor::Release(id));
+        self.store.borrow().release(id);
     }
 
     /// Give GPU buffer `id` back once the GPU work submitted so far (every
@@ -433,8 +476,14 @@ impl Pictures {
     /// if its client destroyed it.
     fn release_after_gpu(&mut self, id: u64) {
         if let Some((_, queue)) = &self.gpu {
-            let floor = self.store.borrow().floor.clone();
-            queue.on_submitted_work_done(move || floor.send(ToFloor::Release(id)));
+            let (floor, released) = {
+                let store = self.store.borrow();
+                (store.floor.clone(), store.released.clone())
+            };
+            queue.on_submitted_work_done(move || {
+                released.fetch_add(1, Ordering::Relaxed);
+                floor.send(ToFloor::Release(id));
+            });
         } else {
             self.release_now(id);
         }
@@ -484,6 +533,7 @@ impl Pictures {
                     );
                 }
                 Err(e) => {
+                    self.store.borrow_mut().counts.refused += 1;
                     if self.refused.insert(id) {
                         eprintln!("livspeil-live: a GPU buffer of window {}: {e}", window.0);
                     }
@@ -571,7 +621,7 @@ impl SurfaceSource for Pictures {
         // What the old device showed is nobody's now.
         let shown: Vec<u64> = store.showing.drain().map(|(_, id)| id).collect();
         for id in shown {
-            store.send(ToFloor::Release(id));
+            store.release(id);
         }
         // Clients draw on the GPU when it imports their buffers; they are
         // told before any starts.

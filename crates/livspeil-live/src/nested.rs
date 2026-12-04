@@ -41,7 +41,7 @@ use crate::client::{Client, ClientEvent, Configure, Outbox};
 use crate::frame::TITLE_BAR;
 use crate::live::Live;
 
-pub use crate::pictures::{Pictures, Store};
+pub use crate::pictures::{Counts, Pictures, Store};
 pub use livspeil_floor::server;
 
 /// Programs started for the nested desktop; stopped when the last handle
