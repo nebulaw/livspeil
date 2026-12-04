@@ -447,7 +447,8 @@ One piece of work each, on `main` when the checks pass.
   refusing a plane shorter than its layout says. The host asks for
   `VULKAN_EXTERNAL_MEMORY_DMA_BUF` (`SurfaceSource::needs`); once the
   device exists, Live tells the Floor (`ToFloor::Dmabuf`), which offers
-  `linux-dmabuf-v1` v4 with that feedback, and only then are `--spawn`
+  `linux-dmabuf-v1` (version 5, with that feedback; clients bind 4 or 5),
+  and only then are `--spawn`
   clients started. A commit of a DMA-BUF waits for the client's GPU
   (implicit sync, the file polls readable); Live gets it by number
   (`FromFloor::Buffer`, the plane the first time), imports it once, and
@@ -464,12 +465,22 @@ One piece of work each, on `main` when the checks pass.
   point with an eventfd, offers `linux-drm-syncobj-v1` (Smithay's
   `drm_syncobj`); otherwise, or if opening fails, clients keep implicit
   sync. A commit with an acquire point waits on that point instead of the
-  DMA-BUF's implicit fence. Each commit's release point is kept with the
-  buffer's number and signalled by the Floor when Live releases the buffer
-  (`ToFloor::Release`, just before `wl_buffer.release`); also when the
-  client destroys the buffer or disconnects, and at once when the commit's
-  buffer is not sent to Live. Past 16 kept points for one buffer the
-  oldest is signalled (the newer commits still hold it). The protocol's
+  DMA-BUF's implicit fence; a client with 64 commits waiting is
+  disconnected at the next (each costs an eventfd). Each GPU buffer sent
+  carries its commit's number (`GpuBuffer::commit`), and Live gives back
+  exactly what it is done with (`ToFloor::Release { id, upto }`: that
+  commit and the window's earlier ones of the buffer). The commit's
+  release point is signalled then; `wl_buffer.release` is sent once no
+  commit holds the buffer. The release point is also signalled when the
+  client destroys the buffer or disconnects, when a waiting commit's
+  surface is destroyed, and at once when the commit's buffer is not sent
+  to Live. Past 16 held commits of one buffer the oldest is let go (the
+  newer still hold it). A buffer Live gave back is not sent again on
+  `ToFloor::Resend`: the window waits for its next commit. Smithay 0.7
+  never frees an imported timeline's handle, so the Floor opens the
+  render node again (`update_device`) when a client disconnects or after
+  32 imports, at most once a second; the old file closes when no commit
+  made under it waits or is held. The protocol's
   errors: Smithay raises those for points without a buffer, one point
   without the other, conflicting points and points with a `wl_shm`
   buffer; the Floor adds `no_acquire_point` for a buffer committed with

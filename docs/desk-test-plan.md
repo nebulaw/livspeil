@@ -28,8 +28,8 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-desk/tests/invariants.rs` | Z                        |
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
 | `crates/livspeil-live/tests/goldens.rs`    | J50 (pictures)           |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N59 (the Floor; N56 to N59 skipped without render node 226:128 or syncobj eventfd) |
-| `crates/livspeil-live/tests/nested.rs`     | N20 to N36 (nested Live; N36 on this machine's GPU) |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N64 (the Floor; N56 to N62 and N64 skipped without render node 226:128 or syncobj eventfd) |
+| `crates/livspeil-live/tests/nested.rs`     | N20 to N37 (nested Live; N36 and N37 on this machine's GPU) |
 
 The area in the tests is 1200 by 800, so tiles lie inside
 (8, 8, 1184, 784) with 8 px gaps.
@@ -297,7 +297,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N46 | Output at 1.5; the client draws 720 by 450 through a viewport to 480 by 300 | It is told 180/120 and 2; the picture is 720 by 450 pixels, 480 by 300 logical      |
 | N47 | Frame done without the picture, and an older picture given back   | Neither ends the lending: the next commit waits until the lent picture comes back        |
 | N50 | Live has not said what its GPU imports                           | No `linux-dmabuf-v1`                                                                      |
-| N51 | Offered (ARGB linear); a DMA-BUF committed, then committed again  | Sent with its plane (format, modifier, offset, stride), size, whole crop; again by number only; released only when Live says |
+| N51 | Offered (ARGB linear); a DMA-BUF committed, then committed again  | Sent with its plane (format, modifier, offset, stride), size, whole crop, commit 1; again by number only, commit 2; released only when Live gives back up to commit 2 |
 | N52 | A layout Live did not offer                                       | Refused: the client is cut off, nothing sent                                              |
 | N53 | The client destroys a DMA-BUF it committed                        | Live is told to forget its number                                                         |
 | N54 | Live offers again (its device was made again) and asks for the window | The buffer is sent again with its plane; the next commit without                     |
@@ -306,6 +306,11 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N57 | A DMA-BUF committed with acquire point 1, release point 2 of a timeline, point 1 not signalled | Nothing is sent; once the test signals 1, the buffer is sent; 2 is not signalled |
 | N58 | The same, then Live releases the buffer                           | Before: the timeline stays at 1 and no `wl_buffer.release`; after: it reaches 2 and the client gets `wl_buffer.release` |
 | N59 | Explicit sync on: points with a `wl_shm` buffer; a DMA-BUF with no points | `unsupported_buffer` (Smithay's check), then `no_acquire_point` (the Floor's): each client is cut off, nothing of the second is sent |
+| N60 | Explicit sync on: 64 commits wait on acquire points never signalled, then a 65th | The 64 wait; at the 65th the client is disconnected (no protocol error fits) and nothing is sent |
+| N61 | A role-less surface commits a DMA-BUF with points 1 and 2, point 1 never signalled; the surface is destroyed | The commit waits; once the surface is gone the timeline reaches 2 (the waiting commit's release point) |
+| N62 | One DMA-BUF committed twice (release points 1 and 2 on a timeline of their own); Live gives back up to commit 1, then up to 2 | Commits 1 and 2 are sent; the first release reaches 1 only and no `wl_buffer.release`; the second reaches 2 and the client gets `wl_buffer.release` |
+| N63 | A DMA-BUF sent and given back by Live, then Live asks for the window again; then the client commits it again | Not sent again (the client may be drawing into it); its next commit is sent, commit 2 |
+| N64 | A commit held with its release point, its timeline object destroyed; another client imports a timeline and disconnects (the render node is opened again); then Live gives the commit back | The release point is still signalled (the old file stays open while the commit is held) and the client gets `wl_buffer.release` |
 | N20 | A toplevel maps                                                   | A Live window with its title and app id, its size plus the 36 px title bar, focused       |
 | N21 | It retitles                                                       | The Live window's title changes                                                           |
 | N22 | Opened, filled, restored, tiled                                   | Configured to the content (rect without title bar) each time; activated; maximized when filled; tiled on a tiling workspace |
@@ -323,6 +328,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N34 | Live's scale becomes 2; the client draws 960 by 600 at buffer scale 2 | It is told 2 and 240/120; the window and its picture stay 480 by 300 logical (960 by 600 pixels) |
 | N35 | Two DMA-BUFs committed before any frame drew the first            | The first goes back to the client at once, the second waits; the window has the buffer's size |
 | N36 | On this machine's GPU: GBM DMA-BUFs through the Floor into Live's picture source; a second; then a window geometry that cuts the third | The first is imported and drawn as it is, goes back once the second is shown and the GPU is done; the third's part is copied, the second and third go back, the window is the geometry's size (skipped without a Vulkan device that imports DMA-BUFs) |
+| N37 | On this machine's GPU: a window shows a GBM DMA-BUF as it is, then closes (unmapped), the only window; the host asks for it during its close animation | Its buffer goes back to the client once the GPU is done (skipped as N36) |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
