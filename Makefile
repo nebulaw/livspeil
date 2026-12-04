@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 Livspeil contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Shortcuts for the commands used day to day. `make` lists them.
+# Targets marked (owner) open windows on the desktop: agents never run
+# them (CLAUDE.md); they use the headless targets.
+
+.DEFAULT_GOAL := help
+.PHONY: help check api build wake nested dream gallery test-gpu probe goldens
+
+# Apps for `make nested`, one word each (foot, alacritty). For a command
+# with arguments use ARGS: make nested ARGS='--spawn "vkcube --wsi wayland"'
+SPAWN ?= foot
+ARGS ?=
+ROOM ?= examples/sun-and-lamp.room
+CRATE ?=
+
+# Checks and tests save disk: no debug info, no incremental cache.
+check api test-gpu probe goldens: export CARGO_PROFILE_DEV_DEBUG := 0
+check api test-gpu probe goldens: export CARGO_INCREMENTAL := 0
+
+help: ## List the targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -e 's/:.*## /\t/' | expand -t 12
+
+check: ## The full gate: xtask check, Floor with tty, host without default features
+	cargo xtask check
+	cargo clippy -p livspeil-floor --features tty --all-targets -- -D warnings
+	cargo check -p livspeil-ui-host-winit --no-default-features --features widgets
+
+api: ## Write docs/api again after a public API change
+	cargo xtask api
+
+build: ## Release build of livspeil and livspeil-live
+	cargo build --release -p livspeil-cli -p livspeil-live
+
+wake: build ## (owner) Live with sample windows
+	target/release/livspeil wake
+
+nested: build ## (owner) Nested Live with real apps: SPAWN="foot alacritty", ARGS=...
+	target/release/livspeil wake --nested $(foreach app,$(SPAWN),--spawn $(app)) $(ARGS)
+
+dream: ## (owner) Dream Mode on ROOM=examples/sun-and-lamp.room
+	cargo run --release -p livspeil-dream -- $(ROOM)
+
+gallery: ## (owner) The UI gallery
+	cargo run -p livspeil-ui-gallery
+
+test-gpu: ## GPU tests on this machine: DMA-BUF import, and nested Live's GPU path (N36)
+	cargo test -p livspeil-gpu-interop -- --nocapture
+	cargo test -p livspeil-live --test nested n36 -- --nocapture
+
+probe: ## Real apps (vkcube, alacritty, foot) against nested Live, headless (Linux)
+	cargo test -p livspeil-live --test real_clients -- --ignored --nocapture --test-threads=1
+
+goldens: ## Refresh CRATE=... goldens, then list them: keep only those meant to change
+	@test -n "$(CRATE)" || { echo "usage: make goldens CRATE=livspeil-live"; exit 2; }
+	UPDATE_GOLDEN=1 cargo test -p $(CRATE)
+	@git status --short -- '*.png'
