@@ -6,11 +6,16 @@
 //! Floor when no terminal is installed, and `tests/protocol.rs` and
 //! `tests/server.rs` drive it over a socket pair with no display. It binds
 //! the seat and records what its keyboard and pointer are told, and can
-//! attach buffers from a file of the test's choosing (bad ones included).
+//! attach buffers from a file of the test's choosing (bad ones included),
+//! with explicit sync points when the server offers them.
 
 use smithay_client_toolkit::reexports::protocols::wp::{
     fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1},
     linux_dmabuf::zv1::client::{zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1},
+    linux_drm_syncobj::v1::client::{
+        wp_linux_drm_syncobj_manager_v1, wp_linux_drm_syncobj_surface_v1,
+        wp_linux_drm_syncobj_timeline_v1,
+    },
     viewporter::client::{wp_viewport, wp_viewporter},
 };
 use smithay_client_toolkit::{
@@ -108,6 +113,11 @@ pub struct TestClient {
     viewporter: Option<wp_viewporter::WpViewporter>,
     /// `linux-dmabuf-v1`, when the server offered it at connection.
     pub dmabuf: Option<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1>,
+    /// `linux-drm-syncobj-v1` (explicit sync), when the server offered it
+    /// at connection.
+    pub syncobj: Option<wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1>,
+    /// The window's explicit sync object, once asked for.
+    syncobj_surface: Option<wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1>,
     /// Buffers made with [`TestClient::raw_buffer`] or
     /// [`TestClient::attach_dmabuf`] the server released, in order.
     pub released: Vec<wayland_client::backend::ObjectId>,
@@ -175,6 +185,13 @@ impl TestClient {
         let dmabuf = globals
             .bind::<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, _, _>(&qh, 3..=4, ())
             .ok();
+        let syncobj = globals
+            .bind::<wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1, _, _>(
+                &qh,
+                1..=1,
+                (),
+            )
+            .ok();
         let fractional = globals
             .bind::<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, _, _>(
                 &qh,
@@ -214,6 +231,8 @@ impl TestClient {
             seat,
             viewporter,
             dmabuf,
+            syncobj,
+            syncobj_surface: None,
             released: Vec::new(),
             viewport: None,
             _fractional: fractional,
@@ -362,6 +381,45 @@ impl TestClient {
         params.destroy();
         self.attach(&buffer, width, height);
         Some(buffer)
+    }
+
+    /// Use explicit sync on the window: from now on every buffer needs
+    /// an acquire and a release point. False without the protocol.
+    pub fn explicit_sync(&mut self, qh: &QueueHandle<TestClient>) -> bool {
+        let Some(manager) = &self.syncobj else {
+            return false;
+        };
+        if self.syncobj_surface.is_none() {
+            self.syncobj_surface = Some(manager.get_surface(self.window.wl_surface(), qh, ()));
+        }
+        true
+    }
+
+    /// Import the DRM syncobj timeline `fd`. `None` without the protocol.
+    pub fn import_timeline(
+        &self,
+        qh: &QueueHandle<TestClient>,
+        fd: std::os::fd::BorrowedFd<'_>,
+    ) -> Option<wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1> {
+        Some(self.syncobj.as_ref()?.import_timeline(fd, qh, ()))
+    }
+
+    /// Set the acquire and release points of the next commit, on
+    /// `timeline` (after [`TestClient::explicit_sync`]).
+    pub fn set_sync_points(
+        &self,
+        timeline: &wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
+        acquire: u64,
+        release: u64,
+    ) {
+        #[allow(clippy::cast_possible_truncation)]
+        let split = |p: u64| ((p >> 32) as u32, p as u32);
+        if let Some(surface) = &self.syncobj_surface {
+            let (hi, lo) = split(acquire);
+            surface.set_acquire_point(timeline, hi, lo);
+            let (hi, lo) = split(release);
+            surface.set_release_point(timeline, hi, lo);
+        }
     }
 
     /// Attach `buffer` to the window and commit.
@@ -648,6 +706,42 @@ impl Dispatch<zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, ()> for TestCl
         _: &mut Self,
         _: &zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
         _: zwp_linux_buffer_params_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
+        _: wp_linux_drm_syncobj_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1,
+        _: wp_linux_drm_syncobj_surface_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
+        _: wp_linux_drm_syncobj_timeline_v1::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
