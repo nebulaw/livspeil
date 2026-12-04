@@ -1,0 +1,815 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#![cfg(target_os = "linux")]
+
+//! Real Wayland apps against nested Live's server, headless: a probe, not
+//! a check. Run it with
+//!
+//! ```text
+//! cargo test -p livspeil-live --test real_clients -- --ignored --nocapture
+//! ```
+//!
+//! Each test starts the Floor listening on a socket of its own in
+//! `XDG_RUNTIME_DIR`, Live in a test host (no window), and a Vulkan device
+//! that imports DMA-BUFs, given to Live's picture source before the app
+//! starts (so `linux-dmabuf-v1` is offered). Then it starts one app with a
+//! cleared environment that names only that socket (never the desktop's
+//! display), draws host frames at about 60 Hz for four seconds, and kills
+//! the app (at most six seconds, also when the test fails). It prints:
+//! the window and its size; the shared-memory pictures and GPU buffers that
+//! reached Live, how many GPU buffers, whether they were shown as they are
+//! or copied, and how many went back; the frames drawn; the app's CPU
+//! time; and from its `WAYLAND_DEBUG=client` log the globals it bound, the
+//! DMA-BUF formats and modifiers it used, and any protocol error. The logs
+//! are kept in the temporary directory; their paths are printed. An app
+//! that is not installed, or no GPU that imports DMA-BUFs, skips the test.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use livspeil_desk::Rect;
+use livspeil_live::nested::server::{ServerOptions, WindowId};
+use livspeil_live::nested::{Counts, Nested, Pictures, Store};
+use livspeil_live::{Live, Mounted, mount};
+use livspeil_ui_core::{App, TestHost};
+use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource, wgpu};
+use livspeil_ui_layout::Size as ViewSize;
+use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
+use livspeil_ui_text::FontSystem;
+use livspeil_ui_widgets::Env;
+
+const W: f32 = 1200.0;
+const H: f32 = 800.0;
+/// How long each app runs before it is stopped.
+const RUN: Duration = Duration::from_secs(4);
+/// The most an app may run, whatever happens to the test.
+const LIMIT: Duration = Duration::from_secs(6);
+/// One host frame at about 60 Hz.
+const FRAME: Duration = Duration::from_micros(16_667);
+
+/// One probe at a time: the apps' CPU times are not mixed up.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+#[test]
+#[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn vkcube_vulkan() {
+    probe("vkcube", "vkcube", &["--wsi", "wayland"], &[]);
+}
+
+#[test]
+#[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn alacritty_opengl() {
+    probe(
+        "alacritty",
+        "alacritty",
+        &["-e", "sh", "-c", "seq 1 2000; sleep 2"],
+        &[("WINIT_UNIX_BACKEND", "wayland")],
+    );
+}
+
+#[test]
+#[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn foot_shared_memory() {
+    probe("foot", "foot", &["sh", "-c", "seq 1 2000; sleep 2"], &[]);
+}
+
+/// Live headless with the Floor listening, and a GPU device given to its
+/// picture source.
+struct Fx {
+    h: TestHost,
+    m: Mounted,
+    nested: Nested,
+    pictures: Pictures,
+    device: wgpu::Device,
+    _bridge: PaintBridge,
+}
+
+impl Fx {
+    fn new() -> Option<Fx> {
+        let (instance, adapter, device, queue) = gpu()?;
+        let bridge = PaintBridge::new(PaintFonts::test());
+        let mut app = App::new();
+        app.set_text_measurer(bridge.text.measurer());
+        let env = Env::new(&mut app, FontSystem::test());
+        let live = Live::new(Rect::new(0.0, 0.0, W, H));
+        let m = mount(&mut app, &env, live, 0.0);
+        let mut h = TestHost::new(app, ViewSize::new(W, H));
+        h.run_until_idle(1000);
+        let options = ServerOptions {
+            output: (1200, 800),
+            scale: 1.0,
+            listen: true,
+        };
+        let nested = Nested::start(&h.app, m.live, options, || {}).expect("server");
+        // The picture source knows the GPU before any app starts: the
+        // Floor offers `linux-dmabuf-v1` from the first connection.
+        let mut pictures = nested.pictures();
+        pictures.attach(&SurfaceGpu {
+            instance: &instance,
+            adapter: &adapter,
+            device: &device,
+            queue: &queue,
+        });
+        let mut fx = Fx {
+            h,
+            m,
+            nested,
+            pictures,
+            device,
+            _bridge: bridge,
+        };
+        // Let the Floor take the GPU's layouts before the app connects.
+        for _ in 0..10 {
+            fx.step();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Some(fx)
+    }
+
+    /// The Floor's messages, then Live.
+    fn step(&mut self) {
+        self.nested.pump(&mut self.h.app);
+        self.h.run_until_idle(2000);
+    }
+
+    /// One host frame: every known window is drawn through the picture
+    /// source, the GPU work is waited for, then the Floor's messages.
+    fn frame(&mut self, run: &mut Run) {
+        let store = self.nested.store();
+        for id in 1..=8 {
+            let window = WindowId(id);
+            if !store.borrow().has(window) {
+                continue;
+            }
+            let size = store.borrow().size(window);
+            if let Some(size) = size {
+                run.sizes.insert(id, size);
+            }
+            let (width, height) = size.unwrap_or((1, 1));
+            let request = SurfaceRequest { id, width, height };
+            if self.pictures.picture(&mut self.h.app, request).is_some() {
+                run.frames += 1;
+                match store.borrow().shows_gpu(window) {
+                    Some(buffer) => {
+                        run.direct += 1;
+                        run.shown.insert(buffer);
+                    }
+                    None => run.textured += 1,
+                }
+            }
+        }
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(Duration::from_secs(1)),
+        });
+        self.step();
+    }
+}
+
+/// A Vulkan adapter and device that import DMA-BUFs, or `None` (said).
+fn gpu() -> Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        force_fallback_adapter: false,
+        compatible_surface: None,
+        apply_limit_buckets: false,
+    })) else {
+        eprintln!("SKIPPING: no Vulkan adapter");
+        return None;
+    };
+    let feature = wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;
+    if !adapter.features().contains(feature) {
+        eprintln!(
+            "SKIPPING: {} cannot import DMA-BUFs",
+            adapter.get_info().name
+        );
+        return None;
+    }
+    let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features: feature,
+        ..wgpu::DeviceDescriptor::default()
+    })) else {
+        eprintln!("SKIPPING: no device with DMA-BUF import");
+        return None;
+    };
+    eprintln!("GPU: {}", adapter.get_info().name);
+    Some((instance, adapter, device, queue))
+}
+
+/// What one run saw from Live's side.
+#[derive(Default)]
+struct Run {
+    /// Host frames that showed a window, over every window.
+    frames: u64,
+    /// Of those, drawn from the app's GPU buffer as it is.
+    direct: u64,
+    /// Of those, drawn from the window's own texture (a shared-memory
+    /// upload, or a GPU buffer's part copied).
+    textured: u64,
+    /// The GPU buffers shown as they are.
+    shown: HashSet<u64>,
+    /// The last logical size of each window's picture.
+    sizes: BTreeMap<u64, (u32, u32)>,
+    /// When the first window opened on Live's desktop.
+    opened: Option<Duration>,
+    /// Live's windows: title, app id, rect.
+    seen: BTreeMap<String, (String, String, Rect)>,
+    /// The most CPU time seen for the app's processes, in clock ticks.
+    cpu: u64,
+    /// When the app exited by itself, if it did.
+    exited: Option<Duration>,
+    /// GPU buffers Live had given back when the app quit or was stopped.
+    released_while_running: u64,
+}
+
+/// An app started for a probe: killed with its process group and waited
+/// for when dropped, and by a watchdog after [`LIMIT`] whatever happens.
+struct Spawned {
+    child: Child,
+    pid: u32,
+    /// Set once the app was killed and waited for; held while killing.
+    done: Arc<Mutex<bool>>,
+}
+
+impl Spawned {
+    fn start(
+        program: &Path,
+        args: &[&str],
+        socket: &str,
+        extra: &[(&str, &str)],
+        log: &Path,
+    ) -> std::io::Result<Spawned> {
+        let stderr = std::fs::File::create(log)?;
+        let stdout = stderr.try_clone()?;
+        let mut cmd = Command::new(program);
+        cmd.args(args).env_clear();
+        for key in ["PATH", "HOME", "XDG_RUNTIME_DIR", "LANG"] {
+            if let Some(value) = std::env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+        cmd.env("WAYLAND_DISPLAY", socket)
+            .env("WAYLAND_DEBUG", "client")
+            .envs(extra.iter().copied())
+            .stdin(Stdio::null())
+            .stdout(stdout)
+            .stderr(stderr)
+            // Its own process group, so that its children go with it.
+            .process_group(0);
+        let child = cmd.spawn()?;
+        let pid = child.id();
+        let done = Arc::new(Mutex::new(false));
+        let watched = done.clone();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + LIMIT;
+            while Instant::now() < deadline {
+                if *watched.lock().unwrap_or_else(|e| e.into_inner()) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let done = watched.lock().unwrap_or_else(|e| e.into_inner());
+            if !*done {
+                eprintln!("WATCHDOG: the app ran {LIMIT:?}; killed");
+                kill_tree(pid);
+            }
+        });
+        Ok(Spawned { child, pid, done })
+    }
+
+    /// Kill the app and its children, and wait for it.
+    fn stop(&mut self) {
+        let mut done = self.done.lock().unwrap_or_else(|e| e.into_inner());
+        if !*done {
+            kill_tree(self.pid);
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            *done = true;
+        }
+    }
+}
+
+impl Drop for Spawned {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Kill process group `pid` and every process under `pid`.
+fn kill_tree(pid: u32) {
+    let mut targets: Vec<String> = descendants(pid).iter().map(u32::to_string).collect();
+    targets.push(format!("-{pid}"));
+    let _ = Command::new("kill")
+        .arg("-KILL")
+        .arg("--")
+        .args(&targets)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// What `/proc/<pid>/stat` says: parent, state, and CPU ticks of the
+/// process and its waited-for children (utime, stime, cutime, cstime).
+fn stat(pid: u32) -> Option<(u32, char, u64)> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name is in parentheses and may hold spaces.
+    let rest = &text[text.rfind(')')? + 2..];
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    let state = fields.first()?.chars().next()?;
+    let ppid = fields.get(1)?.parse().ok()?;
+    let ticks = (11..=14)
+        .map(|i| fields.get(i).and_then(|f| f.parse::<u64>().ok()))
+        .sum::<Option<u64>>()?;
+    Some((ppid, state, ticks))
+}
+
+/// Every process under `root`, not `root` itself.
+fn descendants(root: u32) -> Vec<u32> {
+    let mut parents: HashMap<u32, Vec<u32>> = HashMap::new();
+    if let Ok(dir) = std::fs::read_dir("/proc") {
+        for entry in dir.flatten() {
+            let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse().ok()) else {
+                continue;
+            };
+            if let Some((ppid, _, _)) = stat(pid) {
+                parents.entry(ppid).or_default().push(pid);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut todo = vec![root];
+    while let Some(p) = todo.pop() {
+        for &c in parents.get(&p).map_or(&[][..], Vec::as_slice) {
+            out.push(c);
+            todo.push(c);
+        }
+    }
+    out
+}
+
+/// CPU ticks of `root` and every process under it (a process waited for
+/// is in its parent's children's time), and `root`'s state.
+fn cpu_ticks(root: u32) -> Option<(u64, char)> {
+    let (_, state, mut ticks) = stat(root)?;
+    for pid in descendants(root) {
+        ticks += stat(pid).map_or(0, |(_, _, t)| t);
+    }
+    Some((ticks, state))
+}
+
+/// Clock ticks per second, from `getconf CLK_TCK`, or 100 (said).
+fn clock_ticks() -> (u64, &'static str) {
+    Command::new("getconf")
+        .arg("CLK_TCK")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.trim().parse().ok())
+        .map_or((100, "assumed"), |t| (t, "getconf CLK_TCK"))
+}
+
+/// `program` on `PATH`.
+fn find(program: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(program))
+            .find(|p| p.is_file())
+    })
+}
+
+/// Start `program` with `args` against a fresh nested Live, draw for
+/// [`RUN`], stop it, and print what happened.
+fn probe(name: &str, program: &str, args: &[&str], extra: &[(&str, &str)]) {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(path) = find(program) else {
+        eprintln!("SKIPPING {name}: {program} is not installed");
+        return;
+    };
+    let Some(mut fx) = Fx::new() else {
+        eprintln!("SKIPPING {name}: no GPU that imports DMA-BUFs");
+        return;
+    };
+    let socket = fx.nested.socket_name().expect("listening").to_owned();
+    // The app may only ever see this server's socket.
+    let parent = std::env::var("WAYLAND_DISPLAY").ok();
+    assert_ne!(
+        parent.as_deref(),
+        Some(socket.as_str()),
+        "not the desktop's"
+    );
+    assert!(socket.starts_with("wayland-") && !socket.contains('/'));
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR");
+    assert!(
+        Path::new(&runtime).join(&socket).exists(),
+        "the server's socket is there"
+    );
+    let log = std::env::temp_dir().join(format!("livspeil-real-{name}-{}.log", std::process::id()));
+    let mut app = Spawned::start(&path, args, &socket, extra, &log).expect("start the app");
+    let mut run = Run::default();
+    let start = Instant::now();
+    let mut next = start;
+    let mut sampled = start;
+    while start.elapsed() < RUN {
+        fx.frame(&mut run);
+        if run.opened.is_none() {
+            let any = fx.m.live.read(&fx.h.app).desktop().stack().next().is_some();
+            if any {
+                run.opened = Some(start.elapsed());
+            }
+        }
+        for s in fx.m.live.read(&fx.h.app).desktop().stack() {
+            run.seen.insert(
+                s.id().to_string(),
+                (s.title().to_owned(), s.app_id().to_owned(), s.rect()),
+            );
+        }
+        if sampled.elapsed() >= Duration::from_millis(100) {
+            sampled = Instant::now();
+            if let Some((ticks, state)) = cpu_ticks(app.pid) {
+                run.cpu = run.cpu.max(ticks);
+                if state == 'Z' && run.exited.is_none() {
+                    run.exited = Some(start.elapsed());
+                    run.released_while_running = fx.nested.store().borrow().counts().released;
+                }
+            }
+        }
+        next += FRAME;
+        if let Some(wait) = next.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        } else {
+            next = Instant::now();
+        }
+    }
+    if let Some((ticks, _)) = cpu_ticks(app.pid) {
+        run.cpu = run.cpu.max(ticks);
+    }
+    let ran = start.elapsed();
+    if run.exited.is_none() {
+        run.released_while_running = fx.nested.store().borrow().counts().released;
+    }
+    app.stop();
+    // Frames until its windows are gone (a second at most): what is
+    // given back then, and what Live still holds of a closed window.
+    let store = fx.nested.store();
+    let open = |store: &Store| (1..=8).any(|id| store.has(WindowId(id)));
+    for _ in 0..60 {
+        if !open(&store.borrow()) {
+            break;
+        }
+        fx.frame(&mut Run::default());
+    }
+    for _ in 0..5 {
+        fx.frame(&mut Run::default());
+    }
+    let counts = store.borrow().counts();
+    let held: Vec<(u64, u64)> = (1..=8)
+        .filter(|&id| !store.borrow().has(WindowId(id)))
+        .filter_map(|id| store.borrow().shows_gpu(WindowId(id)).map(|b| (id, b)))
+        .collect();
+    let wire = Wire::read(&log);
+    report(
+        name,
+        &format!("{program} {}", args.join(" ")),
+        &socket,
+        &log,
+        ran,
+        &run,
+        counts,
+        &held,
+        &wire,
+    );
+}
+
+/// What the app's `WAYLAND_DEBUG=client` log says.
+#[derive(Default)]
+struct Wire {
+    /// Globals offered: name and version.
+    offered: BTreeMap<String, u32>,
+    /// Globals bound: name and version.
+    bound: BTreeMap<String, u32>,
+    /// DMA-BUF buffers made: (format, modifier, width, height) and how
+    /// many.
+    dmabufs: BTreeMap<(u32, u64, u32, u32), u32>,
+    /// Shared-memory buffers made.
+    shm_buffers: u32,
+    /// Surface commits.
+    commits: u32,
+    /// Buffer releases the app received.
+    releases: u32,
+    /// Frame requests the app sent.
+    frames_asked: u32,
+    /// Frame callbacks the app received (`done` of a callback made by
+    /// `wl_surface.frame`, not of a sync).
+    frame_dones: u32,
+    /// Protocol errors and other lines that say error.
+    errors: Vec<String>,
+    /// The first lines that are not protocol messages (the app's own).
+    other: Vec<String>,
+}
+
+impl Wire {
+    fn read(log: &Path) -> Wire {
+        let mut wire = Wire::default();
+        let Ok(text) = std::fs::read_to_string(log) else {
+            wire.errors.push(format!("cannot read {}", log.display()));
+            return wire;
+        };
+        // Params object id: (modifier, ...) from `add`.
+        let mut params: HashMap<String, u64> = HashMap::new();
+        // `create` waits for `created`: params id to (format, w, h).
+        let mut pending: HashMap<String, (u32, u32, u32)> = HashMap::new();
+        // Callbacks made by `wl_surface.frame` and not done yet.
+        let mut frames: HashSet<String> = HashSet::new();
+        for line in text.lines() {
+            let Some(message) = message_of(line) else {
+                if wire.other.len() < 12 && !line.trim().is_empty() {
+                    wire.other.push(line.to_owned());
+                }
+                if line.to_lowercase().contains("error") {
+                    wire.errors.push(line.to_owned());
+                }
+                continue;
+            };
+            let request = message.0;
+            let (object, call, args) = (message.1, message.2, message.3);
+            let iface = object.split('#').next().unwrap_or("");
+            match (request, iface, call) {
+                (false, "wl_registry", "global") => {
+                    if let Some((name, version)) = global_of(args) {
+                        wire.offered.insert(name, version);
+                    }
+                }
+                (true, "wl_registry", "bind") => {
+                    if let Some((name, version)) = global_of(args) {
+                        wire.bound.insert(name, version);
+                    }
+                }
+                (true, "zwp_linux_buffer_params_v1", "add") => {
+                    let a = split_args(args);
+                    let hi: u64 = a.get(4).and_then(|v| v.parse().ok()).unwrap_or(0);
+                    let lo: u64 = a.get(5).and_then(|v| v.parse().ok()).unwrap_or(0);
+                    params.insert(object.to_owned(), (hi << 32) | lo);
+                }
+                (true, "zwp_linux_buffer_params_v1", "create_immed") => {
+                    // new id wl_buffer#N, width, height, format, flags
+                    let a = split_args(args);
+                    let n = |i: usize| a.get(i).and_then(|v| v.parse().ok()).unwrap_or(0);
+                    let modifier = params.get(object).copied().unwrap_or(u64::MAX);
+                    *wire
+                        .dmabufs
+                        .entry((n(3), modifier, n(1), n(2)))
+                        .or_default() += 1;
+                }
+                (true, "zwp_linux_buffer_params_v1", "create") => {
+                    let a = split_args(args);
+                    let n = |i: usize| a.get(i).and_then(|v| v.parse().ok()).unwrap_or(0);
+                    pending.insert(object.to_owned(), (n(2), n(0), n(1)));
+                }
+                (false, "zwp_linux_buffer_params_v1", "created") => {
+                    if let Some((format, w, h)) = pending.remove(object) {
+                        let modifier = params.get(object).copied().unwrap_or(u64::MAX);
+                        *wire.dmabufs.entry((format, modifier, w, h)).or_default() += 1;
+                    }
+                }
+                (false, "zwp_linux_buffer_params_v1", "failed") => {
+                    wire.errors.push(line.to_owned());
+                }
+                (true, "wl_shm_pool", "create_buffer") => wire.shm_buffers += 1,
+                (true, "wl_surface", "commit") => wire.commits += 1,
+                (true, "wl_surface", "frame") => {
+                    wire.frames_asked += 1;
+                    if let Some(id) = args.strip_prefix("new id ") {
+                        frames.insert(id.to_owned());
+                    }
+                }
+                (false, "wl_buffer", "release") => wire.releases += 1,
+                (false, "wl_callback", "done") => {
+                    if frames.remove(object) {
+                        wire.frame_dones += 1;
+                    }
+                }
+                (false, "wl_display", "error") => wire.errors.push(line.to_owned()),
+                _ => {}
+            }
+        }
+        wire
+    }
+}
+
+/// A protocol line of `WAYLAND_DEBUG`: whether it is a request (`->`),
+/// the object (`iface#id`), the message's name and its arguments.
+fn message_of(line: &str) -> Option<(bool, &str, &str, &str)> {
+    let line = line.trim_start();
+    if !line.starts_with('[') {
+        return None;
+    }
+    let mut rest = &line[line.find(']')? + 1..];
+    rest = rest.trim_start();
+    // A queue's name, in libwayland 1.23 and later.
+    if rest.starts_with('{') {
+        rest = rest[rest.find('}')? + 1..].trim_start();
+    }
+    let request = rest.starts_with("->");
+    if request {
+        rest = rest[2..].trim_start();
+    }
+    let open = rest.find('(')?;
+    let close = rest.rfind(')')?;
+    let head = &rest[..open];
+    let dot = head.rfind('.')?;
+    head.contains('#').then(|| {
+        (
+            request,
+            &head[..dot],
+            &head[dot + 1..],
+            &rest[open + 1..close],
+        )
+    })
+}
+
+/// The name and version in a `global` event or a `bind` request.
+fn global_of(args: &str) -> Option<(String, u32)> {
+    let a = split_args(args);
+    let name = a.get(1)?.trim_matches('"').to_owned();
+    let version = a.get(2)?.parse().ok()?;
+    Some((name, version))
+}
+
+fn split_args(args: &str) -> Vec<&str> {
+    args.split(", ").map(str::trim).collect()
+}
+
+/// A DRM format as its four letters.
+fn fourcc(format: u32) -> String {
+    format
+        .to_le_bytes()
+        .iter()
+        .map(|&b| if b.is_ascii_graphic() { b as char } else { '?' })
+        .collect()
+}
+
+/// Print one app's summary.
+#[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
+fn report(
+    name: &str,
+    command: &str,
+    socket: &str,
+    log: &Path,
+    ran: Duration,
+    run: &Run,
+    counts: Counts,
+    held: &[(u64, u64)],
+    wire: &Wire,
+) {
+    let (hz, how) = clock_ticks();
+    let mut out = String::new();
+    let mut line = |k: &str, v: String| out.push_str(&format!("| {k:<41} | {v}\n"));
+    line("app", format!("{name}: {command}"));
+    line("socket", socket.to_owned());
+    line("ran", format!("{:.2} s", ran.as_secs_f64()));
+    line(
+        "exited by itself",
+        run.exited.map_or("no (killed)".to_owned(), |t| {
+            format!("after {:.2} s", t.as_secs_f64())
+        }),
+    );
+    line(
+        "window opened",
+        match run.opened {
+            Some(t) => format!("yes, after {:.2} s", t.as_secs_f64()),
+            None => "no".to_owned(),
+        },
+    );
+    for (id, (title, app_id, r)) in &run.seen {
+        line(
+            &format!("live window {id}"),
+            format!(
+                "{title:?} ({app_id}) {}x{} at {},{} (frame included)",
+                r.width, r.height, r.x, r.y
+            ),
+        );
+    }
+    for (id, (w, h)) in &run.sizes {
+        line(
+            &format!("picture size, window {id}"),
+            format!("{w}x{h} logical"),
+        );
+    }
+    line("shm pictures reaching Live", counts.pictures.to_string());
+    line(
+        "GPU buffers reaching Live",
+        format!(
+            "{} commits, {} with a plane (distinct buffers)",
+            counts.gpu_buffers, counts.gpu_planes
+        ),
+    );
+    line(
+        "GPU buffers shown as they are",
+        format!("{} distinct", run.shown.len()),
+    );
+    line("GPU buffers refused (import)", counts.refused.to_string());
+    line(
+        "closed windows still showing a GPU buffer",
+        if held.is_empty() {
+            "none".to_owned()
+        } else {
+            held.iter()
+                .map(|(w, b)| format!("window {w}: buffer {b}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+    );
+    line(
+        "frames drawn by the host",
+        format!(
+            "{} ({} from a GPU buffer as it is, {} from a texture: shm upload or GPU copy)",
+            run.frames, run.direct, run.textured
+        ),
+    );
+    line(
+        "GPU buffers given back by Live",
+        format!(
+            "{} ({} before the app quit or was stopped)",
+            counts.released, run.released_while_running
+        ),
+    );
+    line(
+        "app CPU time (app and children)",
+        format!(
+            "{} ticks = {:.2} s over {:.2} s ({:.0}%), {hz} ticks/s ({how})",
+            run.cpu,
+            run.cpu as f64 / hz as f64,
+            ran.as_secs_f64(),
+            100.0 * run.cpu as f64 / hz as f64 / ran.as_secs_f64()
+        ),
+    );
+    let interesting = [
+        "zwp_linux_dmabuf_v1",
+        "wp_linux_drm_syncobj_manager_v1",
+        "wl_shm",
+        "wp_fractional_scale_manager_v1",
+    ];
+    for g in interesting {
+        let bound = wire.bound.get(g).map(|v| format!("bound v{v}"));
+        let offered = wire.offered.get(g).map(|v| format!("offered v{v}"));
+        line(
+            g,
+            match (bound, offered) {
+                (Some(b), _) => b,
+                (None, Some(o)) => format!("{o}, not bound"),
+                (None, None) => "not offered".to_owned(),
+            },
+        );
+    }
+    line(
+        "all globals bound",
+        wire.bound
+            .iter()
+            .map(|(n, v)| format!("{n} v{v}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+    );
+    if wire.dmabufs.is_empty() {
+        line("DMA-BUFs made (create_params)", "none".to_owned());
+    }
+    for ((format, modifier, w, h), n) in &wire.dmabufs {
+        line(
+            "DMA-BUFs made (create_params)",
+            format!(
+                "{n} x {} (0x{format:08x}) modifier 0x{modifier:016x}, {w}x{h}",
+                fourcc(*format)
+            ),
+        );
+    }
+    line("shm buffers made", wire.shm_buffers.to_string());
+    line("surface commits (app)", wire.commits.to_string());
+    line(
+        "frame callbacks (app)",
+        format!("{} asked, {} done", wire.frames_asked, wire.frame_dones),
+    );
+    line("buffer releases received (app)", wire.releases.to_string());
+    line(
+        "protocol errors",
+        if wire.errors.is_empty() {
+            "none".to_owned()
+        } else {
+            format!("{}", wire.errors.len())
+        },
+    );
+    for e in wire.errors.iter().take(8) {
+        line("  error", e.clone());
+    }
+    for o in &wire.other {
+        line("  app said", o.clone());
+    }
+    line("log", log.display().to_string());
+    println!("\n=== {name} ===\n{out}");
+}
