@@ -7,9 +7,10 @@
 //! GPU or compositor. Case ids are those of `docs/desk-test-plan.md`,
 //! section N.
 
+use drm::control::Device as _;
 use std::{
     fs::{File, OpenOptions},
-    os::fd::AsFd,
+    os::fd::{AsFd, OwnedFd},
     os::unix::net::UnixStream,
     sync::mpsc::Receiver,
     time::{Duration, Instant},
@@ -22,7 +23,9 @@ use livspeil_floor::{
     testclient::{ClientConfig, TestClient},
 };
 use smithay_client_toolkit::reexports::csd_frame::WindowState;
-use wayland_client::{Connection, EventQueue};
+use wayland_client::{
+    Connection, DispatchError, EventQueue, backend::WaylandError, protocol::wl_buffer::WlBuffer,
+};
 
 struct Fx {
     server: Server,
@@ -32,6 +35,8 @@ struct Fx {
     queue: EventQueue<TestClient>,
     /// The client's connection broke (it was disconnected).
     broken: bool,
+    /// The protocol error it was sent then: its code and interface.
+    error: Option<(u32, String)>,
 }
 
 fn server() -> (Server, Receiver<FromFloor>) {
@@ -63,14 +68,20 @@ fn fx() -> Fx {
         client,
         queue,
         broken: false,
+        error: None,
     }
 }
 
 impl Fx {
     /// Let the client and the server talk once.
     fn step(&mut self) {
-        if !self.broken && self.queue.roundtrip(&mut self.client).is_err() {
+        if !self.broken
+            && let Err(e) = self.queue.roundtrip(&mut self.client)
+        {
             self.broken = true;
+            if let DispatchError::Backend(WaylandError::Protocol(p)) = e {
+                self.error = Some((p.code, p.object_interface));
+            }
         }
         while let Ok(m) = self.rx.try_recv() {
             self.log.push(m);
@@ -436,6 +447,7 @@ fn n42_an_xrgb_picture_is_opaque() {
         client,
         queue,
         broken: false,
+        error: None,
     };
     let picture = fx.expect(|m| match m {
         FromFloor::Picture { picture, .. } => Some(picture.clone()),
@@ -576,6 +588,9 @@ fn n47_only_the_picture_lent_last_ends_the_lending() {
     assert_eq!(grey(&next, 1, 1), 60);
 }
 
+/// The render node the fixtures offer as Live's (226:128, `dev_t`).
+const RENDER_DEV: u64 = (226 << 8) | 128;
+
 /// DRM `ARGB8888` and the linear modifier.
 const ARGB: u32 = 0x3432_5241;
 const LINEAR: u64 = 0;
@@ -585,7 +600,7 @@ const LINEAR: u64 = 0;
 fn fx_offering(layouts: Vec<(u32, u64)>) -> Fx {
     let (server, rx) = server();
     server.send(ToFloor::Dmabuf {
-        render_node: (226 << 8) | 128,
+        render_node: RENDER_DEV,
         layouts,
     });
     let (client, queue) = client_of(&server, ClientConfig::default());
@@ -596,6 +611,7 @@ fn fx_offering(layouts: Vec<(u32, u64)>) -> Fx {
         client,
         queue,
         broken: false,
+        error: None,
     }
 }
 
@@ -726,7 +742,7 @@ fn n54_after_lives_device_is_made_again_planes_are_sent_again() {
     fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
     // Live made its device again: it offers again and asks for the window.
     fx.server.send(ToFloor::Dmabuf {
-        render_node: (226 << 8) | 128,
+        render_node: RENDER_DEV,
         layouts: vec![(ARGB, LINEAR)],
     });
     fx.server.send(ToFloor::Resend(window));
@@ -739,6 +755,187 @@ fn n54_after_lives_device_is_made_again_planes_are_sent_again() {
         fx.step();
     }
     assert!(!gpu_sent(&fx)[2].2, "then not again");
+}
+
+/// Live's render node, for making DRM syncobj timelines as a GPU
+/// client's driver does.
+struct Gpu(File);
+
+impl AsFd for Gpu {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+}
+impl drm::Device for Gpu {}
+impl drm::control::Device for Gpu {}
+
+impl Gpu {
+    /// A new timeline: its handle here and a file of it for the client.
+    fn timeline(&self) -> (drm::control::syncobj::Handle, OwnedFd) {
+        let handle = self.create_syncobj(false).expect("syncobj");
+        let fd = self.syncobj_to_fd(handle, false).expect("syncobj fd");
+        (handle, fd)
+    }
+
+    /// The last point of `timeline` signalled.
+    fn reached(&self, timeline: drm::control::syncobj::Handle) -> u64 {
+        let mut points = [0];
+        self.syncobj_timeline_query(&[timeline], &mut points, false)
+            .expect("query");
+        points[0]
+    }
+}
+
+/// The fixtures' render node, when it is there and its kernel can wait on
+/// a syncobj point with an eventfd (what the server needs to offer
+/// explicit sync); otherwise `test` is skipped, with a note.
+fn gpu(test: &str) -> Option<Gpu> {
+    use smithay::backend::drm::DrmDeviceFd;
+    use smithay::utils::DeviceFd;
+    use std::os::unix::fs::MetadataExt;
+    let file = match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/dri/renderD128")
+    {
+        Ok(file) if file.metadata().is_ok_and(|m| m.rdev() == RENDER_DEV) => file,
+        _ => {
+            eprintln!("SKIPPING {test}: no render node 226:128");
+            return None;
+        }
+    };
+    let probe = file.try_clone().expect("dup");
+    let probe = DrmDeviceFd::new(DeviceFd::from(OwnedFd::from(probe)));
+    if !smithay::wayland::drm_syncobj::supports_syncobj_eventfd(&probe) {
+        eprintln!("SKIPPING {test}: the kernel cannot wait on a syncobj point with an eventfd");
+        return None;
+    }
+    Some(Gpu(file))
+}
+
+/// The fixture offering DMA-BUF, its window open (with a shared-memory
+/// picture), then using explicit sync with a timeline of `gpu`'s: the
+/// timeline's handle and the client's object of it.
+fn fx_synced(gpu: &Gpu) -> (Fx, drm::control::syncobj::Handle, Timeline) {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    fx.opened();
+    let qh = fx.queue.handle();
+    assert!(fx.client.explicit_sync(&qh), "explicit sync offered");
+    let (handle, fd) = gpu.timeline();
+    let timeline = fx
+        .client
+        .import_timeline(&qh, fd.as_fd())
+        .expect("timeline");
+    fx.step();
+    assert!(!fx.broken, "the timeline is imported");
+    (fx, handle, timeline)
+}
+
+type Timeline = smithay_client_toolkit::reexports::protocols::wp::linux_drm_syncobj::v1::client::wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1;
+
+/// Commit a 480 by 300 DMA-BUF (a file standing in for its plane) with
+/// acquire point 1 and release point 2 on `timeline`.
+fn commit_synced(fx: &mut Fx, timeline: &Timeline, plane: &File) -> WlBuffer {
+    let qh = fx.queue.handle();
+    fx.client.set_sync_points(timeline, 1, 2);
+    fx.client
+        .attach_dmabuf(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer")
+}
+
+/// Talk until the client was sent a protocol error, and return it.
+fn protocol_error(fx: &mut Fx) -> (u32, String) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.error.is_none() && Instant::now() < deadline {
+        fx.step();
+    }
+    fx.error.clone().expect("a protocol error")
+}
+
+#[test]
+fn n55_without_lives_gpu_there_is_no_explicit_sync() {
+    let mut fx = fx();
+    fx.opened();
+    assert!(fx.client.syncobj.is_none());
+}
+
+#[test]
+fn n56_once_live_offers_its_gpu_explicit_sync_is_offered() {
+    if gpu("n56").is_none() {
+        return;
+    }
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    fx.opened();
+    assert!(fx.client.syncobj.is_some());
+}
+
+#[test]
+fn n57_a_commit_waits_for_its_acquire_point() {
+    let Some(gpu) = gpu("n57") else {
+        return;
+    };
+    let (mut fx, handle, timeline) = fx_synced(&gpu);
+    let plane = file(480 * 300 * 4);
+    let _buffer = commit_synced(&mut fx, &timeline, &plane);
+    for _ in 0..10 {
+        fx.step();
+    }
+    assert!(!fx.broken);
+    assert!(gpu_sent(&fx).is_empty(), "nothing before the point");
+    gpu.syncobj_timeline_signal(&[handle], &[1])
+        .expect("signal");
+    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
+    assert_eq!(gpu.reached(handle), 1, "the release point waits");
+}
+
+#[test]
+fn n58_live_giving_a_buffer_back_signals_its_release_point() {
+    let Some(gpu) = gpu("n58") else {
+        return;
+    };
+    let (mut fx, handle, timeline) = fx_synced(&gpu);
+    let plane = file(480 * 300 * 4);
+    let buffer = commit_synced(&mut fx, &timeline, &plane);
+    gpu.syncobj_timeline_signal(&[handle], &[1])
+        .expect("signal");
+    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
+    let id = gpu_sent(&fx)[0].1;
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(gpu.reached(handle), 1, "not before Live says");
+    assert!(fx.client.released.is_empty());
+    fx.server.send(ToFloor::Release(id));
+    let buffer = wayland_client::Proxy::id(&buffer);
+    fx.until(|c| c.released.contains(&buffer));
+    assert!(gpu.reached(handle) >= 2, "the release point is signalled");
+}
+
+#[test]
+fn n59_explicit_sync_with_a_shared_memory_buffer_or_without_points_is_an_error() {
+    let Some(gpu) = gpu("n59") else {
+        return;
+    };
+    let syncobj = "wp_linux_drm_syncobj_surface_v1".to_owned();
+    // Points with a shared-memory buffer: unsupported_buffer.
+    let (mut fx, _, timeline) = fx_synced(&gpu);
+    let f = file(64 * 64 * 4);
+    let qh = fx.queue.handle();
+    let buffer = fx.client.raw_buffer(&qh, &f, 64 * 64 * 4, 64, 64, 256);
+    fx.client.set_sync_points(&timeline, 1, 2);
+    fx.client.attach(&buffer, 64, 64);
+    assert_eq!(protocol_error(&mut fx), (2, syncobj.clone()));
+    fx.expect(|m| matches!(m, FromFloor::Disconnected(_)).then_some(()));
+    // A DMA-BUF without points: no_acquire_point, and nothing sent.
+    let (mut fx, _, _) = fx_synced(&gpu);
+    let plane = file(480 * 300 * 4);
+    let qh = fx.queue.handle();
+    let _ = fx
+        .client
+        .attach_dmabuf(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR);
+    assert_eq!(protocol_error(&mut fx), (4, syncobj));
+    fx.expect(|m| matches!(m, FromFloor::Disconnected(_)).then_some(()));
+    assert!(gpu_sent(&fx).is_empty());
 }
 
 /// A client that sends `bad` is cut off, and the server takes the next.

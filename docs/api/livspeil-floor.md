@@ -420,6 +420,8 @@ pub struct TestClient {
     pub fraction_told: Option<u32>,
     /// `linux-dmabuf-v1`, when the server offered it at connection.
     pub dmabuf: Option<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1>,
+    /// `linux-drm-syncobj-v1` (explicit sync), when the server offered it at connection.
+    pub syncobj: Option<wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1>,
     /// Buffers made with [`TestClient::raw_buffer`] or [`TestClient::attach_dmabuf`] the server released, in order.
     pub released: Vec<wayland_client::backend::ObjectId>,
 }
@@ -474,6 +476,21 @@ impl TestClient {
         format: u32,
         modifier: u64,
     ) -> Option<wl_buffer::WlBuffer>;
+    /// Use explicit sync on the window: from now on every buffer needs an acquire and a release point.
+    pub fn explicit_sync(&mut self, qh: &QueueHandle<TestClient>) -> bool;
+    /// Import the DRM syncobj timeline `fd`.
+    pub fn import_timeline(
+        &self,
+        qh: &QueueHandle<TestClient>,
+        fd: std::os::fd::BorrowedFd<'_>,
+    ) -> Option<wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1>;
+    /// Set the acquire and release points of the next commit, on `timeline` (after [`TestClient::explicit_sync`]).
+    pub fn set_sync_points(
+        &self,
+        timeline: &wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
+        acquire: u64,
+        release: u64,
+    );
     /// Attach `buffer` to the window and commit.
     pub fn attach(&mut self, buffer: &wl_buffer::WlBuffer, width: i32, height: i32);
 }
