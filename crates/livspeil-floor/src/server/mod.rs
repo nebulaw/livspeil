@@ -35,15 +35,32 @@
 //! ([`ToFloor::Dmabuf`]), `linux-dmabuf-v1` v4 is offered with those
 //! single-plane layouts and Live's render node as the main device. A
 //! buffer in another layout is refused when made. A commit of one waits
-//! until the client's GPU finished drawing it (its file polls readable:
-//! implicit sync), then goes to Live by number, its plane only the first
-//! time ([`FromFloor::Buffer`]); it is released only when Live says
-//! ([`ToFloor::Release`]), and a destroyed one is forgotten.
+//! until the client's GPU finished drawing it, then goes to Live by
+//! number, its plane only the first time ([`FromFloor::Buffer`]); it is
+//! released only when Live says ([`ToFloor::Release`]), and a destroyed
+//! one is forgotten.
 //!
-//! Not served yet: explicit sync (`linux-drm-syncobj-v1`), multi-plane
-//! buffers, popups (dismissed at once with `popup_done`), the pictures of
-//! subsurfaces (only a toplevel's main surface is shown), clipboard,
-//! layer-shell, XWayland, buffer transforms.
+//! Waiting for the client's GPU (D92): without explicit sync, until the
+//! buffer's file polls readable (implicit sync). With the first
+//! [`ToFloor::Dmabuf`] the Floor also opens Live's render node (the file
+//! in `/dev/dri` of that number) and, if its kernel can wait on a syncobj
+//! point with an eventfd, offers `linux-drm-syncobj-v1`; otherwise
+//! clients keep implicit sync. A surface using it must set an acquire
+//! and a release point with every buffer, and only then, and only with a
+//! DMA-BUF (protocol errors otherwise: Smithay checks most, the Floor a
+//! buffer without points). Its commit waits until the acquire point is
+//! signalled. The release point is kept with the buffer's number (one
+//! per commit, the oldest signalled past 16) and signalled by the Floor
+//! when Live releases the buffer, just before `wl_buffer.release`; it is
+//! signalled at once when the commit's buffer is not sent to Live, and
+//! when the client destroys the buffer (or disconnects). A commit that
+//! waits on a point is dropped with its client. Nothing of a commit that
+//! drew a protocol error is shown.
+//!
+//! Not served yet: multi-plane buffers, popups (dismissed at once with
+//! `popup_done`), the pictures of subsurfaces (only a toplevel's main
+//! surface is shown), clipboard, layer-shell, XWayland, buffer
+//! transforms.
 
 mod picture;
 mod shm;
@@ -306,7 +323,9 @@ pub enum ToFloor {
         layouts: Vec<(u32, u64)>,
     },
     /// Live is done with GPU buffer `id` (nothing shows it and its GPU
-    /// work finished): the client may draw into it again.
+    /// work finished): the client may draw into it again. The release
+    /// points of its commits (explicit sync) are signalled, then
+    /// `wl_buffer.release` is sent.
     Release(u64),
     /// The output: its size in logical pixels and its scale (pixels per
     /// logical pixel, Live's). Clients are told the scale to draw at.

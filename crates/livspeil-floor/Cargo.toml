@@ -45,6 +45,9 @@ path = "src/bin/floor-test-client.rs"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 smithay = { version = "0.7", default-features = false, features = [
+  # `drm_syncobj` (explicit sync) needs it; it adds only the pure-Rust
+  # `drm` and `drm-ffi` crates.
+  "backend_drm",
   "backend_winit",
   "renderer_gl",
   "wayland_frontend",
@@ -57,6 +60,10 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 smithay-client-toolkit = { version = "0.19", default-features = false }
 wayland-client = "0.31"
 png = "0.18"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Timelines for the explicit sync tests (N55 to N59).
+drm = "0.14"
 
 [lints]
 workspace = true

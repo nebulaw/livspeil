@@ -2173,6 +2173,7 @@ dependencies = [
 name = "livspeil-floor"
 version = "0.0.0"
 dependencies = [
+ "drm",
  "png",
  "smithay",
  "smithay-client-toolkit",
