@@ -2224,6 +2224,7 @@ dependencies = [
  "livspeil-ui-widgets",
  "pollster",
  "smithay-client-toolkit",
+ "toml",
  "wayland-client",
 ]
 

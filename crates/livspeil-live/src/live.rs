@@ -54,6 +54,8 @@ pub(crate) enum Topic {
     Clients,
     /// `rules.toml` could not be read, or parts of it cannot apply.
     Rules,
+    /// The launcher could not start an app.
+    Launcher,
 }
 
 /// A system notice for the person, shown by the view.

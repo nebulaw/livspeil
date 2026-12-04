@@ -198,3 +198,34 @@ fn the_source_is_asked_at_every_query_and_every_opening() {
     h.run_until_idle(300);
     assert_eq!(*asked.borrow(), ["", "a/b", ""]);
 }
+
+#[test]
+fn a_floating_picker_shows_its_rows_and_note_and_closes_on_its_action() {
+    let mut f = fixture();
+    f.picker.float_at_top(&mut f.h.app, 60.0);
+    f.picker.set_rows(&mut f.h.app, 4);
+    f.picker.set_note(&mut f.h.app, "A note under the list");
+    f.picker.close_on(&mut f.h.app, "test.toggle");
+    f.open();
+    // No title drawn; the panel is 60 px from the top.
+    assert!(!f.shows("dialog-title"));
+    let panel = f.h.app.visual_bounds(find(&f.h, "dialog")).unwrap();
+    assert!((panel.y - 60.0).abs() < 1.0, "{panel:?}");
+    assert!(scene(&f.h).contains("A note under the list"));
+    // Four rows show; page down moves four.
+    let list = f.h.app.visual_bounds(find(&f.h, "pick-list")).unwrap();
+    assert!((list.height - 160.0).abs() < 1.0, "{list:?}");
+    f.key("pagedown");
+    f.key("enter");
+    assert_eq!(*f.picked.borrow(), [4]);
+    // The action closes it, and the keyboard goes back.
+    f.open();
+    f.h.app.dispatch_action("test.toggle");
+    f.h.run_until_idle(300);
+    assert!(!f.open_now());
+    assert_eq!(f.focused().as_deref(), Some("below"));
+    // No note: none is drawn.
+    f.picker.set_note(&mut f.h.app, "");
+    f.open();
+    assert!(!scene(&f.h).contains("A note under the list"));
+}

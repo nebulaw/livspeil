@@ -26,6 +26,7 @@ use livspeil_ui_widgets::{Env, Toast, ToastId, Toasts};
 use crate::client::Blank;
 use crate::frame::{self, DROP, Hover, Layers, MARKER, Shared, command};
 use crate::keys::{self, Act};
+use crate::launcher::Launcher;
 use crate::live::{Live, Notice, Topic, notice_for};
 use crate::motion::{Bump, Exit, Origin, Stage, Switch, fade};
 
@@ -95,6 +96,8 @@ pub(crate) struct DesktopView {
     /// Where system notices are shown, and the one shown per topic.
     toasts: Option<View<Toasts>>,
     told: HashMap<Topic, (ToastId, String)>,
+    /// The app launcher mod+Space opens.
+    launcher: Option<Launcher>,
 }
 
 impl DesktopView {
@@ -118,7 +121,13 @@ impl DesktopView {
             target: Rc::default(),
             toasts: None,
             told: HashMap::new(),
+            launcher: None,
         }
+    }
+
+    /// Open `launcher` with mod+Space.
+    pub(crate) fn set_launcher(&mut self, launcher: Launcher) {
+        self.launcher = Some(launcher);
     }
 
     /// Show system notices in `toasts`.
@@ -702,6 +711,7 @@ impl Render for DesktopView {
                 .collect()
         };
         let repeat = self.repeat.clone();
+        let launcher = self.launcher;
         let mut root = div()
             .name("desktop")
             .w_full()
@@ -731,7 +741,12 @@ impl Render for DesktopView {
                 live.update(cx, |l, _| l.pointer_moved(true));
             })
             .on_pointer_move(move |_, cx| live.update(cx, |l, _| l.pointer_moved(false)))
-            .on_action(keys::LAUNCH, move |cx| launch(live, cx, &launched));
+            .on_action(keys::LAUNCH, move |cx| launch(live, cx, &launched))
+            .on_action(keys::LAUNCHER, move |cx| {
+                if let Some(l) = launcher {
+                    l.open(cx);
+                }
+            });
         let ks = Keys {
             live,
             view: cx.view(),

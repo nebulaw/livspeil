@@ -5,9 +5,11 @@
 //! edge, over a scrim in the overlay layer.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use livspeil_ui_core::{
-    App, Element, ElementId, Render, SharedString, View, ViewContext, actions as core, div, text,
+    App, Easing, Element, ElementId, Render, SharedString, Transition, View, ViewContext,
+    actions as core, div, text,
 };
 use livspeil_ui_layout::style::{JustifyContent, length};
 use livspeil_ui_layout::{Corners, Rect, Vec2};
@@ -26,6 +28,11 @@ pub const SHEET_WIDTH: f32 = 420.0;
 const SLIDE: f32 = 8.0;
 /// Margin kept between a dialog and the window edges.
 const MARGIN: f32 = 16.0;
+/// A floating dialog grows from this scale as it fades in.
+const FLOAT_SCALE: f32 = 0.97;
+/// How long a floating dialog takes to appear, and to go.
+const FLOAT_OPEN: Duration = Duration::from_millis(150);
+const FLOAT_CLOSE: Duration = Duration::from_millis(100);
 
 type PressFn = Rc<dyn Fn(&mut App)>;
 type ContentFn = Rc<dyn Fn(&App) -> Element>;
@@ -121,6 +128,9 @@ impl DialogButton {
 ///   from above, bottom corners rounded); otherwise centered, fading in
 ///   and sliding 8 px. Neither scales; both fade out when closing. Under
 ///   Reduce Motion the slides are dropped and the fade stays.
+/// - [`Dialog::floating`]: a search panel near the top (a launcher), with
+///   no title drawn and a clear scrim; it fades in growing from 97% and
+///   fades out faster, without overshoot.
 ///
 /// Open and close with [`Dialog::open`] / [`Dialog::close`]. The panel is
 /// named `dialog` (or `sheet`), the scrim `dialog-scrim`, buttons
@@ -135,6 +145,8 @@ pub struct Dialog {
     sheet: bool,
     width: Option<f32>,
     dismiss_on_scrim: bool,
+    /// Distance from the window's top edge, for a floating dialog.
+    floating: Option<f32>,
     open: bool,
     restore: Option<ElementId>,
 }
@@ -162,6 +174,7 @@ impl Dialog {
             sheet: false,
             width: None,
             dismiss_on_scrim: false,
+            floating: None,
             open: false,
             restore: None,
         }
@@ -172,6 +185,30 @@ impl Dialog {
     pub fn sheet(mut self) -> Self {
         self.sheet = true;
         self
+    }
+
+    /// Float `top` px below the window's top edge, as a search panel does
+    /// (a launcher): the title is not drawn (it still names the dialog for
+    /// assistive technology), the scrim is clear but still takes presses,
+    /// and the panel fades in growing from 97% in 150 ms and fades out in
+    /// 100 ms, easing out, never overshooting. Under Reduce Motion only
+    /// the fades stay. Kept inside the window.
+    #[must_use]
+    pub fn floating(mut self, top: f32) -> Self {
+        self.set_floating(top);
+        self
+    }
+
+    /// [`Dialog::floating`] for a dialog already made.
+    pub fn set_floating(&mut self, top: f32) {
+        self.floating = Some(top);
+    }
+
+    /// Change the height of the custom content, if there is any.
+    pub(crate) fn set_content_height(&mut self, height: f32) {
+        if let Some((h, _)) = &mut self.content {
+            *h = height;
+        }
     }
 
     /// Explanatory text under the title (wraps).
@@ -251,13 +288,16 @@ impl Dialog {
         let pad = theme.tokens.spacing.step(4);
         let inner = width - 2.0 * pad;
         let (tsize, _) = title_size(theme);
-        let mut h =
-            2.0 * pad + style::measure_wrapped(&self.env, theme, &self.title, tsize, 600.0, inner);
+        let titled = self.floating.is_none();
+        let mut h = 2.0 * pad;
+        if titled {
+            h += style::measure_wrapped(&self.env, theme, &self.title, tsize, 600.0, inner);
+        }
         if let Some(msg) = &self.message {
             h += 6.0 + style::measure_wrapped(&self.env, theme, msg, m.font, 400.0, inner);
         }
         if let Some((ch, _)) = &self.content {
-            h += 12.0 + ch;
+            h += if titled { 12.0 } else { 0.0 } + ch;
         }
         if !self.buttons.is_empty() {
             h += pad + m.height;
@@ -394,26 +434,29 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
         .min(vp.height - 2.0 * MARGIN)
         .max(40.0);
     let x = ((vp.width - w) / 2.0).max(0.0);
-    let y = if d.sheet {
-        0.0
-    } else {
-        ((vp.height - h) / 2.0).max(MARGIN)
+    let y = match d.floating {
+        Some(top) => top.min(vp.height - h - MARGIN).max(MARGIN),
+        None if d.sheet => 0.0,
+        None => ((vp.height - h) / 2.0).max(MARGIN),
     };
     let inner = w - 2.0 * pad;
     let (tsize, _) = title_size(theme);
-    let title_h = style::measure_wrapped(&d.env, theme, &d.title, tsize, 600.0, inner);
 
-    let mut body = div().key("body").flex_col().gap(6.0).child(
-        text(d.title.clone())
-            .key("title")
-            .name("dialog-title")
-            .w(inner)
-            .h(title_h)
-            .font_size(tsize)
-            .font_weight(600.0)
-            .text_color(c.text_primary)
-            .hit_test(false),
-    );
+    let mut body = div().key("body").flex_col().gap(6.0);
+    if d.floating.is_none() {
+        let title_h = style::measure_wrapped(&d.env, theme, &d.title, tsize, 600.0, inner);
+        body = body.child(
+            text(d.title.clone())
+                .key("title")
+                .name("dialog-title")
+                .w(inner)
+                .h(title_h)
+                .font_size(tsize)
+                .font_weight(600.0)
+                .text_color(c.text_primary)
+                .hit_test(false),
+        );
+    }
     if let Some(msg) = &d.message {
         let mh = style::measure_wrapped(&d.env, theme, msg, m.font, 400.0, inner);
         body = body.child(
@@ -441,20 +484,29 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
         .border(1.0, style::hairline(theme))
         .elevation(Elevation::E4)
         .opacity(if hidden { 0.0 } else { 1.0 })
-        .translate(if !hidden {
-            Vec2::ZERO
-        } else if d.sheet {
-            Vec2::new(0.0, -h)
-        } else {
-            Vec2::new(0.0, SLIDE)
-        })
-        .transition(if d.sheet {
-            MotionClass::Large
-        } else {
-            MotionClass::Standard
-        })
         .key_context("Dialog")
         .child(body);
+    panel = if d.floating.is_some() {
+        // Tweens that ease out: nothing started by a key overshoots.
+        let time = if leaving { FLOAT_CLOSE } else { FLOAT_OPEN };
+        panel
+            .scale(if hidden { FLOAT_SCALE } else { 1.0 })
+            .transition_with(Some(Transition::Tween(time, Easing::EaseOut)))
+    } else {
+        panel
+            .translate(if !hidden {
+                Vec2::ZERO
+            } else if d.sheet {
+                Vec2::new(0.0, -h)
+            } else {
+                Vec2::new(0.0, SLIDE)
+            })
+            .transition(if d.sheet {
+                MotionClass::Large
+            } else {
+                MotionClass::Standard
+            })
+    };
     panel = if d.sheet {
         panel.radii(Corners {
             top_left: 0.0,
@@ -466,11 +518,12 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
         panel.rounded(theme.tokens.radii.lg)
     };
     if let Some((ch, f)) = &d.content {
+        let gap = if d.floating.is_some() { 0.0 } else { 12.0 };
         panel = panel.child(
             div()
                 .key("content")
                 .h(*ch)
-                .style(|s| s.margin.top = length(12.0))
+                .style(move |s| s.margin.top = length(gap))
                 .child(f(app)),
         );
     }
@@ -521,7 +574,7 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
         .key("scrim")
         .name("dialog-scrim")
         .absolute(Rect::new(0.0, 0.0, vp.width, vp.height))
-        .bg(if hidden {
+        .bg(if hidden || d.floating.is_some() {
             scrim(theme).with_alpha(0.0)
         } else {
             scrim(theme)

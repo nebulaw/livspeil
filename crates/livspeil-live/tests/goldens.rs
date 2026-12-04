@@ -1,14 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The window frame and the top strip, rendered headless and compared with
-//! `goldens/<name>.png` (plan section J, J50). `UPDATE_GOLDEN=1` accepts
-//! new pictures; look at them.
+//! The window frame, the top strip and the launcher, rendered headless and
+//! compared with `goldens/<name>.png` (plan sections J, J50, and K, K10).
+//! `UPDATE_GOLDEN=1` accepts new pictures; look at them.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use livspeil_desk::{Command, Launch, Layout, Rect, Request, Rules, Size, SurfaceId};
+use livspeil_live::apps::parse;
+use livspeil_live::launcher::Recents;
 use livspeil_live::{Blank, Client, ClientEvent, Live, MOD, Mounted, Outbox, mount};
 use livspeil_ui_core::{App, Element, TestHost, div};
 use livspeil_ui_layout::Size as ViewSize;
@@ -220,4 +222,80 @@ fn j50_notice() {
     }
     assert!(f.h.app.dump_scene(f.h.scene().unwrap()).contains(words));
     f.golden("notice");
+}
+
+/// The desktop with two windows and the launcher's apps; `hooked`: apps
+/// can start (nested Live).
+fn launcher(recent: &[&str], hooked: bool) -> Fx {
+    let mut f = fx(760.0, 520.0, 0.0, |live| {
+        for title in ["Window 1", "Window 2"] {
+            live.launch(Launch::User, Box::new(Blank::new(title)))
+                .unwrap();
+        }
+    });
+    f.place("Window 1", Rect::new(24.0, 40.0, 380.0, 260.0));
+    f.place("Window 2", Rect::new(300.0, 200.0, 420.0, 280.0));
+    let entries = [
+        (
+            "alacritty",
+            "Name=Alacritty\nGenericName=Terminal\nExec=alacritty\n",
+        ),
+        (
+            "firefox",
+            "Name=Firefox\nGenericName=Web Browser\nExec=firefox %u\n",
+        ),
+        ("foot", "Name=Foot\nGenericName=Terminal\nExec=foot\n"),
+        (
+            "htop",
+            "Name=htop\nGenericName=Process Viewer\nExec=htop\nTerminal=true\n",
+        ),
+        (
+            "nautilus",
+            "Name=Files\nGenericName=File Manager\nExec=nautilus\n",
+        ),
+        (
+            "gimp",
+            "Name=GNU Image Manipulation Program\nGenericName=Image Editor\nExec=gimp\n",
+        ),
+        (
+            "thunderbird",
+            "Name=Thunderbird\nGenericName=Mail Client\nExec=thunderbird\n",
+        ),
+        (
+            "code",
+            "Name=Visual Studio Code\nGenericName=Text Editor\nExec=code\n",
+        ),
+        ("mpv", "Name=mpv Media Player\nExec=mpv\n"),
+        ("vkcube", "Name=Vulkan Cube\nExec=vkcube --wsi wayland\n"),
+    ];
+    let apps = entries
+        .iter()
+        .map(|(id, body)| {
+            let text = format!("[Desktop Entry]\nType=Application\n{body}");
+            parse(&format!("{id}.desktop"), &text).unwrap()
+        })
+        .collect();
+    let launcher = f.m.launcher;
+    launcher.set_apps(&f.h.app, apps);
+    let recent = recent.iter().map(|s| (*s).to_owned()).collect();
+    launcher.set_recents(&f.h.app, Recents::new(recent));
+    if hooked {
+        launcher.set_hook(&f.h.app, |_| Ok(()));
+    }
+    f.h.key(&format!("{MOD}-space"));
+    f.h.run_until_idle(2000);
+    assert!(launcher.is_open(&f.h.app));
+    f
+}
+
+#[test]
+fn k10_launcher() {
+    // Nothing typed: the recent apps first, the first selected.
+    launcher(&["foot.desktop", "firefox.desktop"], true).golden("launcher-recent");
+    // A query, in augmented Live: it says apps start only nested.
+    let mut f = launcher(&[], false);
+    f.h.type_text("te");
+    f.h.key("down");
+    f.h.run_until_idle(2000);
+    f.golden("launcher-query");
 }

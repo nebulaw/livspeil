@@ -20,6 +20,7 @@ Also here, listed in their own module below:
 - `client::ClientEvent`
 - `client::Configure`
 - `client::Outbox`
+- `launcher::Launcher`
 - `live::Live`
 
 ```rust
@@ -37,6 +38,8 @@ pub const RULES_TAG: &str = "desk-rules";
 pub struct Mounted {
     /// The desktop and its clients.
     pub live: Model<Live>,
+    /// The app launcher (mod+Space), with no apps and no hook yet.
+    pub launcher: Launcher,
 }
 
 /// Make `live` the app's root view, with the desktop's keys added to the keymap.
@@ -50,6 +53,72 @@ pub fn load_rules(live: &mut Live, path: &std::path::Path);
 
 /// Apply a changed `rules.toml` (a config event under [`RULES_TAG`]); a file that cannot be read leaves the rules as they were and says why in a notice, which the next version that parses clears.
 pub fn rules_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent);
+```
+
+## `apps`
+
+```rust
+/// The desktop's name for `OnlyShowIn` and `NotShowIn`.
+pub const DESKTOP: &str = "Livspeil";
+
+/// An app the launcher offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppEntry {
+    /// Its desktop file id, such as `foot.desktop`.
+    pub id: String,
+    /// `Name`.
+    pub name: String,
+    /// `GenericName` (empty when there is none), such as "Web Browser".
+    pub generic_name: String,
+    /// `Keywords`.
+    pub keywords: Vec<String>,
+    /// `Exec` as a program and its arguments, field codes removed.
+    pub exec: Vec<String>,
+    /// `Terminal`: it runs in a terminal.
+    pub terminal: bool,
+    /// `TryExec`: the program that must be installed for it to be shown.
+    pub try_exec: Option<String>,
+}
+
+/// Why a desktop entry is not offered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Skip {
+    /// It has no `[Desktop Entry]` group.
+    NoGroup,
+    /// Its `Type` is not `Application` (a `Link`, a `Directory`).
+    NotApplication,
+    /// `Hidden=true`: it is deleted.
+    Hidden,
+    /// `NoDisplay=true`: not for menus.
+    NoDisplay,
+    /// `OnlyShowIn` or `NotShowIn` leave this desktop out.
+    NotShownHere,
+    /// It has no `Name`.
+    NoName,
+    /// It has no `Exec` (or nothing is left of it without field codes).
+    NoExec,
+    /// Its `Exec` cannot be read; the reason.
+    BadExec(String),
+}
+// impl Display
+
+/// Read the desktop entry `text` of the desktop file id `id`.
+pub fn parse(id: &str, text: &str) -> Result<AppEntry, Skip>;
+
+/// Split an `Exec` value (string escapes already read) into a program and its arguments, as the specification quotes them: arguments are separated by spaces; inside double quotes `\"`, `` \` ``, `\$` and `\\` stand for the character. Field cod...
+pub fn split_exec(exec: &str) -> Result<Vec<String>, String>;
+
+/// The `applications` folders to read, first first: under `$XDG_DATA_HOME` (default `~/.local/share`), then under each of `$XDG_DATA_DIRS` (default `/usr/local/share:/usr/share`).
+pub fn data_dirs(env: impl Fn(&str) -> Option<String>) -> Vec<PathBuf>;
+
+/// The apps in `dirs` (first first, see [`data_dirs`]) that are offered, ordered by name.
+pub fn scan(dirs: &[PathBuf], installed: impl Fn(&str) -> bool) -> Vec<AppEntry>;
+
+/// The apps installed for this user, from the folders of [`data_dirs`] with this process's environment.
+pub fn installed() -> Vec<AppEntry>;
+
+/// Whether `program` is installed: a path to an executable file, or the name of one in a folder of `path` (`$PATH`).
+pub fn on_path(program: &str, path: Option<&std::ffi::OsStr>) -> bool;
 ```
 
 ## `client`
@@ -118,6 +187,63 @@ impl Blank {
     pub fn new(title: impl Into<String>) -> Self;
 }
 // impl Client
+```
+
+## `launcher`
+
+```rust
+/// The terminal a `Terminal=true` app runs in, with its argument before the app's command.
+pub const TERMINAL: [&str; 2] = ["foot", "-e"];
+
+/// Starts a command: given the program and its arguments.
+pub type LaunchHook = Rc<dyn Fn(&[String]) -> std::io::Result<()>>;
+
+/// The command that starts `app`: its `Exec`, inside [`TERMINAL`] when it runs in a terminal.
+pub fn command(app: &AppEntry) -> Vec<String>;
+
+/// The indices of the `apps` that `query` finds, best first.
+pub fn rank(apps: &[AppEntry], query: &str, recent: &[String]) -> Vec<usize>;
+
+/// The apps launched last, kept in a file between runs (best effort: a file that is missing or cannot be read is no recents, one that cannot be written is left as it was).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recents { /* private fields */ }
+impl Recents {
+    /// Recents in memory only, most recent first.
+    pub fn new(ids: Vec<String>) -> Self;
+    /// The recents kept in the file at `path` (see [`recents_path`]); launches are written back to it.
+    pub fn load(path: PathBuf) -> Self;
+    /// The desktop file ids, most recent first.
+    pub fn ids(&self) -> &[String];
+    /// `id` was launched: it comes first, and the file is written.
+    pub fn note(&mut self, id: &str);
+}
+
+/// Where the recents are kept: `livspeil/launcher.toml` under `$XDG_STATE_HOME` (default `~/.local/state`).
+pub fn recents_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf>;
+
+/// The app launcher of a mounted desktop ([`crate::Mounted::launcher`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Launcher { /* private fields */ }
+impl Launcher {
+    /// Offer `apps` (see [`crate::apps::installed`]).
+    pub fn set_apps(self, app: &App, apps: Vec<AppEntry>);
+    /// Put the apps launched last first, and remember launches there.
+    pub fn set_recents(self, app: &App, recents: Recents);
+    /// The apps launched last, most recent first.
+    pub fn recents(self, app: &App) -> Vec<String>;
+    /// Start chosen apps with `hook`, given the program and its arguments ([`command`]).
+    pub fn set_hook(
+        self,
+        app: &App,
+        hook: impl Fn(&[String]) -> std::io::Result<()> + 'static,
+    );
+    /// Open it with an empty query and the keyboard in it.
+    pub fn open(self, app: &mut App);
+    /// Close it without launching anything.
+    pub fn close(self, app: &mut App);
+    /// Whether it is open.
+    pub fn is_open(self, app: &App) -> bool;
+}
 ```
 
 ## `live`
@@ -217,6 +343,8 @@ pub struct Children(_);
 impl Children {
     /// Start `cmd` through `sh -c` as a client of the socket `socket`: `WAYLAND_DISPLAY` is set to it, and the parent's display (`WAYLAND_SOCKET`, `DISPLAY` for X11) is removed so the program cannot open on the desktop Live runs in.
     pub fn spawn(&mut self, cmd: &str, socket: &str) -> std::io::Result<()>;
+    /// Start the program `argv[0]` with the arguments after it, not through a shell, as a client of the socket `socket`, as [`Children::spawn`] does; its input is empty.
+    pub fn spawn_args(&mut self, argv: &[String], socket: &str) -> std::io::Result<()>;
 }
 
 /// Live's side of the Floor: reads its messages and routes them.

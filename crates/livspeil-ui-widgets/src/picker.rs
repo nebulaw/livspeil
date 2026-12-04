@@ -22,7 +22,7 @@ use crate::text_field::TextField;
 const WIDTH: f32 = 460.0;
 /// Space the panel keeps around its content.
 const PAD: f32 = 16.0;
-/// Rows shown at once.
+/// Rows shown at once, unless [`Picker::set_rows`] says otherwise.
 const ROWS: usize = 9;
 /// Height of a row.
 const ROW: f32 = 40.0;
@@ -106,6 +106,12 @@ struct State {
     highlight: usize,
     /// Shown when there is no match.
     nothing: SharedString,
+    /// Rows shown at once.
+    rows: usize,
+    /// A line under the list (none when empty).
+    note: SharedString,
+    /// An action that closes the picker too (the key that opened it).
+    close_on: Option<&'static str>,
 }
 
 impl State {
@@ -113,6 +119,23 @@ impl State {
         self.matches = (self.source)(query);
         self.highlight = 0;
     }
+
+    /// The height of the query field, the list and the note.
+    #[allow(clippy::cast_precision_loss)]
+    fn height(&self, theme: &livspeil_ui_theme::Theme) -> f32 {
+        let m = metrics(theme);
+        let note = if self.note.is_empty() {
+            0.0
+        } else {
+            GAP + note_height(m.font)
+        };
+        m.height + GAP + self.rows as f32 * ROW + note
+    }
+}
+
+/// The height of the note's line for the font size `font`.
+fn note_height(font: f32) -> f32 {
+    ((font - 1.0) * 1.35).ceil()
 }
 
 /// A modal list narrowed by typing: a query field over what its source
@@ -125,8 +148,13 @@ impl State {
 /// - The source is asked again at every change of the query and every time
 ///   the picker opens, in the order the items are shown. [`searching`] is
 ///   the source of a fixed list.
+/// - [`Picker::float_at_top`] makes it a search panel near the top (a
+///   launcher); [`Picker::set_rows`], [`Picker::set_note`] and
+///   [`Picker::close_on`] change how many rows show, add a line under
+///   them, and let the key that opened it close it.
 ///
-/// The query field is named `<name>-query` and rows `<name>:<label>`.
+/// The query field is named `<name>-query`, rows `<name>:<label>` and the
+/// note `<name>-note`.
 #[derive(Debug, Clone, Copy)]
 pub struct Picker {
     parts: Parts,
@@ -178,6 +206,9 @@ impl Picker {
             matches: Vec::new(),
             highlight: 0,
             nothing: "Nothing matches".into(),
+            rows: ROWS,
+            note: SharedString::default(),
+            close_on: None,
         });
         let list = app.new_view(
             ScrollView::new(env, |_, _| div())
@@ -215,8 +246,7 @@ impl Picker {
             s.set_content(move |_, _| Element::view(&rows));
         });
         let body = app.new_view(Body { picker });
-        #[allow(clippy::cast_precision_loss)]
-        let height = metrics(app.theme()).height + GAP + ROWS as f32 * ROW;
+        let height = state.read(app).height(app.theme());
         dialog.update(app, |d, _| {
             d.set_content(height, move |_| Element::view(&body).key("body"));
         });
@@ -243,6 +273,56 @@ impl Picker {
         });
         self.parts.state.update(app, |s, cx| {
             s.nothing = nothing;
+            cx.notify();
+        });
+    }
+
+    /// Float near the top of the window, `top` px below its edge, as a
+    /// launcher does ([`Dialog::floating`]): no title drawn, a clear scrim
+    /// (a press on it closes the picker), a short fade and scale.
+    pub fn float_at_top(self, app: &mut App, top: f32) {
+        self.parts.dialog.update(app, |d, cx| {
+            d.set_floating(top);
+            cx.notify();
+        });
+    }
+
+    /// Show `rows` rows at once (at least one; 9 unless set); more scroll.
+    pub fn set_rows(self, app: &mut App, rows: usize) {
+        self.parts.state.update(app, |s, cx| {
+            s.rows = rows.max(1);
+            cx.notify();
+        });
+        self.fit(app);
+    }
+
+    /// A line of secondary text under the list (`""`: none).
+    pub fn set_note(self, app: &mut App, note: impl Into<SharedString>) {
+        let note = note.into();
+        if self.parts.state.read(app).note == note {
+            return;
+        }
+        self.parts.state.update(app, |s, cx| {
+            s.note = note;
+            cx.notify();
+        });
+        self.fit(app);
+    }
+
+    /// The action `action` closes the picker too while it has the
+    /// keyboard: bind it to the key that opens it, and that key toggles.
+    pub fn close_on(self, app: &mut App, action: &'static str) {
+        self.parts.state.update(app, |s, cx| {
+            s.close_on = Some(action);
+            cx.notify();
+        });
+    }
+
+    /// Size the dialog's content to the rows and the note.
+    fn fit(self, app: &mut App) {
+        let height = self.parts.state.read(app).height(app.theme());
+        self.parts.dialog.update(app, |d, cx| {
+            d.set_content_height(height);
             cx.notify();
         });
     }
@@ -316,11 +396,16 @@ impl Parts {
 }
 
 impl Render for Body {
-    fn render(&mut self, _cx: &mut ViewContext<'_, Self>) -> Element {
+    fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let picker = self.picker;
+        let theme = cx.theme().clone();
+        let (rows, note, close_on) = {
+            let s = picker.parts.state.read(cx);
+            (s.rows, s.note.clone(), s.close_on)
+        };
         #[allow(clippy::cast_precision_loss)]
-        let height = ROWS as f32 * ROW;
-        div()
+        let height = rows as f32 * ROW;
+        let mut body = div()
             .key("picker")
             .flex_col()
             .gap(GAP)
@@ -330,7 +415,7 @@ impl Render for Body {
                     return;
                 }
                 #[allow(clippy::cast_possible_wrap)]
-                let page = ROWS as isize;
+                let page = rows as isize;
                 let by = match ev.key {
                     Key::Named(NamedKey::Up) => -1,
                     Key::Named(NamedKey::Down) => 1,
@@ -348,7 +433,23 @@ impl Render for Body {
                     .w_full()
                     .h(height)
                     .child(Element::view(&picker.parts.list)),
-            )
+            );
+        if !note.is_empty() {
+            let font = metrics(&theme).font - 1.0;
+            body = body.child(
+                text(note)
+                    .key("note")
+                    .name(format!("{}-note", picker.name))
+                    .h(note_height(font + 1.0))
+                    .font_size(font)
+                    .text_color(theme.colors().text_secondary)
+                    .hit_test(false),
+            );
+        }
+        if let Some(action) = close_on {
+            body = body.on_action(action, move |cx| picker.close(cx));
+        }
+        body
     }
 }
 

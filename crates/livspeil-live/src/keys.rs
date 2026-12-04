@@ -15,8 +15,10 @@ pub(crate) const FILL: &str = "desk.fill";
 pub(crate) const CLOSE: &str = "desk.close";
 /// Float the focused window, or tile it.
 pub(crate) const FLOAT: &str = "desk.float";
-/// Open a new window (a test client, until there is a launcher).
+/// Open a new window (a test client).
 pub(crate) const LAUNCH: &str = "desk.launch";
+/// Open the app launcher, or close it.
+pub(crate) const LAUNCHER: &str = "desk.launcher";
 
 /// The desktop modifier, as `keymap.toml` writes it: `alt` (Option on a
 /// Mac keyboard), on every system the app runs on.
@@ -187,9 +189,9 @@ pub(crate) fn repeats(action: &str) -> bool {
         || matches!(action, "desk.workspace.next" | "desk.workspace.prev")
 }
 
-/// Every action the desktop binds, the launch key's included.
+/// Every action the desktop binds, the launch and launcher keys included.
 pub(crate) fn actions() -> impl Iterator<Item = &'static str> {
-    ACTIONS.iter().map(|&(a, _, _)| a).chain([LAUNCH])
+    ACTIONS.iter().map(|&(a, _, _)| a).chain([LAUNCH, LAUNCHER])
 }
 
 /// Whether `key` is one of Live's own (a desktop binding): those are never
@@ -205,7 +207,7 @@ pub(crate) fn is_live_key(app: &livspeil_ui_core::App, key: &livspeil_ui_core::K
 /// The desktop's bindings.
 pub(crate) fn keymap() -> Keymap {
     let mut km = Keymap::default();
-    let launch = [(LAUNCH, "enter")];
+    let launch = [(LAUNCH, "enter"), (LAUNCHER, "space")];
     let bound = ACTIONS.iter().map(|&(a, k, _)| (a, k)).chain(launch);
     for (action, keys) in bound {
         if let Ok(k) = Keystroke::parse(&format!("{MOD}-{keys}")) {

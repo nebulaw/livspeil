@@ -27,6 +27,9 @@
 //!   workspace dots, notices (toasts), the keys of [`MOD`], and the motion
 //!   (springs from the `windows` and `workspaces` motion scopes). Window
 //!   rules come from [`rules_path`] and are reloaded while it runs.
+//! - [`launcher`]: the app launcher mod+Space opens, over the apps of
+//!   [`apps`] (their desktop entries); it starts them through a hook that
+//!   nested Live sets, and none in augmented Live.
 //! - `nested` (Linux): runs the Floor's protocol server, turns its
 //!   messages into windows, pictures and input, and spawns clients.
 //!
@@ -42,9 +45,11 @@
 
 #![forbid(unsafe_code)]
 
+pub mod apps;
 pub mod client;
 mod frame;
 mod keys;
+pub mod launcher;
 pub mod live;
 mod motion;
 #[cfg(target_os = "linux")]
@@ -63,6 +68,7 @@ use livspeil_ui_widgets::Env;
 pub use client::{Blank, Client, ClientEvent, Configure, Outbox};
 pub use frame::TITLE_BAR;
 pub use keys::MOD;
+pub use launcher::Launcher;
 pub use live::Live;
 
 /// The tag `rules.toml` is watched under.
@@ -73,6 +79,8 @@ pub const RULES_TAG: &str = "desk-rules";
 pub struct Mounted {
     /// The desktop and its clients.
     pub live: Model<Live>,
+    /// The app launcher (mod+Space), with no apps and no hook yet.
+    pub launcher: Launcher,
 }
 
 /// Make `live` the app's root view, with the desktop's keys added to the
@@ -88,6 +96,7 @@ pub fn mount(app: &mut App, env: &Env, live: Live, inset: f32) -> Mounted {
         app.set_action_repeats(action, keys::repeats(action));
     }
     let live = app.new_model(live);
+    let launcher = Launcher::new(app, env, live);
     let desktop = app.new_view(view::DesktopView::new(live, env.clone(), inset));
     // The widget root adds the overlay layer menus open in.
     let root = env.root(app, desktop);
@@ -96,6 +105,7 @@ pub fn mount(app: &mut App, env: &Env, live: Live, inset: f32) -> Mounted {
     let toasts = livspeil_ui_widgets::Toasts::new(env, app);
     desktop.update(app, |d, cx| {
         d.set_toasts(toasts);
+        d.set_launcher(launcher);
         cx.notify();
     });
     // Once laid out, the desktop takes the keyboard so its keys work.
@@ -108,7 +118,7 @@ pub fn mount(app: &mut App, env: &Env, live: Live, inset: f32) -> Mounted {
         }
         false
     });
-    Mounted { live }
+    Mounted { live, launcher }
 }
 
 /// `rules.toml`: in `livspeil/desk/` beside the UI's config folder.
