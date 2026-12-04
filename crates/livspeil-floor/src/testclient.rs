@@ -69,6 +69,7 @@ impl Default for ClientConfig {
 /// Fixture client state; inspect it from tests.
 pub struct TestClient {
     registry_state: RegistryState,
+    compositor: CompositorState,
     output_state: OutputState,
     shm: Shm,
     pool: SlotPool,
@@ -202,6 +203,7 @@ impl TestClient {
             .map(|m| m.get_fractional_scale(window.wl_surface(), &qh, ()));
         let client = TestClient {
             registry_state: RegistryState::new(&globals),
+            compositor,
             output_state: OutputState::new(&globals, &qh),
             shm,
             pool,
@@ -366,6 +368,24 @@ impl TestClient {
         format: u32,
         modifier: u64,
     ) -> Option<wl_buffer::WlBuffer> {
+        let buffer = self.dmabuf_buffer(qh, fd, width, height, stride, format, modifier)?;
+        self.attach(&buffer, width, height);
+        Some(buffer)
+    }
+
+    /// Make a `linux-dmabuf-v1` buffer as [`TestClient::attach_dmabuf`]
+    /// does, without attaching it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dmabuf_buffer(
+        &self,
+        qh: &QueueHandle<TestClient>,
+        fd: std::os::fd::BorrowedFd<'_>,
+        width: i32,
+        height: i32,
+        stride: u32,
+        format: u32,
+        modifier: u64,
+    ) -> Option<wl_buffer::WlBuffer> {
         let dmabuf = self.dmabuf.as_ref()?;
         let params = dmabuf.create_params(qh, ());
         #[allow(clippy::cast_possible_truncation)]
@@ -379,8 +399,19 @@ impl TestClient {
             Raw,
         );
         params.destroy();
-        self.attach(&buffer, width, height);
         Some(buffer)
+    }
+
+    /// Another surface, with no role (its pictures are not shown).
+    pub fn create_surface(&self, qh: &QueueHandle<TestClient>) -> wl_surface::WlSurface {
+        self.compositor.create_surface(qh)
+    }
+
+    /// Unmap the window: attach no buffer and commit.
+    pub fn unmap(&mut self) {
+        let surface = self.window.wl_surface();
+        surface.attach(None, 0, 0);
+        self.window.commit();
     }
 
     /// Use explicit sync on the window: from now on every buffer needs
@@ -412,13 +443,29 @@ impl TestClient {
         acquire: u64,
         release: u64,
     ) {
+        self.set_points((timeline, acquire), (timeline, release));
+    }
+
+    /// Set the acquire and release points of the next commit, each on a
+    /// timeline of its own (after [`TestClient::explicit_sync`]).
+    pub fn set_points(
+        &self,
+        acquire: (
+            &wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
+            u64,
+        ),
+        release: (
+            &wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
+            u64,
+        ),
+    ) {
         #[allow(clippy::cast_possible_truncation)]
         let split = |p: u64| ((p >> 32) as u32, p as u32);
         if let Some(surface) = &self.syncobj_surface {
-            let (hi, lo) = split(acquire);
-            surface.set_acquire_point(timeline, hi, lo);
-            let (hi, lo) = split(release);
-            surface.set_release_point(timeline, hi, lo);
+            let (hi, lo) = split(acquire.1);
+            surface.set_acquire_point(acquire.0, hi, lo);
+            let (hi, lo) = split(release.1);
+            surface.set_release_point(release.0, hi, lo);
         }
     }
 

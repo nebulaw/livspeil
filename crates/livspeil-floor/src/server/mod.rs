@@ -32,13 +32,19 @@
 //! and viewport.
 //!
 //! GPU buffers (D91): once Live says what its GPU imports
-//! ([`ToFloor::Dmabuf`]), `linux-dmabuf-v1` v4 is offered with those
-//! single-plane layouts and Live's render node as the main device. A
-//! buffer in another layout is refused when made. A commit of one waits
-//! until the client's GPU finished drawing it, then goes to Live by
-//! number, its plane only the first time ([`FromFloor::Buffer`]); it is
-//! released only when Live says ([`ToFloor::Release`]), and a destroyed
-//! one is forgotten.
+//! ([`ToFloor::Dmabuf`]), `linux-dmabuf-v1` is offered (version 5, with
+//! feedback; clients bind 4 or 5) with those single-plane layouts and
+//! Live's render node as the main device. A buffer in another layout is
+//! refused when made. A commit of one waits until the client's GPU
+//! finished drawing it, then goes to Live with the buffer's number and
+//! the commit's, its plane only the first time ([`FromFloor::Buffer`]).
+//! Each commit holds the buffer until Live gives it back
+//! ([`ToFloor::Release`]: up to that commit, for that window);
+//! `wl_buffer.release` is sent once no commit holds it, and a destroyed
+//! buffer is forgotten. Asked to send a window again
+//! ([`ToFloor::Resend`]), the Floor does not send a buffer Live gave back
+//! (its client may be drawing into it): the window waits for its next
+//! commit.
 //!
 //! Waiting for the client's GPU (D92): without explicit sync, until the
 //! buffer's file polls readable (implicit sync). With the first
@@ -49,13 +55,18 @@
 //! and a release point with every buffer, and only then, and only with a
 //! DMA-BUF (protocol errors otherwise: Smithay checks most, the Floor a
 //! buffer without points). Its commit waits until the acquire point is
-//! signalled. The release point is kept with the buffer's number (one
-//! per commit, the oldest signalled past 16) and signalled by the Floor
-//! when Live releases the buffer, just before `wl_buffer.release`; it is
-//! signalled at once when the commit's buffer is not sent to Live, and
-//! when the client destroys the buffer (or disconnects). A commit that
-//! waits on a point is dropped with its client. Nothing of a commit that
-//! drew a protocol error is shown.
+//! signalled; a client with 64 commits waiting is disconnected at the
+//! next. The release point is kept with the commit (the oldest of a
+//! buffer let go past 16) and signalled by the Floor when Live gives
+//! that commit back; at once when the commit's buffer is not sent to
+//! Live; when the client destroys the buffer (or disconnects); and when
+//! a commit waiting on its acquire point is dropped because its surface
+//! or client went. Nothing of a commit that drew a protocol error is
+//! shown. Smithay 0.7 never frees the handle of a timeline it imported,
+//! so the render node is opened again (Smithay moves the live timelines
+//! to the new file) when a client disconnects or after 32 imports, at
+//! most once a second, and the old file closes once no commit made under
+//! it waits or is held.
 //!
 //! Not served yet: multi-plane buffers, popups (dismissed at once with
 //! `popup_done`), the pictures of subsurfaces (only a toplevel's main
@@ -129,10 +140,11 @@ pub enum FromFloor {
         /// The picture.
         picture: Picture,
     },
-    /// A window committed a GPU buffer (DMA-BUF): show it. Its
-    /// `wl_buffer` stays the client's until Live sends
-    /// [`ToFloor::Release`] with its id; the plane comes the first time
-    /// an id is sent (and again after [`ToFloor::Dmabuf`] is sent anew).
+    /// A window committed a GPU buffer (DMA-BUF): show it. That commit
+    /// holds the buffer until Live gives it back with
+    /// [`ToFloor::Release`] (its id and commit number); the plane comes
+    /// the first time an id is sent (and again after [`ToFloor::Dmabuf`]
+    /// is sent anew).
     Buffer {
         /// The window.
         window: WindowId,
@@ -159,6 +171,10 @@ pub struct GpuBuffer {
     /// The buffer's number, the same each time it is committed while it
     /// lives.
     pub id: u64,
+    /// The number of this commit of the buffer, from 1, larger with each
+    /// commit of it (by any window). Sent again (after
+    /// [`ToFloor::Resend`]) with the number of the commit it shows.
+    pub commit: u64,
     /// Its DMA-BUF, the first time `id` is sent.
     pub plane: Option<DmabufPlane>,
     /// Its size in pixels.
@@ -322,11 +338,18 @@ pub enum ToFloor {
         /// The layouts.
         layouts: Vec<(u32, u64)>,
     },
-    /// Live is done with GPU buffer `id` (nothing shows it and its GPU
-    /// work finished): the client may draw into it again. The release
-    /// points of its commits (explicit sync) are signalled, then
-    /// `wl_buffer.release` is sent.
-    Release(u64),
+    /// Live is done with commit `upto` of GPU buffer `id`, and with
+    /// every earlier commit of it to the same window (nothing shows them
+    /// and the GPU work that read them finished). Their release points
+    /// (explicit sync) are signalled; once no commit of the buffer is
+    /// held, `wl_buffer.release` is sent and the client may draw into it
+    /// again.
+    Release {
+        /// The buffer.
+        id: u64,
+        /// The last commit of it Live is done with.
+        upto: u64,
+    },
     /// The output: its size in logical pixels and its scale (pixels per
     /// logical pixel, Live's). Clients are told the scale to draw at.
     Output {
