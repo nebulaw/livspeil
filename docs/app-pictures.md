@@ -109,8 +109,11 @@ Explicit sync (N2b, D92): when the render node's kernel can wait on a
 syncobj point with an eventfd, the Floor offers `linux-drm-syncobj-v1`,
 which NVIDIA's EGL libraries use when offered. A commit then waits on its
 acquire point instead of the buffer's implicit fence, and its release
-point is signalled by the Floor (from the CPU) when Live gives the buffer
-back, right before `wl_buffer.release`.
+point is signalled by the Floor (from the CPU) when Live gives that
+commit back. Live gives back each commit it is done with by number
+(`ToFloor::Release { id, upto }`), so a buffer committed again, or shown
+in two windows, is not let go early; `wl_buffer.release` follows once no
+commit holds the buffer.
 
 ## Not verified
 
