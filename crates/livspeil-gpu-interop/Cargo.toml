@@ -3,7 +3,7 @@
 
 [package]
 name = "livspeil-gpu-interop"
-description = "GPU interop the safe APIs cannot do: client DMA-BUFs imported into wgpu (the one crate allowed unsafe, D88)"
+description = "GPU interop the safe APIs cannot do: DMA-BUFs imported into wgpu, to sample or to draw into (the one crate allowed unsafe, D88)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -8,13 +8,17 @@
 //!
 //! - [`dmabuf_support`] tells which DMA-BUF layouts (DRM format and
 //!   modifier) the UI's device can import and sample, and its render node,
-//!   for `linux-dmabuf-v1`'s feedback. It asks Vulkan
-//!   (`VK_EXT_image_drm_format_modifier`, `VK_EXT_physical_device_drm`) and
-//!   keeps only single-plane layouts that import as sampled, copyable
-//!   images.
+//!   for `linux-dmabuf-v1`'s feedback; and which it can import as render
+//!   targets, for the scanout buffers of a session (desk spec slice T1).
+//!   It asks Vulkan (`VK_EXT_image_drm_format_modifier`,
+//!   `VK_EXT_physical_device_drm`) and keeps only single-plane layouts
+//!   that import for those usages: sampled and copied from, or drawn into
+//!   (with blending) and copied to.
 //! - [`import`] makes a client's DMA-BUF a [`wgpu::Texture`] with no copy,
 //!   through wgpu-hal's `texture_from_dmabuf_fd`; dropping the texture frees
 //!   the Vulkan image and its memory.
+//! - [`import_target`] does the same for a buffer Live draws a frame into
+//!   (`RENDER_ATTACHMENT | COPY_DST`), taken as holding nothing yet.
 //!
 //! The device must have been made with
 //! [`wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF`]; without it, or on
@@ -22,11 +26,14 @@
 //!
 //! A client's buffer is untrusted: a plane shorter than its layout says is
 //! refused before Vulkan sees it, and the driver refuses a file that is no
-//! DMA-BUF.
+//! DMA-BUF. A render target gets the same checks.
 //!
 //! Not done: queue family ownership (the image is used as if the UI's
-//! queue owned it, without acquiring it from `VK_QUEUE_FAMILY_FOREIGN_EXT`)
-//! and layouts (it is taken as already in the sampled layout). Only
+//! queue owned it, without acquiring it from `VK_QUEUE_FAMILY_FOREIGN_EXT`,
+//! and a render target is not released to it for the display to read)
+//! and layouts (a client's buffer is taken as already in the sampled
+//! layout; a render target is left in the color-attachment layout when
+//! the display reads it). Only
 //! single-plane layouts are offered, which leaves out the compressed ones
 //! (AMD's DCC, Intel's CCS have extra planes), where these matter most;
 //! the NVIDIA driver needs neither. Multi-plane formats (video) are not
@@ -40,7 +47,9 @@
 mod linux;
 
 #[cfg(target_os = "linux")]
-pub use linux::{Dmabuf, DmabufSupport, ImportError, Imported, Layout, dmabuf_support, import};
+pub use linux::{
+    Dmabuf, DmabufSupport, ImportError, Imported, Layout, dmabuf_support, import, import_target,
+};
 
 /// A DRM format code, as `fourcc` makes it.
 #[must_use]

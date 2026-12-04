@@ -1,0 +1,710 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The screen of Live's session (`livspeil wake --session`, D86, D89;
+//! desk spec slice T1): the Floor drives the monitor, Live draws each
+//! frame into the Floor's scanout buffers.
+//!
+//! The parts:
+//!
+//! - The messages between the two, kept apart from the protocol server's
+//!   ([`crate::server`]) so that each can change alone: [`FromSession`]
+//!   and [`ToSession`].
+//! - Choices made from what the hardware says, pure and tested here:
+//!   the mode ([`pick_mode`]), the layouts of the scanout buffers
+//!   ([`choose_layouts`]), a mode's refresh ([`refresh_mhz`]) and a
+//!   plane's `IN_FORMATS` ([`parse_in_formats`]).
+//! - The bookkeeping of the buffers ([`Flips`]): which one Live may draw
+//!   into, which waits for a flip, which is on the screen.
+//! - [`probe`]: what the GPUs, connectors, modes and planes are, read
+//!   without DRM master, so it is safe to run inside another desktop.
+//! - `backend` (feature `session`): the thread that takes the seat
+//!   through libseat, opens the primary GPU, sets the mode and flips.
+//!   It needs libseat, libudev and libgbm; this module without it does
+//!   not.
+//!
+//! # How a frame reaches the screen
+//!
+//! 1. The Floor takes the seat and the GPU and tells Live which GPU
+//!    drives the screen ([`FromSession::Gpu`], its render node). Live
+//!    makes its device on it and says which layouts it can draw into
+//!    ([`ToSession::Targets`], from `livspeil-gpu-interop`).
+//! 2. The Floor picks a connector and mode, chooses a layout both the
+//!    primary plane and Live take, allocates the scanout buffers with GBM
+//!    (three), adds a DRM framebuffer for each, checks the first can be
+//!    shown (an atomic test with the modeset), and lends them to Live
+//!    ([`FromSession::Screen`]): DMA-BUF planes, the size and refresh.
+//! 3. Live draws a frame into a buffer it holds and, once its GPU is done
+//!    with it, presents it ([`ToSession::Present`]). The first present
+//!    sets the mode; later ones flip at the next vblank.
+//! 4. At the flip the Floor says which buffer is on the screen, with the
+//!    vblank's number and time ([`FromSession::Shown`]), and gives back
+//!    the one it replaced ([`FromSession::Free`]).
+//!
+//! A buffer presented while a flip waits replaces any other waiting one,
+//! which goes back to Live unshown (newest wins, the lowest latency).
+//! When the session pauses (a VT switch away) every buffer goes back to
+//! Live and nothing is shown until it resumes; the next present sets the
+//! mode again.
+//!
+//! Not done (later, the hub's desktop plan): input (Wave 2, on the same
+//! session), hotplug and a second monitor, damage, direct scanout of a
+//! client's buffer, VRR, a cursor plane, gamma.
+
+#[cfg(feature = "session")]
+mod backend;
+mod probe;
+
+use std::time::Duration;
+
+#[cfg(feature = "session")]
+pub use backend::{OutputOptions, SessionError, SessionOutput, SessionSender};
+pub use probe::{Connector, Gpu, ModeInfo, Plane, PlaneKind, ProbeError, gpus, probe};
+
+pub use crate::server::DmabufPlane;
+
+/// What the Floor tells Live about the screen.
+#[derive(Debug)]
+pub enum FromSession {
+    /// The GPU that drives the screen, by its render node (`dev_t`): Live
+    /// draws on it, and answers with [`ToSession::Targets`].
+    Gpu {
+        /// The render node.
+        render_node: u64,
+    },
+    /// The screen is ready: its buffers are lent to Live, all of them
+    /// Live's to draw into until presented.
+    Screen(Screen),
+    /// Buffer `buffer` of screen `screen` is on the screen since vblank
+    /// `sequence`, at `time` (`CLOCK_MONOTONIC`, when the driver gives
+    /// it). One per flip: the time to draw the next frame from.
+    Shown {
+        /// The screen's number.
+        screen: u64,
+        /// The buffer.
+        buffer: usize,
+        /// The vblank's number (the CRTC's counter).
+        sequence: u32,
+        /// When it happened, on the monotonic clock.
+        time: Option<Duration>,
+    },
+    /// Buffer `buffer` of screen `screen` is Live's again: nothing shows
+    /// it, or it was presented and dropped unshown.
+    Free {
+        /// The screen's number.
+        screen: u64,
+        /// The buffer.
+        buffer: usize,
+    },
+    /// The session paused (a VT switch away): every buffer is Live's and
+    /// nothing is shown until [`FromSession::Resumed`].
+    Paused,
+    /// The session is active again: present a frame (it sets the mode).
+    Resumed,
+    /// The Floor gave up the screen and will send nothing more.
+    Stopped(String),
+}
+
+/// A screen and the buffers lent for it.
+#[derive(Debug)]
+pub struct Screen {
+    /// Its number: [`ToSession::Present`] names it, so a buffer of an
+    /// older screen is never mistaken for one of this.
+    pub serial: u64,
+    /// The connector's name (`DP-1`).
+    pub connector: String,
+    /// The mode's size in pixels.
+    pub size: (u32, u32),
+    /// The mode's refresh in millihertz.
+    pub refresh_mhz: u32,
+    /// DRM format of every buffer.
+    pub format: u32,
+    /// DRM format modifier of every buffer.
+    pub modifier: u64,
+    /// The buffers, numbered by their place here: each the Floor's own
+    /// copy of the plane's file.
+    pub buffers: Vec<DmabufPlane>,
+}
+
+/// What Live tells the Floor about the screen.
+#[derive(Debug)]
+pub enum ToSession {
+    /// Live draws on the GPU with render node `render_node` (`dev_t`)
+    /// and can draw into these layouts (DRM format and modifier). The
+    /// Floor makes the screen with one of them.
+    Targets {
+        /// Live's render node.
+        render_node: u64,
+        /// The layouts.
+        layouts: Vec<(u32, u64)>,
+    },
+    /// Show buffer `buffer` of screen `screen`: Live's GPU finished
+    /// drawing it.
+    Present {
+        /// The screen's number.
+        screen: u64,
+        /// The buffer.
+        buffer: usize,
+    },
+    /// Give the screen up and stop.
+    Shutdown,
+}
+
+/// A mode's refresh in millihertz, from its pixel clock (kHz), totals and
+/// flags, as the kernel computes it (`drm_mode_vrefresh`, rounded to the
+/// nearest millihertz instead of hertz).
+#[must_use]
+pub fn refresh_mhz(
+    clock_khz: u32,
+    htotal: u16,
+    vtotal: u16,
+    interlace: bool,
+    doublescan: bool,
+    vscan: u16,
+) -> u32 {
+    let mut frame = u64::from(htotal) * u64::from(vtotal);
+    if frame == 0 {
+        return 0;
+    }
+    let mut num = u64::from(clock_khz) * 1_000_000;
+    if interlace {
+        num *= 2;
+    }
+    if doublescan {
+        frame *= 2;
+    }
+    if vscan > 1 {
+        frame *= u64::from(vscan);
+    }
+    u32::try_from((num + frame / 2) / frame).unwrap_or(u32::MAX)
+}
+
+/// How long one refresh lasts at `refresh_mhz` (zero when unknown): the
+/// time between two vblanks, to pace frames by.
+#[must_use]
+pub fn frame_time(refresh_mhz: u32) -> Duration {
+    if refresh_mhz == 0 {
+        return Duration::ZERO;
+    }
+    Duration::from_nanos(1_000_000_000_000 / u64::from(refresh_mhz))
+}
+
+/// The mode to use of `modes`: the preferred mode's size at the highest
+/// refresh offered for that size (a monitor often prefers 60 Hz at its
+/// native size and offers 144 Hz too); without a preferred mode, the
+/// largest, then fastest. Interlaced modes are never picked. `None` when
+/// nothing is left.
+#[must_use]
+pub fn pick_mode(modes: &[ModeInfo]) -> Option<usize> {
+    let usable = |m: &&ModeInfo| !m.interlaced;
+    let size = modes
+        .iter()
+        .filter(usable)
+        .find(|m| m.preferred)
+        .map(|m| m.size)
+        .or_else(|| {
+            modes
+                .iter()
+                .filter(usable)
+                .map(|m| m.size)
+                .max_by_key(|s| u32::from(s.0) * u32::from(s.1))
+        })?;
+    modes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| usable(m) && m.size == size)
+        .max_by_key(|(i, m)| (m.refresh_mhz, m.preferred, std::cmp::Reverse(*i)))
+        .map(|(i, _)| i)
+}
+
+/// A layout to try for the scanout buffers: a format and the modifiers
+/// GBM may pick from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    /// DRM format.
+    pub format: u32,
+    /// Modifiers both the plane and Live take, in the plane's order.
+    pub modifiers: Vec<u64>,
+}
+
+/// The formats of a screen, best first: X formats (the screen has no use
+/// for alpha), and B, G, R first (what every primary plane takes).
+pub const FORMATS: [u32; 4] = [XRGB8888, ARGB8888, XBGR8888, ABGR8888];
+
+const fn fourcc(code: &[u8; 4]) -> u32 {
+    (code[0] as u32) | ((code[1] as u32) << 8) | ((code[2] as u32) << 16) | ((code[3] as u32) << 24)
+}
+
+/// `DRM_FORMAT_XRGB8888`.
+pub const XRGB8888: u32 = fourcc(b"XR24");
+/// `DRM_FORMAT_ARGB8888`.
+pub const ARGB8888: u32 = fourcc(b"AR24");
+/// `DRM_FORMAT_XBGR8888`.
+pub const XBGR8888: u32 = fourcc(b"XB24");
+/// `DRM_FORMAT_ABGR8888`.
+pub const ABGR8888: u32 = fourcc(b"AB24");
+/// `DRM_FORMAT_MOD_LINEAR`.
+pub const MOD_LINEAR: u64 = 0;
+/// `DRM_FORMAT_MOD_INVALID`: no explicit modifier.
+pub const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
+
+/// The layouts to try, best first: for each of [`FORMATS`] that the
+/// plane (`plane`, its format and modifier pairs) and Live (`targets`)
+/// both take, one candidate with every modifier they share. Empty when
+/// they share nothing.
+#[must_use]
+pub fn choose_layouts(plane: &[(u32, u64)], targets: &[(u32, u64)]) -> Vec<Candidate> {
+    FORMATS
+        .iter()
+        .filter_map(|&format| {
+            let mut modifiers: Vec<u64> = Vec::new();
+            for &(f, m) in plane {
+                if f == format
+                    && m != MOD_INVALID
+                    && targets.contains(&(f, m))
+                    && !modifiers.contains(&m)
+                {
+                    modifiers.push(m);
+                }
+            }
+            (!modifiers.is_empty()).then_some(Candidate { format, modifiers })
+        })
+        .collect()
+}
+
+/// The format and modifier pairs of a plane's `IN_FORMATS` blob
+/// (`struct drm_format_modifier_blob`), or `None` when it is not one.
+/// Every offset and count is checked against the blob's length.
+#[must_use]
+pub fn parse_in_formats(blob: &[u8]) -> Option<Vec<(u32, u64)>> {
+    let u32_at = |at: usize| -> Option<u32> {
+        let b = blob.get(at..at.checked_add(4)?)?;
+        Some(u32::from_ne_bytes(b.try_into().ok()?))
+    };
+    let u64_at = |at: usize| -> Option<u64> {
+        let b = blob.get(at..at.checked_add(8)?)?;
+        Some(u64::from_ne_bytes(b.try_into().ok()?))
+    };
+    // version, flags, count_formats, formats_offset, count_modifiers,
+    // modifiers_offset.
+    if u32_at(0)? != 1 {
+        return None;
+    }
+    let count_formats = usize::try_from(u32_at(8)?).ok()?;
+    let formats_offset = usize::try_from(u32_at(12)?).ok()?;
+    let count_modifiers = usize::try_from(u32_at(16)?).ok()?;
+    let modifiers_offset = usize::try_from(u32_at(20)?).ok()?;
+    let mut formats = Vec::with_capacity(count_formats.min(256));
+    for i in 0..count_formats {
+        formats.push(u32_at(formats_offset.checked_add(i.checked_mul(4)?)?)?);
+    }
+    let mut pairs = Vec::new();
+    for i in 0..count_modifiers {
+        // struct drm_format_modifier: u64 formats (a bit per format from
+        // `offset`), u32 offset, u32 pad, u64 modifier.
+        let at = modifiers_offset.checked_add(i.checked_mul(24)?)?;
+        let bits = u64_at(at)?;
+        let offset = usize::try_from(u32_at(at + 8)?).ok()?;
+        let modifier = u64_at(at + 16)?;
+        for bit in 0..64 {
+            if bits & (1 << bit) != 0 {
+                let format = *formats.get(offset.checked_add(bit)?)?;
+                pairs.push((format, modifier));
+            }
+        }
+    }
+    Some(pairs)
+}
+
+/// Where a scanout buffer is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// Live's: it may draw into it.
+    Live,
+    /// Presented, waiting for the flip in progress to end.
+    Ready,
+    /// In a flip (or the modeset) the driver has not finished.
+    Flipping,
+    /// On the screen.
+    Shown,
+}
+
+/// What the Floor does next, from [`Flips`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Put `buffer` on the screen: a page flip, or a commit that sets the
+    /// mode when `modeset`.
+    Flip {
+        /// The buffer.
+        buffer: usize,
+        /// Set the mode with it.
+        modeset: bool,
+    },
+    /// `buffer` is Live's again: tell Live.
+    Free(usize),
+    /// `buffer` is on the screen now: tell Live, with the vblank.
+    Shown(usize),
+}
+
+/// The scanout buffers of one screen: which Live holds, which waits,
+/// which flips and which is shown. Pure: the backend does the steps.
+#[derive(Clone, Debug)]
+pub struct Flips {
+    held: Vec<Held>,
+    ready: Option<usize>,
+    active: bool,
+    modeset: bool,
+}
+
+/// [`Flips::present`] of a buffer Live does not hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotLive(pub usize);
+
+impl Flips {
+    /// `count` buffers, all Live's, the mode not set yet.
+    #[must_use]
+    pub fn new(count: usize) -> Flips {
+        Flips {
+            held: vec![Held::Live; count],
+            ready: None,
+            active: true,
+            modeset: true,
+        }
+    }
+
+    /// Where `buffer` is.
+    #[must_use]
+    pub fn held(&self, buffer: usize) -> Option<Held> {
+        self.held.get(buffer).copied()
+    }
+
+    /// Whether the session is active (not paused).
+    #[must_use]
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
+    fn flipping(&self) -> Option<usize> {
+        self.held.iter().position(|h| *h == Held::Flipping)
+    }
+
+    fn start(&mut self, buffer: usize) -> Step {
+        self.held[buffer] = Held::Flipping;
+        let modeset = std::mem::take(&mut self.modeset);
+        Step::Flip { buffer, modeset }
+    }
+
+    /// Live presents `buffer`. While paused it goes straight back to
+    /// Live; while a flip is in progress it waits (replacing, and giving
+    /// back, one that waited); otherwise it flips.
+    ///
+    /// # Errors
+    /// When Live does not hold `buffer` (it is not one, or Live presented
+    /// it already): nothing changes.
+    pub fn present(&mut self, buffer: usize) -> Result<Vec<Step>, NotLive> {
+        if self.held(buffer) != Some(Held::Live) {
+            return Err(NotLive(buffer));
+        }
+        if !self.active {
+            return Ok(vec![Step::Free(buffer)]);
+        }
+        if self.flipping().is_some() {
+            let mut steps = Vec::new();
+            if let Some(old) = self.ready.replace(buffer) {
+                self.held[old] = Held::Live;
+                steps.push(Step::Free(old));
+            }
+            self.held[buffer] = Held::Ready;
+            return Ok(steps);
+        }
+        Ok(vec![self.start(buffer)])
+    }
+
+    /// The flip in progress ended (its vblank came): its buffer is shown,
+    /// the one shown before is Live's, and a waiting one flips.
+    pub fn flipped(&mut self) -> Vec<Step> {
+        let Some(new) = self.flipping() else {
+            return Vec::new();
+        };
+        let mut steps = Vec::new();
+        if let Some(old) = self.held.iter().position(|h| *h == Held::Shown) {
+            self.held[old] = Held::Live;
+            steps.push(Step::Free(old));
+        }
+        self.held[new] = Held::Shown;
+        steps.push(Step::Shown(new));
+        if let Some(next) = self.ready.take() {
+            steps.push(self.start(next));
+        }
+        steps
+    }
+
+    /// The driver refused the flip of `buffer` (a `Step::Flip` with
+    /// `modeset`): it goes back to Live, the mode is set again with the
+    /// next flip when it was a modeset, and a waiting buffer flips.
+    pub fn failed(&mut self, buffer: usize, modeset: bool) -> Vec<Step> {
+        if self.held(buffer) != Some(Held::Flipping) {
+            return Vec::new();
+        }
+        self.held[buffer] = Held::Live;
+        self.modeset |= modeset;
+        let mut steps = vec![Step::Free(buffer)];
+        if let Some(next) = self.ready.take() {
+            steps.push(self.start(next));
+        }
+        steps
+    }
+
+    /// The session paused: every buffer is Live's (each one Live did not
+    /// hold is freed), and the next flip sets the mode.
+    pub fn pause(&mut self) -> Vec<Step> {
+        self.active = false;
+        self.modeset = true;
+        self.ready = None;
+        let mut steps = Vec::new();
+        for (i, h) in self.held.iter_mut().enumerate() {
+            if *h != Held::Live {
+                *h = Held::Live;
+                steps.push(Step::Free(i));
+            }
+        }
+        steps
+    }
+
+    /// The session is active again.
+    pub fn resume(&mut self) {
+        self.active = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mode(w: u16, h: u16, hz: u32, preferred: bool) -> ModeInfo {
+        ModeInfo {
+            size: (w, h),
+            refresh_mhz: hz * 1000,
+            preferred,
+            interlaced: false,
+            name: format!("{w}x{h}"),
+        }
+    }
+
+    #[test]
+    fn t10_refresh_is_computed_as_the_kernel_does() {
+        // CEA 1920x1080@60: 148.5 MHz, 2200 by 1125.
+        assert_eq!(refresh_mhz(148_500, 2200, 1125, false, false, 0), 60_000);
+        // 2560x1440 at 165 Hz (CVT-RB2-like timings): 645 MHz,
+        // 2640 by 1481.
+        assert_eq!(refresh_mhz(645_000, 2640, 1481, false, false, 0), 164_968);
+        // Interlaced counts fields, doublescan halves.
+        assert_eq!(refresh_mhz(74_250, 2200, 1125, true, false, 0), 60_000);
+        assert_eq!(refresh_mhz(148_500, 2200, 1125, false, true, 0), 30_000);
+        assert_eq!(refresh_mhz(148_500, 2200, 1125, false, false, 2), 30_000);
+        assert_eq!(refresh_mhz(148_500, 0, 1125, false, false, 0), 0);
+        assert_eq!(frame_time(60_000), Duration::from_nanos(16_666_666));
+        assert_eq!(frame_time(165_000), Duration::from_nanos(6_060_606));
+        assert_eq!(frame_time(0), Duration::ZERO);
+    }
+
+    #[test]
+    fn t11_the_preferred_size_at_its_highest_refresh_is_picked() {
+        let modes = [
+            mode(3840, 2160, 30, false),
+            mode(2560, 1440, 60, true),
+            mode(2560, 1440, 165, false),
+            mode(2560, 1440, 144, false),
+            mode(1920, 1080, 240, false),
+        ];
+        assert_eq!(pick_mode(&modes), Some(2));
+        // Without a preferred mode: the largest, then fastest.
+        let modes = [mode(1920, 1080, 60, false), mode(2560, 1440, 60, false)];
+        assert_eq!(pick_mode(&modes), Some(1));
+        // Interlaced modes are never picked.
+        let mut i = mode(1920, 1080, 60, true);
+        i.interlaced = true;
+        assert_eq!(pick_mode(&[i.clone()]), None);
+        assert_eq!(pick_mode(&[i, mode(1280, 720, 60, false)]), Some(1));
+        assert_eq!(pick_mode(&[]), None);
+    }
+
+    #[test]
+    fn t12_layouts_are_what_both_take_best_format_first() {
+        const NV: u64 = 0x0300_0000_0060_6015;
+        let plane = [
+            (ARGB8888, MOD_LINEAR),
+            (ARGB8888, NV),
+            (XRGB8888, MOD_LINEAR),
+            (XRGB8888, NV),
+            (XRGB8888, MOD_INVALID),
+            (fourcc(b"NV12"), MOD_LINEAR),
+        ];
+        let targets = [(ARGB8888, NV), (XRGB8888, NV), (ABGR8888, NV)];
+        assert_eq!(
+            choose_layouts(&plane, &targets),
+            vec![
+                Candidate {
+                    format: XRGB8888,
+                    modifiers: vec![NV],
+                },
+                Candidate {
+                    format: ARGB8888,
+                    modifiers: vec![NV],
+                },
+            ]
+        );
+        assert!(choose_layouts(&plane, &[(XRGB8888, 7)]).is_empty());
+    }
+
+    /// An `IN_FORMATS` blob: a header, the formats, the modifiers.
+    fn blob(formats: &[u32], modifiers: &[(u64, u32, u64)]) -> Vec<u8> {
+        let mut b = Vec::new();
+        let formats_offset = 24u32;
+        let modifiers_offset = formats_offset + 4 * formats.len() as u32;
+        for v in [
+            1,
+            0,
+            formats.len() as u32,
+            formats_offset,
+            modifiers.len() as u32,
+            modifiers_offset,
+        ] {
+            b.extend_from_slice(&v.to_ne_bytes());
+        }
+        for f in formats {
+            b.extend_from_slice(&f.to_ne_bytes());
+        }
+        for (bits, offset, modifier) in modifiers {
+            b.extend_from_slice(&bits.to_ne_bytes());
+            b.extend_from_slice(&offset.to_ne_bytes());
+            b.extend_from_slice(&0u32.to_ne_bytes());
+            b.extend_from_slice(&modifier.to_ne_bytes());
+        }
+        b
+    }
+
+    #[test]
+    fn t13_in_formats_is_read_and_a_bad_blob_refused() {
+        let b = blob(
+            &[XRGB8888, ARGB8888, ABGR8888],
+            &[(0b011, 0, MOD_LINEAR), (0b10, 1, 9)],
+        );
+        assert_eq!(
+            parse_in_formats(&b),
+            Some(vec![
+                (XRGB8888, MOD_LINEAR),
+                (ARGB8888, MOD_LINEAR),
+                (ABGR8888, 9)
+            ])
+        );
+        // Cut short, a bit past the formats, another version.
+        assert_eq!(parse_in_formats(&b[..b.len() - 1]), None);
+        assert_eq!(parse_in_formats(&blob(&[XRGB8888], &[(0b10, 0, 0)])), None);
+        let mut v2 = b.clone();
+        v2[..4].copy_from_slice(&2u32.to_ne_bytes());
+        assert_eq!(parse_in_formats(&v2), None);
+        assert_eq!(parse_in_formats(&[]), None);
+        // Offsets far past the end do not overflow.
+        let mut far = b;
+        far[12..16].copy_from_slice(&u32::MAX.to_ne_bytes());
+        assert_eq!(parse_in_formats(&far), None);
+    }
+
+    #[test]
+    fn t14_the_first_present_sets_the_mode_then_frames_flip_at_vblank() {
+        let mut f = Flips::new(3);
+        assert_eq!(
+            f.present(0),
+            Ok(vec![Step::Flip {
+                buffer: 0,
+                modeset: true
+            }])
+        );
+        // Presented twice, or a buffer that is not one: refused.
+        assert_eq!(f.present(0), Err(NotLive(0)));
+        assert_eq!(f.present(3), Err(NotLive(3)));
+        assert_eq!(f.flipped(), vec![Step::Shown(0)]);
+        assert_eq!(
+            f.present(1),
+            Ok(vec![Step::Flip {
+                buffer: 1,
+                modeset: false
+            }])
+        );
+        // The vblank shows 1 and gives 0 back.
+        assert_eq!(f.flipped(), vec![Step::Free(0), Step::Shown(1)]);
+        assert_eq!(f.held(0), Some(Held::Live));
+        assert_eq!(f.held(1), Some(Held::Shown));
+        // A vblank with no flip in progress does nothing.
+        assert_eq!(f.flipped(), vec![]);
+    }
+
+    #[test]
+    fn t15_a_present_during_a_flip_waits_and_the_newest_wins() {
+        let mut f = Flips::new(3);
+        f.present(0).expect("live");
+        assert_eq!(f.present(1), Ok(vec![]));
+        assert_eq!(f.held(1), Some(Held::Ready));
+        // 2 replaces 1, which goes back unshown.
+        assert_eq!(f.present(2), Ok(vec![Step::Free(1)]));
+        assert_eq!(
+            f.flipped(),
+            vec![
+                Step::Shown(0),
+                Step::Flip {
+                    buffer: 2,
+                    modeset: false
+                }
+            ]
+        );
+        assert_eq!(f.flipped(), vec![Step::Free(0), Step::Shown(2)]);
+    }
+
+    #[test]
+    fn t16_a_refused_flip_gives_the_buffer_back_and_keeps_the_modeset() {
+        let mut f = Flips::new(3);
+        f.present(0).expect("live");
+        f.present(1).expect("live");
+        assert_eq!(
+            f.failed(0, true),
+            vec![
+                Step::Free(0),
+                Step::Flip {
+                    buffer: 1,
+                    modeset: true
+                }
+            ]
+        );
+        // Not flipping: nothing.
+        assert_eq!(f.failed(0, false), vec![]);
+    }
+
+    #[test]
+    fn t17_a_pause_gives_every_buffer_back_and_the_resume_sets_the_mode() {
+        let mut f = Flips::new(3);
+        f.present(0).expect("live");
+        f.flipped();
+        f.present(1).expect("live");
+        f.present(2).expect("live");
+        let mut freed = f.pause();
+        freed.sort_by_key(|s| match s {
+            Step::Free(b) => *b,
+            _ => usize::MAX,
+        });
+        assert_eq!(freed, vec![Step::Free(0), Step::Free(1), Step::Free(2)]);
+        assert!(!f.active());
+        // While paused a present goes straight back, and a late vblank
+        // does nothing.
+        assert_eq!(f.present(1), Ok(vec![Step::Free(1)]));
+        assert_eq!(f.flipped(), vec![]);
+        f.resume();
+        assert_eq!(
+            f.present(2),
+            Ok(vec![Step::Flip {
+                buffer: 2,
+                modeset: true
+            }])
+        );
+    }
+}

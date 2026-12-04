@@ -82,15 +82,16 @@ output of `echo $XDG_SESSION_TYPE; nvidia-smi; vulkaninfo --summary`.
 Do this only after section 1 works. Save your work first.
 
 1. Switch to a free text VT (Ctrl+Alt+F3) and log in.
-2. Safe probe, no modeset:
+2. Safe probe, no modeset (since 2026-12-05 it reads only, needs no seat
+   and runs anywhere):
    ```sh
    cd path/to/livspeil
    target/debug/floor-tty --list
    ```
-   Expect: `seat seat0, GPU /dev/dri/cardN`, your connectors and modes, and
-   `output <name>: WxH@Hz`. Send this output. If it says it cannot create
-   a libseat session, check `systemctl status seatd` or that you are on a
-   real logind session (`loginctl`).
+   Expect: your GPUs, connectors, modes, primary planes and the layouts
+   Live can draw into. Send this output. The session's screen with Live
+   drawing (`--try-screen`) has its own first run:
+   `docs/floor-tty-plan.md`. The run below is the older GLES skeleton.
 3. The real run, with a short safety timeout:
    ```sh
    target/debug/floor-tty --timeout 30 --spawn foot

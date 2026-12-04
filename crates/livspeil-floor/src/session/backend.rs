@@ -1,0 +1,688 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The session's screen on a thread of its own (feature `session`): the
+//! seat through libseat, the primary GPU through udev, the mode and the
+//! flips through Smithay's DRM backend, the scanout buffers through GBM.
+//! See the module docs of `session` for the exchange with Live.
+//!
+//! Never run in tests: it takes the seat and sets the mode. The owner's
+//! first run is `floor-tty --try-screen` (`docs/floor-tty-plan.md`).
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
+use std::thread::JoinHandle;
+
+use smithay::backend::allocator::gbm::{GbmBuffer, GbmBufferFlags, GbmDevice};
+use smithay::backend::allocator::{Fourcc, Modifier};
+use smithay::backend::drm::gbm::{GbmFramebuffer, framebuffer_from_bo};
+use smithay::backend::drm::{
+    DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode, DrmSurface,
+    NodeType, PlaneConfig, PlaneState,
+};
+use smithay::backend::session::libseat::LibSeatSession;
+use smithay::backend::session::{Event as SessionEvent, Session};
+use smithay::backend::udev::{all_gpus, primary_gpu};
+use smithay::reexports::calloop::{self, EventLoop};
+use smithay::reexports::drm::control::{Device as ControlDevice, Mode, connector, crtc};
+use smithay::reexports::rustix::fs::OFlags;
+use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
+
+use super::probe::{connector_name, mode_info};
+use super::{
+    Candidate, DmabufPlane, Flips, FromSession, Screen, Step, ToSession, choose_layouts, pick_mode,
+};
+
+/// How to start the session's screen.
+#[derive(Clone, Debug)]
+pub struct OutputOptions {
+    /// The connector to light (`DP-1`); `None` for the first connected
+    /// one with a free CRTC.
+    pub connector: Option<String>,
+    /// How many scanout buffers to lend (at least 2; 3 lets Live draw
+    /// while one is shown and one waits for its flip).
+    pub buffers: usize,
+}
+
+impl Default for OutputOptions {
+    fn default() -> Self {
+        OutputOptions {
+            connector: None,
+            buffers: 3,
+        }
+    }
+}
+
+/// Why the screen could not be taken.
+#[derive(Debug)]
+pub struct SessionError(pub String);
+
+impl std::fmt::Display for SessionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SessionError {}
+
+fn ctx(what: &str, e: impl std::fmt::Display) -> SessionError {
+    SessionError(format!("{what}: {e}"))
+}
+
+/// The session's screen, driven from its own thread. Dropping it gives
+/// the screen and the seat up and waits for the thread.
+#[derive(Debug)]
+pub struct SessionOutput {
+    sender: SessionSender,
+    thread: Option<JoinHandle<()>>,
+}
+
+/// Sends messages to the session's screen. Cheap to clone, usable from
+/// any thread (a GPU callback); a message after it stopped is dropped.
+#[derive(Clone, Debug)]
+pub struct SessionSender(calloop::channel::Sender<ToSession>);
+
+impl SessionSender {
+    /// Send `message`.
+    pub fn send(&self, message: ToSession) {
+        let _ = self.0.send(message);
+    }
+}
+
+impl SessionOutput {
+    /// Take the seat (libseat: logind or seatd), open the primary GPU
+    /// and pick the connector and mode, on a thread of its own. Returns
+    /// once that is done; the first message is [`FromSession::Gpu`].
+    /// `wake` is called after each message is sent, from that thread.
+    ///
+    /// # Errors
+    /// When the seat cannot be taken (another session has it: run from a
+    /// text console), no GPU or connector is found, or the thread cannot
+    /// start.
+    pub fn start(
+        options: OutputOptions,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<(SessionOutput, mpsc::Receiver<FromSession>), SessionError> {
+        let (tx, rx) = mpsc::channel();
+        let outbox = Outbox {
+            tx,
+            wake: Arc::new(wake),
+        };
+        let (sender, channel) = calloop::channel::channel::<ToSession>();
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let thread = std::thread::Builder::new()
+            .name("livspeil-session".to_owned())
+            .spawn(move || run(&options, outbox, channel, &ready_tx))
+            .map_err(|e| ctx("session thread", e))?;
+        match ready_rx.recv() {
+            Ok(Ok(())) => Ok((
+                SessionOutput {
+                    sender: SessionSender(sender),
+                    thread: Some(thread),
+                },
+                rx,
+            )),
+            Ok(Err(e)) => {
+                let _ = thread.join();
+                Err(e)
+            }
+            Err(_) => {
+                let _ = thread.join();
+                Err(SessionError("the session stopped while starting".into()))
+            }
+        }
+    }
+
+    /// A sender for messages to the screen.
+    #[must_use]
+    pub fn sender(&self) -> SessionSender {
+        self.sender.clone()
+    }
+
+    /// Send `message`.
+    pub fn send(&self, message: ToSession) {
+        self.sender.send(message);
+    }
+}
+
+impl Drop for SessionOutput {
+    fn drop(&mut self) {
+        self.sender.send(ToSession::Shutdown);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Where the messages go: a channel, and a call that wakes Live.
+#[derive(Clone)]
+struct Outbox {
+    tx: mpsc::Sender<FromSession>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Outbox {
+    fn send(&self, message: FromSession) {
+        if self.tx.send(message).is_ok() {
+            (self.wake)();
+        }
+    }
+}
+
+/// A connector to light.
+struct Pick {
+    connector: connector::Handle,
+    crtc: crtc::Handle,
+    mode: Mode,
+    name: String,
+}
+
+/// One scanout buffer: its GBM buffer object and DRM framebuffer.
+struct Scanout {
+    bo: GbmBuffer,
+    fb: GbmFramebuffer,
+}
+
+/// The buffers of one screen and where each is.
+struct Scanouts {
+    serial: u64,
+    buffers: Vec<Scanout>,
+    flips: Flips,
+}
+
+/// Everything the thread's sources touch. Fields drop in this order: the
+/// buffers before the device, the seat last.
+struct Output {
+    screen: Option<Scanouts>,
+    /// The screen before, kept until the new one is shown: removing a
+    /// framebuffer that is on the screen would turn the CRTC off.
+    retired: Option<Scanouts>,
+    drm: DrmDevice,
+    drm_fd: DrmDeviceFd,
+    gbm: GbmDevice<DrmDeviceFd>,
+    surface: DrmSurface,
+    render_node: u64,
+    name: String,
+    size: (u32, u32),
+    refresh_mhz: u32,
+    /// The primary plane's format and modifier pairs.
+    plane: Vec<(u32, u64)>,
+    count: usize,
+    serial: u64,
+    outbox: Outbox,
+    stop: bool,
+    _session: LibSeatSession,
+}
+
+fn run(
+    options: &OutputOptions,
+    outbox: Outbox,
+    channel: calloop::channel::Channel<ToSession>,
+    ready: &mpsc::SyncSender<Result<(), SessionError>>,
+) {
+    let mut event_loop: EventLoop<Output> = match EventLoop::try_new() {
+        Ok(l) => l,
+        Err(e) => {
+            let _ = ready.send(Err(ctx("event loop", e)));
+            return;
+        }
+    };
+    let (mut output, notifiers) = match open(options, outbox.clone()) {
+        Ok(o) => o,
+        Err(e) => {
+            let _ = ready.send(Err(e));
+            return;
+        }
+    };
+    let (session_notifier, drm_notifier) = notifiers;
+    let handle = event_loop.handle();
+    let inserted = handle
+        .insert_source(channel, |event, (), output: &mut Output| match event {
+            calloop::channel::Event::Msg(message) => output.message(message),
+            calloop::channel::Event::Closed => output.stop = true,
+        })
+        .map_err(|e| ctx("message source", e.error))
+        .and_then(|_| {
+            handle
+                .insert_source(drm_notifier, |event, meta, output: &mut Output| {
+                    output.drm_event(&event, meta.as_ref());
+                })
+                .map_err(|e| ctx("DRM source", e.error))
+        })
+        .and_then(|_| {
+            handle
+                .insert_source(session_notifier, |event, (), output: &mut Output| {
+                    output.session_event(&event);
+                })
+                .map_err(|e| ctx("session source", e.error))
+        });
+    if let Err(e) = inserted {
+        let _ = ready.send(Err(e));
+        return;
+    }
+    let _ = ready.send(Ok(()));
+    output.outbox.send(FromSession::Gpu {
+        render_node: output.render_node,
+    });
+    while !output.stop {
+        if let Err(e) = event_loop.dispatch(None, &mut output) {
+            tracing::error!("session loop: {e}");
+            output
+                .outbox
+                .send(FromSession::Stopped(format!("loop: {e}")));
+            break;
+        }
+    }
+    // `output` drops here: the buffers, the surface and device, then the
+    // seat (field order).
+}
+
+type Notifiers = (
+    smithay::backend::session::libseat::LibSeatSessionNotifier,
+    smithay::backend::drm::DrmDeviceNotifier,
+);
+
+/// Take the seat, open the GPU, pick the output and make its surface.
+fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), SessionError> {
+    let (mut session, session_notifier) = LibSeatSession::new().map_err(|e| {
+        ctx(
+            "the seat (run from a text console, not inside another desktop)",
+            e,
+        )
+    })?;
+    let seat = session.seat();
+    let path: PathBuf = match primary_gpu(&seat).map_err(|e| ctx("udev", e))? {
+        Some(p) => p,
+        None => all_gpus(&seat)
+            .map_err(|e| ctx("udev", e))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| SessionError(format!("no GPU on seat {seat}")))?,
+    };
+    tracing::info!("seat {seat}, GPU {}", path.display());
+    let fd = session
+        .open(
+            &path,
+            OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
+        )
+        .map_err(|e| ctx("open the GPU through the seat", e))?;
+    let drm_fd = DrmDeviceFd::new(DeviceFd::from(fd));
+    let (mut drm, drm_notifier) =
+        DrmDevice::new(drm_fd.clone(), true).map_err(|e| ctx("DRM device", e))?;
+    let gbm = GbmDevice::new(drm_fd.clone()).map_err(|e| ctx("GBM on the GPU", e))?;
+    let render_node = DrmNode::from_dev_id(drm.device_id())
+        .ok()
+        .and_then(|n| n.node_with_type(NodeType::Render))
+        .and_then(Result::ok)
+        .map(|n| n.dev_id())
+        .ok_or_else(|| SessionError(format!("{} has no render node", path.display())))?;
+    let pick = pick_output(&drm, options.connector.as_deref())?;
+    let info = mode_info(&pick.mode);
+    tracing::info!(
+        "output {}: {} at {}.{:03} Hz, atomic {}",
+        pick.name,
+        info.name,
+        info.refresh_mhz / 1000,
+        info.refresh_mhz % 1000,
+        drm.is_atomic()
+    );
+    let surface = drm
+        .create_surface(pick.crtc, pick.mode, &[pick.connector])
+        .map_err(|e| ctx("DRM surface", e))?;
+    let plane = surface
+        .plane_info()
+        .formats
+        .iter()
+        .map(|f| (f.code as u32, u64::from(f.modifier)))
+        .collect();
+    let (w, h) = pick.mode.size();
+    let output = Output {
+        screen: None,
+        retired: None,
+        drm,
+        drm_fd,
+        gbm,
+        surface,
+        render_node,
+        name: pick.name,
+        size: (u32::from(w), u32::from(h)),
+        refresh_mhz: info.refresh_mhz,
+        plane,
+        count: options.buffers.max(2),
+        serial: 0,
+        outbox,
+        stop: false,
+        _session: session,
+    };
+    Ok((output, (session_notifier, drm_notifier)))
+}
+
+/// The connector named `wanted`, or the first connected one, with its
+/// mode ([`pick_mode`]) and a CRTC: the one driving it now, else a free
+/// one it can use. As DRM master, so the monitor is probed again.
+fn pick_output(drm: &DrmDevice, wanted: Option<&str>) -> Result<Pick, SessionError> {
+    let resources = drm
+        .resource_handles()
+        .map_err(|e| ctx("DRM resources", e))?;
+    let mut used: Vec<crtc::Handle> = Vec::new();
+    let mut connectors = Vec::new();
+    for handle in resources.connectors() {
+        let Ok(info) = drm.get_connector(*handle, true) else {
+            continue;
+        };
+        if let Some(crtc) = info
+            .current_encoder()
+            .and_then(|e| drm.get_encoder(e).ok())
+            .and_then(|e| e.crtc())
+        {
+            used.push(crtc);
+        }
+        connectors.push(info);
+    }
+    for info in &connectors {
+        let name = connector_name(info);
+        if wanted.is_some_and(|w| w != name) || info.state() != connector::State::Connected {
+            continue;
+        }
+        let modes: Vec<_> = info.modes().iter().map(mode_info).collect();
+        let Some(index) = pick_mode(&modes) else {
+            continue;
+        };
+        let current = info
+            .current_encoder()
+            .and_then(|e| drm.get_encoder(e).ok())
+            .and_then(|e| e.crtc());
+        let crtc = current.or_else(|| {
+            info.encoders()
+                .iter()
+                .filter_map(|e| drm.get_encoder(*e).ok())
+                .flat_map(|e| resources.filter_crtcs(e.possible_crtcs()))
+                .find(|c| !used.contains(c))
+        });
+        if let Some(crtc) = crtc {
+            return Ok(Pick {
+                connector: info.handle(),
+                crtc,
+                mode: info.modes()[index],
+                name,
+            });
+        }
+    }
+    Err(SessionError(match wanted {
+        Some(w) => format!("connector {w} is not connected or has no free CRTC"),
+        None => "no connected connector with a free CRTC".into(),
+    }))
+}
+
+impl Output {
+    fn message(&mut self, message: ToSession) {
+        match message {
+            ToSession::Targets {
+                render_node,
+                layouts,
+            } => self.targets(render_node, &layouts),
+            ToSession::Present { screen, buffer } => {
+                let Some(s) = self.screen.as_mut().filter(|s| s.serial == screen) else {
+                    tracing::debug!("present of screen {screen}, not the current one");
+                    return;
+                };
+                match s.flips.present(buffer) {
+                    Ok(steps) => self.steps(steps, None),
+                    Err(e) => tracing::warn!("Live presented buffer {} it does not hold", e.0),
+                }
+            }
+            ToSession::Shutdown => self.stop = true,
+        }
+    }
+
+    /// Live said what it draws into: make the screen with a layout both
+    /// it and the plane take.
+    fn targets(&mut self, render_node: u64, layouts: &[(u32, u64)]) {
+        if render_node != self.render_node {
+            self.give_up(format!(
+                "Live draws on render node {render_node:#x}, the screen is on {:#x}",
+                self.render_node
+            ));
+            return;
+        }
+        let candidates = choose_layouts(&self.plane, layouts);
+        if candidates.is_empty() {
+            self.give_up("no layout both the primary plane and Live take".into());
+            return;
+        }
+        for candidate in candidates {
+            match self.allocate(&candidate) {
+                Ok(buffers) => {
+                    self.lend(buffers);
+                    return;
+                }
+                Err(e) => tracing::warn!(
+                    "format {:#010x}, modifiers {:x?}: {e}",
+                    candidate.format,
+                    candidate.modifiers
+                ),
+            }
+        }
+        self.give_up("no scanout buffer could be made and shown".into());
+    }
+
+    /// Make the scanout buffers of `candidate`, add their framebuffers,
+    /// and check the first can be shown with the mode.
+    fn allocate(&self, candidate: &Candidate) -> Result<Vec<Scanout>, SessionError> {
+        let format = Fourcc::try_from(candidate.format).map_err(|e| ctx("format", e))?;
+        let (w, h) = self.size;
+        let mut buffers: Vec<Scanout> = Vec::with_capacity(self.count);
+        for _ in 0..self.count {
+            let bo = self
+                .gbm
+                .create_buffer_object_with_modifiers2::<()>(
+                    w,
+                    h,
+                    format,
+                    candidate.modifiers.iter().map(|m| Modifier::from(*m)),
+                    GbmBufferFlags::SCANOUT | GbmBufferFlags::RENDERING,
+                )
+                .map_err(|e| ctx("GBM buffer", e))?;
+            if bo.plane_count() != 1 {
+                return Err(SessionError(format!(
+                    "{} planes, not one",
+                    bo.plane_count()
+                )));
+            }
+            let modifier = u64::from(bo.modifier());
+            if let Some(first) = buffers.first()
+                && u64::from(first.bo.modifier()) != modifier
+            {
+                return Err(SessionError("GBM picked different modifiers".into()));
+            }
+            let bo = GbmBuffer::from_bo(bo, false);
+            let fb = framebuffer_from_bo(&self.drm_fd, &bo, false)
+                .map_err(|e| ctx("DRM framebuffer", e))?;
+            buffers.push(Scanout { bo, fb });
+        }
+        // The legacy API can only test by showing the buffer (its
+        // contents are undefined yet): the first present tells there.
+        if !self.surface.is_legacy() {
+            let first = buffers
+                .first()
+                .ok_or_else(|| SessionError("no buffers".into()))?;
+            self.surface
+                .test_state([self.plane_state(first)], true)
+                .map_err(|e| ctx("atomic test with the mode", e))?;
+        }
+        Ok(buffers)
+    }
+
+    /// Lend `buffers` to Live as a new screen.
+    fn lend(&mut self, buffers: Vec<Scanout>) {
+        let mut planes = Vec::with_capacity(buffers.len());
+        for b in &buffers {
+            let fd = match b.bo.fd_for_plane(0) {
+                Ok(fd) => fd,
+                Err(e) => {
+                    self.give_up(format!("export a scanout buffer: {e}"));
+                    return;
+                }
+            };
+            planes.push(DmabufPlane {
+                fd,
+                format: b.bo.format() as u32,
+                modifier: u64::from(b.bo.modifier()),
+                offset: b.bo.offset(0),
+                stride: b.bo.stride_for_plane(0),
+            });
+        }
+        let Some(first) = planes.first() else {
+            return;
+        };
+        let (format, modifier) = (first.format, first.modifier);
+        self.serial += 1;
+        tracing::info!(
+            "screen {}: {} buffers, format {format:#010x}, modifier {modifier:#018x}",
+            self.serial,
+            planes.len()
+        );
+        let mut flips = Flips::new(buffers.len());
+        if !self.drm.is_active() {
+            let _ = flips.pause();
+        }
+        let old = self.screen.replace(Scanouts {
+            serial: self.serial,
+            buffers,
+            flips,
+        });
+        if let Some(old) = old {
+            self.retired = Some(old);
+        }
+        self.outbox.send(FromSession::Screen(Screen {
+            serial: self.serial,
+            connector: self.name.clone(),
+            size: self.size,
+            refresh_mhz: self.refresh_mhz,
+            format,
+            modifier,
+            buffers: planes,
+        }));
+    }
+
+    fn plane_state<'a>(&self, buffer: &Scanout) -> PlaneState<'a> {
+        let (w, h) = self.size;
+        let (wi, hi) = (
+            i32::try_from(w).unwrap_or(i32::MAX),
+            i32::try_from(h).unwrap_or(i32::MAX),
+        );
+        PlaneState {
+            handle: self.surface.plane(),
+            config: Some(PlaneConfig {
+                src: Rectangle::from_size(Size::from((f64::from(w), f64::from(h)))),
+                dst: Rectangle::<i32, Physical>::from_size(Size::from((wi, hi))),
+                transform: Transform::Normal,
+                alpha: 1.0,
+                damage_clips: None,
+                fb: *buffer.fb.as_ref(),
+                fence: None,
+            }),
+        }
+    }
+
+    /// Do `steps` of the current screen, and those they lead to.
+    fn steps(&mut self, steps: Vec<Step>, vblank: Option<&DrmEventMetadata>) {
+        let mut queue: VecDeque<Step> = steps.into();
+        while let Some(step) = queue.pop_front() {
+            let Some(screen) = self.screen.as_ref() else {
+                return;
+            };
+            let serial = screen.serial;
+            match step {
+                Step::Free(buffer) => self.outbox.send(FromSession::Free {
+                    screen: serial,
+                    buffer,
+                }),
+                Step::Shown(buffer) => {
+                    self.retired = None;
+                    let (sequence, time) = vblank.map_or((0, None), |m| {
+                        let time = match m.time {
+                            DrmEventTime::Monotonic(d) => Some(d),
+                            DrmEventTime::Realtime(_) => None,
+                        };
+                        (m.sequence, time)
+                    });
+                    self.outbox.send(FromSession::Shown {
+                        screen: serial,
+                        buffer,
+                        sequence,
+                        time,
+                    });
+                }
+                Step::Flip { buffer, modeset } => {
+                    let Some(scanout) = screen.buffers.get(buffer) else {
+                        continue;
+                    };
+                    let plane = self.plane_state(scanout);
+                    let done = if modeset {
+                        self.surface.commit([plane], true)
+                    } else {
+                        self.surface.page_flip([plane], true)
+                    };
+                    if let Err(e) = done {
+                        tracing::warn!("flip of buffer {buffer} (modeset {modeset}): {e}");
+                        if let Some(s) = self.screen.as_mut() {
+                            queue.extend(s.flips.failed(buffer, modeset));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn drm_event(&mut self, event: &DrmEvent, meta: Option<&DrmEventMetadata>) {
+        match event {
+            DrmEvent::VBlank(crtc) if *crtc == self.surface.crtc() => {
+                let steps = self
+                    .screen
+                    .as_mut()
+                    .map(|s| s.flips.flipped())
+                    .unwrap_or_default();
+                self.steps(steps, meta);
+            }
+            DrmEvent::VBlank(_) => {}
+            DrmEvent::Error(e) => tracing::error!("DRM: {e}"),
+        }
+    }
+
+    fn session_event(&mut self, event: &SessionEvent) {
+        match event {
+            SessionEvent::PauseSession => {
+                tracing::info!("session paused (a VT switch away)");
+                self.drm.pause();
+                let steps = self
+                    .screen
+                    .as_mut()
+                    .map(|s| s.flips.pause())
+                    .unwrap_or_default();
+                self.steps(steps, None);
+                self.outbox.send(FromSession::Paused);
+            }
+            SessionEvent::ActivateSession => {
+                tracing::info!("session active again");
+                if let Err(e) = self.drm.activate(false) {
+                    tracing::warn!("DRM activate: {e}");
+                }
+                if let Err(e) = self.surface.reset_state() {
+                    tracing::warn!("DRM surface reset: {e}");
+                }
+                if let Some(s) = self.screen.as_mut() {
+                    s.flips.resume();
+                }
+                self.outbox.send(FromSession::Resumed);
+            }
+        }
+    }
+
+    fn give_up(&mut self, why: String) {
+        tracing::error!("session screen: {why}");
+        self.outbox.send(FromSession::Stopped(why));
+        self.stop = true;
+    }
+}

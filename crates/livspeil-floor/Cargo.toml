@@ -19,9 +19,23 @@ publish.workspace = true
 
 [features]
 default = []
-# Bare-metal session: DRM/KMS, libseat, libinput, udev (needs libseat,
-# libgbm, libinput, libudev development packages at build time).
+# The screen of Live's session (`session::SessionOutput`): libseat, udev,
+# DRM/KMS and GBM (needs the libseat, libudev and libgbm development
+# packages at build time). Without it `session` has the messages, the
+# choices and the probe only.
+session = [
+  "smithay/backend_drm",
+  "smithay/backend_gbm",
+  "smithay/backend_udev",
+  "smithay/backend_session_libseat",
+]
+# Bare-metal Floor (`floor-tty`): the session, libinput, the research
+# GLES renderer, and the probe's look at Live's render targets.
 tty = [
+  "session",
+  "dep:livspeil-gpu-interop",
+  "dep:wgpu",
+  "dep:pollster",
   "smithay/backend_drm",
   "smithay/backend_gbm",
   "smithay/backend_libinput",
@@ -36,7 +50,7 @@ path = "src/bin/floor-nested.rs"
 
 [[bin]]
 name = "floor-tty"
-path = "src/bin/floor-tty.rs"
+path = "src/bin/floor-tty/main.rs"
 required-features = ["tty"]
 
 [[bin]]
@@ -55,6 +69,12 @@ smithay = { version = "0.7", default-features = false, features = [
 ] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+
+# `floor-tty --list` asks Live's GPU what it can draw into, and
+# `--try-screen` draws with it (feature `tty` only).
+livspeil-gpu-interop = { path = "../livspeil-gpu-interop", optional = true }
+wgpu = { version = "30", default-features = false, features = ["std", "vulkan"], optional = true }
+pollster = { version = "1", optional = true }
 
 # Test client (fixture for the demo and for protocol tests).
 smithay-client-toolkit = { version = "0.19", default-features = false }

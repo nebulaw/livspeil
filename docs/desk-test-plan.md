@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 Every case of the desktop (`specs/livspeil-desk-spec-v0.md`): what a person
 or a program does, and what must happen. Each case has an id. Cases A to K,
-N and Z are automated; the test of a case starts with its id
+N, T01 to T23 and Z are automated; the test of a case starts with its id
 (`a03_…`, `j12_…`). Section M is for the owner, in a real window, because
 it is about how it feels.
 
@@ -16,6 +16,8 @@ Run all automated cases:
 ```sh
 cargo test -p livspeil-desk -p livspeil-live
 cargo test -p livspeil-floor --test server     # N, Linux only
+cargo test -p livspeil-gpu-interop --test target -p livspeil-live --test session   # T, Linux
+cargo test -p livspeil-floor --lib session      # T10 to T18
 PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper random search
 ```
 
@@ -33,6 +35,9 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73 (the Floor; N56 to N62 and N64 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N37, N74 to N77 (nested Live; N36 and N37 on this machine's GPU) |
 | `crates/livspeil-ui-host-winit/src/input.rs`, `platform.rs`, `crates/livspeil-ui-core/src/grab.rs` (unit tests) | The pointer grab of N3: raw motion only while held, the end on focus loss, the grab modes |
+| `crates/livspeil-gpu-interop/tests/target.rs` | T01 to T04 (render targets, on this machine's GPU) |
+| `crates/livspeil-floor/src/session/`       | T10 to T18 (the session's choices and flips; T18 reads this machine's GPUs) |
+| `crates/livspeil-live/tests/session.rs`    | T20 to T23 (Live draws into scanout buffers, on this machine's GPU) |
 
 The area in the tests is 1200 by 800, so tiles lie inside
 (8, 8, 1184, 784) with 8 px gaps.
@@ -386,6 +391,43 @@ desktop and views run in a test host too. No display, GPU or compositor.
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
 cases of M28 to M44 with real apps.
+
+## T. The session's screen (Linux)
+
+Slice T1: the Floor drives the monitor and Live draws into its scanout
+buffers (`docs/floor-tty-plan.md`). T01 to T23 run headless: GPU cases
+use GBM buffers made on the render node as the Floor makes scanout
+buffers and skip (said) without a Vulkan device that imports DMA-BUFs;
+nothing takes the seat or sets a mode. T30 to T34 are the owner's, from a
+text console.
+
+| Id  | Case | Expected |
+| --- | --- | --- |
+| T01 | The device's render-target layouts | Listed (24 on the RTX 5070 Ti: the four 8888 formats in six block-linear modifiers); XRGB8888 among them; each fits 2560 by 1440 |
+| T02 | A linear XRGB8888 GBM buffer (`SCANOUT`) imported as a target, cleared and patched with `COPY_DST`, drawn twice | Read back through a sampled import and a CPU map: the clear and the patch, then the second frame. Skipped on NVIDIA: linear is not a target there (no `COLOR_ATTACHMENT` feature) |
+| T03 | The same with a block-linear layout GBM picks among the target layouts | The sampled import reads the clear and the patch |
+| T04 | A plane shorter than its layout, as a target | Refused before Vulkan sees it (`Short`) |
+| T10 | Refresh from clock and totals (interlaced, doublescan, vscan); the time between vblanks | As the kernel computes it, in millihertz; 165 Hz is 6.06 ms |
+| T11 | Modes: preferred 2560x1440 at 60 with 144 and 165 offered; none preferred; interlaced only | 2560x1440 at 165; the largest, then fastest; never an interlaced mode |
+| T12 | Plane and Live layouts | Only pairs both take, XRGB first, then ARGB, XBGR, ABGR; implicit modifiers never |
+| T13 | `IN_FORMATS` blobs: good, cut short, a bit past the formats, another version, offsets far past the end | Read; then refused each time, without overflow |
+| T14 | Present, vblank, present, vblank | The first present sets the mode; later ones flip; each vblank shows its buffer and frees the one before; a buffer presented twice or not one is refused |
+| T15 | Two presents during a flip | The second waits; a third replaces it and frees it unshown; the vblank shows the first and flips the waiting one |
+| T16 | A refused modeset with a buffer waiting | The refused buffer is freed, the waiting one flips with the modeset |
+| T17 | Pause with buffers shown and waiting; present while paused; resume | Every buffer is freed; a present goes straight back; after resume the next present sets the mode |
+| T18 | The probe on this machine, without master | Every GPU reads; a connected monitor has modes and a primary plane with XRGB8888 |
+| T20 | Live's targets message | Live's render node and the layout GBM made |
+| T21 | Live draws a frame into a lent buffer, then two more, then a fourth with none free; the Floor shows 0 and frees it | No present before the GPU is done, then present 0 with the screen's serial; the buffer holds the frame; 1 and 2 next, then nothing drawn; a free of another screen is ignored, the right one makes 0 drawable |
+| T22 | A draw that fails; a pause; a resume | The buffer stays Live's and nothing is presented; nothing is drawn while paused; after resume buffer 0 is free |
+| T23 | Live's own renderer (`PaintRenderer`) draws a frame into a lent buffer | Presented once the GPU is done; the buffer holds its clear colour |
+| T30 | (owner) `floor-tty --list` on this machine | DP-1, 2560x1440 at 165 Hz picked; plane and Live both take XRGB8888 block-linear |
+| T31 | (owner) `floor-tty --try-screen 10` from a text console | The mode is set on DP-1 at 165 Hz; a dark screen with a light bar moving left to right |
+| T32 | (owner) Watch the bar | Smooth, no tearing, flicker, garbage or black frames |
+| T33 | (owner) The report | About 1650 frames in 10 s, mean near 6.06 ms, few or no vblanks missed |
+| T34 | (owner) When it ends | The text console comes back |
+
+Not automated: the seat, the modeset, flips and vblanks themselves
+(`SessionOutput` needs the screen), pause and resume by a VT switch.
 
 ## Z. Guarantees under random use
 
