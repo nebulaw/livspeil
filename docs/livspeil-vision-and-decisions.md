@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Livspeil: Vision, Decisions, Roadmap (hub)
 
-Status: living doc. Rev 20 (2026-12-04). This repository copy is the source of truth. Details live in the specs:
+Status: living doc. Rev 21 (2026-12-04). This repository copy is the source of truth. Details live in the specs:
 - `livspeil-kernel-spec-v0.md` (kernel as built, v0.3)
 - `livspeil-dream-spec-v0.md` (Dream Mode app, first slice)
 - `livspeil-viewport-spec-v0.md` (3D viewport; accepted)
@@ -132,6 +132,7 @@ Round 15 (2026-11-28)
 - D90 App pictures from shared memory travel as one whole picture per window, lent between the Floor and Live: the Floor reads only the damaged rows with `pread` (never maps a client's memory), Live uploads only that part into a BGRA texture (XRGB drawn opaque) and gives the picture back with "frame done". New sizes are paced by the client's answers (ack and commit, 100 ms at most); focus and states go at once. Clients are told Live's scale (`preferred_buffer_scale`, `wp_fractional_scale_v1` with `wp_viewporter`). GPU clients get DMA-BUF next, through D88's crate. Why and how it compares with Hyprland: `docs/app-pictures.md`.
 - D91 GPU buffers (DMA-BUF) are shown with no copy. `livspeil-gpu-interop` is D88's crate: it lists the single-plane layouts the UI's Vulkan device imports and imports a buffer as a `wgpu::Texture` (through wgpu-hal), and nothing else; the Floor offers `linux-dmabuf-v1` with exactly those layouts and Live's render node once Live's device exists, and `--spawn` clients start after that. A commit waits for the client's GPU (implicit sync); a buffer goes back to its client only when nothing shows it and the GPU work that read it is done. Explicit sync (`linux-drm-syncobj-v1`) comes next if implicit sync proves unreliable on NVIDIA.
 - D92 Explicit sync (`linux-drm-syncobj-v1`) is offered by the Floor once Live has said what its GPU imports, if Live's render node supports syncobj eventfd (otherwise clients keep implicit sync). A commit with an acquire point waits until that point is signalled, instead of waiting on the buffer's implicit fence. Release points are kept with the buffer and signalled by the Floor from the CPU when Live gives the buffer back, which Live does only after its GPU work that read the buffer is done; they are also signalled when the client destroys the buffer, on purpose: once it is destroyed no commit can name it, and storage the client changes after an early destroy shows contents the protocol leaves undefined anyway. Exporting Live's own GPU fence into the release point, so the client can queue work without that wait, is later.
+- D93 Live runs from local releases, never from the development tree, and updates only when the owner confirms, like macOS. `make release` builds a release and installs it into `~/.local/share/livspeil/releases/<id>/` (id: date and short commit) with a manifest (commit, date, and the changes since the previous release, from git); `~/.local/bin/livspeil` runs the current release. A running Live notices a newer installed release and offers it, with its changes: restart now (open apps close, so it says so) or at the next start. The previous releases stay, so going back is one command. Nothing leaves the machine.
 
 ## Architecture overview
 - **Floor**: Smithay compositor (windows, input, outputs, XWayland, layer-shell, titlebars, shadows, rounded masks, blur, window tokens).
@@ -230,14 +231,20 @@ Where nested Live (`livspeil wake --nested`, D86 to D92) stands, so that nothing
 2. `livspeil-gpu-interop` does not acquire imported images from `VK_QUEUE_FAMILY_FOREIGN_EXT` and takes them as already in the sampled layout. NVIDIA needs neither; only single-plane (uncompressed) layouts are offered, which keeps AMD and Intel mostly safe, but they are untested.
 3. One whole picture per shared-memory window stays in memory (up to 256 MB for an 8192 by 8192 window); a client can make many. No budget yet.
 
-**Next work, in order**
-1. Explicit sync is built (N2b, D92). Next for it: export Live's GPU fence into the release point instead of signalling it from the CPU after Live's GPU work is done, and check it with real GPU apps (M42 to M44).
-2. A snapshot for closing: a closing Wayland window animates out empty; keep its last texture for the close animation, as Hyprland does.
-3. `wp_presentation`, `fifo-v1`, `commit-timing-v1`, for video and games.
-4. Multi-plane formats (video, NV12) in `livspeil-gpu-interop`.
-5. What N1 left out: popups and menus (dismissed at once now), subsurfaces, the app's own cursor, clipboard between apps, size limits, moves and resizes asked by the app, fullscreen asked by the app, layer-shell, XWayland.
-6. In `--session` (not started): DRM/KMS output, output damage tracking, direct scanout of a full-screen window, VRR, tearing control.
-7. From the desk spec's Later list: Motion Jump (one setting for all motion), workspace wrap, L5 layers and grids, L6 Shell.
+**Desktop plan (owner, 2026-12-04)**
+Goal: Live as the owner's daily desktop, started from a TTY (inside tmux is fine): a terminal, GPU apps, games (Minecraft), a launcher, and updates from local releases. Not needed by the owner, so left out: popups and menus, apps' own cursors, screenshots, screen sharing, notifications, bars, screen lock. At most three agents at a time.
+
+1. Done: explicit sync (N2b, D92), checked with vkcube and alacritty on the NVIDIA driver, headless.
+2. Wave 1, in parallel:
+   1. Floor input (one track, in order): clipboard between apps and primary selection; pointer lock and raw mouse motion (`pointer-constraints`, `relative-pointer`; nested Live grabs Hyprland's pointer too); fullscreen when an app asks (edge to edge, no frame or strip).
+   2. Launcher: mod+Space opens a floating search over the desktop; apps from their `.desktop` files, matched as you type, recent ones first; terminal apps open in foot; Enter launches into the current workspace. Only nested and session Live launch real apps.
+   3. Session output: the Floor takes the GPU through libseat, picks the monitor's preferred mode, allocates scanout buffers and lends them to Live as DMA-BUFs; Live renders each frame into one (render targets in `livspeil-gpu-interop`); the Floor flips it at vblank and tells Live.
+3. Wave 2, in parallel:
+   1. XWayland (after 2.1): X11 windows as Live windows, X11 menus and tooltips at their place, `DISPLAY` for apps. Milestone: Minecraft playable in nested Live.
+   2. Session input and host: the Floor reads libinput (keyboard layouts from `XKB_DEFAULT_*`); a Live host without winit feeds the UI, draws Live's own pointer, and paces frames by the Floor's vblanks.
+   3. Local releases and updates (D93).
+4. Wave 3, in order: `livspeil wake --session` (after 2.3 and 3.2): from a TTY, Ctrl+Alt+F1 to F12 switch consoles, a key returns to the TTY, a log in `~/.local/state/livspeil/`, `make session`; it runs the current release. Then the owner tries it on a spare TTY (foot, alacritty, vkcube, Minecraft), and the fixes it needs.
+5. Later: export Live's GPU fence into release points; a snapshot for closing windows; `wp_presentation`, `fifo-v1`, `commit-timing-v1`; multi-plane formats; what N1 left out and the owner does not need now (popups, subsurfaces, app cursors, layer-shell); in `--session` output damage, direct scanout, VRR, tearing control; Motion Jump, workspace wrap, L5, L6.
 
 **Decisions for the owner**
 1. During size animations, stretch an app's picture to the animated size (as Hyprland does) or keep it at its own size with an empty strip until the app redraws (now)?
