@@ -28,7 +28,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-desk/tests/invariants.rs` | Z                        |
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
 | `crates/livspeil-live/tests/goldens.rs`    | J50 (pictures)           |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N54 (the Floor) |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N59 (the Floor; N56 to N59 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N36 (nested Live; N36 on this machine's GPU) |
 
 The area in the tests is 1200 by 800, so tiles lie inside
@@ -301,6 +301,11 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N52 | A layout Live did not offer                                       | Refused: the client is cut off, nothing sent                                              |
 | N53 | The client destroys a DMA-BUF it committed                        | Live is told to forget its number                                                         |
 | N54 | Live offers again (its device was made again) and asks for the window | The buffer is sent again with its plane; the next commit without                     |
+| N55 | Live has not said what its GPU imports                           | No `linux-drm-syncobj-v1`                                                                 |
+| N56 | Live offered its GPU (render node 226:128, syncobj eventfd)       | `linux-drm-syncobj-v1` is offered                                                         |
+| N57 | A DMA-BUF committed with acquire point 1, release point 2 of a timeline, point 1 not signalled | Nothing is sent; once the test signals 1, the buffer is sent; 2 is not signalled |
+| N58 | The same, then Live releases the buffer                           | Before: the timeline stays at 1 and no `wl_buffer.release`; after: it reaches 2 and the client gets `wl_buffer.release` |
+| N59 | Explicit sync on: points with a `wl_shm` buffer; a DMA-BUF with no points | `unsupported_buffer` (Smithay's check), then `no_acquire_point` (the Floor's): each client is cut off, nothing of the second is sent |
 | N20 | A toplevel maps                                                   | A Live window with its title and app id, its size plus the 36 px title bar, focused       |
 | N21 | It retitles                                                       | The Live window's title changes                                                           |
 | N22 | Opened, filled, restored, tiled                                   | Configured to the content (rect without title bar) each time; activated; maximized when filled; tiled on a tiling workspace |
