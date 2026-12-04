@@ -2174,12 +2174,15 @@ name = "livspeil-floor"
 version = "0.0.0"
 dependencies = [
  "drm",
+ "livspeil-gpu-interop",
  "png",
+ "pollster",
  "smithay",
  "smithay-client-toolkit",
  "tracing",
  "tracing-subscriber",
  "wayland-client",
+ "wgpu",
 ]
 
 [[package]]

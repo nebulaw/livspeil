@@ -32,6 +32,9 @@
 //!   nested Live sets, and none in augmented Live.
 //! - `nested` (Linux): runs the Floor's protocol server, turns its
 //!   messages into windows, pictures and input, and spawns clients.
+//! - `session` (Linux): draws a frame into one of the scanout buffers
+//!   the Floor lends for `--session`, and presents it once the GPU is
+//!   done (desk spec slice T1); the session host drives it.
 //!
 //! # Rules it keeps
 //!
@@ -56,6 +59,8 @@ mod motion;
 pub mod nested;
 #[cfg(target_os = "linux")]
 mod pictures;
+#[cfg(target_os = "linux")]
+pub mod session;
 mod view;
 
 use std::path::PathBuf;

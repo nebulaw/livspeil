@@ -45,9 +45,10 @@ dream: ## (owner) Dream Mode on ROOM=examples/sun-and-lamp.room
 gallery: ## (owner) The UI gallery
 	cargo run -p livspeil-ui-gallery
 
-test-gpu: ## GPU tests on this machine: DMA-BUF import, and nested Live's GPU path (N36)
+test-gpu: ## GPU tests on this machine: DMA-BUF import and render targets, nested Live's GPU path (N36), the session's frames (T20 to T23)
 	cargo test -p livspeil-gpu-interop -- --nocapture
 	cargo test -p livspeil-live --test nested n36 -- --nocapture
+	cargo test -p livspeil-live --test session -- --nocapture
 
 probe: ## Real apps (vkcube, alacritty, foot) against nested Live, headless (Linux)
 	cargo test -p livspeil-live --test real_clients -- --ignored --nocapture --test-threads=1

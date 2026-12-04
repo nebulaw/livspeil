@@ -16,6 +16,11 @@
 //!   disconnected) and `ToFloor` (configure, close, focus, pointer and key
 //!   input, frame done). `livspeil wake --nested` runs it; `--session`
 //!   will too.
+//! - `session`: the screen of `--session` (desk spec slice T1): messages
+//!   with Live (`FromSession`, `ToSession`), the choices of mode and
+//!   buffer layout, the flip bookkeeping and a probe that needs no DRM
+//!   master; with the `session` feature, the thread that takes the seat
+//!   (libseat), sets the mode and flips the buffers Live draws into.
 //! - `state`, `common`, `render`, `shaders`, `nested` and `tty`: the
 //!   research compositor of the spike, with its own GLES renderer
 //!   (`floor-nested`, `floor-tty`). It stays as research until Live draws
@@ -57,6 +62,9 @@ pub mod nested;
 
 #[cfg(target_os = "linux")]
 pub mod server;
+
+#[cfg(target_os = "linux")]
+pub mod session;
 
 #[cfg(all(target_os = "linux", feature = "tty"))]
 pub mod tty;

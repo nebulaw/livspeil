@@ -57,11 +57,15 @@ pub struct DmabufSupport {
     /// The device's render node (`dev_t`), the one clients should allocate
     /// on.
     pub render_node: u64,
-    /// The layouts it imports.
+    /// The layouts it imports to sample and copy from ([`import`]).
     pub layouts: Vec<Layout>,
+    /// The layouts it imports to draw into and copy to
+    /// ([`import_target`]): what scanout buffers may use. May be empty.
+    pub targets: Vec<Layout>,
 }
 
-/// A client's single-plane DMA-BUF.
+/// A single-plane DMA-BUF: a client's buffer, or a scanout buffer the
+/// Floor lends Live to draw into.
 #[derive(Debug)]
 pub struct Dmabuf {
     /// The plane's file.
@@ -119,12 +123,38 @@ impl std::fmt::Display for ImportError {
 
 impl std::error::Error for ImportError {}
 
-/// The usages imported images are made with (wgpu-hal maps these to
-/// `SAMPLED` and `TRANSFER_SRC`): the layouts offered are checked for
-/// exactly these.
-const IMPORT_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
-    vk::ImageUsageFlags::SAMPLED.as_raw() | vk::ImageUsageFlags::TRANSFER_SRC.as_raw(),
-);
+/// What an imported image is made for: the Vulkan usages wgpu-hal makes
+/// it with, and the format features its layout must have for them.
+#[derive(Clone, Copy)]
+struct Use {
+    usage: vk::ImageUsageFlags,
+    features: vk::FormatFeatureFlags,
+}
+
+/// A client's buffer: sampled and copied from ([`import`]; wgpu-hal maps
+/// its usages to `SAMPLED` and `TRANSFER_SRC`).
+const SAMPLED: Use = Use {
+    usage: vk::ImageUsageFlags::from_raw(
+        vk::ImageUsageFlags::SAMPLED.as_raw() | vk::ImageUsageFlags::TRANSFER_SRC.as_raw(),
+    ),
+    features: vk::FormatFeatureFlags::from_raw(
+        vk::FormatFeatureFlags::SAMPLED_IMAGE.as_raw()
+            | vk::FormatFeatureFlags::TRANSFER_SRC.as_raw(),
+    ),
+};
+
+/// A render target ([`import_target`]; `COLOR_ATTACHMENT` and
+/// `TRANSFER_DST`). The UI blends, so blending is needed too.
+const TARGET: Use = Use {
+    usage: vk::ImageUsageFlags::from_raw(
+        vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw() | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
+    ),
+    features: vk::FormatFeatureFlags::from_raw(
+        vk::FormatFeatureFlags::COLOR_ATTACHMENT.as_raw()
+            | vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND.as_raw()
+            | vk::FormatFeatureFlags::TRANSFER_DST.as_raw(),
+    ),
+};
 
 /// What `device` (made from `adapter`) can import, or `None` when it
 /// cannot import DMA-BUFs at all.
@@ -142,19 +172,25 @@ pub fn dmabuf_support(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Option<
     let instance = hal_adapter.shared_instance().raw_instance();
     let physical = hal_adapter.raw_physical_device();
     let render_node = render_node(instance, physical)?;
-    let mut layouts = Vec::new();
-    for (format, vk_format, _, _) in FORMATS {
-        for (modifier, max) in modifiers(instance, physical, vk_format) {
-            layouts.push(Layout {
-                format,
-                modifier,
-                max,
-            });
+    let list = |what: Use| {
+        let mut layouts = Vec::new();
+        for (format, vk_format, _, _) in FORMATS {
+            for (modifier, max) in modifiers(instance, physical, vk_format, what) {
+                layouts.push(Layout {
+                    format,
+                    modifier,
+                    max,
+                });
+            }
         }
-    }
+        layouts
+    };
+    let layouts = list(SAMPLED);
+    let targets = list(TARGET);
     (!layouts.is_empty()).then_some(DmabufSupport {
         render_node,
         layouts,
+        targets,
     })
 }
 
@@ -183,12 +219,13 @@ fn render_node(instance: &ash::Instance, physical: vk::PhysicalDevice) -> Option
     })
 }
 
-/// The single-plane modifiers of `format` that import as a sampled,
-/// copyable image, with the largest size of each.
+/// The single-plane modifiers of `format` that import as an image for
+/// `what`, with the largest size of each.
 fn modifiers(
     instance: &ash::Instance,
     physical: vk::PhysicalDevice,
     format: vk::Format,
+    what: Use,
 ) -> Vec<(u64, (u32, u32))> {
     let mut list = vk::DrmFormatModifierPropertiesListEXT::default();
     let mut properties = vk::FormatProperties2::default().push_next(&mut list);
@@ -205,27 +242,28 @@ fn modifiers(
     // SAFETY: the array holds `count` entries, as the first call said; it
     // and the structs outlive the call.
     unsafe { instance.get_physical_device_format_properties2(physical, format, &mut properties) };
-    let needed = vk::FormatFeatureFlags::SAMPLED_IMAGE | vk::FormatFeatureFlags::TRANSFER_SRC;
     found
         .iter()
         .filter(|m| {
             m.drm_format_modifier_plane_count == 1
-                && m.drm_format_modifier_tiling_features.contains(needed)
+                && m.drm_format_modifier_tiling_features
+                    .contains(what.features)
         })
         .filter_map(|m| {
             let modifier = m.drm_format_modifier;
-            importable(instance, physical, format, modifier).map(|max| (modifier, max))
+            importable(instance, physical, format, modifier, what).map(|max| (modifier, max))
         })
         .collect()
 }
 
 /// Whether an image of `format` with `modifier` can be made from imported
-/// DMA-BUF memory for [`IMPORT_USAGE`], and its largest size.
+/// DMA-BUF memory for `what`'s usages, and its largest size.
 fn importable(
     instance: &ash::Instance,
     physical: vk::PhysicalDevice,
     format: vk::Format,
     modifier: u64,
+    what: Use,
 ) -> Option<(u32, u32)> {
     let mut external = vk::PhysicalDeviceExternalImageFormatInfo::default()
         .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
@@ -236,7 +274,7 @@ fn importable(
         .format(format)
         .ty(vk::ImageType::TYPE_2D)
         .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
-        .usage(IMPORT_USAGE)
+        .usage(what.usage)
         .push_next(&mut external)
         .push_next(&mut layout);
     let mut external_out = vk::ExternalImageFormatProperties::default();
@@ -275,12 +313,52 @@ fn check_length(buffer: &Dmabuf) -> Result<(), ImportError> {
 }
 
 /// Make `buffer` a texture of `device` with no copy. Its layout should be
-/// one [`dmabuf_support`] offered; others may be refused.
+/// one [`dmabuf_support`] offered in `layouts`; others may be refused.
 ///
 /// # Errors
 /// When the device cannot import, the format is not offered, the size is
 /// out of range, or the driver refuses the buffer.
 pub fn import(device: &wgpu::Device, buffer: Dmabuf) -> Result<Imported, ImportError> {
+    let (texture, opaque) = import_as(device, buffer, Kind::Sampled)?;
+    Ok(Imported { texture, opaque })
+}
+
+/// Make `buffer` a texture of `device` to draw into, with no copy: a
+/// scanout buffer the Floor lends for Live to render a frame into. Its
+/// layout should be one [`dmabuf_support`] offered in `targets`; others
+/// may be refused. The texture's usages are `RENDER_ATTACHMENT` and
+/// `COPY_DST`, its format the one the DRM format is drawn as
+/// (`Bgra8Unorm` for ARGB and XRGB, `Rgba8Unorm` for ABGR and XBGR; an X
+/// format's fourth channel is written and means nothing).
+///
+/// Its contents are taken as undefined: the first use must draw all of it
+/// (a render pass that clears). The caller waits until its GPU work on
+/// the texture is done before the buffer is shown (wgpu's
+/// `on_submitted_work_done`); nothing else orders the display's reads
+/// after the GPU's writes.
+///
+/// # Errors
+/// As [`import`].
+pub fn import_target(device: &wgpu::Device, buffer: Dmabuf) -> Result<wgpu::Texture, ImportError> {
+    import_as(device, buffer, Kind::Target).map(|(texture, _)| texture)
+}
+
+/// What a buffer is imported for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A client's buffer, sampled and copied from.
+    Sampled,
+    /// A render target, drawn into and copied to.
+    Target,
+}
+
+/// The import itself: checks, then wgpu-hal, then wgpu. The texture and
+/// whether its fourth channel means nothing.
+fn import_as(
+    device: &wgpu::Device,
+    buffer: Dmabuf,
+    kind: Kind,
+) -> Result<(wgpu::Texture, bool), ImportError> {
     if !device
         .features()
         .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF)
@@ -303,14 +381,31 @@ pub fn import(device: &wgpu::Device, buffer: Dmabuf) -> Result<Imported, ImportE
         height,
         depth_or_array_layers: 1,
     };
+    // The hal usages (what the Vulkan image is made with), the wgpu ones
+    // (the same, as wgpu names them), and the state wgpu takes the
+    // texture to be in.
+    let (label, hal_usage, usage, state) = match kind {
+        Kind::Sampled => (
+            "client dma-buf",
+            wgpu::TextureUses::RESOURCE | wgpu::TextureUses::COPY_SRC,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            wgpu::TextureUses::RESOURCE,
+        ),
+        Kind::Target => (
+            "scanout dma-buf",
+            wgpu::TextureUses::COLOR_TARGET | wgpu::TextureUses::COPY_DST,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
+            wgpu::TextureUses::UNINITIALIZED,
+        ),
+    };
     let hal_desc = hal::TextureDescriptor {
-        label: Some("client dma-buf"),
+        label: Some(label),
         size,
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUses::RESOURCE | wgpu::TextureUses::COPY_SRC,
+        usage: hal_usage,
         memory_flags: hal::MemoryFlags::empty(),
         view_formats: Vec::new(),
     };
@@ -319,11 +414,13 @@ pub fn import(device: &wgpu::Device, buffer: Dmabuf) -> Result<Imported, ImportE
         // the wgpu device is used again.
         let hal_device = unsafe { device.as_hal::<Vulkan>() }.ok_or(ImportError::Unsupported)?;
         // SAFETY: the device has the DMA-BUF feature (checked above); `fd`
-        // is a DMA-BUF the client described with this format, modifier,
-        // offset and stride, and the size is within the device's limits.
-        // A layout that does not match its memory is refused by the driver
-        // (the memory is sized from the image's requirements); the fd is
-        // taken on success and closed on failure.
+        // is a DMA-BUF described with this format, modifier, offset and
+        // stride, and the size is within the device's limits. A layout
+        // that does not match its memory is refused by the driver (the
+        // memory is sized from the image's requirements, and the plane
+        // was checked to hold that much); the fd is taken on success and
+        // closed on failure. The usages are plain color ones (no storage,
+        // no depth), the same for both kinds.
         unsafe {
             hal_device.texture_from_dmabuf_fd(
                 buffer.fd,
@@ -336,25 +433,26 @@ pub fn import(device: &wgpu::Device, buffer: Dmabuf) -> Result<Imported, ImportE
         .map_err(|e| ImportError::Driver(e.to_string()))?
     };
     let desc = wgpu::TextureDescriptor {
-        label: Some("client dma-buf"),
+        label: Some(label),
         size,
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        usage,
         view_formats: &[],
     };
     // SAFETY: the hal texture was made by this device's hal device with
     // the same size, format and usages as `desc`, and is handed over
-    // whole. Its contents are the client's, so it is taken as already in
-    // the sampled state: wgpu does not clear a texture from hal, and no
-    // transition from "undefined" throws the contents away. Vulkan's
-    // ownership and layout rules are not followed for it (crate docs):
-    // the layouts offered are single-plane, so uncompressed, and read the
-    // same in any layout on the drivers this runs on.
-    let texture = unsafe {
-        device.create_texture_from_hal::<Vulkan>(hal_texture, &desc, wgpu::TextureUses::RESOURCE)
-    };
-    Ok(Imported { texture, opaque })
+    // whole. wgpu never clears a texture from hal. A client's buffer
+    // holds the client's picture, so it is taken as already in the
+    // sampled state: no transition from "undefined" throws the contents
+    // away. A render target is taken as uninitialized: its first use
+    // moves it from Vulkan's undefined layout, which may drop what it
+    // held, and Live draws all of it then (`import_target`'s docs).
+    // Vulkan's ownership rules are not followed (crate docs): the
+    // layouts offered are single-plane, so uncompressed, and read and
+    // written the same in any layout on the drivers this runs on.
+    let texture = unsafe { device.create_texture_from_hal::<Vulkan>(hal_texture, &desc, state) };
+    Ok((texture, opaque))
 }

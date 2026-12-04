@@ -623,6 +623,56 @@ One piece of work each, on `main` when the checks pass.
   Tested headless (plan: N65 to N77, F09 to F16, J53, Z01); not yet tried
   by the owner with real apps (M48 to M51).
 
+- **T1: the session's screen (step 2.3 of the hub's desktop plan).**
+  Built (2026-12-05), tested headless; no modeset has been done yet
+  (`docs/floor-tty-plan.md`, test plan section T). The Floor's
+  `session` module: messages of their own (`FromSession`, `ToSession`;
+  the protocol server is untouched), pure choices (`pick_mode`: the
+  preferred mode's size at the highest refresh offered for it, never
+  interlaced; `choose_layouts`: the format and modifier pairs both the
+  primary plane's `IN_FORMATS` and Live take, XRGB, ARGB, XBGR, ABGR
+  8888 in that order; `refresh_mhz`; `parse_in_formats`, every offset
+  checked), the bookkeeping of the buffers (`Flips`) and a probe that
+  needs no DRM master (`probe`). With the feature `session` (implied by
+  `tty`), `SessionOutput` runs on a thread of its own: it takes the seat
+  through libseat, opens the primary GPU (udev), picks the connector
+  (first connected, or by name) and a CRTC, and tells Live the GPU's
+  render node (`FromSession::Gpu`). Live answers with what it draws into
+  (`ToSession::Targets`: its render node, which must be the same, and
+  `dmabuf_support(..).targets`). The Floor allocates three GBM buffers
+  (`SCANOUT` and `RENDERING`, one plane, the same modifier), adds a
+  framebuffer for each, tests the first with the modeset (atomic only:
+  the legacy API can test only by showing), and lends them
+  (`FromSession::Screen`: a serial, connector, size, refresh, format,
+  modifier and the planes, numbered by their place). Live presents a
+  buffer it holds once its GPU is done (`ToSession::Present` with the
+  serial); the first present sets the mode, later ones page-flip; a
+  present during a flip waits and a newer one replaces it (the older is
+  freed unshown). At each flip: `FromSession::Shown` (buffer, vblank
+  number, monotonic time when the driver gives it) and
+  `FromSession::Free` for the buffer replaced. A refused flip frees its
+  buffer (and keeps the modeset pending if it was one). Pause frees
+  every buffer and stops flips (`FromSession::Paused`); resume
+  (`FromSession::Resumed`) lets the next present set the mode again. A
+  present of another serial is ignored; a second `Targets` makes a new
+  screen and keeps the old buffers until the new one is shown (removing
+  a framebuffer on the screen turns the CRTC off). `livspeil-gpu-interop`
+  gained `import_target` (`RENDER_ATTACHMENT` and `COPY_DST`, taken as
+  holding nothing, the same plane checks) and `DmabufSupport::targets`
+  (layouts with color attachment, blending and transfer-destination
+  features that import for those usages). Live's `session::SessionScreen`
+  imports the buffers, draws into one it holds through a closure given
+  the same `RenderTarget` a window's surface gives, and sends "present"
+  from `on_submitted_work_done`; it takes `Shown`, `Free`, `Paused` and
+  `Resumed`. `floor-tty --list` prints GPUs, connectors, modes, planes,
+  Live's targets and what both take, reading only; `floor-tty
+  --try-screen SECS` (at most 120) is the owner's first run: the whole
+  path with a moving bar and a frame report, no input, back after the
+  time limit. Not done: input and the host that paces Live by the
+  vblanks (Wave 2), `--session` (Wave 3), hotplug and more monitors,
+  damage, direct scanout, VRR, an in-fence for the flip, queue family
+  ownership.
+
 - **L1: one window.** `livspeil-desk` with surfaces, the default layers,
   focus, the command bus and policy, tested headless. In the app, one
   window with the frame of section 9 around an empty client: focus, move

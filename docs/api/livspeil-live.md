@@ -382,3 +382,50 @@ impl Nested {
 }
 // impl Debug
 ```
+
+## `session`
+
+```rust
+/// What Live's device can draw into, as the Floor wants it ([`ToSession::Targets`]), or `None` when it cannot import DMA-BUFs.
+pub fn targets(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Option<ToSession>;
+
+/// A frame on the screen: when to draw the next from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// The buffer shown.
+    pub buffer: usize,
+    /// The vblank's number.
+    pub sequence: u32,
+    /// Its time on the monotonic clock, when the driver gives it.
+    pub time: Option<Duration>,
+}
+
+/// The screen's buffers, imported, and which Live holds.
+pub struct SessionScreen { /* private fields */ }
+impl SessionScreen {
+    /// Import `screen`'s buffers into `device` as render targets, all of them Live's.
+    pub fn new(
+        device: &wgpu::Device,
+        screen: Screen,
+        send: impl Fn(ToSession) + Send + Sync + 'static,
+    ) -> Result<SessionScreen, ImportError>;
+    /// The screen's number.
+    pub fn serial(&self) -> u64;
+    /// Its size in pixels.
+    pub fn size(&self) -> (u32, u32);
+    /// Its refresh in millihertz.
+    pub fn refresh_mhz(&self) -> u32;
+    /// A buffer Live holds and may draw into now, if any (none while the session is paused).
+    pub fn free_buffer(&self) -> Option<usize>;
+    /// Take in a message of the Floor's.
+    pub fn message(&mut self, message: &FromSession) -> Option<Shown>;
+    /// Draw a frame into a buffer Live holds with `draw` (it gets the buffer as a [`RenderTarget`] at `scale` and must draw all of it and submit its work), then present it: "present" goes to the Floor once the GPU finished the work submitted to `q...
+    pub fn render<E>(
+        &mut self,
+        queue: &wgpu::Queue,
+        scale: f32,
+        draw: impl FnOnce(&RenderTarget<'_>) -> Result<(), E>,
+    ) -> Result<Option<usize>, E>;
+}
+// impl Debug
+```

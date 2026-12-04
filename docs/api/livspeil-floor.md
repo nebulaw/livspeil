@@ -976,6 +976,329 @@ impl Server {
 // impl Drop
 ```
 
+## `session`
+
+Also here, listed in their own module below:
+
+- `crate::server::DmabufPlane`
+
+```rust
+/// How to start the session's screen.
+#[derive(Clone, Debug)]
+pub struct OutputOptions {
+    /// The connector to light (`DP-1`); `None` for the first connected one with a free CRTC.
+    pub connector: Option<String>,
+    /// How many scanout buffers to lend (at least 2; 3 lets Live draw while one is shown and one waits for its flip).
+    pub buffers: usize,
+}
+// impl Default
+
+/// Why the screen could not be taken.
+#[derive(Debug)]
+pub struct SessionError(pub String);
+// impl Display, Error
+
+/// The session's screen, driven from its own thread.
+#[derive(Debug)]
+pub struct SessionOutput { /* private fields */ }
+impl SessionOutput {
+    /// Take the seat (libseat: logind or seatd), open the primary GPU and pick the connector and mode, on a thread of its own.
+    pub fn start(
+        options: OutputOptions,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<(SessionOutput, mpsc::Receiver<FromSession>), SessionError>;
+    /// A sender for messages to the screen.
+    pub fn sender(&self) -> SessionSender;
+    /// Send `message`.
+    pub fn send(&self, message: ToSession);
+}
+// impl Drop
+
+/// Sends messages to the session's screen.
+#[derive(Clone, Debug)]
+pub struct SessionSender(_);
+// (and private fields)
+impl SessionSender {
+    /// Send `message`.
+    pub fn send(&self, message: ToSession);
+}
+
+/// A connector and what the kernel last read of its monitor.
+#[derive(Clone, Debug)]
+pub struct Connector {
+    /// Its id.
+    pub id: u32,
+    /// Its name, as compositors write it (`DP-1`).
+    pub name: String,
+    /// A monitor is connected.
+    pub connected: bool,
+    /// The monitor's size in millimetres, when known.
+    pub size_mm: Option<(u32, u32)>,
+    /// Its modes.
+    pub modes: Vec<ModeInfo>,
+    /// The CRTC driving it now, if any.
+    pub crtc: Option<u32>,
+    /// The CRTCs that could drive it.
+    pub possible_crtcs: Vec<u32>,
+}
+
+/// What a GPU drives.
+#[derive(Clone, Debug)]
+pub struct Gpu {
+    /// Its primary node (`/dev/dri/card1`).
+    pub path: PathBuf,
+    /// Its driver (`nvidia-drm`).
+    pub driver: String,
+    /// The firmware showed the boot console on it (the primary GPU).
+    pub boot_vga: bool,
+    /// Its render node (`dev_t`), the one Live must draw on.
+    pub render_node: Option<u64>,
+    /// It takes atomic modesetting.
+    pub atomic: bool,
+    /// Its framebuffers take explicit modifiers (`ADDFB2_MODIFIERS`).
+    pub modifiers: bool,
+    /// Its CRTCs, by id.
+    pub crtcs: Vec<u32>,
+    /// Its connectors.
+    pub connectors: Vec<Connector>,
+    /// Its planes.
+    pub planes: Vec<Plane>,
+}
+
+/// A mode.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModeInfo {
+    /// Width and height in pixels.
+    pub size: (u16, u16),
+    /// Refresh in millihertz.
+    pub refresh_mhz: u32,
+    /// The monitor prefers it.
+    pub preferred: bool,
+    /// Interlaced (never used).
+    pub interlaced: bool,
+    /// Its name (`2560x1440`).
+    pub name: String,
+}
+
+/// A plane and the layouts it shows.
+#[derive(Clone, Debug)]
+pub struct Plane {
+    /// Its id.
+    pub id: u32,
+    /// What it is for.
+    pub kind: PlaneKind,
+    /// The CRTCs it can be on.
+    pub crtcs: Vec<u32>,
+    /// DRM format and modifier pairs (`IN_FORMATS`; without it, its formats with `DRM_FORMAT_MOD_INVALID`).
+    pub layouts: Vec<(u32, u64)>,
+}
+
+/// What a plane is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaneKind {
+    /// The CRTC's main picture: the one the screen's buffers go on.
+    Primary,
+    /// Above or below it.
+    Overlay,
+    /// The cursor.
+    Cursor,
+}
+
+/// Why a GPU could not be read.
+#[derive(Debug)]
+pub struct ProbeError(pub String);
+// impl Display, Error
+
+/// The GPUs' primary nodes (`/dev/dri/card*`), in order.
+pub fn gpus() -> Result<Vec<PathBuf>, ProbeError>;
+
+/// Read what the GPU at `path` (a primary node) drives, without master.
+pub fn probe(path: &Path) -> Result<Gpu, ProbeError>;
+
+/// What the Floor tells Live about the screen.
+#[derive(Debug)]
+pub enum FromSession {
+    /// The GPU that drives the screen, by its render node (`dev_t`): Live draws on it, and answers with [`ToSession::Targets`].
+    Gpu {
+        /// The render node.
+        render_node: u64,
+    },
+    /// The screen is ready: its buffers are lent to Live, all of them Live's to draw into until presented.
+    Screen(Screen),
+    /// Buffer `buffer` of screen `screen` is on the screen since vblank `sequence`, at `time` (`CLOCK_MONOTONIC`, when the driver gives it).
+    Shown {
+        /// The screen's number.
+        screen: u64,
+        /// The buffer.
+        buffer: usize,
+        /// The vblank's number (the CRTC's counter).
+        sequence: u32,
+        /// When it happened, on the monotonic clock.
+        time: Option<Duration>,
+    },
+    /// Buffer `buffer` of screen `screen` is Live's again: nothing shows it, or it was presented and dropped unshown.
+    Free {
+        /// The screen's number.
+        screen: u64,
+        /// The buffer.
+        buffer: usize,
+    },
+    /// The session paused (a VT switch away): every buffer is Live's and nothing is shown until [`FromSession::Resumed`].
+    Paused,
+    /// The session is active again: present a frame (it sets the mode).
+    Resumed,
+    /// The Floor gave up the screen and will send nothing more.
+    Stopped(String),
+}
+
+/// A screen and the buffers lent for it.
+#[derive(Debug)]
+pub struct Screen {
+    /// Its number: [`ToSession::Present`] names it, so a buffer of an older screen is never mistaken for one of this.
+    pub serial: u64,
+    /// The connector's name (`DP-1`).
+    pub connector: String,
+    /// The mode's size in pixels.
+    pub size: (u32, u32),
+    /// The mode's refresh in millihertz.
+    pub refresh_mhz: u32,
+    /// DRM format of every buffer.
+    pub format: u32,
+    /// DRM format modifier of every buffer.
+    pub modifier: u64,
+    /// The buffers, numbered by their place here: each the Floor's own copy of the plane's file.
+    pub buffers: Vec<DmabufPlane>,
+}
+
+/// What Live tells the Floor about the screen.
+#[derive(Debug)]
+pub enum ToSession {
+    /// Live draws on the GPU with render node `render_node` (`dev_t`) and can draw into these layouts (DRM format and modifier).
+    Targets {
+        /// Live's render node.
+        render_node: u64,
+        /// The layouts.
+        layouts: Vec<(u32, u64)>,
+    },
+    /// Show buffer `buffer` of screen `screen`: Live's GPU finished drawing it.
+    Present {
+        /// The screen's number.
+        screen: u64,
+        /// The buffer.
+        buffer: usize,
+    },
+    /// Give the screen up and stop.
+    Shutdown,
+}
+
+/// A mode's refresh in millihertz, from its pixel clock (kHz), totals and flags, as the kernel computes it (`drm_mode_vrefresh`, rounded to the nearest millihertz instead of hertz).
+pub fn refresh_mhz(
+    clock_khz: u32,
+    htotal: u16,
+    vtotal: u16,
+    interlace: bool,
+    doublescan: bool,
+    vscan: u16,
+) -> u32;
+
+/// How long one refresh lasts at `refresh_mhz` (zero when unknown): the time between two vblanks, to pace frames by.
+pub fn frame_time(refresh_mhz: u32) -> Duration;
+
+/// The mode to use of `modes`: the preferred mode's size at the highest refresh offered for that size (a monitor often prefers 60 Hz at its native size and offers 144 Hz too); without a preferred mode, the largest, then fastest.
+pub fn pick_mode(modes: &[ModeInfo]) -> Option<usize>;
+
+/// A layout to try for the scanout buffers: a format and the modifiers GBM may pick from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    /// DRM format.
+    pub format: u32,
+    /// Modifiers both the plane and Live take, in the plane's order.
+    pub modifiers: Vec<u64>,
+}
+
+/// The formats of a screen, best first: X formats (the screen has no use for alpha), and B, G, R first (what every primary plane takes).
+pub const FORMATS: [u32; 4] = [XRGB8888, ARGB8888, XBGR8888, ABGR8888];
+
+/// `DRM_FORMAT_XRGB8888`.
+pub const XRGB8888: u32 = fourcc(b"XR24");
+
+/// `DRM_FORMAT_ARGB8888`.
+pub const ARGB8888: u32 = fourcc(b"AR24");
+
+/// `DRM_FORMAT_XBGR8888`.
+pub const XBGR8888: u32 = fourcc(b"XB24");
+
+/// `DRM_FORMAT_ABGR8888`.
+pub const ABGR8888: u32 = fourcc(b"AB24");
+
+/// `DRM_FORMAT_MOD_LINEAR`.
+pub const MOD_LINEAR: u64 = 0;
+
+/// `DRM_FORMAT_MOD_INVALID`: no explicit modifier.
+pub const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
+
+/// The layouts to try, best first: for each of [`FORMATS`] that the plane (`plane`, its format and modifier pairs) and Live (`targets`) both take, one candidate with every modifier they share.
+pub fn choose_layouts(plane: &[(u32, u64)], targets: &[(u32, u64)]) -> Vec<Candidate>;
+
+/// The format and modifier pairs of a plane's `IN_FORMATS` blob (`struct drm_format_modifier_blob`), or `None` when it is not one.
+pub fn parse_in_formats(blob: &[u8]) -> Option<Vec<(u32, u64)>>;
+
+/// Where a scanout buffer is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// Live's: it may draw into it.
+    Live,
+    /// Presented, waiting for the flip in progress to end.
+    Ready,
+    /// In a flip (or the modeset) the driver has not finished.
+    Flipping,
+    /// On the screen.
+    Shown,
+}
+
+/// What the Floor does next, from [`Flips`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Put `buffer` on the screen: a page flip, or a commit that sets the mode when `modeset`.
+    Flip {
+        /// The buffer.
+        buffer: usize,
+        /// Set the mode with it.
+        modeset: bool,
+    },
+    /// `buffer` is Live's again: tell Live.
+    Free(usize),
+    /// `buffer` is on the screen now: tell Live, with the vblank.
+    Shown(usize),
+}
+
+/// The scanout buffers of one screen: which Live holds, which waits, which flips and which is shown.
+#[derive(Clone, Debug)]
+pub struct Flips { /* private fields */ }
+impl Flips {
+    /// `count` buffers, all Live's, the mode not set yet.
+    pub fn new(count: usize) -> Flips;
+    /// Where `buffer` is.
+    pub fn held(&self, buffer: usize) -> Option<Held>;
+    /// Whether the session is active (not paused).
+    pub fn active(&self) -> bool;
+    /// Live presents `buffer`.
+    pub fn present(&mut self, buffer: usize) -> Result<Vec<Step>, NotLive>;
+    /// The flip in progress ended (its vblank came): its buffer is shown, the one shown before is Live's, and a waiting one flips.
+    pub fn flipped(&mut self) -> Vec<Step>;
+    /// The driver refused the flip of `buffer` (a `Step::Flip` with `modeset`): it goes back to Live, the mode is set again with the next flip when it was a modeset, and a waiting buffer flips.
+    pub fn failed(&mut self, buffer: usize, modeset: bool) -> Vec<Step>;
+    /// The session paused: every buffer is Live's (each one Live did not hold is freed), and the next flip sets the mode.
+    pub fn pause(&mut self) -> Vec<Step>;
+    /// The session is active again.
+    pub fn resume(&mut self);
+}
+
+/// [`Flips::present`] of a buffer Live does not hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotLive(pub usize);
+```
+
 ## `tty`
 
 ```rust
