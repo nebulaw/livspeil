@@ -25,6 +25,7 @@ enum Op {
     SetAppId(u8, u8, String),
     AskSize(u8, u8, f32, f32),
     Attention(u8, u8),
+    Fullscreen(u8, u8, bool),
     Destroy(u8, u8),
     Cmd(CmdOp),
     Area(f32, f32),
@@ -49,6 +50,7 @@ enum CmdOp {
     Step(bool),
     Send(u8, u8),
     ToggleFill(u8),
+    ToggleFullscreen(u8),
     Close(u8),
     ForceClose(u8),
 }
@@ -101,6 +103,7 @@ fn cmd() -> impl Strategy<Value = CmdOp> {
         any::<bool>().prop_map(CmdOp::Step),
         (any::<u8>(), any::<u8>()).prop_map(|(s, w)| CmdOp::Send(s, w)),
         any::<u8>().prop_map(CmdOp::ToggleFill),
+        any::<u8>().prop_map(CmdOp::ToggleFullscreen),
         any::<u8>().prop_map(CmdOp::Close),
         any::<u8>().prop_map(CmdOp::ForceClose),
     ]
@@ -115,6 +118,7 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (any::<u8>(), any::<u8>(), text()).prop_map(|(c, s, t)| Op::SetAppId(c, s, t)),
         1 => (any::<u8>(), any::<u8>(), coord(), coord()).prop_map(|(c, s, w, h)| Op::AskSize(c, s, w, h)),
         1 => (any::<u8>(), any::<u8>()).prop_map(|(c, s)| Op::Attention(c, s)),
+        1 => (any::<u8>(), any::<u8>(), any::<bool>()).prop_map(|(c, s, f)| Op::Fullscreen(c, s, f)),
         1 => (any::<u8>(), any::<u8>()).prop_map(|(c, s)| Op::Destroy(c, s)),
         10 => cmd().prop_map(Op::Cmd),
         1 => (100.0f32..2500.0, 100.0f32..1600.0).prop_map(|(w, h)| Op::Area(w, h)),
@@ -193,6 +197,7 @@ fn to_command(seen: &Seen, c: &CmdOp) -> Option<Command> {
             index: usize::from(n % 40),
         },
         CmdOp::ToggleFill(i) => Command::ToggleFill(s(i)?),
+        CmdOp::ToggleFullscreen(i) => Command::ToggleFullscreen(s(i)?),
         CmdOp::Close(i) => Command::Close(s(i)?),
         CmdOp::ForceClose(i) => Command::ForceClose(s(i)?),
     })
@@ -290,6 +295,11 @@ fn check(d: &Desktop, seen: &Seen, events: &[Event]) -> Result<(), String> {
                     return Err(format!("{id} filled at {r:?}"));
                 }
             }
+            WindowState::Fullscreen { .. } => {
+                if r != d.output() {
+                    return Err(format!("{id} fullscreen at {r:?}"));
+                }
+            }
             WindowState::Tiled => {
                 if layout != Some(Layout::Dwindle) {
                     return Err(format!("{id} tiled on {layout:?}"));
@@ -322,6 +332,30 @@ fn check(d: &Desktop, seen: &Seen, events: &[Event]) -> Result<(), String> {
                 if r.width > area.width + 0.01 || r.height > area.height + 0.01 {
                     return Err(format!("{id} larger than the area: {r:?}"));
                 }
+            }
+        }
+    }
+    // One fullscreen window per workspace, in front of it; on the shown
+    // workspace it has the focus.
+    for i in 0..n {
+        let stack: Vec<_> = d.stack_on(i).collect();
+        let full: Vec<SurfaceId> = stack
+            .iter()
+            .filter(|s| s.is_fullscreen())
+            .map(|s| s.id())
+            .collect();
+        if full.len() > 1 {
+            return Err(format!(
+                "workspace {i} has {} fullscreen windows",
+                full.len()
+            ));
+        }
+        if let Some(&f) = full.first() {
+            if stack.last().map(|s| s.id()) != Some(f) {
+                return Err(format!("fullscreen {f} is not in front"));
+            }
+            if i == d.shown_workspace() && d.focus() != Some(f) {
+                return Err(format!("fullscreen {f} without the focus"));
             }
         }
     }
@@ -383,6 +417,7 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
             Op::Retitle(c, s, _)
             | Op::SetAppId(c, s, _)
             | Op::Attention(c, s)
+            | Op::Fullscreen(c, s, _)
             | Op::AskSize(c, s, _, _)
             | Op::Destroy(c, s) => {
                 if let (Some(c), Some(s)) = (seen.client(*c), seen.surface(*s)) {
@@ -402,6 +437,14 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
                             true,
                         ),
                         Op::Attention(..) => (Request::AskAttention(s), true),
+                        // Only its own window goes fullscreen or back.
+                        Op::Fullscreen(_, _, f) => (
+                            Request::SetFullscreen {
+                                surface: s,
+                                fullscreen: *f,
+                            },
+                            true,
+                        ),
                         Op::AskSize(_, _, w, h) => (
                             Request::AskSize {
                                 surface: s,
@@ -431,6 +474,8 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
             }
             Op::Area(w, h) => {
                 d.set_area(Rect::new(0.0, 0.0, *w, *h)).unwrap();
+                // The output is a strip taller than the area.
+                d.set_output(Rect::new(0.0, -20.0, *w, *h + 20.0)).unwrap();
                 peak = (peak.0.max(*w), peak.1.max(*h));
             }
         }

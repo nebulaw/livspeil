@@ -603,8 +603,12 @@ impl Render for DesktopView {
         // has an inset of its own.
         let top = strip_height(self.inset);
         let area = Rect::new(0.0, top, viewport.width, (viewport.height - top).max(1.0));
+        let output = Rect::new(0.0, 0.0, viewport.width.max(1.0), viewport.height.max(1.0));
         // The workspace follows the window; this changes no view.
-        live.update(cx, |l, _| l.set_area(area));
+        live.update(cx, |l, _| {
+            l.set_output(output);
+            l.set_area(area);
+        });
         let changes = live.update(cx, |l, _| l.take_changes());
         let notices = live.update(cx, |l, _| l.take_notices());
         self.tell(cx, notices);
@@ -741,6 +745,9 @@ impl Render for DesktopView {
                 live.update(cx, |l, _| l.pointer_moved(true));
             })
             .on_pointer_move(move |_, cx| live.update(cx, |l, _| l.pointer_moved(false)))
+            // While the host holds the pointer for a client, its raw
+            // motion goes to the focused window's client.
+            .on_grab(move |ev, cx| live.update(cx, |l, _| l.grab(ev)))
             .on_action(keys::LAUNCH, move |cx| launch(live, cx, &launched))
             .on_action(keys::LAUNCHER, move |cx| {
                 if let Some(l) = launcher {

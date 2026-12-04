@@ -80,8 +80,8 @@ need `unsafe`, kept to one small crate (D88).
 
 **Surfaces.** Anything the desktop shows: a window, a Shell panel, a popup.
 A surface has an id, an owner (a client), a role, the layer it is in, a
-rectangle, a state (floating, tiled, filled) and, for windows, a title and
-an app id.
+rectangle, a state (floating, tiled, filled, fullscreen) and, for windows,
+a title and an app id.
 
 - Ids are unforgeable: generation-counted handles that the desktop hands
   out. A stale or foreign id is refused, never reused silently.
@@ -140,8 +140,9 @@ Every change is a command with an origin: `user`, `shell`, `client(id)`,
   set state (float, tile), move to workspace, move to layer.
 - Layer and workspace commands: add, remove, reorder, switch.
 - **Client requests** are the only commands a client can send: set its
-  title and app id, ask for a size, ask for attention, close itself, open
-  a popup inside its own window. Everything else from a client is refused.
+  title and app id, ask for a size, ask for attention, ask to be
+  fullscreen or not (slice N3), close itself, open a popup inside its own
+  window. Everything else from a client is refused.
 - Policy runs before a command applies. Refusals are values (typed errors),
   logged, and never crash the desktop.
 - Commands are journaled. Arrangement edits made in Dream Mode will be
@@ -286,6 +287,7 @@ and Super (Linux compositors such as Hyprland) for itself.
 | `desk.focus.left/right/up/down` | mod + arrows |
 | `desk.move.left/right/up/down` | mod + shift + arrows |
 | `desk.fill` (fill or restore) | mod + F |
+| `desk.fullscreen` (fullscreen or back) | mod + shift + F |
 | `desk.float` (float or tile) | mod + V |
 | `desk.close` | mod + Q |
 | `desk.workspace.1..9` | mod + 1..9 (the first nine, if they exist) |
@@ -540,6 +542,86 @@ One piece of work each, on `main` when the checks pass.
   when Live starts), and telling the focused app it lost the keyboard
   while the launcher is open (it sees mod pressed and not released until
   its next key or pointer input, which carries Live's modifiers).
+
+- **N3: input between apps, pointer lock, fullscreen.** Built
+  (2026-12-05), step 2.1 of the desktop plan.
+  - *Clipboard and primary selection.* The Floor serves
+    `wl_data_device_manager` and `zwp_primary_selection_device_manager_v1`
+    (Smithay's `data_device` and `primary_selection`). Both follow the
+    keyboard: whenever the keyboard focus moves, the client of the focused
+    window becomes the one offered the clipboard and the primary selection
+    (`set_data_device_focus`, `set_primary_focus`), and only that client
+    may set them (Smithay drops the request of any other). Bytes go from
+    client to client through the pipe the reader gives; the Floor never
+    reads them. Not done: drag and drop between clients, and a clipboard
+    shared with the desktop Live runs inside (nested Live keeps its own).
+  - *Pointer lock and relative motion.* The Floor serves
+    `zwp_pointer_constraints_v1` and `zwp_relative_pointer_manager_v1`. A
+    lock or a confinement is active while its window has both the pointer
+    and the keyboard and its region (if it set one) holds the pointer; it
+    ends when either goes, when the pointer leaves every window, or when
+    the client destroys it (a persistent one comes back with the pointer
+    and the focus, a one-shot one is gone). Each change is told to Live
+    (`FromFloor::Pointer`: the window, locked, confined or released).
+    While a lock is active the client gets no absolute motion, only
+    relative motion (`ToFloor::RelativeMotion`, with the unaccelerated
+    values when known); a confined pointer gets both. In Live the UI
+    toolkit has a general grab: an app asks its host to hold the pointer
+    (`App::grab_pointer`: locked or confined), the winit host locks or
+    confines the real pointer (winit `CursorGrabMode`, the other mode
+    where the platform lacks one) and hides it when locked, only while
+    its window has the keyboard focus, and delivers the device's raw
+    motion (`DeviceEvent::MouseMotion`) as `GrabEvent::Motion` to the
+    focused element's `on_grab` handler. When its window loses the focus
+    the host lets the pointer go, the request ends and the app hears
+    `GrabEvent::Ended`. With no request the host does nothing new. Nested
+    Live asks for the grab the Floor reports, sends the raw motion to the
+    focused window's client as relative motion, and on `Ended` tells the
+    Floor the pointer left, which ends the constraint. Live's own keys
+    work meanwhile. Not done: the lock's cursor position hint (the pointer
+    is not moved there when it ends), relative motion while no constraint
+    is active, confinement to the client's region (the host confines to
+    Live's window).
+  - *Fullscreen.* A window state of the model, `Fullscreen`, beside
+    floating, tiled and filled. A client asks with
+    `Request::SetFullscreen` (from `xdg_toplevel.set_fullscreen` and
+    `unset_fullscreen`, told by the Floor as `FromFloor::Fullscreen`, also
+    when asked before the window mapped); the person with
+    `Command::ToggleFullscreen`, mod+Shift+F. Rules:
+    - Only the window with the keyboard focus may go fullscreen
+      (`Refused::NotFocused`): a client never takes the focus, so a window
+      behind others cannot cover them. The person's command focuses the
+      window first (showing its workspace). Leaving is always allowed;
+      asking for the state a window has changes nothing.
+    - A fullscreen window covers the whole output (`Desktop::output`, the
+      area and the strip above it; Live sets it to its whole window), has
+      no frame, title bar, buttons, shadow or corners, and is in front of
+      every other window of its workspace whatever their layers
+      (`Desktop::stack_on` lists it last; it takes the pointer there).
+    - One per workspace: another window going fullscreen there ends the
+      first. On the shown workspace it has the focus: when the focus goes
+      to another window of its workspace (a click, a focus key, cycling,
+      a window the person starts), it leaves fullscreen, so what has the
+      keyboard is always seen. A window that starts by itself opens behind
+      it, without the focus. Showing its workspace again gives it the
+      focus back.
+    - It returns to the state it left: where it floated, its tile (kept
+      meanwhile, empty under it, as a filled tile's is, so the other tiles
+      stay put), or filling the workspace. A layout change meanwhile
+      changes what it returns to, as for a filled window. Moving it,
+      placing, arranging, resizing, nudging, filling and floating it are
+      refused (`Refused::Fullscreen`); restoring it ends fullscreen; sent
+      to another workspace (by a key, a rule or a removed workspace) it
+      leaves fullscreen first. A size it asks for meanwhile is kept for
+      when it floats again. Rules do not change its placement while it is
+      fullscreen.
+    - The client is configured with the `fullscreen` state and the
+      output's size; Live always answers its request with a configure,
+      even when refused or when nothing changed (the Floor sends it even
+      if it equals the last). Entering and leaving move the window on the
+      `windows` motion without overshoot (nothing was thrown).
+  Tested headless (plan: N65 to N77, F09 to F16, J53, Z01); not yet tried
+  by the owner with real apps (M48 to M51).
 
 - **L1: one window.** `livspeil-desk` with surfaces, the default layers,
   focus, the command bus and policy, tested headless. In the app, one

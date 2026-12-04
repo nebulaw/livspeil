@@ -53,6 +53,7 @@ mod anim;
 mod app;
 mod element;
 mod entity;
+mod grab;
 mod host;
 mod input;
 mod keymap;
@@ -74,6 +75,7 @@ pub use element::{
     Element, ElementId, Phase, PointerFilter, Refinement, SharedString, Transition, div, icon, text,
 };
 pub use entity::{AnyView, EntityId, Model, ModelContext, Render, View, ViewContext};
+pub use grab::{GrabEvent, PointerGrab, RawMotion};
 pub use host::{FrameScheduler, TestHost};
 pub use input::{
     ClickEvent, DragEvent, DragPhase, ImeEvent, Key, KeyEvent, KeyLabels, Keystroke, Modifiers,

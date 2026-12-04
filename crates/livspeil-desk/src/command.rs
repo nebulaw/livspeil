@@ -119,6 +119,9 @@ pub enum Command {
     Restore(SurfaceId),
     /// Fill, or restore if filled.
     ToggleFill(SurfaceId),
+    /// Make the window fullscreen and give it the focus, or end its
+    /// fullscreen (desk spec, slice N3).
+    ToggleFullscreen(SurfaceId),
     /// Ask the window's client to close it.
     Close(SurfaceId),
     /// Remove the window without asking its client.
@@ -162,6 +165,16 @@ pub enum Request {
     },
     /// Ask for the person's attention. Never gives focus.
     AskAttention(SurfaceId),
+    /// Ask for one of its windows to be fullscreen, or not. Only the
+    /// focused window may go fullscreen ([`Refused::NotFocused`](crate::Refused::NotFocused));
+    /// leaving is always allowed, and asking for the state it has changes
+    /// nothing.
+    SetFullscreen {
+        /// The window.
+        surface: SurfaceId,
+        /// Whether it wants to be fullscreen.
+        fullscreen: bool,
+    },
     /// Close one of its windows.
     Destroy(SurfaceId),
 }

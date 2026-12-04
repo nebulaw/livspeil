@@ -68,10 +68,28 @@
 //! most once a second, and the old file closes once no commit made under
 //! it waits or is held.
 //!
+//! Input between apps (desk spec slice N3): the clipboard
+//! (`wl_data_device_manager`) and the primary selection
+//! (`zwp_primary_selection_device_manager_v1`) follow the keyboard: only
+//! the client with the keyboard focus is offered them, and only it may
+//! set them. Pointer constraints (`zwp_pointer_constraints_v1`) and
+//! relative motion (`zwp_relative_pointer_manager_v1`): a lock or a
+//! confinement is made active while its window has both the pointer and
+//! the keyboard and its region holds the pointer, and ends when either
+//! goes (or the client destroys it); Live is told
+//! ([`FromFloor::Pointer`]) so it can hold the real pointer, and sends
+//! relative motion ([`ToFloor::RelativeMotion`]). While a lock is active
+//! the client gets no absolute motion. Fullscreen: a window's
+//! `set_fullscreen` and `unset_fullscreen` go to Live
+//! ([`FromFloor::Fullscreen`]), which answers with a configure (with
+//! `fullscreen` set, or not when it refuses); the client is always sent
+//! one, even when nothing changed. A request made before the window is
+//! mapped is told just after it opens.
+//!
 //! Not served yet: multi-plane buffers, popups (dismissed at once with
 //! `popup_done`), the pictures of subsurfaces (only a toplevel's main
-//! surface is shown), clipboard, layer-shell, XWayland, buffer
-//! transforms.
+//! surface is shown), drag and drop between clients, layer-shell,
+//! XWayland, buffer transforms, the cursor position hint of a lock.
 
 mod picture;
 mod shm;
@@ -156,6 +174,26 @@ pub enum FromFloor {
     Forget(u64),
     /// A window asks for the person's attention (`xdg_activation`).
     Attention(WindowId),
+    /// A window asks to fill the output without a frame
+    /// (`xdg_toplevel.set_fullscreen`), or to stop (`unset_fullscreen`).
+    /// Live answers with a [`ToFloor::Configure`], with `fullscreen` set
+    /// or not, whether it agrees or not.
+    Fullscreen {
+        /// The window.
+        window: WindowId,
+        /// Whether it wants to be fullscreen.
+        fullscreen: bool,
+    },
+    /// A pointer constraint of a window became active (the window has the
+    /// pointer and the keyboard), or the active one ended. While one is
+    /// active Live holds the real pointer for it and sends relative
+    /// motion ([`ToFloor::RelativeMotion`]).
+    Pointer {
+        /// The window whose constraint it is.
+        window: WindowId,
+        /// What holds the pointer now.
+        constraint: Constraint,
+    },
     /// A window is gone: its client destroyed or unmapped it.
     Closed(WindowId),
     /// A client disconnected (or was disconnected); its windows were
@@ -200,6 +238,19 @@ pub struct DmabufPlane {
     pub offset: u32,
     /// Bytes from one row to the next.
     pub stride: u32,
+}
+
+/// What a window's pointer constraint does to the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Constraint {
+    /// Locked in place (`zwp_locked_pointer_v1`): the client gets only
+    /// relative motion, as for mouse look in a game.
+    Locked,
+    /// Kept inside the window (`zwp_confined_pointer_v1`): the client
+    /// gets absolute and relative motion.
+    Confined,
+    /// Free again: the constraint ended.
+    Released,
 }
 
 /// Which edges of a window touch a neighbour or the area's edge.
@@ -257,6 +308,8 @@ pub enum ToFloor {
         /// It is being resized by hand (`resizing`): more sizes follow
         /// quickly, until one without it.
         resizing: bool,
+        /// It fills the output without a frame (`fullscreen`).
+        fullscreen: bool,
     },
     /// Ask a window's client to close it (`xdg_toplevel.close`).
     Close(WindowId),
@@ -279,8 +332,21 @@ pub enum ToFloor {
         /// Down.
         y: f64,
     },
-    /// The pointer left every window.
+    /// The pointer left every window. An active pointer constraint ends.
     PointerLeave,
+    /// The pointer moved by (`dx`, `dy`) logical pixels, as the device
+    /// reported it (raw motion while Live holds the pointer for a
+    /// constraint): sent to the client with the pointer as relative
+    /// motion. `unaccelerated` is the motion before pointer acceleration,
+    /// when known (else the same as `dx`, `dy`).
+    RelativeMotion {
+        /// Across.
+        dx: f64,
+        /// Down.
+        dy: f64,
+        /// Before acceleration, across and down.
+        unaccelerated: Option<(f64, f64)>,
+    },
     /// A pointer button (evdev code, `0x110` is the left one).
     PointerButton {
         /// The button.

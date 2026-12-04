@@ -18,6 +18,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::element::{ClickHandler, Element, ElementId, ElementKind, Phase, PointerFilter, div};
 use crate::entity::{AnyView, EntityId, Model, Render, View};
+use crate::grab::{GrabEvent, PointerGrab};
 use crate::input::{
     ClickEvent, DragEvent, DragPhase, ImeEvent, Key, KeyEvent, KeyLabels, Modifiers, NamedKey,
     PointerEvent, PointerKind, VelocityTracker,
@@ -1430,6 +1431,12 @@ impl App {
             InputEvent::Text(t) if !stale => self.dispatch_text(&t),
             InputEvent::Text(_) => {}
             InputEvent::Ime(e) => self.dispatch_ime(&e),
+            InputEvent::Grab(e) => {
+                if e == GrabEvent::Ended {
+                    self.grab_pointer(PointerGrab::Free);
+                }
+                self.dispatch_grab(&e);
+            }
         }
         self.flush_effects();
     }
@@ -1739,6 +1746,23 @@ impl App {
         }
     }
 
+    /// A [`GrabEvent`] to the deepest handler on the focused path.
+    fn dispatch_grab(&mut self, ev: &GrabEvent) {
+        let path = self.focus_path();
+        let Some(&target) = path.last() else {
+            return;
+        };
+        for id in path.iter().rev() {
+            if let Some((bounds, h)) = self.node_handlers(*id)
+                && let Some(handler) = h.grab.clone()
+            {
+                let mut cx = EventCx::new(self, target, *id, bounds, Phase::Bubble);
+                handler(ev, &mut cx);
+                return;
+            }
+        }
+    }
+
     fn dispatch_ime(&mut self, ev: &ImeEvent) {
         let path = self.focus_path();
         let Some(&target) = path.last() else {
@@ -1792,6 +1816,9 @@ pub enum InputEvent {
     Text(String),
     /// IME composition.
     Ime(ImeEvent),
+    /// While the host holds the pointer for the app: raw motion, or the
+    /// end of the hold (see [`PointerGrab`]).
+    Grab(GrabEvent),
 }
 
 /// Context passed to event handlers; derefs to [`App`].

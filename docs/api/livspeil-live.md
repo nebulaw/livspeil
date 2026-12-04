@@ -140,7 +140,7 @@ pub enum ClientEvent {
 /// How a window is shown, as its client needs to know.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Configure {
-    /// The size of its content: its rect without the frame's title bar.
+    /// The size of its content: its rect without the frame's title bar (all of its rect when it is fullscreen).
     pub size: Size,
     /// It has the keyboard focus.
     pub focused: bool,
@@ -150,6 +150,8 @@ pub struct Configure {
     pub tiled: bool,
     /// It is being resized by hand: `size` is where the pointer has it now, and more sizes follow until one without this.
     pub resizing: bool,
+    /// It covers the whole output without a frame.
+    pub fullscreen: bool,
 }
 
 /// The requests a client sends back.
@@ -177,6 +179,8 @@ pub trait Client {
     fn key(&mut self, _surface: SurfaceId, _key: &KeyEvent) -> bool;
     /// The pointer moved on the desktop: called once before the content under it sees the move (`before`), and once after.
     fn pointer_moved(&mut self, _before: bool);
+    /// While the host holds the pointer (a client of the focused window `surface` locked or confined it): raw motion, or the end of the hold.
+    fn grab(&mut self, _surface: SurfaceId, _event: &GrabEvent);
 }
 
 /// A client with one empty window, which closes when asked.
@@ -258,6 +262,8 @@ impl Live {
     pub fn desktop(&self) -> &Desktop;
     /// The workspace changed size.
     pub fn set_area(&mut self, area: Rect);
+    /// The whole output changed: the area and the strip above it, what a fullscreen window covers.
+    pub fn set_output(&mut self, output: Rect);
     /// Replace the window rules; returns what in them cannot apply.
     pub fn set_rules(&mut self, rules: livspeil_desk::Rules) -> Vec<String>;
     /// Connect `client` and start it.
@@ -276,6 +282,8 @@ impl Live {
     pub fn disconnect(&mut self, id: ClientId);
     /// A key Live's own keys did not take: the focused window's client may take it.
     pub fn key(&mut self, key: &KeyEvent) -> bool;
+    /// While the host holds the pointer: the focused window's client hears its raw motion, or that the hold ended.
+    pub fn grab(&mut self, event: &GrabEvent);
     /// The pointer moved on the desktop: every client hears of it before (`before`) and after the content under it saw the move.
     pub fn pointer_moved(&mut self, before: bool);
     /// While `surface` is resized by hand, tell its client the size the pointer gives it (`rect`, its frame included, in whole pixels), so it draws at that size before the desktop places it there.

@@ -418,6 +418,12 @@ pub enum WindowAction {
 /// The winit cursor for a core cursor shape; `None` hides the cursor.
 pub fn cursor_icon(shape: CursorShape) -> Option<CursorIcon>;
 
+/// Whether the cursor is hidden while the pointer is held as `grab` says (a locked pointer does not move, so it is not shown).
+pub fn grab_hides_cursor(grab: PointerGrab) -> bool;
+
+/// The winit grab modes to try for `grab`, in order: each platform has only some (X11 and Windows confine, macOS locks, Wayland does both), so the other is the fallback.
+pub fn grab_modes(grab: PointerGrab) -> &'static [CursorGrabMode];
+
 /// Serve the app's clipboard requests: write queued copies, and for a paste request return the text to dispatch as [`InputEvent::Text`](livspeil_ui_core::InputEvent::Text).
 pub fn service_clipboard(
     app: &mut livspeil_ui_core::App,
@@ -859,6 +865,17 @@ pub struct InputTranslator { /* private fields */ }
 impl InputTranslator {
     /// A translator for a window at `scale` physical pixels per logical pixel.
     pub fn new(scale: f64) -> Self;
+    /// The host holds the pointer for the app (or no longer does): raw motion goes out only meanwhile.
+    pub fn set_grabbed(&mut self, grabbed: bool);
+    /// Whether the host holds the pointer for the app.
+    pub fn is_grabbed(&self) -> bool;
+    /// `DeviceEvent::MouseMotion` (raw motion, `delta` across and down): a [`GrabEvent::Motion`] while the host holds the pointer, else nothing, so an app that never grabs sees no new event.
+    pub fn raw_motion(
+        &mut self,
+        delta: (f64, f64),
+        time: Duration,
+        out: &mut Vec<InputEvent>,
+    );
     /// The scale factor.
     pub fn scale(&self) -> f64;
     /// The window's scale factor changed.

@@ -11,7 +11,7 @@
 //! messages either way.
 
 use livspeil_desk::{Refused, Reply, Request, Size, SurfaceId};
-use livspeil_ui_core::{Element, KeyEvent, div};
+use livspeil_ui_core::{Element, GrabEvent, KeyEvent, div};
 use livspeil_ui_theme::Theme;
 
 /// What a client is told about its own windows.
@@ -31,7 +31,8 @@ pub enum ClientEvent {
 /// How a window is shown, as its client needs to know.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Configure {
-    /// The size of its content: its rect without the frame's title bar.
+    /// The size of its content: its rect without the frame's title bar
+    /// (all of its rect when it is fullscreen).
     pub size: Size,
     /// It has the keyboard focus.
     pub focused: bool,
@@ -42,6 +43,8 @@ pub struct Configure {
     /// It is being resized by hand: `size` is where the pointer has it
     /// now, and more sizes follow until one without this.
     pub resizing: bool,
+    /// It covers the whole output without a frame.
+    pub fullscreen: bool,
 }
 
 /// The requests a client sends back.
@@ -86,6 +89,11 @@ pub trait Client {
     /// The pointer moved on the desktop: called once before the content
     /// under it sees the move (`before`), and once after.
     fn pointer_moved(&mut self, _before: bool) {}
+
+    /// While the host holds the pointer (a client of the focused window
+    /// `surface` locked or confined it): raw motion, or the end of the
+    /// hold.
+    fn grab(&mut self, _surface: SurfaceId, _event: &GrabEvent) {}
 }
 
 /// A client with one empty window, which closes when asked.

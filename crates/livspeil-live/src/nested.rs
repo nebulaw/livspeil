@@ -14,7 +14,17 @@
 //! configure of its content (the rect without the title bar), focus
 //! becomes `activated` and the keyboard, close becomes
 //! `xdg_toplevel.close`, filled and tiled become `maximized` and
-//! `tiled_*`.
+//! `tiled_*`, fullscreen becomes `fullscreen` (an app asks for it with a
+//! request the desktop's policy checks: only the focused window).
+//!
+//! Pointer constraints (desk spec slice N3): when the Floor says a
+//! window's lock or confinement is active, Live asks its host to hold the
+//! real pointer ([`App::grab_pointer`]); the host's raw motion goes to the
+//! focused window's client as [`ToFloor::RelativeMotion`] (winit reports
+//! it before acceleration on Linux, so both values are that), and when
+//! the host lets the pointer go (Live's window lost the focus) the Floor
+//! hears the pointer left, which ends the constraint. Live's own keys work
+//! as ever meanwhile.
 //!
 //! Pictures do not go through the desktop: each committed buffer is put
 //! in a [`Store`] that [`Pictures`], the host's [`SurfaceSource`], uploads
@@ -28,12 +38,12 @@ use std::sync::mpsc::Receiver;
 
 use livspeil_desk::{ClientId, Launch, Refused, Reply, Request, Size, SurfaceId, limits};
 use livspeil_floor::server::{
-    ClientKey, Edges, FloorSender, FromFloor, Mods, Server, ServerError, ServerOptions, ToFloor,
-    WindowId,
+    ClientKey, Constraint, Edges, FloorSender, FromFloor, Mods, Server, ServerError, ServerOptions,
+    ToFloor, WindowId,
 };
 use livspeil_ui_core::{
-    App, Element, EventCx, KeyEvent, Model, Modifiers, MouseButton, PointerEvent, PointerKind,
-    ScrollDelta, div,
+    App, Element, EventCx, GrabEvent, KeyEvent, Model, Modifiers, MouseButton, PointerEvent,
+    PointerGrab, PointerKind, ScrollDelta, div,
 };
 use livspeil_ui_theme::Theme;
 
@@ -160,7 +170,7 @@ impl Nested {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Nested, ServerError> {
         let (server, rx) = Server::start(options, wake)?;
-        let area = live.read(app).desktop().area();
+        let area = live.read(app).desktop().output();
         let floor = server.sender();
         let mut nested = Nested {
             server,
@@ -224,12 +234,13 @@ impl Nested {
         while let Ok(message) = self.rx.try_recv() {
             self.handle(app, message);
         }
-        let area = self.live.read(app).desktop().area();
-        self.sync_output(area_size(area), app.scale_factor());
+        let output = self.live.read(app).desktop().output();
+        self.sync_output(area_size(output), app.scale_factor());
     }
 
-    /// Tell the Floor the output's size and Live's scale, when they
-    /// changed: its clients draw at that scale.
+    /// Tell the Floor the output's size (all of Live's window, what a
+    /// fullscreen app covers) and Live's scale, when they changed: its
+    /// clients draw at that scale.
     fn sync_output(&mut self, size: (i32, i32), scale: f32) {
         if (size, scale) != (self.output, self.scale) {
             self.output = size;
@@ -296,8 +307,23 @@ impl Nested {
                 app.request_frame();
             }
             FromFloor::Forget(id) => self.store.borrow_mut().forget(id),
+            FromFloor::Pointer { window, constraint } => {
+                let grab = match constraint {
+                    Constraint::Locked => PointerGrab::Locked,
+                    Constraint::Confined => PointerGrab::Confined,
+                    Constraint::Released => PointerGrab::Free,
+                };
+                let held = (grab != PointerGrab::Free).then_some(window);
+                // A release of another window's constraint than the one
+                // held now changes nothing.
+                if held.is_some() || self.pointer.held.get() == Some(window) {
+                    self.pointer.held.set(held);
+                    app.grab_pointer(grab);
+                }
+            }
             FromFloor::Retitled { window, .. }
             | FromFloor::AppId { window, .. }
+            | FromFloor::Fullscreen { window, .. }
             | FromFloor::Attention(window) => {
                 if let Some(&client) = self.owners.get(&window) {
                     self.deliver(app, client, message);
@@ -367,6 +393,8 @@ struct PointerState {
     claimed: Cell<bool>,
     /// The window the client was last told the pointer is in.
     inside: Cell<Option<WindowId>>,
+    /// The window whose constraint has Live's host hold the pointer.
+    held: Cell<Option<WindowId>>,
 }
 
 impl PointerState {
@@ -375,6 +403,7 @@ impl PointerState {
             floor,
             claimed: Cell::new(false),
             inside: Cell::new(None),
+            held: Cell::new(None),
         }
     }
 
@@ -438,6 +467,17 @@ fn fit(mut text: String) -> String {
     text
 }
 
+/// What a request of the last outbox was, for its answer.
+#[derive(Clone, Copy, Debug)]
+enum Sent {
+    /// It opens this window.
+    Open(WindowId),
+    /// It asks for this window to be fullscreen, or not.
+    Fullscreen(WindowId, bool),
+    /// Anything else.
+    Other,
+}
+
 /// A Wayland client as a desktop client: its messages become requests,
 /// the desktop's events become messages to the Floor.
 struct Wayland {
@@ -445,8 +485,10 @@ struct Wayland {
     floor: FloorSender,
     pointer: Rc<PointerState>,
     store: Rc<RefCell<Store>>,
-    /// For each request of the last outbox, the window it opens, if any.
-    sent: Vec<Option<WindowId>>,
+    /// The requests of the last outbox.
+    sent: Vec<Sent>,
+    /// What each window was last configured with.
+    configured: HashMap<WindowId, Configure>,
     /// Windows asked for and not answered yet.
     waiting: HashSet<WindowId>,
     windows: HashMap<WindowId, SurfaceId>,
@@ -466,20 +508,22 @@ impl Wayland {
             pointer,
             store,
             sent: Vec::new(),
+            configured: HashMap::new(),
             waiting: HashSet::new(),
             windows: HashMap::new(),
             surfaces: HashMap::new(),
         }
     }
 
-    fn send(&mut self, out: &mut Outbox, request: Request, opens: Option<WindowId>) {
-        self.sent.push(opens);
+    fn send(&mut self, out: &mut Outbox, request: Request, sent: Sent) {
+        self.sent.push(sent);
         out.send(request);
     }
 
     fn forget(&mut self, surface: SurfaceId) -> Option<WindowId> {
         let window = self.surfaces.remove(&surface)?;
         self.windows.remove(&window);
+        self.configured.remove(&window);
         Some(window)
     }
 }
@@ -499,6 +543,7 @@ impl Client for Wayland {
                         FromFloor::Retitled { window, .. }
                         | FromFloor::AppId { window, .. }
                         | FromFloor::Attention(window)
+                        | FromFloor::Fullscreen { window, .. }
                         | FromFloor::Closed(window),
                     ) if self.waiting.contains(window) => {
                         return;
@@ -530,36 +575,46 @@ impl Client for Wayland {
                         app_id: fit(app_id),
                         size,
                     };
-                    self.send(out, request, Some(window));
+                    self.send(out, request, Sent::Open(window));
                     // One window per round, so answers match.
                     return;
                 }
                 FromFloor::Retitled { window, title } => {
                     if let Some(&surface) = self.windows.get(&window) {
                         let title = fit(title);
-                        self.send(out, Request::SetTitle { surface, title }, None);
+                        self.send(out, Request::SetTitle { surface, title }, Sent::Other);
                     }
                 }
                 FromFloor::AppId { window, app_id } => {
                     if let Some(&surface) = self.windows.get(&window) {
                         let app_id = fit(app_id);
-                        self.send(out, Request::SetAppId { surface, app_id }, None);
+                        self.send(out, Request::SetAppId { surface, app_id }, Sent::Other);
                     }
                 }
                 FromFloor::Attention(window) => {
                     if let Some(&surface) = self.windows.get(&window) {
-                        self.send(out, Request::AskAttention(surface), None);
+                        self.send(out, Request::AskAttention(surface), Sent::Other);
+                    }
+                }
+                FromFloor::Fullscreen { window, fullscreen } => {
+                    if let Some(&surface) = self.windows.get(&window) {
+                        let request = Request::SetFullscreen {
+                            surface,
+                            fullscreen,
+                        };
+                        self.send(out, request, Sent::Fullscreen(window, fullscreen));
                     }
                 }
                 FromFloor::Closed(window) => {
                     if let Some(surface) = self.windows.get(&window).copied() {
                         self.forget(surface);
-                        self.send(out, Request::Destroy(surface), None);
+                        self.send(out, Request::Destroy(surface), Sent::Other);
                     }
                 }
                 FromFloor::Picture { .. }
                 | FromFloor::Buffer { .. }
                 | FromFloor::Forget(_)
+                | FromFloor::Pointer { .. }
                 | FromFloor::Disconnected(_)
                 | FromFloor::Stopped(_) => {}
             }
@@ -567,9 +622,21 @@ impl Client for Wayland {
     }
 
     fn answered(&mut self, answers: &[Result<Reply, Refused>]) {
-        for (opens, answer) in std::mem::take(&mut self.sent).into_iter().zip(answers) {
-            let Some(window) = opens else {
-                continue;
+        for (sent, answer) in std::mem::take(&mut self.sent).into_iter().zip(answers) {
+            let window = match sent {
+                Sent::Open(window) => window,
+                // The app must be answered: when nothing changes (refused,
+                // or the state it has) it is told its state again; a
+                // change is told by the desktop's configure.
+                Sent::Fullscreen(window, want) => {
+                    if let Some(&c) = self.configured.get(&window)
+                        && (answer.is_err() || c.fullscreen == want)
+                    {
+                        configure(&self.floor, window, c);
+                    }
+                    continue;
+                }
+                Sent::Other => continue,
             };
             self.waiting.remove(&window);
             match answer {
@@ -601,6 +668,7 @@ impl Client for Wayland {
             }
             ClientEvent::Configure(surface, c) => {
                 if let Some(&window) = self.surfaces.get(&surface) {
+                    self.configured.insert(window, c);
                     configure(&self.floor, window, c);
                 }
             }
@@ -636,6 +704,30 @@ impl Client for Wayland {
     fn pointer_moved(&mut self, before: bool) {
         self.pointer.moved(before);
     }
+
+    fn grab(&mut self, _surface: SurfaceId, event: &GrabEvent) {
+        match event {
+            GrabEvent::Motion(m) if self.pointer.held.get().is_some() => {
+                let (dx, dy) = (f64::from(m.delta.x), f64::from(m.delta.y));
+                // winit's raw motion on Linux is before acceleration.
+                self.floor.send(ToFloor::RelativeMotion {
+                    dx,
+                    dy,
+                    unaccelerated: Some((dx, dy)),
+                });
+            }
+            GrabEvent::Motion(_) => {}
+            // Live's window lost the focus and its host let the pointer
+            // go: for the Floor the pointer left, which ends the
+            // constraint.
+            GrabEvent::Ended => {
+                if self.pointer.held.take().is_some() {
+                    self.pointer.inside.set(None);
+                    self.floor.send(ToFloor::PointerLeave);
+                }
+            }
+        }
+    }
 }
 
 /// Tell the Floor how `window` is shown.
@@ -653,6 +745,7 @@ fn configure(floor: &FloorSender, window: WindowId, c: Configure) {
             Edges::default()
         },
         resizing: c.resizing,
+        fullscreen: c.fullscreen,
     });
     floor.send(ToFloor::KeyboardFocus {
         window,

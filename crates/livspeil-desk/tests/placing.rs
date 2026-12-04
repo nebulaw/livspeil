@@ -459,3 +459,217 @@ fn e08_the_keyboard_cannot_resize_a_filled_window_or_by_nan() {
     assert_eq!(r, Err(Refused::Filled(w)));
     assert_eq!(rect(&d, w), AREA);
 }
+
+/// The output: the area and a 20 px strip above it.
+const OUTPUT: Rect = Rect::new(0.0, -20.0, 1200.0, 820.0);
+
+/// Ask, as `surface`'s client, to be fullscreen or not.
+fn ask_fullscreen(
+    d: &mut Desktop,
+    surface: SurfaceId,
+    fullscreen: bool,
+) -> Result<livspeil_desk::Reply, Refused> {
+    let owner = d.surface(surface).expect("the window").owner();
+    d.request(
+        owner,
+        livspeil_desk::Request::SetFullscreen {
+            surface,
+            fullscreen,
+        },
+    )
+}
+
+fn full_desk() -> Desktop {
+    let mut d = desk();
+    d.set_output(OUTPUT).expect("an output");
+    d
+}
+
+#[test]
+fn f09_a_focused_window_goes_fullscreen_over_the_output_and_comes_back() {
+    let mut d = full_desk();
+    let a = window(&mut d, "a", 400.0, 300.0);
+    let b = window(&mut d, "b", 500.0, 300.0);
+    user(&mut d, Command::Focus(a));
+    let was = rect(&d, a);
+    ask_fullscreen(&mut d, a, true).expect("fullscreen");
+    assert!(d.surface(a).is_some_and(|s| s.is_fullscreen()));
+    assert_eq!(rect(&d, a), OUTPUT, "the strip included");
+    assert_eq!(shown(&d), [b, a], "in front");
+    assert_eq!(d.focus(), Some(a));
+    assert_eq!(d.window_at(Point::new(600.0, -10.0)), Some(a));
+    // Asking again changes nothing.
+    ask_fullscreen(&mut d, a, true).expect("again");
+    assert_eq!(rect(&d, a), OUTPUT);
+    ask_fullscreen(&mut d, a, false).expect("back");
+    assert_eq!(state(&d, a), WindowState::Floating);
+    assert_eq!(rect(&d, a), was);
+}
+
+#[test]
+fn f10_a_window_without_the_focus_cannot_go_fullscreen() {
+    let mut d = full_desk();
+    let a = window(&mut d, "a", 400.0, 300.0);
+    let _b = window(&mut d, "b", 400.0, 300.0);
+    let was = rect(&d, a);
+    assert_eq!(ask_fullscreen(&mut d, a, true), Err(Refused::NotFocused(a)));
+    assert_eq!(state(&d, a), WindowState::Floating);
+    assert_eq!(rect(&d, a), was);
+    // Leaving when it is not fullscreen changes nothing.
+    d.take_events();
+    ask_fullscreen(&mut d, a, false).expect("nothing to leave");
+    assert!(d.take_events().is_empty());
+}
+
+#[test]
+fn f11_a_fullscreen_tile_keeps_its_tile_and_the_others_stay() {
+    let mut d = full_desk();
+    let a = window(&mut d, "a", 400.0, 300.0);
+    let b = window(&mut d, "b", 400.0, 300.0);
+    tile(&mut d);
+    user(&mut d, Command::Focus(a));
+    let (ta, tb) = (rect(&d, a), rect(&d, b));
+    ask_fullscreen(&mut d, a, true).expect("fullscreen");
+    assert_eq!(rect(&d, a), OUTPUT);
+    assert_rect(&d, b, tb);
+    assert_eq!(d.tiles_on(0).len(), 2, "its tile is kept, empty");
+    ask_fullscreen(&mut d, a, false).expect("back");
+    assert_eq!(state(&d, a), WindowState::Tiled);
+    assert_rect(&d, a, ta);
+    assert_rect(&d, b, tb);
+}
+
+#[test]
+fn f12_a_filled_window_fills_again_after_fullscreen() {
+    let mut d = full_desk();
+    let a = window(&mut d, "a", 400.0, 300.0);
+    let was = rect(&d, a);
+    user(&mut d, Command::Fill(a));
+    user(&mut d, Command::ToggleFullscreen(a));
+    assert_eq!(rect(&d, a), OUTPUT);
+    user(&mut d, Command::ToggleFullscreen(a));
+    assert!(d.surface(a).is_some_and(|s| s.is_filled()));
+    assert_eq!(rect(&d, a), AREA);
+    user(&mut d, Command::Restore(a));
+    assert_eq!(rect(&d, a), was);
+}
+
+#[test]
+fn f13_the_focus_going_to_another_window_ends_fullscreen() {
+    let mut d = full_desk();
+    let a = window(&mut d, "a", 400.0, 300.0);
+    let b = window(&mut d, "b", 400.0, 300.0);
+    // A window that starts by itself opens behind, without the focus.
+    let c = common::background(&mut d);
+    user(&mut d, Command::ToggleFullscreen(b));
+    let late = common::open(&mut d, c, "late", 300.0, 200.0);
+    assert_eq!(d.focus(), Some(b));
+    assert_eq!(shown(&d).last(), Some(&b));
+    assert!(shown(&d).contains(&late));
+    // The person focuses another: what has the keyboard is seen.
+    user(&mut d, Command::Focus(a));
+    assert!(!d.surface(b).is_some_and(|s| s.is_fullscreen()));
+    // A window the person starts takes the focus, so the same.
+    user(&mut d, Command::ToggleFullscreen(a));
+    let n = window(&mut d, "new", 300.0, 200.0);
+    assert_eq!(d.focus(), Some(n));
+    assert!(!d.surface(a).is_some_and(|s| s.is_fullscreen()));
+    // Cycling back leaves it too.
+    user(&mut d, Command::ToggleFullscreen(n));
+    user(&mut d, Command::Cycle { back: true });
+    assert!(!d.surface(n).is_some_and(|s| s.is_fullscreen()));
+}
+
+#[test]
+fn f14_one_fullscreen_window_per_workspace_and_it_has_the_focus_back() {
+    let mut d = full_desk();
+    let a = window(&mut d, "a", 400.0, 300.0);
+    let b = window(&mut d, "b", 400.0, 300.0);
+    user(&mut d, Command::ToggleFullscreen(a));
+    user(&mut d, Command::ToggleFullscreen(b));
+    assert!(!d.surface(a).is_some_and(|s| s.is_fullscreen()));
+    assert!(d.surface(b).is_some_and(|s| s.is_fullscreen()));
+    user(&mut d, Command::AddWorkspace);
+    let other = window(&mut d, "other", 400.0, 300.0);
+    user(&mut d, Command::ToggleFullscreen(other));
+    assert!(
+        d.surface(other).is_some_and(|s| s.is_fullscreen()),
+        "one each"
+    );
+    user(&mut d, Command::ShowWorkspace(0));
+    assert_eq!(d.focus(), Some(b));
+    assert!(d.surface(b).is_some_and(|s| s.is_fullscreen()));
+}
+
+#[test]
+fn f15_a_fullscreen_window_is_placed_by_nothing_else() {
+    let mut d = full_desk();
+    let a = window(&mut d, "a", 400.0, 300.0);
+    user(&mut d, Command::ToggleFullscreen(a));
+    let refused = [
+        Command::Move {
+            surface: a,
+            to: Point::new(10.0, 10.0),
+        },
+        Command::Place {
+            surface: a,
+            rect: Rect::new(10.0, 10.0, 300.0, 300.0),
+        },
+        Command::Arrange {
+            surface: a,
+            to: Arrangement::LeftHalf,
+        },
+        Command::Resize {
+            surface: a,
+            side: Direction::Right,
+            by: 64.0,
+        },
+        Command::Nudge {
+            surface: a,
+            direction: Direction::Left,
+        },
+        Command::Fill(a),
+        Command::ToggleFill(a),
+        Command::ToggleFloat(a),
+    ];
+    for cmd in refused {
+        assert_eq!(
+            d.command(Actor::User, cmd),
+            Err(Refused::Fullscreen(a)),
+            "{cmd:?}"
+        );
+        assert_eq!(rect(&d, a), OUTPUT);
+    }
+    // Restore ends it.
+    user(&mut d, Command::Restore(a));
+    assert_eq!(state(&d, a), WindowState::Floating);
+    // Sent to another workspace, it leaves fullscreen.
+    user(&mut d, Command::ToggleFullscreen(a));
+    user(&mut d, Command::AddWorkspace);
+    user(&mut d, Command::ShowWorkspace(0));
+    user(
+        &mut d,
+        Command::ToWorkspace {
+            surface: a,
+            index: 1,
+        },
+    );
+    assert_eq!(state(&d, a), WindowState::Floating);
+}
+
+#[test]
+fn f16_fullscreen_follows_the_output_not_the_area() {
+    let mut d = full_desk();
+    let a = window(&mut d, "a", 400.0, 300.0);
+    user(&mut d, Command::ToggleFullscreen(a));
+    d.set_area(Rect::new(0.0, 0.0, 1000.0, 700.0))
+        .expect("area");
+    assert_eq!(rect(&d, a), OUTPUT);
+    let bigger = Rect::new(0.0, -20.0, 1400.0, 920.0);
+    d.set_output(bigger).expect("output");
+    assert_eq!(rect(&d, a), bigger);
+    assert_eq!(
+        d.set_output(Rect::new(0.0, 0.0, f32::NAN, 1.0)),
+        Err(Refused::InvalidGeometry)
+    );
+}

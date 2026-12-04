@@ -20,7 +20,10 @@
 //!   largest one and is refused with [`Refused::TilesFull`] below the
 //!   smallest window). [`Arrangement`]s and [`place`] give halves,
 //!   quarters and centre; [`toward`] finds the window a direction key
-//!   means. A window remembers where it last floated.
+//!   means. A window remembers where it last floated. A window can be
+//!   fullscreen (over [`Desktop::output`], in front, without a frame):
+//!   only the focused one, one per workspace, and the focus moving to
+//!   another window of its workspace ends it.
 //! - Window rules ([`Rules`], parsed strictly from `rules.toml`) apply when
 //!   a window opens or retitles, as [`Actor::Rule`].
 //!

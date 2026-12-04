@@ -11,8 +11,8 @@
 use std::time::Duration;
 
 use livspeil_ui_core::{
-    ImeEvent, InputEvent, Key, KeyEvent, Modifiers, MouseButton, NamedKey, PointerEvent,
-    PointerKind, ScrollDelta,
+    GrabEvent, ImeEvent, InputEvent, Key, KeyEvent, Modifiers, MouseButton, NamedKey, PointerEvent,
+    PointerKind, RawMotion, ScrollDelta,
 };
 use livspeil_ui_layout::{Point, Vec2};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -59,6 +59,8 @@ pub struct InputTranslator {
     /// Keys held down, with their scancodes: released on focus loss.
     keys: Vec<(Key, Option<u32>)>,
     composing: bool,
+    /// The host holds the pointer for the app: raw motion goes out.
+    grabbed: bool,
 }
 
 impl Default for InputTranslator {
@@ -256,7 +258,35 @@ impl InputTranslator {
             buttons: Vec::new(),
             keys: Vec::new(),
             composing: false,
+            grabbed: false,
         }
+    }
+
+    /// The host holds the pointer for the app (or no longer does): raw
+    /// motion goes out only meanwhile.
+    pub fn set_grabbed(&mut self, grabbed: bool) {
+        self.grabbed = grabbed;
+    }
+
+    /// Whether the host holds the pointer for the app.
+    #[must_use]
+    pub fn is_grabbed(&self) -> bool {
+        self.grabbed
+    }
+
+    /// `DeviceEvent::MouseMotion` (raw motion, `delta` across and down):
+    /// a [`GrabEvent::Motion`] while the host holds the pointer, else
+    /// nothing, so an app that never grabs sees no new event.
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn raw_motion(&mut self, delta: (f64, f64), time: Duration, out: &mut Vec<InputEvent>) {
+        let (x, y) = delta;
+        if !self.grabbed || !x.is_finite() || !y.is_finite() || (x == 0.0 && y == 0.0) {
+            return;
+        }
+        out.push(InputEvent::Grab(GrabEvent::Motion(RawMotion {
+            delta: Vec2::new(x as f32, y as f32),
+            time,
+        })));
     }
 
     /// The scale factor.
@@ -487,7 +517,9 @@ impl InputTranslator {
         out.push(InputEvent::Ime(ev));
     }
 
-    /// `WindowEvent::Focused`. On focus loss held buttons are released (so
+    /// `WindowEvent::Focused`. On focus loss a pointer the host held for
+    /// the app is let go ([`GrabEvent::Ended`]; the host releases the
+    /// real pointer), held buttons are released (so
     /// drags end), modifiers are cleared and held keys are released, newest
     /// first and with no modifiers (their real releases go to another
     /// window, so nothing here stays held), and any composition is
@@ -495,6 +527,9 @@ impl InputTranslator {
     pub fn focused(&mut self, focused: bool, time: Duration, out: &mut Vec<InputEvent>) {
         if focused {
             return;
+        }
+        if std::mem::take(&mut self.grabbed) {
+            out.push(InputEvent::Grab(GrabEvent::Ended));
         }
         if let Some(p) = self.position {
             for b in std::mem::take(&mut self.buttons) {
@@ -984,5 +1019,36 @@ mod tests {
             host.app.dispatch(e);
         }
         assert_eq!(clicks.get(), 1);
+    }
+
+    #[test]
+    fn raw_motion_goes_out_only_while_the_pointer_is_held() {
+        let (mut t, mut out) = translator();
+        // Nobody grabbed: nothing new.
+        t.raw_motion((4.0, -2.0), T, &mut out);
+        assert!(out.is_empty());
+        t.set_grabbed(true);
+        assert!(t.is_grabbed());
+        t.raw_motion((4.0, -2.0), T, &mut out);
+        t.raw_motion((0.0, 0.0), T, &mut out);
+        t.raw_motion((f64::NAN, 1.0), T, &mut out);
+        // Raw motion is not scaled: it is not a position.
+        assert_eq!(
+            std::mem::take(&mut out),
+            [InputEvent::Grab(GrabEvent::Motion(RawMotion {
+                delta: Vec2::new(4.0, -2.0),
+                time: T,
+            }))]
+        );
+        // The window loses the focus: the hold ends first, then the rest.
+        t.focused(false, T, &mut out);
+        assert_eq!(out.first(), Some(&InputEvent::Grab(GrabEvent::Ended)));
+        assert!(!t.is_grabbed());
+        out.clear();
+        t.raw_motion((1.0, 1.0), T, &mut out);
+        assert!(out.is_empty());
+        // Losing the focus again with nothing held says nothing of it.
+        t.focused(false, T, &mut out);
+        assert!(!out.contains(&InputEvent::Grab(GrabEvent::Ended)));
     }
 }

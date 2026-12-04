@@ -168,6 +168,9 @@ pub(crate) fn window(
     content: Element,
     theme: &Theme,
 ) -> Element {
+    if surface.is_fullscreen() {
+        return fullscreen(surface, rect, interactive, layers, shared, content);
+    }
     let colors = theme.colors();
     let live = shared.live;
     let id = surface.id();
@@ -315,6 +318,58 @@ pub(crate) fn window(
     }
     // Last, so the buttons are above the resize handles where they meet.
     frame.child(buttons(id, true, filled, shared, theme))
+}
+
+/// A fullscreen window: its content over all of `rect` (the output), on
+/// black where the app has not drawn, with no frame, title bar, buttons,
+/// shadow, corners or resize edges. A press focuses it, as on a frame.
+fn fullscreen(
+    surface: &Surface,
+    rect: Rect,
+    interactive: bool,
+    layers: Layers,
+    shared: &Shared,
+    content: Element,
+) -> Element {
+    let live = shared.live;
+    let id = surface.id();
+    let body = div()
+        .key("content")
+        .name("content")
+        .w_full()
+        .grow()
+        .clip()
+        .child(content);
+    let frame = div()
+        .key(format!("window-{id}"))
+        .name(if interactive {
+            format!("fullscreen:{}", surface.title())
+        } else {
+            format!("leaving:{}", surface.title())
+        })
+        .layer(layers.frame)
+        .absolute(livspeil_ui_layout::Rect::new(
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+        ))
+        .flex_col()
+        .bg(Color::BLACK)
+        .role(Role::Window)
+        .semantics({
+            let name = window_name(surface);
+            move |s: Semantics| s.label(name)
+        })
+        .child(body);
+    if !interactive {
+        return frame;
+    }
+    frame.on_pointer_down(move |_, cx| {
+        if shown(live, cx, id) {
+            let _ = command(live, cx, Command::Focus(id));
+        }
+    })
 }
 
 /// The overlay that marks a tile as where a dragged tile would go: shown

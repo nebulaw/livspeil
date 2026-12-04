@@ -258,6 +258,12 @@ impl App {
     pub fn pointer_position(&self) -> Option<Point>;
 }
 impl App {
+    /// Ask the host to hold the pointer as `grab` says (see the module docs), or with [`PointerGrab::Free`] to let it go.
+    pub fn grab_pointer(&mut self, grab: PointerGrab);
+    /// How the app asked for the pointer to be held (hosts read it).
+    pub fn pointer_grab(&self) -> PointerGrab;
+}
+impl App {
     /// The layer `key` of the entity `owner`, created on first use.
     pub fn layer(&mut self, owner: EntityId, key: &str) -> Layer;
     /// Run `step` at the start of every following frame, with the frame's `dt` in seconds, until it returns `false`.
@@ -390,6 +396,8 @@ pub enum InputEvent {
     Text(String),
     /// IME composition.
     Ime(ImeEvent),
+    /// While the host holds the pointer for the app: raw motion, or the end of the hold (see [`PointerGrab`]).
+    Grab(GrabEvent),
 }
 
 /// A subscription made with [`App::observe`].
@@ -566,6 +574,13 @@ impl Element {
         mut self,
         action: &str,
         f: impl Fn(&mut EventCx<'_>) + 'static,
+    ) -> Self;
+}
+impl Element {
+    /// Handle the host's [`GrabEvent`]s while the pointer is held for the app (focused path, bubble: the deepest handler gets them).
+    pub fn on_grab(
+        mut self,
+        f: impl Fn(&GrabEvent, &mut EventCx<'_>) + 'static,
     ) -> Self;
 }
 impl Element {
@@ -752,6 +767,35 @@ impl<V: Render> ViewContext<'_, V> {
     pub fn motion(&self) -> &MotionConfig;
 }
 // impl Debug, Deref, DerefMut
+
+/// What the host tells the app while it holds the pointer for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GrabEvent {
+    /// The pointing device moved.
+    Motion(RawMotion),
+    /// The host let the pointer go without being asked (the window lost the keyboard focus): the request is [`PointerGrab::Free`] again.
+    Ended,
+}
+
+/// How the app wants the pointer held.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PointerGrab {
+    /// Not held: the pointer moves freely (the default).
+    Free,
+    /// Locked where it is and hidden; only raw motion arrives.
+    Locked,
+    /// Kept inside the window; it moves and raw motion arrives too.
+    Confined,
+}
+
+/// The device's motion while the pointer is held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RawMotion {
+    /// How far it moved, as the platform reports it: on Linux (Wayland, X11) in logical pixels before pointer acceleration.
+    pub delta: Vec2,
+    /// Host timestamp (monotonic).
+    pub time: Duration,
+}
 
 /// Decides when to draw and how much time each frame advances.
 #[derive(Clone, Copy, Debug)]
