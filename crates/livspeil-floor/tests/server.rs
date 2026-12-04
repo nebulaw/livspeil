@@ -636,6 +636,17 @@ fn gpu_sent(fx: &Fx) -> Vec<Sent> {
         .collect()
 }
 
+/// The GPU buffers sent so far: (id, commit).
+fn commits(fx: &Fx) -> Vec<(u64, u64)> {
+    fx.log
+        .iter()
+        .filter_map(|m| match m {
+            FromFloor::Buffer { buffer, .. } => Some((buffer.id, buffer.commit)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn n50_without_lives_gpu_there_is_no_dmabuf() {
     let mut fx = fx();
@@ -690,7 +701,12 @@ fn n51_a_gpu_buffer_is_sent_once_with_its_plane_and_released_when_live_says() {
         fx.client.released.is_empty(),
         "the client's until Live says"
     );
-    fx.server.send(ToFloor::Release(first.1));
+    // Commits 1 and 2: Live is done with both.
+    assert_eq!(commits(&fx), [(first.1, 1), (first.1, 2)]);
+    fx.server.send(ToFloor::Release {
+        id: first.1,
+        upto: 2,
+    });
     let id = wayland_client::Proxy::id(&buffer);
     fx.until(|c| c.released.contains(&id));
 }
@@ -899,13 +915,13 @@ fn n58_live_giving_a_buffer_back_signals_its_release_point() {
     gpu.syncobj_timeline_signal(&[handle], &[1])
         .expect("signal");
     fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
-    let id = gpu_sent(&fx)[0].1;
+    let (id, upto) = commits(&fx)[0];
     for _ in 0..5 {
         fx.step();
     }
     assert_eq!(gpu.reached(handle), 1, "not before Live says");
     assert!(fx.client.released.is_empty());
-    fx.server.send(ToFloor::Release(id));
+    fx.server.send(ToFloor::Release { id, upto });
     let buffer = wayland_client::Proxy::id(&buffer);
     fx.until(|c| c.released.contains(&buffer));
     assert!(gpu.reached(handle) >= 2, "the release point is signalled");
@@ -936,6 +952,181 @@ fn n59_explicit_sync_with_a_shared_memory_buffer_or_without_points_is_an_error()
     assert_eq!(protocol_error(&mut fx), (4, syncobj));
     fx.expect(|m| matches!(m, FromFloor::Disconnected(_)).then_some(()));
     assert!(gpu_sent(&fx).is_empty());
+}
+
+#[test]
+fn n60_a_client_with_64_commits_waiting_is_cut_off_at_the_65th() {
+    let Some(gpu) = gpu("n60") else {
+        return;
+    };
+    let (mut fx, _, timeline) = fx_synced(&gpu);
+    let plane = file(480 * 300 * 4);
+    let qh = fx.queue.handle();
+    let buffer = fx
+        .client
+        .dmabuf_buffer(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    // Points never signalled: every commit waits.
+    let commit = |fx: &mut Fx, n: u64| {
+        fx.client.set_sync_points(&timeline, 2 * n + 1, 2 * n + 2);
+        fx.client.attach(&buffer, 480, 300);
+    };
+    for n in 0..64 {
+        commit(&mut fx, n);
+    }
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert!(!fx.broken, "64 may wait");
+    // The 65th: the client is disconnected (no protocol error fits).
+    commit(&mut fx, 64);
+    fx.expect(|m| matches!(m, FromFloor::Disconnected(_)).then_some(()));
+    fx.step();
+    assert!(fx.broken, "the client saw its connection end");
+    assert!(gpu_sent(&fx).is_empty());
+}
+
+#[test]
+fn n61_a_waiting_commit_of_a_destroyed_surface_has_its_release_point_signalled() {
+    let Some(gpu) = gpu("n61") else {
+        return;
+    };
+    let (mut fx, handle, timeline) = fx_synced(&gpu);
+    let qh = fx.queue.handle();
+    let surface = fx.client.create_surface(&qh);
+    let manager = fx.client.syncobj.clone().expect("explicit sync");
+    let synced = manager.get_surface(&surface, &qh, ());
+    let plane = file(480 * 300 * 4);
+    let buffer = fx
+        .client
+        .dmabuf_buffer(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    synced.set_acquire_point(&timeline, 0, 1);
+    synced.set_release_point(&timeline, 0, 2);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(gpu.reached(handle), 0, "it waits");
+    surface.destroy();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while gpu.reached(handle) < 2 {
+        assert!(Instant::now() < deadline, "the release point never came");
+        fx.step();
+    }
+    assert!(!fx.broken);
+}
+
+#[test]
+fn n62_live_gives_back_one_commit_of_a_buffer_at_a_time() {
+    let Some(gpu) = gpu("n62") else {
+        return;
+    };
+    let (mut fx, acquire, timeline) = fx_synced(&gpu);
+    // Release points on a timeline of their own.
+    let (release, fd) = gpu.timeline();
+    let qh = fx.queue.handle();
+    let releases = fx
+        .client
+        .import_timeline(&qh, fd.as_fd())
+        .expect("timeline");
+    let plane = file(480 * 300 * 4);
+    let buffer = fx
+        .client
+        .dmabuf_buffer(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    for n in 1..=2 {
+        fx.client.set_points((&timeline, n), (&releases, n));
+        fx.client.attach(&buffer, 480, 300);
+        gpu.syncobj_timeline_signal(&[acquire], &[n])
+            .expect("signal");
+        while commits(&fx).len() < usize::try_from(n).expect("small") {
+            fx.step();
+        }
+    }
+    let sent = commits(&fx);
+    let id = sent[0].0;
+    assert_eq!(sent, [(id, 1), (id, 2)]);
+    // Live is done with the first commit only.
+    fx.server.send(ToFloor::Release { id, upto: 1 });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while gpu.reached(release) < 1 {
+        assert!(Instant::now() < deadline, "the first point never came");
+        fx.step();
+    }
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(gpu.reached(release), 1, "the second waits");
+    assert!(fx.client.released.is_empty(), "the second holds the buffer");
+    fx.server.send(ToFloor::Release { id, upto: 2 });
+    let buffer = wayland_client::Proxy::id(&buffer);
+    fx.until(|c| c.released.contains(&buffer));
+    assert_eq!(gpu.reached(release), 2);
+}
+
+#[test]
+fn n63_a_buffer_live_gave_back_is_not_sent_again() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    let f = file(480 * 300 * 4);
+    let qh = fx.queue.handle();
+    let buffer = fx
+        .client
+        .attach_dmabuf(&qh, f.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
+    let (id, upto) = commits(&fx)[0];
+    // Live made its device again: it gave back what it showed and asks.
+    fx.server.send(ToFloor::Release { id, upto });
+    fx.server.send(ToFloor::Resend(window));
+    let released = wayland_client::Proxy::id(&buffer);
+    fx.until(|c| c.released.contains(&released));
+    for _ in 0..10 {
+        fx.step();
+    }
+    assert_eq!(commits(&fx).len(), 1, "the client may be drawing into it");
+    // Its next commit goes.
+    fx.client.attach(&buffer, 480, 300);
+    while commits(&fx).len() < 2 {
+        fx.step();
+    }
+    assert_eq!(commits(&fx)[1], (id, 2));
+}
+
+#[test]
+fn n64_a_held_release_point_still_comes_after_the_render_node_is_opened_again() {
+    let Some(gpu) = gpu("n64") else {
+        return;
+    };
+    let (mut fx, handle, timeline) = fx_synced(&gpu);
+    let plane = file(480 * 300 * 4);
+    let buffer = commit_synced(&mut fx, &timeline, &plane);
+    // Points stay set when their timeline object goes: Smithay then no
+    // longer knows the timeline, and it stays on the file it came on.
+    timeline.destroy();
+    gpu.syncobj_timeline_signal(&[handle], &[1])
+        .expect("signal");
+    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
+    let (id, upto) = commits(&fx)[0];
+    // Another client imports a timeline and goes: the render node is
+    // opened again (within a second).
+    let (mut other, mut queue) = client_of(&fx.server, ClientConfig::default());
+    let qh = queue.handle();
+    let (_, fd) = gpu.timeline();
+    let _ = other.import_timeline(&qh, fd.as_fd()).expect("timeline");
+    queue.roundtrip(&mut other).expect("roundtrip");
+    drop((other, queue));
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < deadline {
+        fx.step();
+    }
+    assert_eq!(gpu.reached(handle), 1);
+    fx.server.send(ToFloor::Release { id, upto });
+    let buffer = wayland_client::Proxy::id(&buffer);
+    fx.until(|c| c.released.contains(&buffer));
+    assert!(gpu.reached(handle) >= 2, "the release point is signalled");
 }
 
 /// A client that sends `bad` is cut off, and the server takes the next.

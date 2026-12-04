@@ -9,8 +9,9 @@
 //! ([`GpuBuffer`], a DMA-BUF) is imported once per buffer through
 //! `livspeil-gpu-interop` and shown with no copy; when the window geometry
 //! cuts it (a client drawing its own shadows), the part shown is copied on
-//! the GPU. A GPU buffer goes back to its client ([`ToFloor::Release`])
-//! once nothing shows it and the GPU work that read it is done.
+//! the GPU. Each commit of a GPU buffer goes back to its client
+//! ([`ToFloor::Release`], with the last commit of it the window is done
+//! with) once nothing shows it and the GPU work submitted so far is done.
 //!
 //! [`Store`] is what the Floor's messages fill, on the UI thread;
 //! [`Pictures`] is the host's [`SurfaceSource`], which uploads, imports and
@@ -46,7 +47,8 @@ pub struct Counts {
     /// GPU buffers that came with their plane: each buffer the first time
     /// it is sent, and again after a resend.
     pub gpu_planes: u64,
-    /// GPU buffers given back to their clients ([`ToFloor::Release`]).
+    /// Releases sent ([`ToFloor::Release`]): each gives back one commit
+    /// of a GPU buffer and the earlier ones of the same window.
     pub released: u64,
     /// GPU buffers that could not be imported.
     pub refused: u64,
@@ -75,8 +77,12 @@ pub struct Store {
     gpu: HashMap<WindowId, GpuBuffer>,
     /// Planes of GPU buffers not imported yet, by buffer number.
     planes: HashMap<u64, DmabufPlane>,
-    /// The GPU buffer each window shows as it is (not copied).
-    pub(crate) showing: HashMap<WindowId, u64>,
+    /// The GPU buffer each window shows as it is (not copied): its
+    /// number and the last commit of it the window holds.
+    pub(crate) showing: HashMap<WindowId, (u64, u64)>,
+    /// The queue of Live's GPU, once known: releases wait for the work
+    /// submitted to it, in order.
+    queue: Option<wgpu::Queue>,
     /// GPU buffers their clients destroyed since the source last looked.
     forgotten: Vec<u64>,
     /// Clients to start once the source knows what the GPU imports: the
@@ -98,6 +104,7 @@ impl Store {
             gpu: HashMap::new(),
             planes: HashMap::new(),
             showing: HashMap::new(),
+            queue: None,
             forgotten: Vec::new(),
             start: None,
         }
@@ -121,11 +128,21 @@ impl Store {
         let id = buffer.id;
         if let Some(older) = self.gpu.insert(window, buffer)
             && older.id != id
-            && self.showing.get(&window) != Some(&older.id)
         {
-            self.release(older.id);
+            // (The same buffer committed again holds it for both.)
+            self.let_go(window, &older);
         }
         self.sizes.insert(window, size) != Some(size)
+    }
+
+    /// GPU `buffer`, waiting for `window`, will not be drawn: give its
+    /// commit back, or, when the window shows the same buffer, let that
+    /// showing hold it for this commit too (given back together).
+    fn let_go(&mut self, window: WindowId, buffer: &GpuBuffer) {
+        match self.showing.get_mut(&window) {
+            Some((id, commit)) if *id == buffer.id => *commit = (*commit).max(buffer.commit),
+            _ => self.release(buffer.id, buffer.commit),
+        }
     }
 
     /// Take the GPU buffer waiting for `window`.
@@ -142,7 +159,7 @@ impl Store {
     /// The GPU buffer `window` shows as it is, if it does (not a copy).
     #[must_use]
     pub fn shows_gpu(&self, window: WindowId) -> Option<u64> {
-        self.showing.get(&window).copied()
+        self.showing.get(&window).map(|&(id, _)| id)
     }
 
     /// Take the plane of GPU buffer `id`, to import it.
@@ -187,10 +204,26 @@ impl Store {
         self.floor.send(message);
     }
 
-    /// Give GPU buffer `id` back to its client.
-    fn release(&self, id: u64) {
-        self.released.fetch_add(1, Ordering::Relaxed);
-        self.floor.send(ToFloor::Release(id));
+    /// Give commit `upto` of GPU buffer `id` (and the earlier ones of
+    /// the same window) back to its client, once the GPU work submitted
+    /// so far is done (at once without a GPU). Releases go in the order
+    /// asked, so one cannot overtake an earlier one still waiting for
+    /// the GPU.
+    fn release(&self, id: u64, upto: u64) {
+        let message = ToFloor::Release { id, upto };
+        match &self.queue {
+            Some(queue) => {
+                let (floor, released) = (self.floor.clone(), self.released.clone());
+                queue.on_submitted_work_done(move || {
+                    released.fetch_add(1, Ordering::Relaxed);
+                    floor.send(message);
+                });
+            }
+            None => {
+                self.released.fetch_add(1, Ordering::Relaxed);
+                self.floor.send(message);
+            }
+        }
     }
 
     /// How many pictures and GPU buffers went through so far.
@@ -212,10 +245,8 @@ impl Store {
             // Not drawn yet: what it changed is still to upload.
             picture.changed = picture.changed.union(older.changed);
         }
-        if let Some(buffer) = self.gpu.remove(&window)
-            && self.showing.get(&window) != Some(&buffer.id)
-        {
-            self.release(buffer.id);
+        if let Some(buffer) = self.gpu.remove(&window) {
+            self.let_go(window, &buffer);
         }
         self.fresh.insert(window, picture);
         self.sizes.insert(window, size) != Some(size)
@@ -240,10 +271,8 @@ impl Store {
         self.sizes.remove(&window);
         self.surfaces.remove(&window);
         self.fresh.remove(&window);
-        if let Some(buffer) = self.gpu.remove(&window)
-            && self.showing.get(&window) != Some(&buffer.id)
-        {
-            self.release(buffer.id);
+        if let Some(buffer) = self.gpu.remove(&window) {
+            self.let_go(window, &buffer);
         }
         if self.known.remove(&window) {
             self.gone.push(window);
@@ -466,27 +495,17 @@ impl Upload {
 }
 
 impl Pictures {
-    /// Give GPU buffer `id` back to its client now: nothing read it.
-    fn release_now(&self, id: u64) {
-        self.store.borrow().release(id);
+    /// Give commit `upto` of GPU buffer `id` back: nothing read it.
+    fn release_now(&self, id: u64, upto: u64) {
+        self.store.borrow().release(id, upto);
     }
 
-    /// Give GPU buffer `id` back once the GPU work submitted so far (every
-    /// frame that drew it, a copy from it) is done; let go of its texture
-    /// if its client destroyed it.
-    fn release_after_gpu(&mut self, id: u64) {
-        if let Some((_, queue)) = &self.gpu {
-            let (floor, released) = {
-                let store = self.store.borrow();
-                (store.floor.clone(), store.released.clone())
-            };
-            queue.on_submitted_work_done(move || {
-                released.fetch_add(1, Ordering::Relaxed);
-                floor.send(ToFloor::Release(id));
-            });
-        } else {
-            self.release_now(id);
-        }
+    /// Give commit `upto` of GPU buffer `id` (and the window's earlier
+    /// ones) back once the GPU work submitted so far (every frame that
+    /// drew it, a copy from it) is done; let go of its texture if its
+    /// client destroyed it.
+    fn release_after_gpu(&mut self, id: u64, upto: u64) {
+        self.store.borrow().release(id, upto);
         if self.forgotten.remove(&id) {
             self.imported.remove(&id);
         }
@@ -497,15 +516,15 @@ impl Pictures {
     /// What the window showed before goes back to its client.
     fn show_gpu(&mut self, window: WindowId, buffer: &GpuBuffer) {
         let Some((device, queue)) = self.gpu.clone() else {
-            self.release_now(buffer.id);
+            self.release_now(buffer.id, buffer.commit);
             return;
         };
-        let id = buffer.id;
+        let (id, commit) = (buffer.id, buffer.commit);
         if !self.imported.contains_key(&id) {
             let plane = self.store.borrow_mut().take_plane(id);
             let Some(plane) = plane else {
                 // Its plane went with a device made again: ask again.
-                self.release_now(id);
+                self.release_now(id, commit);
                 self.store.borrow().send(ToFloor::Resend(window));
                 return;
             };
@@ -537,24 +556,26 @@ impl Pictures {
                     if self.refused.insert(id) {
                         eprintln!("livspeil-live: a GPU buffer of window {}: {e}", window.0);
                     }
-                    self.release_now(id);
+                    self.release_now(id, commit);
                     return;
                 }
             }
         }
         let before = self.store.borrow_mut().showing.remove(&window);
         let whole = buffer.crop == Area::whole(buffer.size.0, buffer.size.1);
+        // The same buffer shown before is held by this newer commit too
+        // (a release up to it gives back both).
         if whole {
-            self.store.borrow_mut().showing.insert(window, id);
+            self.store.borrow_mut().showing.insert(window, (id, commit));
             self.textures.remove(&window);
         } else {
             self.copy(window, id, buffer.crop, &device, &queue);
-            self.release_after_gpu(id);
+            self.release_after_gpu(id, commit);
         }
-        if let Some(old) = before
+        if let Some((old, old_commit)) = before
             && old != id
         {
-            self.release_after_gpu(old);
+            self.release_after_gpu(old, old_commit);
         }
     }
 
@@ -618,10 +639,11 @@ impl SurfaceSource for Pictures {
         self.imported.clear();
         self.forgotten.clear();
         let mut store = self.store.borrow_mut();
+        store.queue = Some(gpu.queue.clone());
         // What the old device showed is nobody's now.
-        let shown: Vec<u64> = store.showing.drain().map(|(_, id)| id).collect();
-        for id in shown {
-            store.release(id);
+        let shown: Vec<(u64, u64)> = store.showing.drain().map(|(_, s)| s).collect();
+        for (id, commit) in shown {
+            store.release(id, commit);
         }
         // Clients draw on the GPU when it imports their buffers; they are
         // told before any starts.
@@ -646,45 +668,47 @@ impl SurfaceSource for Pictures {
 
     fn picture(&mut self, _app: &mut App, request: SurfaceRequest) -> Option<SurfaceTexture> {
         let window = WindowId(request.id);
-        let (fresh, gpu, gone, forgotten) = {
+        // Windows gone and buffers destroyed first: the host asks only
+        // for windows still laid out (a closed one during its close
+        // animation), so the last window closed lets go too.
+        let (gone, forgotten) = {
             let mut store = self.store.borrow_mut();
-            if !store.has(window) {
-                return None;
-            }
-            (
-                store.take(window),
-                store.take_gpu(window),
-                store.take_gone(),
-                store.take_forgotten(),
-            )
+            (store.take_gone(), store.take_forgotten())
         };
         for w in gone {
             self.textures.remove(&w);
             let shown = self.store.borrow_mut().showing.remove(&w);
-            if let Some(id) = shown {
-                self.release_after_gpu(id);
+            if let Some((id, commit)) = shown {
+                self.release_after_gpu(id, commit);
             }
         }
         for id in forgotten {
-            let shown = self.store.borrow().showing.values().any(|&s| s == id);
+            let shown = self.store.borrow().showing.values().any(|&(s, _)| s == id);
             if shown {
                 self.forgotten.insert(id);
             } else {
                 self.imported.remove(&id);
             }
         }
+        let (fresh, gpu) = {
+            let mut store = self.store.borrow_mut();
+            if !store.has(window) {
+                return None;
+            }
+            (store.take(window), store.take_gpu(window))
+        };
         if let Some(buffer) = &gpu {
             self.show_gpu(window, buffer);
         }
         if let Some(picture) = &fresh {
             self.upload(window, picture);
             let shown = self.store.borrow_mut().showing.remove(&window);
-            if let Some(id) = shown {
-                self.release_after_gpu(id);
+            if let Some((id, commit)) = shown {
+                self.release_after_gpu(id, commit);
             }
         }
         self.store.borrow().shown(window, fresh);
-        let shown = self.store.borrow().showing.get(&window).copied();
+        let shown = self.store.borrow().shows_gpu(window);
         if let Some(i) = shown.and_then(|id| self.imported.get(&id)) {
             return Some(SurfaceTexture {
                 view: i.view.clone(),

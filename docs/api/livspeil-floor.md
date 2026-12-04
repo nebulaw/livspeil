@@ -476,6 +476,21 @@ impl TestClient {
         format: u32,
         modifier: u64,
     ) -> Option<wl_buffer::WlBuffer>;
+    /// Make a `linux-dmabuf-v1` buffer as [`TestClient::attach_dmabuf`] does, without attaching it.
+    pub fn dmabuf_buffer(
+        &self,
+        qh: &QueueHandle<TestClient>,
+        fd: std::os::fd::BorrowedFd<'_>,
+        width: i32,
+        height: i32,
+        stride: u32,
+        format: u32,
+        modifier: u64,
+    ) -> Option<wl_buffer::WlBuffer>;
+    /// Another surface, with no role (its pictures are not shown).
+    pub fn create_surface(&self, qh: &QueueHandle<TestClient>) -> wl_surface::WlSurface;
+    /// Unmap the window: attach no buffer and commit.
+    pub fn unmap(&mut self);
     /// Use explicit sync on the window: from now on every buffer needs an acquire and a release point.
     pub fn explicit_sync(&mut self, qh: &QueueHandle<TestClient>) -> bool;
     /// Import the DRM syncobj timeline `fd`.
@@ -490,6 +505,12 @@ impl TestClient {
         timeline: &wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
         acquire: u64,
         release: u64,
+    );
+    /// Set the acquire and release points of the next commit, each on a timeline of its own (after [`TestClient::explicit_sync`]).
+    pub fn set_points(
+        &self,
+        acquire: (&wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1, u64),
+        release: (&wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1, u64),
     );
     /// Attach `buffer` to the window and commit.
     pub fn attach(&mut self, buffer: &wl_buffer::WlBuffer, width: i32, height: i32);
@@ -666,6 +687,8 @@ pub enum FromFloor {
 pub struct GpuBuffer {
     /// The buffer's number, the same each time it is committed while it lives.
     pub id: u64,
+    /// The number of this commit of the buffer, from 1, larger with each commit of it (by any window).
+    pub commit: u64,
     /// Its DMA-BUF, the first time `id` is sent.
     pub plane: Option<DmabufPlane>,
     /// Its size in pixels.
@@ -809,8 +832,13 @@ pub enum ToFloor {
         /// The layouts.
         layouts: Vec<(u32, u64)>,
     },
-    /// Live is done with GPU buffer `id` (nothing shows it and its GPU work finished): the client may draw into it again.
-    Release(u64),
+    /// Live is done with commit `upto` of GPU buffer `id`, and with every earlier commit of it to the same window (nothing shows them and the GPU work that read them finished).
+    Release {
+        /// The buffer.
+        id: u64,
+        /// The last commit of it Live is done with.
+        upto: u64,
+    },
     /// The output: its size in logical pixels and its scale (pixels per logical pixel, Live's).
     Output {
         /// Width.

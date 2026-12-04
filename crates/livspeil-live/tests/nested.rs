@@ -755,6 +755,94 @@ fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced(
 }
 
 #[test]
+fn n37_on_the_gpu_the_last_window_closed_gives_its_buffer_back() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    use std::os::fd::AsFd;
+    const ARGB: u32 = 0x3432_5241;
+    let Some((instance, adapter, device, queue)) = gpu() else {
+        return;
+    };
+    let Ok(node) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/dri/renderD128")
+    else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("one");
+    let window = WindowId(1);
+    // The host asks for the window while it is laid out: shown, then
+    // during its close animation.
+    let request = SurfaceRequest {
+        id: 1,
+        width: 480,
+        height: 300,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown.is_some()
+    };
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let bo = gbm
+        .create_buffer_object::<()>(
+            480,
+            300,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer");
+    let fd = bo.fd().expect("fd");
+    let qh = fx.clients[i].queue.handle();
+    let buffer = fx.clients[i]
+        .client
+        .attach_dmabuf(
+            &qh,
+            fd.as_fd(),
+            480,
+            300,
+            bo.stride(),
+            ARGB,
+            u64::from(bo.modifier()),
+        )
+        .expect("dmabuf");
+    let store = fx.nested.store();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while store.borrow().shows_gpu(window).is_none() {
+        assert!(Instant::now() < deadline, "never shown");
+        frame(&mut fx, &mut pictures);
+    }
+    // The only window closes (unmapped): nothing else draws.
+    fx.clients[i].client.unmap();
+    fx.until("closed", |fx| !fx.nested.store().borrow().has(window));
+    let buffer = wayland_client::Proxy::id(&buffer);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !fx.client(i).released.contains(&buffer) {
+        assert!(Instant::now() < deadline, "its buffer never back");
+        assert!(!frame(&mut fx, &mut pictures), "nothing to show");
+    }
+    assert_eq!(store.borrow().shows_gpu(window), None);
+}
+
+#[test]
 fn n28_the_pointer_reaches_the_content_and_leaves_at_the_title_bar() {
     let mut fx = fx();
     let i = fx.open("one");
