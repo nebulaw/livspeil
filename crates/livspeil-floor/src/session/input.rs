@@ -289,6 +289,105 @@ pub enum PointerInput {
     },
 }
 
+/// How the pointer speeds up with the hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Acceleration {
+    /// Faster moves go further (libinput's adaptive profile).
+    #[default]
+    Adaptive,
+    /// The pointer moves as far as the hand at any speed (flat).
+    Flat,
+}
+
+/// How one kind of pointing device behaves ([`InputSettings`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerSettings {
+    /// Content follows the fingers (libinput's natural scrolling):
+    /// scrolling down moves the content up.
+    pub natural_scroll: bool,
+    /// How the pointer speeds up.
+    pub acceleration: Acceleration,
+    /// Pointer speed, -1 (slowest) to 1 (fastest); 0 is libinput's.
+    pub speed: f64,
+    /// Scrolls go this many times as far (0.1 to 10).
+    pub scroll_speed: f64,
+    /// A tap on the pad clicks (touchpads).
+    pub tap_to_click: bool,
+}
+
+impl PointerSettings {
+    /// A mouse's defaults: scrolling as libinput has it, adaptive.
+    pub const MOUSE: PointerSettings = PointerSettings {
+        natural_scroll: false,
+        acceleration: Acceleration::Adaptive,
+        speed: 0.0,
+        scroll_speed: 1.0,
+        tap_to_click: false,
+    };
+
+    /// A touchpad's defaults: as a mouse's, and tapping clicks.
+    pub const TOUCHPAD: PointerSettings = PointerSettings {
+        tap_to_click: true,
+        ..PointerSettings::MOUSE
+    };
+
+    /// `input` with a scroll's distance times [`scroll_speed`]
+    /// (wheel steps too); anything else as it is. A speed that is not
+    /// from 0.1 to 10 is 1.
+    ///
+    /// [`scroll_speed`]: PointerSettings::scroll_speed
+    #[must_use]
+    pub fn scroll(&self, input: PointerInput) -> PointerInput {
+        let k = Some(self.scroll_speed)
+            .filter(|k| (0.1..=10.0).contains(k))
+            .unwrap_or(1.0);
+        match input {
+            PointerInput::Axis { x, y, steps, time } => PointerInput::Axis {
+                x: x * k,
+                y: y * k,
+                steps: steps.map(|(sx, sy)| {
+                    let by = |s: i32| (f64::from(s) * k).round() as i32;
+                    (by(sx), by(sy))
+                }),
+                time,
+            },
+            other => other,
+        }
+    }
+}
+
+/// How the seat's pointing devices behave (`seat.toml`'s `[mouse]` and
+/// `[touchpad]`): a touchpad is a device that taps; every other pointing
+/// device (mice, trackballs, trackpoints) is a mouse.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InputSettings {
+    /// Mice and every pointing device but touchpads.
+    pub mouse: PointerSettings,
+    /// Touchpads.
+    pub touchpad: PointerSettings,
+}
+
+impl Default for InputSettings {
+    fn default() -> Self {
+        InputSettings {
+            mouse: PointerSettings::MOUSE,
+            touchpad: PointerSettings::TOUCHPAD,
+        }
+    }
+}
+
+impl InputSettings {
+    /// The settings a scroll from `source` goes by: fingers are a
+    /// touchpad's, wheels and the rest a mouse's.
+    #[must_use]
+    pub fn for_scroll(&self, source: ScrollSource) -> &PointerSettings {
+        match source {
+            ScrollSource::Finger => &self.touchpad,
+            ScrollSource::Wheel | ScrollSource::Continuous => &self.mouse,
+        }
+    }
+}
+
 /// Where a scroll came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollSource {
@@ -608,5 +707,60 @@ mod tests {
             axis(ScrollSource::Continuous, (None, None), (None, None), T),
             None
         );
+    }
+
+    #[test]
+    fn scrolls_go_as_far_as_the_settings_say_and_fingers_go_by_the_touchpads() {
+        let settings = InputSettings {
+            mouse: PointerSettings {
+                scroll_speed: 0.5,
+                ..PointerSettings::MOUSE
+            },
+            touchpad: PointerSettings {
+                scroll_speed: 2.0,
+                ..PointerSettings::TOUCHPAD
+            },
+        };
+        let wheel = axis(
+            ScrollSource::Wheel,
+            (None, Some(15.0)),
+            (None, Some(120.0)),
+            T,
+        )
+        .expect("a scroll");
+        assert_eq!(
+            settings.for_scroll(ScrollSource::Wheel).scroll(wheel),
+            PointerInput::Axis {
+                x: 0.0,
+                y: 7.5,
+                steps: Some((0, 60)),
+                time: T,
+            }
+        );
+        let fingers =
+            axis(ScrollSource::Finger, (Some(1.5), None), (None, None), T).expect("a scroll");
+        assert_eq!(
+            settings.for_scroll(ScrollSource::Finger).scroll(fingers),
+            PointerInput::Axis {
+                x: 3.0,
+                y: 0.0,
+                steps: None,
+                time: T,
+            }
+        );
+        // Out of range: as it is. Not a scroll: as it is.
+        let wild = PointerSettings {
+            scroll_speed: f64::NAN,
+            ..PointerSettings::MOUSE
+        };
+        assert_eq!(wild.scroll(wheel), wheel);
+        let click = PointerInput::Button {
+            button: 0x110,
+            pressed: true,
+            time: T,
+        };
+        assert_eq!(settings.mouse.scroll(click), click);
+        assert!(InputSettings::default().touchpad.tap_to_click);
+        assert!(!InputSettings::default().mouse.natural_scroll);
     }
 }

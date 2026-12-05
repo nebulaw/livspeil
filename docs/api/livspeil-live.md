@@ -548,16 +548,71 @@ pub const SEAT_FILE: &str = "seat.toml";
 /// The scale for a monitor of `size` pixels and `size_mm` millimetres: its density over [`BASE_DPI`], to the nearest quarter, from 1 to 3.
 pub fn auto_scale(size: (u32, u32), size_mm: Option<(u32, u32)>) -> f32;
 
+/// How the pointer speeds up with the hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Acceleration {
+    /// Faster moves go further.
+    Adaptive,
+    /// As far as the hand at any speed.
+    Flat,
+}
+
+/// How one kind of pointing device behaves (`[mouse]`, `[touchpad]`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pointer {
+    /// Content follows the fingers: scrolling down moves it up.
+    pub natural_scroll: bool,
+    /// How the pointer speeds up.
+    pub acceleration: Acceleration,
+    /// Pointer speed, -1 to 1 (0: the device's own).
+    pub speed: f64,
+    /// Scrolls go this many times as far, 0.1 to 10.
+    pub scroll_speed: f64,
+    /// A tap clicks (touchpads only).
+    pub tap_to_click: bool,
+}
+impl Pointer {
+    /// A mouse's defaults.
+    pub const MOUSE: Pointer = Pointer {
+        natural_scroll: false,
+        acceleration: Acceleration::Adaptive,
+        speed: 0.0,
+        scroll_speed: 1.0,
+        tap_to_click: false,
+    };
+    /// A touchpad's defaults: a mouse's, and tapping clicks.
+    pub const TOUCHPAD: Pointer = Pointer {
+        tap_to_click: true,
+        ..Pointer::MOUSE
+    };
+}
+
+/// When the screen's refresh follows the app's frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Vrr {
+    /// While an app is the whole screen (D94).
+    Fullscreen,
+    /// Never.
+    Off,
+}
+
 /// What `seat.toml` and the command line set.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SeatOptions {
     /// The scale, or automatic (`None`).
     pub scale: Option<f32>,
+    /// Variable refresh rate.
+    pub vrr: Vrr,
+    /// Mice and every pointing device but touchpads.
+    pub mouse: Pointer,
+    /// Touchpads.
+    pub touchpad: Pointer,
 }
 impl SeatOptions {
     /// The scale for a monitor: the one set, else [`auto_scale`].
     pub fn scale_for(&self, size: (u32, u32), size_mm: Option<(u32, u32)>) -> f32;
 }
+// impl Default
 
 /// A scale as written (`--scale`, or `scale` in the file): from 0.5 to 4.
 pub fn parse_scale(value: &str) -> Result<Option<f32>, String>;

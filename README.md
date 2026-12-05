@@ -442,7 +442,22 @@ is the desktop key: Super+Space opens the launcher, the window keys are
 those above with Super instead of Alt. The pointer is on the screen's
 cursor plane where there is one. The scale follows the monitor's density;
 `scale = 1.5` in `~/.config/livspeil/desk/seat.toml` (or `--scale`) sets
-it. Only what changed is redrawn; a fullscreen app goes to the screen
+it. The same file sets how mice and touchpads behave and whether variable
+refresh is used (every key is optional; a typo is refused):
+
+```toml
+vrr = "off"                 # default "fullscreen"
+[mouse]
+natural_scroll = false      # content follows the fingers
+acceleration = "flat"       # default "adaptive"
+speed = 0.0                 # -1 to 1
+scroll_speed = 1.0          # 0.1 to 10 times as far
+[touchpad]
+natural_scroll = true
+tap_to_click = true
+```
+
+Only what changed is redrawn; a fullscreen app goes to the screen
 as it is, with variable refresh where the monitor can switch it without
 going dark. Ctrl+Alt+F1 to F12 switch consoles and back. Super+Shift+Q
 leaves: the apps close and the console returns. Everything Live and the Floor say is kept in
