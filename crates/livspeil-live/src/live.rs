@@ -40,6 +40,22 @@ pub struct Live {
     configured: HashMap<SurfaceId, Configure>,
     /// The focused window, as the clients were last told.
     focus: Option<SurfaceId>,
+    /// The clients' overlays, oldest first (drawn in this order).
+    overlays: Vec<Overlay>,
+}
+
+/// A client's overlay: a surface of its own above every window, with no
+/// frame, not focusable, outside the desk model (an X11 menu, tooltip or
+/// dropdown, which X11 places itself). The client draws it
+/// ([`Client::overlay`]); Live places it at `rect` of the output.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Overlay {
+    /// Its client.
+    pub client: ClientId,
+    /// The client's name for it.
+    pub key: u64,
+    /// Where it is on the output (logical pixels).
+    pub rect: Rect,
 }
 
 /// What a system notice is about. Notices of one kind do not stack: a
@@ -147,6 +163,7 @@ impl Live {
         Live {
             desktop: Desktop::new(area),
             clients: HashMap::new(),
+            overlays: Vec::new(),
             changes: Changes::default(),
             notices: Vec::new(),
             configured: HashMap::new(),
@@ -324,9 +341,55 @@ impl Live {
     /// The client `id` is gone (its program quit or was cut off): its
     /// windows close without asking it.
     pub fn disconnect(&mut self, id: ClientId) {
+        self.overlays.retain(|o| o.client != id);
         self.desktop.disconnect(id);
         self.pump();
         self.clients.remove(&id);
+    }
+
+    /// Show `client`'s overlay `key` at `rect` of the output, or move it
+    /// there. Notify the model after.
+    pub fn set_overlay(&mut self, client: ClientId, key: u64, rect: Rect) {
+        let o = Overlay { client, key, rect };
+        match self
+            .overlays
+            .iter_mut()
+            .find(|x| x.client == client && x.key == key)
+        {
+            Some(x) => *x = o,
+            None => self.overlays.push(o),
+        }
+    }
+
+    /// `client`'s overlay `key` is gone. Notify the model after.
+    pub fn remove_overlay(&mut self, client: ClientId, key: u64) {
+        self.overlays
+            .retain(|o| !(o.client == client && o.key == key));
+    }
+
+    /// The overlays, in the order they are drawn.
+    #[must_use]
+    pub fn overlays(&self) -> &[Overlay] {
+        &self.overlays
+    }
+
+    /// What `overlay` shows, drawn by its client; nothing when the client
+    /// is gone or failed.
+    pub fn overlay_content(&mut self, overlay: Overlay, theme: &Theme) -> Element {
+        let Some(slot) = self.clients.get_mut(&overlay.client) else {
+            return div();
+        };
+        if slot.failed.is_some() {
+            return div();
+        }
+        let client = slot.client.as_mut();
+        match catch_unwind(AssertUnwindSafe(|| client.overlay(overlay.key, theme))) {
+            Ok(el) => el,
+            Err(_) => {
+                slot.failed = Some("it stopped while drawing".to_owned());
+                div()
+            }
+        }
     }
 
     /// A key Live's own keys did not take: the focused window's client may

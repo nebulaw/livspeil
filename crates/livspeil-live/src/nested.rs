@@ -171,6 +171,9 @@ pub struct Nested {
     live: Model<Live>,
     routes: HashMap<ClientKey, Route>,
     owners: HashMap<WindowId, ClientKey>,
+    /// Overlays shown (X11 override-redirect windows), by window: their
+    /// Floor client and their desktop client.
+    overlays: HashMap<WindowId, (ClientKey, ClientId)>,
     store: Rc<RefCell<Store>>,
     pointer: Rc<PointerState>,
     xdisplay: XDisplay,
@@ -210,6 +213,7 @@ impl Nested {
             live,
             routes: HashMap::new(),
             owners: HashMap::new(),
+            overlays: HashMap::new(),
             store: Rc::new(RefCell::new(Store::new(floor.clone()))),
             pointer: Rc::new(PointerState::new(floor)),
             xdisplay: Rc::new(Cell::new(None)),
@@ -309,31 +313,32 @@ impl Nested {
             }
             FromFloor::Opened { window, client, .. } => {
                 self.owners.insert(window, client);
-                let route = self.routes.entry(client).or_insert_with(|| Route {
-                    id: None,
-                    inbox: Inbox::default(),
-                });
-                if route.id.is_none() {
-                    let adapter = Wayland::new(
-                        route.inbox.clone(),
-                        self.server.sender(),
-                        self.pointer.clone(),
-                        self.store.clone(),
-                    );
-                    let launched = self.live.update(app, |l, cx| {
-                        cx.notify();
-                        l.launch(Launch::User, Box::new(adapter))
-                    });
-                    match launched {
-                        Ok(id) => route.id = Some(id),
-                        Err(_) => {
-                            // Refused (too many apps): it is asked to go.
-                            self.server.send(ToFloor::Close(window));
-                            return;
-                        }
-                    }
+                if self.route(app, client).is_none() {
+                    // Refused (too many apps): it is asked to go.
+                    self.server.send(ToFloor::Close(window));
+                    return;
                 }
                 self.deliver(app, client, message);
+            }
+            FromFloor::Overlay {
+                window,
+                client,
+                x,
+                y,
+                size,
+            } => {
+                let Some(id) = self.route(app, client) else {
+                    return;
+                };
+                self.overlays.insert(window, (client, id));
+                #[allow(clippy::cast_precision_loss)]
+                let rect =
+                    livspeil_desk::Rect::new(x as f32, y as f32, size.0 as f32, size.1 as f32);
+                self.live.update(app, |l, cx| {
+                    l.set_overlay(id, window.0, rect);
+                    cx.notify();
+                });
+                app.request_frame();
             }
             FromFloor::Buffer { window, buffer } => {
                 let resized = self.store.borrow_mut().set_gpu(window, buffer);
@@ -369,11 +374,11 @@ impl Nested {
                     self.deliver(app, client, message);
                 }
             }
-            // X11 size requests and override-redirect windows are part of
-            // the XWayland track. Nested mode does not yet render a
-            // separate overlay layer or negotiate those requests, so keep
-            // them explicit here until that path is wired through Live.
-            FromFloor::AskSize { .. } | FromFloor::Overlay { .. } => {}
+            FromFloor::AskSize { window, .. } => {
+                if let Some(&client) = self.owners.get(&window) {
+                    self.deliver(app, client, message);
+                }
+            }
             FromFloor::Xwayland(result) => {
                 let display = result.ok();
                 self.xdisplay.set(display);
@@ -381,12 +386,20 @@ impl Nested {
             }
             FromFloor::Closed(window) => {
                 self.store.borrow_mut().remove(window);
+                if let Some((_, id)) = self.overlays.remove(&window) {
+                    self.live.update(app, |l, cx| {
+                        l.remove_overlay(id, window.0);
+                        cx.notify();
+                    });
+                    return;
+                }
                 if let Some(client) = self.owners.remove(&window) {
                     self.deliver(app, client, message);
                 }
             }
             FromFloor::Disconnected(client) => {
                 self.owners.retain(|_, c| *c != client);
+                self.overlays.retain(|_, (c, _)| *c != client);
                 if let Some(Route { id: Some(id), .. }) = self.routes.remove(&client) {
                     self.live.update(app, |l, cx| {
                         cx.notify();
@@ -407,6 +420,30 @@ impl Nested {
                 }
             }
         }
+    }
+
+    /// The desktop client of Floor client `client`, launched the first
+    /// time (an adapter in front of it); `None` when the desktop refuses
+    /// another app.
+    fn route(&mut self, app: &mut App, client: ClientKey) -> Option<ClientId> {
+        let route = self.routes.entry(client).or_insert_with(|| Route {
+            id: None,
+            inbox: Inbox::default(),
+        });
+        if route.id.is_none() {
+            let adapter = Wayland::new(
+                route.inbox.clone(),
+                self.server.sender(),
+                self.pointer.clone(),
+                self.store.clone(),
+            );
+            let launched = self.live.update(app, |l, cx| {
+                cx.notify();
+                l.launch(Launch::User, Box::new(adapter))
+            });
+            route.id = launched.ok();
+        }
+        route.id
     }
 
     /// Put `message` in the inbox of `client`'s adapter and let it act.
@@ -594,6 +631,7 @@ impl Client for Wayland {
                         | FromFloor::AppId { window, .. }
                         | FromFloor::Attention(window)
                         | FromFloor::Fullscreen { window, .. }
+                        | FromFloor::AskSize { window, .. }
                         | FromFloor::Closed(window),
                     ) if self.waiting.contains(window) => {
                         return;
@@ -661,11 +699,18 @@ impl Client for Wayland {
                         self.send(out, Request::Destroy(surface), Sent::Other);
                     }
                 }
+                FromFloor::AskSize { window, size } => {
+                    // The content's size; the desk's rect has the title bar.
+                    if let Some(&surface) = self.windows.get(&window) {
+                        #[allow(clippy::cast_precision_loss)]
+                        let size = Size::new(size.0 as f32, size.1 as f32 + TITLE_BAR);
+                        self.send(out, Request::AskSize { surface, size }, Sent::Other);
+                    }
+                }
                 FromFloor::Picture { .. }
                 | FromFloor::Buffer { .. }
                 | FromFloor::Forget(_)
                 | FromFloor::Pointer { .. }
-                | FromFloor::AskSize { .. }
                 | FromFloor::Overlay { .. }
                 | FromFloor::Xwayland(_)
                 | FromFloor::Disconnected(_)
@@ -732,6 +777,14 @@ impl Client for Wayland {
         let Some(&window) = self.surfaces.get(&surface) else {
             return div().w_full().h_full();
         };
+        let size = self.store.borrow().size(window);
+        content(window, size, &self.pointer, &self.floor)
+    }
+
+    fn overlay(&mut self, key: u64, _theme: &Theme) -> Element {
+        // An overlay is a Floor window too: drawn and given the pointer
+        // as a window's content is.
+        let window = WindowId(key);
         let size = self.store.borrow().size(window);
         content(window, size, &self.pointer, &self.floor)
     }

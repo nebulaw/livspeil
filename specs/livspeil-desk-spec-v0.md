@@ -628,19 +628,26 @@ One piece of work each, on `main` when the checks pass.
   Tested headless (plan: N65 to N77, F09 to F16, J53, Z01); not yet tried
   by the owner with real apps (M48 to M51).
 
-- **X1: XWayland in nested Live (partial).** Built (2026-12-05), not
-  tested yet. Nested Live asks the Floor to start Xwayland
-  (`ToFloor::StartXwayland`, after `ToFloor::Dmabuf`, so X11 apps draw on
-  the GPU) and gives its display (`FromFloor::Xwayland`) as `DISPLAY` to
-  the programs it starts (`--spawn`, the launcher); `--spawn` waits for
-  it. The Floor manages X11 windows (`server/state/x11.rs`): toplevels
-  become Live windows through the same path as Wayland ones (title,
-  class as app id, size limits, pictures, configure, close, focus,
-  fullscreen), and Live tells X11 windows where their content is
-  (`ToFloor::Position`). Not yet: Live ignores size requests
-  (`FromFloor::AskSize`) and does not show override-redirect windows
-  (`FromFloor::Overlay`: X11 menus, tooltips, dropdowns), so those do not
-  appear; no tests; X11 and Wayland apps do not share the clipboard.
+- **X1: XWayland in nested Live.** Built (2026-12-05), tested headless
+  with a real Xwayland (plan X01). Nested Live asks the Floor to start
+  Xwayland (`ToFloor::StartXwayland`, after `ToFloor::Dmabuf`, so X11
+  apps draw on the GPU) and gives its display (`FromFloor::Xwayland`) as
+  `DISPLAY` to the programs it starts (`--spawn`, the launcher); `--spawn`
+  waits for it. It never uses the outer desktop's X server. The Floor
+  manages X11 windows (`server/state/x11.rs`): toplevels become Live
+  windows through the same path as Wayland ones (title, class as app id,
+  size limits, pictures, configure, close, focus, fullscreen), and Live
+  tells X11 windows where their content is (`ToFloor::Position`), so
+  their menus open in the right place. A size an X11 window asks for
+  (`FromFloor::AskSize`, its content) goes to the desk as
+  `Request::AskSize` with the title bar added: a floating window takes
+  it, a tile keeps its own. Override-redirect windows (X11 menus,
+  tooltips, dropdowns: `FromFloor::Overlay`) are Live overlays
+  (`Live::set_overlay`, `Live::overlays`): outside the desk model, drawn
+  by their client (`Client::overlay`) at their X11 position on the output,
+  unframed, above everything, not focusable, taking the pointer, gone
+  when unmapped or when their client goes. Not yet: the clipboard between
+  X11 and Wayland apps, X11 apps at scales above 1.
 
 - **T1: the session's screen (step 2.3 of the hub's desktop plan).**
   Built (2026-12-05), tested headless; no modeset has been done yet
