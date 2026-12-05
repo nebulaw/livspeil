@@ -91,6 +91,26 @@ pub trait SceneRenderer {
         self.render(gpu, target, scene)
     }
 
+    /// [`SceneRenderer::render_with_surfaces`] over the frame `target`
+    /// shows already, only where `damage` says (logical pixels): a host
+    /// drawing into buffers whose contents it knows (the seat's screen).
+    /// [`Damage::Full`](livspeil_ui_core::Damage::Full) draws everything;
+    /// no rectangles draw nothing. The default draws everything.
+    ///
+    /// # Errors
+    /// As [`SceneRenderer::render`].
+    fn render_damaged(
+        &mut self,
+        gpu: &GpuContext,
+        target: &RenderTarget<'_>,
+        scene: &Scene,
+        pictures: &mut Pictures<'_>,
+        damage: &livspeil_ui_core::Damage,
+    ) -> Result<(), HostError> {
+        let _ = damage;
+        self.render_with_surfaces(gpu, target, scene, pictures)
+    }
+
     /// Turn GPU timing on or off (it costs a little, so the host asks only
     /// while measuring). The default ignores it and reports no GPU time.
     fn set_gpu_timing(&mut self, on: bool) {
@@ -122,6 +142,17 @@ impl<R: SceneRenderer + ?Sized> SceneRenderer for Box<R> {
         pictures: &mut Pictures<'_>,
     ) -> Result<(), HostError> {
         (**self).render_with_surfaces(gpu, target, scene, pictures)
+    }
+
+    fn render_damaged(
+        &mut self,
+        gpu: &GpuContext,
+        target: &RenderTarget<'_>,
+        scene: &Scene,
+        pictures: &mut Pictures<'_>,
+        damage: &livspeil_ui_core::Damage,
+    ) -> Result<(), HostError> {
+        (**self).render_damaged(gpu, target, scene, pictures, damage)
     }
 
     // Left to the default, a boxed renderer would never be timed.

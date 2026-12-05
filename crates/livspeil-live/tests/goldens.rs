@@ -82,22 +82,18 @@ impl Fx {
         self.command(Command::Place { surface, rect });
     }
 
-    /// Compare the window with `goldens/<name>.png`.
-    fn golden(&mut self, name: &str) {
+    /// Draw a frame now: its scene and its picture.
+    fn shot(&mut self) -> (livspeil_ui_core::Scene, livspeil_ui_render::RgbaImage) {
         self.h.app.request_frame();
         self.h.step();
         let scene = self.h.scene().expect("a frame").clone();
-        let mut list = DisplayList::new();
-        self.bridge.text.width_slack = 1.0;
-        let atlas = self.bridge.paint_scene(&scene, 1.0, &mut list).unwrap();
-        let options = FrameOptions {
-            width: self.size.width as u32,
-            height: self.size.height as u32,
-            scale: 1.0,
-            clear: Color::BLACK,
-        };
-        self.atlases.apply_all(&atlas).unwrap();
-        let image = render_cpu_with(&encode(&list, options).unwrap(), &self.atlases);
+        let image = self.picture(&scene);
+        (scene, image)
+    }
+
+    /// Compare the window with `goldens/<name>.png`.
+    fn golden(&mut self, name: &str) {
+        let (_, image) = self.shot();
         let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("goldens")
             .join(format!("{name}.png"));
@@ -114,6 +110,21 @@ impl Fx {
             "{name} differs from its golden; see {}",
             actual.display()
         );
+    }
+
+    /// `scene` drawn on the CPU.
+    fn picture(&mut self, scene: &livspeil_ui_core::Scene) -> livspeil_ui_render::RgbaImage {
+        let mut list = DisplayList::new();
+        self.bridge.text.width_slack = 1.0;
+        let atlas = self.bridge.paint_scene(scene, 1.0, &mut list).unwrap();
+        let options = FrameOptions {
+            width: self.size.width as u32,
+            height: self.size.height as u32,
+            scale: 1.0,
+            clear: Color::BLACK,
+        };
+        self.atlases.apply_all(&atlas).unwrap();
+        render_cpu_with(&encode(&list, options).unwrap(), &self.atlases)
     }
 }
 
@@ -411,4 +422,113 @@ fn t47_cursor_plane_picture() {
     }
     let expected = read_png(&golden).unwrap_or_else(|e| panic!("{e}"));
     assert!(compare(&image, &expected, Tolerance::CPU).passed);
+}
+
+/// The frame before with only the damage taken from the frame after is
+/// the frame after: on real desktop changes, the damage covers every pixel
+/// that changed (spec slice T3).
+#[test]
+fn t48_damage_covers_every_change() {
+    use livspeil_ui_core::{Damage, DamageTracker};
+    let mut f = fx(760.0, 520.0, 0.0, |l| {
+        for title in ["Window 1", "Window 2"] {
+            l.launch(Launch::User, Box::new(Blank::new(title))).unwrap();
+        }
+    });
+    f.place("Window 1", Rect::new(20.0, 40.0, 300.0, 200.0));
+    f.place("Window 2", Rect::new(400.0, 200.0, 300.0, 200.0));
+    let mut tracker = DamageTracker::new();
+    let (scene, mut before) = f.shot();
+    assert_eq!(tracker.damage(&scene, f.size, |_| false), Damage::Full);
+    let launcher = f.m.launcher;
+    let toasts = f.m.toasts;
+    type Change = Box<dyn Fn(&mut Fx)>;
+    let changes: Vec<(&str, Change)> = vec![
+        ("nothing", Box::new(|_: &mut Fx| {})),
+        (
+            "a move",
+            Box::new(|f: &mut Fx| f.place("Window 1", Rect::new(60.0, 90.0, 300.0, 200.0))),
+        ),
+        (
+            "a raise",
+            Box::new(|f: &mut Fx| {
+                let id = f.id("Window 1");
+                f.command(Command::Focus(id));
+            }),
+        ),
+        (
+            "the launcher",
+            Box::new(move |f: &mut Fx| {
+                launcher.open(&mut f.h.app);
+                f.h.run_until_idle(2000);
+            }),
+        ),
+        (
+            "its close",
+            Box::new(move |f: &mut Fx| {
+                launcher.close(&mut f.h.app);
+                f.h.run_until_idle(2000);
+            }),
+        ),
+        (
+            "a toast",
+            Box::new(move |f: &mut Fx| {
+                livspeil_ui_widgets::Toasts::show(
+                    toasts,
+                    &mut f.h.app,
+                    livspeil_ui_widgets::Toast::new("Saved").sticky(),
+                );
+                f.h.run_until_idle(2000);
+            }),
+        ),
+        (
+            "a close",
+            Box::new(|f: &mut Fx| {
+                let id = f.id("Window 2");
+                f.command(Command::Close(id));
+            }),
+        ),
+    ];
+    for (name, change) in changes {
+        change(&mut f);
+        let (scene, after) = f.shot();
+        let damage = tracker.damage(&scene, f.size, |_| false);
+        let Damage::Rects(rects) = &damage else {
+            panic!("{name}: full damage");
+        };
+        if name == "nothing" {
+            assert!(rects.is_empty(), "nothing changed, yet {rects:?}");
+        }
+        let mut patched = before.clone();
+        for r in rects {
+            let (x0, y0) = (r.x.floor() as u32, r.y.floor() as u32);
+            let (x1, y1) = (
+                (r.right().ceil() as u32).min(after.width),
+                (r.bottom().ceil() as u32).min(after.height),
+            );
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let at = ((y * after.width + x) * 4) as usize;
+                    patched.data[at..at + 4].copy_from_slice(&after.data[at..at + 4]);
+                }
+            }
+        }
+        let differ = patched
+            .data
+            .chunks(4)
+            .zip(after.data.chunks(4))
+            .filter(|(a, b)| a.iter().zip(b.iter()).any(|(p, q)| p.abs_diff(*q) > 2))
+            .count();
+        let area: f32 = rects.iter().map(|r| r.width * r.height).sum();
+        eprintln!(
+            "{name}: {} rects, {:.0}% of the screen, {differ} pixels missed",
+            rects.len(),
+            100.0 * area / (f.size.width * f.size.height)
+        );
+        assert_eq!(
+            differ, 0,
+            "{name}: the damage misses {differ} changed pixels"
+        );
+        before = after;
+    }
 }

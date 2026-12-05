@@ -707,3 +707,82 @@ fn a_surface_shows_its_texture_in_its_shape_and_its_placeholder_without() {
     let image = ctx.render_to_image(&mut renderer, &frame).unwrap();
     assert_eq!(image.pixel(24, 60), Some(white));
 }
+
+/// A frame drawn over the one before only inside the damage is the frame
+/// drawn whole (spec slice T3): a change far from any backdrop with tight
+/// scissors, and one under a backdrop with the scissor grown to what its
+/// blur reads (as `DamageTracker` grows it: 4 times the blur and 4).
+#[test]
+fn a_damaged_frame_over_the_last_is_the_whole_frame() {
+    let Some((_gpu, ctx, mut renderer)) = gpu() else {
+        return;
+    };
+    let (w, h, scale) = (640, 480, 2.0);
+    let o = opts(w, h, scale);
+    let green = Color::oklch(0.8, 0.1, 140.0);
+    let target = ctx.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("damaged target"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: TARGET_FORMAT,
+        usage: Renderer::TARGET_USAGE | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    // (where the quad was, where it is, the scissors in physical pixels)
+    let cases: [(Rect, Rect, Vec<[u32; 4]>); 2] = [
+        // Far from the backdrops (whose zones end at 214 by 154).
+        (
+            Rect::new(230.0, 170.0, 40.0, 30.0),
+            Rect::new(270.0, 200.0, 40.0, 30.0),
+            vec![[458, 338, 542, 402], [538, 398, 622, 462]],
+        ),
+        // Under the rotated backdrop (90..170 by 50..110, blur 10): its
+        // zone, 46..214 by 6..154, clipped.
+        (
+            Rect::new(100.0, 60.0, 40.0, 30.0),
+            Rect::new(110.0, 70.0, 40.0, 30.0),
+            vec![[92, 12, 428, 308]],
+        ),
+    ];
+    for (n, (was, is, scissors)) in cases.into_iter().enumerate() {
+        let mut before = mixed_list();
+        before.push(-1, Quad::new(was, green));
+        let mut after = mixed_list();
+        after.push(-1, Quad::new(is, green));
+        renderer
+            .render(
+                &ctx.device,
+                &ctx.queue,
+                &encode(&before, o).unwrap(),
+                &target,
+            )
+            .unwrap();
+        let mut covered = after.clone();
+        covered.cover(w as f32 / scale, h as f32 / scale, o.clear);
+        renderer
+            .render_damaged(
+                &ctx.device,
+                &ctx.queue,
+                &encode(&covered, o).unwrap(),
+                &target,
+                &scissors,
+            )
+            .unwrap();
+        let damaged = ctx.read_texture(&target, w, h).unwrap();
+        let whole = ctx
+            .render_to_image(&mut renderer, &encode(&after, o).unwrap())
+            .unwrap();
+        let (max, over) = diff(&damaged, &whole);
+        eprintln!("case {n}: max delta {max}, {over} pixels over 4");
+        assert_eq!(
+            over, 0,
+            "case {n}: the damaged frame differs from the whole one"
+        );
+    }
+}

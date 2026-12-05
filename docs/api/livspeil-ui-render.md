@@ -392,6 +392,15 @@ impl Renderer {
         frame: &Frame,
         target: &wgpu::Texture,
     ) -> Result<(), RenderError>;
+    /// Draw `frame` into `target` only inside `scissors` (physical `[x0, y0, x1, y1)`), keeping what `target` shows elsewhere: a frame drawn over the one before where it changed (damage).
+    pub fn render_damaged(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame,
+        target: &wgpu::Texture,
+        scissors: &[[u32; 4]],
+    ) -> Result<(), RenderError>;
 }
 
 /// The texture a surface is drawn from (see [`Renderer::set_surfaces`]).
@@ -539,6 +548,8 @@ impl DisplayList {
     pub fn new() -> DisplayList;
     /// Appends a primitive on a layer.
     pub fn push(&mut self, layer: i32, primitive: impl Into<Primitive>);
+    /// Put an opaque cover of `color` over the whole frame of `width` by `height` logical pixels under everything else: what a frame drawn over the one before ([`Renderer::render_damaged`](crate::Renderer::render_damaged)) starts with in place of ...
+    pub fn cover(&mut self, width: f32, height: f32, color: Color);
     /// Appends a primitive on layer 0.
     pub fn add(&mut self, primitive: impl Into<Primitive>);
     /// Number of items.

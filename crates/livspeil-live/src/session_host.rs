@@ -17,6 +17,13 @@
 //! until the Floor or an app says something; pausing (another console)
 //! stops frames until the seat comes back.
 //!
+//! Damage: each frame is compared with the one before
+//! ([`DamageTracker`]); a buffer is drawn only where it differs from what
+//! the frame needs (the damage of the frames since it was last drawn,
+//! [`DamageHistory`]), over what it shows, and not at all when nothing
+//! visible changed. A new screen, a new scale, or the seat coming back
+//! draws every buffer whole first.
+//!
 //! Apps: the Floor's Wayland server runs as in nested Live
 //! ([`crate::nested::serve`]): `--spawn` and the launcher start apps as
 //! its clients once the session's GPU is known, and their pictures (GPU
@@ -26,7 +33,9 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use livspeil_floor::session::{FromSession, SessionOutput, ToSession};
-use livspeil_ui_core::{App, EntityId, FrameScheduler, Model, PointerGrab};
+use livspeil_ui_core::{
+    App, DamageHistory, DamageTracker, EntityId, FrameScheduler, Model, PointerGrab,
+};
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource, wgpu};
 use livspeil_ui_layout::Size;
 
@@ -38,6 +47,10 @@ use crate::seat::SeatOptions;
 use crate::session::{SessionScreen, targets};
 use crate::session_gpu::SessionGpu;
 use crate::session_input::SessionInput;
+
+/// How many frames of damage are kept: more than buffers, so a buffer
+/// left out for a frame or two is still drawn in part.
+const DAMAGE_FRAMES: usize = 8;
 
 /// How long the host sleeps at most when nothing needs drawing.
 const IDLE: Duration = Duration::from_millis(500);
@@ -127,6 +140,10 @@ pub fn run<R: SceneRenderer>(
         seat,
         scale: 1.0,
         cursor: None,
+        damage: DamageTracker::new(),
+        history: DamageHistory::new(DAMAGE_FRAMES),
+        drawn_at: Vec::new(),
+        frames: 0,
     };
 
     loop {
@@ -186,14 +203,40 @@ pub fn run<R: SceneRenderer>(
         let dt = st.scheduler.begin(start.elapsed());
         let frame = app.draw_frame(dt);
         st.scheduler.end(frame.needs_next_frame);
+        // Damage: what this frame changed, then what the buffer it goes
+        // into missed since it was last drawn.
+        let viewport = app.viewport();
+        let changed = st
+            .damage
+            .damage(&frame.scene, viewport, |s| pictures.changed(s));
+        st.history.push(changed);
+        let now = st.frames;
+        st.frames += 1;
+        let Some(buffer) = screen.free_buffer() else {
+            continue;
+        };
+        let age = st
+            .drawn_at
+            .get(buffer)
+            .copied()
+            .flatten()
+            .map(|at| usize::try_from(now - at).unwrap_or(usize::MAX));
+        let damage = st.history.since(age, viewport);
+        if damage.is_empty() {
+            // Nothing visible changed: the screen keeps what it shows.
+            continue;
+        }
         let drawn = screen
             .render(&gpu.context.queue, st.scale, |target| {
                 let mut source = |request| pictures.picture(&mut app, request);
                 renderer
-                    .render_with_surfaces(&gpu.context, target, &frame.scene, &mut source)
+                    .render_damaged(&gpu.context, target, &frame.scene, &mut source, &damage)
                     .map_err(|e| e.to_string())
             })
             .map_err(|e| format!("session frame failed: {e}"))?;
+        if let Some(slot) = drawn.and_then(|b| st.drawn_at.get_mut(b)) {
+            *slot = Some(now);
+        }
         if drawn.is_some() {
             pacing.presented();
             // "Present" goes out from the GPU's completion callback, which
@@ -219,6 +262,14 @@ struct State {
     scale: f32,
     /// The cursor plane shows the pointer: where it was last told to be.
     cursor: Option<Option<(i32, i32)>>,
+    /// What each frame changed, and the frames before.
+    damage: DamageTracker,
+    history: DamageHistory,
+    /// The frame each screen buffer last got (`None`: none, or its
+    /// contents are not known).
+    drawn_at: Vec<Option<u64>>,
+    /// Frames drawn.
+    frames: u64,
 }
 
 impl State {
@@ -259,6 +310,10 @@ impl State {
             seat,
             scale,
             cursor,
+            damage,
+            history,
+            drawn_at,
+            ..
         } = self;
         match message {
             FromSession::Gpu { render_node } => {
@@ -292,6 +347,10 @@ impl State {
                 );
                 app.set_viewport(size);
                 input.set_viewport(size);
+                // New buffers: each is drawn whole first.
+                damage.reset();
+                history.clear();
+                *drawn_at = vec![None; screen_info.buffers.len()];
                 // The pointer on the cursor plane, when there is one and
                 // the arrow fits it: moves then draw nothing.
                 let colors = *app.theme().colors();
@@ -337,6 +396,9 @@ impl State {
                     screen.message(&message);
                 }
                 if matches!(message, FromSession::Resumed) {
+                    // Back from another console: draw every buffer whole.
+                    history.clear();
+                    drawn_at.iter_mut().for_each(|d| *d = None);
                     app.request_frame();
                 }
             }

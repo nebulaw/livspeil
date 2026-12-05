@@ -855,6 +855,43 @@ impl Renderer {
         frame: &Frame,
         target: &wgpu::Texture,
     ) -> Result<(), RenderError> {
+        self.render_inner(device, queue, frame, target, None)
+    }
+
+    /// Draw `frame` into `target` only inside `scissors` (physical
+    /// `[x0, y0, x1, y1)`), keeping what `target` shows elsewhere: a frame
+    /// drawn over the one before where it changed (damage). Nothing is
+    /// cleared, so the frame must paint every pixel of the scissors
+    /// itself: begin its list with an opaque cover of the clear colour
+    /// ([`DisplayList::cover`](crate::DisplayList::cover)). A frame whose
+    /// backdrops cannot blur the target directly
+    /// ([`BlurPath::Direct`]) is drawn whole.
+    ///
+    /// # Errors
+    /// As [`Renderer::render`].
+    pub fn render_damaged(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame,
+        target: &wgpu::Texture,
+        scissors: &[[u32; 4]],
+    ) -> Result<(), RenderError> {
+        let backdrops = frame.ops.iter().any(|op| matches!(op, Op::Backdrop { .. }));
+        if backdrops && self.blur_path(target.usage()) != BlurPath::Direct {
+            return self.render(device, queue, frame, target);
+        }
+        self.render_inner(device, queue, frame, target, Some(scissors))
+    }
+
+    fn render_inner(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame,
+        target: &wgpu::Texture,
+        scissors: Option<&[[u32; 4]]>,
+    ) -> Result<(), RenderError> {
         let (w, h) = (frame.options.width, frame.options.height);
         if target.format() != self.format {
             return Err(RenderError::Target("format differs from the renderer's"));
@@ -862,11 +899,11 @@ impl Renderer {
         if target.width() != w || target.height() != h {
             return Err(RenderError::Target("size differs from the frame's"));
         }
-        if !frame.ops.iter().any(|op| matches!(op, Op::Backdrop { .. })) {
-            return self.render_direct(device, queue, frame, target);
+        if scissors.is_some() || !frame.ops.iter().any(|op| matches!(op, Op::Backdrop { .. })) {
+            return self.render_direct(device, queue, frame, target, scissors);
         }
         match self.blur_path(target.usage()) {
-            BlurPath::Direct => self.render_direct(device, queue, frame, target),
+            BlurPath::Direct => self.render_direct(device, queue, frame, target, None),
             BlurPath::Fallback(reason) => Err(RenderError::BlurUnavailable(reason)),
             BlurPath::Offscreen => {
                 let off = match self.offscreen.take() {
@@ -886,7 +923,7 @@ impl Renderer {
                         view_formats: &[],
                     }),
                 };
-                let result = self.render_direct(device, queue, frame, &off);
+                let result = self.render_direct(device, queue, frame, &off, None);
                 if result.is_ok() {
                     self.blit(device, queue, &off, target);
                 }
@@ -937,6 +974,7 @@ impl Renderer {
         queue: &wgpu::Queue,
         frame: &Frame,
         target: &wgpu::Texture,
+        scissors: Option<&[[u32; 4]]>,
     ) -> Result<(), RenderError> {
         let (w, h) = (frame.options.width, frame.options.height);
         let has_backdrops = frame.ops.iter().any(|op| matches!(op, Op::Backdrop { .. }));
@@ -1063,11 +1101,31 @@ impl Renderer {
             b: f64::from(c[2]),
             a: f64::from(c[3]),
         });
+        // Damage: draw only inside the scissors, over what is there. Each
+        // pass draws once per scissor (`None`: once, unclipped).
+        let clips: Vec<Option<[u32; 4]>> = match scissors {
+            None => vec![None],
+            Some(list) => {
+                load = wgpu::LoadOp::Load;
+                list.iter()
+                    .map(|&[x0, y0, x1, y1]| [x0.min(w), y0.min(h), x1.min(w), y1.min(h)])
+                    .filter(|&[x0, y0, x1, y1]| x1 > x0 && y1 > y0)
+                    .map(Some)
+                    .collect()
+            }
+        };
+        let clip = |pass: &mut wgpu::RenderPass<'_>, c: Option<[u32; 4]>| {
+            if let Some([x0, y0, x1, y1]) = c {
+                pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+            }
+        };
         let mut pass_index = 0usize;
         let mut blur_index = 0usize;
         let mut i = 0;
         let ops = &frame.ops;
-        if ops.is_empty() || matches!(ops.first(), Some(Op::Backdrop { .. })) {
+        if scissors.is_none()
+            && (ops.is_empty() || matches!(ops.first(), Some(Op::Backdrop { .. })))
+        {
             let _ = target_pass(&mut enc, &target_view, load, "clear");
             load = wgpu::LoadOp::Load;
         }
@@ -1079,19 +1137,28 @@ impl Renderer {
                     pass.set_pipeline(&self.primitive_pipeline);
                     pass.set_bind_group(0, &globals_bg, &[]);
                     pass.set_vertex_buffer(0, instances.slice(..));
-                    while let Some(Op::Draw {
-                        start,
-                        end,
-                        atlas,
-                        vertices,
-                    }) = ops.get(i)
-                    {
-                        let atlas_bg = atlas
-                            .and_then(|a| self.atlases.get(&a))
-                            .map_or(&self.empty_atlas, |a| &a.bind_group);
-                        pass.set_bind_group(2, atlas_bg, &[]);
-                        pass.draw(0..*vertices, *start..*end);
+                    let first = i;
+                    while matches!(ops.get(i), Some(Op::Draw { .. })) {
                         i += 1;
+                    }
+                    for &c in &clips {
+                        clip(&mut pass, c);
+                        for op in &ops[first..i] {
+                            let Op::Draw {
+                                start,
+                                end,
+                                atlas,
+                                vertices,
+                            } = op
+                            else {
+                                continue;
+                            };
+                            let atlas_bg = atlas
+                                .and_then(|a| self.atlases.get(&a))
+                                .map_or(&self.empty_atlas, |a| &a.bind_group);
+                            pass.set_bind_group(2, atlas_bg, &[]);
+                            pass.draw(0..*vertices, *start..*end);
+                        }
                     }
                 }
                 Op::Surface { instance, request } => {
@@ -1111,7 +1178,10 @@ impl Renderer {
                         pass.set_pipeline(&self.primitive_pipeline);
                         pass.set_bind_group(2, &self.empty_atlas, &[]);
                     }
-                    pass.draw(0..6, *instance..*instance + 1);
+                    for &c in &clips {
+                        clip(&mut pass, c);
+                        pass.draw(0..6, *instance..*instance + 1);
+                    }
                     i += 1;
                 }
                 Op::Backdrop { instance, blur } => {
@@ -1182,7 +1252,10 @@ impl Renderer {
                     pass.set_bind_group(0, &globals_bg, &[]);
                     pass.set_bind_group(1, level1_bg, &[]);
                     pass.set_vertex_buffer(0, instances.slice(..));
-                    pass.draw(0..6, *instance..*instance + 1);
+                    for &c in &clips {
+                        clip(&mut pass, c);
+                        pass.draw(0..6, *instance..*instance + 1);
+                    }
                     i += 1;
                 }
             }

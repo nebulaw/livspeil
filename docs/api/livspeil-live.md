@@ -371,6 +371,10 @@ pub struct Counts {
 
 /// Draws the pictures of Wayland windows for the host.
 pub struct Pictures { /* private fields */ }
+impl Pictures {
+    /// Whether `surface` has a new picture waiting (its client drew since the last frame took one): where it shows is damaged.
+    pub fn changed(&self, surface: livspeil_ui_core::SurfaceId) -> bool;
+}
 // impl Debug, SurfaceSource
 
 /// The pictures of Wayland windows lent by the Floor, until the host draws them and gives them back.

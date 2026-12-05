@@ -407,6 +407,55 @@ pub struct Subscription { /* private fields */ }
 /// Convenience: a pointer event at time `t`.
 pub fn pointer(kind: PointerKind, x: f32, y: f32, t: Duration) -> PointerEvent;
 
+/// What to draw, in logical pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Damage {
+    /// Everything (the first frame, a new size, a buffer not drawn in a while).
+    Full,
+    /// These rectangles (none: nothing changed), at most [`MAX_DAMAGE_RECTS`], inside the viewport.
+    Rects(Vec<Rect>),
+}
+impl Damage {
+    /// Nothing changed.
+    pub fn is_empty(&self) -> bool;
+    /// `self` and `other` together, within `viewport`.
+    pub fn union(&self, other: &Damage, viewport: Size) -> Damage;
+}
+
+/// Damage of the last frames, for a host drawing into several buffers.
+#[derive(Debug)]
+pub struct DamageHistory { /* private fields */ }
+impl DamageHistory {
+    /// Keep the damage of the last `keep` frames.
+    pub fn new(keep: usize) -> Self;
+    /// A frame's damage.
+    pub fn push(&mut self, damage: Damage);
+    /// Forget everything: every buffer is drawn whole next.
+    pub fn clear(&mut self);
+    /// What a buffer last drawn `age` frames ago (1: the last frame) needs, the frame now included, within `viewport`.
+    pub fn since(&self, age: Option<usize>, viewport: Size) -> Damage;
+}
+
+/// Compares each frame's scene with the last (see the module docs).
+#[derive(Debug, Default)]
+pub struct DamageTracker { /* private fields */ }
+impl DamageTracker {
+    /// A tracker with no frame yet: the first is [`Damage::Full`].
+    pub fn new() -> Self;
+    /// Forget the last frame: the next is [`Damage::Full`].
+    pub fn reset(&mut self);
+    /// What `scene` changed against the last scene given, in a viewport of `viewport`; `changed` says which pictures are new since then.
+    pub fn damage(
+        &mut self,
+        scene: &Scene,
+        viewport: Size,
+        changed: impl Fn(SurfaceId) -> bool,
+    ) -> Damage;
+}
+
+/// The most rectangles a [`Damage`] has: past it the closest are merged.
+pub const MAX_DAMAGE_RECTS: usize = 4;
+
 /// An element: layout style, visuals, handlers and children.
 #[derive(Debug)]
 pub struct Element { /* private fields */ }
