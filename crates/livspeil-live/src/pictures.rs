@@ -262,12 +262,15 @@ impl Store {
         self.sizes.insert(window, size) != Some(size)
     }
 
-    /// Accept the new surface-tree boundary while the producer is still
-    /// emitting the compatibility one-part form. A multi-part frame is
-    /// rejected deliberately rather than being flattened and losing child
-    /// ordering or lifetime information.
+    /// Accept the compatibility one-part surface-tree boundary. A valid
+    /// multi-part frame is returned intact until the renderer can consume
+    /// its ordering and offsets; it is never flattened or silently dropped.
     pub(crate) fn set_frame(&mut self, window: WindowId, frame: SurfaceFrame) -> bool {
-        if frame.validate().is_err() || !frame.is_root_only() {
+        if frame.validate().is_err() {
+            return false;
+        }
+        if !frame.is_root_only() {
+            self.send(ToFloor::SurfaceFrameDone { window, frame });
             return false;
         }
         let Some(part) = frame.parts.into_iter().next() else {
