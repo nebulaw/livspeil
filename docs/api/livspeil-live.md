@@ -688,6 +688,8 @@ pub struct SessionInput { /* private fields */ }
 impl SessionInput {
     /// Create an adapter for a physical screen size in logical pixels.
     pub fn new(viewport: Size) -> Self;
+    /// How the app holds the pointer now ([`App::pointer_grab`](livspeil_ui_core::App::pointer_grab)): held, motion goes raw too; locked, the pointer does not move.
+    pub fn set_grab(&mut self, grab: PointerGrab);
     /// Change the desktop coordinate space, retaining the pointer in bounds.
     pub fn set_viewport(&mut self, viewport: Size);
     /// The current pointer position in logical pixels.
