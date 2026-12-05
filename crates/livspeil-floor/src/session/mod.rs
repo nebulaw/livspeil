@@ -144,6 +144,10 @@ pub struct Screen {
     pub size_mm: Option<(u32, u32)>,
     /// The mode's refresh in millihertz.
     pub refresh_mhz: u32,
+    /// The cursor plane's size in pixels, when the screen has one Live
+    /// may put the pointer on ([`ToSession::CursorImage`]); `None`: Live
+    /// draws the pointer into its frames.
+    pub cursor: Option<(u32, u32)>,
     /// DRM format of every buffer.
     pub format: u32,
     /// DRM format modifier of every buffer.
@@ -173,6 +177,19 @@ pub enum ToSession {
         /// The buffer.
         buffer: usize,
     },
+    /// The pointer's picture for the cursor plane: `size` pixels (the
+    /// plane's, [`Screen::cursor`]) in ARGB8888 (B, G, R, A bytes,
+    /// premultiplied), row by row, the pointer's tip at `hotspot`.
+    CursorImage {
+        /// The pixels.
+        pixels: Vec<u8>,
+        /// Width and height.
+        size: (u32, u32),
+        /// The tip, from the top left.
+        hotspot: (i32, i32),
+    },
+    /// Where the pointer is on the screen, in pixels; `None` hides it.
+    CursorAt(Option<(i32, i32)>),
     /// Give the screen up and stop.
     Shutdown,
 }
@@ -371,16 +388,29 @@ pub enum Step {
     Free(usize),
     /// `buffer` is on the screen now: tell Live, with the vblank.
     Shown(usize),
+    /// Commit the cursor plane alone (it moved or changed, and no flip
+    /// is coming to carry it), with an event.
+    Cursor,
 }
 
 /// The scanout buffers of one screen: which Live holds, which waits,
-/// which flips and which is shown. Pure: the backend does the steps.
+/// which flips and which is shown, and the cursor's commits. Pure: the
+/// backend does the steps.
+///
+/// Every flip carries the cursor plane as it is then; a cursor change
+/// with no flip coming goes in a commit of its own ([`Step::Cursor`]).
+/// One commit is in flight at a time: a present waits behind a cursor
+/// commit as behind a flip, and a cursor change behind either.
 #[derive(Clone, Debug)]
 pub struct Flips {
     held: Vec<Held>,
     ready: Option<usize>,
     active: bool,
     modeset: bool,
+    /// A cursor-only commit is in flight.
+    cursor: bool,
+    /// The cursor changed since the last commit that carried it.
+    cursor_dirty: bool,
 }
 
 /// [`Flips::present`] of a buffer Live does not hold.
@@ -396,6 +426,8 @@ impl Flips {
             ready: None,
             active: true,
             modeset: true,
+            cursor: false,
+            cursor_dirty: false,
         }
     }
 
@@ -415,10 +447,53 @@ impl Flips {
         self.held.iter().position(|h| *h == Held::Flipping)
     }
 
+    /// A commit is in flight: a flip or a cursor commit.
+    fn busy(&self) -> bool {
+        self.cursor || self.flipping().is_some()
+    }
+
     fn start(&mut self, buffer: usize) -> Step {
         self.held[buffer] = Held::Flipping;
+        // The flip carries the cursor as it is.
+        self.cursor_dirty = false;
         let modeset = std::mem::take(&mut self.modeset);
         Step::Flip { buffer, modeset }
+    }
+
+    /// After a commit ended or failed: the waiting buffer flips, else a
+    /// cursor change waiting goes alone.
+    fn next(&mut self) -> Option<Step> {
+        if let Some(next) = self.ready.take() {
+            return Some(self.start(next));
+        }
+        if self.cursor_dirty && self.active && !self.modeset {
+            self.cursor_dirty = false;
+            self.cursor = true;
+            return Some(Step::Cursor);
+        }
+        None
+    }
+
+    /// The cursor moved or changed. It goes now in a commit of its own
+    /// when nothing is in flight and a frame is shown; else with the next
+    /// commit (a flip carries it; the mode is set with a frame).
+    pub fn cursor_changed(&mut self) -> Vec<Step> {
+        self.cursor_dirty = true;
+        if self.busy() {
+            return Vec::new();
+        }
+        self.next().into_iter().collect()
+    }
+
+    /// The driver refused a cursor-only commit: it is dropped (the next
+    /// change tries again), and a waiting buffer flips.
+    pub fn cursor_failed(&mut self) -> Vec<Step> {
+        if !self.cursor {
+            return Vec::new();
+        }
+        self.cursor = false;
+        self.cursor_dirty = false;
+        self.next().into_iter().collect()
     }
 
     /// Live presents `buffer`. While paused it goes straight back to
@@ -435,7 +510,7 @@ impl Flips {
         if !self.active {
             return Ok(vec![Step::Free(buffer)]);
         }
-        if self.flipping().is_some() {
+        if self.busy() {
             let mut steps = Vec::new();
             if let Some(old) = self.ready.replace(buffer) {
                 self.held[old] = Held::Live;
@@ -447,10 +522,14 @@ impl Flips {
         Ok(vec![self.start(buffer)])
     }
 
-    /// The flip in progress ended (its vblank came): its buffer is shown,
-    /// the one shown before is Live's, and a waiting one flips.
+    /// The commit in flight ended (its vblank came). A flip's buffer is
+    /// shown and the one shown before is Live's; then a waiting buffer
+    /// flips, or a cursor change waiting goes.
     pub fn flipped(&mut self) -> Vec<Step> {
         let Some(new) = self.flipping() else {
+            if std::mem::take(&mut self.cursor) {
+                return self.next().into_iter().collect();
+            }
             return Vec::new();
         };
         let mut steps = Vec::new();
@@ -460,9 +539,7 @@ impl Flips {
         }
         self.held[new] = Held::Shown;
         steps.push(Step::Shown(new));
-        if let Some(next) = self.ready.take() {
-            steps.push(self.start(next));
-        }
+        steps.extend(self.next());
         steps
     }
 
@@ -476,9 +553,7 @@ impl Flips {
         self.held[buffer] = Held::Live;
         self.modeset |= modeset;
         let mut steps = vec![Step::Free(buffer)];
-        if let Some(next) = self.ready.take() {
-            steps.push(self.start(next));
-        }
+        steps.extend(self.next());
         steps
     }
 
@@ -488,6 +563,9 @@ impl Flips {
         self.active = false;
         self.modeset = true;
         self.ready = None;
+        // The modeset after the pause carries the cursor.
+        self.cursor = false;
+        self.cursor_dirty = false;
         let mut steps = Vec::new();
         for (i, h) in self.held.iter_mut().enumerate() {
             if *h != Held::Live {
@@ -733,5 +811,69 @@ mod tests {
                 modeset: true
             }])
         );
+    }
+
+    #[test]
+    fn t19_the_cursor_rides_on_flips_or_goes_alone() {
+        use Step::*;
+        let mut f = Flips::new(3);
+        // Nothing shown yet: the mode is set with a frame, which carries it.
+        assert!(f.cursor_changed().is_empty());
+        assert_eq!(
+            f.present(0).unwrap(),
+            vec![Flip {
+                buffer: 0,
+                modeset: true
+            }]
+        );
+        // A change during a flip waits; the flip ending sends it.
+        assert!(f.cursor_changed().is_empty());
+        assert_eq!(f.flipped(), vec![Shown(0), Cursor]);
+        // A present during the cursor commit waits behind it.
+        assert_eq!(f.present(1).unwrap(), vec![]);
+        assert_eq!(f.held(1), Some(Held::Ready));
+        assert_eq!(
+            f.flipped(),
+            vec![Flip {
+                buffer: 1,
+                modeset: false
+            }]
+        );
+        // A change while a frame waits goes with that frame, not alone.
+        assert!(f.cursor_changed().is_empty());
+        assert_eq!(f.present(2).unwrap(), vec![]);
+        assert_eq!(
+            f.flipped(),
+            vec![
+                Free(0),
+                Shown(1),
+                Flip {
+                    buffer: 2,
+                    modeset: false
+                }
+            ]
+        );
+        assert_eq!(
+            f.flipped(),
+            vec![Free(1), Shown(2)],
+            "carried: no cursor commit"
+        );
+        // Idle: a change goes at once; a refused one is dropped.
+        assert_eq!(f.cursor_changed(), vec![Cursor]);
+        assert!(f.cursor_changed().is_empty(), "one in flight");
+        assert_eq!(f.cursor_failed(), vec![]);
+        assert_eq!(f.cursor_changed(), vec![Cursor]);
+        // A pause drops it; after it the modeset carries the cursor.
+        f.pause();
+        f.resume();
+        assert!(f.cursor_changed().is_empty());
+        assert_eq!(
+            f.present(0).unwrap(),
+            vec![Flip {
+                buffer: 0,
+                modeset: true
+            }]
+        );
+        assert_eq!(f.flipped(), vec![Shown(0)]);
     }
 }

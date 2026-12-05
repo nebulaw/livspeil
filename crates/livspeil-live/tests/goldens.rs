@@ -384,3 +384,31 @@ fn t41_super_shift_q_leaves_the_seat_only() {
     nested.h.run_until_idle(100);
     assert!(!nested.m.live.read(&nested.h.app).quit_requested());
 }
+
+#[test]
+fn t47_cursor_plane_picture() {
+    // The arrow the cursor plane shows at scale 2, over mid-grey (the
+    // plane's pixels are premultiplied: grey shows where it is clear).
+    let app = App::new();
+    let colors = *app.theme().colors();
+    let (pixels, hotspot) =
+        livspeil_live::pointer::cursor_image(2.0, colors.surface[0], colors.text_primary, (64, 64))
+            .expect("fits a 64-pixel plane");
+    assert_eq!(hotspot, (6, 3));
+    let mut image = livspeil_ui_render::RgbaImage::new(64, 64);
+    for (out, p) in image.data.chunks_mut(4).zip(pixels.chunks(4)) {
+        let under = 128.0 * (1.0 - f32::from(p[3]) / 255.0);
+        // B, G, R, A to R, G, B, A.
+        for (o, c) in out.iter_mut().zip([p[2], p[1], p[0]]) {
+            *o = (f32::from(c) + under).round().min(255.0) as u8;
+        }
+        out[3] = 255;
+    }
+    let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/seat-cursor.png");
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        write_png(&golden, &image).unwrap();
+        return;
+    }
+    let expected = read_png(&golden).unwrap_or_else(|e| panic!("{e}"));
+    assert!(compare(&image, &expected, Tolerance::CPU).passed);
+}

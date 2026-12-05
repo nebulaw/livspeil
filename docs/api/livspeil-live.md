@@ -53,6 +53,8 @@ pub struct Mounted {
     pub launcher: Launcher,
     /// The desktop's toasts (notices, the release offer).
     pub toasts: livspeil_ui_core::View<livspeil_ui_widgets::Toasts>,
+    /// On the seat, the view that draws the pointer (notified when the cursor plane takes it over).
+    pub pointer: Option<livspeil_ui_core::EntityId>,
 }
 
 /// Make `live` the app's root view, with the desktop's keys added to the keymap.
@@ -282,6 +284,10 @@ pub struct Live { /* private fields */ }
 impl Live {
     /// An empty desktop over `area`.
     pub fn new(area: Rect) -> Self;
+    /// The seat's cursor plane shows the pointer: Live draws no arrow.
+    pub fn hardware_pointer(&self) -> bool;
+    /// The cursor plane shows the pointer, or no longer does.
+    pub fn set_hardware_pointer(&mut self, on: bool);
     /// The person asked to leave the session (mod+Shift+Q on the seat): the session host ends, the apps with it.
     pub fn quit_requested(&self) -> bool;
     /// The desktop, to read.
@@ -454,6 +460,21 @@ pub fn serve(
     spawn: &[String],
     wake: impl Fn() + Send + Sync + 'static,
 ) -> Result<(Nested, Children), String>;
+```
+
+## `pointer`
+
+```rust
+/// The arrow's size, in logical pixels.
+pub const POINTER_SIZE: f32 = 24.0;
+
+/// The arrow for a cursor plane of `size` pixels at `scale`: ARGB8888 pixels (B, G, R, A bytes, premultiplied) with the arrow at the top left, `edge` under `fill` as the view draws them, and the tip.
+pub fn cursor_image(
+    scale: f32,
+    edge: Color,
+    fill: Color,
+    size: (u32, u32),
+) -> Option<(Vec<u8>, (i32, i32))>;
 ```
 
 ## `releases`

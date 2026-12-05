@@ -25,13 +25,15 @@
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use livspeil_floor::session::{FromSession, SessionOutput};
-use livspeil_ui_core::{App, FrameScheduler};
+use livspeil_floor::session::{FromSession, SessionOutput, ToSession};
+use livspeil_ui_core::{App, EntityId, FrameScheduler, Model, PointerGrab};
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource, wgpu};
 use livspeil_ui_layout::Size;
 
+use crate::Live;
 use crate::nested::serve;
 use crate::nested::server::ServerOptions;
+use crate::pointer;
 use crate::seat::SeatOptions;
 use crate::session::{SessionScreen, targets};
 use crate::session_gpu::SessionGpu;
@@ -102,7 +104,7 @@ pub fn run<R: SceneRenderer>(
         let _ = session_wake.send(());
     })
     .map_err(|e| format!("cannot start the session output: {e}"))?;
-    let live = mounted.live;
+    let (live, pointer_view) = (mounted.live, mounted.pointer);
     #[allow(clippy::cast_possible_truncation)]
     let server = ServerOptions {
         output: (size.0 as i32, size.1 as i32),
@@ -124,6 +126,7 @@ pub fn run<R: SceneRenderer>(
         screen: None,
         seat,
         scale: 1.0,
+        cursor: None,
     };
 
     loop {
@@ -150,7 +153,13 @@ pub fn run<R: SceneRenderer>(
         while let Ok(message) = messages.try_recv() {
             pacing.message(&message);
             let attach = matches!(message, FromSession::Gpu { .. }) && st.gpu.is_none();
-            st.handle(message, &sender, &mut app, start.elapsed())?;
+            st.handle(
+                message,
+                &sender,
+                &mut app,
+                start.elapsed(),
+                (live, pointer_view),
+            )?;
             if attach && let Some(gpu) = &st.gpu {
                 // Apps draw on this GPU: the Floor offers what it imports,
                 // then the programs asked for start.
@@ -160,6 +169,7 @@ pub fn run<R: SceneRenderer>(
         for event in st.input.repeats(start.elapsed()) {
             app.dispatch(event);
         }
+        st.move_cursor(&app, &sender);
         nested.pump(&mut app);
         if live.read(&app).quit_requested() {
             // Back to the console: the seat and the apps go as this
@@ -207,9 +217,31 @@ struct State {
     seat: SeatOptions,
     /// The screen's scale: physical pixels per logical one.
     scale: f32,
+    /// The cursor plane shows the pointer: where it was last told to be.
+    cursor: Option<Option<(i32, i32)>>,
 }
 
 impl State {
+    /// Tell the Floor where the pointer is, when the cursor plane shows
+    /// it and it moved (hidden while an app locks it).
+    fn move_cursor(&mut self, app: &App, sender: &livspeil_floor::session::SessionSender) {
+        let Some(last) = self.cursor else {
+            return;
+        };
+        #[allow(clippy::cast_possible_truncation)]
+        let at = (app.pointer_grab() != PointerGrab::Locked).then(|| {
+            let p = self.input.pointer();
+            (
+                (p.x * self.scale).round() as i32,
+                (p.y * self.scale).round() as i32,
+            )
+        });
+        if at != last {
+            self.cursor = Some(at);
+            sender.send(ToSession::CursorAt(at));
+        }
+    }
+
     /// Take in one of the session's messages at host time `now`.
     fn handle(
         &mut self,
@@ -217,6 +249,7 @@ impl State {
         sender: &livspeil_floor::session::SessionSender,
         app: &mut App,
         now: Duration,
+        (live, pointer_view): (Model<Live>, Option<EntityId>),
     ) -> Result<(), String> {
         let State {
             scheduler,
@@ -225,6 +258,7 @@ impl State {
             screen,
             seat,
             scale,
+            cursor,
         } = self;
         match message {
             FromSession::Gpu { render_node } => {
@@ -258,6 +292,26 @@ impl State {
                 );
                 app.set_viewport(size);
                 input.set_viewport(size);
+                // The pointer on the cursor plane, when there is one and
+                // the arrow fits it: moves then draw nothing.
+                let colors = *app.theme().colors();
+                let image = screen_info.cursor.and_then(|plane| {
+                    pointer::cursor_image(*scale, colors.surface[0], colors.text_primary, plane)
+                        .map(|(pixels, hotspot)| (pixels, plane, hotspot))
+                });
+                let hardware = image.is_some();
+                if let Some((pixels, size, hotspot)) = image {
+                    sender.send(ToSession::CursorImage {
+                        pixels,
+                        size,
+                        hotspot,
+                    });
+                }
+                *cursor = hardware.then_some(None);
+                live.update(app, |l, _| l.set_hardware_pointer(hardware));
+                if let Some(view) = pointer_view {
+                    app.notify(view);
+                }
                 if screen_info.refresh_mhz > 0 {
                     let micros = 1_000_000_000 / u64::from(screen_info.refresh_mhz);
                     scheduler.set_interval(Duration::from_micros(micros));

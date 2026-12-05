@@ -1349,6 +1349,8 @@ pub struct Screen {
     pub size_mm: Option<(u32, u32)>,
     /// The mode's refresh in millihertz.
     pub refresh_mhz: u32,
+    /// The cursor plane's size in pixels, when the screen has one Live may put the pointer on ([`ToSession::CursorImage`]); `None`: Live draws the pointer into its frames.
+    pub cursor: Option<(u32, u32)>,
     /// DRM format of every buffer.
     pub format: u32,
     /// DRM format modifier of every buffer.
@@ -1374,6 +1376,17 @@ pub enum ToSession {
         /// The buffer.
         buffer: usize,
     },
+    /// The pointer's picture for the cursor plane: `size` pixels (the plane's, [`Screen::cursor`]) in ARGB8888 (B, G, R, A bytes, premultiplied), row by row, the pointer's tip at `hotspot`.
+    CursorImage {
+        /// The pixels.
+        pixels: Vec<u8>,
+        /// Width and height.
+        size: (u32, u32),
+        /// The tip, from the top left.
+        hotspot: (i32, i32),
+    },
+    /// Where the pointer is on the screen, in pixels; `None` hides it.
+    CursorAt(Option<(i32, i32)>),
     /// Give the screen up and stop.
     Shutdown,
 }
@@ -1457,9 +1470,11 @@ pub enum Step {
     Free(usize),
     /// `buffer` is on the screen now: tell Live, with the vblank.
     Shown(usize),
+    /// Commit the cursor plane alone (it moved or changed, and no flip is coming to carry it), with an event.
+    Cursor,
 }
 
-/// The scanout buffers of one screen: which Live holds, which waits, which flips and which is shown.
+/// The scanout buffers of one screen: which Live holds, which waits, which flips and which is shown, and the cursor's commits.
 #[derive(Clone, Debug)]
 pub struct Flips { /* private fields */ }
 impl Flips {
@@ -1469,9 +1484,13 @@ impl Flips {
     pub fn held(&self, buffer: usize) -> Option<Held>;
     /// Whether the session is active (not paused).
     pub fn active(&self) -> bool;
+    /// The cursor moved or changed.
+    pub fn cursor_changed(&mut self) -> Vec<Step>;
+    /// The driver refused a cursor-only commit: it is dropped (the next change tries again), and a waiting buffer flips.
+    pub fn cursor_failed(&mut self) -> Vec<Step>;
     /// Live presents `buffer`.
     pub fn present(&mut self, buffer: usize) -> Result<Vec<Step>, NotLive>;
-    /// The flip in progress ended (its vblank came): its buffer is shown, the one shown before is Live's, and a waiting one flips.
+    /// The commit in flight ended (its vblank came).
     pub fn flipped(&mut self) -> Vec<Step>;
     /// The driver refused the flip of `buffer` (a `Step::Flip` with `modeset`): it goes back to Live, the mode is set again with the next flip when it was a modeset, and a waiting buffer flips.
     pub fn failed(&mut self, buffer: usize, modeset: bool) -> Vec<Step>;

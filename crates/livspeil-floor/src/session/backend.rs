@@ -195,6 +195,122 @@ struct Scanout {
     fb: GbmFramebuffer,
 }
 
+/// The cursor plane: two buffers (the picture changes into the one not
+/// shown), the picture's tip, and where the pointer is.
+struct Cursor {
+    plane: smithay::reexports::drm::control::plane::Handle,
+    size: (u32, u32),
+    buffers: [Scanout; 2],
+    /// The buffer with the newest picture.
+    current: usize,
+    /// A picture was given.
+    image: bool,
+    hotspot: (i32, i32),
+    /// The pointer on the screen; `None`: hidden.
+    at: Option<(i32, i32)>,
+}
+
+impl Cursor {
+    /// The cursor plane of `surface`, if it takes ARGB8888 and the driver
+    /// is atomic, with its two buffers.
+    fn new(
+        surface: &DrmSurface,
+        gbm: &GbmDevice<DrmDeviceFd>,
+        drm_fd: &DrmDeviceFd,
+        size: (u32, u32),
+    ) -> Result<Option<Cursor>, SessionError> {
+        if surface.is_legacy() {
+            return Ok(None);
+        }
+        let Some(plane) = surface.planes().cursor.iter().find(|p| {
+            p.formats
+                .iter()
+                .any(|f| f.code == Fourcc::Argb8888 && f.modifier == Modifier::Linear)
+        }) else {
+            return Ok(None);
+        };
+        let make = || -> Result<Scanout, SessionError> {
+            let bo = gbm
+                .create_buffer_object::<()>(
+                    size.0,
+                    size.1,
+                    Fourcc::Argb8888,
+                    GbmBufferFlags::CURSOR | GbmBufferFlags::WRITE,
+                )
+                .map_err(|e| ctx("GBM cursor buffer", e))?;
+            let bo = GbmBuffer::from_bo(bo, true);
+            let fb = framebuffer_from_bo(drm_fd, &bo, false)
+                .map_err(|e| ctx("cursor framebuffer", e))?;
+            Ok(Scanout { bo, fb })
+        };
+        Ok(Some(Cursor {
+            plane: plane.handle,
+            size,
+            buffers: [make()?, make()?],
+            current: 0,
+            image: false,
+            hotspot: (0, 0),
+            at: None,
+        }))
+    }
+
+    /// Take a new picture: into the buffer not shown.
+    fn set_image(
+        &mut self,
+        pixels: &[u8],
+        size: (u32, u32),
+        hotspot: (i32, i32),
+    ) -> Result<(), String> {
+        let want = u64::from(self.size.0) * u64::from(self.size.1) * 4;
+        if size != self.size || pixels.len() as u64 != want {
+            return Err(format!(
+                "a cursor of {size:?} with {} bytes, the plane is {:?}",
+                pixels.len(),
+                self.size
+            ));
+        }
+        let next = 1 - self.current;
+        self.buffers[next]
+            .bo
+            .write(pixels)
+            .map_err(|e| format!("write the cursor: {e}"))?;
+        self.current = next;
+        self.image = true;
+        self.hotspot = hotspot;
+        Ok(())
+    }
+
+    /// The plane as it is now: the picture at the pointer, or off.
+    fn state<'a>(&self) -> PlaneState<'a> {
+        let config = match self.at {
+            Some((x, y)) if self.image => {
+                let (w, h) = self.size;
+                let (wi, hi) = (
+                    i32::try_from(w).unwrap_or(i32::MAX),
+                    i32::try_from(h).unwrap_or(i32::MAX),
+                );
+                Some(PlaneConfig {
+                    src: Rectangle::from_size(Size::from((f64::from(w), f64::from(h)))),
+                    dst: Rectangle::<i32, Physical>::new(
+                        (x - self.hotspot.0, y - self.hotspot.1).into(),
+                        (wi, hi).into(),
+                    ),
+                    transform: Transform::Normal,
+                    alpha: 1.0,
+                    damage_clips: None,
+                    fb: *self.buffers[self.current].fb.as_ref(),
+                    fence: None,
+                })
+            }
+            _ => None,
+        };
+        PlaneState {
+            handle: self.plane,
+            config,
+        }
+    }
+}
+
 /// The buffers of one screen and where each is.
 struct Scanouts {
     serial: u64,
@@ -220,6 +336,8 @@ struct Output {
     refresh_mhz: u32,
     /// The primary plane's format and modifier pairs.
     plane: Vec<(u32, u64)>,
+    /// The cursor plane, when the screen has one Live may use.
+    cursor: Option<Cursor>,
     count: usize,
     serial: u64,
     outbox: Outbox,
@@ -368,6 +486,21 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
     } else {
         (None, None)
     };
+    let cursor_size = drm.cursor_size();
+    let cursor = match Cursor::new(&surface, &gbm, &drm_fd, (cursor_size.w, cursor_size.h)) {
+        Ok(Some(c)) => {
+            tracing::info!("cursor plane, {}x{}", c.size.0, c.size.1);
+            Some(c)
+        }
+        Ok(None) => {
+            tracing::info!("no cursor plane Live can use: it draws the pointer");
+            None
+        }
+        Err(e) => {
+            tracing::warn!("cursor plane: {e}; Live draws the pointer");
+            None
+        }
+    };
     let (w, h) = pick.mode.size();
     let output = Output {
         screen: None,
@@ -382,6 +515,7 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
         size_mm: pick.size_mm,
         refresh_mhz: info.refresh_mhz,
         plane,
+        cursor,
         count: options.buffers.max(2),
         serial: 0,
         outbox,
@@ -467,8 +601,44 @@ impl Output {
                     Err(e) => tracing::warn!("Live presented buffer {} it does not hold", e.0),
                 }
             }
+            ToSession::CursorImage {
+                pixels,
+                size,
+                hotspot,
+            } => {
+                let Some(cursor) = self.cursor.as_mut() else {
+                    tracing::debug!("a cursor picture, with no cursor plane");
+                    return;
+                };
+                if let Err(e) = cursor.set_image(&pixels, size, hotspot) {
+                    tracing::warn!("{e}");
+                    return;
+                }
+                self.cursor_changed();
+            }
+            ToSession::CursorAt(at) => {
+                let Some(cursor) = self.cursor.as_mut() else {
+                    return;
+                };
+                if cursor.at == at {
+                    return;
+                }
+                cursor.at = at;
+                self.cursor_changed();
+            }
             ToSession::Shutdown => self.stop = true,
         }
+    }
+
+    /// The cursor moved or changed: commit it now, or with the next
+    /// commit.
+    fn cursor_changed(&mut self) {
+        let steps = self
+            .screen
+            .as_mut()
+            .map(|s| s.flips.cursor_changed())
+            .unwrap_or_default();
+        self.steps(steps, None);
     }
 
     /// Live said what it draws into: make the screen with a layout both
@@ -596,6 +766,7 @@ impl Output {
             size: self.size,
             size_mm: self.size_mm,
             refresh_mhz: self.refresh_mhz,
+            cursor: self.cursor.as_ref().map(|c| c.size),
             format,
             modifier,
             buffers: planes,
@@ -655,16 +826,29 @@ impl Output {
                     let Some(scanout) = screen.buffers.get(buffer) else {
                         continue;
                     };
-                    let plane = self.plane_state(scanout);
+                    // Every flip carries the cursor as it is.
+                    let planes = std::iter::once(self.plane_state(scanout))
+                        .chain(self.cursor.as_ref().map(Cursor::state));
                     let done = if modeset {
-                        self.surface.commit([plane], true)
+                        self.surface.commit(planes, true)
                     } else {
-                        self.surface.page_flip([plane], true)
+                        self.surface.page_flip(planes, true)
                     };
                     if let Err(e) = done {
                         tracing::warn!("flip of buffer {buffer} (modeset {modeset}): {e}");
                         if let Some(s) = self.screen.as_mut() {
                             queue.extend(s.flips.failed(buffer, modeset));
+                        }
+                    }
+                }
+                Step::Cursor => {
+                    let Some(cursor) = self.cursor.as_ref() else {
+                        continue;
+                    };
+                    if let Err(e) = self.surface.page_flip([cursor.state()], true) {
+                        tracing::warn!("cursor commit: {e}");
+                        if let Some(s) = self.screen.as_mut() {
+                            queue.extend(s.flips.cursor_failed());
                         }
                     }
                 }

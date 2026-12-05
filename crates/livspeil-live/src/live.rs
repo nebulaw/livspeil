@@ -44,6 +44,8 @@ pub struct Live {
     overlays: Vec<Overlay>,
     /// Asked to leave the session.
     quit: bool,
+    /// The seat's cursor plane shows the pointer.
+    hardware_pointer: bool,
 }
 
 /// A client's overlay: a surface of its own above every window, with no
@@ -171,7 +173,19 @@ impl Live {
             configured: HashMap::new(),
             focus: None,
             quit: false,
+            hardware_pointer: false,
         }
+    }
+
+    /// The seat's cursor plane shows the pointer: Live draws no arrow.
+    #[must_use]
+    pub fn hardware_pointer(&self) -> bool {
+        self.hardware_pointer
+    }
+
+    /// The cursor plane shows the pointer, or no longer does.
+    pub fn set_hardware_pointer(&mut self, on: bool) {
+        self.hardware_pointer = on;
     }
 
     /// The person asked to leave the session (mod+Shift+Q on the seat):
