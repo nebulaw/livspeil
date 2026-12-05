@@ -81,6 +81,9 @@ pub struct Store {
     surfaces: HashMap<WindowId, SurfaceId>,
     /// GPU buffers to show, by window, not drawn yet.
     gpu: HashMap<WindowId, GpuBuffer>,
+    /// Multi-part frames waiting for renderer migration. They remain owned
+    /// until the window is queried, then are returned intact.
+    frames: HashMap<WindowId, SurfaceFrame>,
     /// Planes of GPU buffers not imported yet, by buffer number.
     planes: HashMap<u64, DmabufPlane>,
     /// The GPU buffer each window shows as it is (not copied): its
@@ -108,6 +111,7 @@ impl Store {
             sizes: HashMap::new(),
             surfaces: HashMap::new(),
             gpu: HashMap::new(),
+            frames: HashMap::new(),
             planes: HashMap::new(),
             showing: HashMap::new(),
             queue: None,
@@ -270,8 +274,20 @@ impl Store {
             return false;
         }
         if !frame.is_root_only() {
-            self.send(ToFloor::SurfaceFrameDone { window, frame });
+            self.known.insert(window);
+            if let Some(previous) = self.frames.insert(window, frame) {
+                self.send(ToFloor::SurfaceFrameDone {
+                    window,
+                    frame: previous,
+                });
+            }
             return false;
+        }
+        if let Some(previous) = self.frames.remove(&window) {
+            self.send(ToFloor::SurfaceFrameDone {
+                window,
+                frame: previous,
+            });
         }
         let Some(part) = frame.parts.into_iter().next() else {
             return false;
@@ -302,6 +318,9 @@ impl Store {
         self.sizes.remove(&window);
         self.surfaces.remove(&window);
         self.fresh.remove(&window);
+        if let Some(frame) = self.frames.remove(&window) {
+            self.send(ToFloor::SurfaceFrameDone { window, frame });
+        }
         if let Some(buffer) = self.gpu.remove(&window) {
             self.let_go(window, &buffer);
         }
@@ -331,6 +350,17 @@ impl Store {
     /// taken for that frame, if one was, goes back to the Floor.
     pub fn shown(&self, window: WindowId, picture: Option<Picture>) {
         self.floor.send(ToFloor::FrameDone { window, picture });
+    }
+
+    /// Take a pending multi-part frame when the host asks for this window.
+    pub(crate) fn take_frame(&mut self, window: WindowId) -> Option<SurfaceFrame> {
+        self.frames.remove(&window)
+    }
+
+    /// Return a frame consumed by the migration boundary. The current
+    /// renderer keeps the window's previous texture until composition exists.
+    pub(crate) fn shown_frame(&self, window: WindowId, frame: SurfaceFrame) {
+        self.floor.send(ToFloor::SurfaceFrameDone { window, frame });
     }
 
     /// Ask the Floor for the pictures of every window that has none
@@ -470,7 +500,9 @@ impl Pictures {
     pub fn changed(&self, surface: livspeil_ui_core::SurfaceId) -> bool {
         let window = WindowId(surface.0);
         let store = self.store.borrow();
-        store.waiting(window).is_some() || store.gpu_waiting(window).is_some()
+        store.waiting(window).is_some()
+            || store.gpu_waiting(window).is_some()
+            || store.frames.contains_key(&window)
     }
 
     pub(crate) fn new(store: Rc<RefCell<Store>>) -> Self {
@@ -912,6 +944,9 @@ impl SurfaceSource for Pictures {
         // for windows still laid out (a closed one during its close
         // animation), so the last window closed lets go too.
         self.tidy();
+        if let Some(frame) = self.store.borrow_mut().take_frame(window) {
+            self.store.borrow().shown_frame(window, frame);
+        }
         let (fresh, gpu) = {
             let mut store = self.store.borrow_mut();
             if !store.has(window) {
