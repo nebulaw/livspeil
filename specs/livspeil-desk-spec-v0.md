@@ -58,6 +58,11 @@ How Live runs (D86, D87, D89). One desktop, one model, one Shell and
 frame, one renderer (Livspeil UI); only where clients come from and
 where pixels go differ:
 
+The complete protocol and platform mapping is in
+[`docs/desktop-protocols.md`](../docs/desktop-protocols.md). In particular,
+the session protocol layer is built and headless-tested, but
+`livspeil wake --session` is not yet wired into the command.
+
 | Way | Command | Platform | Clients | Draws to |
 |---|---|---|---|---|
 | Augmented | `livspeil wake` | macOS, Linux | Sample clients in process (`Blank`), with Live's layers | A window |

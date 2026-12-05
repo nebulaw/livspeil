@@ -222,6 +222,12 @@ The `CLA` workflow stayed on.
 ## Live Mode: open items
 Where nested Live (`livspeil wake --nested`, D86 to D92) stands, so that nothing found while building it is lost. Details: `docs/app-pictures.md` (how app pictures reach the screen, compared with Hyprland), `specs/livspeil-desk-spec-v0.md` (slices N1, N1b, N2, N2b, N3), `docs/desk-test-plan.md` (rows M and N).
 
+The protocol and platform boundaries for augmented, nested and session Live
+are recorded in `docs/desktop-protocols.md`. That document also records the
+important current distinction: the session backend and its internal message
+protocol are implemented and headless-tested, while the `--session` command
+path and real seat/modeset run are still pending.
+
 **Waiting for the owner to try in a real window** (rows of `docs/desk-test-plan.md`):
 - M39 to M41, the picture path (D90): CPU use while typing in foot, resizing alacritty fast, a monitor at scale 1.5 (optional).
 - M42 to M44, GPU apps (D91): alacritty's CPU use in `top`, `vkcube --wsi wayland` naming the NVIDIA GPU, `gtk4-demo` drawing on the GPU and resizing.
