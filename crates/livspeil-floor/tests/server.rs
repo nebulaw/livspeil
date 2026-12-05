@@ -1769,3 +1769,67 @@ fn n73_fullscreen_asked_before_the_window_maps_is_told_after_it_opens() {
         .position(|m| matches!(m, FromFloor::Fullscreen { .. }));
     assert!(opened < at, "after it opened: {:?}", fx.log);
 }
+
+/// The protocols a client sees, by interface name (and version).
+fn advertised(server: &Server) -> Vec<(String, u32)> {
+    use wayland_client::globals::{GlobalListContents, registry_queue_init};
+    use wayland_client::protocol::wl_registry::{self, WlRegistry};
+    struct State;
+    impl wayland_client::Dispatch<WlRegistry, GlobalListContents> for State {
+        fn event(
+            _: &mut Self,
+            _: &WlRegistry,
+            _: wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &wayland_client::QueueHandle<Self>,
+        ) {
+        }
+    }
+    let (ours, theirs) = UnixStream::pair().expect("socket pair");
+    server.send(ToFloor::AddClient(ours));
+    let conn = Connection::from_socket(theirs).expect("connection");
+    let (globals, _queue) = registry_queue_init::<State>(&conn).expect("globals");
+    let mut list: Vec<(String, u32)> = globals
+        .contents()
+        .clone_list()
+        .into_iter()
+        .map(|g| (g.interface, g.version))
+        .collect();
+    list.sort();
+    list.dedup();
+    list
+}
+
+/// N78: the globals advertised are those `docs/desktop-protocols.md`
+/// lists ("What apps need"), so the list of what apps get cannot drift.
+#[test]
+fn n78_the_globals_are_the_documented_ones() {
+    let doc = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/desktop-protocols.md"
+    ))
+    .expect("the protocols doc");
+    let block = doc
+        .split("```globals\n")
+        .nth(1)
+        .and_then(|rest| rest.split("```").next())
+        .expect("a globals block");
+    let mut documented = Vec::new();
+    let mut elsewhere = Vec::new();
+    for line in block.lines().filter(|l| !l.trim().is_empty()) {
+        let (name, version) = line.split_once(' ').expect("interface and version");
+        match version.parse::<u32>() {
+            Ok(v) => documented.push((name.to_owned(), v)),
+            Err(_) => elsewhere.push(name.to_owned()),
+        }
+    }
+    documented.sort();
+    let (server, _rx) = server();
+    let seen = advertised(&server);
+    assert_eq!(seen, documented, "update the doc's globals block");
+    // Those only with a GPU or to Xwayland are not given here.
+    for name in elsewhere {
+        assert!(seen.iter().all(|(n, _)| *n != name), "{name} is advertised");
+    }
+}
