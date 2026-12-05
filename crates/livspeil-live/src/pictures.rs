@@ -440,6 +440,19 @@ impl Store {
         self.floor.send(ToFloor::SurfaceFrameDone { window, frame });
     }
 
+    /// Return a frame only after submitted GPU work has completed. This is
+    /// required for frames containing DMA-BUF parts; SHM-only frames may use
+    /// [`Store::shown_frame`] after their CPU pixels have been copied.
+    pub(crate) fn shown_frame_after_gpu(&self, window: WindowId, frame: SurfaceFrame) {
+        let message = ToFloor::SurfaceFrameDone { window, frame };
+        let Some(queue) = &self.queue else {
+            self.floor.send(message);
+            return;
+        };
+        let floor = self.floor.clone();
+        queue.on_submitted_work_done(move || floor.send(message));
+    }
+
     /// Ask the Floor for the pictures of every window that has none
     /// waiting (the textures were lost).
     pub(crate) fn resend_all(&self) {
@@ -1096,7 +1109,15 @@ impl SurfaceSource for Pictures {
             }
             let composed = store.take_frame(window).and_then(|frame| {
                 let composed = store.compose_shm_frame(window, &frame);
-                store.shown_frame(window, frame);
+                if frame
+                    .parts
+                    .iter()
+                    .any(|part| matches!(&part.content, SurfaceContent::Buffer(_)))
+                {
+                    store.shown_frame_after_gpu(window, frame);
+                } else {
+                    store.shown_frame(window, frame);
+                }
                 composed
             });
             let fresh = composed.is_none().then(|| store.take(window)).flatten();
