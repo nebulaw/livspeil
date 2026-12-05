@@ -162,6 +162,14 @@ pub enum FromFloor {
         /// The picture.
         picture: Picture,
     },
+    /// A complete surface-tree snapshot. The single-part form is equivalent
+    /// to [`FromFloor::Picture`]; multi-part frames are used for subsurfaces.
+    Frame {
+        /// The toplevel window.
+        window: WindowId,
+        /// The immutable tree snapshot.
+        frame: SurfaceFrame,
+    },
     /// A window committed a GPU buffer (DMA-BUF): show it. That commit
     /// holds the buffer until Live gives it back with
     /// [`ToFloor::Release`] (its id and commit number); the plane comes

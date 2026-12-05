@@ -350,6 +350,17 @@ impl Nested {
                 }
                 app.request_frame();
             }
+            FromFloor::Frame { window, frame } => {
+                let resized = self.store.borrow_mut().set_frame(window, frame);
+                let surface = self.store.borrow().surface(window);
+                if let (true, Some(surface)) = (resized, surface) {
+                    self.live.update(app, |l, cx| {
+                        l.redraw(surface);
+                        cx.notify();
+                    });
+                }
+                app.request_frame();
+            }
             FromFloor::Opened { window, client, .. } => {
                 self.owners.insert(window, client);
                 if self.route(app, client).is_none() {
@@ -747,6 +758,7 @@ impl Client for Wayland {
                     }
                 }
                 FromFloor::Picture { .. }
+                | FromFloor::Frame { .. }
                 | FromFloor::Buffer { .. }
                 | FromFloor::Forget(_)
                 | FromFloor::Pointer { .. }
