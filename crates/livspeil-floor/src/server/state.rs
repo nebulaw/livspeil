@@ -1121,9 +1121,9 @@ impl ServerState {
         let Some(focus) = self
             .window(window)
             .filter(|w| !w.overlay)
-            .and_then(|w| match &w.shell {
-                Shell::Xdg(t) => Some(Focus::Surface(t.wl_surface().clone())),
-                Shell::X11(x) => Some(Focus::X11(x.clone())),
+            .map(|w| match &w.shell {
+                Shell::Xdg(t) => Focus::Surface(t.wl_surface().clone()),
+                Shell::X11(x) => Focus::X11(x.clone()),
             })
         else {
             return;
