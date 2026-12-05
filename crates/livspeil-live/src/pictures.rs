@@ -363,6 +363,15 @@ impl std::fmt::Debug for Pictures {
 }
 
 impl Pictures {
+    /// Whether `surface` has a new picture waiting (its client drew since
+    /// the last frame took one): where it shows is damaged.
+    #[must_use]
+    pub fn changed(&self, surface: livspeil_ui_core::SurfaceId) -> bool {
+        let window = WindowId(surface.0);
+        let store = self.store.borrow();
+        store.waiting(window).is_some() || store.gpu_waiting(window).is_some()
+    }
+
     pub(crate) fn new(store: Rc<RefCell<Store>>) -> Self {
         Pictures {
             store,

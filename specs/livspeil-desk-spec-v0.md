@@ -709,7 +709,29 @@ One piece of work each, on `main` when the checks pass.
     pause drops it and the modeset after it carries the cursor. Without
     a cursor plane (legacy drivers, none, or an arrow larger than the
     plane, scale 3 on a 64-pixel plane) Live draws the arrow as before.
-  - Not yet: damage, direct scanout, VRR.
+  - Damage: Live compares each frame's scene with the one before
+    (`livspeil_ui_core::DamageTracker`). Items are matched by element,
+    kind and order within it; one that is new, gone or changed (its
+    drawing, transform, opacity or clip), or that moved in the paint
+    order (a raise: the longest run kept in order stays), damages its
+    old and new bounds, which are generous (shadows by their spread and
+    twice their blur, text by half its size, one pixel more for
+    antialiasing); an app picture that changed damages where it shows.
+    A damaged place under a blurred backdrop grows to the backdrop's
+    zone (its rect grown by 4 times the blur and 4), and that zone's
+    damage reaches whatever it covers, until nothing grows. The
+    rectangles are merged down to 4 (`MAX_DAMAGE_RECTS`). The screen's
+    buffers keep what they show: a buffer is drawn only inside the
+    damage of every frame since it was last drawn (`DamageHistory`, 8
+    frames; older, or never drawn, is drawn whole), over what it holds,
+    with scissors (`Renderer::render_damaged`; the frame begins with an
+    opaque cover of the clear colour instead of a clear;
+    `SceneRenderer::render_damaged`). No damage: nothing is drawn or
+    flipped. A new screen, a new scale, or the seat coming back draws
+    every buffer whole first. A frame whose backdrops would blur through
+    an offscreen texture is drawn whole. The driver is not told the
+    damage (`FB_DAMAGE_CLIPS`) yet.
+  - Not yet: direct scanout, VRR.
 
 - **T2: the session host.** Built (2026-12-05), tested headless, not
   run on a real seat yet. The Floor reads input through the seat

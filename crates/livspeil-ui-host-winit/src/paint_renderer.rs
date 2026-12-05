@@ -184,6 +184,66 @@ impl SceneRenderer for PaintRenderer {
         scene: &Scene,
         pictures: &mut Pictures<'_>,
     ) -> Result<(), HostError> {
+        self.draw(gpu, target, scene, pictures, None)
+    }
+
+    /// Damage becomes scissors in physical pixels (rounded out), and the
+    /// frame starts with an opaque cover of the clear colour instead of a
+    /// clear. A clear colour that is not opaque draws whole (a cover
+    /// would not show what is under the window).
+    fn render_damaged(
+        &mut self,
+        gpu: &render::GpuContext,
+        target: &RenderTarget<'_>,
+        scene: &Scene,
+        pictures: &mut Pictures<'_>,
+        damage: &livspeil_ui_core::Damage,
+    ) -> Result<(), HostError> {
+        let rects = match damage {
+            livspeil_ui_core::Damage::Rects(r) if self.clear.alpha >= 1.0 => r,
+            _ => return self.draw(gpu, target, scene, pictures, None),
+        };
+        if rects.is_empty() {
+            return Ok(());
+        }
+        let s = target.scale;
+        let (w, h) = target.size_px;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let px = |v: f32, max: u32| (v.max(0.0) as u32).min(max);
+        let scissors: Vec<[u32; 4]> = rects
+            .iter()
+            .map(|r| {
+                [
+                    px((r.x * s).floor(), w),
+                    px((r.y * s).floor(), h),
+                    px((r.right() * s).ceil(), w),
+                    px((r.bottom() * s).ceil(), h),
+                ]
+            })
+            .collect();
+        self.draw(gpu, target, scene, pictures, Some(&scissors))
+    }
+
+    fn set_gpu_timing(&mut self, on: bool) {
+        self.gpu_timing = on;
+    }
+
+    fn take_timings(&mut self) -> RenderTimings {
+        std::mem::take(&mut self.timings)
+    }
+}
+
+impl PaintRenderer {
+    /// Draw `scene`: whole, or only inside `scissors` over what `target`
+    /// shows.
+    fn draw(
+        &mut self,
+        gpu: &render::GpuContext,
+        target: &RenderTarget<'_>,
+        scene: &Scene,
+        pictures: &mut Pictures<'_>,
+        scissors: Option<&[[u32; 4]]>,
+    ) -> Result<(), HostError> {
         if self.renderer.as_ref().map(|(f, _)| *f) != Some(target.format) {
             self.renderer = Some((
                 target.format,
@@ -226,6 +286,14 @@ impl SceneRenderer for PaintRenderer {
         if matches!(path, render::BlurPath::Fallback(_)) {
             self.list.without_backdrops();
         }
+        if scissors.is_some() {
+            #[allow(clippy::cast_precision_loss)]
+            let (w, h) = (
+                target.size_px.0 as f32 / target.scale,
+                target.size_px.1 as f32 / target.scale,
+            );
+            self.list.cover(w, h, self.clear);
+        }
         renderer.set_timing(&gpu.device, &gpu.queue, self.gpu_timing);
         renderer.update_atlases(&gpu.device, &gpu.queue, &updates)?;
         let t1 = Instant::now();
@@ -248,7 +316,16 @@ impl SceneRenderer for PaintRenderer {
             .collect();
         renderer.set_surfaces(&gpu.device, views);
         let t3 = Instant::now();
-        renderer.render(&gpu.device, &gpu.queue, &self.frame, target.texture)?;
+        match scissors {
+            Some(scissors) => renderer.render_damaged(
+                &gpu.device,
+                &gpu.queue,
+                &self.frame,
+                target.texture,
+                scissors,
+            )?,
+            None => renderer.render(&gpu.device, &gpu.queue, &self.frame, target.texture)?,
+        }
         self.timings = RenderTimings {
             paint: t1 - t0,
             encode: t2 - t1,
@@ -260,14 +337,6 @@ impl SceneRenderer for PaintRenderer {
             gpu: renderer.gpu_time(),
         };
         Ok(())
-    }
-
-    fn set_gpu_timing(&mut self, on: bool) {
-        self.gpu_timing = on;
-    }
-
-    fn take_timings(&mut self) -> RenderTimings {
-        std::mem::take(&mut self.timings)
     }
 }
 

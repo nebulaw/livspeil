@@ -491,6 +491,15 @@ pub trait SceneRenderer {
         scene: &Scene,
         pictures: &mut Pictures<'_>,
     ) -> Result<(), HostError>;
+    /// [`SceneRenderer::render_with_surfaces`] over the frame `target` shows already, only where `damage` says (logical pixels): a host drawing into buffers whose contents it knows (the seat's screen).
+    fn render_damaged(
+        &mut self,
+        gpu: &GpuContext,
+        target: &RenderTarget<'_>,
+        scene: &Scene,
+        pictures: &mut Pictures<'_>,
+        damage: &livspeil_ui_core::Damage,
+    ) -> Result<(), HostError>;
     /// Turn GPU timing on or off (it costs a little, so the host asks only while measuring).
     fn set_gpu_timing(&mut self, on: bool);
     /// The timings of the last [`SceneRenderer::render`], if the renderer measures them (the default reports zeros).

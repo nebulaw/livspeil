@@ -491,6 +491,21 @@ impl DisplayList {
         });
     }
 
+    /// Put an opaque cover of `color` over the whole frame of `width` by
+    /// `height` logical pixels under everything else: what a frame drawn
+    /// over the one before ([`Renderer::render_damaged`](crate::Renderer::render_damaged))
+    /// starts with in place of clearing. `color` is made opaque.
+    pub fn cover(&mut self, width: f32, height: f32, color: Color) {
+        self.items.insert(
+            0,
+            Item {
+                layer: i32::MIN,
+                primitive: Quad::new(Rect::new(0.0, 0.0, width, height), color.with_alpha(1.0))
+                    .into(),
+            },
+        );
+    }
+
     /// Appends a primitive on layer 0.
     pub fn add(&mut self, primitive: impl Into<Primitive>) {
         self.push(0, primitive);

@@ -51,6 +51,7 @@
 
 mod anim;
 mod app;
+mod damage;
 mod element;
 mod entity;
 mod grab;
@@ -71,6 +72,7 @@ pub use app::{
     AnimationStats, App, DRAG_THRESHOLD, EventCx, Frame, FrameStats, InputEvent, Subscription,
     pointer,
 };
+pub use damage::{Damage, DamageHistory, DamageTracker, MAX_DAMAGE_RECTS};
 pub use element::{
     Element, ElementId, Phase, PointerFilter, Refinement, SharedString, Transition, div, icon, text,
 };
