@@ -94,6 +94,7 @@
 mod picture;
 mod shm;
 mod state;
+mod surface_frame;
 
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, mpsc};
@@ -102,6 +103,9 @@ use std::thread::JoinHandle;
 use smithay::reexports::calloop;
 
 pub use picture::{Area, MAX_SIDE, Picture};
+pub use surface_frame::{
+    InvalidSurfaceFrame, SurfaceContent, SurfaceFrame, SurfacePart, SurfacePartId,
+};
 
 /// A toplevel window of a client, numbered by the server from 1. A window
 /// that is unmapped and mapped again keeps its number.
