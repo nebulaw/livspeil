@@ -30,8 +30,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use livspeil_desk::SurfaceId;
 use livspeil_floor::server::{
-    Area, DmabufPlane, FloorSender, GpuBuffer, Picture, SurfaceContent, SurfaceFrame, ToFloor,
-    WindowId,
+    Area, DmabufPlane, FloorSender, GpuBuffer, Picture, SurfaceContent, SurfaceFrame,
+    SurfacePartId, ToFloor, WindowId,
 };
 use livspeil_gpu_interop::{Dmabuf, dmabuf_support, import};
 use livspeil_ui_core::App;
@@ -84,6 +84,8 @@ pub struct Store {
     /// Multi-part frames waiting for renderer migration. They remain owned
     /// until the window is queried, then are returned intact.
     frames: HashMap<WindowId, SurfaceFrame>,
+    /// Last composed SHM content for parts that may be kept by a later frame.
+    frame_parts: HashMap<WindowId, HashMap<SurfacePartId, Picture>>,
     /// Planes of GPU buffers not imported yet, by buffer number.
     planes: HashMap<u64, DmabufPlane>,
     /// The GPU buffer each window shows as it is (not copied): its
@@ -112,6 +114,7 @@ impl Store {
             surfaces: HashMap::new(),
             gpu: HashMap::new(),
             frames: HashMap::new(),
+            frame_parts: HashMap::new(),
             planes: HashMap::new(),
             showing: HashMap::new(),
             queue: None,
@@ -299,6 +302,49 @@ impl Store {
         }
     }
 
+    /// Compose a SHM-only frame into the existing one-texture renderer
+    /// boundary. DMA-BUF parts are left for the future GPU compositor, so a
+    /// mixed frame returns `None` without changing the cached parts.
+    fn compose_shm_frame(&mut self, window: WindowId, frame: &SurfaceFrame) -> Option<Picture> {
+        let mut parts = self.frame_parts.get(&window).cloned().unwrap_or_default();
+        for part in &frame.parts {
+            match &part.content {
+                SurfaceContent::Picture(picture) => {
+                    parts.insert(part.id, picture.clone());
+                }
+                SurfaceContent::Keep => {
+                    if !parts.contains_key(&part.id) {
+                        return None;
+                    }
+                }
+                SurfaceContent::Buffer(_) => return None,
+            }
+        }
+        let root = parts.get(&frame.root)?;
+        let mut composed = Picture::new(root.width, root.height);
+        composed.logical = root.logical;
+        composed.opaque = root.opaque;
+        for part in &frame.parts {
+            let picture = parts.get(&part.id)?;
+            let scale_x = if root.logical.0 == 0 {
+                1.0
+            } else {
+                f64::from(root.width) / f64::from(root.logical.0)
+            };
+            let scale_y = if root.logical.1 == 0 {
+                1.0
+            } else {
+                f64::from(root.height) / f64::from(root.logical.1)
+            };
+            let x = (f64::from(part.offset.0) * scale_x).round() as i64;
+            let y = (f64::from(part.offset.1) * scale_y).round() as i64;
+            blend_picture(&mut composed, picture, x, y);
+        }
+        composed.changed = composed.whole();
+        self.frame_parts.insert(window, parts);
+        Some(composed)
+    }
+
     pub(crate) fn link(&mut self, window: WindowId, surface: SurfaceId) {
         self.surfaces.insert(window, surface);
     }
@@ -318,6 +364,7 @@ impl Store {
         self.sizes.remove(&window);
         self.surfaces.remove(&window);
         self.fresh.remove(&window);
+        self.frame_parts.remove(&window);
         if let Some(frame) = self.frames.remove(&window) {
             self.send(ToFloor::SurfaceFrameDone { window, frame });
         }
@@ -744,6 +791,43 @@ impl Upload {
     }
 }
 
+/// Alpha-composite one premultiplied BGRA picture into `destination`.
+/// Coordinates outside the destination are clipped without indexing before
+/// bounds are checked; subsurfaces may legitimately have negative offsets.
+fn blend_picture(destination: &mut Picture, source: &Picture, x: i64, y: i64) {
+    let dst_width = i64::from(destination.width);
+    let dst_height = i64::from(destination.height);
+    for sy in 0..i64::from(source.height) {
+        let dy = y + sy;
+        if !(0..dst_height).contains(&dy) {
+            continue;
+        }
+        for sx in 0..i64::from(source.width) {
+            let dx = x + sx;
+            if !(0..dst_width).contains(&dx) {
+                continue;
+            }
+            let source_index = ((sy * i64::from(source.width) + sx) * 4) as usize;
+            let destination_index = ((dy * dst_width + dx) * 4) as usize;
+            let alpha = if source.opaque {
+                255
+            } else {
+                source.pixels[source_index + 3]
+            };
+            let inverse = 255u16 - u16::from(alpha);
+            for channel in 0..3 {
+                let src = u16::from(source.pixels[source_index + channel]);
+                let dst = u16::from(destination.pixels[destination_index + channel]);
+                destination.pixels[destination_index + channel] =
+                    src.saturating_add((dst * inverse + 127) / 255).min(255) as u8;
+            }
+            let dst_alpha = u16::from(destination.pixels[destination_index + 3]);
+            destination.pixels[destination_index + 3] =
+                (u16::from(alpha) + (dst_alpha * inverse + 127) / 255).min(255) as u8;
+        }
+    }
+}
+
 impl Pictures {
     /// Give commit `upto` of GPU buffer `id` back: nothing read it.
     fn release_now(&self, id: u64, upto: u64) {
@@ -944,27 +1028,32 @@ impl SurfaceSource for Pictures {
         // for windows still laid out (a closed one during its close
         // animation), so the last window closed lets go too.
         self.tidy();
-        if let Some(frame) = self.store.borrow_mut().take_frame(window) {
-            self.store.borrow().shown_frame(window, frame);
-        }
-        let (fresh, gpu) = {
+        let (composed, fresh, gpu) = {
             let mut store = self.store.borrow_mut();
             if !store.has(window) {
                 return None;
             }
-            (store.take(window), store.take_gpu(window))
+            let composed = store.take_frame(window).and_then(|frame| {
+                let composed = store.compose_shm_frame(window, &frame);
+                store.shown_frame(window, frame);
+                composed
+            });
+            let fresh = composed.is_none().then(|| store.take(window)).flatten();
+            (composed, fresh, store.take_gpu(window))
         };
         if let Some(buffer) = &gpu {
             self.show_gpu(window, buffer);
         }
-        if let Some(picture) = &fresh {
+        if let Some(picture) = composed.as_ref().or(fresh.as_ref()) {
             self.upload(window, picture);
             let shown = self.store.borrow_mut().showing.remove(&window);
             if let Some((id, commit)) = shown {
                 self.release_after_gpu(id, commit);
             }
         }
-        self.store.borrow().shown(window, fresh);
+        if composed.is_none() {
+            self.store.borrow().shown(window, fresh);
+        }
         let shown = self.store.borrow().shows_gpu(window);
         if let Some(i) = shown.and_then(|id| self.imported.get(&id)) {
             return Some(SurfaceTexture {
@@ -981,7 +1070,8 @@ impl SurfaceSource for Pictures {
 
 #[cfg(test)]
 mod tests {
-    use super::{ScreenHolds, Upload};
+    use super::{ScreenHolds, Upload, blend_picture};
+    use livspeil_floor::server::Picture;
 
     #[test]
     fn a_buffer_on_the_screen_goes_back_only_once_the_screen_lets_go() {
@@ -1038,5 +1128,19 @@ mod tests {
         );
         assert_eq!(Upload::of(Area::EMPTY, (480, 300)), None);
         assert_eq!(Upload::of(Area { x: 480, ..area }, (480, 300)), None);
+    }
+
+    #[test]
+    fn surface_parts_blend_with_clipping_and_premultiplied_alpha() {
+        let mut destination = Picture::new(2, 2);
+        let mut source = Picture::new(2, 2);
+        source.pixels = vec![
+            10, 20, 30, 255, // top-left
+            40, 50, 60, 128, // top-right
+            70, 80, 90, 255, // bottom-left
+            100, 110, 120, 255,
+        ];
+        blend_picture(&mut destination, &source, -1, -1);
+        assert_eq!(&destination.pixels[0..4], &[100, 110, 120, 255]);
     }
 }
