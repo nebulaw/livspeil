@@ -74,8 +74,8 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String>
             _ => return Err(format!("unknown option '{arg}'")),
         }
     }
-    if !out.spawn.is_empty() && !out.nested {
-        return Err("--spawn needs --nested".to_owned());
+    if !out.spawn.is_empty() && !out.nested && !out.session {
+        return Err("--spawn needs --nested or --session".to_owned());
     }
     if out.nested && out.session {
         return Err("--nested and --session are mutually exclusive".to_owned());
@@ -149,7 +149,7 @@ fn main() -> ExitCode {
 
     #[cfg(target_os = "linux")]
     if args.session {
-        return match livspeil_live::session_host::run(app, renderer, SIZE) {
+        return match livspeil_live::session_host::run(app, renderer, SIZE, mounted, &args.spawn) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("livspeil-live: {e}");
@@ -284,7 +284,7 @@ fn nested(
     spawn: &[String],
     options: HostOptions,
 ) -> Result<(HostOptions, livspeil_live::nested::Children), String> {
-    use livspeil_live::nested::{Children, Nested, server::ServerOptions};
+    use livspeil_live::nested::server::ServerOptions;
     use livspeil_ui_host_winit::Waker;
 
     let waker = Waker::new();
@@ -295,24 +295,8 @@ fn nested(
         scale: f64::from(app.scale_factor()),
         listen: true,
     };
-    let mut nested = Nested::start(app, mounted.live, server, move || wake.wake())
-        .map_err(|e| format!("cannot start the Wayland server: {e}"))?;
-    let socket = nested
-        .socket_name()
-        .ok_or("the Wayland server has no socket")?
-        .to_owned();
-    println!("WAYLAND_DISPLAY={socket}");
-    // They start once the window's GPU is known (see `start_when_ready`).
-    let children = Children::default();
-    nested.start_when_ready(spawn.to_vec(), children.clone());
-    // The launcher starts apps as clients of the socket too.
-    let launched = children.clone();
-    let xdisplay = nested.xdisplay();
-    mounted.launcher.set_hook(app, move |argv| {
-        launched
-            .clone()
-            .spawn_args_with_display(argv, &socket, xdisplay.get())
-    });
+    let (mut nested, children) =
+        livspeil_live::nested::serve(app, mounted, server, spawn, move || wake.wake())?;
     let options = options
         .surfaces(nested.pictures())
         .on_wake(&waker, move |app| nested.pump(app));

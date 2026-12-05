@@ -191,6 +191,43 @@ impl std::fmt::Debug for Nested {
     }
 }
 
+/// Serve real apps for `mounted`: start the Floor's Wayland server with
+/// `options` (`wake` is called after each of its messages), start `spawn`
+/// as its clients once the host's GPU is known
+/// ([`Nested::start_when_ready`]), and give the launcher a hook that
+/// starts apps as clients too (with XWayland's `DISPLAY` once it runs).
+/// Nested and session Live both run through this. Returns the server
+/// (pump it on wake, give its [`Nested::pictures`] to the renderer) and
+/// the programs started.
+///
+/// # Errors
+/// When the server cannot start, or has no socket.
+pub fn serve(
+    app: &App,
+    mounted: crate::Mounted,
+    options: ServerOptions,
+    spawn: &[String],
+    wake: impl Fn() + Send + Sync + 'static,
+) -> Result<(Nested, Children), String> {
+    let nested = Nested::start(app, mounted.live, options, wake)
+        .map_err(|e| format!("cannot start the Wayland server: {e}"))?;
+    let socket = nested
+        .socket_name()
+        .ok_or("the Wayland server has no socket")?
+        .to_owned();
+    println!("WAYLAND_DISPLAY={socket}");
+    let children = Children::default();
+    nested.start_when_ready(spawn.to_vec(), children.clone());
+    let launched = children.clone();
+    let xdisplay = nested.xdisplay();
+    mounted.launcher.set_hook(app, move |argv| {
+        launched
+            .clone()
+            .spawn_args_with_display(argv, &socket, xdisplay.get())
+    });
+    Ok((nested, children))
+}
+
 impl Nested {
     /// Start the Floor for the desktop `live`; `wake` is called from the
     /// Floor's thread whenever it sent something ([`Nested::pump`] reads

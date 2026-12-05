@@ -83,4 +83,16 @@ impl SessionGpu {
     pub fn instance(&self) -> &wgpu::Instance {
         &self.instance
     }
+
+    /// The device as the host gives it to a picture source
+    /// ([`livspeil_ui_host_winit::SurfaceSource::attach`]).
+    #[must_use]
+    pub fn surface_gpu(&self) -> livspeil_ui_host_winit::SurfaceGpu<'_> {
+        livspeil_ui_host_winit::SurfaceGpu {
+            instance: &self.instance,
+            adapter: &self.adapter,
+            device: &self.context.device,
+            queue: &self.context.queue,
+        }
+    }
 }
