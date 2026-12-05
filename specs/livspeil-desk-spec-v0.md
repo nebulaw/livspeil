@@ -679,6 +679,20 @@ One piece of work each, on `main` when the checks pass.
   when unmapped or when their client goes. Not yet: the clipboard between
   X11 and Wayland apps, X11 apps at scales above 1.
 
+- **T2: the session host (partial).** Built (2026-12-05), not run on a
+  real seat. The Floor reads input through the seat (`session/seat.rs`,
+  `session/input.rs`): libinput's keyboard through xkb (layouts from
+  `XKB_DEFAULT_*`, keys with their text), pointer motion, buttons and
+  scrolling, and Ctrl+Alt+F1 to F12 kept for switching consoles. Live has
+  a host with no window (`session_host.rs`, `session_gpu.rs` choosing the
+  GPU of the screen's render node, `session_input.rs` mapping input to
+  the UI), behind `livspeil-live --session`; on the seat the desktop key
+  is Super (D82), the launcher is on and mod+Enter opens no sample window
+  (`HostMode`). Not yet: Wayland clients (no protocol server runs in
+  session mode, so no app starts), Live's pointer, key repeat, frames
+  paced by the screen's vblanks (it polls), a key back to the console, a
+  log file, `make session`.
+
 - **T1: the session's screen (step 2.3 of the hub's desktop plan).**
   Built (2026-12-05), tested headless; no modeset has been done yet
   (`docs/floor-tty-plan.md`, test plan section T). The Floor's

@@ -12,7 +12,7 @@ session path that is still being assembled.
 | Nested | `livspeil wake --nested` | winit over the existing compositor | Livspeil's Wayland server socket | A winit window |
 | Session | `livspeil wake --session` | None; direct Linux seat and display | Planned Wayland clients through the Floor | DRM/KMS scanout buffers |
 
-`livspeil wake --session` is not yet wired into the `livspeil-live` command.
+`livspeil-live --session` runs Live on the seat (spec slice T2, partial): input and the screen work, but no Wayland server runs yet, so no app starts.
 The session message layer, scanout backend, input mapping and headless tests
 exist, but real seat acquisition and modesetting remain owner-run steps.
 
