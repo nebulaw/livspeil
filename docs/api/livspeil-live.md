@@ -351,9 +351,26 @@ pub struct Children(_);
 impl Children {
     /// Start `cmd` through `sh -c` as a client of the socket `socket`: `WAYLAND_DISPLAY` is set to it, and the parent's display (`WAYLAND_SOCKET`, `DISPLAY` for X11) is removed so the program cannot open on the desktop Live runs in.
     pub fn spawn(&mut self, cmd: &str, socket: &str) -> std::io::Result<()>;
+    /// Start `cmd` with an optional display owned by this nested compositor.
+    pub fn spawn_with_display(
+        &mut self,
+        cmd: &str,
+        socket: &str,
+        display: Option<u32>,
+    ) -> std::io::Result<()>;
     /// Start the program `argv[0]` with the arguments after it, not through a shell, as a client of the socket `socket`, as [`Children::spawn`] does; its input is empty.
     pub fn spawn_args(&mut self, argv: &[String], socket: &str) -> std::io::Result<()>;
+    /// Start `argv` with an optional display owned by this nested compositor.
+    pub fn spawn_args_with_display(
+        &mut self,
+        argv: &[String],
+        socket: &str,
+        display: Option<u32>,
+    ) -> std::io::Result<()>;
 }
+
+/// The X display owned by this nested compositor, once XWayland is ready.
+pub type XDisplay = Rc<Cell<Option<u32>>>;
 
 /// Live's side of the Floor: reads its messages and routes them.
 pub struct Nested { /* private fields */ }
@@ -367,6 +384,8 @@ impl Nested {
     ) -> Result<Nested, ServerError>;
     /// Start `commands` as clients of the socket once the host's picture source knows what the GPU imports, so that they are offered `linux-dmabuf-v1` from the start; they are kept in `children`.
     pub fn start_when_ready(&self, commands: Vec<String>, children: Children);
+    /// The display number of the XWayland instance owned by this nested compositor, once it has started.
+    pub fn xdisplay(&self) -> XDisplay;
     /// The socket's name for `WAYLAND_DISPLAY`.
     pub fn socket_name(&self) -> Option<&str>;
     /// A sender for messages to the Floor.

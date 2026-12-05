@@ -217,9 +217,12 @@ fn nested(
     nested.start_when_ready(spawn.to_vec(), children.clone());
     // The launcher starts apps as clients of the socket too.
     let launched = children.clone();
-    mounted
-        .launcher
-        .set_hook(app, move |argv| launched.clone().spawn_args(argv, &socket));
+    let xdisplay = nested.xdisplay();
+    mounted.launcher.set_hook(app, move |argv| {
+        launched
+            .clone()
+            .spawn_args_with_display(argv, &socket, xdisplay.get())
+    });
     let options = options
         .surfaces(nested.pictures())
         .on_wake(&waker, move |app| nested.pump(app));

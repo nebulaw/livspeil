@@ -66,6 +66,9 @@ smithay = { version = "0.7", default-features = false, features = [
   "renderer_gl",
   "wayland_frontend",
   "desktop",
+  # X11 apps through Xwayland (desk spec slice X1): adds x11rb (pure
+  # Rust), encoding_rs and scopeguard.
+  "xwayland",
 ] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
@@ -84,6 +87,9 @@ png = "0.18"
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Timelines for the explicit sync tests (N55 to N59).
 drm = "0.14"
+# An X11 client for the XWayland tests (section X), connected only to the
+# display of the Xwayland the test's server started.
+x11rb = "0.13"
 
 [lints]
 workspace = true

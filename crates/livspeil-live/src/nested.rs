@@ -59,6 +59,9 @@ pub use livspeil_floor::server;
 #[derive(Clone, Debug, Default)]
 pub struct Children(Rc<RefCell<Running>>);
 
+/// The X display owned by this nested compositor, once XWayland is ready.
+pub type XDisplay = Rc<Cell<Option<u32>>>;
+
 /// The processes started, stopped when the last [`Children`] goes.
 #[derive(Debug, Default)]
 struct Running(Vec<std::process::Child>);
@@ -72,13 +75,27 @@ impl Children {
     /// # Errors
     /// When the shell cannot be started.
     pub fn spawn(&mut self, cmd: &str, socket: &str) -> std::io::Result<()> {
-        let child = std::process::Command::new("sh")
+        self.spawn_with_display(cmd, socket, None)
+    }
+
+    /// Start `cmd` with an optional display owned by this nested compositor.
+    pub fn spawn_with_display(
+        &mut self,
+        cmd: &str,
+        socket: &str,
+        display: Option<u32>,
+    ) -> std::io::Result<()> {
+        let mut command = std::process::Command::new("sh");
+        command
             .arg("-c")
             .arg(cmd)
             .env("WAYLAND_DISPLAY", socket)
             .env_remove("WAYLAND_SOCKET")
-            .env_remove("DISPLAY")
-            .spawn()?;
+            .env_remove("DISPLAY");
+        if let Some(display) = display {
+            command.env("DISPLAY", format!(":{display}"));
+        }
+        let child = command.spawn()?;
         self.0.borrow_mut().0.push(child);
         Ok(())
     }
@@ -91,6 +108,16 @@ impl Children {
     /// # Errors
     /// When `argv` is empty or the program cannot be started.
     pub fn spawn_args(&mut self, argv: &[String], socket: &str) -> std::io::Result<()> {
+        self.spawn_args_with_display(argv, socket, None)
+    }
+
+    /// Start `argv` with an optional display owned by this nested compositor.
+    pub fn spawn_args_with_display(
+        &mut self,
+        argv: &[String],
+        socket: &str,
+        display: Option<u32>,
+    ) -> std::io::Result<()> {
         let Some((program, args)) = argv.split_first() else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -99,13 +126,17 @@ impl Children {
         };
         let running = &mut self.0.borrow_mut().0;
         running.retain_mut(|c| !matches!(c.try_wait(), Ok(Some(_))));
-        let child = std::process::Command::new(program)
+        let mut command = std::process::Command::new(program);
+        command
             .args(args)
             .env("WAYLAND_DISPLAY", socket)
             .env_remove("WAYLAND_SOCKET")
             .env_remove("DISPLAY")
-            .stdin(std::process::Stdio::null())
-            .spawn()?;
+            .stdin(std::process::Stdio::null());
+        if let Some(display) = display {
+            command.env("DISPLAY", format!(":{display}"));
+        }
+        let child = command.spawn()?;
         running.push(child);
         Ok(())
     }
@@ -142,6 +173,7 @@ pub struct Nested {
     owners: HashMap<WindowId, ClientKey>,
     store: Rc<RefCell<Store>>,
     pointer: Rc<PointerState>,
+    xdisplay: XDisplay,
     output: (i32, i32),
     scale: f32,
     stopped: bool,
@@ -180,6 +212,7 @@ impl Nested {
             owners: HashMap::new(),
             store: Rc::new(RefCell::new(Store::new(floor.clone()))),
             pointer: Rc::new(PointerState::new(floor)),
+            xdisplay: Rc::new(Cell::new(None)),
             output: options.output,
             scale: options.scale as f32,
             stopped: false,
@@ -197,6 +230,13 @@ impl Nested {
                 .borrow_mut()
                 .start_when_ready(commands, socket.to_owned(), children);
         }
+    }
+
+    /// The display number of the XWayland instance owned by this nested
+    /// compositor, once it has started.
+    #[must_use]
+    pub fn xdisplay(&self) -> XDisplay {
+        self.xdisplay.clone()
     }
 
     /// The socket's name for `WAYLAND_DISPLAY`.
@@ -328,6 +368,16 @@ impl Nested {
                 if let Some(&client) = self.owners.get(&window) {
                     self.deliver(app, client, message);
                 }
+            }
+            // X11 size requests and override-redirect windows are part of
+            // the XWayland track. Nested mode does not yet render a
+            // separate overlay layer or negotiate those requests, so keep
+            // them explicit here until that path is wired through Live.
+            FromFloor::AskSize { .. } | FromFloor::Overlay { .. } => {}
+            FromFloor::Xwayland(result) => {
+                let display = result.ok();
+                self.xdisplay.set(display);
+                self.store.borrow_mut().xwayland_ready(display);
             }
             FromFloor::Closed(window) => {
                 self.store.borrow_mut().remove(window);
@@ -615,6 +665,9 @@ impl Client for Wayland {
                 | FromFloor::Buffer { .. }
                 | FromFloor::Forget(_)
                 | FromFloor::Pointer { .. }
+                | FromFloor::AskSize { .. }
+                | FromFloor::Overlay { .. }
+                | FromFloor::Xwayland(_)
                 | FromFloor::Disconnected(_)
                 | FromFloor::Stopped(_) => {}
             }
