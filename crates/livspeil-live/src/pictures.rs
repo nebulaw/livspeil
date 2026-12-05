@@ -130,6 +130,7 @@ impl Store {
     /// imported). A buffer it replaces before any frame drew it goes back
     /// to its client at once. Returns whether the logical size changed.
     pub(crate) fn set_gpu(&mut self, window: WindowId, mut buffer: GpuBuffer) -> bool {
+        self.return_pending_frame(window);
         self.known.insert(window);
         self.counts.gpu_buffers += 1;
         if let Some(plane) = buffer.plane.take() {
@@ -258,6 +259,7 @@ impl Store {
     /// Keep `picture` for `window`. Returns whether its logical size
     /// changed.
     pub(crate) fn set(&mut self, window: WindowId, mut picture: Picture) -> bool {
+        self.return_pending_frame(window);
         self.known.insert(window);
         self.counts.pictures += 1;
         let size = picture.logical;
@@ -289,12 +291,7 @@ impl Store {
             }
             return false;
         }
-        if let Some(previous) = self.frames.remove(&window) {
-            self.send(ToFloor::SurfaceFrameDone {
-                window,
-                frame: previous,
-            });
-        }
+        self.return_pending_frame(window);
         let Some(part) = frame.parts.into_iter().next() else {
             return false;
         };
@@ -395,9 +392,7 @@ impl Store {
         self.fresh.remove(&window);
         self.frame_parts.remove(&window);
         self.frame_layouts.remove(&window);
-        if let Some(frame) = self.frames.remove(&window) {
-            self.send(ToFloor::SurfaceFrameDone { window, frame });
-        }
+        self.return_pending_frame(window);
         if let Some(buffer) = self.gpu.remove(&window) {
             self.let_go(window, &buffer);
         }
@@ -457,9 +452,18 @@ impl Store {
     /// waiting (the textures were lost).
     pub(crate) fn resend_all(&self) {
         for &window in &self.known {
-            if !self.fresh.contains_key(&window) && !self.gpu.contains_key(&window) {
+            if !self.fresh.contains_key(&window)
+                && !self.gpu.contains_key(&window)
+                && !self.frames.contains_key(&window)
+            {
                 self.floor.send(ToFloor::Resend(window));
             }
+        }
+    }
+
+    fn return_pending_frame(&mut self, window: WindowId) {
+        if let Some(frame) = self.frames.remove(&window) {
+            self.send(ToFloor::SurfaceFrameDone { window, frame });
         }
     }
 
