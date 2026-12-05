@@ -220,8 +220,10 @@ pub fn scancode(physical: PhysicalKey) -> Option<u32> {
 
 /// The core key for a key event: named keys map directly; character keys
 /// use the logical character, unless a shortcut modifier (Ctrl, Alt,
-/// Cmd) is held and the logical character is not ASCII, in which case the
-/// physical key's US-layout character is used.
+/// Cmd) is held and the logical character is not ASCII, or Shift is held
+/// with it (`alt-shift-2` types `@` on a US layout and must still match
+/// `alt-shift-2`), in which case the physical key's US-layout character
+/// is used.
 #[must_use]
 pub fn key(logical: &keyboard::Key, physical: PhysicalKey, mods: Modifiers) -> Option<Key> {
     let from_physical = || match physical {
@@ -239,6 +241,11 @@ pub fn key(logical: &keyboard::Key, physical: PhysicalKey, mods: Modifiers) -> O
             let shortcut = mods.ctrl || mods.alt || mods.cmd;
             match c {
                 Some(' ') => Some(Key::Named(NamedKey::Space)),
+                // Shifted with a shortcut modifier: the key, not what
+                // Shift makes of it (when the key is known).
+                Some(c) if shortcut && mods.shift => {
+                    from_physical().or(Some(Key::Char(c.to_ascii_lowercase())))
+                }
                 Some(c) if !(shortcut && !c.is_ascii()) => Some(Key::Char(c.to_ascii_lowercase())),
                 _ => from_physical(),
             }
@@ -886,6 +893,26 @@ mod tests {
             })
         ));
         assert_eq!(out.len(), 4);
+        // Shift with a shortcut modifier: the key, not its shifted
+        // character (alt-shift-2 is `@` on a US layout).
+        let alt_shift = Modifiers {
+            alt: true,
+            shift: true,
+            ..Modifiers::NONE
+        };
+        assert_eq!(
+            key(&ch("@"), PhysicalKey::Code(KeyCode::Digit2), alt_shift),
+            Some(Key::Char('2'))
+        );
+        // Shift alone types: the character is kept.
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::NONE
+        };
+        assert_eq!(
+            key(&ch("@"), PhysicalKey::Code(KeyCode::Digit2), shift),
+            Some(Key::Char('@'))
+        );
         // Without modifiers the logical character is kept.
         t.modifiers_changed(ModifiersState::empty());
         assert_eq!(

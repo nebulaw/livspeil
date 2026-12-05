@@ -953,7 +953,7 @@ pub fn physical_char(code: KeyCode) -> Option<char>;
 /// The platform's code for the key's place on the keyboard (on Linux the evdev code, the XKB keycode minus 8), when winit knows it.
 pub fn scancode(physical: PhysicalKey) -> Option<u32>;
 
-/// The core key for a key event: named keys map directly; character keys use the logical character, unless a shortcut modifier (Ctrl, Alt, Cmd) is held and the logical character is not ASCII, in which case the physical key's US-layout characte...
+/// The core key for a key event: named keys map directly; character keys use the logical character, unless a shortcut modifier (Ctrl, Alt, Cmd) is held and the logical character is not ASCII, or Shift is held with it (`alt-shift-2` types `@` o...
 pub fn key(
     logical: &keyboard::Key,
     physical: PhysicalKey,
