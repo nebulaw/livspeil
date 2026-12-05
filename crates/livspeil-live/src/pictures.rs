@@ -30,7 +30,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use livspeil_desk::SurfaceId;
 use livspeil_floor::server::{
-    Area, DmabufPlane, FloorSender, GpuBuffer, Picture, ToFloor, WindowId,
+    Area, DmabufPlane, FloorSender, GpuBuffer, Picture, SurfaceContent, SurfaceFrame, ToFloor,
+    WindowId,
 };
 use livspeil_gpu_interop::{Dmabuf, dmabuf_support, import};
 use livspeil_ui_core::App;
@@ -259,6 +260,23 @@ impl Store {
         }
         self.fresh.insert(window, picture);
         self.sizes.insert(window, size) != Some(size)
+    }
+
+    /// Accept the new surface-tree boundary while the producer is still
+    /// emitting the compatibility one-part form. A multi-part frame is
+    /// rejected deliberately rather than being flattened and losing child
+    /// ordering or lifetime information.
+    pub(crate) fn set_frame(&mut self, window: WindowId, frame: SurfaceFrame) -> bool {
+        if frame.validate().is_err() || !frame.is_root_only() {
+            return false;
+        }
+        let Some(part) = frame.parts.into_iter().next() else {
+            return false;
+        };
+        match part.content {
+            SurfaceContent::Picture(picture) => self.set(window, picture),
+            SurfaceContent::Buffer(buffer) => self.set_gpu(window, buffer),
+        }
     }
 
     pub(crate) fn link(&mut self, window: WindowId, surface: SurfaceId) {
