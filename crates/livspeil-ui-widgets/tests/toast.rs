@@ -163,6 +163,32 @@ fn action_close_button_and_escape_dismiss() {
 }
 
 #[test]
+fn a_toast_offers_two_actions_each_running_its_own() {
+    let mut f = fixture(Scheme::Dark);
+    let chosen = Rc::new(Cell::new(""));
+    let (now, later) = (chosen.clone(), chosen.clone());
+    let a = f.show(
+        Toast::new("Ready")
+            .sticky()
+            .action("Restart now", move |_| now.set("now"))
+            .action("Later", move |_| later.set("later"))
+            .action("A third is ignored", |_| {}),
+    );
+    wait(&mut f.h, 400);
+    assert!(f.h.app.find("toast-action-3:1").is_none(), "two at most");
+    // Tab reaches both, in order.
+    f.h.key("tab");
+    assert_eq!(f.h.app.focused(), Some(find(&f.h, "toast-action:1")));
+    f.h.key("tab");
+    assert_eq!(f.h.app.focused(), Some(find(&f.h, "toast-action-2:1")));
+    let p = center(&f.h, "toast-action-2:1");
+    f.h.click(p.x, p.y);
+    f.h.run_until_idle(100);
+    assert_eq!(chosen.get(), "later");
+    assert!(!f.active().contains(&a), "an action dismisses");
+}
+
+#[test]
 fn toasts_stack_upwards_reflow_and_are_capped() {
     let mut f = fixture(Scheme::Dark);
     let ids: Vec<u64> = (0..3)
