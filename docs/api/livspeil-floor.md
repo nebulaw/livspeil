@@ -1396,6 +1396,8 @@ pub enum ToSession {
     },
     /// Client buffer `id` is gone: its framebuffer may go once the screen no longer shows it.
     Forget(u64),
+    /// Variable refresh rate on (an app is the whole screen, D94) or off (the desktop).
+    Vrr(bool),
     /// The pointer's picture for the cursor plane: `size` pixels (the plane's, [`Screen::cursor`]) in ARGB8888 (B, G, R, A bytes, premultiplied), row by row, the pointer's tip at `hotspot`.
     CursorImage {
         /// The pixels.

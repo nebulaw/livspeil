@@ -439,9 +439,13 @@ make session                 # foot opens; SPAWN="foot alacritty" for more
 
 Live takes the screen and the input devices; no other desktop runs. Super
 is the desktop key: Super+Space opens the launcher, the window keys are
-those above with Super instead of Alt. Live draws the pointer. Ctrl+Alt+F1
-to F12 switch consoles and back. Super+Shift+Q leaves: the apps close and
-the console returns. Everything Live and the Floor say is kept in
+those above with Super instead of Alt. The pointer is on the screen's
+cursor plane where there is one. The scale follows the monitor's density;
+`scale = 1.5` in `~/.config/livspeil/desk/seat.toml` (or `--scale`) sets
+it. Only what changed is redrawn; a fullscreen app goes to the screen
+as it is, with variable refresh where the monitor can switch it without
+going dark. Ctrl+Alt+F1 to F12 switch consoles and back. Super+Shift+Q
+leaves: the apps close and the console returns. Everything Live and the Floor say is kept in
 `~/.local/state/livspeil/session.log` (`RUST_LOG=debug make session` for
 more).
 

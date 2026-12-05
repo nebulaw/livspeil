@@ -24,6 +24,10 @@
 //! its client only once the screen let go of it. One the Floor refuses
 //! is drawn from then on.
 //!
+//! VRR: asked for while an app is the whole screen (as for direct
+//! scanout, whether or not its buffer goes to the screen as it is), off
+//! otherwise (`ToSession::Vrr`).
+//!
 //! Damage: each frame is compared with the one before
 //! ([`DamageTracker`]); a buffer is drawn only where it differs from what
 //! the frame needs (the damage of the frames since it was last drawn,
@@ -155,6 +159,7 @@ pub fn run<R: SceneRenderer>(
         drawn_at: Vec::new(),
         frames: 0,
         direct: false,
+        vrr: false,
     };
 
     loop {
@@ -248,6 +253,12 @@ pub fn run<R: SceneRenderer>(
             .hardware_pointer()
             .then(|| covering_surface(&frame.scene, viewport))
             .flatten();
+        // Variable refresh while an app is the whole screen, not on the
+        // desktop (D94).
+        if covering.is_some() != st.vrr {
+            st.vrr = covering.is_some();
+            sender.send(ToSession::Vrr(st.vrr));
+        }
         let direct = covering.and_then(|s| pictures.scanout(s, screen.size()));
         if direct.is_some() != st.direct {
             st.direct = direct.is_some();
@@ -332,6 +343,8 @@ struct State {
     frames: u64,
     /// An app's buffer was last shown as it is (direct scanout).
     direct: bool,
+    /// VRR was asked for.
+    vrr: bool,
 }
 
 impl State {

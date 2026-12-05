@@ -679,8 +679,8 @@ One piece of work each, on `main` when the checks pass.
   when unmapped or when their client goes. Not yet: the clipboard between
   X11 and Wayland apps, X11 apps at scales above 1.
 
-- **T3: the seat's screen (D94).** Being built (2026-12-05), tested
-  headless.
+- **T3: the seat's screen (D94).** Built (2026-12-05), tested headless,
+  not run on a real seat yet.
   - Scale: the Floor reports the monitor's size in millimetres
     (`Screen::size_mm`, from EDID). Live picks the scale
     (`seat::auto_scale`): pixels per inch over 110, to the nearest
@@ -756,7 +756,15 @@ One piece of work each, on `main` when the checks pass.
     when it starts and ends. Clients are not offered scanout layouts
     (dmabuf feedback's scanout tranche): a client whose buffers the
     plane does not take is refused and drawn.
-  - Not yet: VRR.
+  - VRR, for fullscreen apps only: Live asks for it while an app is
+    the whole screen (the same test as direct scanout, whether or not
+    its buffer goes to the screen as it is) and not otherwise
+    (`ToSession::Vrr`). The Floor uses it only where the connector can
+    switch it without a modeset (`VrrSupport::Supported`; the screen
+    never goes dark for it), turns it off when it starts, switches it
+    with the next flip, and sets it again as Live wants after a console
+    switch. The log says whether it is supported and each switch.
+  - Several monitors wait for a second monitor (D94).
 
 - **T2: the session host.** Built (2026-12-05), tested headless, not
   run on a real seat yet. The Floor reads input through the seat
