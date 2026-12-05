@@ -14,17 +14,24 @@
 //! ([`FromSession::Shown`]), so Live never draws faster than the screen.
 //! Time comes from the real clock through the app's [`FrameScheduler`],
 //! at the screen's refresh. While nothing needs drawing the host sleeps
-//! until the Floor says something; pausing (another console) stops frames
-//! until the seat comes back.
+//! until the Floor or an app says something; pausing (another console)
+//! stops frames until the seat comes back.
+//!
+//! Apps: the Floor's Wayland server runs as in nested Live
+//! ([`crate::nested::serve`]): `--spawn` and the launcher start apps as
+//! its clients once the session's GPU is known, and their pictures (GPU
+//! buffers with no copy, explicit sync) are drawn into each frame.
 
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use livspeil_floor::session::{FromSession, SessionOutput};
 use livspeil_ui_core::{App, FrameScheduler};
-use livspeil_ui_host_winit::{SceneRenderer, wgpu};
+use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource, wgpu};
 use livspeil_ui_layout::Size;
 
+use crate::nested::serve;
+use crate::nested::server::ServerOptions;
 use crate::session::{SessionScreen, targets};
 use crate::session_gpu::SessionGpu;
 use crate::session_input::SessionInput;
@@ -68,20 +75,40 @@ impl Pacing {
     }
 }
 
-/// Run Live on the session's screen.
+/// Run Live on the session's screen, serving real apps: the Floor's
+/// Wayland server (as nested Live does, through [`crate::nested::serve`]),
+/// `spawn` started once the GPU is known, the launcher starting apps.
 ///
 /// This function does not create a window or enter winit. It blocks until
 /// the Floor reports that the session stopped or the output is lost.
 ///
 /// # Errors
-/// When the session or its GPU cannot be set up, or a frame fails.
+/// When the session, its GPU or the Wayland server cannot be set up, or a
+/// frame fails.
 pub fn run<R: SceneRenderer>(
     mut app: App,
     mut renderer: R,
     size: (f32, f32),
+    mounted: crate::Mounted,
+    spawn: &[String],
 ) -> Result<(), String> {
-    let (output, messages) = SessionOutput::start(Default::default(), || {})
-        .map_err(|e| format!("cannot start the session output: {e}"))?;
+    // One channel wakes the loop: the session's messages and the apps'.
+    let (wake_tx, wake_rx) = mpsc::channel::<()>();
+    let session_wake = wake_tx.clone();
+    let (output, messages) = SessionOutput::start(Default::default(), move || {
+        let _ = session_wake.send(());
+    })
+    .map_err(|e| format!("cannot start the session output: {e}"))?;
+    #[allow(clippy::cast_possible_truncation)]
+    let server = ServerOptions {
+        output: (size.0 as i32, size.1 as i32),
+        scale: 1.0,
+        listen: true,
+    };
+    let (mut nested, _children) = serve(&app, mounted, server, spawn, move || {
+        let _ = wake_tx.send(());
+    })?;
+    let mut pictures = nested.pictures();
     let sender = output.sender();
     let start = Instant::now();
     app.set_viewport(Size::new(size.0, size.1));
@@ -95,26 +122,32 @@ pub fn run<R: SceneRenderer>(
         let buffer_free = screen.as_ref().is_some_and(|s| s.free_buffer().is_some());
         let draw_now = pacing.may_draw(scheduler.should_draw(&app), buffer_free);
         let wait = if draw_now { Duration::ZERO } else { IDLE };
-        match messages.recv_timeout(wait) {
-            Ok(message) => {
-                pacing.message(&message);
-                handle(
-                    message,
-                    &sender,
-                    &mut app,
-                    &mut scheduler,
-                    &mut input,
-                    &mut gpu,
-                    &mut screen,
-                )?;
-                // Take every message waiting before drawing.
-                continue;
-            }
-            Err(RecvTimeoutError::Timeout) => {}
+        match wake_rx.recv_timeout(wait) {
+            Ok(()) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
                 return Err("the session output stopped unexpectedly".into());
             }
         }
+        // Everything waiting: the session's messages, then the apps'.
+        while let Ok(message) = messages.try_recv() {
+            pacing.message(&message);
+            let attach = matches!(message, FromSession::Gpu { .. }) && gpu.is_none();
+            handle(
+                message,
+                &sender,
+                &mut app,
+                &mut scheduler,
+                &mut input,
+                &mut gpu,
+                &mut screen,
+            )?;
+            if attach && let Some(gpu) = &gpu {
+                // Apps draw on this GPU: the Floor offers what it imports,
+                // then the programs asked for start.
+                pictures.attach(&gpu.surface_gpu());
+            }
+        }
+        nested.pump(&mut app);
         let (Some(gpu), Some(screen)) = (gpu.as_ref(), screen.as_mut()) else {
             continue;
         };
@@ -127,8 +160,9 @@ pub fn run<R: SceneRenderer>(
         scheduler.end(frame.needs_next_frame);
         let drawn = screen
             .render(&gpu.context.queue, 1.0, |target| {
+                let mut source = |request| pictures.picture(&mut app, request);
                 renderer
-                    .render(&gpu.context, target, &frame.scene)
+                    .render_with_surfaces(&gpu.context, target, &frame.scene, &mut source)
                     .map_err(|e| e.to_string())
             })
             .map_err(|e| format!("session frame failed: {e}"))?;
@@ -136,7 +170,8 @@ pub fn run<R: SceneRenderer>(
             pacing.presented();
             // "Present" goes out from the GPU's completion callback, which
             // runs only when the device is polled: wait for this frame's
-            // work (a few milliseconds) so it goes now.
+            // work (a few milliseconds) so it goes now. The apps' buffers
+            // given back after the GPU (their releases) go out too.
             gpu.context
                 .device
                 .poll(wgpu::PollType::wait_indefinitely())
