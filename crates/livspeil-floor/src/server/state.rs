@@ -68,7 +68,7 @@ use smithay::{
         compositor::{
             BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, Damage,
             SurfaceAttributes, SurfaceData, TraversalAction, add_blocker, add_destruction_hook,
-            add_pre_commit_hook, get_parent, send_surface_state, with_states,
+            add_pre_commit_hook, get_parent, is_sync_subsurface, send_surface_state, with_states,
             with_surface_tree_downward,
         },
         dmabuf::{
@@ -467,6 +467,9 @@ pub(crate) struct ServerState {
     /// Object ids are only unique within a client, so these are allocated
     /// by the server instead of being derived from `WlSurface::id()`.
     surface_parts: HashMap<ObjectId, SurfacePartId>,
+    /// Handles retained for deferred synchronized-child commits. Traversal
+    /// is intentionally avoided from the compositor commit callback.
+    surfaces: HashMap<ObjectId, WlSurface>,
     next_surface_part: u64,
 }
 
@@ -847,6 +850,7 @@ impl ServerState {
             out,
             signal,
             surface_parts: HashMap::new(),
+            surfaces: HashMap::new(),
             next_surface_part: 1,
         };
         // Our own wl_shm (see `shm`), version 1.
@@ -2174,6 +2178,7 @@ impl CompositorHandler for ServerState {
 
     fn new_surface(&mut self, surface: &WlSurface) {
         self.surface_part_id(surface);
+        self.surfaces.insert(surface.id(), surface.clone());
         // A GPU buffer is used once the client's GPU finished drawing it;
         // until then the commit waits. With explicit sync the commit's
         // acquire point says when (it is signalled); without, its file
@@ -2182,6 +2187,7 @@ impl CompositorHandler for ServerState {
         // gone: its source goes, and its release point is signalled.
         add_destruction_hook::<Self, _>(surface, |state, surface| {
             let object = surface.id();
+            state.surfaces.remove(&object);
             if let Some(part_id) = state.surface_parts.remove(&object) {
                 for window in &mut state.windows {
                     if window
@@ -2285,8 +2291,20 @@ impl CompositorHandler for ServerState {
             return;
         };
         if surface != &root {
+            if is_sync_subsurface(surface) {
+                return;
+            }
             self.collect_child(index, surface);
             return;
+        }
+        let children: Vec<WlSurface> = self
+            .surfaces
+            .values()
+            .filter(|candidate| candidate.id() != root.id() && root_of(candidate).id() == root.id())
+            .cloned()
+            .collect();
+        for child in children {
+            self.collect_child(index, &child);
         }
         if let Some(toplevel) = self.windows[index].toplevel()
             && !toplevel.is_initial_configure_sent()
