@@ -1,0 +1,118 @@
+<!--
+SPDX-FileCopyrightText: 2026 Livspeil contributors
+SPDX-License-Identifier: CC-BY-4.0
+-->
+
+# Wayland surface trees
+
+This is the design for rendering a mapped Wayland toplevel and its
+`wl_subsurface` tree in Live. It covers the boundary between the Floor's
+protocol thread and Live's UI thread. Popups are a separate problem: they
+have their own placement, grab and dismissal rules and are not part of this
+tree.
+
+## The invariant
+
+The Floor owns Wayland objects, commit ordering, client buffers and release
+notifications. Live owns only immutable frame snapshots and the textures or
+DMA-BUF imports made from them. No `WlSurface`, `WlBuffer` or Smithay state
+crosses the message boundary.
+
+One `WindowId` identifies the xdg toplevel. A frame for that window contains
+an ordered list of surface parts:
+
+```text
+WindowFrame {
+    window,
+    generation,
+    parts: [
+        SurfacePart { surface, offset, content, damage, lifetime },
+        ...
+    ]
+}
+```
+
+The list is in painter order: parent content first, then each subsurface in
+the order required by the Wayland surface tree. `offset` is the part's
+top-left in the toplevel's surface coordinates. The root part has offset
+`(0, 0)`. A part may contain either a shared-memory picture or a DMA-BUF
+commit; the frame must not assume that all parts use the same buffer path.
+
+The existing single-picture message is the compatibility form of a frame
+with one root part. It remains valid for clients that do not use
+subsurfaces.
+
+## Commit and synchronization rules
+
+- A synchronized subsurface commit is cached by Smithay and becomes visible
+  only when the relevant ancestor commits.
+- A desynchronized subsurface can publish its own new content immediately,
+  but the Floor still emits a complete immutable frame snapshot to Live.
+- A null buffer unmaps that part. Its children remain in the tree and are
+  still considered when the next snapshot is built, subject to their own
+  mapping state.
+- `set_position`, sibling reordering and mapping changes belong to the
+  snapshot generation that makes them visible. Live never reconstructs tree
+  state from a stream of partial mutations.
+- A child commit must not cause an unrelated root commit to be sent twice.
+  The Floor coalesces dirty parts until it can produce the next frame.
+
+The Floor uses Smithay's current surface-tree state only after Smithay has
+applied the commit. It reads each part's current buffer assignment,
+viewport, scale, geometry and `SubsurfaceCachedState::location` into the
+snapshot. Pending state and protocol objects never leave the Floor.
+
+## Buffer lifetime
+
+Every content item in a frame carries the commit identity needed to release
+it. Live returns the complete frame snapshot after the frame that consumed
+it has been submitted to the GPU. The Floor may then:
+
+1. release the shared-memory lending and answer frame callbacks;
+2. signal a DMA-BUF release point and release the client buffer when no
+   earlier commit still holds it; or
+3. keep a newer commit pending if the client committed while Live held the
+   previous snapshot.
+
+Live may replace an unrendered snapshot with a newer one, but it must return
+every content item belonging only to the discarded snapshot. A buffer is
+never released merely because its surface disappeared from a later snapshot:
+the old snapshot may still be in a submitted GPU frame.
+
+For direct scanout, a window is eligible only when its complete visible
+surface tree is exactly one opaque root part covering the output. Any child,
+alpha, transform, crop or rounded clip forces normal composition.
+
+## Rendering contract
+
+Live creates one texture/import per active surface part, keyed by the stable
+server-assigned surface identity and buffer identity. It composes parts in
+the order supplied by the Floor, applying each logical offset before the
+window's existing frame transform. Damage is the union of changed content
+and the old and new bounds of parts whose offset, size, opacity or mapping
+changed.
+
+The renderer remains unaware of Wayland synchronization. It receives normal
+surface records and a frame lifetime token; the `Pictures` source owns the
+token and sends the acknowledgement only from the existing GPU-completion
+path.
+
+## Adversarial cases required before enabling the feature
+
+- parent and child commit in either order;
+- several synchronized children followed by one parent commit;
+- a desynchronized child committing repeatedly while the parent is idle;
+- child movement and sibling reordering without a new buffer;
+- null-buffer unmapping and remapping;
+- a child destroyed while its previous buffer is still shown;
+- a client disconnect with held SHM and DMA-BUF parts;
+- mixed SHM and DMA-BUF parts in one tree;
+- a buffer committed again before the previous frame is returned;
+- a child larger than the root, negative positions and deeply nested trees;
+- direct-scanout refusal whenever the tree is not exactly one opaque root;
+- GPU device recreation while a multi-part frame is in flight.
+
+Firefox and a GTK application are acceptance clients, but the pure state
+tests must establish the lifetime and ordering rules before real-client tests
+are used as evidence.
+
