@@ -7,11 +7,24 @@
 //! once when the session starts:
 //!
 //! ```toml
-//! scale = 1.5     # or "auto" (the default)
+//! scale = 1.5              # or "auto" (the default)
+//! vrr = "fullscreen"       # or "off"
+//!
+//! [mouse]                  # mice, trackballs, trackpoints
+//! natural_scroll = false   # content follows the fingers
+//! acceleration = "adaptive" # or "flat"
+//! speed = 0.0              # -1 (slowest) to 1
+//! scroll_speed = 1.0       # 0.1 to 10 times as far
+//!
+//! [touchpad]               # the same, and:
+//! tap_to_click = true
 //! ```
 //!
-//! `livspeil-live --scale 1.5` wins over the file. Automatic, the scale
-//! comes from the monitor's density ([`auto_scale`]).
+//! Every setting may be left out (the defaults above). A key it does not
+//! know, or a value out of range, is an error, so a typo never passes for
+//! a setting. `livspeil-live --scale 1.5` wins over the file. Automatic,
+//! the scale comes from the monitor's density ([`auto_scale`]). VRR is
+//! for an app that is the whole screen (D94); `off` never asks for it.
 
 use std::path::{Path, PathBuf};
 
@@ -44,11 +57,80 @@ pub fn auto_scale(size: (u32, u32), size_mm: Option<(u32, u32)>) -> f32 {
     scale
 }
 
+/// How the pointer speeds up with the hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Acceleration {
+    /// Faster moves go further.
+    #[default]
+    Adaptive,
+    /// As far as the hand at any speed.
+    Flat,
+}
+
+/// How one kind of pointing device behaves (`[mouse]`, `[touchpad]`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pointer {
+    /// Content follows the fingers: scrolling down moves it up.
+    pub natural_scroll: bool,
+    /// How the pointer speeds up.
+    pub acceleration: Acceleration,
+    /// Pointer speed, -1 to 1 (0: the device's own).
+    pub speed: f64,
+    /// Scrolls go this many times as far, 0.1 to 10.
+    pub scroll_speed: f64,
+    /// A tap clicks (touchpads only).
+    pub tap_to_click: bool,
+}
+
+impl Pointer {
+    /// A mouse's defaults.
+    pub const MOUSE: Pointer = Pointer {
+        natural_scroll: false,
+        acceleration: Acceleration::Adaptive,
+        speed: 0.0,
+        scroll_speed: 1.0,
+        tap_to_click: false,
+    };
+
+    /// A touchpad's defaults: a mouse's, and tapping clicks.
+    pub const TOUCHPAD: Pointer = Pointer {
+        tap_to_click: true,
+        ..Pointer::MOUSE
+    };
+}
+
+/// When the screen's refresh follows the app's frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Vrr {
+    /// While an app is the whole screen (D94).
+    #[default]
+    Fullscreen,
+    /// Never.
+    Off,
+}
+
 /// What `seat.toml` and the command line set.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SeatOptions {
     /// The scale, or automatic (`None`).
     pub scale: Option<f32>,
+    /// Variable refresh rate.
+    pub vrr: Vrr,
+    /// Mice and every pointing device but touchpads.
+    pub mouse: Pointer,
+    /// Touchpads.
+    pub touchpad: Pointer,
+}
+
+impl Default for SeatOptions {
+    fn default() -> Self {
+        SeatOptions {
+            scale: None,
+            vrr: Vrr::default(),
+            mouse: Pointer::MOUSE,
+            touchpad: Pointer::TOUCHPAD,
+        }
+    }
 }
 
 impl SeatOptions {
@@ -88,7 +170,68 @@ pub fn parse_seat(text: &str) -> Result<SeatOptions, String> {
             ("scale", toml::Value::String(s)) => out.scale = parse_scale(s)?,
             ("scale", toml::Value::Float(f)) => out.scale = parse_scale(&f.to_string())?,
             ("scale", toml::Value::Integer(i)) => out.scale = parse_scale(&i.to_string())?,
+            ("vrr", toml::Value::String(s)) => {
+                out.vrr = match s.as_str() {
+                    "fullscreen" => Vrr::Fullscreen,
+                    "off" => Vrr::Off,
+                    _ => return Err(format!("vrr {s:?}: \"fullscreen\" or \"off\"")),
+                }
+            }
+            ("mouse", toml::Value::Table(t)) => {
+                out.mouse = parse_pointer("mouse", t, Pointer::MOUSE)?
+            }
+            ("touchpad", toml::Value::Table(t)) => {
+                out.touchpad = parse_pointer("touchpad", t, Pointer::TOUCHPAD)?;
+            }
+            (other @ ("scale" | "vrr" | "mouse" | "touchpad"), v) => {
+                return Err(format!("{other}: not a {}", v.type_str()));
+            }
             (other, _) => return Err(format!("unknown setting {other:?}")),
+        }
+    }
+    Ok(out)
+}
+
+/// One `[mouse]` or `[touchpad]` table (`section`) over `defaults`.
+fn parse_pointer(section: &str, table: &toml::Table, defaults: Pointer) -> Result<Pointer, String> {
+    let mut out = defaults;
+    let number = |key: &str, v: &toml::Value, range: std::ops::RangeInclusive<f64>| {
+        let n = match v {
+            toml::Value::Float(f) => *f,
+            #[allow(clippy::cast_precision_loss)]
+            toml::Value::Integer(i) => *i as f64,
+            _ => f64::NAN,
+        };
+        if range.contains(&n) {
+            Ok(n)
+        } else {
+            Err(format!(
+                "{section}.{key}: a number from {} to {}",
+                range.start(),
+                range.end()
+            ))
+        }
+    };
+    let flag = |key: &str, v: &toml::Value| {
+        v.as_bool()
+            .ok_or_else(|| format!("{section}.{key}: true or false"))
+    };
+    for (key, value) in table {
+        match key.as_str() {
+            "natural_scroll" => out.natural_scroll = flag(key, value)?,
+            "acceleration" => {
+                out.acceleration = match value.as_str() {
+                    Some("adaptive") => Acceleration::Adaptive,
+                    Some("flat") => Acceleration::Flat,
+                    _ => {
+                        return Err(format!("{section}.acceleration: \"adaptive\" or \"flat\""));
+                    }
+                }
+            }
+            "speed" => out.speed = number(key, value, -1.0..=1.0)?,
+            "scroll_speed" => out.scroll_speed = number(key, value, 0.1..=10.0)?,
+            "tap_to_click" if section == "touchpad" => out.tap_to_click = flag(key, value)?,
+            other => return Err(format!("unknown setting {section}.{other}")),
         }
     }
     Ok(out)
@@ -146,11 +289,70 @@ mod tests {
         assert!(parse_seat("scael = 1.5").is_err(), "a typo is an error");
         assert_eq!(parse_scale("1.25"), Ok(Some(1.25)));
         assert!(parse_scale("big").is_err());
-        let set = SeatOptions { scale: Some(1.25) };
+        let set = SeatOptions {
+            scale: Some(1.25),
+            ..SeatOptions::default()
+        };
         assert_eq!(set.scale_for((3840, 2160), Some((597, 336))), 1.25);
         assert_eq!(
             SeatOptions::default().scale_for((3840, 2160), Some((597, 336))),
             1.5
+        );
+    }
+
+    #[test]
+    fn pointers_and_vrr_from_the_file() {
+        let seat = parse_seat(
+            "vrr = \"off\"\n\
+             [mouse]\nnatural_scroll = true\nacceleration = \"flat\"\nspeed = -0.5\nscroll_speed = 2\n\
+             [touchpad]\ntap_to_click = false\nscroll_speed = 0.5\n",
+        )
+        .unwrap();
+        assert_eq!(seat.vrr, Vrr::Off);
+        assert_eq!(
+            seat.mouse,
+            Pointer {
+                natural_scroll: true,
+                acceleration: Acceleration::Flat,
+                speed: -0.5,
+                scroll_speed: 2.0,
+                tap_to_click: false,
+            }
+        );
+        assert_eq!(
+            seat.touchpad,
+            Pointer {
+                tap_to_click: false,
+                scroll_speed: 0.5,
+                ..Pointer::TOUCHPAD
+            }
+        );
+        // Left out: the defaults.
+        let plain = parse_seat("").unwrap();
+        assert_eq!(
+            (plain.vrr, plain.mouse, plain.touchpad),
+            (Vrr::Fullscreen, Pointer::MOUSE, Pointer::TOUCHPAD)
+        );
+        // Typos, wrong types and values out of range are errors that say
+        // where.
+        for bad in [
+            "vrr = \"always\"",
+            "vrr = true",
+            "mouse = 1",
+            "[mouse]\nnatural = true",
+            "[mouse]\ntap_to_click = true",
+            "[mouse]\nspeed = 2",
+            "[mouse]\nspeed = \"fast\"",
+            "[touchpad]\nscroll_speed = 0",
+            "[touchpad]\nnatural_scroll = \"yes\"",
+            "[touchpad]\nacceleration = \"linear\"",
+        ] {
+            let err = parse_seat(bad).expect_err(bad);
+            assert!(!err.is_empty(), "{bad}");
+        }
+        assert_eq!(
+            parse_seat("[mouse]\nspeed = 2").unwrap_err(),
+            "mouse.speed: a number from -1 to 1"
         );
     }
 }

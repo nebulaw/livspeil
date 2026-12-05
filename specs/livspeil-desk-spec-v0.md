@@ -691,7 +691,14 @@ One piece of work each, on `main` when the checks pass.
     27-inch 4K is 1.5. `scale` in `~/.config/livspeil/desk/seat.toml`
     (a number from 0.5 to 4, or `"auto"`; read when the session starts;
     an unknown key is an error) or `--scale` overrides it, the flag over
-    the file. The desktop is laid out in logical pixels (the screen's over
+    the file. The same file sets the pointing devices, `[mouse]` (every
+    pointing device but touchpads) and `[touchpad]` (devices that tap):
+    `natural_scroll`, `acceleration` (`"adaptive"` or `"flat"`), `speed`
+    (-1 to 1), `scroll_speed` (0.1 to 10) and, for touchpads,
+    `tap_to_click`; and `vrr` (`"fullscreen"`, the default, or `"off"`).
+    Live sends them to the Floor (`ToSession::Input`), which sets each
+    pointing device through libinput as it is plugged in and scales
+    scrolls (a wheel's steps too) by the device kind's `scroll_speed`. The desktop is laid out in logical pixels (the screen's over
     the scale), drawn at the scale, and the apps get it through the
     server (fractional scale and viewporter, as nested Live). The log
     says the screen, its size and the scale.

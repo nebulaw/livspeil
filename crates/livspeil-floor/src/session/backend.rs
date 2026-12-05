@@ -654,6 +654,11 @@ impl Output {
                 self.vrr_wanted = on;
                 self.apply_vrr();
             }
+            ToSession::Input(settings) => {
+                if let Some(input) = self.input.as_mut() {
+                    input.set_settings(settings);
+                }
+            }
             ToSession::Forget(id) => {
                 if !self.forgotten.contains(&id) {
                     self.forgotten.push(id);

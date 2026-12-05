@@ -17,11 +17,14 @@ use smithay::backend::input::{
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
 use smithay::backend::session::Session;
 use smithay::backend::session::libseat::LibSeatSession;
-use smithay::reexports::input::Libinput;
+use smithay::reexports::input::{AccelProfile, Device, DeviceCapability, Libinput};
 
 use super::FromSession;
 use super::backend::SessionError;
-use super::input::{KeyOutcome, Keyboard, KeymapNames, ScrollSource, absolute, axis, motion};
+use super::input::{
+    Acceleration, InputSettings, KeyOutcome, Keyboard, KeymapNames, ScrollSource, absolute, axis,
+    motion,
+};
 
 /// What the session does with an input event.
 #[derive(Debug)]
@@ -36,6 +39,38 @@ pub(super) enum Action {
 pub(super) struct SeatInput {
     libinput: Libinput,
     keyboard: Keyboard,
+    /// How pointing devices behave.
+    settings: InputSettings,
+    /// The pointing devices plugged in, to set again when the settings
+    /// change.
+    pointers: Vec<Device>,
+}
+
+/// Set `device` up as `settings` say, where it can be: a touchpad (a
+/// device that taps) by the touchpad's, any other pointing device by the
+/// mouse's.
+fn configure(device: &mut Device, settings: &InputSettings) {
+    let touchpad = device.config_tap_finger_count() > 0;
+    let s = if touchpad {
+        settings.touchpad
+    } else {
+        settings.mouse
+    };
+    if touchpad {
+        let _ = device.config_tap_set_enabled(s.tap_to_click);
+    }
+    if device.config_scroll_has_natural_scroll() {
+        let _ = device.config_scroll_set_natural_scroll_enabled(s.natural_scroll);
+    }
+    if device.config_accel_is_available() {
+        let _ = device.config_accel_set_profile(match s.acceleration {
+            Acceleration::Adaptive => AccelProfile::Adaptive,
+            Acceleration::Flat => AccelProfile::Flat,
+        });
+        if s.speed.is_finite() {
+            let _ = device.config_accel_set_speed(s.speed.clamp(-1.0, 1.0));
+        }
+    }
 }
 
 impl SeatInput {
@@ -56,7 +91,24 @@ impl SeatInput {
             .map_err(|()| SessionError(format!("libinput cannot read seat {seat}")))?;
         tracing::info!("input: libinput on seat {seat}, keymap {names:?}");
         let source = LibinputInputBackend::new(libinput.clone());
-        Ok((SeatInput { libinput, keyboard }, source))
+        Ok((
+            SeatInput {
+                libinput,
+                keyboard,
+                settings: InputSettings::default(),
+                pointers: Vec::new(),
+            },
+            source,
+        ))
+    }
+
+    /// How pointing devices behave from now on, those plugged in too.
+    pub(super) fn set_settings(&mut self, settings: InputSettings) {
+        self.settings = settings;
+        for device in &mut self.pointers {
+            configure(device, &settings);
+        }
+        tracing::info!("input: settings {settings:?}");
     }
 
     /// The session paused: stop reading (the devices are revoked).
@@ -76,14 +128,15 @@ impl SeatInput {
         let time = |t: u64| Duration::from_micros(t);
         match event {
             InputEvent::DeviceAdded { mut device } => {
-                // Touchpads click by tapping.
-                if device.config_tap_finger_count() > 0 {
-                    let _ = device.config_tap_set_enabled(true);
+                if device.has_capability(DeviceCapability::Pointer) {
+                    configure(&mut device, &self.settings);
+                    self.pointers.push(device.clone());
                 }
                 tracing::info!("input: {} added", device.name());
                 None
             }
             InputEvent::DeviceRemoved { device } => {
+                self.pointers.retain(|d| *d != device);
                 tracing::info!("input: {} removed", device.name());
                 None
             }
@@ -130,6 +183,7 @@ impl SeatInput {
                     ),
                     time(event.time()),
                 )
+                .map(|p| self.settings.for_scroll(source).scroll(p))
                 .map(|p| Action::Send(FromSession::Pointer(p)))
             }
             // Touch screens, tablets' pens and pads, gestures, switches:

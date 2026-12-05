@@ -96,8 +96,8 @@ use std::time::Duration;
 #[cfg(feature = "session")]
 pub use backend::{OutputOptions, SessionError, SessionOutput, SessionSender};
 pub use input::{
-    KeyInput, KeyOutcome, Keyboard, KeymapError, KeymapNames, PointerInput, ScrollSource, absolute,
-    axis, motion, vt_key,
+    Acceleration, InputSettings, KeyInput, KeyOutcome, Keyboard, KeymapError, KeymapNames,
+    PointerInput, PointerSettings, ScrollSource, absolute, axis, motion, vt_key,
 };
 pub use probe::{Connector, Gpu, ModeInfo, Plane, PlaneKind, ProbeError, gpus, probe};
 
@@ -232,6 +232,10 @@ pub enum ToSession {
     /// (the desktop). The Floor switches it only where that needs no
     /// modeset, with the next flip; elsewhere it stays off.
     Vrr(bool),
+    /// How the pointing devices behave, now and as they are plugged in
+    /// (libinput's natural scrolling, acceleration, speed and tapping;
+    /// scroll distance). Until it comes, [`InputSettings::default`].
+    Input(InputSettings),
     /// The pointer's picture for the cursor plane: `size` pixels (the
     /// plane's, [`Screen::cursor`]) in ARGB8888 (B, G, R, A bytes,
     /// premultiplied), row by row, the pointer's tip at `hotspot`.
@@ -1023,7 +1027,7 @@ mod tests {
     }
 
     #[test]
-    fn t18_a_clients_buffer_flips_like_the_screens() {
+    fn t61_a_clients_buffer_flips_like_the_screens() {
         use Step::*;
         let mut f = Flips::new(2);
         assert_eq!(

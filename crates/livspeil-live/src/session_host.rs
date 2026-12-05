@@ -56,7 +56,7 @@ use crate::nested::serve;
 use crate::nested::server::{FloorSender, ServerOptions, ToFloor};
 use crate::pictures::Direct;
 use crate::pointer;
-use crate::seat::SeatOptions;
+use crate::seat::{Acceleration, Pointer, SeatOptions, Vrr};
 use crate::session::{SessionScreen, targets};
 use crate::session_gpu::SessionGpu;
 use crate::session_input::SessionInput;
@@ -105,6 +105,25 @@ impl Pacing {
     }
 }
 
+/// `seat.toml`'s pointing devices as the Floor takes them.
+fn input_settings(seat: &SeatOptions) -> livspeil_floor::session::InputSettings {
+    use livspeil_floor::session::{Acceleration as A, InputSettings, PointerSettings};
+    let pointer = |p: &Pointer| PointerSettings {
+        natural_scroll: p.natural_scroll,
+        acceleration: match p.acceleration {
+            Acceleration::Adaptive => A::Adaptive,
+            Acceleration::Flat => A::Flat,
+        },
+        speed: p.speed,
+        scroll_speed: p.scroll_speed,
+        tap_to_click: p.tap_to_click,
+    };
+    InputSettings {
+        mouse: pointer(&seat.mouse),
+        touchpad: pointer(&seat.touchpad),
+    }
+}
+
 /// Run Live on the session's screen, serving real apps: the Floor's
 /// Wayland server (as nested Live does, through [`crate::nested::serve`]),
 /// `spawn` started once the GPU is known, the launcher starting apps.
@@ -143,6 +162,8 @@ pub fn run<R: SceneRenderer>(
     })?;
     let mut pictures = nested.pictures();
     let sender = output.sender();
+    // How the mice and touchpads behave (`seat.toml`).
+    sender.send(ToSession::Input(input_settings(&seat)));
     let start = Instant::now();
     app.set_viewport(Size::new(size.0, size.1));
     let mut pacing = Pacing::default();
@@ -255,9 +276,10 @@ pub fn run<R: SceneRenderer>(
             .then(|| covering_surface(&frame.scene, viewport))
             .flatten();
         // Variable refresh while an app is the whole screen, not on the
-        // desktop (D94).
-        if covering.is_some() != st.vrr {
-            st.vrr = covering.is_some();
+        // desktop (D94), unless `seat.toml` turns it off.
+        let vrr = covering.is_some() && st.seat.vrr == Vrr::Fullscreen;
+        if vrr != st.vrr {
+            st.vrr = vrr;
             sender.send(ToSession::Vrr(st.vrr));
         }
         let direct = covering.and_then(|s| pictures.scanout(s, screen.size()));
@@ -521,5 +543,22 @@ mod tests {
         p.presented();
         p.message(&FromSession::Paused);
         assert!(p.may_draw(true, true), "a pause frees it");
+    }
+
+    #[test]
+    fn the_seats_pointer_defaults_are_the_floors() {
+        assert_eq!(
+            input_settings(&SeatOptions::default()),
+            livspeil_floor::session::InputSettings::default()
+        );
+        let mut seat = SeatOptions::default();
+        seat.mouse.acceleration = Acceleration::Flat;
+        seat.touchpad.natural_scroll = true;
+        let sent = input_settings(&seat);
+        assert_eq!(
+            sent.mouse.acceleration,
+            livspeil_floor::session::Acceleration::Flat
+        );
+        assert!(sent.touchpad.natural_scroll && !sent.mouse.natural_scroll);
     }
 }

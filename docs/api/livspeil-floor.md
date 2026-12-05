@@ -1059,6 +1059,29 @@ impl SessionSender {
     pub fn send(&self, message: ToSession);
 }
 
+/// How the pointer speeds up with the hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Acceleration {
+    /// Faster moves go further (libinput's adaptive profile).
+    Adaptive,
+    /// The pointer moves as far as the hand at any speed (flat).
+    Flat,
+}
+
+/// How the seat's pointing devices behave (`seat.toml`'s `[mouse]` and `[touchpad]`): a touchpad is a device that taps; every other pointing device (mice, trackballs, trackpoints) is a mouse.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InputSettings {
+    /// Mice and every pointing device but touchpads.
+    pub mouse: PointerSettings,
+    /// Touchpads.
+    pub touchpad: PointerSettings,
+}
+impl InputSettings {
+    /// The settings a scroll from `source` goes by: fingers are a touchpad's, wheels and the rest a mouse's.
+    pub fn for_scroll(&self, source: ScrollSource) -> &PointerSettings;
+}
+// impl Default
+
 /// A key of the seat's keyboard, as Live gets it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyInput {
@@ -1172,6 +1195,38 @@ pub enum PointerInput {
         /// libinput's time.
         time: Duration,
     },
+}
+
+/// How one kind of pointing device behaves ([`InputSettings`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerSettings {
+    /// Content follows the fingers (libinput's natural scrolling): scrolling down moves the content up.
+    pub natural_scroll: bool,
+    /// How the pointer speeds up.
+    pub acceleration: Acceleration,
+    /// Pointer speed, -1 (slowest) to 1 (fastest); 0 is libinput's.
+    pub speed: f64,
+    /// Scrolls go this many times as far (0.1 to 10).
+    pub scroll_speed: f64,
+    /// A tap on the pad clicks (touchpads).
+    pub tap_to_click: bool,
+}
+impl PointerSettings {
+    /// A mouse's defaults: scrolling as libinput has it, adaptive.
+    pub const MOUSE: PointerSettings = PointerSettings {
+        natural_scroll: false,
+        acceleration: Acceleration::Adaptive,
+        speed: 0.0,
+        scroll_speed: 1.0,
+        tap_to_click: false,
+    };
+    /// A touchpad's defaults: as a mouse's, and tapping clicks.
+    pub const TOUCHPAD: PointerSettings = PointerSettings {
+        tap_to_click: true,
+        ..PointerSettings::MOUSE
+    };
+    /// `input` with a scroll's distance times [`scroll_speed`] (wheel steps too); anything else as it is.
+    pub fn scroll(&self, input: PointerInput) -> PointerInput;
 }
 
 /// Where a scroll came from.
@@ -1400,6 +1455,8 @@ pub enum ToSession {
     Forget(u64),
     /// Variable refresh rate on (an app is the whole screen, D94) or off (the desktop).
     Vrr(bool),
+    /// How the pointing devices behave, now and as they are plugged in (libinput's natural scrolling, acceleration, speed and tapping; scroll distance).
+    Input(InputSettings),
     /// The pointer's picture for the cursor plane: `size` pixels (the plane's, [`Screen::cursor`]) in ARGB8888 (B, G, R, A bytes, premultiplied), row by row, the pointer's tip at `hotspot`.
     CursorImage {
         /// The pixels.
