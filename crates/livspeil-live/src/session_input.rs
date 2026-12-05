@@ -13,12 +13,22 @@
 //! repeats, after [`REPEAT_DELAY`] every [`REPEAT_INTERVAL`] (what the
 //! Floor tells Wayland apps). Repeats are marked so: Live acts on them
 //! and does not pass them to apps, which repeat on their own.
+//!
+//! While the app holds the pointer ([`SessionInput::set_grab`]: a game's
+//! mouse look) the device's motion before acceleration goes as
+//! [`GrabEvent::Motion`], as the winit host sends it; a locked pointer
+//! stays where it is.
+//!
+//! Scrolling goes the host's way (winit's): positive is up and left, a
+//! wheel step is a line; libinput's is down and right, in 120ths of a
+//! step.
 
 use std::time::Duration;
 
 use livspeil_floor::session::{FromSession, KeyInput, Mods, PointerInput};
 use livspeil_ui_core::{
-    InputEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerKind, ScrollDelta,
+    GrabEvent, InputEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerGrab,
+    PointerKind, RawMotion, ScrollDelta,
 };
 use livspeil_ui_layout::{Point, Size, Vec2};
 
@@ -36,6 +46,8 @@ pub struct SessionInput {
     modifiers: Modifiers,
     /// The key held that repeats, and when it repeats next (host time).
     held: Option<(KeyInput, Duration)>,
+    /// How the app holds the pointer.
+    grab: PointerGrab,
 }
 
 impl SessionInput {
@@ -47,7 +59,14 @@ impl SessionInput {
             pointer: Point::new(viewport.width / 2.0, viewport.height / 2.0),
             modifiers: Modifiers::NONE,
             held: None,
+            grab: PointerGrab::Free,
         }
+    }
+
+    /// How the app holds the pointer now ([`App::pointer_grab`](livspeil_ui_core::App::pointer_grab)):
+    /// held, motion goes raw too; locked, the pointer does not move.
+    pub fn set_grab(&mut self, grab: PointerGrab) {
+        self.grab = grab;
     }
 
     /// Change the desktop coordinate space, retaining the pointer in bounds.
@@ -77,7 +96,7 @@ impl SessionInput {
                 }
                 key_events(key, false)
             }
-            FromSession::Pointer(pointer) => self.pointer_event(pointer).into_iter().collect(),
+            FromSession::Pointer(pointer) => self.pointer_events(pointer),
             // The seat went to another console: nothing is held any more.
             FromSession::Paused => {
                 self.held = None;
@@ -107,8 +126,29 @@ impl SessionInput {
         key_events(key, true)
     }
 
+    fn pointer_events(&mut self, input: &PointerInput) -> Vec<InputEvent> {
+        let mut out = Vec::new();
+        if let PointerInput::Motion {
+            unaccelerated: (x, y),
+            time,
+            ..
+        } = *input
+            && self.grab != PointerGrab::Free
+            && (x != 0.0 || y != 0.0)
+        {
+            out.push(InputEvent::Grab(GrabEvent::Motion(RawMotion {
+                delta: Vec2::new(x as f32, y as f32),
+                time,
+            })));
+        }
+        out.extend(self.pointer_event(input));
+        out
+    }
+
     fn pointer_event(&mut self, input: &PointerInput) -> Option<InputEvent> {
         let (kind, time) = match *input {
+            // Locked: the pointer stays; only raw motion goes.
+            PointerInput::Motion { .. } if self.grab == PointerGrab::Locked => return None,
             PointerInput::Motion { dx, dy, time, .. } => {
                 self.pointer = self.clamp(Point::new(
                     self.pointer.x + dx as f32,
@@ -139,9 +179,12 @@ impl SessionInput {
                 )
             }
             PointerInput::Axis { x, y, steps, time } => {
+                // libinput's way round, the host's: down is negative here.
                 let delta = steps
-                    .map(|(x, y)| ScrollDelta::Lines(Vec2::new(x as f32, y as f32)))
-                    .unwrap_or_else(|| ScrollDelta::Pixels(Vec2::new(x as f32, y as f32)));
+                    .map(|(x, y)| {
+                        ScrollDelta::Lines(Vec2::new(-x as f32 / 120.0, -y as f32 / 120.0))
+                    })
+                    .unwrap_or_else(|| ScrollDelta::Pixels(Vec2::new(-x as f32, -y as f32)));
                 (PointerKind::Scroll(delta), time)
             }
         };
@@ -287,18 +330,33 @@ mod tests {
     #[test]
     fn wheel_steps_and_buttons_use_core_vocabulary() {
         let mut input = SessionInput::new(Size::new(100.0, 80.0));
+        // One wheel step up (libinput: -120ths): one line up, positive
+        // as winit has it; a touchpad's pixels the same way round.
         let scroll = FromSession::Pointer(PointerInput::Axis {
             x: 0.0,
-            y: -120.0,
-            steps: Some((0, -1)),
+            y: -15.0,
+            steps: Some((0, -120)),
             time: T,
         });
         assert!(matches!(
             input.event(&scroll, T).first(),
             Some(&InputEvent::Pointer(PointerEvent {
-                kind: PointerKind::Scroll(ScrollDelta::Lines(_)),
+                kind: PointerKind::Scroll(ScrollDelta::Lines(v)),
                 ..
-            }))
+            })) if v == Vec2::new(0.0, 1.0)
+        ));
+        let swipe = FromSession::Pointer(PointerInput::Axis {
+            x: 4.0,
+            y: 10.0,
+            steps: None,
+            time: T,
+        });
+        assert!(matches!(
+            input.event(&swipe, T).first(),
+            Some(&InputEvent::Pointer(PointerEvent {
+                kind: PointerKind::Scroll(ScrollDelta::Pixels(v)),
+                ..
+            })) if v == Vec2::new(-4.0, -10.0)
         ));
         let button = FromSession::Pointer(PointerInput::Button {
             button: 0x110,
@@ -370,5 +428,35 @@ mod tests {
         input.event(&letter(true, false), ms(3000));
         input.event(&FromSession::Paused, ms(3001));
         assert_eq!(input.next_repeat(), None, "the seat went away");
+    }
+
+    #[test]
+    fn a_held_pointer_sends_raw_motion_and_a_locked_one_stays() {
+        let mut input = SessionInput::new(Size::new(100.0, 80.0));
+        let motion = FromSession::Pointer(PointerInput::Motion {
+            dx: 6.0,
+            dy: 3.0,
+            unaccelerated: (4.0, 2.0),
+            time: T,
+        });
+        let raw = InputEvent::Grab(GrabEvent::Motion(RawMotion {
+            delta: Vec2::new(4.0, 2.0),
+            time: T,
+        }));
+        // Free: a move, no raw motion.
+        let free = input.event(&motion, T);
+        assert_eq!(free.len(), 1);
+        assert!(!free.contains(&raw));
+        assert_eq!(input.pointer(), Point::new(56.0, 43.0));
+        // Locked (mouse look): raw motion only; the pointer stays.
+        input.set_grab(PointerGrab::Locked);
+        assert_eq!(input.event(&motion, T), vec![raw.clone()]);
+        assert_eq!(input.pointer(), Point::new(56.0, 43.0));
+        // Confined: raw motion and the move.
+        input.set_grab(PointerGrab::Confined);
+        let confined = input.event(&motion, T);
+        assert_eq!(confined.first(), Some(&raw));
+        assert_eq!(confined.len(), 2);
+        assert_eq!(input.pointer(), Point::new(62.0, 46.0));
     }
 }

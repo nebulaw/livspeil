@@ -460,6 +460,8 @@ impl State {
                 );
             }
             FromSession::Key(_) | FromSession::Pointer(_) => {
+                // A game may have taken or let go of the pointer since.
+                input.set_grab(app.pointer_grab());
                 for event in input.event(&message, now) {
                     app.dispatch(event);
                 }
