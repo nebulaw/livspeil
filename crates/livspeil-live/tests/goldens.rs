@@ -11,7 +11,9 @@ use std::time::Duration;
 use livspeil_desk::{Command, Launch, Layout, Rect, Request, Rules, Size, SurfaceId};
 use livspeil_live::apps::parse;
 use livspeil_live::launcher::Recents;
-use livspeil_live::{Blank, Client, ClientEvent, Live, MOD, Mounted, Outbox, mount};
+use livspeil_live::{
+    Blank, Client, ClientEvent, HostMode, Live, MOD, Mounted, Outbox, mount_for_mode,
+};
 use livspeil_ui_core::{App, Element, TestHost, div};
 use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
@@ -32,13 +34,18 @@ struct Fx {
 /// The desktop in a window of `w` by `h` with `inset` kept free at the
 /// top, after `setup` opened its windows.
 fn fx(w: f32, h: f32, inset: f32, setup: impl FnOnce(&mut Live)) -> Fx {
+    fx_in(HostMode::Augmented, w, h, inset, setup)
+}
+
+/// The same, mounted for `mode`.
+fn fx_in(mode: HostMode, w: f32, h: f32, inset: f32, setup: impl FnOnce(&mut Live)) -> Fx {
     let bridge = PaintBridge::new(PaintFonts::test());
     let mut app = App::new();
     app.set_text_measurer(bridge.text.measurer());
     let env = Env::new(&mut app, FontSystem::test());
     let mut live = Live::new(Rect::new(0.0, inset, w, h - inset));
     setup(&mut live);
-    let m = mount(&mut app, &env, live, inset);
+    let m = mount_for_mode(&mut app, &env, live, inset, mode);
     let size = ViewSize::new(w, h);
     let mut h = TestHost::new(app, size);
     h.run_until_idle(1000);
@@ -346,4 +353,34 @@ fn r10_release_offer() {
     releases::check(&mut f.h.app, f.m.toasts, &monitor, true, &restart);
     f.h.run_until_idle(2000);
     f.golden("release-offer");
+}
+
+#[test]
+fn t40_seat_pointer() {
+    // On the seat Live draws the pointer, over a window and the backdrop.
+    let mut f = fx_in(HostMode::Session, 320.0, 220.0, 0.0, |l| {
+        l.launch(Launch::User, Box::new(Blank::new("Window 1")))
+            .unwrap();
+    });
+    f.place("Window 1", Rect::new(20.0, 30.0, 200.0, 150.0));
+    f.h.pointer_move(120.0, 100.0);
+    f.h.run_until_idle(1000);
+    assert!(f.h.app.find("pointer").is_some(), "drawn on the seat");
+    f.golden("seat-pointer");
+    // A window of the outer desktop has its own pointer: Live draws none.
+    let nested = fx_in(HostMode::Nested, 320.0, 220.0, 0.0, |_| {});
+    assert!(nested.h.app.find("pointer").is_none());
+}
+
+#[test]
+fn t41_super_shift_q_leaves_the_seat_only() {
+    let mut seat = fx_in(HostMode::Session, 320.0, 220.0, 0.0, |_| {});
+    seat.h.key("super-shift-q");
+    seat.h.run_until_idle(100);
+    assert!(seat.m.live.read(&seat.h.app).quit_requested());
+    let mut nested = fx_in(HostMode::Nested, 320.0, 220.0, 0.0, |_| {});
+    nested.h.key("alt-shift-q");
+    nested.h.key("super-shift-q");
+    nested.h.run_until_idle(100);
+    assert!(!nested.m.live.read(&nested.h.app).quit_requested());
 }

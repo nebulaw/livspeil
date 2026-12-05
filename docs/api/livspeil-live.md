@@ -282,6 +282,8 @@ pub struct Live { /* private fields */ }
 impl Live {
     /// An empty desktop over `area`.
     pub fn new(area: Rect) -> Self;
+    /// The person asked to leave the session (mod+Shift+Q on the seat): the session host ends, the apps with it.
+    pub fn quit_requested(&self) -> bool;
     /// The desktop, to read.
     pub fn desktop(&self) -> &Desktop;
     /// The workspace changed size.
@@ -443,6 +445,15 @@ impl Nested {
     pub fn pump(&mut self, app: &mut App);
 }
 // impl Debug
+
+/// Serve real apps for `mounted`: start the Floor's Wayland server with `options` (`wake` is called after each of its messages), start `spawn` as its clients once the host's GPU is known ([`Nested::start_when_ready`]), and give the launcher a ...
+pub fn serve(
+    app: &App,
+    mounted: crate::Mounted,
+    options: ServerOptions,
+    spawn: &[String],
+    wake: impl Fn() + Send + Sync + 'static,
+) -> Result<(Nested, Children), String>;
 ```
 
 ## `releases`
@@ -557,25 +568,47 @@ impl SessionGpu {
     pub fn for_render_node(render_node: u64) -> Result<Self, String>;
     /// The wgpu instance is intentionally kept alive for this device.
     pub fn instance(&self) -> &wgpu::Instance;
+    /// The device as the host gives it to a picture source ([`livspeil_ui_host_winit::SurfaceSource::attach`]).
+    pub fn surface_gpu(&self) -> livspeil_ui_host_winit::SurfaceGpu<'_>;
 }
 ```
 
 ## `session_host`
 
 ```rust
-/// Run Live directly on the session's DRM output.
+/// Whether a frame may be drawn now: one frame on its way to the screen at most.
+#[derive(Debug, Default)]
+pub struct Pacing { /* private fields */ }
+impl Pacing {
+    /// Whether to draw: the app needs a frame, Live holds a buffer and no frame is on its way.
+    pub fn may_draw(&self, needs_frame: bool, buffer_free: bool) -> bool;
+    /// A frame was presented.
+    pub fn presented(&mut self);
+    /// The Floor showed a frame, gave a buffer back, or the seat paused or came back: the next frame may go.
+    pub fn message(&mut self, message: &FromSession);
+}
+
+/// Run Live on the session's screen, serving real apps: the Floor's Wayland server (as nested Live does, through [`crate::nested::serve`]), `spawn` started once the GPU is known, the launcher starting apps.
 pub fn run<R: SceneRenderer>(
-    app: App,
+    mut app: App,
     mut renderer: R,
     size: (f32, f32),
+    mounted: crate::Mounted,
+    spawn: &[String],
 ) -> Result<(), String>;
 ```
 
 ## `session_input`
 
 ```rust
-/// The session input adapter and its current pointer position.
-#[derive(Clone, Copy, Debug)]
+/// How long a key is held before it repeats.
+pub const REPEAT_DELAY: Duration = Duration::from_millis(600);
+
+/// The time between repeats (25 a second).
+pub const REPEAT_INTERVAL: Duration = Duration::from_millis(40);
+
+/// The session input adapter: the pointer's position, the modifiers held and the key repeating.
+#[derive(Clone, Debug)]
 pub struct SessionInput { /* private fields */ }
 impl SessionInput {
     /// Create an adapter for a physical screen size in logical pixels.
@@ -584,7 +617,11 @@ impl SessionInput {
     pub fn set_viewport(&mut self, viewport: Size);
     /// The current pointer position in logical pixels.
     pub fn pointer(&self) -> Point;
-    /// Translate one Floor message, if it is an input message.
-    pub fn event(&mut self, message: &FromSession) -> Option<InputEvent>;
+    /// Translate one Floor message at host time `now`: a key and the text it types, a pointer event, or nothing.
+    pub fn event(&mut self, message: &FromSession, now: Duration) -> Vec<InputEvent>;
+    /// When the held key repeats next, if one is held.
+    pub fn next_repeat(&self) -> Option<Duration>;
+    /// The repeats due at `now`.
+    pub fn repeats(&mut self, now: Duration) -> Vec<InputEvent>;
 }
 ```

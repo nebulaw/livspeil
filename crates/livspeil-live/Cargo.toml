@@ -33,6 +33,8 @@ livspeil-floor = { path = "../livspeil-floor", features = ["session"] }
 livspeil-gpu-interop = { path = "../livspeil-gpu-interop" }
 livspeil-ui-render = { path = "../livspeil-ui-render" }
 pollster = "1"
+# The Floor's log (tracing) on stderr: `make session` keeps it in a file.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan"] }
 
 [dev-dependencies]

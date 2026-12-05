@@ -51,11 +51,11 @@ pub const MAX_ICON_PX: f32 = 512.0;
 pub struct IconId(_);
 // (and private fields)
 impl IconId {
-    /// The icon with this Boxicons name (`bx-copy`), or `None` if the set has no such icon.
+    /// The icon with this name (`bx-copy`, `lv-pointer`), or `None` if the set has no such icon.
     pub fn from_name(name: &str) -> Option<IconId>;
     /// Every icon, sorted by name.
     pub fn all() -> impl ExactSizeIterator<Item = IconId>;
-    /// The Boxicons name.
+    /// The name (`bx-copy`).
     pub fn name(self) -> &'static str;
     /// The SVG source.
     pub fn svg(self) -> &'static str;

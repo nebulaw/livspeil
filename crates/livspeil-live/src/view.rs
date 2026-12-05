@@ -749,6 +749,9 @@ impl Render for DesktopView {
             // motion goes to the focused window's client.
             .on_grab(move |ev, cx| live.update(cx, |l, _| l.grab(ev)))
             .on_action(keys::LAUNCH, move |cx| launch(live, cx, &launched))
+            .on_action(keys::QUIT, move |cx| {
+                live.update(cx, |l, _| l.request_quit());
+            })
             .on_action(keys::LAUNCHER, move |cx| {
                 if let Some(l) = launcher {
                     l.open(cx);

@@ -21,6 +21,8 @@ pub(crate) const FULLSCREEN: &str = "desk.fullscreen";
 pub(crate) const LAUNCH: &str = "desk.launch";
 /// Open the app launcher, or close it.
 pub(crate) const LAUNCHER: &str = "desk.launcher";
+/// Leave the session, back to the console (only on the seat).
+pub(crate) const QUIT: &str = "desk.quit";
 
 /// The desktop modifier, as `keymap.toml` writes it: `alt` (Option on a
 /// Mac keyboard), on every system the app runs on.
@@ -198,7 +200,10 @@ pub(crate) fn repeats(action: &str) -> bool {
 
 /// Every action the desktop binds, the launch and launcher keys included.
 pub(crate) fn actions() -> impl Iterator<Item = &'static str> {
-    ACTIONS.iter().map(|&(a, _, _)| a).chain([LAUNCH, LAUNCHER])
+    ACTIONS
+        .iter()
+        .map(|&(a, _, _)| a)
+        .chain([LAUNCH, LAUNCHER, QUIT])
 }
 
 /// Whether `key` is one of Live's own (a desktop binding): those are never
@@ -212,13 +217,14 @@ pub(crate) fn is_live_key(app: &livspeil_ui_core::App, key: &livspeil_ui_core::K
 }
 
 /// The desktop's bindings, on `modifier` (Alt in a window, Super on the
-/// real seat, D82); mod+Enter opens a sample window only when `sample`.
-pub(crate) fn keymap(modifier: &str, sample: bool) -> Keymap {
+/// real seat, D82); mod+Enter opens a sample window only when `sample`,
+/// mod+Shift+Q leaves the session only `on_seat`.
+pub(crate) fn keymap(modifier: &str, sample: bool, on_seat: bool) -> Keymap {
     let mut km = Keymap::default();
-    let launch = [(LAUNCH, "enter"), (LAUNCHER, "space")];
+    let launch = [(LAUNCH, "enter"), (LAUNCHER, "space"), (QUIT, "shift-q")];
     let bound = ACTIONS.iter().map(|&(a, k, _)| (a, k)).chain(launch);
     for (action, keys) in bound {
-        if action == LAUNCH && !sample {
+        if (action == LAUNCH && !sample) || (action == QUIT && !on_seat) {
             continue;
         }
         if let Ok(k) = Keystroke::parse(&format!("{modifier}-{keys}")) {
@@ -233,13 +239,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_seat_uses_super_and_has_the_launcher_but_no_samples() {
+    fn the_seat_uses_super_has_the_launcher_and_a_way_out_but_no_samples() {
         let key = |km: &Keymap, k: &str| km.action_for(&Keystroke::parse(k).unwrap(), &[]);
-        let session = keymap("super", false);
+        let session = keymap("super", false, true);
         assert_eq!(key(&session, "super-f").as_deref(), Some(FILL));
         assert_eq!(key(&session, "super-space").as_deref(), Some(LAUNCHER));
         assert!(key(&session, "super-enter").is_none(), "no sample windows");
-        let nested = keymap("alt", true);
+        assert_eq!(key(&session, "super-shift-q").as_deref(), Some(QUIT));
+        let nested = keymap("alt", true, false);
+        assert!(
+            key(&nested, "alt-shift-q").is_none(),
+            "a window closes as windows do"
+        );
         assert_eq!(key(&nested, "alt-space").as_deref(), Some(LAUNCHER));
         assert_eq!(key(&nested, "alt-enter").as_deref(), Some(LAUNCH));
     }

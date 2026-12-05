@@ -679,19 +679,46 @@ One piece of work each, on `main` when the checks pass.
   when unmapped or when their client goes. Not yet: the clipboard between
   X11 and Wayland apps, X11 apps at scales above 1.
 
-- **T2: the session host (partial).** Built (2026-12-05), not run on a
-  real seat. The Floor reads input through the seat (`session/seat.rs`,
-  `session/input.rs`): libinput's keyboard through xkb (layouts from
-  `XKB_DEFAULT_*`, keys with their text), pointer motion, buttons and
-  scrolling, and Ctrl+Alt+F1 to F12 kept for switching consoles. Live has
-  a host with no window (`session_host.rs`, `session_gpu.rs` choosing the
-  GPU of the screen's render node, `session_input.rs` mapping input to
-  the UI), behind `livspeil-live --session`; on the seat the desktop key
-  is Super (D82), the launcher is on and mod+Enter opens no sample window
-  (`HostMode`). Not yet: Wayland clients (no protocol server runs in
-  session mode, so no app starts), Live's pointer, key repeat, frames
-  paced by the screen's vblanks (it polls), a key back to the console, a
-  log file, `make session`.
+- **T2: the session host.** Built (2026-12-05), tested headless, not
+  run on a real seat yet. The Floor reads input through the seat
+  (`session/seat.rs`, `session/input.rs`): libinput's keyboard through xkb
+  (layouts from `XKB_DEFAULT_*`, keys with their text), pointer motion,
+  buttons and scrolling, and Ctrl+Alt+F1 to F12 kept for switching
+  consoles. `livspeil-live --session` (`make session`) runs Live there
+  with no window (`session_host.rs`):
+  - GPU: the one of the screen's render node (`session_gpu.rs`, Vulkan
+    with DMA-BUF import), told to the Floor with the layouts it draws.
+  - Frames: drawn with the app's frame scheduler on the real clock at the
+    screen's refresh, only when the app needs one, Live holds a free
+    buffer and no frame is on its way: after a present the next waits for
+    the vblank that showed it (`Pacing`). Idle, the host sleeps until the
+    Floor or an app speaks (or a held key repeats). A pause (another
+    console) stops frames until the seat comes back.
+  - Apps: the Floor's Wayland server runs as in nested Live, through the
+    same `nested::serve`: `--spawn` programs start once the GPU is known,
+    the launcher starts apps, XWayland when an X11 app asks; their
+    pictures are drawn into each frame (GPU buffers, explicit sync).
+  - Input (`session_input.rs`): keys with their text (printable, not with
+    Ctrl or Super, as the winit host sends it); a held key that repeats
+    repeats after 600 ms, 25 a second (what the Floor tells Wayland apps),
+    one repeat after a stall, never a burst; repeats go to Live, not to
+    apps, which repeat on their own; a pause drops the held key. Pointer
+    events carry the modifiers held.
+  - The pointer (`pointer.rs`): Live draws it above everything (the
+    launcher, menus, toasts included), an arrow of two icons of the set
+    (`lv-pointer-edge` dark, `lv-pointer` light), in a layer of its own
+    that only moves; it never takes a hit and hides while an app locks
+    the pointer. Apps' own cursors are not shown (not needed, hub).
+  - Keys: Super is the desktop key (D82), the launcher is on, mod+Enter
+    opens no sample window, Super+Shift+Q leaves: the host returns, the
+    Floor gives the seat and the screen back, the apps stop, and the
+    console returns (`HostMode`).
+  - Log: the Floor's log (`tracing`, `info` on the seat unless
+    `RUST_LOG` says otherwise) goes to stderr with Live's messages;
+    `make session` keeps both in `~/.local/state/livspeil/session.log`.
+
+  Not yet: output damage, direct scanout, VRR; a scale other than 1 on
+  the seat; several screens; a confirmation before leaving.
 
 - **T1: the session's screen (step 2.3 of the hub's desktop plan).**
   Built (2026-12-05), tested headless; no modeset has been done yet

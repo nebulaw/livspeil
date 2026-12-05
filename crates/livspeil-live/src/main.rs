@@ -98,6 +98,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    #[cfg(target_os = "linux")]
+    log(args.session);
     if args.nested && !cfg!(target_os = "linux") {
         eprintln!("livspeil-live: --nested needs Linux (it serves Wayland clients)");
         return ExitCode::from(2);
@@ -273,6 +275,20 @@ fn finish<C>(result: Result<(), livspeil_ui_host_winit::HostError>, children: C)
     };
     drop(children);
     code
+}
+
+/// The Floor's log on stderr, as `RUST_LOG` says, else warnings (and,
+/// on the seat, what it does: devices, the screen, the seat pausing).
+#[cfg(target_os = "linux")]
+fn log(session: bool) {
+    use tracing_subscriber::EnvFilter;
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new(if session { "info" } else { "warn" }));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .try_init();
 }
 
 /// Start the Floor and the clients asked for, and hand the host what

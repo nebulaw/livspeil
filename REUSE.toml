@@ -81,6 +81,12 @@ SPDX-FileCopyrightText = "2026 Livspeil contributors"
 SPDX-License-Identifier = "MPL-2.0"
 
 [[annotations]]
+path = ["assets/icons/livspeil/*.svg"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Livspeil contributors"
+SPDX-License-Identifier = "MPL-2.0"
+
+[[annotations]]
 path = ["assets/icons/boxicons/*.svg", "assets/icons/boxicons/LICENSE.txt"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2025 Boxicons (https://boxicons.com)"

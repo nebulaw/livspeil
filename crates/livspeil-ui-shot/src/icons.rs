@@ -19,9 +19,9 @@ use crate::ui::finish;
 const COLUMNS: usize = 5;
 const CELL: (f32, f32) = (192.0, 46.0);
 const PAD: f32 = 8.0;
-// Five columns and ten rows hold the 49 icons.
+// Five columns and eleven rows hold the 51 icons.
 const WIDTH: u32 = 5 * 192 + 16;
-const HEIGHT: u32 = 10 * 46 + 16;
+const HEIGHT: u32 = 11 * 46 + 16;
 
 struct Sheet;
 

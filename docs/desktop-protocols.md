@@ -10,9 +10,9 @@ session path that is still being assembled.
 | --- | --- | --- | --- | --- |
 | Augmented | `livspeil wake` | winit over the host's Wayland/X11/native window system | In-process `Blank` clients; no external client protocol | A winit window |
 | Nested | `livspeil wake --nested` | winit over the existing compositor | Livspeil's Wayland server socket | A winit window |
-| Session | `livspeil wake --session` | None; direct Linux seat and display | Planned Wayland clients through the Floor | DRM/KMS scanout buffers |
+| Session | `livspeil wake --session` | None; direct Linux seat and display | Wayland clients through the Floor | DRM/KMS scanout buffers |
 
-`livspeil-live --session` runs Live on the seat (spec slice T2, partial): input and the screen work, but no Wayland server runs yet, so no app starts.
+`livspeil-live --session` (`make session`) runs Live on the seat (spec slice T2): the same Wayland server as nested Live serves apps there, on the screen's GPU.
 The session message layer, scanout backend, input mapping and headless tests
 exist, but real seat acquisition and modesetting remain owner-run steps.
 
@@ -97,8 +97,9 @@ sends `Present` only after its GPU work completes. DRM reports the vblank as
 `Shown`, and the replaced buffer returns as `Free`. While the seat is paused,
 all buffers return to Live and no modeset or flip is attempted.
 
-The intended session client path will reuse the Floor's Wayland server for
-real applications, but wiring that host into `--session` is a later step.
+Apps on the seat go through the same Floor Wayland server as nested Live
+(`nested::serve`): their buffers are imported on the screen's GPU and drawn
+into each frame Live presents.
 
 ## Protocol boundaries
 
