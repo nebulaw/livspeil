@@ -22,6 +22,11 @@ pub struct SurfacePartId(pub u64);
 /// The content of one mapped surface in a [`SurfaceFrame`].
 #[derive(Debug)]
 pub enum SurfaceContent {
+    /// Keep the previously rendered content for this stable surface part.
+    ///
+    /// The part remains in the complete tree snapshot, but no new client
+    /// buffer crosses the boundary and no additional release is owed.
+    Keep,
     /// A shared-memory picture, lent until the frame is returned.
     Picture(Picture),
     /// A DMA-BUF commit, held until Live returns the frame.
@@ -144,6 +149,23 @@ mod tests {
                 (SurfacePartId(2), (40, 20)),
             ]
         );
+    }
+
+    #[test]
+    fn unchanged_parts_can_stay_in_a_complete_snapshot_without_new_ownership() {
+        let frame = SurfaceFrame {
+            generation: 2,
+            root: SurfacePartId(1),
+            parts: vec![
+                part(1, (0, 0)),
+                SurfacePart {
+                    id: SurfacePartId(2),
+                    offset: (8, 12),
+                    content: SurfaceContent::Keep,
+                },
+            ],
+        };
+        assert!(frame.validate().is_ok());
     }
 
     #[test]
