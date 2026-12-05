@@ -857,6 +857,8 @@ pub fn banner_commands(message: &str, viewport: Size, theme: &Theme) -> Vec<Pain
 pub struct KeyInput {
     /// The key with the layout and modifiers applied.
     pub logical: keyboard::Key,
+    /// The key with the layout and no modifiers (what is printed on it: `2` for the key that types `@` with Shift on a US layout).
+    pub unmodified: keyboard::Key,
     /// The key's position on the keyboard.
     pub physical: PhysicalKey,
     /// Pressed or released.
@@ -953,9 +955,10 @@ pub fn physical_char(code: KeyCode) -> Option<char>;
 /// The platform's code for the key's place on the keyboard (on Linux the evdev code, the XKB keycode minus 8), when winit knows it.
 pub fn scancode(physical: PhysicalKey) -> Option<u32>;
 
-/// The core key for a key event: named keys map directly; character keys use the logical character, unless a shortcut modifier (Ctrl, Alt, Cmd) is held and the logical character is not ASCII, or Shift is held with it (`alt-shift-2` types `@` o...
+/// The core key for a key event: named keys map directly; character keys use the logical character, unless a shortcut modifier (Ctrl, Alt, Cmd) is held: then the key a binding names, the Latin letter or digit printed on it in the layout in use...
 pub fn key(
     logical: &keyboard::Key,
+    unmodified: &keyboard::Key,
     physical: PhysicalKey,
     mods: Modifiers,
 ) -> Option<Key>;

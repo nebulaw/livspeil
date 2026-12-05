@@ -792,7 +792,17 @@ One piece of work each, on `main` when the checks pass.
     repeats after 600 ms, 25 a second (what the Floor tells Wayland apps),
     one repeat after a stall, never a burst; repeats go to Live, not to
     apps, which repeat on their own; a pause drops the held key. Pointer
-    events carry the modifiers held.
+    events carry the modifiers held. Shortcuts (Ctrl, Alt or Super held;
+    the winit host does the same): a named key (Tab, arrows) is that
+    key; a character key is the Latin letter or digit printed on it in
+    the layout in use (its first level, `KeyInput::plain`; Shift aside,
+    so Super+Shift+2 is `super-shift-2`, and German `y` and `z` as
+    printed), else its place on a US layout (French digits, a dead key,
+    Cyrillic letters). Every binding is checked from real keys on US,
+    German, French and Russian layouts. The wheel goes the host's way
+    round (up positive) in lines; while an app holds the pointer its raw
+    motion goes to it, a locked pointer stays, and every free move is
+    relative motion too for the app under the pointer.
   - The pointer (`pointer.rs`): Live draws it above everything (the
     launcher, menus, toasts included), an arrow of two icons of the set
     (`lv-pointer-edge` dark, `lv-pointer` light), in a layer of its own

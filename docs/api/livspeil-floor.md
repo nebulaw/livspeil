@@ -1072,6 +1072,8 @@ pub struct KeyInput {
     pub keysym: String,
     /// The character of that keysym, whatever Ctrl does to the text (`a` for Ctrl+A), when it has a printable one.
     pub character: Option<char>,
+    /// The character printed on the key in the layout in use: its first level, with no modifier (`2` for the key that types `@` with Shift on a US layout, `y` for the key at a US layout's `z` on a German one).
+    pub plain: Option<char>,
     /// The text a press types (empty for a release, and for keys that type nothing); control characters included, as xkb makes them.
     pub text: String,
     /// The keymap says the key repeats while held (letters do, modifiers do not).

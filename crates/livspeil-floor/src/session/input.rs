@@ -80,6 +80,11 @@ pub struct KeyInput {
     /// The character of that keysym, whatever Ctrl does to the text
     /// (`a` for Ctrl+A), when it has a printable one.
     pub character: Option<char>,
+    /// The character printed on the key in the layout in use: its first
+    /// level, with no modifier (`2` for the key that types `@` with
+    /// Shift on a US layout, `y` for the key at a US layout's `z` on a
+    /// German one). What a shortcut names.
+    pub plain: Option<char>,
     /// The text a press types (empty for a release, and for keys that
     /// type nothing); control characters included, as xkb makes them.
     pub text: String,
@@ -170,6 +175,13 @@ impl Keyboard {
         // The keysym and text come from the state before the key, as xkb
         // asks; the modifiers sent are those after it.
         let sym = self.state.key_get_one_sym(keycode);
+        let layout = self.state.key_get_layout(keycode);
+        let plain = self
+            .keymap
+            .key_get_syms_by_level(keycode, layout, 0)
+            .first()
+            .and_then(|s| char::from_u32(xkb::keysym_to_utf32(*s)))
+            .filter(|c| !c.is_control());
         let text = if pressed {
             self.state.key_get_utf8(keycode)
         } else {
@@ -201,6 +213,7 @@ impl Keyboard {
             mods: self.mods(),
             keysym: xkb::keysym_get_name(sym),
             character,
+            plain,
             text,
             repeats: self.keymap.key_repeats(keycode),
             time,
@@ -419,6 +432,7 @@ mod tests {
                 mods: Mods::default(),
                 keysym: "a".into(),
                 character: Some('a'),
+                plain: Some('a'),
                 text: "a".into(),
                 repeats: true,
                 time: T,
