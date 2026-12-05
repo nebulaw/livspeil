@@ -655,6 +655,66 @@ impl Picture {
 }
 // impl Debug
 
+/// Why a surface-frame snapshot is invalid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvalidSurfaceFrame {
+    /// Generations start at one and must not wrap to zero.
+    ZeroGeneration,
+    /// Part identities start at one and zero is never server-assigned.
+    ZeroPartId,
+    /// A frame must contain at least its root part.
+    Empty,
+    /// The root identity was not included in `parts`.
+    MissingRoot,
+    /// The root must be the first painter item at the origin.
+    RootNotFirst,
+    /// Two entries claimed the same surface identity.
+    DuplicatePart,
+}
+
+/// The content of one mapped surface in a [`SurfaceFrame`].
+#[derive(Debug)]
+pub enum SurfaceContent {
+    /// Keep the previously rendered content for this stable surface part.
+    Keep,
+    /// A shared-memory picture, lent until the frame is returned.
+    Picture(Picture),
+    /// A DMA-BUF commit, held until Live returns the frame.
+    Buffer(GpuBuffer),
+}
+
+/// A complete, ordered snapshot of a toplevel's visible surface tree.
+#[derive(Debug)]
+pub struct SurfaceFrame {
+    /// Monotonically increasing generation for this root window.
+    pub generation: u64,
+    /// The root part.
+    pub root: SurfacePartId,
+    /// Visible parts in painter order, root first.
+    pub parts: Vec<SurfacePart>,
+}
+impl SurfaceFrame {
+    /// Validate invariants that must hold before Live sees a snapshot.
+    pub fn validate(&self) -> Result<(), InvalidSurfaceFrame>;
+    /// Whether this is eligible for the single-surface compatibility path.
+    pub fn is_root_only(&self) -> bool;
+}
+
+/// One mapped surface and its position relative to the toplevel root.
+#[derive(Debug)]
+pub struct SurfacePart {
+    /// Stable identity of this surface.
+    pub id: SurfacePartId,
+    /// Top-left of this surface in root-surface logical coordinates.
+    pub offset: (i32, i32),
+    /// The newest content selected for this frame.
+    pub content: SurfaceContent,
+}
+
+/// A stable identity for one surface in a toplevel's surface tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SurfacePartId(pub u64);
+
 /// A toplevel window of a client, numbered by the server from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowId(pub u64);
@@ -703,6 +763,13 @@ pub enum FromFloor {
         window: WindowId,
         /// The picture.
         picture: Picture,
+    },
+    /// A complete surface-tree snapshot.
+    Frame {
+        /// The toplevel window.
+        window: WindowId,
+        /// The immutable tree snapshot.
+        frame: SurfaceFrame,
     },
     /// A window committed a GPU buffer (DMA-BUF): show it.
     Buffer {
@@ -921,6 +988,13 @@ pub enum ToFloor {
         window: WindowId,
         /// Its picture.
         picture: Option<Picture>,
+    },
+    /// Live showed a complete surface-tree frame.
+    SurfaceFrameDone {
+        /// The window.
+        window: WindowId,
+        /// The frame and its returned content.
+        frame: SurfaceFrame,
     },
     /// Live lost the window's picture (its textures were made again): send it again whole, or its GPU buffer again with its plane.
     Resend(WindowId),

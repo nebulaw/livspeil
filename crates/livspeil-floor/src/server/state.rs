@@ -121,7 +121,7 @@ use super::picture::{Area, Crop, Picture, crop_of};
 use super::shm::{self, ReadError};
 use super::{
     ClientKey, Constraint, DmabufPlane, Edges, FromFloor, GpuBuffer, Mods, Outbox, ServerError,
-    ServerOptions, SurfacePartId, ToFloor, WindowId,
+    ServerOptions, SurfaceContent, SurfaceFrame, SurfacePartId, ToFloor, WindowId,
 };
 
 /// Frame callbacks a surface may keep waiting; older ones are answered at
@@ -1052,6 +1052,7 @@ impl ServerState {
             } => self.key(code, pressed, mods),
             ToFloor::Modifiers(mods) => self.modifiers(mods),
             ToFloor::FrameDone { window, picture } => self.frame_done(window, picture),
+            ToFloor::SurfaceFrameDone { window, frame } => self.frame_done_surface(window, frame),
             ToFloor::Output {
                 width,
                 height,
@@ -1488,6 +1489,60 @@ impl ServerState {
             },
             |_, _, ()| true,
         );
+    }
+
+    /// Return a complete surface-tree frame. Each picture is accepted only
+    /// by the part whose lending number produced it; DMA-BUF ownership goes
+    /// through the existing commit-number release ledger.
+    fn frame_done_surface(&mut self, window: WindowId, frame: SurfaceFrame) {
+        if frame.validate().is_err() {
+            tracing::warn!(window = ?window, "floor: ignoring invalid returned surface frame");
+            return;
+        }
+        let Some(index) = self.windows.iter().position(|w| w.id == window) else {
+            return;
+        };
+        let root = frame.root;
+        let mut root_picture = None;
+        for part in frame.parts {
+            match part.content {
+                SurfaceContent::Picture(picture) if part.id == root => {
+                    root_picture = Some(picture);
+                }
+                SurfaceContent::Picture(picture) => {
+                    self.return_child_picture(index, part.id, picture);
+                }
+                SurfaceContent::Buffer(buffer) => {
+                    self.release_gpu(buffer.id, buffer.commit);
+                }
+                SurfaceContent::Keep => {}
+            }
+        }
+        self.frame_done(window, root_picture);
+    }
+
+    fn return_child_picture(&mut self, index: usize, part: SurfacePartId, mut picture: Picture) {
+        let Some(surface) = self.surfaces.iter().find_map(|(object, surface)| {
+            (self.surface_parts.get(object) == Some(&part)).then(|| surface.clone())
+        }) else {
+            return;
+        };
+        let held = {
+            let Some(content) = self.windows[index].child_content.get_mut(&part) else {
+                return;
+            };
+            if content.lent != Some(picture.lend) {
+                return;
+            }
+            content.lent = None;
+            picture.changed = Area::EMPTY;
+            content.picture = Some(picture);
+            content.held.take()
+        };
+        if let Some((buffer, damage)) = held {
+            self.show_child(index, part, &surface, &buffer, damage);
+            buffer.release();
+        }
     }
 
     /// Live lost `window`'s picture (its textures were made again): send
