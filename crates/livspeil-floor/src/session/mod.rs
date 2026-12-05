@@ -72,9 +72,17 @@
 //! Live gets the buffer (the server waits for it), so no fence goes with
 //! the flip.
 //!
+//! # Variable refresh rate
+//!
+//! Only for an app that is the whole screen (D94): Live asks for it
+//! while one is ([`ToSession::Vrr`]), and the Floor switches it with the
+//! next flip where the connector can without a modeset; elsewhere it
+//! stays off. It is turned off when the Floor starts and set again as
+//! Live wants it after a console switch.
+//!
 //! Not done (later, the hub's desktop plan): hotplug and a second
-//! monitor, the driver told the damage, VRR, gamma; touch screens,
-//! tablets' pens and gestures.
+//! monitor, the driver told the damage, gamma; touch screens, tablets'
+//! pens and gestures.
 
 #[cfg(feature = "session")]
 mod backend;
@@ -220,6 +228,10 @@ pub enum ToSession {
     /// Client buffer `id` is gone: its framebuffer may go once the
     /// screen no longer shows it.
     Forget(u64),
+    /// Variable refresh rate on (an app is the whole screen, D94) or off
+    /// (the desktop). The Floor switches it only where that needs no
+    /// modeset, with the next flip; elsewhere it stays off.
+    Vrr(bool),
     /// The pointer's picture for the cursor plane: `size` pixels (the
     /// plane's, [`Screen::cursor`]) in ARGB8888 (B, G, R, A bytes,
     /// premultiplied), row by row, the pointer's tip at `hotspot`.

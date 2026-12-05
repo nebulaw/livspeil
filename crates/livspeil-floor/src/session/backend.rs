@@ -22,7 +22,7 @@ use smithay::backend::allocator::{Fourcc, Modifier};
 use smithay::backend::drm::gbm::{GbmFramebuffer, framebuffer_from_bo, framebuffer_from_dmabuf};
 use smithay::backend::drm::{
     DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode, DrmSurface,
-    NodeType, PlaneConfig, PlaneState,
+    NodeType, PlaneConfig, PlaneState, VrrSupport,
 };
 use smithay::backend::libinput::LibinputInputBackend;
 use smithay::backend::session::libseat::LibSeatSession;
@@ -341,6 +341,10 @@ struct Output {
     plane: Vec<(u32, u64)>,
     /// The cursor plane, when the screen has one Live may use.
     cursor: Option<Cursor>,
+    /// VRR can be switched without a modeset.
+    vrr: bool,
+    /// Live wants VRR on (an app is the whole screen).
+    vrr_wanted: bool,
     /// Framebuffers of clients' buffers shown as they are, oldest first.
     clients: Vec<(u64, GbmFramebuffer)>,
     /// Client buffers Live said are gone, whose framebuffers go once
@@ -509,6 +513,33 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
             None
         }
     };
+    // VRR only where it switches without a modeset (the screen never
+    // goes dark for it), and off until Live asks (another session may
+    // have left it on).
+    let vrr = match surface.vrr_supported(pick.connector) {
+        Ok(VrrSupport::Supported) => match surface.use_vrr(false) {
+            Ok(()) => {
+                tracing::info!("VRR: supported, on for fullscreen apps");
+                true
+            }
+            Err(e) => {
+                tracing::warn!("VRR: cannot be turned off ({e}); not used");
+                false
+            }
+        },
+        Ok(VrrSupport::RequiresModeset) => {
+            tracing::info!("VRR: needs a modeset to switch; not used");
+            false
+        }
+        Ok(VrrSupport::NotSupported) => {
+            tracing::info!("VRR: not supported");
+            false
+        }
+        Err(e) => {
+            tracing::info!("VRR: unknown ({e}); not used");
+            false
+        }
+    };
     let (w, h) = pick.mode.size();
     let output = Output {
         screen: None,
@@ -524,6 +555,8 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
         refresh_mhz: info.refresh_mhz,
         plane,
         cursor,
+        vrr,
+        vrr_wanted: false,
         clients: Vec::new(),
         forgotten: Vec::new(),
         count: options.buffers.max(2),
@@ -617,6 +650,10 @@ impl Output {
                 plane,
                 size,
             } => self.scanout(screen, id, plane, size),
+            ToSession::Vrr(on) => {
+                self.vrr_wanted = on;
+                self.apply_vrr();
+            }
             ToSession::Forget(id) => {
                 if !self.forgotten.contains(&id) {
                     self.forgotten.push(id);
@@ -751,6 +788,25 @@ impl Output {
         let clients = &self.clients;
         self.forgotten
             .retain(|f| clients.iter().any(|(c, _)| c == f));
+    }
+
+    /// Set VRR as Live wants it, where it switches without a modeset: the
+    /// next flip carries it.
+    fn apply_vrr(&mut self) {
+        if !self.vrr || self.surface.vrr_enabled() == self.vrr_wanted {
+            return;
+        }
+        match self.surface.use_vrr(self.vrr_wanted) {
+            Ok(()) => tracing::info!(
+                "VRR {}",
+                if self.vrr_wanted {
+                    "on: an app is the whole screen"
+                } else {
+                    "off"
+                }
+            ),
+            Err(e) => tracing::warn!("VRR {}: {e}", self.vrr_wanted),
+        }
     }
 
     /// The cursor moved or changed: commit it now, or with the next
@@ -1068,6 +1124,8 @@ impl Output {
                 if let Err(e) = self.surface.reset_state() {
                     tracing::warn!("DRM surface reset: {e}");
                 }
+                // Another session may have changed it.
+                self.apply_vrr();
                 if let Some(s) = self.screen.as_mut() {
                     s.flips.resume();
                 }
