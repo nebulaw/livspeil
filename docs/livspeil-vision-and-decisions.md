@@ -251,7 +251,7 @@ Goal: Live as the owner's daily desktop, started from a TTY (inside tmux is fine
 3. Wave 2, in parallel:
    1. XWayland (after 2.1): X11 windows as Live windows, X11 menus and tooltips at their place, `DISPLAY` for apps. Milestone: Minecraft playable in nested Live. Built (2026-12-05, spec slice X1, plan X01; owner row M52): X11 windows, their menus and tooltips (overlays) and size requests; left: the clipboard between X11 and Wayland apps, X11 at scales above 1, Minecraft by the owner.
    2. Session input and host: the Floor reads libinput (keyboard layouts from `XKB_DEFAULT_*`); a Live host without winit feeds the UI, draws Live's own pointer, and paces frames by the Floor's vblanks.
-   3. Local releases and updates (D93).
+   3. Local releases and updates (D93). Built (2026-12-05, spec slice R1, plan section R): `make release` installs a numbered release, `livspeil releases`, `update`, `rollback`; a running release offers a newer one (Restart now, Later). Left: the owner's first real release (R20).
 4. Wave 3, in order: `livspeil wake --session` (after 2.3 and 3.2): from a TTY, Ctrl+Alt+F1 to F12 switch consoles, a key returns to the TTY, a log in `~/.local/state/livspeil/`, `make session`; it runs the current release. Then the owner tries it on a spare TTY (foot, alacritty, vkcube, Minecraft), and the fixes it needs.
 5. Later: export Live's GPU fence into release points; a snapshot for closing windows; `wp_presentation`, `fifo-v1`, `commit-timing-v1`; multi-plane formats; what N1 left out and the owner does not need now (popups, subsurfaces, app cursors, layer-shell); in `--session` output damage, direct scanout, VRR, tearing control; Motion Jump, workspace wrap, L5, L6.
 

@@ -327,6 +327,27 @@ saves as a new room folder, Ctrl+N starts a new room
 (`specs/livspeil-dream-spec-v0.md`). Work on a copy of an example, or save it
 under another name first (Ctrl+Shift+S).
 
+## Releases and updates
+
+Your desktop runs an installed release of Livspeil, never this tree, and
+moves to a newer one only when you say so (D93):
+
+```sh
+make release                 # build, then install a numbered release
+~/.local/bin/livspeil wake   # run the current release (also --nested)
+livspeil releases            # list them; which is current, which runs
+livspeil update              # make the newest current (next start)
+livspeil rollback            # back to the one before
+```
+
+Releases live in `~/.local/share/livspeil/releases/<id>/` (the id is the
+date, time and commit), each with the changes since the one before. The
+first becomes current; later ones do not. A running Live from a release
+offers a newer one as it is installed: "Restart now" starts Live again
+into it (nested, the apps close), "Later" makes it current for the next
+start. A dirty tree is refused (`cargo xtask release --allow-dirty` for a
+deliberate local build). Old releases stay.
+
 ## Try Live Mode
 
 ```sh

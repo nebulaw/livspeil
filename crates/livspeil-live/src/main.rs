@@ -7,10 +7,13 @@
 //! socket, served by the Floor; the launcher (mod+Space) starts apps there.
 //! Augmented, the launcher lists apps and starts none.
 
+use std::cell::RefCell;
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use livspeil_desk::{Launch, Rect};
 use livspeil_live::launcher::{Recents, recents_path};
+use livspeil_live::releases::{self, RELEASES_TAG, ReleaseMonitor};
 use livspeil_live::{Blank, Live, RULES_TAG, apps, load_rules, mount, rules_changed, rules_path};
 use livspeil_ui_core::{App, KEYMAP_FILE};
 use livspeil_ui_host_winit::frame_stats::default_log_path;
@@ -18,7 +21,7 @@ use livspeil_ui_host_winit::{
     HostOptions, HudOptions, PaintRenderer, SurfaceOptions, Titlebar, run,
 };
 use livspeil_ui_paint::{FontSystem, PaintBridge};
-use livspeil_ui_theme::{ConfigKind, ConfigWatcher, config_dir};
+use livspeil_ui_theme::{ConfigEvent, ConfigKind, ConfigWatcher, config_dir};
 use livspeil_ui_widgets::Env;
 
 const SIZE: (f32, f32) = (1280.0, 800.0);
@@ -143,22 +146,49 @@ fn main() -> ExitCode {
             ..HudOptions::default()
         });
     options.surface = SurfaceOptions::default().with_env(|k| std::env::var(k).ok());
-    // Hot reload the desktop's rules and the UI's theme, motion and keymap.
-    if let Some(ui) = config_dir() {
-        let mut watcher = ConfigWatcher::new();
-        if ui.is_dir() {
-            watcher.watch_dir(&ui);
-            watcher.watch(ui.join(KEYMAP_FILE), ConfigKind::Raw("keymap"));
+    // Run from an installed release, Live offers newer ones (D93); from
+    // the development tree it is no release and offers nothing.
+    let releases = std::env::current_exe()
+        .ok()
+        .and_then(|exe| ReleaseMonitor::for_executable(&exe))
+        .map(|m| Rc::new(RefCell::new(m)));
+    let restart = restart_hook();
+    match &releases {
+        Some(m) => {
+            eprintln!("livspeil-live: release {}", m.borrow().running().id);
+            releases::check(&mut app, mounted.toasts, m, args.nested, &restart);
         }
-        if let Some(path) = rules_path() {
-            eprintln!("livspeil-live: window rules: {}", path.display());
-            watcher.watch(path, ConfigKind::Raw(RULES_TAG));
-        }
-        let live = mounted.live;
-        options = options
-            .config(watcher)
-            .on_config(move |app, event| rules_changed(app, live, event));
+        None => eprintln!("livspeil-live: not a release (the development tree)"),
     }
+    // Hot reload the desktop's rules and the UI's theme, motion and keymap,
+    // and notice releases installed meanwhile.
+    let mut watcher = ConfigWatcher::new();
+    if let Some(ui) = config_dir()
+        && ui.is_dir()
+    {
+        watcher.watch_dir(&ui);
+        watcher.watch(ui.join(KEYMAP_FILE), ConfigKind::Raw("keymap"));
+    }
+    if let Some(path) = rules_path() {
+        eprintln!("livspeil-live: window rules: {}", path.display());
+        watcher.watch(path, ConfigKind::Raw(RULES_TAG));
+    }
+    if let Some(m) = &releases {
+        watcher.watch(m.borrow().newest_file(), ConfigKind::Raw(RELEASES_TAG));
+    }
+    let (live, toasts, in_nested) = (mounted.live, mounted.toasts, args.nested);
+    options = options.config(watcher).on_config(move |app, event| {
+        rules_changed(app, live, event);
+        if let (
+            ConfigEvent::Raw {
+                tag: RELEASES_TAG, ..
+            },
+            Some(m),
+        ) = (event, &releases)
+        {
+            releases::check(app, toasts, m, in_nested, &restart);
+        }
+    });
     #[cfg(target_os = "linux")]
     if args.nested {
         return match nested(&app, mounted, &args.spawn, options) {
@@ -170,6 +200,33 @@ fn main() -> ExitCode {
         };
     }
     finish(run(app, renderer, options), ())
+}
+
+/// Restart Live into the current release with the same arguments: the
+/// process becomes the current release's `livspeil-live` (exec).
+fn restart_hook() -> releases::Restart {
+    Rc::new(|_app| {
+        let Some(live) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| ReleaseMonitor::for_executable(&exe))
+            .map(|m| m.current_live())
+        else {
+            return;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let err = std::process::Command::new(&live)
+                .args(std::env::args_os().skip(1))
+                .exec();
+            eprintln!(
+                "livspeil-live: cannot restart into {}: {err}",
+                live.display()
+            );
+        }
+        #[cfg(not(unix))]
+        eprintln!("livspeil-live: restart into {} by hand", live.display());
+    })
 }
 
 /// The exit code for how the host ended; `children` are stopped after it.
