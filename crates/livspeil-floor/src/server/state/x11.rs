@@ -532,8 +532,8 @@ impl XwmHandler for ServerState {
         }
         let g = window.geometry();
         let size = (
-            w.map_or(g.size.w, |w| clamp_size(w)),
-            h.map_or(g.size.h, |h| clamp_size(h)),
+            w.map_or(g.size.w, clamp_size),
+            h.map_or(g.size.h, clamp_size),
         );
         if !win.mapped {
             // Before it opens it chooses its place and size; Live places
