@@ -679,6 +679,22 @@ One piece of work each, on `main` when the checks pass.
   when unmapped or when their client goes. Not yet: the clipboard between
   X11 and Wayland apps, X11 apps at scales above 1.
 
+- **T3: the seat's screen (D94).** Being built (2026-12-05), tested
+  headless.
+  - Scale: the Floor reports the monitor's size in millimetres
+    (`Screen::size_mm`, from EDID). Live picks the scale
+    (`seat::auto_scale`): pixels per inch over 110, to the nearest
+    quarter, from 1 to 3; 1 when the monitor says no size or one under
+    100 by 60 mm (an aspect ratio). A 27-inch 1440p monitor stays at 1, a
+    27-inch 4K is 1.5. `scale` in `~/.config/livspeil/desk/seat.toml`
+    (a number from 0.5 to 4, or `"auto"`; read when the session starts;
+    an unknown key is an error) or `--scale` overrides it, the flag over
+    the file. The desktop is laid out in logical pixels (the screen's over
+    the scale), drawn at the scale, and the apps get it through the
+    server (fractional scale and viewporter, as nested Live). The log
+    says the screen, its size and the scale.
+  - Not yet: the hardware cursor plane, damage, direct scanout, VRR.
+
 - **T2: the session host.** Built (2026-12-05), tested headless, not
   run on a real seat yet. The Floor reads input through the seat
   (`session/seat.rs`, `session/input.rs`): libinput's keyboard through xkb

@@ -185,6 +185,8 @@ struct Pick {
     crtc: crtc::Handle,
     mode: Mode,
     name: String,
+    /// The monitor's size in millimetres, when it says.
+    size_mm: Option<(u32, u32)>,
 }
 
 /// One scanout buffer: its GBM buffer object and DRM framebuffer.
@@ -214,6 +216,7 @@ struct Output {
     render_node: u64,
     name: String,
     size: (u32, u32),
+    size_mm: Option<(u32, u32)>,
     refresh_mhz: u32,
     /// The primary plane's format and modifier pairs.
     plane: Vec<(u32, u64)>,
@@ -376,6 +379,7 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
         render_node,
         name: pick.name,
         size: (u32::from(w), u32::from(h)),
+        size_mm: pick.size_mm,
         refresh_mhz: info.refresh_mhz,
         plane,
         count: options.buffers.max(2),
@@ -436,6 +440,7 @@ fn pick_output(drm: &DrmDevice, wanted: Option<&str>) -> Result<Pick, SessionErr
                 crtc,
                 mode: info.modes()[index],
                 name,
+                size_mm: info.size(),
             });
         }
     }
@@ -589,6 +594,7 @@ impl Output {
             serial: self.serial,
             connector: self.name.clone(),
             size: self.size,
+            size_mm: self.size_mm,
             refresh_mhz: self.refresh_mhz,
             format,
             modifier,

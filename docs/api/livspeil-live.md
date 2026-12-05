@@ -502,6 +502,39 @@ pub fn check(
 );
 ```
 
+## `seat`
+
+```rust
+/// The file's name, in the desk's config folder.
+pub const SEAT_FILE: &str = "seat.toml";
+
+/// The scale for a monitor of `size` pixels and `size_mm` millimetres: its density over [`BASE_DPI`], to the nearest quarter, from 1 to 3.
+pub fn auto_scale(size: (u32, u32), size_mm: Option<(u32, u32)>) -> f32;
+
+/// What `seat.toml` and the command line set.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SeatOptions {
+    /// The scale, or automatic (`None`).
+    pub scale: Option<f32>,
+}
+impl SeatOptions {
+    /// The scale for a monitor: the one set, else [`auto_scale`].
+    pub fn scale_for(&self, size: (u32, u32), size_mm: Option<(u32, u32)>) -> f32;
+}
+
+/// A scale as written (`--scale`, or `scale` in the file): from 0.5 to 4.
+pub fn parse_scale(value: &str) -> Result<Option<f32>, String>;
+
+/// Read `seat.toml` from `text`.
+pub fn parse_seat(text: &str) -> Result<SeatOptions, String>;
+
+/// Where `seat.toml` is: `~/.config/livspeil/desk/seat.toml`.
+pub fn seat_path() -> Option<PathBuf>;
+
+/// The options in the file at `path`; a missing file is the defaults.
+pub fn load_seat(path: &Path) -> Result<SeatOptions, String>;
+```
+
 ## `session`
 
 ```rust
@@ -595,6 +628,7 @@ pub fn run<R: SceneRenderer>(
     size: (f32, f32),
     mounted: crate::Mounted,
     spawn: &[String],
+    seat: SeatOptions,
 ) -> Result<(), String>;
 ```
 

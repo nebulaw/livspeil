@@ -32,6 +32,7 @@ use livspeil_ui_layout::Size;
 
 use crate::nested::serve;
 use crate::nested::server::ServerOptions;
+use crate::seat::SeatOptions;
 use crate::session::{SessionScreen, targets};
 use crate::session_gpu::SessionGpu;
 use crate::session_input::SessionInput;
@@ -92,6 +93,7 @@ pub fn run<R: SceneRenderer>(
     size: (f32, f32),
     mounted: crate::Mounted,
     spawn: &[String],
+    seat: SeatOptions,
 ) -> Result<(), String> {
     // One channel wakes the loop: the session's messages and the apps'.
     let (wake_tx, wake_rx) = mpsc::channel::<()>();
@@ -120,6 +122,8 @@ pub fn run<R: SceneRenderer>(
         input: SessionInput::new(Size::new(size.0, size.1)),
         gpu: None,
         screen: None,
+        seat,
+        scale: 1.0,
     };
 
     loop {
@@ -173,7 +177,7 @@ pub fn run<R: SceneRenderer>(
         let frame = app.draw_frame(dt);
         st.scheduler.end(frame.needs_next_frame);
         let drawn = screen
-            .render(&gpu.context.queue, 1.0, |target| {
+            .render(&gpu.context.queue, st.scale, |target| {
                 let mut source = |request| pictures.picture(&mut app, request);
                 renderer
                     .render_with_surfaces(&gpu.context, target, &frame.scene, &mut source)
@@ -200,6 +204,9 @@ struct State {
     input: SessionInput,
     gpu: Option<SessionGpu>,
     screen: Option<SessionScreen>,
+    seat: SeatOptions,
+    /// The screen's scale: physical pixels per logical one.
+    scale: f32,
 }
 
 impl State {
@@ -216,6 +223,8 @@ impl State {
             input,
             gpu,
             screen,
+            seat,
+            scale,
         } = self;
         match message {
             FromSession::Gpu { render_node } => {
@@ -230,8 +239,23 @@ impl State {
             }
             FromSession::Screen(screen_info) => {
                 let selected = gpu.as_ref().ok_or("Floor sent a screen before its GPU")?;
+                // The desktop is laid out in logical pixels: the screen's
+                // over its scale. The apps hear of the scale through the
+                // server.
+                *scale = seat.scale_for(screen_info.size, screen_info.size_mm);
+                eprintln!(
+                    "livspeil-live: screen {}: {}x{}, {:?} mm, scale {scale}",
+                    screen_info.connector,
+                    screen_info.size.0,
+                    screen_info.size.1,
+                    screen_info.size_mm,
+                );
+                app.set_scale_factor(*scale);
                 #[allow(clippy::cast_precision_loss)]
-                let size = Size::new(screen_info.size.0 as f32, screen_info.size.1 as f32);
+                let size = Size::new(
+                    screen_info.size.0 as f32 / *scale,
+                    screen_info.size.1 as f32 / *scale,
+                );
                 app.set_viewport(size);
                 input.set_viewport(size);
                 if screen_info.refresh_mhz > 0 {

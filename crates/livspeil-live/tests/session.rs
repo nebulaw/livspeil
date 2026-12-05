@@ -156,6 +156,7 @@ impl Fx {
             serial: 7,
             connector: "DP-1".into(),
             size: (W, H),
+            size_mm: None,
             refresh_mhz: 165_000,
             format: self.format,
             modifier: self.modifier,
