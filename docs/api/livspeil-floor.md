@@ -176,7 +176,7 @@ pub struct Data {
     pub state: FloorState,
     pub display: Display<FloorState>,
 }
-// impl Debug
+// impl Debug, XWaylandShellHandler, XwmHandler
 
 /// Fatal error of a backend.
 #[derive(Debug)]
@@ -729,6 +729,28 @@ pub enum FromFloor {
         /// What holds the pointer now.
         constraint: Constraint,
     },
+    /// An X11 window asks for another size (logical pixels, without a frame): Live may grant it with a [`ToFloor::Configure`].
+    AskSize {
+        /// The window.
+        window: WindowId,
+        /// The size it would like.
+        size: (u32, u32),
+    },
+    /// An X11 override-redirect window (a menu, a tooltip, a dropdown, a drag image) to show without a frame, above every window, at (`x`, `y`) of the output (logical pixels, X11's root coordinates).
+    Overlay {
+        /// The window.
+        window: WindowId,
+        /// Its client (XWayland).
+        client: ClientKey,
+        /// Its left edge on the output.
+        x: i32,
+        /// Its top edge on the output.
+        y: i32,
+        /// Its size.
+        size: (u32, u32),
+    },
+    /// XWayland started ([`ToFloor::StartXwayland`]) on this display number (`DISPLAY=:N` for the programs Live starts), or why it did not; without it Live goes on without X11.
+    Xwayland(Result<u32, String>),
     /// A window is gone: its client destroyed or unmapped it.
     Closed(WindowId),
     /// A client disconnected (or was disconnected); its windows were closed before.
@@ -925,6 +947,17 @@ pub enum ToFloor {
         /// Scale.
         scale: f64,
     },
+    /// Where a window's content starts on the output (its top-left corner, logical pixels).
+    Position {
+        /// The window.
+        window: WindowId,
+        /// Across.
+        x: i32,
+        /// Down.
+        y: i32,
+    },
+    /// Start XWayland, once (later ones are ignored): X11 programs then open windows as Wayland ones do.
+    StartXwayland,
     /// Serve a client connected over `stream` (tests, or a launcher that made the socket pair itself).
     AddClient(UnixStream),
     /// Stop.

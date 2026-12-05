@@ -1,0 +1,751 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! XWayland (desk spec slice X1): the Floor starts `Xwayland` when Live
+//! asks ([`ToFloor::StartXwayland`]) and is its X11 window manager
+//! (Smithay's `X11Wm`). X11 windows go to Live as Wayland toplevels do,
+//! through the surface XWayland associates with each; override-redirect
+//! windows (menus, tooltips) go as overlays ([`FromFloor::Overlay`]).
+
+use std::os::unix::net::UnixStream;
+use std::process::Stdio;
+
+use smithay::{
+    input::{
+        Seat,
+        keyboard::{KeyboardTarget, KeysymHandle, ModifiersState},
+    },
+    reexports::wayland_server::{Client, Resource, protocol::wl_surface::WlSurface},
+    utils::{IsAlive, Logical, Rectangle, Serial},
+    wayland::{
+        compositor::{BufferAssignment, get_role},
+        seat::WaylandFocus,
+        selection::SelectionTarget,
+        xwayland_shell::{XWAYLAND_SHELL_ROLE, XWaylandShellHandler, XWaylandShellState},
+    },
+    xwayland::{
+        X11Surface, X11Wm, XWayland, XWaylandClientData, XWaylandEvent, XwmHandler,
+        xwm::{Reorder, ResizeEdge, WmWindowProperty, X11Window, XwmId},
+    },
+};
+
+use super::super::picture::Area;
+use super::{
+    ClientKey, Data, FromFloor, ServerState, Shell, Window, WindowId, clamp_size, signal,
+    take_commit,
+};
+use smithay::backend::input::KeyState;
+use smithay::wayland::drm_syncobj::DrmSyncPoint;
+
+/// The display numbers tried for XWayland, first first. `:0` is left to
+/// a desktop's own X server.
+const DISPLAYS: std::ops::RangeInclusive<u32> = 1..=32;
+
+/// The keyboard focus: a Wayland surface, or an X11 window (which is
+/// given the X11 input focus as well as its surface's keyboard).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Focus {
+    /// A Wayland client's surface.
+    Surface(WlSurface),
+    /// An X11 window.
+    X11(X11Surface),
+}
+
+impl IsAlive for Focus {
+    fn alive(&self) -> bool {
+        match self {
+            Focus::Surface(s) => s.alive(),
+            Focus::X11(x) => IsAlive::alive(x),
+        }
+    }
+}
+
+impl WaylandFocus for Focus {
+    fn wl_surface(&self) -> Option<std::borrow::Cow<'_, WlSurface>> {
+        match self {
+            Focus::Surface(s) => Some(std::borrow::Cow::Borrowed(s)),
+            Focus::X11(x) => WaylandFocus::wl_surface(x),
+        }
+    }
+}
+
+impl KeyboardTarget<ServerState> for Focus {
+    fn enter(
+        &self,
+        seat: &Seat<ServerState>,
+        data: &mut ServerState,
+        keys: Vec<KeysymHandle<'_>>,
+        serial: Serial,
+    ) {
+        match self {
+            Focus::Surface(s) => KeyboardTarget::enter(s, seat, data, keys, serial),
+            Focus::X11(x) => KeyboardTarget::enter(x, seat, data, keys, serial),
+        }
+    }
+
+    fn leave(&self, seat: &Seat<ServerState>, data: &mut ServerState, serial: Serial) {
+        match self {
+            Focus::Surface(s) => KeyboardTarget::leave(s, seat, data, serial),
+            Focus::X11(x) => KeyboardTarget::leave(x, seat, data, serial),
+        }
+    }
+
+    fn key(
+        &self,
+        seat: &Seat<ServerState>,
+        data: &mut ServerState,
+        key: KeysymHandle<'_>,
+        state: KeyState,
+        serial: Serial,
+        time: u32,
+    ) {
+        match self {
+            Focus::Surface(s) => KeyboardTarget::key(s, seat, data, key, state, serial, time),
+            Focus::X11(x) => KeyboardTarget::key(x, seat, data, key, state, serial, time),
+        }
+    }
+
+    fn modifiers(
+        &self,
+        seat: &Seat<ServerState>,
+        data: &mut ServerState,
+        modifiers: ModifiersState,
+        serial: Serial,
+    ) {
+        match self {
+            Focus::Surface(s) => KeyboardTarget::modifiers(s, seat, data, modifiers, serial),
+            Focus::X11(x) => KeyboardTarget::modifiers(x, seat, data, modifiers, serial),
+        }
+    }
+}
+
+/// XWayland, once started.
+#[derive(Debug)]
+pub(super) struct Xwayland {
+    /// Its client key: every X11 window is its.
+    pub(super) key: ClientKey,
+    /// Its Wayland client.
+    client: Client,
+    /// The window manager, once XWayland is ready.
+    wm: Option<X11Wm>,
+}
+
+/// A buffer an XWayland surface committed before it was associated with
+/// its X11 window, kept (the newest only) until it is.
+#[derive(Debug)]
+pub(super) struct Unpaired {
+    buffer: smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer,
+    release: Option<DrmSyncPoint>,
+}
+
+impl Unpaired {
+    /// Give the buffer back and signal its release point.
+    pub(super) fn drop_now(self) {
+        if self.buffer.is_alive() {
+            self.buffer.release();
+        }
+        signal(self.release);
+    }
+}
+
+/// Start `Xwayland` on the first free display of [`DISPLAYS`] (one with
+/// neither a lock file nor a socket), as a client of `dh` known as
+/// `key`. Its environment is only `PATH` and `XDG_RUNTIME_DIR` (Smithay
+/// clears the rest, so it never sees the desktop's `DISPLAY` or
+/// `WAYLAND_DISPLAY`).
+fn spawn(
+    dh: &smithay::reexports::wayland_server::DisplayHandle,
+    key: ClientKey,
+) -> std::io::Result<(XWayland, Client)> {
+    let mut last = std::io::Error::new(std::io::ErrorKind::AddrInUse, "no free X11 display");
+    for display in DISPLAYS {
+        let taken = std::path::Path::new(&format!("/tmp/.X{display}-lock")).exists()
+            || std::path::Path::new(&format!("/tmp/.X11-unix/X{display}")).exists();
+        if taken {
+            continue;
+        }
+        match XWayland::spawn(
+            dh,
+            display,
+            std::iter::empty::<(String, String)>(),
+            true,
+            Stdio::null(),
+            Stdio::null(),
+            |data| {
+                data.insert_if_missing_threadsafe(|| key);
+            },
+        ) {
+            Ok(started) => return Ok(started),
+            // Taken meanwhile (another server got its lock first).
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => last = e,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last)
+}
+
+/// The client key of `client` if it is XWayland.
+pub(super) fn xwayland_key(client: &Client) -> Option<ClientKey> {
+    client
+        .get_data::<XWaylandClientData>()
+        .and_then(|d| d.user_data().get::<ClientKey>().copied())
+}
+
+/// What tells Live an X11 window is open.
+pub(super) fn opened_x11(
+    window: WindowId,
+    client: ClientKey,
+    x: &X11Surface,
+    size: (u32, u32),
+) -> FromFloor {
+    let side = |s: Option<smithay::utils::Size<i32, Logical>>| {
+        s.map_or((0, 0), |s| {
+            (s.w.max(0).unsigned_abs(), s.h.max(0).unsigned_abs())
+        })
+    };
+    FromFloor::Opened {
+        window,
+        client,
+        title: x.title(),
+        app_id: x.class(),
+        size,
+        min: side(x.min_size()),
+        max: side(x.max_size()),
+    }
+}
+
+impl ServerState {
+    /// Start XWayland (once); Live is told how it went.
+    pub(super) fn start_xwayland(&mut self) {
+        if std::mem::replace(&mut self.xwayland_tried, true) {
+            return;
+        }
+        let key = ClientKey(self.next_client);
+        self.next_client += 1;
+        let (xwayland, client) = match spawn(&self.dh, key) {
+            Ok(started) => started,
+            Err(e) => {
+                tracing::warn!("floor server: no X11 (Xwayland: {e})");
+                self.out
+                    .send(FromFloor::Xwayland(Err(format!("Xwayland: {e}"))));
+                return;
+            }
+        };
+        let inserted =
+            self.handle
+                .insert_source(xwayland, |event, (), data: &mut Data| match event {
+                    XWaylandEvent::Ready {
+                        x11_socket,
+                        display_number,
+                    } => data.state.xwayland_ready(x11_socket, display_number),
+                    XWaylandEvent::Error => data
+                        .state
+                        .xwayland_failed("Xwayland stopped while starting".to_owned()),
+                });
+        if let Err(e) = inserted {
+            self.out
+                .send(FromFloor::Xwayland(Err(format!("Xwayland source: {e}"))));
+            return;
+        }
+        self.xwayland = Some(Xwayland {
+            key,
+            client,
+            wm: None,
+        });
+    }
+
+    /// XWayland is ready: become its window manager and tell Live.
+    fn xwayland_ready(&mut self, socket: UnixStream, number: u32) {
+        let Some(client) = self.xwayland.as_ref().map(|x| x.client.clone()) else {
+            return;
+        };
+        match X11Wm::start_wm(self.handle.clone(), socket, client) {
+            Ok(wm) => {
+                if let Some(x) = self.xwayland.as_mut() {
+                    x.wm = Some(wm);
+                }
+                tracing::info!("floor server: X11 on DISPLAY=:{number}");
+                self.out.send(FromFloor::Xwayland(Ok(number)));
+            }
+            Err(e) => self.xwayland_failed(format!("X11 window manager: {e}")),
+        }
+    }
+
+    fn xwayland_failed(&mut self, why: String) {
+        tracing::warn!("floor server: no X11 ({why})");
+        if let Some(x) = self.xwayland.take() {
+            x.client.kill(
+                &self.dh,
+                smithay::reexports::wayland_server::backend::protocol::ProtocolError {
+                    code: 0,
+                    object_id: 1,
+                    object_interface: "wl_display".to_owned(),
+                    message: why.clone(),
+                },
+            );
+        }
+        self.out.send(FromFloor::Xwayland(Err(why)));
+    }
+
+    fn x11_index(&self, x: &X11Surface) -> Option<usize> {
+        self.windows.iter().position(|w| w.x11() == Some(x))
+    }
+
+    fn xwayland_key(&self) -> Option<ClientKey> {
+        self.xwayland.as_ref().map(|x| x.key)
+    }
+
+    /// Note where Live shows window `id`'s content; an X11 window is
+    /// moved there with its next configure.
+    pub(super) fn position(&mut self, id: WindowId, x: i32, y: i32) {
+        if let Some(w) = self.windows.iter_mut().find(|w| w.id == id) {
+            w.position = (x.clamp(-32_768, 32_767), y.clamp(-32_768, 32_767));
+        }
+    }
+
+    /// Configure X11 window `id`: its place ([`ToFloor::Position`]) and
+    /// `size`, and its states.
+    pub(super) fn configure_x11(
+        &mut self,
+        id: WindowId,
+        size: (u32, u32),
+        (activated, maximized, fullscreen): (bool, bool, bool),
+    ) {
+        let Some(w) = self.window(id).filter(|w| !w.overlay) else {
+            return;
+        };
+        let Some(x) = w.x11().cloned() else {
+            return;
+        };
+        let rect = Rectangle::new(
+            w.position.into(),
+            (clamp_size(size.0), clamp_size(size.1)).into(),
+        );
+        let done = x
+            .configure(rect)
+            .map_err(|e| e.to_string())
+            .and_then(|()| x.set_activated(activated).map_err(|e| e.to_string()))
+            .and_then(|()| x.set_maximized(maximized).map_err(|e| e.to_string()))
+            .and_then(|()| x.set_fullscreen(fullscreen).map_err(|e| e.to_string()));
+        if let Err(e) = done {
+            tracing::debug!("floor server: cannot configure an X11 window: {e}");
+        }
+        // The focused window is on top of X11's stack too, so its menus
+        // and the windows it opens come above the others.
+        if activated
+            && let Some(wm) = self.xwayland.as_mut().and_then(|x| x.wm.as_mut())
+            && let Err(e) = wm.raise_window(&x)
+        {
+            tracing::debug!("floor server: cannot raise an X11 window: {e}");
+        }
+    }
+
+    /// Tell Live where overlay `index` is, at `size` if X11 has none.
+    pub(super) fn tell_overlay(&mut self, index: usize, size: (u32, u32)) {
+        let w = &self.windows[index];
+        let Some(x) = w.x11() else {
+            return;
+        };
+        let g = x.geometry();
+        let size = if g.size.w > 0 && g.size.h > 0 {
+            (g.size.w.unsigned_abs(), g.size.h.unsigned_abs())
+        } else {
+            size
+        };
+        self.out.send(FromFloor::Overlay {
+            window: w.id,
+            client: w.client,
+            x: g.loc.x,
+            y: g.loc.y,
+            size,
+        });
+    }
+
+    /// A commit of XWayland surface `root` before its X11 window is
+    /// known: its buffer is kept (the newest only) until it is. Returns
+    /// false for any other surface.
+    pub(super) fn keep_unpaired(&mut self, root: &WlSurface) -> bool {
+        let ours = root
+            .client()
+            .is_some_and(|c| c.get_data::<XWaylandClientData>().is_some());
+        if !ours || get_role(root) != Some(XWAYLAND_SHELL_ROLE) {
+            return false;
+        }
+        let release = smithay::wayland::compositor::with_states(root, super::release_of);
+        match take_commit(root).0 {
+            Some(BufferAssignment::NewBuffer(buffer)) => {
+                let older = self
+                    .unpaired
+                    .insert(root.id(), Unpaired { buffer, release });
+                if let Some(older) = older {
+                    older.drop_now();
+                }
+            }
+            Some(BufferAssignment::Removed) => {
+                signal(release);
+                if let Some(older) = self.unpaired.remove(&root.id()) {
+                    older.drop_now();
+                }
+            }
+            None => signal(release),
+        }
+        true
+    }
+
+    /// Make window `index` the X11 window `x`'s, as XWayland associated
+    /// `surface` with it: what the surface committed before is shown.
+    fn associate(&mut self, index: usize, surface: WlSurface) {
+        self.output.enter(&surface);
+        self.windows[index].surface = Some(surface.clone());
+        if let Some(kept) = self.unpaired.remove(&surface.id()) {
+            let whole = Area::whole(u32::MAX, u32::MAX);
+            self.apply(
+                index,
+                &surface,
+                Some(BufferAssignment::NewBuffer(kept.buffer)),
+                whole,
+                kept.release,
+            );
+        }
+    }
+
+    fn new_x11(&mut self, x: X11Surface, overlay: bool) {
+        let Some(client) = self.xwayland_key() else {
+            return;
+        };
+        if self.x11_index(&x).is_some() {
+            return;
+        }
+        let id = WindowId(self.next_window);
+        self.next_window += 1;
+        let loc = x.geometry().loc;
+        let mut w = Window::new(id, client, Shell::X11(x));
+        w.overlay = overlay;
+        w.position = (loc.x, loc.y);
+        self.windows.push(w);
+    }
+
+    /// X11 window `x` is unmapped (or gone, with `destroyed`): Live is
+    /// told it closed.
+    fn unmapped_x11(&mut self, x: &X11Surface, destroyed: bool) {
+        let Some(index) = self.x11_index(x) else {
+            return;
+        };
+        let w = &mut self.windows[index];
+        if let Some(surface) = w.surface.take()
+            && let Some(kept) = self.unpaired.remove(&surface.id())
+        {
+            kept.drop_now();
+        }
+        let w = &mut self.windows[index];
+        let id = w.id;
+        let told = w.unmap();
+        if destroyed {
+            self.windows.remove(index);
+        }
+        if told {
+            self.out.send(FromFloor::Closed(id));
+        }
+        self.update_constraint();
+    }
+}
+
+impl XWaylandShellHandler for ServerState {
+    fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
+        &mut self.xwayland_shell
+    }
+
+    fn surface_associated(&mut self, _xwm: XwmId, surface: WlSurface, window: X11Surface) {
+        if let Some(index) = self.x11_index(&window) {
+            self.associate(index, surface);
+        }
+    }
+}
+
+impl XwmHandler for ServerState {
+    #[allow(clippy::expect_used)]
+    fn xwm_state(&mut self, _xwm: XwmId) -> &mut X11Wm {
+        // Smithay asks only from the X11 window manager's own events and
+        // from surfaces of the XWayland it manages: the manager exists
+        // from before its first event, and is kept until the server ends.
+        self.xwayland
+            .as_mut()
+            .and_then(|x| x.wm.as_mut())
+            .expect("an X11 window manager is running")
+    }
+
+    fn new_window(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.new_x11(window, false);
+    }
+
+    fn new_override_redirect_window(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.new_x11(window, true);
+    }
+
+    fn map_window_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        // A map request is never an override-redirect window's.
+        match self.x11_index(&window) {
+            Some(index) => self.windows[index].overlay = false,
+            None => self.new_x11(window.clone(), false),
+        }
+        let geometry = window.geometry();
+        let done = window
+            .set_mapped(true)
+            .map_err(|e| e.to_string())
+            .and_then(|()| window.configure(geometry).map_err(|e| e.to_string()));
+        if let Err(e) = done {
+            tracing::debug!("floor server: cannot map an X11 window: {e}");
+        }
+    }
+
+    fn mapped_override_redirect_window(&mut self, _xwm: XwmId, window: X11Surface) {
+        match self.x11_index(&window) {
+            Some(index) => self.windows[index].overlay = true,
+            None => self.new_x11(window, true),
+        }
+    }
+
+    fn unmapped_window(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.unmapped_x11(&window, false);
+    }
+
+    fn destroyed_window(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.unmapped_x11(&window, true);
+    }
+
+    fn configure_request(
+        &mut self,
+        _xwm: XwmId,
+        window: X11Surface,
+        x: Option<i32>,
+        y: Option<i32>,
+        w: Option<u32>,
+        h: Option<u32>,
+        _reorder: Option<Reorder>,
+    ) {
+        let Some(index) = self.x11_index(&window) else {
+            return;
+        };
+        let win = &self.windows[index];
+        if win.overlay {
+            return;
+        }
+        let g = window.geometry();
+        let size = (
+            w.map_or(g.size.w, |w| clamp_size(w)),
+            h.map_or(g.size.h, |h| clamp_size(h)),
+        );
+        if !win.mapped {
+            // Before it opens it chooses its place and size; Live places
+            // it once it is open.
+            let loc = (x.unwrap_or(g.loc.x), y.unwrap_or(g.loc.y));
+            let rect = Rectangle::new(loc.into(), size.into());
+            if let Err(e) = window.configure(rect) {
+                tracing::debug!("floor server: cannot configure an X11 window: {e}");
+            }
+            self.windows[index].position = loc;
+            return;
+        }
+        // Open: Live decides. It keeps what it has (Smithay tells it so
+        // after this), and Live hears what it would like.
+        if size != (g.size.w, g.size.h) {
+            self.out.send(FromFloor::AskSize {
+                window: win.id,
+                size: (size.0.unsigned_abs(), size.1.unsigned_abs()),
+            });
+        }
+    }
+
+    fn configure_notify(
+        &mut self,
+        _xwm: XwmId,
+        window: X11Surface,
+        _geometry: Rectangle<i32, Logical>,
+        _above: Option<X11Window>,
+    ) {
+        // An overlay moves or changes size by itself.
+        if let Some(index) = self.x11_index(&window)
+            && self.windows[index].overlay
+            && self.windows[index].mapped
+        {
+            self.tell_overlay(index, (1, 1));
+        }
+    }
+
+    fn property_notify(&mut self, _xwm: XwmId, window: X11Surface, property: WmWindowProperty) {
+        let Some(w) = self
+            .x11_index(&window)
+            .map(|i| &self.windows[i])
+            .filter(|w| w.mapped && !w.overlay)
+        else {
+            return;
+        };
+        let id = w.id;
+        match property {
+            WmWindowProperty::Title => self.out.send(FromFloor::Retitled {
+                window: id,
+                title: window.title(),
+            }),
+            WmWindowProperty::Class => self.out.send(FromFloor::AppId {
+                window: id,
+                app_id: window.class(),
+            }),
+            WmWindowProperty::Hints if window.hints().is_some_and(|h| h.urgent) => {
+                self.out.send(FromFloor::Attention(id));
+            }
+            _ => {}
+        }
+    }
+
+    fn fullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.ask_fullscreen(&Shell::X11(window), true);
+    }
+
+    fn unfullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.ask_fullscreen(&Shell::X11(window), false);
+    }
+
+    fn resize_request(
+        &mut self,
+        _xwm: XwmId,
+        _window: X11Surface,
+        _button: u32,
+        _resize_edge: ResizeEdge,
+    ) {
+        // Interactive moves and resizes asked by a client are not taken
+        // (as for Wayland windows): Live's frame does them.
+    }
+
+    fn move_request(&mut self, _xwm: XwmId, _window: X11Surface, _button: u32) {}
+
+    fn disconnected(&mut self, _xwm: XwmId) {
+        // XWayland is gone: its windows close, and Live hears its client
+        // went (after the loop cleaned up, as for any client).
+        tracing::info!("floor server: Xwayland stopped");
+        if let Some(key) = self.xwayland_key()
+            && let Ok(mut gone) = self.gone.lock()
+        {
+            gone.push(key);
+        }
+    }
+}
+
+// The loop's data runs the X11 window manager's events (Smithay's
+// `X11Wm` takes the loop's data type): every call goes to the state.
+impl XWaylandShellHandler for Data {
+    fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
+        self.state.xwayland_shell_state()
+    }
+
+    fn surface_associated(&mut self, xwm: XwmId, surface: WlSurface, window: X11Surface) {
+        self.state.surface_associated(xwm, surface, window);
+    }
+}
+
+impl XwmHandler for Data {
+    fn xwm_state(&mut self, xwm: XwmId) -> &mut X11Wm {
+        self.state.xwm_state(xwm)
+    }
+    fn new_window(&mut self, xwm: XwmId, window: X11Surface) {
+        self.state.new_window(xwm, window);
+    }
+    fn new_override_redirect_window(&mut self, xwm: XwmId, window: X11Surface) {
+        self.state.new_override_redirect_window(xwm, window);
+    }
+    fn map_window_request(&mut self, xwm: XwmId, window: X11Surface) {
+        self.state.map_window_request(xwm, window);
+    }
+    fn map_window_notify(&mut self, xwm: XwmId, window: X11Surface) {
+        self.state.map_window_notify(xwm, window);
+    }
+    fn mapped_override_redirect_window(&mut self, xwm: XwmId, window: X11Surface) {
+        self.state.mapped_override_redirect_window(xwm, window);
+    }
+    fn unmapped_window(&mut self, xwm: XwmId, window: X11Surface) {
+        self.state.unmapped_window(xwm, window);
+    }
+    fn destroyed_window(&mut self, xwm: XwmId, window: X11Surface) {
+        self.state.destroyed_window(xwm, window);
+    }
+    fn configure_request(
+        &mut self,
+        xwm: XwmId,
+        window: X11Surface,
+        x: Option<i32>,
+        y: Option<i32>,
+        w: Option<u32>,
+        h: Option<u32>,
+        reorder: Option<Reorder>,
+    ) {
+        self.state
+            .configure_request(xwm, window, x, y, w, h, reorder);
+    }
+    fn configure_notify(
+        &mut self,
+        xwm: XwmId,
+        window: X11Surface,
+        geometry: Rectangle<i32, Logical>,
+        above: Option<X11Window>,
+    ) {
+        self.state.configure_notify(xwm, window, geometry, above);
+    }
+    fn property_notify(&mut self, xwm: XwmId, window: X11Surface, property: WmWindowProperty) {
+        self.state.property_notify(xwm, window, property);
+    }
+    fn maximize_request(&mut self, xwm: XwmId, window: X11Surface) {
+        self.state.maximize_request(xwm, window);
+    }
+    fn unmaximize_request(&mut self, xwm: XwmId, window: X11Surface) {
+        self.state.unmaximize_request(xwm, window);
+    }
+    fn fullscreen_request(&mut self, xwm: XwmId, window: X11Surface) {
+        self.state.fullscreen_request(xwm, window);
+    }
+    fn unfullscreen_request(&mut self, xwm: XwmId, window: X11Surface) {
+        self.state.unfullscreen_request(xwm, window);
+    }
+    fn minimize_request(&mut self, xwm: XwmId, window: X11Surface) {
+        self.state.minimize_request(xwm, window);
+    }
+    fn unminimize_request(&mut self, xwm: XwmId, window: X11Surface) {
+        self.state.unminimize_request(xwm, window);
+    }
+    fn resize_request(
+        &mut self,
+        xwm: XwmId,
+        window: X11Surface,
+        button: u32,
+        resize_edge: ResizeEdge,
+    ) {
+        self.state.resize_request(xwm, window, button, resize_edge);
+    }
+    fn move_request(&mut self, xwm: XwmId, window: X11Surface, button: u32) {
+        self.state.move_request(xwm, window, button);
+    }
+    fn allow_selection_access(&mut self, xwm: XwmId, selection: SelectionTarget) -> bool {
+        self.state.allow_selection_access(xwm, selection)
+    }
+    fn send_selection(
+        &mut self,
+        xwm: XwmId,
+        selection: SelectionTarget,
+        mime_type: String,
+        fd: std::os::fd::OwnedFd,
+    ) {
+        // Never asked: selection access is refused (no clipboard between
+        // X11 and Wayland apps yet); the fd closes.
+        let _ = (xwm, selection, mime_type, fd);
+    }
+    fn new_selection(&mut self, xwm: XwmId, selection: SelectionTarget, mime_types: Vec<String>) {
+        self.state.new_selection(xwm, selection, mime_types);
+    }
+    fn cleared_selection(&mut self, xwm: XwmId, selection: SelectionTarget) {
+        self.state.cleared_selection(xwm, selection);
+    }
+    fn randr_primary_output_change(&mut self, xwm: XwmId, output_name: Option<String>) {
+        self.state.randr_primary_output_change(xwm, output_name);
+    }
+    fn disconnected(&mut self, xwm: XwmId) {
+        self.state.disconnected(xwm);
+    }
+}

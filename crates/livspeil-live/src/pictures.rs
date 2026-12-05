@@ -189,10 +189,14 @@ impl Store {
         self.start = Some((commands, socket, children));
     }
 
-    fn start_clients(&mut self) {
+    /// Complete startup after the Floor has either started XWayland or
+    /// reported that it is unavailable. The result is deliberately
+    /// optional: Wayland-only clients should still start when XWayland is
+    /// not installed or cannot acquire a display.
+    pub(crate) fn xwayland_ready(&mut self, display: Option<u32>) {
         if let Some((commands, socket, mut children)) = self.start.take() {
             for cmd in commands {
-                if let Err(e) = children.spawn(&cmd, &socket) {
+                if let Err(e) = children.spawn_with_display(&cmd, &socket, display) {
                     eprintln!("livspeil-live: cannot start {cmd:?}: {e}");
                 }
             }
@@ -660,10 +664,14 @@ impl SurfaceSource for Pictures {
                 "livspeil-live: the GPU cannot take DMA-BUFs; apps draw on the CPU (wl_shm)"
             ),
         }
+        // XWayland is started only after DMA-BUF negotiation, so clients
+        // never observe a compositor that is not ready to import their GPU
+        // buffers. Store::xwayland_ready starts the queued clients after the
+        // asynchronous result arrives.
+        store.send(ToFloor::StartXwayland);
         // Every window's picture comes again whole: those waiting when they
         // are drawn, the others when the Floor sends them.
         store.resend_all();
-        store.start_clients();
     }
 
     fn picture(&mut self, _app: &mut App, request: SurfaceRequest) -> Option<SurfaceTexture> {

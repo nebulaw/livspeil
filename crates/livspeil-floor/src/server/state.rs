@@ -3,6 +3,8 @@
 
 //! The server's state, its protocol handlers and its loop.
 
+mod x11;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
@@ -21,7 +23,7 @@ use smithay::{
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fractional_scale,
     delegate_output, delegate_pointer_constraints, delegate_primary_selection,
     delegate_relative_pointer, delegate_seat, delegate_viewporter, delegate_xdg_activation,
-    delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_xdg_decoration, delegate_xdg_shell, delegate_xwayland_shell,
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::{KeyboardTarget, Keycode, XkbConfig},
@@ -87,6 +89,7 @@ use smithay::{
             with_pointer_constraint,
         },
         relative_pointer::RelativePointerManagerState,
+        seat::WaylandFocus,
         selection::{
             SelectionHandler,
             data_device::{
@@ -107,8 +110,12 @@ use smithay::{
         xdg_activation::{
             XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
         },
+        xwayland_shell::XWaylandShellState,
     },
+    xwayland::X11Surface,
 };
+
+use x11::{Focus, Unpaired, Xwayland, opened_x11};
 
 use super::picture::{Area, Crop, Picture, crop_of};
 use super::shm::{self, ReadError};
@@ -243,12 +250,32 @@ impl ClientData for ClientState {
     }
 }
 
-/// A toplevel window.
+/// What a window is to its client.
+#[derive(Debug, Clone)]
+enum Shell {
+    /// An `xdg_toplevel`.
+    Xdg(ToplevelSurface),
+    /// An X11 window, through XWayland.
+    X11(X11Surface),
+}
+
+/// A toplevel window: an `xdg_toplevel`, or an X11 window (a framed one,
+/// or an override-redirect one shown as an overlay).
 #[derive(Debug)]
 struct Window {
     id: WindowId,
     client: ClientKey,
-    toplevel: ToplevelSurface,
+    shell: Shell,
+    /// Its surface: an `xdg_toplevel`'s from the start, an X11 window's
+    /// once XWayland associated one (it goes when the window is
+    /// unmapped).
+    surface: Option<WlSurface>,
+    /// An X11 override-redirect window, shown without a frame above the
+    /// windows ([`FromFloor::Overlay`]).
+    overlay: bool,
+    /// Where an X11 window's content is on the output (Live's
+    /// [`ToFloor::Position`], or the window's own place before).
+    position: (i32, i32),
     /// It has a picture and Live was told it is open.
     mapped: bool,
     /// Where its window geometry starts in its surface, logical pixels.
@@ -285,6 +312,71 @@ struct Window {
     /// What it asked for fullscreen before it was mapped, told to Live
     /// once it is.
     wants_fullscreen: Option<bool>,
+}
+
+impl Window {
+    fn new(id: WindowId, client: ClientKey, shell: Shell) -> Self {
+        let surface = match &shell {
+            Shell::Xdg(t) => Some(t.wl_surface().clone()),
+            Shell::X11(_) => None,
+        };
+        Window {
+            id,
+            client,
+            shell,
+            surface,
+            overlay: false,
+            position: (0, 0),
+            mapped: false,
+            offset: (0, 0),
+            picture: None,
+            lent: None,
+            held: None,
+            whole: false,
+            gpu: None,
+            configured: None,
+            sent_size: None,
+            acked: None,
+            waiting: false,
+            timer: false,
+            force: false,
+            wants_fullscreen: None,
+        }
+    }
+
+    /// Its `xdg_toplevel`, if it is one.
+    fn toplevel(&self) -> Option<&ToplevelSurface> {
+        match &self.shell {
+            Shell::Xdg(t) => Some(t),
+            Shell::X11(_) => None,
+        }
+    }
+
+    /// Its X11 window, if it is one.
+    fn x11(&self) -> Option<&X11Surface> {
+        match &self.shell {
+            Shell::X11(x) => Some(x),
+            Shell::Xdg(_) => None,
+        }
+    }
+
+    /// Whether `surface` is its surface.
+    fn is(&self, surface: &WlSurface) -> bool {
+        self.surface.as_ref() == Some(surface)
+    }
+
+    /// Forget its picture and buffers (it was unmapped): the next picture
+    /// is read whole. Returns whether Live was told it is open.
+    fn unmap(&mut self) -> bool {
+        self.gpu = None;
+        if let Some((buffer, _)) = self.held.take() {
+            buffer.release();
+        }
+        self.picture = None;
+        self.lent = None;
+        self.whole = true;
+        std::mem::take(&mut self.mapped)
+    }
 }
 
 /// The server's state.
@@ -336,6 +428,16 @@ pub(crate) struct ServerState {
     next_wait: u64,
     /// The render node opening of the wait being applied now.
     applying: Option<u64>,
+    /// XWayland, once Live asked for it and it could start.
+    xwayland: Option<Xwayland>,
+    /// Starting it was tried (once).
+    xwayland_tried: bool,
+    /// Kept alive: it owns the `xwayland_shell_v1` global (only XWayland
+    /// sees it).
+    xwayland_shell: XWaylandShellState,
+    /// Buffers of XWayland surfaces committed before their X11 window
+    /// was known, by surface.
+    unpaired: HashMap<ObjectId, Unpaired>,
     handle: LoopHandle<'static, Data>,
     windows: Vec<Window>,
     next_window: u64,
@@ -710,6 +812,10 @@ impl ServerState {
             waits: HashMap::new(),
             next_wait: 0,
             applying: None,
+            xwayland: None,
+            xwayland_tried: false,
+            xwayland_shell: XWaylandShellState::new::<ServerState>(dh),
+            unpaired: HashMap::new(),
             handle,
             windows: Vec::new(),
             next_window: 1,
@@ -751,10 +857,11 @@ impl ServerState {
         self.output.set_preferred(mode);
         if (scale - self.scale).abs() > f64::EPSILON {
             self.scale = scale;
+            // X11 windows draw at XWayland's scale (1).
             let surfaces: Vec<WlSurface> = self
                 .windows
                 .iter()
-                .map(|w| w.toplevel.wl_surface().clone())
+                .filter_map(|w| w.toplevel().map(|t| t.wl_surface().clone()))
                 .collect();
             for surface in &surfaces {
                 self.send_scale(surface);
@@ -822,7 +929,10 @@ impl ServerState {
 
     fn client_key(&self, surface: &WlSurface) -> Option<ClientKey> {
         let client = self.dh.get_client(surface.id()).ok()?;
-        client.get_data::<ClientState>().map(|c| c.key)
+        client
+            .get_data::<ClientState>()
+            .map(|c| c.key)
+            .or_else(|| x11::xwayland_key(&client))
     }
 
     /// Whether `surface`'s client was cut off (a protocol error) and is
@@ -835,9 +945,7 @@ impl ServerState {
     }
 
     fn index_of(&self, surface: &WlSurface) -> Option<usize> {
-        self.windows
-            .iter()
-            .position(|w| w.toplevel.wl_surface() == surface)
+        self.windows.iter().position(|w| w.is(surface))
     }
 
     fn window(&self, id: WindowId) -> Option<&Window> {
@@ -867,11 +975,18 @@ impl ServerState {
                 layouts,
             } => self.offer_dmabuf(render_node, layouts),
             ToFloor::Release { id, upto } => self.release_gpu(id, upto),
-            ToFloor::Close(window) => {
-                if let Some(w) = self.window(window) {
-                    w.toplevel.send_close();
+            ToFloor::Close(window) => match self.window(window).map(|w| &w.shell) {
+                Some(Shell::Xdg(t)) => t.send_close(),
+                // WM_DELETE_WINDOW, or destroyed when it does not take it.
+                Some(Shell::X11(x)) => {
+                    if let Err(e) = x.close() {
+                        tracing::debug!("floor server: cannot close an X11 window: {e}");
+                    }
                 }
-            }
+                None => {}
+            },
+            ToFloor::Position { window, x, y } => self.position(window, x, y),
+            ToFloor::StartXwayland => self.start_xwayland(),
             ToFloor::KeyboardFocus { window, focused } => self.keyboard_focus(window, focused),
             ToFloor::PointerMotion { window, x, y } => self.pointer_motion(window, x, y),
             ToFloor::PointerLeave => self.pointer_leave(),
@@ -909,7 +1024,13 @@ impl ServerState {
         let Some(w) = self.window(window) else {
             return;
         };
-        w.toplevel.with_pending_state(|s| {
+        let toplevel = match &w.shell {
+            Shell::Xdg(t) => t.clone(),
+            Shell::X11(_) => {
+                return self.configure_x11(window, size, (activated, maximized, fullscreen));
+            }
+        };
+        toplevel.with_pending_state(|s| {
             s.size = Some((clamp_size(size.0), clamp_size(size.1)).into());
             set(&mut s.states, ToplevelState::Activated, activated);
             set(&mut s.states, ToplevelState::Maximized, maximized);
@@ -932,13 +1053,14 @@ impl ServerState {
     /// Other changes (focus, states) go at once.
     fn send_configure(&mut self, index: usize) {
         let w = &mut self.windows[index];
-        if !w.toplevel.is_initial_configure_sent() {
+        let Some(toplevel) = w.toplevel().cloned() else {
+            return;
+        };
+        if !toplevel.is_initial_configure_sent() {
             // The first goes when the client first commits.
             return;
         }
-        let size = w
-            .toplevel
-            .with_pending_state(|s| s.size.map(|s| (s.w, s.h)));
+        let size = toplevel.with_pending_state(|s| s.size.map(|s| (s.w, s.h)));
         let resized = size.is_some() && size != w.sent_size;
         if resized && let Some((_, at)) = w.configured {
             let waited = at.elapsed();
@@ -966,9 +1088,9 @@ impl ServerState {
         let w = &mut self.windows[index];
         w.waiting = false;
         let sent = if std::mem::take(&mut w.force) {
-            Some(w.toplevel.send_configure())
+            Some(toplevel.send_configure())
         } else {
-            w.toplevel.send_pending_configure()
+            toplevel.send_pending_configure()
         };
         if let Some(serial) = sent {
             w.configured = Some((serial, Instant::now()));
@@ -994,7 +1116,16 @@ impl ServerState {
     }
 
     fn keyboard_focus(&mut self, window: WindowId, focused: bool) {
-        let Some(surface) = self.window(window).map(|w| w.toplevel.wl_surface().clone()) else {
+        // An overlay never has the keyboard (its X11 client grabs it from
+        // its own window if it wants keys).
+        let Some(focus) = self
+            .window(window)
+            .filter(|w| !w.overlay)
+            .and_then(|w| match &w.shell {
+                Shell::Xdg(t) => Some(Focus::Surface(t.wl_surface().clone())),
+                Shell::X11(x) => Some(Focus::X11(x.clone())),
+            })
+        else {
             return;
         };
         let Some(keyboard) = self.seat.get_keyboard() else {
@@ -1002,18 +1133,24 @@ impl ServerState {
         };
         let serial = SERIALS.next_serial();
         if focused {
-            keyboard.set_focus(self, Some(surface), serial);
-        } else if keyboard.current_focus().as_ref() == Some(&surface) {
+            keyboard.set_focus(self, Some(focus), serial);
+        } else if keyboard.current_focus().as_ref() == Some(&focus) {
             keyboard.set_focus(self, None, serial);
         }
         self.update_constraint();
+    }
+
+    /// The surface with the keyboard focus, if any.
+    fn keyboard_surface(&self) -> Option<WlSurface> {
+        let focus = self.seat.get_keyboard()?.current_focus()?;
+        focus.wl_surface().map(std::borrow::Cow::into_owned)
     }
 
     fn pointer_motion(&mut self, window: WindowId, x: f64, y: f64) {
         let Some((surface, offset)) = self
             .window(window)
             .filter(|w| w.mapped)
-            .map(|w| (w.toplevel.wl_surface().clone(), w.offset))
+            .and_then(|w| Some((w.surface.clone()?, w.offset)))
         else {
             return;
         };
@@ -1056,7 +1193,7 @@ impl ServerState {
         let Some(offset) = self
             .windows
             .iter()
-            .find(|w| w.toplevel.wl_surface() == &surface)
+            .find(|w| w.is(&surface))
             .map(|w| w.offset)
         else {
             return;
@@ -1076,14 +1213,10 @@ impl ServerState {
     /// both the pointer and the keyboard, if its region holds the pointer.
     fn wanted_constraint(&self, pointer: &PointerHandle<Self>) -> Option<(WindowId, Constraint)> {
         let surface = pointer.current_focus()?;
-        let keyboard = self.seat.get_keyboard()?;
-        if keyboard.current_focus().as_ref() != Some(&surface) {
+        if self.keyboard_surface().as_ref() != Some(&surface) {
             return None;
         }
-        let w = self
-            .windows
-            .iter()
-            .find(|w| w.mapped && w.toplevel.wl_surface() == &surface)?;
+        let w = self.windows.iter().find(|w| w.mapped && w.is(&surface))?;
         // Where the pointer is on the surface (its window geometry starts
         // at `offset`).
         let at = pointer.current_location();
@@ -1116,7 +1249,7 @@ impl ServerState {
         let surface_of = |state: &Self, id: WindowId| {
             state
                 .window(id)
-                .map(|w| w.toplevel.wl_surface().clone())
+                .and_then(|w| w.surface.clone())
                 .filter(Resource::is_alive)
         };
         if let Some((window, kind)) = self.constraint {
@@ -1291,7 +1424,9 @@ impl ServerState {
                 buffer.release();
             }
         }
-        let surface = self.windows[index].toplevel.wl_surface().clone();
+        let Some(surface) = self.windows[index].surface.clone() else {
+            return;
+        };
         let time = self.time();
         with_surface_tree_downward(
             &surface,
@@ -1324,8 +1459,8 @@ impl ServerState {
             if buffer.is_alive()
                 && held
                 && let Some(id) = id
+                && let Some(surface) = w.surface.clone()
             {
-                let surface = w.toplevel.wl_surface().clone();
                 self.gpu_sent.remove(&id);
                 self.show_gpu(&surface, window, &buffer, id, commit);
             }
@@ -1709,7 +1844,9 @@ impl ServerState {
     /// open the first time). A buffer that cannot be read disconnects its
     /// client.
     fn show(&mut self, index: usize, buffer: &WlBuffer, damage: Area) {
-        let surface = self.windows[index].toplevel.wl_surface().clone();
+        let Some(surface) = self.windows[index].surface.clone() else {
+            return;
+        };
         let Some(view) = view_of(&surface, buffer) else {
             return;
         };
@@ -1777,8 +1914,11 @@ impl ServerState {
     }
 
     /// Tell Live window `index` is open at `size`, then what it asked
-    /// for before (fullscreen).
+    /// for before (fullscreen). An overlay is told as one.
     fn tell_opened(&mut self, index: usize, size: (u32, u32)) {
+        if self.windows[index].overlay {
+            return self.tell_overlay(index, size);
+        }
         let opened = self.opened(index, size);
         self.out.send(opened);
         let w = &mut self.windows[index];
@@ -1794,10 +1934,17 @@ impl ServerState {
     /// Window `surface` asks to be fullscreen or not: Live is told (it
     /// answers with a configure, which goes even if nothing changed); a
     /// window not mapped yet tells it once it is.
-    fn ask_fullscreen(&mut self, surface: &ToplevelSurface, fullscreen: bool) {
-        let Some(w) = self.windows.iter_mut().find(|w| &w.toplevel == surface) else {
+    fn ask_fullscreen(&mut self, shell: &Shell, fullscreen: bool) {
+        let Some(w) = self.windows.iter_mut().find(|w| match (&w.shell, shell) {
+            (Shell::Xdg(a), Shell::Xdg(b)) => a == b,
+            (Shell::X11(a), Shell::X11(b)) => a == b,
+            _ => false,
+        }) else {
             return;
         };
+        if w.overlay {
+            return;
+        }
         if !w.mapped {
             w.wants_fullscreen = Some(fullscreen);
             return;
@@ -1811,7 +1958,11 @@ impl ServerState {
 
     fn opened(&self, index: usize, size: (u32, u32)) -> FromFloor {
         let w = &self.windows[index];
-        let surface = w.toplevel.wl_surface();
+        let toplevel = match &w.shell {
+            Shell::Xdg(t) => t,
+            Shell::X11(x) => return opened_x11(w.id, w.client, x, size),
+        };
+        let surface = toplevel.wl_surface();
         let (title, app_id, min, max) = with_states(surface, |states| {
             let (title, app_id) = states
                 .data_map
@@ -1873,9 +2024,12 @@ impl CompositorHandler for ServerState {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
-        match client.get_data::<ClientState>() {
-            Some(data) => &data.compositor,
-            // Every client is inserted with a ClientState.
+        if let Some(data) = client.get_data::<ClientState>() {
+            return &data.compositor;
+        }
+        match client.get_data::<smithay::xwayland::XWaylandClientData>() {
+            Some(data) => &data.compositor_state,
+            // Every other client is inserted with a ClientState.
             None => {
                 static FALLBACK: std::sync::OnceLock<CompositorClientState> =
                     std::sync::OnceLock::new();
@@ -1894,6 +2048,9 @@ impl CompositorHandler for ServerState {
         add_destruction_hook::<Self, _>(surface, |state, surface| {
             let id = surface.id();
             state.drop_waits(|w| w.surface == id);
+            if let Some(kept) = state.unpaired.remove(&id) {
+                kept.drop_now();
+            }
         });
         add_pre_commit_hook::<Self, _>(surface, |state, _dh, surface| {
             let (dmabuf, acquire, release, unsynced) = with_states(surface, |states| {
@@ -1964,6 +2121,10 @@ impl CompositorHandler for ServerState {
         let root = root_of(surface);
         Self::release_children(&root);
         let Some(index) = self.index_of(&root) else {
+            // An X11 window's surface not associated yet keeps its buffer.
+            if surface == &root && self.keep_unpaired(&root) {
+                return;
+            }
             // A popup or a surface with no role: its picture is not shown.
             signal(with_states(&root, release_of));
             if let (Some(BufferAssignment::NewBuffer(buffer)), _) = take_commit(&root) {
@@ -1974,8 +2135,9 @@ impl CompositorHandler for ServerState {
         if surface != &root {
             return;
         }
-        let toplevel = self.windows[index].toplevel.clone();
-        if !toplevel.is_initial_configure_sent() {
+        if let Some(toplevel) = self.windows[index].toplevel()
+            && !toplevel.is_initial_configure_sent()
+        {
             // The client chooses its first size; Live sizes it once open.
             toplevel.send_configure();
         }
@@ -1994,6 +2156,23 @@ impl CompositorHandler for ServerState {
         // Kept with a GPU buffer Live was sent; any other is signalled
         // at once (the buffer is read or let go now).
         let release = with_states(&root, release_of);
+        self.apply(index, &root, assignment, damage, release);
+    }
+}
+delegate_compositor!(ServerState);
+
+impl ServerState {
+    /// Carry out what window `index`'s surface `root` committed: its
+    /// buffer (`assignment`, with `damage` and the commit's `release`
+    /// point).
+    fn apply(
+        &mut self,
+        index: usize,
+        root: &WlSurface,
+        assignment: Option<BufferAssignment>,
+        damage: Area,
+        release: Option<DrmSyncPoint>,
+    ) {
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
                 let (number, commit) = self.next_commit(&buffer);
@@ -2004,7 +2183,7 @@ impl CompositorHandler for ServerState {
                     let view = get_dmabuf(&buffer)
                         .ok()
                         .map(|d| d.size())
-                        .and_then(|size| view_at(&root, (size.w, size.h), false));
+                        .and_then(|size| view_at(root, (size.w, size.h), false));
                     let Some(view) = view else {
                         signal(release);
                         return;
@@ -2012,7 +2191,7 @@ impl CompositorHandler for ServerState {
                     self.windows[index].mapped = true;
                     self.tell_opened(index, view.logical);
                 }
-                if self.show_gpu(&root, id, &buffer, number, commit) {
+                if self.show_gpu(root, id, &buffer, number, commit) {
                     self.hold(number, commit, id, release);
                 } else {
                     signal(release);
@@ -2041,14 +2220,7 @@ impl CompositorHandler for ServerState {
             Some(BufferAssignment::Removed) => {
                 signal(release);
                 let w = &mut self.windows[index];
-                w.gpu = None;
-                if let Some((buffer, _)) = w.held.take() {
-                    buffer.release();
-                }
-                w.picture = None;
-                w.lent = None;
-                w.whole = true;
-                if std::mem::take(&mut w.mapped) {
+                if w.unmap() {
                     self.out.send(FromFloor::Closed(w.id));
                 }
             }
@@ -2056,10 +2228,9 @@ impl CompositorHandler for ServerState {
         }
     }
 }
-delegate_compositor!(ServerState);
 
 impl SeatHandler for ServerState {
-    type KeyboardFocus = WlSurface;
+    type KeyboardFocus = Focus;
     type PointerFocus = WlSurface;
     type TouchFocus = WlSurface;
 
@@ -2070,8 +2241,10 @@ impl SeatHandler for ServerState {
     /// The clipboard and the primary selection follow the keyboard: only
     /// the focused client is offered them (and only it may set them,
     /// which Smithay checks).
-    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
-        let client = focused.and_then(|s| self.dh.get_client(s.id()).ok());
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&Focus>) {
+        let client = focused
+            .and_then(WaylandFocus::wl_surface)
+            .and_then(|s| self.dh.get_client(s.id()).ok());
         set_data_device_focus(&self.dh, seat, client.clone());
         set_primary_focus(&self.dh, seat, client);
     }
@@ -2120,33 +2293,13 @@ impl XdgShellHandler for ServerState {
         // the output's scale.
         self.output.enter(surface.wl_surface());
         self.send_scale(surface.wl_surface());
-        self.windows.push(Window {
-            id,
-            client,
-            toplevel: surface,
-            mapped: false,
-            offset: (0, 0),
-            picture: None,
-            lent: None,
-            held: None,
-            whole: false,
-            gpu: None,
-            configured: None,
-            sent_size: None,
-            acked: None,
-            waiting: false,
-            timer: false,
-            force: false,
-            wants_fullscreen: None,
-        });
+        self.windows
+            .push(Window::new(id, client, Shell::Xdg(surface)));
     }
 
     fn ack_configure(&mut self, surface: WlSurface, configure: Configure) {
         if let Configure::Toplevel(c) = configure
-            && let Some(w) = self
-                .windows
-                .iter_mut()
-                .find(|w| w.toplevel.wl_surface() == &surface)
+            && let Some(w) = self.windows.iter_mut().find(|w| w.is(&surface))
         {
             w.acked = Some(c.serial);
         }
@@ -2161,11 +2314,11 @@ impl XdgShellHandler for ServerState {
     fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
-        self.ask_fullscreen(&surface, true);
+        self.ask_fullscreen(&Shell::Xdg(surface), true);
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
-        self.ask_fullscreen(&surface, false);
+        self.ask_fullscreen(&Shell::Xdg(surface), false);
     }
 
     fn reposition_request(
@@ -2178,7 +2331,11 @@ impl XdgShellHandler for ServerState {
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
-        if let Some(i) = self.windows.iter().position(|w| w.toplevel == surface) {
+        if let Some(i) = self
+            .windows
+            .iter()
+            .position(|w| w.toplevel() == Some(&surface))
+        {
             let w = self.windows.remove(i);
             if w.mapped {
                 self.out.send(FromFloor::Closed(w.id));
@@ -2192,7 +2349,7 @@ impl XdgShellHandler for ServerState {
         if let Some(w) = self
             .windows
             .iter()
-            .find(|w| w.toplevel == surface && w.mapped)
+            .find(|w| w.toplevel() == Some(&surface) && w.mapped)
         {
             self.out.send(FromFloor::Retitled {
                 window: w.id,
@@ -2206,7 +2363,7 @@ impl XdgShellHandler for ServerState {
         if let Some(w) = self
             .windows
             .iter()
-            .find(|w| w.toplevel == surface && w.mapped)
+            .find(|w| w.toplevel() == Some(&surface) && w.mapped)
         {
             self.out.send(FromFloor::AppId {
                 window: w.id,
@@ -2367,13 +2524,10 @@ impl XdgActivationHandler for ServerState {
     ) {
         // A window never takes the focus by itself: it asks for attention.
         let root = root_of(&surface);
-        if let Some(w) = self
-            .windows
-            .iter()
-            .find(|w| w.toplevel.wl_surface() == &root && w.mapped)
-        {
+        if let Some(w) = self.windows.iter().find(|w| w.is(&root) && w.mapped) {
             self.out.send(FromFloor::Attention(w.id));
         }
     }
 }
 delegate_xdg_activation!(ServerState);
+delegate_xwayland_shell!(ServerState);
