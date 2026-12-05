@@ -139,6 +139,9 @@ pub struct Screen {
     pub connector: String,
     /// The mode's size in pixels.
     pub size: (u32, u32),
+    /// The monitor's size in millimetres, as it says (EDID); some say
+    /// nothing or only their aspect ratio.
+    pub size_mm: Option<(u32, u32)>,
     /// The mode's refresh in millihertz.
     pub refresh_mhz: u32,
     /// DRM format of every buffer.

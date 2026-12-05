@@ -37,24 +37,33 @@ USAGE:
 OPTIONS:
     --nested        Serve real Wayland clients on a socket of Live's own
                     (Linux); prints WAYLAND_DISPLAY=wayland-N
-    --session       Take the Linux seat and drive a real DRM connector
-    --spawn CMD     With --nested: start CMD (through sh -c) as a client
-                    of that socket; may be given more than once
+    --session       Be the desktop: take the Linux seat, its screen and
+                    input devices (from a text console); Super+Shift+Q
+                    leaves
+    --scale S       With --session: draw at scale S (0.5 to 4) or
+                    \"auto\" (from the monitor's size, the default); wins
+                    over scale in ~/.config/livspeil/desk/seat.toml
+    --spawn CMD     With --nested or --session: start CMD (through sh
+                    -c) as a client; may be given more than once
     -h, --help      Print this and exit
 
 EXAMPLES:
     livspeil wake
     livspeil wake --nested --spawn foot
+    livspeil wake --session --scale 1.5 --spawn foot
 
 ENVIRONMENT:
     LIVSPEIL_HUD=1  Start with the frame HUD shown (F3 toggles, F4 logs)
 ";
 
 /// What the command line asks for.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 struct Args {
     nested: bool,
     session: bool,
+    /// `--scale`: set (`Some(Some(s))`), automatic (`Some(None)`), or
+    /// not given.
+    scale: Option<Option<f32>>,
     spawn: Vec<String>,
 }
 
@@ -67,6 +76,10 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String>
             "-h" | "--help" => return Ok(None),
             "--nested" => out.nested = true,
             "--session" => out.session = true,
+            "--scale" => match args.next() {
+                Some(value) => out.scale = Some(livspeil_live::seat::parse_scale(&value)?),
+                None => return Err("--scale needs a value".to_owned()),
+            },
             "--spawn" => match args.next() {
                 Some(cmd) if !cmd.trim().is_empty() => out.spawn.push(cmd),
                 _ => return Err("--spawn needs a command".to_owned()),
@@ -76,6 +89,9 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String>
     }
     if !out.spawn.is_empty() && !out.nested && !out.session {
         return Err("--spawn needs --nested or --session".to_owned());
+    }
+    if out.scale.is_some() && !out.session {
+        return Err("--scale needs --session (a window follows its desktop's scale)".to_owned());
     }
     if out.nested && out.session {
         return Err("--nested and --session are mutually exclusive".to_owned());
@@ -151,7 +167,21 @@ fn main() -> ExitCode {
 
     #[cfg(target_os = "linux")]
     if args.session {
-        return match livspeil_live::session_host::run(app, renderer, SIZE, mounted, &args.spawn) {
+        let seat = match seat_options(args.scale) {
+            Ok(seat) => seat,
+            Err(e) => {
+                eprintln!("livspeil-live: {e}");
+                return ExitCode::from(2);
+            }
+        };
+        return match livspeil_live::session_host::run(
+            app,
+            renderer,
+            SIZE,
+            mounted,
+            &args.spawn,
+            seat,
+        ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("livspeil-live: {e}");
@@ -277,6 +307,20 @@ fn finish<C>(result: Result<(), livspeil_ui_host_winit::HostError>, children: C)
     code
 }
 
+/// The seat's options: `seat.toml`, then `--scale` over it.
+#[cfg(target_os = "linux")]
+fn seat_options(scale: Option<Option<f32>>) -> Result<livspeil_live::seat::SeatOptions, String> {
+    use livspeil_live::seat::{SeatOptions, load_seat, seat_path};
+    let mut seat = match seat_path() {
+        Some(path) => load_seat(&path)?,
+        None => SeatOptions::default(),
+    };
+    if let Some(scale) = scale {
+        seat.scale = scale;
+    }
+    Ok(seat)
+}
+
 /// The Floor's log on stderr, as `RUST_LOG` says, else warnings (and,
 /// on the seat, what it does: devices, the screen, the seat pausing).
 #[cfg(target_os = "linux")]
@@ -335,8 +379,8 @@ mod tests {
             args(&["--nested", "--spawn", "foot", "--spawn", "gtk4-demo"]),
             Ok(Some(Args {
                 nested: true,
-                session: false,
                 spawn: vec!["foot".to_owned(), "gtk4-demo".to_owned()],
+                ..Args::default()
             }))
         );
         assert_eq!(
@@ -346,6 +390,17 @@ mod tests {
                 ..Args::default()
             }))
         );
+        assert_eq!(
+            args(&["--session", "--scale", "1.5"]).map(|a| a.and_then(|a| a.scale)),
+            Ok(Some(Some(1.5)))
+        );
+        assert_eq!(
+            args(&["--session", "--scale", "auto"]).map(|a| a.and_then(|a| a.scale)),
+            Ok(Some(None))
+        );
+        assert!(args(&["--scale", "1.5"]).is_err(), "only on the seat");
+        assert!(args(&["--session", "--scale", "9"]).is_err());
+        assert!(args(&["--session", "--scale"]).is_err());
         assert!(args(&["--spawn", "foot"]).is_err());
         assert!(args(&["--nested", "--session"]).is_err());
         assert!(args(&["--nested", "--spawn"]).is_err());
