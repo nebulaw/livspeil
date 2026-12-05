@@ -67,9 +67,9 @@ use smithay::{
         buffer::BufferHandler,
         compositor::{
             BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, Damage,
-            SurfaceAttributes, SurfaceData, TraversalAction, add_blocker, add_destruction_hook,
-            add_pre_commit_hook, get_parent, send_surface_state, with_states,
-            with_surface_tree_downward,
+            SubsurfaceCachedState, SurfaceAttributes, SurfaceData, TraversalAction, add_blocker,
+            add_destruction_hook, add_pre_commit_hook, get_children, get_parent,
+            send_surface_state, with_states, with_surface_tree_downward,
         },
         dmabuf::{
             DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
@@ -584,6 +584,37 @@ fn root_of(surface: &WlSurface) -> WlSurface {
     root
 }
 
+/// Return a surface tree in painter order, with each surface's position in
+/// the root surface's logical coordinates. Smithay owns sibling ordering;
+/// walking `get_children` preserves that order without exposing Smithay
+/// objects beyond this module.
+fn surface_tree(root: &WlSurface) -> Vec<(WlSurface, (i32, i32))> {
+    fn visit(surface: &WlSurface, offset: (i32, i32), out: &mut Vec<(WlSurface, (i32, i32))>) {
+        out.push((surface.clone(), offset));
+        for child in get_children(surface) {
+            let location = with_states(&child, |states| {
+                states
+                    .cached_state
+                    .get::<SubsurfaceCachedState>()
+                    .current()
+                    .location
+            });
+            visit(
+                &child,
+                (
+                    offset.0.saturating_add(location.x),
+                    offset.1.saturating_add(location.y),
+                ),
+                out,
+            );
+        }
+    }
+
+    let mut out = Vec::new();
+    visit(root, (0, 0), &mut out);
+    out
+}
+
 /// The buffer a surface's last commit attached, taken so it is handled
 /// once, and the damage of the commits since, in buffer pixels (all of
 /// the buffer when the client gave none, or gave it in surface pixels
@@ -984,6 +1015,22 @@ impl ServerState {
         self.next_surface_part = self.next_surface_part.saturating_add(1).max(1);
         self.surface_parts.insert(object, id);
         id
+    }
+
+    /// Provision the child ledgers for the current topology. Content is
+    /// intentionally collected in a later step, after commit ownership and
+    /// frame-return semantics are connected to the new message boundary.
+    fn ensure_surface_parts(&mut self, index: usize, root: &WlSurface) {
+        let surfaces = surface_tree(root);
+        let ids: Vec<SurfacePartId> = surfaces
+            .iter()
+            .skip(1)
+            .map(|(surface, _)| self.surface_part_id(surface))
+            .collect();
+        let window = &mut self.windows[index];
+        for id in ids {
+            window.child_content.entry(id).or_default();
+        }
     }
 
     fn window(&self, id: WindowId) -> Option<&Window> {
@@ -2189,6 +2236,7 @@ impl CompositorHandler for ServerState {
             }
             return;
         };
+        self.ensure_surface_parts(index, &root);
         if surface != &root {
             return;
         }
