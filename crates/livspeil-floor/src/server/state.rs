@@ -250,6 +250,40 @@ impl ClientData for ClientState {
     }
 }
 
+/// The content lifetime state of one surface in a window tree.
+///
+/// The root currently uses this ledger directly; child surfaces will use the
+/// same state once complete tree frames are emitted. Keeping the states
+/// identical prevents SHM and DMA-BUF release rules from diverging between
+/// roots and subsurfaces.
+#[derive(Debug, Default)]
+struct PartState {
+    /// The newest shared-memory picture owned by the Floor.
+    picture: Option<Picture>,
+    /// The lending currently owned by Live.
+    lent: Option<u64>,
+    /// A newer SHM buffer waiting while Live owns the previous picture.
+    held: Option<(WlBuffer, Area)>,
+    /// The next picture must be read from the buffer in full.
+    whole: bool,
+    /// The last DMA-BUF commit for this surface.
+    gpu: Option<(WlBuffer, u64)>,
+}
+
+impl PartState {
+    /// Drop content that cannot remain visible after unmapping.
+    fn unmap(&mut self) -> bool {
+        self.gpu = None;
+        if let Some((buffer, _)) = self.held.take() {
+            buffer.release();
+        }
+        self.picture = None;
+        self.lent = None;
+        self.whole = true;
+        true
+    }
+}
+
 /// What a window is to its client.
 #[derive(Debug, Clone)]
 enum Shell {
@@ -280,22 +314,9 @@ struct Window {
     mapped: bool,
     /// Where its window geometry starts in its surface, logical pixels.
     offset: (i32, i32),
-    /// Its picture, while the server has it: Live has it from when it is
-    /// sent until a frame shows the window ([`ToFloor::FrameDone`]).
-    picture: Option<Picture>,
-    /// Live has the picture: the number of that lending.
-    lent: Option<u64>,
-    /// The newest buffer committed while Live has the picture, unread
-    /// (the client may not touch it until it is released), with what
-    /// changed since the picture was sent, in buffer pixels. A client
-    /// that draws faster than Live shows (or while it is hidden) has one
-    /// buffer kept and its older ones released.
-    held: Option<(WlBuffer, Area)>,
-    /// The next picture is read whole (it was unmapped).
-    whole: bool,
-    /// The GPU buffer last committed, while it lives, and that commit's
-    /// number.
-    gpu: Option<(WlBuffer, u64)>,
+    /// Content lifetime state for the root surface. Subsurfaces use the
+    /// same ledger shape when tree frames are enabled.
+    content: PartState,
     /// The configure sent and not answered yet, and when.
     configured: Option<(Serial, Instant)>,
     /// The size last sent.
@@ -329,11 +350,7 @@ impl Window {
             position: (0, 0),
             mapped: false,
             offset: (0, 0),
-            picture: None,
-            lent: None,
-            held: None,
-            whole: false,
-            gpu: None,
+            content: PartState::default(),
             configured: None,
             sent_size: None,
             acked: None,
@@ -368,13 +385,7 @@ impl Window {
     /// Forget its picture and buffers (it was unmapped): the next picture
     /// is read whole. Returns whether Live was told it is open.
     fn unmap(&mut self) -> bool {
-        self.gpu = None;
-        if let Some((buffer, _)) = self.held.take() {
-            buffer.release();
-        }
-        self.picture = None;
-        self.lent = None;
-        self.whole = true;
+        self.content.unmap();
         std::mem::take(&mut self.mapped)
     }
 }
@@ -1434,12 +1445,12 @@ impl ServerState {
         };
         let w = &mut self.windows[index];
         if let Some(mut picture) = picture
-            && w.lent == Some(picture.lend)
+            && w.content.lent == Some(picture.lend)
         {
-            w.lent = None;
+            w.content.lent = None;
             picture.changed = Area::EMPTY;
-            w.picture = Some(picture);
-            if let Some((buffer, damage)) = w.held.take() {
+            w.content.picture = Some(picture);
+            if let Some((buffer, damage)) = w.content.held.take() {
                 self.show(index, &buffer, damage);
                 buffer.release();
             }
@@ -1471,7 +1482,7 @@ impl ServerState {
         if !w.mapped {
             return;
         }
-        if let Some((buffer, commit)) = w.gpu.clone() {
+        if let Some((buffer, commit)) = w.content.gpu.clone() {
             // A buffer Live gave back is the client's again (it may be
             // drawing into it): the window waits for its next commit.
             let id = self.gpu_ids.get(&buffer.id()).copied();
@@ -1486,14 +1497,14 @@ impl ServerState {
             }
             return;
         }
-        if w.lent.is_some() {
+        if w.content.lent.is_some() {
             return;
         }
-        if let Some(mut picture) = w.picture.take() {
+        if let Some(mut picture) = w.content.picture.take() {
             picture.changed = picture.whole();
             self.next_lend += 1;
             picture.lend = self.next_lend;
-            w.lent = Some(picture.lend);
+            w.content.lent = Some(picture.lend);
             self.out.send(FromFloor::Picture { window, picture });
         }
     }
@@ -1872,8 +1883,9 @@ impl ServerState {
         };
         let w = &mut self.windows[index];
         let (width, height) = (view.crop.width, view.crop.height);
-        let whole = std::mem::take(&mut w.whole);
+        let whole = std::mem::take(&mut w.content.whole);
         let kept = w
+            .content
             .picture
             .take()
             .filter(|p| p.width == width && p.height == height && !whole);
@@ -1906,7 +1918,7 @@ impl ServerState {
         }
         self.next_lend += 1;
         picture.lend = self.next_lend;
-        self.windows[index].lent = Some(picture.lend);
+        self.windows[index].content.lent = Some(picture.lend);
         self.out.send(FromFloor::Picture {
             window: id,
             picture,
@@ -2199,7 +2211,7 @@ impl ServerState {
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
                 let (number, commit) = self.next_commit(&buffer);
                 let w = &mut self.windows[index];
-                w.gpu = Some((buffer.clone(), commit));
+                w.content.gpu = Some((buffer.clone(), commit));
                 let id = w.id;
                 if !w.mapped {
                     let view = get_dmabuf(&buffer)
@@ -2222,18 +2234,18 @@ impl ServerState {
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 signal(release);
                 let w = &mut self.windows[index];
-                w.gpu = None;
-                if w.lent.is_some() {
+                w.content.gpu = None;
+                if w.content.lent.is_some() {
                     // Live has the picture: this buffer waits, the one it
                     // replaces is let go, and what both changed is read.
-                    let damage = match w.held.take() {
+                    let damage = match w.content.held.take() {
                         Some((older, before)) => {
                             older.release();
                             before.union(damage)
                         }
                         None => damage,
                     };
-                    w.held = Some((buffer, damage));
+                    w.content.held = Some((buffer, damage));
                     return;
                 }
                 self.show(index, &buffer, damage);
