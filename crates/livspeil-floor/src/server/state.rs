@@ -67,9 +67,9 @@ use smithay::{
         buffer::BufferHandler,
         compositor::{
             BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, Damage,
-            SubsurfaceCachedState, SurfaceAttributes, SurfaceData, TraversalAction, add_blocker,
-            add_destruction_hook, add_pre_commit_hook, get_children, get_parent,
-            send_surface_state, with_states, with_surface_tree_downward,
+            SurfaceAttributes, SurfaceData, TraversalAction, add_blocker, add_destruction_hook,
+            add_pre_commit_hook, get_parent, send_surface_state, with_states,
+            with_surface_tree_downward,
         },
         dmabuf::{
             DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
@@ -584,37 +584,6 @@ fn root_of(surface: &WlSurface) -> WlSurface {
     root
 }
 
-/// Return a surface tree in painter order, with each surface's position in
-/// the root surface's logical coordinates. Smithay owns sibling ordering;
-/// walking `get_children` preserves that order without exposing Smithay
-/// objects beyond this module.
-fn surface_tree(root: &WlSurface) -> Vec<(WlSurface, (i32, i32))> {
-    fn visit(surface: &WlSurface, offset: (i32, i32), out: &mut Vec<(WlSurface, (i32, i32))>) {
-        out.push((surface.clone(), offset));
-        for child in get_children(surface) {
-            let location = with_states(&child, |states| {
-                states
-                    .cached_state
-                    .get::<SubsurfaceCachedState>()
-                    .current()
-                    .location
-            });
-            visit(
-                &child,
-                (
-                    offset.0.saturating_add(location.x),
-                    offset.1.saturating_add(location.y),
-                ),
-                out,
-            );
-        }
-    }
-
-    let mut out = Vec::new();
-    visit(root, (0, 0), &mut out);
-    out
-}
-
 /// The buffer a surface's last commit attached, taken so it is handled
 /// once, and the damage of the commits since, in buffer pixels (all of
 /// the buffer when the client gave none, or gave it in surface pixels
@@ -1017,20 +986,10 @@ impl ServerState {
         id
     }
 
-    /// Provision the child ledgers for the current topology. Content is
-    /// intentionally collected in a later step, after commit ownership and
-    /// frame-return semantics are connected to the new message boundary.
-    fn ensure_surface_parts(&mut self, index: usize, root: &WlSurface) {
-        let surfaces = surface_tree(root);
-        let ids: Vec<SurfacePartId> = surfaces
-            .iter()
-            .skip(1)
-            .map(|(surface, _)| self.surface_part_id(surface))
-            .collect();
-        let window = &mut self.windows[index];
-        for id in ids {
-            window.child_content.entry(id).or_default();
-        }
+    fn ensure_child_part(&mut self, index: usize, surface: &WlSurface) -> SurfacePartId {
+        let part = self.surface_part_id(surface);
+        self.windows[index].child_content.entry(part).or_default();
+        part
     }
 
     fn window(&self, id: WindowId) -> Option<&Window> {
@@ -1979,6 +1938,95 @@ impl ServerState {
         });
     }
 
+    /// Apply one child commit to its persistent part ledger. This is called
+    /// from the surface's own commit callback; traversing the whole tree here
+    /// would re-enter Smithay's surface-tree lock.
+    fn collect_child(&mut self, index: usize, surface: &WlSurface) {
+        let part = self.ensure_child_part(index, surface);
+        let (assignment, damage) = take_commit(surface);
+        let release = with_states(surface, release_of);
+        match assignment {
+            Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
+                buffer.release();
+                signal(release);
+            }
+            Some(BufferAssignment::NewBuffer(buffer)) => {
+                let waiting = self.windows[index]
+                    .child_content
+                    .get(&part)
+                    .is_some_and(|content| content.lent.is_some());
+                if waiting {
+                    let content = self.windows[index]
+                        .child_content
+                        .get_mut(&part)
+                        .expect("child ledger was provisioned from the same tree");
+                    if let Some((older, previous_damage)) = content.held.take() {
+                        older.release();
+                        content.held = Some((buffer, previous_damage.union(damage)));
+                    } else {
+                        content.held = Some((buffer, damage));
+                    }
+                } else {
+                    self.show_child(index, part, surface, &buffer, damage);
+                    buffer.release();
+                }
+                signal(release);
+            }
+            Some(BufferAssignment::Removed) => {
+                signal(release);
+                if let Some(content) = self.windows[index].child_content.get_mut(&part) {
+                    content.unmap();
+                }
+            }
+            None => signal(release),
+        }
+    }
+
+    /// Read one child surface's SHM buffer into its persistent part ledger.
+    /// The picture is not lent yet; the frame builder will transfer it when
+    /// a complete snapshot is ready.
+    fn show_child(
+        &mut self,
+        index: usize,
+        part: SurfacePartId,
+        surface: &WlSurface,
+        buffer: &WlBuffer,
+        damage: Area,
+    ) {
+        let Some(view) = view_of(surface, buffer) else {
+            return;
+        };
+        let content = self.windows[index]
+            .child_content
+            .get_mut(&part)
+            .expect("child ledger was provisioned from the same tree");
+        let whole = std::mem::take(&mut content.whole);
+        let kept = content.picture.take().filter(|picture| {
+            picture.width == view.crop.width && picture.height == view.crop.height && !whole
+        });
+        let (mut picture, area) = match kept {
+            Some(picture) => (picture, view.crop.damage(damage)),
+            None => {
+                let picture = Picture::new(view.crop.width, view.crop.height);
+                let all = picture.whole();
+                (picture, all)
+            }
+        };
+        match shm::read_into(buffer, view.crop, area, &mut picture, &mut self.scratch) {
+            Ok(()) => {}
+            Err(ReadError::Foreign) => return,
+            Err(ReadError::Io(e)) => {
+                tracing::info!("floor server: unreadable child buffer ({e}); client disconnected");
+                buffer.post_error(2u32, format!("the buffer cannot be read: {e}"));
+                return;
+            }
+        }
+        picture.opaque = view.opaque;
+        picture.logical = view.logical;
+        picture.changed = picture.changed.union(area);
+        content.picture = Some(picture);
+    }
+
     /// Release every buffer a subsurface or popup of this tree attached:
     /// their pictures are not shown yet.
     fn release_children(root: &WlSurface) {
@@ -2223,8 +2271,8 @@ impl CompositorHandler for ServerState {
             return;
         }
         let root = root_of(surface);
-        Self::release_children(&root);
         let Some(index) = self.index_of(&root) else {
+            Self::release_children(&root);
             // An X11 window's surface not associated yet keeps its buffer.
             if surface == &root && self.keep_unpaired(&root) {
                 return;
@@ -2236,8 +2284,8 @@ impl CompositorHandler for ServerState {
             }
             return;
         };
-        self.ensure_surface_parts(index, &root);
         if surface != &root {
+            self.collect_child(index, surface);
             return;
         }
         if let Some(toplevel) = self.windows[index].toplevel()
