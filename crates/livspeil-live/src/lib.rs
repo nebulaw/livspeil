@@ -59,7 +59,7 @@ mod motion;
 pub mod nested;
 #[cfg(target_os = "linux")]
 mod pictures;
-mod pointer;
+pub mod pointer;
 pub mod releases;
 pub mod seat;
 #[cfg(target_os = "linux")]
@@ -123,6 +123,9 @@ pub struct Mounted {
     pub launcher: Launcher,
     /// The desktop's toasts (notices, the release offer).
     pub toasts: livspeil_ui_core::View<livspeil_ui_widgets::Toasts>,
+    /// On the seat, the view that draws the pointer (notified when the
+    /// cursor plane takes it over).
+    pub pointer: Option<livspeil_ui_core::EntityId>,
 }
 
 /// Make `live` the app's root view, with the desktop's keys added to the
@@ -153,10 +156,11 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
     let root = env.root(app, desktop);
     app.set_root(root);
     // On the seat no outer desktop draws a pointer: Live does, above all.
-    if matches!(mode, HostMode::Session) {
-        let top = app.new_view(pointer::SeatPointer::new(root));
+    let pointer = matches!(mode, HostMode::Session).then(|| {
+        let top = app.new_view(pointer::SeatPointer::new(root, live));
         app.set_root(top);
-    }
+        top.id()
+    });
     // System notices, in the widget overlay.
     let toasts = livspeil_ui_widgets::Toasts::new(env, app);
     desktop.update(app, |d, cx| {
@@ -178,6 +182,7 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
         live,
         launcher,
         toasts,
+        pointer,
     }
 }
 

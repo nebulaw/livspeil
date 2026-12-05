@@ -17,6 +17,8 @@ livspeil-desk = { path = "../livspeil-desk" }
 livspeil-release = { path = "../livspeil-release" }
 livspeil-ui-core = { path = "../livspeil-ui-core" }
 livspeil-ui-host-winit = { path = "../livspeil-ui-host-winit" }
+# The pointer's picture for the seat's cursor plane.
+livspeil-ui-icons = { path = "../livspeil-ui-icons" }
 livspeil-ui-layout = { path = "../livspeil-ui-layout" }
 livspeil-ui-paint = { path = "../livspeil-ui-paint" }
 livspeil-ui-text = { path = "../livspeil-ui-text" }

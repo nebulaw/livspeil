@@ -2235,6 +2235,7 @@ dependencies = [
  "livspeil-release",
  "livspeil-ui-core",
  "livspeil-ui-host-winit",
+ "livspeil-ui-icons",
  "livspeil-ui-layout",
  "livspeil-ui-paint",
  "livspeil-ui-render",

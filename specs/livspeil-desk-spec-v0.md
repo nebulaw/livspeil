@@ -693,7 +693,23 @@ One piece of work each, on `main` when the checks pass.
     the scale), drawn at the scale, and the apps get it through the
     server (fractional scale and viewporter, as nested Live). The log
     says the screen, its size and the scale.
-  - Not yet: the hardware cursor plane, damage, direct scanout, VRR.
+  - The cursor plane: on an atomic driver whose CRTC has a cursor plane
+    taking linear ARGB8888, the Floor makes two cursor buffers of the
+    driver's cursor size and tells Live (`Screen::cursor`). Live draws
+    its arrow into a picture once (`pointer::cursor_image`: the two
+    icons at the scale, the fill over the edge, premultiplied), sends it
+    (`ToSession::CursorImage`, written into the buffer not shown) and then
+    only where the pointer is in screen pixels (`ToSession::CursorAt`,
+    `None` while an app locks the pointer); its pointer view then draws
+    no arrow, so a move draws nothing. Every flip carries the cursor
+    plane as it is; a change with no flip coming goes in a commit of the
+    cursor plane alone, with an event (`Step::Cursor`); one commit is in
+    flight at a time, a present waiting behind a cursor commit as behind
+    a flip; a refused cursor commit is dropped until the next change; a
+    pause drops it and the modeset after it carries the cursor. Without
+    a cursor plane (legacy drivers, none, or an arrow larger than the
+    plane, scale 3 on a 64-pixel plane) Live draws the arrow as before.
+  - Not yet: damage, direct scanout, VRR.
 
 - **T2: the session host.** Built (2026-12-05), tested headless, not
   run on a real seat yet. The Floor reads input through the seat

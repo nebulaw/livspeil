@@ -456,6 +456,8 @@ text console.
 | T44 | The bindings on the seat and in nested Live | Super on the seat with the launcher and Super+Shift+Q, no sample windows; Alt in nested Live with sample windows and no quit |
 | T45 | The automatic scale: 27-inch 1440p, 27-inch 4K, 24-inch 4K, 13-inch laptop, 15.6-inch 1080p, a 65-inch TV, no size, an aspect ratio | 1, 1.5, 1.75, 2, 1.25, 1, 1, 1 |
 | T46 | `seat.toml`: empty, `scale = 1.5`, `2`, `"auto"`, `9`, a typo; `--scale 1.5`, `auto`, `9`, without `--session` | Automatic, 1.5, 2, automatic; 9 and the typo refused; the flag over the file; refused without `--session` |
+| T47 | The cursor plane's picture at scale 2 on a 64-pixel plane (golden `seat-cursor`); at 1; at 3 | The arrow at the top left, light with a dark edge, premultiplied, clear elsewhere; the tip at 6, 3 (3, 2 at 1); at 3 it does not fit: none |
+| T19 | Cursor commits: a change before the mode is set, during a flip, during a cursor commit with a present waiting, with a frame waiting, idle, refused, after a pause | Carried by the modeset; sent when the flip ends; the present flips after it; carried by the waiting frame, no cursor commit; sent at once; dropped; carried by the modeset after the pause |
 | T30 | (owner) `floor-tty --list` on this machine | DP-1, 2560x1440 at 165 Hz picked; plane and Live both take XRGB8888 block-linear |
 | T31 | (owner) `floor-tty --try-screen 10` from a text console | The mode is set on DP-1 at 165 Hz; a dark screen with a light bar moving left to right |
 | T32 | (owner) Watch the bar | Smooth, no tearing, flicker, garbage or black frames |
@@ -467,6 +469,7 @@ text console.
 | T53 | (owner) Ctrl+Alt+F2 and back | The console shows; coming back, Live draws again and no key is stuck |
 | T54 | (owner) Super+Shift+Q | The apps close, the text console returns, `make session` ends |
 | T55 | (owner) `make session` on this monitor; again with `ARGS="--scale 1.5"` | The log says DP-1, 2560x1440, its size and scale 1; at 1.5 everything is larger and sharp, foot too |
+| T56 | (owner) Move the pointer fast over foot and the desktop; over a game that locks it | The log says "cursor plane"; the arrow is smooth with no lag or tearing and is the same arrow as before; hidden in the game |
 
 Not automated: the seat, the modeset, flips and vblanks themselves
 (`SessionOutput` needs the screen), pause and resume by a VT switch.
