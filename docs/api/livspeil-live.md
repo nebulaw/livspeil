@@ -40,6 +40,8 @@ pub struct Mounted {
     pub live: Model<Live>,
     /// The app launcher (mod+Space), with no apps and no hook yet.
     pub launcher: Launcher,
+    /// The desktop's toasts (notices, the release offer).
+    pub toasts: livspeil_ui_core::View<livspeil_ui_widgets::Toasts>,
 }
 
 /// Make `live` the app's root view, with the desktop's keys added to the keymap.
@@ -426,6 +428,9 @@ impl Nested {
 ## `releases`
 
 ```rust
+/// The tag the store's `newest` file is watched under.
+pub const RELEASES_TAG: &str = "livspeil-releases";
+
 /// A newer installed release that can be offered to the owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReleaseOffer {
@@ -445,9 +450,25 @@ impl ReleaseMonitor {
     pub fn newest_file(&self) -> std::path::PathBuf;
     /// Find the newest eligible release once.
     pub fn poll(&mut self) -> Option<ReleaseOffer>;
+    /// The release running.
+    pub fn running(&self) -> &Manifest;
+    /// The program a restart runs: the current release's `livspeil-live`.
+    pub fn current_live(&self) -> PathBuf;
     /// Select an offered release, making it current atomically.
     pub fn select(&mut self, id: &str) -> Result<Switch, ReleaseError>;
 }
+
+/// How a host restarts Live into the current release.
+pub type Restart = Rc<dyn Fn(&mut App)>;
+
+/// Offer a newer installed release, if there is one not offered yet, in a sticky toast of `toasts` (see the module docs).
+pub fn check(
+    app: &mut App,
+    toasts: View<Toasts>,
+    monitor: &Rc<RefCell<ReleaseMonitor>>,
+    nested: bool,
+    restart: &Restart,
+);
 ```
 
 ## `session`

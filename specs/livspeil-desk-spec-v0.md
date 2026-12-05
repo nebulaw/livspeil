@@ -628,6 +628,36 @@ One piece of work each, on `main` when the checks pass.
   Tested headless (plan: N65 to N77, F09 to F16, J53, Z01); not yet tried
   by the owner with real apps (M48 to M51).
 
+- **R1: local releases and updates (D93).** Built (2026-12-05).
+  `livspeil-release` is the store, `$XDG_DATA_HOME/livspeil` (default
+  `~/.local/share`): `releases/<id>/` with `bin/` and `manifest.toml` (id,
+  commit, date, the previous release, the commit subjects since it, a
+  dirty flag), `current` (a link to the release in use), `newest` (the
+  newest id, for Live to watch), `skipped` (ids a rollback left). The id is
+  the local date and time and the short commit
+  (`20261205-2140-6472ce2`). `cargo xtask release` (`make release`)
+  builds `livspeil` and `livspeil-live` and installs them: copied into a
+  hidden folder of the store, then renamed, so a release is whole or
+  absent; a dirty tree is refused unless `--allow-dirty`. The first
+  release becomes current, later ones do not. `~/.local/bin/livspeil` is a
+  link to `current/bin/livspeil`, made when missing and never put in
+  place of a file that is not a link into the store. `current` switches
+  atomically (a new link renamed over the old). The CLI: `livspeil
+  releases`, `release [ID]`, `update` (the newest becomes current),
+  `rollback` (the one before; the newer ones are skipped by later
+  offers). Nothing deletes a release. Live run from a release (its
+  program is in the store) watches `newest` (the host's config watcher,
+  `RELEASES_TAG`) and checks once at start; a newer release not offered
+  yet is offered once (`releases::check`) in a sticky toast that never
+  takes the keyboard: "Update ready", its date, the number of changes and
+  the newest, and two actions. "Restart now" makes it current and
+  restarts Live into the current release's `livspeil-live` with the same
+  arguments (exec; nested, the apps close, and the toast says so);
+  "Later" makes it current for the next start. Closing the toast decides
+  nothing. Run from the development tree, Live is no release and offers
+  nothing (it says so in its log). Toasts gained a second action for this
+  (`Toast::action` twice; two actions go in a row under the text).
+
 - **X1: XWayland in nested Live.** Built (2026-12-05), tested headless
   with a real Xwayland (plan X01). Nested Live asks the Floor to start
   Xwayland (`ToFloor::StartXwayland`, after `ToFloor::Dmabuf`, so X11

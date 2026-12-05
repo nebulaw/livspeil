@@ -404,6 +404,23 @@ without the Xwayland binary.
 | --- | --- | --- |
 | X01 | An X11 toplevel with a title; it asks for 420 by 260; an override-redirect window at (50, 60), 120 by 40, mapped then unmapped | A Live window with the title and its size plus the title bar; floating, it takes the asked size; the menu is a Live overlay at (50, 60), 120 by 40, drawn in the view, gone when unmapped, the window stays |
 
+
+## R. Local releases (D93)
+
+`crates/livspeil-release` (unit tests: ids, manifests, installing,
+switching, rollback, the command link), `crates/livspeil-live/src/releases.rs`
+(unit tests: the monitor), `crates/livspeil-live/tests/releases.rs` (R01 to
+R03) and `tests/goldens.rs` (R10). Stores are temporary folders, never the
+owner's.
+
+| Id | Case | Expected |
+| --- | --- | --- |
+| R01 | Live run from release A; B installed after it; check twice | B offered once in a sticky toast with "Restart now" and "Later"; Later makes B current, no restart, not offered again |
+| R02 | The same, nested; Restart now | B current, the restart hook runs once, into `current/bin/livspeil-live` |
+| R03 | Live run from a cargo build | Not a release: nothing offered |
+| R10 | The offer over a window (golden `release-offer`) | "Update ready", the date, 3 changes and the newest, the two actions in a row under the text, neutral |
+| R20 | Owner: `make release`; run `~/.local/bin/livspeil wake`; commit something; `make release` again | The second release is offered within seconds; Later, then quit and start: the new one runs (`livspeil release`); `livspeil rollback` goes back; Restart now starts Live again into the newest |
+
 ## T. The session's screen (Linux)
 
 Slice T1: the Floor drives the monitor and Live draws into its scanout

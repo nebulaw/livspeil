@@ -299,3 +299,51 @@ fn k10_launcher() {
     f.h.run_until_idle(2000);
     f.golden("launcher-query");
 }
+
+#[test]
+fn r10_release_offer() {
+    use livspeil_live::releases::{self, ReleaseMonitor, Restart};
+    // A store in a temporary folder: the running release and a newer one.
+    let root = tempfile::tempdir().unwrap();
+    let release = |id: &str, date: &str, changes: &[&str]| {
+        let dir = root.path().join("releases").join(id);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let manifest = livspeil_release::Manifest {
+            id: id.into(),
+            commit: id.rsplit('-').next().unwrap().into(),
+            date: date.into(),
+            previous: None,
+            dirty: false,
+            changes: changes.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        std::fs::write(dir.join("manifest.toml"), manifest.to_toml()).unwrap();
+        std::fs::write(dir.join("bin/livspeil-live"), "a release's program").unwrap();
+    };
+    let old = "20261205-1000-aaaaaaaa";
+    release(old, "2026-12-05T10:00:00+04:00", &[]);
+    release(
+        "20261205-2140-bbbbbbbb",
+        "2026-12-05T21:40:00+04:00",
+        &[
+            "live: X11 menus and tooltips as overlays",
+            "widgets: a toast may offer two actions",
+            "floor: clippy fixes in the XWayland code",
+        ],
+    );
+    let exe = root
+        .path()
+        .join("releases")
+        .join(old)
+        .join("bin/livspeil-live");
+    let monitor = std::rc::Rc::new(std::cell::RefCell::new(
+        ReleaseMonitor::for_executable(&exe).expect("a release"),
+    ));
+    let mut f = fx(760.0, 520.0, 0.0, |l| {
+        l.launch(Launch::User, Box::new(Blank::new("Window 1")))
+            .unwrap();
+    });
+    let restart: Restart = std::rc::Rc::new(|_| {});
+    releases::check(&mut f.h.app, f.m.toasts, &monitor, true, &restart);
+    f.h.run_until_idle(2000);
+    f.golden("release-offer");
+}

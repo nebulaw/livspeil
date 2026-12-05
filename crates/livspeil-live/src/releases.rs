@@ -1,15 +1,32 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Runtime discovery of locally installed Livspeil releases.
+//! Local releases while Live runs (D93): [`ReleaseMonitor`] notices a
+//! newer installed release, and [`check`] offers it.
 //!
-//! This module deliberately contains no UI or restart policy. Hosts can call
-//! [`ReleaseMonitor::poll`] from their normal event loop and decide how to
-//! present the offer and when to restart the process.
+//! The offer is a sticky toast (it never takes the keyboard from an app):
+//! the release, how many changes it brings and the newest of them, and two
+//! choices. "Restart now" makes it current and calls the host's restart
+//! (Live starts again into it with the same arguments); "Later" makes it
+//! current, so the next start uses it. Closing the toast decides nothing:
+//! the release stays offered for the next start. Each release is offered
+//! once while Live runs. Run from the development tree, Live is no release
+//! and offers nothing. The host wakes [`check`] when the store's `newest`
+//! file changes ([`ReleaseMonitor::newest_file`], watched under
+//! [`RELEASES_TAG`]).
 
-use std::path::Path;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use livspeil_release::{Manifest, Release, ReleaseError, Store, Switch};
+use livspeil_release::{
+    CURRENT_LINK, LIVE, Manifest, Release, ReleaseError, Store, Switch, short_date,
+};
+use livspeil_ui_core::{App, View};
+use livspeil_ui_widgets::{Toast, ToastTone, Toasts};
+
+/// The tag the store's `newest` file is watched under.
+pub const RELEASES_TAG: &str = "livspeil-releases";
 
 /// A newer installed release that can be offered to the owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +88,18 @@ impl ReleaseMonitor {
         })
     }
 
+    /// The release running.
+    #[must_use]
+    pub fn running(&self) -> &Manifest {
+        &self.running.manifest
+    }
+
+    /// The program a restart runs: the current release's `livspeil-live`.
+    #[must_use]
+    pub fn current_live(&self) -> PathBuf {
+        self.store.root().join(CURRENT_LINK).join("bin").join(LIVE)
+    }
+
     /// Select an offered release, making it current atomically.
     ///
     /// The running process is not restarted by this method. The host owns
@@ -80,6 +109,63 @@ impl ReleaseMonitor {
         self.offered = Some(id.to_owned());
         Ok(switch)
     }
+}
+
+/// How a host restarts Live into the current release.
+pub type Restart = Rc<dyn Fn(&mut App)>;
+
+/// Offer a newer installed release, if there is one not offered yet, in a
+/// sticky toast of `toasts` (see the module docs). `nested`: restarting
+/// closes the apps, and the offer says so.
+pub fn check(
+    app: &mut App,
+    toasts: View<Toasts>,
+    monitor: &Rc<RefCell<ReleaseMonitor>>,
+    nested: bool,
+    restart: &Restart,
+) {
+    let Some(offer) = monitor.borrow_mut().poll() else {
+        return;
+    };
+    let newer = offer.newer;
+    let mut text = format!("The release of {}", short_date(&newer.date));
+    text.push_str(&match newer.changes.len() {
+        0 => ".".to_owned(),
+        1 => format!(": {}.", newer.changes[0]),
+        n => format!(", {n} changes, the newest: {}.", newer.changes[0]),
+    });
+    text.push_str(if nested {
+        " Restarting closes the apps."
+    } else {
+        " Later, it starts next time."
+    });
+    let id = newer.id.clone();
+    let (now, later) = (monitor.clone(), monitor.clone());
+    let (now_id, later_id) = (id.clone(), id.clone());
+    let restart = restart.clone();
+    let toast = Toast::new(text)
+        .title("Update ready")
+        .sticky()
+        .action("Restart now", move |app| {
+            match now.borrow_mut().select(&now_id) {
+                Ok(_) => restart(app),
+                Err(e) => failed(app, toasts, &e),
+            }
+        })
+        .action("Later", move |app| {
+            if let Err(e) = later.borrow_mut().select(&later_id) {
+                failed(app, toasts, &e);
+            }
+        });
+    Toasts::show(toasts, app, toast);
+}
+
+/// Say that switching releases failed.
+fn failed(app: &mut App, toasts: View<Toasts>, e: &ReleaseError) {
+    let toast = Toast::new(e.to_string())
+        .title("The release could not be made current")
+        .tone(ToastTone::Danger);
+    Toasts::show(toasts, app, toast);
 }
 
 #[cfg(test)]

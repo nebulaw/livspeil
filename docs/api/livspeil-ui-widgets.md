@@ -1315,6 +1315,9 @@ impl Titlebar {
 }
 // impl Debug
 
+/// Most action buttons a toast has.
+pub const MAX_ACTIONS: usize = 2;
+
 /// Most toasts shown at once; the oldest leaves when another arrives.
 pub const MAX_TOASTS: usize = 4;
 

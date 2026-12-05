@@ -87,6 +87,8 @@ pub struct Mounted {
     pub live: Model<Live>,
     /// The app launcher (mod+Space), with no apps and no hook yet.
     pub launcher: Launcher,
+    /// The desktop's toasts (notices, the release offer).
+    pub toasts: livspeil_ui_core::View<livspeil_ui_widgets::Toasts>,
 }
 
 /// Make `live` the app's root view, with the desktop's keys added to the
@@ -124,7 +126,11 @@ pub fn mount(app: &mut App, env: &Env, live: Live, inset: f32) -> Mounted {
         }
         false
     });
-    Mounted { live, launcher }
+    Mounted {
+        live,
+        launcher,
+        toasts,
+    }
 }
 
 /// `rules.toml`: in `livspeil/desk/` beside the UI's config folder.

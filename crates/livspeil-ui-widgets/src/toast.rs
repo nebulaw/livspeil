@@ -304,24 +304,41 @@ impl Toasts {
     /// Size of a toast in `theme` (text measured and wrapped).
     fn measure(&self, theme: &Theme, width: f32, toast: &Toast) -> (f32, f32) {
         let m = metrics(theme);
-        let action_w: f32 = toast
-            .actions
-            .iter()
-            .map(|(l, _)| {
-                style::measure_text(&self.env, theme, l, m.font, 500.0).0
-                    + 2.0 * m.pad_x
-                    + TOAST_GAP
-            })
-            .sum();
+        // One action sits beside the text; two go in a row under it, so
+        // the text keeps the width.
+        let action_w: f32 = if stacked(toast) {
+            0.0
+        } else {
+            toast
+                .actions
+                .iter()
+                .map(|(l, _)| {
+                    style::measure_text(&self.env, theme, l, m.font, 500.0).0
+                        + 2.0 * m.pad_x
+                        + TOAST_GAP
+                })
+                .sum()
+        };
         let text_w = width - 2.0 * PAD - 8.0 - 8.0 - action_w - CLOSE - 4.0;
         let mut h = 0.0;
         if let Some(t) = &toast.title {
             h += style::measure_wrapped(&self.env, theme, t, m.font, 600.0, text_w);
         }
         h += style::measure_wrapped(&self.env, theme, &toast.message, m.font, 400.0, text_w);
+        if stacked(toast) {
+            h += ACTIONS_GAP + m.height;
+        }
         (text_w, h.max(m.height) + 2.0 * PAD)
     }
 }
+
+/// Whether `toast`'s buttons go in a row under its text (it has two).
+fn stacked(toast: &Toast) -> bool {
+    toast.actions.len() > 1
+}
+
+/// Space above a row of actions under the text.
+const ACTIONS_GAP: f32 = 6.0;
 
 /// The name of a toast's action button `i` (from 0): `toast-action:<id>`
 /// for the first, `toast-action-2:<id>` for the second.
@@ -468,6 +485,45 @@ impl Render for Toasts {
                     })
                     .hit_test(false),
             );
+            let buttons: Vec<Element> = t
+                .actions
+                .iter()
+                .enumerate()
+                .map(|(i, (label, f))| {
+                    let f = f.clone();
+                    Button::new(label.clone())
+                        .ghost()
+                        .disabled(leaving)
+                        .on_click(move |_, cx| {
+                            f(cx);
+                            Toasts::dismiss(view, cx, id);
+                        })
+                        .render(&theme)
+                        .name(action_name(i, id))
+                        .key(if i == 0 {
+                            "action".to_owned()
+                        } else {
+                            format!("action-{}", i + 1)
+                        })
+                })
+                .collect();
+            // One action beside the text, two in a row under it (the first
+            // button's text lined up with the message).
+            let beside = if stacked(t) {
+                let (gap, pad) = (ACTIONS_GAP, m.pad_x);
+                let mut row = div().key("actions").flex_row().gap(4.0).style(move |s| {
+                    use livspeil_ui_layout::style::LengthPercentageAuto;
+                    s.margin.top = LengthPercentageAuto::length(gap);
+                    s.margin.left = LengthPercentageAuto::length(-pad);
+                });
+                for b in buttons {
+                    row = row.child(b);
+                }
+                col = col.child(row);
+                None
+            } else {
+                Some(buttons)
+            };
             let mut el = div()
                 .key(format!("toast-{id}"))
                 .name("toast")
@@ -492,24 +548,10 @@ impl Render for Toasts {
                 )
                 .child(col);
             el = el.child(div().grow().hit_test(false));
-            for (i, (label, f)) in t.actions.iter().enumerate() {
-                let f = f.clone();
-                el = el.child(
-                    Button::new(label.clone())
-                        .ghost()
-                        .disabled(leaving)
-                        .on_click(move |_, cx| {
-                            f(cx);
-                            Toasts::dismiss(view, cx, id);
-                        })
-                        .render(&theme)
-                        .name(action_name(i, id))
-                        .key(if i == 0 {
-                            "action".to_owned()
-                        } else {
-                            format!("action-{}", i + 1)
-                        }),
-                );
+            if let Some(buttons) = beside {
+                for b in buttons {
+                    el = el.child(b);
+                }
             }
             el = el.child(
                 IconButton::close("Dismiss")
