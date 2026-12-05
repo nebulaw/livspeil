@@ -435,6 +435,14 @@ pub enum ToFloor {
         /// Its picture.
         picture: Option<Picture>,
     },
+    /// Live showed a complete surface-tree frame. Its owned content is
+    /// returned by part identity; `Keep` parts carry no ownership.
+    SurfaceFrameDone {
+        /// The window.
+        window: WindowId,
+        /// The frame and its returned content.
+        frame: SurfaceFrame,
+    },
     /// Live lost the window's picture (its textures were made again): send
     /// it again whole, or its GPU buffer again with its plane.
     Resend(WindowId),
