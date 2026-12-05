@@ -274,6 +274,7 @@ impl Store {
             return false;
         };
         match part.content {
+            SurfaceContent::Keep => false,
             SurfaceContent::Picture(picture) => self.set(window, picture),
             SurfaceContent::Buffer(buffer) => self.set_gpu(window, buffer),
         }
