@@ -19,7 +19,7 @@ livspeil-node-api = { path = "../livspeil-node-api" }
 sha2 = { version = "0.10", default-features = false }
 # Core modules only: no component model, WASI, async, GC, threads, disk
 # cache or parallel compilation. `wat` lets packages be loaded from text.
-wasmtime = { version = "=48.0.10", default-features = false, features = ["runtime", "cranelift", "std", "wat"] }
+wasmtime = { version = "=48.0.11", default-features = false, features = ["runtime", "cranelift", "std", "wat"] }
 
 [dev-dependencies]
 livspeil-doc = { path = "../livspeil-doc" }
