@@ -15,7 +15,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use livspeil_floor::server::DmabufPlane;
-use livspeil_floor::session::{FromSession, Screen, ToSession};
+use livspeil_floor::session::{Frame, FromSession, Screen, ToSession};
 use livspeil_gpu_interop::{Dmabuf, dmabuf_support, import};
 use livspeil_live::session::{SessionScreen, Shown, targets};
 use livspeil_ui_core::Scene;
@@ -324,26 +324,26 @@ fn t21_a_frame_is_presented_only_once_the_gpu_is_done() {
     // another screen are ignored.
     let shown = FromSession::Shown {
         screen: 7,
-        buffer: 0,
+        frame: Frame::Buffer(0),
         sequence: 41,
         time: Some(Duration::from_millis(5)),
     };
     assert_eq!(
         screen.message(&shown),
         Some(Shown {
-            buffer: 0,
+            frame: Frame::Buffer(0),
             sequence: 41,
             time: Some(Duration::from_millis(5)),
         })
     );
     screen.message(&FromSession::Free {
         screen: 6,
-        buffer: 0,
+        frame: Frame::Buffer(0),
     });
     assert_eq!(screen.free_buffer(), None);
     screen.message(&FromSession::Free {
         screen: 7,
-        buffer: 0,
+        frame: Frame::Buffer(0),
     });
     assert_eq!(screen.free_buffer(), Some(0));
 }

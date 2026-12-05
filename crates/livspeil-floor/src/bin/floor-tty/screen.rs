@@ -17,7 +17,9 @@
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
-use livspeil_floor::session::{FromSession, OutputOptions, SessionOutput, ToSession, frame_time};
+use livspeil_floor::session::{
+    Frame, FromSession, OutputOptions, SessionOutput, ToSession, frame_time,
+};
 use livspeil_gpu_interop::{Dmabuf, import_target};
 
 use crate::list::{format_name, live_gpu, modifier_name};
@@ -226,7 +228,7 @@ pub fn run(limit: Duration, connector: Option<String>) -> Result<String, String>
         };
         match message {
             FromSession::Shown {
-                buffer,
+                frame: Frame::Buffer(buffer),
                 sequence,
                 time,
                 ..
@@ -236,7 +238,10 @@ pub fn run(limit: Duration, connector: Option<String>) -> Result<String, String>
                     waiting = None;
                 }
             }
-            FromSession::Free { buffer, .. } => {
+            FromSession::Free {
+                frame: Frame::Buffer(buffer),
+                ..
+            } => {
                 if let Some(h) = held.get_mut(buffer) {
                     *h = true;
                 }
@@ -254,8 +259,12 @@ pub fn run(limit: Duration, connector: Option<String>) -> Result<String, String>
             FromSession::Resumed => paused = false,
             FromSession::Stopped(why) => return Err(why),
             // Input is read (Ctrl+Alt+F1 to F12 switch consoles in the
-            // Floor) and nothing here answers it.
+            // Floor) and nothing here answers it; no client buffers are
+            // shown here.
             FromSession::Gpu { .. }
+            | FromSession::Shown { .. }
+            | FromSession::Free { .. }
+            | FromSession::Refused { .. }
             | FromSession::Screen(_)
             | FromSession::Key(_)
             | FromSession::Pointer(_) => {}

@@ -17,6 +17,13 @@
 //! until the Floor or an app says something; pausing (another console)
 //! stops frames until the seat comes back.
 //!
+//! Direct scanout: when one opaque app picture is the whole screen and
+//! nothing is drawn over it (`covering_surface`; the pointer on the
+//! cursor plane), its GPU buffer goes to the screen as it is
+//! (`ToSession::Scanout`) and no frame is drawn. The buffer goes back to
+//! its client only once the screen let go of it. One the Floor refuses
+//! is drawn from then on.
+//!
 //! Damage: each frame is compared with the one before
 //! ([`DamageTracker`]); a buffer is drawn only where it differs from what
 //! the frame needs (the damage of the frames since it was last drawn,
@@ -32,9 +39,10 @@
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use livspeil_floor::session::{FromSession, SessionOutput, ToSession};
+use livspeil_floor::session::{Frame, FromSession, SessionOutput, ToSession};
 use livspeil_ui_core::{
     App, DamageHistory, DamageTracker, EntityId, FrameScheduler, Model, PointerGrab,
+    covering_surface,
 };
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource, wgpu};
 use livspeil_ui_layout::Size;
@@ -42,6 +50,7 @@ use livspeil_ui_layout::Size;
 use crate::Live;
 use crate::nested::serve;
 use crate::nested::server::ServerOptions;
+use crate::pictures::Direct;
 use crate::pointer;
 use crate::seat::SeatOptions;
 use crate::session::{SessionScreen, targets};
@@ -83,6 +92,7 @@ impl Pacing {
             message,
             FromSession::Shown { .. }
                 | FromSession::Free { .. }
+                | FromSession::Refused { .. }
                 | FromSession::Paused
                 | FromSession::Resumed
         ) {
@@ -144,6 +154,7 @@ pub fn run<R: SceneRenderer>(
         history: DamageHistory::new(DAMAGE_FRAMES),
         drawn_at: Vec::new(),
         frames: 0,
+        direct: false,
     };
 
     loop {
@@ -169,6 +180,20 @@ pub fn run<R: SceneRenderer>(
         // Everything waiting: the session's messages, then the apps'.
         while let Ok(message) = messages.try_recv() {
             pacing.message(&message);
+            // Apps' buffers the screen showed as they are.
+            match &message {
+                FromSession::Free {
+                    frame: Frame::Client(id),
+                    ..
+                } => pictures.off_screen(*id, false),
+                FromSession::Refused { id, .. } => {
+                    eprintln!("livspeil-live: direct scanout refused for buffer {id}; drawing it");
+                    pictures.off_screen(*id, true);
+                    app.request_frame();
+                }
+                FromSession::Screen(_) => pictures.all_off_screen(),
+                _ => {}
+            }
             let attach = matches!(message, FromSession::Gpu { .. }) && st.gpu.is_none();
             st.handle(
                 message,
@@ -212,6 +237,41 @@ pub fn run<R: SceneRenderer>(
         st.history.push(changed);
         let now = st.frames;
         st.frames += 1;
+        for id in pictures.take_gone_scanouts() {
+            screen.forget(id);
+        }
+        // One opaque app picture over the whole screen and nothing on it
+        // (the pointer on its plane): its buffer goes to the screen as it
+        // is (direct scanout), no frame drawn.
+        let covering = live
+            .read(&app)
+            .hardware_pointer()
+            .then(|| covering_surface(&frame.scene, viewport))
+            .flatten();
+        let direct = covering.and_then(|s| pictures.scanout(s, screen.size()));
+        if direct.is_some() != st.direct {
+            st.direct = direct.is_some();
+            eprintln!(
+                "livspeil-live: {}",
+                if st.direct {
+                    "direct scanout: a window is the whole screen"
+                } else {
+                    "drawing frames again"
+                }
+            );
+        }
+        match direct {
+            Some(Direct::Showing) => continue,
+            Some(Direct::Present { id, plane, size }) => {
+                if screen.scanout(id, plane, size) {
+                    pacing.presented();
+                } else {
+                    pictures.off_screen(id, false);
+                }
+                continue;
+            }
+            None => {}
+        }
         let Some(buffer) = screen.free_buffer() else {
             continue;
         };
@@ -270,6 +330,8 @@ struct State {
     drawn_at: Vec<Option<u64>>,
     /// Frames drawn.
     frames: u64,
+    /// An app's buffer was last shown as it is (direct scanout).
+    direct: bool,
 }
 
 impl State {
@@ -421,7 +483,7 @@ mod tests {
         assert!(!p.may_draw(true, true), "waits for the vblank");
         p.message(&FromSession::Shown {
             screen: 1,
-            buffer: 0,
+            frame: Frame::Buffer(0),
             sequence: 1,
             time: None,
         });

@@ -150,6 +150,30 @@ impl Client for Pair {
     }
 }
 
+/// A program with one window drawn as a Wayland window is: its picture
+/// (surface 42) at `size`, in a clipped box.
+struct Pictured(f32, f32);
+
+impl Client for Pictured {
+    fn start(&mut self, out: &mut Outbox) {
+        out.send(Request::OpenWindow {
+            title: "Pictured".into(),
+            app_id: "test.pictured".into(),
+            size: Size::new(300.0, 200.0),
+        });
+    }
+
+    fn event(&mut self, _: ClientEvent, _: &mut Outbox) {}
+
+    fn content(&mut self, _: SurfaceId, _: &Theme) -> Element {
+        div().w_full().h_full().clip().child(
+            div()
+                .absolute(livspeil_ui_layout::Rect::new(0.0, 0.0, self.0, self.1))
+                .surface(livspeil_ui_core::SurfaceId(42)),
+        )
+    }
+}
+
 const LONG: &str = "A focused window whose title is much too long for its title bar";
 
 #[test]
@@ -531,4 +555,68 @@ fn t48_damage_covers_every_change() {
         );
         before = after;
     }
+}
+
+/// Direct scanout's choice on real desktop scenes (spec slice T3): a
+/// fullscreen window with the pointer on its plane is the whole screen;
+/// the pointer drawn, the launcher, a toast, or the window not fullscreen
+/// stop that.
+#[test]
+fn t49_a_fullscreen_window_covers_the_screen_alone() {
+    use livspeil_ui_core::covering_surface;
+    let mut f = fx_in(HostMode::Session, 760.0, 520.0, 0.0, |l| {
+        l.launch(Launch::User, Box::new(Pictured(760.0, 520.0)))
+            .unwrap();
+    });
+    let window = f.id("Pictured");
+    let id = livspeil_ui_core::SurfaceId(42);
+    let live = f.m.live;
+    let covering = |f: &mut Fx| {
+        f.h.run_until_idle(3000);
+        let (scene, _) = f.shot();
+        covering_surface(&scene, f.size)
+    };
+    // Placed: not the whole screen.
+    f.place("Pictured", Rect::new(20.0, 40.0, 300.0, 200.0));
+    live.update(&mut f.h.app, |l, cx| {
+        l.set_hardware_pointer(true);
+        cx.notify();
+    });
+    assert_eq!(covering(&mut f), None, "a placed window");
+    f.command(Command::ToggleFullscreen(window));
+    assert_eq!(
+        covering(&mut f),
+        Some(id),
+        "fullscreen, the pointer on its plane"
+    );
+    // The pointer drawn into the frame is over it.
+    live.update(&mut f.h.app, |l, cx| {
+        l.set_hardware_pointer(false);
+        cx.notify();
+    });
+    f.h.pointer_move(120.0, 100.0);
+    assert_eq!(covering(&mut f), None, "the pointer drawn");
+    live.update(&mut f.h.app, |l, cx| {
+        l.set_hardware_pointer(true);
+        cx.notify();
+    });
+    assert_eq!(covering(&mut f), Some(id));
+    // Something of Live's over it.
+    let toasts = f.m.toasts;
+    let toast = livspeil_ui_widgets::Toasts::show(
+        toasts,
+        &mut f.h.app,
+        livspeil_ui_widgets::Toast::new("Saved").sticky(),
+    );
+    assert_eq!(covering(&mut f), None, "a toast");
+    livspeil_ui_widgets::Toasts::dismiss(toasts, &mut f.h.app, toast);
+    assert_eq!(covering(&mut f), Some(id), "the toast gone");
+    let launcher = f.m.launcher;
+    launcher.open(&mut f.h.app);
+    assert_eq!(covering(&mut f), None, "the launcher");
+    launcher.close(&mut f.h.app);
+    assert_eq!(covering(&mut f), Some(id), "the launcher closed");
+    // Fullscreen no more.
+    f.command(Command::ToggleFullscreen(window));
+    assert_eq!(covering(&mut f), None, "back in place");
 }

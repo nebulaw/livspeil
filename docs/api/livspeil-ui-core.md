@@ -456,6 +456,9 @@ impl DamageTracker {
 /// The most rectangles a [`Damage`] has: past it the closest are merged.
 pub const MAX_DAMAGE_RECTS: usize = 4;
 
+/// The scene's items, with their state and bounds.
+pub fn covering_surface(scene: &Scene, viewport: Size) -> Option<SurfaceId>;
+
 /// An element: layout style, visuals, handlers and children.
 #[derive(Debug)]
 pub struct Element { /* private fields */ }

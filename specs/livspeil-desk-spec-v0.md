@@ -731,7 +731,32 @@ One piece of work each, on `main` when the checks pass.
     every buffer whole first. A frame whose backdrops would blur through
     an offscreen texture is drawn whole. The driver is not told the
     damage (`FB_DAMAGE_CLIPS`) yet.
-  - Not yet: direct scanout, VRR.
+  - Direct scanout: when one app picture is all the frame shows
+    (`livspeil_ui_core::covering_surface`: drawn last of everything
+    visible, exactly over the screen, with no rounded corners, no
+    transform but a move, fully opaque, not clipped) and the pointer is
+    on the cursor plane, Live shows that window's GPU buffer as it is
+    instead of drawing a frame (`Pictures::scanout`): its newest buffer,
+    shown whole (not cut by its window), opaque, the screen's size in
+    pixels, not refused before. It goes to the Floor with a copy of its
+    plane (`ToSession::Scanout`); the Floor makes a framebuffer of it
+    the first time (the primary plane must take its format, an alpha
+    format as its opaque twin, and modifier; kept until
+    `ToSession::Forget`, at most 8, oldest first once unused) and flips
+    it as one of its own buffers (`Frame::Client`, the same pacing,
+    newest wins, the cursor carried). A buffer the screen holds goes
+    back to its client only once the screen let go of it
+    (`FromSession::Free` with `Frame::Client`; a pause frees all); one
+    the Floor or the driver refuses (`FromSession::Refused`) is drawn
+    from then on. The client's GPU work is done before Live gets the
+    buffer (the server waits for it), so no fence goes with the flip. A
+    toast, the launcher, the window leaving fullscreen or the pointer
+    drawn into frames ends it; the screen's buffers are then drawn with
+    the damage of every frame since they were last drawn. The log says
+    when it starts and ends. Clients are not offered scanout layouts
+    (dmabuf feedback's scanout tranche): a client whose buffers the
+    plane does not take is refused and drawn.
+  - Not yet: VRR.
 
 - **T2: the session host.** Built (2026-12-05), tested headless, not
   run on a real seat yet. The Floor reads input through the seat
