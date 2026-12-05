@@ -121,7 +121,7 @@ use super::picture::{Area, Crop, Picture, crop_of};
 use super::shm::{self, ReadError};
 use super::{
     ClientKey, Constraint, DmabufPlane, Edges, FromFloor, GpuBuffer, Mods, Outbox, ServerError,
-    ServerOptions, ToFloor, WindowId,
+    ServerOptions, SurfacePartId, ToFloor, WindowId,
 };
 
 /// Frame callbacks a surface may keep waiting; older ones are answered at
@@ -445,6 +445,11 @@ pub(crate) struct ServerState {
     gone: Gone,
     out: Outbox,
     signal: LoopSignal,
+    /// Stable identities for Wayland surfaces that may become frame parts.
+    /// Object ids are only unique within a client, so these are allocated
+    /// by the server instead of being derived from `WlSurface::id()`.
+    surface_parts: HashMap<ObjectId, SurfacePartId>,
+    next_surface_part: u64,
 }
 
 impl std::fmt::Debug for ServerState {
@@ -823,6 +828,8 @@ impl ServerState {
             gone: Gone::default(),
             out,
             signal,
+            surface_parts: HashMap::new(),
+            next_surface_part: 1,
         };
         // Our own wl_shm (see `shm`), version 1.
         dh.create_global::<ServerState, smithay::reexports::wayland_server::protocol::wl_shm::WlShm, ()>(1, ());
@@ -946,6 +953,19 @@ impl ServerState {
 
     fn index_of(&self, surface: &WlSurface) -> Option<usize> {
         self.windows.iter().position(|w| w.is(surface))
+    }
+
+    /// Return the stable identity of `surface`, allocating it once if this
+    /// is the first time the compositor has seen the surface.
+    fn surface_part_id(&mut self, surface: &WlSurface) -> SurfacePartId {
+        let object = surface.id();
+        if let Some(&id) = self.surface_parts.get(&object) {
+            return id;
+        }
+        let id = SurfacePartId(self.next_surface_part);
+        self.next_surface_part = self.next_surface_part.saturating_add(1).max(1);
+        self.surface_parts.insert(object, id);
+        id
     }
 
     fn window(&self, id: WindowId) -> Option<&Window> {
@@ -2039,6 +2059,7 @@ impl CompositorHandler for ServerState {
     }
 
     fn new_surface(&mut self, surface: &WlSurface) {
+        self.surface_part_id(surface);
         // A GPU buffer is used once the client's GPU finished drawing it;
         // until then the commit waits. With explicit sync the commit's
         // acquire point says when (it is signalled); without, its file
@@ -2046,6 +2067,7 @@ impl CompositorHandler for ServerState {
         // A commit waiting on a point never comes once its surface is
         // gone: its source goes, and its release point is signalled.
         add_destruction_hook::<Self, _>(surface, |state, surface| {
+            state.surface_parts.remove(&surface.id());
             let id = surface.id();
             state.drop_waits(|w| w.surface == id);
             if let Some(kept) = state.unpaired.remove(&id) {
