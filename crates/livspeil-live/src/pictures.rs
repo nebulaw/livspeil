@@ -277,12 +277,13 @@ impl Store {
     /// Accept the compatibility one-part surface-tree boundary. A valid
     /// multi-part frame is returned intact until the renderer can consume
     /// its ordering and offsets; it is never flattened or silently dropped.
-    pub(crate) fn set_frame(&mut self, window: WindowId, frame: SurfaceFrame) -> bool {
+    pub(crate) fn set_frame(&mut self, window: WindowId, mut frame: SurfaceFrame) -> bool {
         if frame.validate().is_err() {
             return false;
         }
         if !frame.is_root_only() {
             self.known.insert(window);
+            self.stash_frame_planes(&mut frame);
             if let Some(previous) = self.frames.insert(window, frame) {
                 self.send(ToFloor::SurfaceFrameDone {
                     window,
@@ -299,6 +300,18 @@ impl Store {
             SurfaceContent::Keep => false,
             SurfaceContent::Picture(picture) => self.set(window, picture),
             SurfaceContent::Buffer(buffer) => self.set_gpu(window, buffer),
+        }
+    }
+
+    fn stash_frame_planes(&mut self, frame: &mut SurfaceFrame) {
+        for part in &mut frame.parts {
+            let SurfaceContent::Buffer(buffer) = &mut part.content else {
+                continue;
+            };
+            if let Some(plane) = buffer.plane.take() {
+                self.counts.gpu_planes += 1;
+                self.planes.insert(buffer.id, plane);
+            }
         }
     }
 
