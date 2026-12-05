@@ -35,7 +35,7 @@ api: ## Write docs/api again after a public API change
 build: ## Release build of livspeil and livspeil-live
 	cargo build --release -p livspeil-cli -p livspeil-live
 
-release: ## (owner) Build and install a numbered local release
+release: ## (owner) Build and install the clean Git-tagged commit
 	cargo xtask release
 
 wake: build ## (owner) Live with sample windows

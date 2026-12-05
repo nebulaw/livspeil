@@ -33,9 +33,9 @@ TASKS:
              Assemble examples/wasm/hello-node/hello-node.wat into the
              committed hello-node.wasm fixture (the Rust wasm targets are
              not needed), then run the wasm host tests
-    release [--allow-dirty]
-             Build and atomically install a local CLI/Live release; a dirty
-             tree is refused unless explicitly allowed
+    release
+             Build and atomically install a local CLI/Live release; HEAD
+             must be exactly at a Git tag and the tree must be clean
     shot     Render the Livspeil UI screenshot scenes to target/shots/*.png
              with the CPU reference rasterizer; arguments go to
              livspeil-ui-shot, e.g. `cargo xtask shot frost-panel --gpu`
@@ -98,22 +98,23 @@ fn main() -> ExitCode {
 /// release. The store owns atomic installation and refuses to replace files
 /// that are not its symlinks; this command only supplies validated inputs.
 fn release(args: Vec<String>) -> bool {
-    let allow_dirty = match args.as_slice() {
-        [] => false,
-        [flag] if flag == "--allow-dirty" => true,
-        _ => {
-            eprintln!("usage: cargo xtask release [--allow-dirty]");
-            return false;
-        }
-    };
+    if !args.is_empty() {
+        eprintln!("usage: cargo xtask release");
+        return false;
+    }
     let dirty = !git_output(&["status", "--porcelain"]).is_empty();
-    if dirty && !allow_dirty {
-        eprintln!("refusing a dirty tree; use --allow-dirty only for a deliberate local build");
+    if dirty {
+        eprintln!("refusing a dirty tree; commit the release inputs first");
         return false;
     }
     let commit = git_output(&["rev-parse", "HEAD"]);
     if commit.is_empty() {
         eprintln!("cannot determine the current git commit");
+        return false;
+    }
+    let tag = git_output(&["describe", "--exact-match", "--tags", "HEAD"]);
+    if tag.is_empty() {
+        eprintln!("refusing an untagged commit; create a Git tag at HEAD first");
         return false;
     }
     let seconds = match SystemTime::now().duration_since(UNIX_EPOCH) {
@@ -180,7 +181,7 @@ fn release(args: Vec<String>) -> bool {
     }) {
         Ok(installed) => {
             println!(
-                "installed {} in {}",
+                "installed {} from tag {tag} in {}",
                 installed.release.id(),
                 store.root().display()
             );
