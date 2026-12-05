@@ -174,6 +174,9 @@ pub struct Quad {
     pub shadows: Vec<Shadow>,
     /// Clip rectangle in logical screen coordinates (after the transform).
     pub clip: Option<Rect>,
+    /// Corner radii of the clip (continuous corners, as a quad's); zero:
+    /// a plain rectangle.
+    pub clip_radii: Radii,
     /// Multiplies the alpha of everything the quad draws.
     pub opacity: f32,
     /// Local-to-screen transform (logical pixels).
@@ -191,6 +194,7 @@ impl Quad {
             border: None,
             shadows: Vec::new(),
             clip: None,
+            clip_radii: Radii::default(),
             opacity: 1.0,
             transform: Affine::IDENTITY,
         }
@@ -272,6 +276,9 @@ pub struct Backdrop {
     pub grain: f32,
     /// Clip rectangle in logical screen coordinates.
     pub clip: Option<Rect>,
+    /// Corner radii of the clip (continuous corners, as a quad's); zero:
+    /// a plain rectangle.
+    pub clip_radii: Radii,
     /// Multiplies the alpha of everything the backdrop draws.
     pub opacity: f32,
     /// Local-to-screen transform.
@@ -292,6 +299,7 @@ impl Backdrop {
             shadows: Vec::new(),
             grain: 0.0,
             clip: None,
+            clip_radii: Radii::default(),
             opacity: 1.0,
             transform: Affine::IDENTITY,
         }
@@ -324,6 +332,9 @@ pub struct Glyphs {
     pub color: Color,
     /// Clip rectangle in logical screen coordinates (after the transform).
     pub clip: Option<Rect>,
+    /// Corner radii of the clip (continuous corners, as a quad's); zero:
+    /// a plain rectangle.
+    pub clip_radii: Radii,
     /// Multiplies the text's alpha.
     pub opacity: f32,
     /// Local-to-screen transform.
@@ -338,6 +349,7 @@ impl Glyphs {
             glyphs,
             color,
             clip: None,
+            clip_radii: Radii::default(),
             opacity: 1.0,
             transform: Affine::IDENTITY,
         }
@@ -361,6 +373,9 @@ pub struct Curve {
     pub color: Color,
     /// Clip rectangle in logical screen coordinates (after the transform).
     pub clip: Option<Rect>,
+    /// Corner radii of the clip (continuous corners, as a quad's); zero:
+    /// a plain rectangle.
+    pub clip_radii: Radii,
     /// Multiplies the curve's alpha.
     pub opacity: f32,
     /// Local-to-screen transform.
@@ -375,6 +390,7 @@ impl Curve {
             width,
             color,
             clip: None,
+            clip_radii: Radii::default(),
             opacity: 1.0,
             transform: Affine::IDENTITY,
         }
@@ -400,6 +416,9 @@ pub struct Surface {
     pub placeholder: Color,
     /// Clip rectangle in logical screen coordinates.
     pub clip: Option<Rect>,
+    /// Corner radii of the clip (continuous corners, as a quad's); zero:
+    /// a plain rectangle.
+    pub clip_radii: Radii,
     /// Multiplies the picture's alpha.
     pub opacity: f32,
     /// Local-to-screen transform.
@@ -416,6 +435,7 @@ impl Surface {
             corners: CornerStyle::default(),
             placeholder,
             clip: None,
+            clip_radii: Radii::default(),
             opacity: 1.0,
             transform: Affine::IDENTITY,
         }
@@ -535,6 +555,7 @@ impl DisplayList {
                 q.corners = b.corners;
                 q.shadows = b.shadows.clone();
                 q.clip = b.clip;
+                q.clip_radii = b.clip_radii;
                 q.opacity = b.opacity;
                 q.transform = b.transform;
                 item.primitive = Primitive::Quad(q);

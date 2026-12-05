@@ -104,7 +104,6 @@ draws, not seen here yet):
 | --- | --- | --- | --- |
 | Subsurface pictures (`wl_subsurface`) | Advertised, only the main surface is drawn | Content drawn in a subsurface is missing | Seen: Firefox (an empty window: it draws the page in a subsurface). Expected: video players' hardware paths, GTK 4 graphics offload |
 | Popups (`xdg_popup`) | Dismissed at once with `popup_done` | Menus, drop-downs, context menus and tooltips close as they open | Expected: every GTK, Qt, Firefox and Electron app. X11 menus work (override-redirect) |
-| Rounded clips | Cut to their bounding box | An app's square bottom corners under the window's rounded ones | Every app with opaque content (golden `window-border-over-content`) |
 | Input methods (`zwp_text_input_v3`) | Not advertised | No IME: Chinese, Japanese, Korean input | GTK, Qt, Firefox |
 | Drag and drop between apps | Not served | Dropping files or text from one app on another | All |
 | Presentation timing (`wp_presentation`) | Not advertised | Apps time frames by their own clock (optional) | Video players, games |

@@ -110,6 +110,8 @@ pub(crate) struct State {
     pub transform: Affine,
     pub opacity: f32,
     pub clip: Option<Rect>,
+    /// The clip's corner radii (screen units, continuous corners).
+    pub clip_radii: Radii,
 }
 
 impl Default for State {
@@ -118,8 +120,73 @@ impl Default for State {
             transform: Affine::IDENTITY,
             opacity: 1.0,
             clip: None,
+            clip_radii: Radii::default(),
         }
     }
+}
+
+/// The clip once the rounded rect `local` (corner radii `radii`) is pushed
+/// under `transform`: the intersection of the two rectangles, each of
+/// whose corners is rounded as the clip whose same corner it is (the
+/// larger radius when both). Exact when one clip holds the other's
+/// rounded corners (a window's content in its rounded frame); where two
+/// clips cut through each other's corners it is close, not exact. Under a
+/// transform that rotates, skews or mirrors, the pushed clip is its
+/// bounding box, square.
+fn push_clip(
+    clip: Option<Rect>,
+    clip_radii: Radii,
+    transform: Affine,
+    local: Rect,
+    radii: Radii,
+) -> (Rect, Radii) {
+    let new = transform.bounds(local);
+    let [a, b, c, d, _, _] = transform.m;
+    let new_radii = if b == 0.0 && c == 0.0 && a > 0.0 && d > 0.0 {
+        let k = a.min(d);
+        let r = radii
+            .to_array()
+            .map(|v| if v.is_finite() { v.max(0.0) * k } else { 0.0 });
+        Radii {
+            tl: r[0],
+            tr: r[1],
+            br: r[2],
+            bl: r[3],
+        }
+    } else {
+        Radii::default()
+    };
+    let out = intersect(clip, new);
+    let corners = |r: Rect| {
+        [
+            (r.x, r.y),
+            (r.right(), r.y),
+            (r.right(), r.bottom()),
+            (r.x, r.bottom()),
+        ]
+    };
+    let same = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).abs() < 1e-3 && (p.1 - q.1).abs() < 1e-3;
+    let at = corners(out);
+    let mut r = [0.0f32; 4];
+    for (source, source_radii) in [(Some(new), new_radii), (clip, clip_radii)] {
+        let Some(source) = source else { continue };
+        let theirs = corners(source);
+        let radii = source_radii.to_array();
+        for i in 0..4 {
+            if same(at[i], theirs[i]) {
+                r[i] = r[i].max(radii[i]);
+            }
+        }
+    }
+    (
+        out,
+        Radii {
+            tl: r[0],
+            tr: r[1],
+            br: r[2],
+            bl: r[3],
+        },
+    )
 }
 
 fn intersect(a: Option<Rect>, b: Rect) -> Rect {
@@ -156,10 +223,20 @@ pub(crate) fn convert(
                 stack.push((Kind::Opacity, st));
                 st.opacity *= o.clamp(0.0, 1.0);
             }
-            PaintCmd::PushClip { rect: r, .. } => {
-                // Rounded clips are clipped to their bounding rect for now.
+            PaintCmd::PushClip {
+                rect: r,
+                radii: corners,
+            } => {
                 stack.push((Kind::Clip, st));
-                st.clip = Some(intersect(st.clip, st.transform.bounds(rect(*r))));
+                let (clip, clip_radii) = push_clip(
+                    st.clip,
+                    st.clip_radii,
+                    st.transform,
+                    rect(*r),
+                    radii(*corners),
+                );
+                st.clip = Some(clip);
+                st.clip_radii = clip_radii;
             }
             PaintCmd::PopTransform | PaintCmd::PopOpacity | PaintCmd::PopClip => {
                 let want = match cmd {
@@ -203,6 +280,7 @@ fn surface(s: &SurfaceRun, st: &State, layer: i32, list: &mut DisplayList) {
             corners: CornerStyle::Continuous,
             placeholder: color(s.placeholder),
             clip: st.clip,
+            clip_radii: st.clip_radii,
             opacity: st.opacity,
             transform: st.transform,
         }),
@@ -229,6 +307,7 @@ fn quad(q: &Quad, st: &State, layer: i32, list: &mut DisplayList) {
                     fill: None,
                     border: Some(b),
                     clip: st.clip,
+                    clip_radii: st.clip_radii,
                     opacity: st.opacity,
                     transform: st.transform,
                     radii: radii(q.radii),
@@ -254,6 +333,7 @@ fn quad(q: &Quad, st: &State, layer: i32, list: &mut DisplayList) {
             border,
             shadows,
             clip: st.clip,
+            clip_radii: st.clip_radii,
             opacity: st.opacity,
             transform: st.transform,
         },
@@ -293,6 +373,7 @@ fn backdrop(
         shadows,
         grain: MATERIAL_GRAIN,
         clip: st.clip,
+        clip_radii: st.clip_radii,
         opacity: st.opacity,
         transform: st.transform,
     }
@@ -312,6 +393,7 @@ fn wire(w: &Wire, st: &State, layer: i32, list: &mut DisplayList) {
             width: w.width,
             color: color(w.color),
             clip: st.clip,
+            clip_radii: st.clip_radii,
             opacity: st.opacity,
             transform: st.transform,
         },
@@ -424,6 +506,7 @@ pub(crate) fn draw_text(
             glyphs,
             color: d.color,
             clip: st.clip,
+            clip_radii: st.clip_radii,
             opacity: st.opacity,
             transform,
         },
@@ -485,6 +568,7 @@ fn icon_run(
             }],
             color: color(i.color),
             clip: st.clip,
+            clip_radii: st.clip_radii,
             opacity: st.opacity,
             transform,
         },
@@ -505,6 +589,7 @@ fn unknown_icon(r: Rect, i: &IconRun, st: &State, layer: i32, list: &mut Display
             }),
             radii: Radii::all(r.w * 0.25),
             clip: st.clip,
+            clip_radii: st.clip_radii,
             opacity: st.opacity,
             transform: st.transform,
             ..RQuad::new(r, Color::TRANSPARENT)
@@ -515,4 +600,58 @@ fn unknown_icon(r: Rect, i: &IconRun, st: &State, layer: i32, list: &mut Display
 /// Whether an error means "clear the atlas and paint again".
 pub(crate) fn is_atlas_full(e: &PaintError) -> bool {
     matches!(e, PaintError::Text(TextError::AtlasFull))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(tl: f32, tr: f32, br: f32, bl: f32) -> Radii {
+        Radii { tl, tr, br, bl }
+    }
+
+    #[test]
+    fn a_clip_keeps_the_rounded_corners_it_shares() {
+        let frame = Rect::new(10.0, 10.0, 200.0, 100.0);
+        let (clip, radii) = push_clip(
+            None,
+            Radii::default(),
+            Affine::IDENTITY,
+            frame,
+            Radii::all(8.0),
+        );
+        assert_eq!((clip, radii), (frame, Radii::all(8.0)));
+        // A body along the frame's bottom, its own bottom corners rounded:
+        // both bottom corners shared, the top ones are inside the frame.
+        let body = Rect::new(10.0, 40.0, 200.0, 70.0);
+        let (clip, radii) = push_clip(
+            Some(clip),
+            radii,
+            Affine::IDENTITY,
+            body,
+            r(0.0, 0.0, 8.0, 8.0),
+        );
+        assert_eq!((clip, radii), (body, r(0.0, 0.0, 8.0, 8.0)));
+        // A square clip inside it: no corner shared, all square.
+        let inner = Rect::new(20.0, 50.0, 50.0, 20.0);
+        let (_, radii) = push_clip(Some(clip), radii, Affine::IDENTITY, inner, Radii::default());
+        assert_eq!(radii, Radii::default());
+        // Scaled by 2: the corners too. Rotated: square.
+        let (_, radii) = push_clip(
+            None,
+            Radii::default(),
+            Affine::scale(2.0, 2.0),
+            frame,
+            Radii::all(8.0),
+        );
+        assert_eq!(radii, Radii::all(16.0));
+        let (_, radii) = push_clip(
+            None,
+            Radii::default(),
+            Affine::rotate_about(0.3, 0.0, 0.0),
+            frame,
+            Radii::all(8.0),
+        );
+        assert_eq!(radii, Radii::default());
+    }
 }

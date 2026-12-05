@@ -51,6 +51,12 @@ corner arcs and the border looks broken at all four corners. macOS clips
 content to the container's continuous corners. Needs rounded clipping in the
 paint and render crates.
 
+Done (2026-12-05): clips keep their continuous corners (render and paint
+crates, `rounded_clips_gpu_matches_cpu`); the goldens above changed with
+it. Left: a material's highlight rim (the Frost `titlebar` scene) is square
+and is now cut off along the window's corner instead of poking out past
+it; the bar should take the window's top corners.
+
 ### 4. The decorative backdrop looks like a rendering fault (S)
 
 Every gallery page; `gallery-theme-light-pro`; 700×500.

@@ -15,10 +15,10 @@ use crate::curve::{self, MAX_CURVE_SEGMENTS};
 use crate::encode::{BlurPlan, Frame, Op, level_size};
 use crate::image::RgbaImage;
 use crate::record::{
-    BackdropRecord, CurveRecord, Family, GradientRecord, Property, QuadRecord, ShadowRecord,
-    SpriteRecord, SurfaceRecord, fill_kind,
+    BackdropRecord, ClipShape, CurveRecord, Family, GradientRecord, NO_CLIP_SHAPE, Property,
+    QuadRecord, ShadowRecord, SpriteRecord, SurfaceRecord, fill_kind,
 };
-use crate::shade;
+use crate::shade::{self, Prop};
 
 /// A float texture (one blur level).
 #[derive(Debug, Clone)]
@@ -124,11 +124,20 @@ pub fn render_cpu_with(frame: &Frame, atlases: &AtlasStore) -> RgbaImage {
     img
 }
 
-fn property(frame: &Frame, index: u32) -> Option<Property> {
-    frame
+/// Property `index` with its clip's rounded corners; a clip shape outside
+/// the records is a square clip.
+fn property(frame: &Frame, index: u32) -> Option<Prop> {
+    let property = frame
         .properties
         .get(index as usize)
-        .and_then(|slots| Property::read(slots, 0))
+        .and_then(|slots| Property::read(slots, 0))?;
+    let clip_shape = (property.clip_shape != NO_CLIP_SHAPE)
+        .then(|| ClipShape::read(&frame.records, property.clip_shape as usize))
+        .flatten();
+    Some(Prop {
+        property,
+        clip_shape,
+    })
 }
 
 /// Draws instance `i` (every family but backdrops, which are their own op).
@@ -275,7 +284,7 @@ fn raster(
 /// the segments whose reach it is in, and each pixel is blended once. (The
 /// GPU finds the same distance and lets the nearest segment's box draw the
 /// pixel.)
-fn raster_curve(img: &mut RgbaImage, curve: &CurveRecord, prop: &Property, scale: f32) {
+fn raster_curve(img: &mut RgbaImage, curve: &CurveRecord, prop: &Prop, scale: f32) {
     let [x0, y0, x1, y1] = pixel_range(img, prop, shade::curve_bounds(curve, prop), scale);
     if x1 <= x0 || y1 <= y0 {
         return;
