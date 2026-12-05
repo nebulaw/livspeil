@@ -19,6 +19,9 @@ use crate::icon_button::{IconButton, IconSize};
 use crate::semantics::{Role, Semantics};
 use crate::style::{self, metrics};
 
+/// Most action buttons a toast has.
+pub const MAX_ACTIONS: usize = 2;
+
 /// How long a toast stays by default.
 pub const TOAST_DURATION: Duration = Duration::from_secs(4);
 /// Width of a toast (less in a narrow window).
@@ -78,7 +81,8 @@ pub struct Toast {
     message: SharedString,
     tone: ToastTone,
     duration: Option<Duration>,
-    action: Option<(SharedString, ActionFn)>,
+    /// At most [`MAX_ACTIONS`] buttons, in the order given.
+    actions: Vec<(SharedString, ActionFn)>,
 }
 
 impl std::fmt::Debug for Toast {
@@ -101,7 +105,7 @@ impl Toast {
             message: message.into(),
             tone: ToastTone::Info,
             duration: Some(TOAST_DURATION),
-            action: None,
+            actions: Vec::new(),
         }
     }
 
@@ -135,14 +139,18 @@ impl Toast {
     }
 
     /// An action button (for example Undo): runs `f` and dismisses the
-    /// toast.
+    /// toast. A second call adds a second button after the first (a
+    /// choice, such as "Restart now" and "Later"); past
+    /// [`MAX_ACTIONS`] the call does nothing.
     #[must_use]
     pub fn action(
         mut self,
         label: impl Into<SharedString>,
         f: impl Fn(&mut App) + 'static,
     ) -> Self {
-        self.action = Some((label.into(), Rc::new(f)));
+        if self.actions.len() < MAX_ACTIONS {
+            self.actions.push((label.into(), Rc::new(f)));
+        }
         self
     }
 
@@ -188,13 +196,14 @@ struct Item {
 ///   focus is on one of its buttons, and resumes afterwards. Sticky toasts
 ///   stay until dismissed.
 /// - Dismiss with the close button (`Dismiss`), Escape while focus is in a
-///   toast, [`Toasts::dismiss`] or [`Toasts::clear`]; the optional action
-///   button runs its callback and dismisses.
+///   toast, [`Toasts::dismiss`] or [`Toasts::clear`]; an action button (at
+///   most [`MAX_ACTIONS`]) runs its callback and dismisses.
 /// - At most [`MAX_TOASTS`] are shown; the oldest leaves first.
 /// - For assistive technology each toast is a live region: `Status`
 ///   (polite), or `Alert` (assertive) for danger.
 ///
-/// Toasts are named `toast` (key `toast-<id>`), buttons `button:<action>`
+/// Toasts are named `toast` (key `toast-<id>`), action buttons
+/// `toast-action:<id>` and `toast-action-2:<id>`, buttons `button:<action>`
 /// and `icon-button:Dismiss`. While any timed toast is on screen the
 /// stack renders every frame; with none it is idle.
 pub struct Toasts {
@@ -295,9 +304,15 @@ impl Toasts {
     /// Size of a toast in `theme` (text measured and wrapped).
     fn measure(&self, theme: &Theme, width: f32, toast: &Toast) -> (f32, f32) {
         let m = metrics(theme);
-        let action_w = toast.action.as_ref().map_or(0.0, |(l, _)| {
-            style::measure_text(&self.env, theme, l, m.font, 500.0).0 + 2.0 * m.pad_x + TOAST_GAP
-        });
+        let action_w: f32 = toast
+            .actions
+            .iter()
+            .map(|(l, _)| {
+                style::measure_text(&self.env, theme, l, m.font, 500.0).0
+                    + 2.0 * m.pad_x
+                    + TOAST_GAP
+            })
+            .sum();
         let text_w = width - 2.0 * PAD - 8.0 - 8.0 - action_w - CLOSE - 4.0;
         let mut h = 0.0;
         if let Some(t) = &toast.title {
@@ -305,6 +320,16 @@ impl Toasts {
         }
         h += style::measure_wrapped(&self.env, theme, &toast.message, m.font, 400.0, text_w);
         (text_w, h.max(m.height) + 2.0 * PAD)
+    }
+}
+
+/// The name of a toast's action button `i` (from 0): `toast-action:<id>`
+/// for the first, `toast-action-2:<id>` for the second.
+fn action_name(i: usize, id: ToastId) -> String {
+    if i == 0 {
+        format!("toast-action:{id}")
+    } else {
+        format!("toast-action-{}:{id}", i + 1)
     }
 }
 
@@ -357,9 +382,8 @@ impl Render for Toasts {
                 Phase::Shown => {
                     if let Some(rem) = &mut item.remaining {
                         let paused = pointer.is_some_and(|p| rects[k].contains(p))
-                            || self
-                                .env
-                                .is_focused(cx, &format!("toast-action:{}", item.id))
+                            || (0..MAX_ACTIONS)
+                                .any(|i| self.env.is_focused(cx, &action_name(i, item.id)))
                             || self.env.is_focused(cx, &format!("toast-close:{}", item.id));
                         if !paused {
                             *rem -= dt;
@@ -468,7 +492,7 @@ impl Render for Toasts {
                 )
                 .child(col);
             el = el.child(div().grow().hit_test(false));
-            if let Some((label, f)) = &t.action {
+            for (i, (label, f)) in t.actions.iter().enumerate() {
                 let f = f.clone();
                 el = el.child(
                     Button::new(label.clone())
@@ -479,8 +503,12 @@ impl Render for Toasts {
                             Toasts::dismiss(view, cx, id);
                         })
                         .render(&theme)
-                        .name(format!("toast-action:{id}"))
-                        .key("action"),
+                        .name(action_name(i, id))
+                        .key(if i == 0 {
+                            "action".to_owned()
+                        } else {
+                            format!("action-{}", i + 1)
+                        }),
                 );
             }
             el = el.child(
