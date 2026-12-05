@@ -208,7 +208,7 @@ impl SessionInput {
 /// types.
 fn key_events(key: &KeyInput, repeat: bool) -> Vec<InputEvent> {
     let mut out = vec![InputEvent::Key(KeyEvent {
-        key: parse_keysym(&key.keysym, key.character),
+        key: shortcut_key(key).unwrap_or_else(|| parse_keysym(&key.keysym, key.character)),
         modifiers: modifiers(key.mods),
         pressed: key.pressed,
         repeat,
@@ -223,6 +223,39 @@ fn key_events(key: &KeyInput, repeat: bool) -> Vec<InputEvent> {
         out.push(InputEvent::Text(key.text.clone()));
     }
     out
+}
+
+/// For a shortcut, the key's US-layout character, as the winit host
+/// does: with a shortcut modifier (Ctrl, Alt, Super) and Shift
+/// (`super-shift-2` types `@` on a US layout and must still match
+/// `super-shift-2`), or a character that is not ASCII (Ctrl on a Cyrillic
+/// layout). `None`: the keysym says.
+fn shortcut_key(key: &KeyInput) -> Option<Key> {
+    let m = key.mods;
+    let shortcut = m.ctrl || m.alt || m.logo;
+    let character = key.character?;
+    if !shortcut || !(m.shift || !character.is_ascii()) {
+        return None;
+    }
+    us_char(key.code).map(Key::Char)
+}
+
+/// The US-layout character of the key with evdev code `code` (letters
+/// lowercase), for the keys that type one.
+fn us_char(code: u32) -> Option<char> {
+    const ROWS: [(u32, &str); 4] = [
+        (2, "1234567890-="),
+        (16, "qwertyuiop[]"),
+        (30, "asdfghjkl;'`"),
+        (44, "zxcvbnm,./"),
+    ];
+    if code == 43 {
+        return Some('\\');
+    }
+    ROWS.iter().find_map(|&(first, keys)| {
+        let at = usize::try_from(code.checked_sub(first)?).ok()?;
+        keys.chars().nth(at)
+    })
 }
 
 fn parse_keysym(name: &str, character: Option<char>) -> Key {
@@ -458,5 +491,54 @@ mod tests {
         assert_eq!(confined.first(), Some(&raw));
         assert_eq!(confined.len(), 2);
         assert_eq!(input.pointer(), Point::new(62.0, 46.0));
+    }
+
+    #[test]
+    fn shortcuts_with_shift_match_the_key_not_its_shifted_character() {
+        let key = |code: u32, keysym: &str, c: char, mods: Mods| KeyInput {
+            code,
+            pressed: true,
+            mods,
+            keysym: keysym.into(),
+            character: Some(c),
+            text: c.to_string(),
+            repeats: true,
+            time: T,
+        };
+        let first_key = |k: &KeyInput| match key_events(k, false).first() {
+            Some(InputEvent::Key(e)) => e.key,
+            other => panic!("{other:?}"),
+        };
+        let super_shift = Mods {
+            logo: true,
+            shift: true,
+            ..Mods::default()
+        };
+        // Super+Shift+2 types `@` on a US layout: the key is 2.
+        assert_eq!(first_key(&key(3, "at", '@', super_shift)), Key::Char('2'));
+        assert_eq!(
+            first_key(&key(11, "parenright", ')', super_shift)),
+            Key::Char('0')
+        );
+        assert_eq!(first_key(&key(16, "Q", 'Q', super_shift)), Key::Char('q'));
+        // Shift alone types: `@` stays, with its text.
+        let shift = Mods {
+            shift: true,
+            ..Mods::default()
+        };
+        let typed = key_events(&key(3, "at", '@', shift), false);
+        assert!(matches!(&typed[0], InputEvent::Key(e) if e.key == Key::Char('@')));
+        assert_eq!(typed[1], InputEvent::Text("@".into()));
+        // Ctrl on a Cyrillic layout: the key's US letter.
+        let ctrl = Mods {
+            ctrl: true,
+            ..Mods::default()
+        };
+        assert_eq!(
+            first_key(&key(30, "Cyrillic_ef", 'ф', ctrl)),
+            Key::Char('a')
+        );
+        assert_eq!(us_char(43), Some('\\'));
+        assert_eq!(us_char(1), None, "Escape types nothing");
     }
 }
