@@ -229,7 +229,12 @@ impl SessionInput {
 /// types.
 fn key_events(key: &KeyInput, repeat: bool) -> Vec<InputEvent> {
     let mut out = vec![InputEvent::Key(KeyEvent {
-        key: shortcut_key(key).unwrap_or_else(|| parse_keysym(&key.keysym, key.character)),
+        // A named key (Tab, an arrow) is that wherever it is; a character
+        // key in a shortcut is the key the binding names.
+        key: match parse_keysym(&key.keysym, key.character) {
+            named @ Key::Named(_) => named,
+            other => shortcut_key(key).unwrap_or(other),
+        },
         modifiers: modifiers(key.mods),
         pressed: key.pressed,
         repeat,
@@ -246,19 +251,23 @@ fn key_events(key: &KeyInput, repeat: bool) -> Vec<InputEvent> {
     out
 }
 
-/// For a shortcut, the key's US-layout character, as the winit host
-/// does: with a shortcut modifier (Ctrl, Alt, Super) and Shift
-/// (`super-shift-2` types `@` on a US layout and must still match
-/// `super-shift-2`), or a character that is not ASCII (Ctrl on a Cyrillic
-/// layout). `None`: the keysym says.
+/// For a shortcut (Ctrl, Alt or Super held), the key a binding names, as
+/// the winit host has it: the Latin letter or digit printed on it in the
+/// layout in use (what Shift makes of it aside: `super-shift-2` types `@`
+/// on a US layout; `y` where a German layout has it), else its place on a
+/// US layout (digits under `&` and `é` on a French layout, the letters of
+/// a Cyrillic one, a dead key such as the French `^` at the US `[`).
+/// `None` for keys with no place among a US layout's characters (arrows,
+/// Enter, Space): the keysym says.
 fn shortcut_key(key: &KeyInput) -> Option<Key> {
     let m = key.mods;
-    let shortcut = m.ctrl || m.alt || m.logo;
-    let character = key.character?;
-    if !shortcut || !(m.shift || !character.is_ascii()) {
+    if !(m.ctrl || m.alt || m.logo) {
         return None;
     }
-    us_char(key.code).map(Key::Char)
+    match key.plain {
+        Some(c) if c.is_ascii_alphanumeric() => Some(Key::Char(c.to_ascii_lowercase())),
+        _ => us_char(key.code).map(Key::Char),
+    }
 }
 
 /// The US-layout character of the key with evdev code `code` (letters
@@ -332,6 +341,7 @@ mod tests {
             },
             keysym: name.into(),
             character: None,
+            plain: None,
             text: String::new(),
             repeats: true,
             time: T,
@@ -438,6 +448,7 @@ mod tests {
             },
             keysym: "a".into(),
             character: Some('a'),
+            plain: Some('a'),
             text: if pressed && !ctrl {
                 "a".into()
             } else {
@@ -522,6 +533,7 @@ mod tests {
             mods,
             keysym: keysym.into(),
             character: Some(c),
+            plain: us_char(code),
             text: c.to_string(),
             repeats: true,
             time: T,
@@ -583,5 +595,108 @@ mod tests {
             time: T,
         });
         assert_eq!(input.relative(&button), None);
+    }
+
+    /// Every binding of the seat, pressed as a person presses it on a US,
+    /// German, French and Russian keyboard: the key with that letter or
+    /// digit printed on it in the layout (its place on a US layout when
+    /// the layout has none there), with its modifiers, through real xkb
+    /// and this translation, reaches its action.
+    #[test]
+    fn every_binding_works_from_real_keys_on_real_layouts() {
+        use livspeil_floor::session::{KeyOutcome, Keyboard, KeymapNames};
+        use livspeil_ui_core::NamedKey as N;
+        use std::collections::HashMap;
+        let keymap = crate::keys::keymap("super", false, true);
+        let named = |k: N| -> u32 {
+            match k {
+                N::Enter => 28,
+                N::Tab => 15,
+                N::Space => 57,
+                N::Escape => 1,
+                N::Backspace => 14,
+                N::Delete => 111,
+                N::Left => 105,
+                N::Right => 106,
+                N::Up => 103,
+                N::Down => 108,
+                N::Home => 102,
+                N::End => 107,
+                N::PageUp => 104,
+                N::PageDown => 109,
+                N::F(n @ 1..=10) => 58 + u32::from(n),
+                N::F(11) => 87,
+                N::F(12) => 88,
+                N::F(n) => panic!("F{n}"),
+            }
+        };
+        let mut failures = Vec::new();
+        for layout in ["us", "de", "fr", "ru"] {
+            let names = KeymapNames {
+                rules: String::new(),
+                model: String::new(),
+                layout: layout.into(),
+                variant: String::new(),
+                options: None,
+            };
+            let mut kb = Keyboard::new(&names).expect("the layout");
+            let press = |kb: &mut Keyboard, code: u32, down: bool| match kb.key(code, down, T) {
+                KeyOutcome::Key(k) => Some(k),
+                _ => None,
+            };
+            // Where each letter and digit is printed on this layout.
+            let mut printed: HashMap<char, u32> = HashMap::new();
+            for code in 1..=88 {
+                if let Some(k) = press(&mut kb, code, true)
+                    && let Some(c) = k.plain
+                {
+                    printed.entry(c.to_ascii_lowercase()).or_insert(code);
+                }
+                press(&mut kb, code, false);
+            }
+            let us_place = |c: char| (1..=88).find(|&code| us_char(code) == Some(c));
+            for binding in keymap.bindings() {
+                let stroke = binding.keystroke;
+                let code = match stroke.key {
+                    Key::Named(n) => named(n),
+                    Key::Char(c) => match printed.get(&c) {
+                        Some(&code) if c.is_ascii_alphanumeric() => code,
+                        _ => us_place(c).expect("a US place"),
+                    },
+                    Key::Unnamed => continue,
+                };
+                let m = stroke.modifiers;
+                let mods: Vec<u32> = [(m.ctrl, 29), (m.alt, 56), (m.shift, 42), (m.cmd, 125)]
+                    .into_iter()
+                    .filter_map(|(held, code)| held.then_some(code))
+                    .collect();
+                for &held in &mods {
+                    press(&mut kb, held, true);
+                }
+                let mut input = SessionInput::new(Size::new(100.0, 80.0));
+                let event = press(&mut kb, code, true)
+                    .map(|k| input.event(&FromSession::Key(k), T))
+                    .and_then(|events| {
+                        events.into_iter().find_map(|e| match e {
+                            InputEvent::Key(k) => Some(k),
+                            _ => None,
+                        })
+                    });
+                press(&mut kb, code, false);
+                for &held in mods.iter().rev() {
+                    press(&mut kb, held, false);
+                }
+                let got = event.and_then(|e| keymap.action_for(&e.keystroke(), &[]));
+                if got.as_deref() != Some(&*binding.action) {
+                    failures.push(format!(
+                        "{layout}: {} (key {code}) gave {:?}, not {}",
+                        stroke,
+                        event.map(|e| e.keystroke().to_string()),
+                        binding.action
+                    ));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

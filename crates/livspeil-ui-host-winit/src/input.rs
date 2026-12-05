@@ -25,6 +25,9 @@ use winit::keyboard::{self, KeyCode, ModifiersState, PhysicalKey, SmolStr};
 pub struct KeyInput {
     /// The key with the layout and modifiers applied.
     pub logical: keyboard::Key,
+    /// The key with the layout and no modifiers (what is printed on it:
+    /// `2` for the key that types `@` with Shift on a US layout).
+    pub unmodified: keyboard::Key,
     /// The key's position on the keyboard.
     pub physical: PhysicalKey,
     /// Pressed or released.
@@ -37,8 +40,16 @@ pub struct KeyInput {
 
 impl From<&winit::event::KeyEvent> for KeyInput {
     fn from(e: &winit::event::KeyEvent) -> Self {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        let unmodified = {
+            use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+            e.key_without_modifiers()
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        let unmodified = e.logical_key.clone();
         KeyInput {
             logical: e.logical_key.clone(),
+            unmodified,
             physical: e.physical_key,
             state: e.state,
             repeat: e.repeat,
@@ -220,12 +231,18 @@ pub fn scancode(physical: PhysicalKey) -> Option<u32> {
 
 /// The core key for a key event: named keys map directly; character keys
 /// use the logical character, unless a shortcut modifier (Ctrl, Alt,
-/// Cmd) is held and the logical character is not ASCII, or Shift is held
-/// with it (`alt-shift-2` types `@` on a US layout and must still match
-/// `alt-shift-2`), in which case the physical key's US-layout character
-/// is used.
+/// Cmd) is held: then the key a binding names, the Latin letter or digit
+/// printed on it in the layout in use (`unmodified`: `alt-shift-2` types
+/// `@` on a US layout and must still match `alt-shift-2`), else the
+/// physical key's US-layout character (digits under `&` on a French
+/// layout, a Cyrillic layout's letters; `alt-a` is `å` on a Mac).
 #[must_use]
-pub fn key(logical: &keyboard::Key, physical: PhysicalKey, mods: Modifiers) -> Option<Key> {
+pub fn key(
+    logical: &keyboard::Key,
+    unmodified: &keyboard::Key,
+    physical: PhysicalKey,
+    mods: Modifiers,
+) -> Option<Key> {
     let from_physical = || match physical {
         PhysicalKey::Code(code) => physical_char(code).map(Key::Char),
         PhysicalKey::Unidentified(_) => None,
@@ -241,12 +258,23 @@ pub fn key(logical: &keyboard::Key, physical: PhysicalKey, mods: Modifiers) -> O
             let shortcut = mods.ctrl || mods.alt || mods.cmd;
             match c {
                 Some(' ') => Some(Key::Named(NamedKey::Space)),
-                // Shifted with a shortcut modifier: the key, not what
-                // Shift makes of it (when the key is known).
-                Some(c) if shortcut && mods.shift => {
-                    from_physical().or(Some(Key::Char(c.to_ascii_lowercase())))
+                Some(c) if shortcut => {
+                    let printed = match unmodified {
+                        keyboard::Key::Character(u) => {
+                            let mut u = u.chars();
+                            match (u.next(), u.next()) {
+                                (Some(p), None) if p.is_ascii_alphanumeric() => Some(p),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    printed
+                        .map(|p| Key::Char(p.to_ascii_lowercase()))
+                        .or_else(from_physical)
+                        .or_else(|| c.is_ascii().then(|| Key::Char(c.to_ascii_lowercase())))
                 }
-                Some(c) if !(shortcut && !c.is_ascii()) => Some(Key::Char(c.to_ascii_lowercase())),
+                Some(c) => Some(Key::Char(c.to_ascii_lowercase())),
                 _ => from_physical(),
             }
         }
@@ -467,8 +495,13 @@ impl InputTranslator {
         // A key without a name (Ctrl, Shift, Caps Lock, ...) still goes
         // out when its place is known: a program reading the keyboard
         // itself needs a modifier's press before the key it modifies.
-        let key =
-            key(&input.logical, input.physical, self.modifiers).or(code.map(|_| Key::Unnamed));
+        let key = key(
+            &input.logical,
+            &input.unmodified,
+            input.physical,
+            self.modifiers,
+        )
+        .or(code.map(|_| Key::Unnamed));
         if let Some(key) = key {
             // The same key by its place when both are known (its character
             // can change with the modifiers), else by its name.
@@ -573,6 +606,7 @@ mod tests {
 
     fn ki(logical: keyboard::Key, code: KeyCode, text: Option<&str>) -> KeyInput {
         KeyInput {
+            unmodified: physical_char(code).map_or_else(|| logical.clone(), |c| ch(&c.to_string())),
             logical,
             physical: PhysicalKey::Code(code),
             state: ElementState::Pressed,
@@ -901,7 +935,12 @@ mod tests {
             ..Modifiers::NONE
         };
         assert_eq!(
-            key(&ch("@"), PhysicalKey::Code(KeyCode::Digit2), alt_shift),
+            key(
+                &ch("@"),
+                &ch("2"),
+                PhysicalKey::Code(KeyCode::Digit2),
+                alt_shift
+            ),
             Some(Key::Char('2'))
         );
         // Shift alone types: the character is kept.
@@ -910,13 +949,23 @@ mod tests {
             ..Modifiers::NONE
         };
         assert_eq!(
-            key(&ch("@"), PhysicalKey::Code(KeyCode::Digit2), shift),
+            key(
+                &ch("@"),
+                &ch("2"),
+                PhysicalKey::Code(KeyCode::Digit2),
+                shift
+            ),
             Some(Key::Char('@'))
         );
         // Without modifiers the logical character is kept.
         t.modifiers_changed(ModifiersState::empty());
         assert_eq!(
-            key(&ch("ф"), PhysicalKey::Code(KeyCode::KeyA), Modifiers::NONE),
+            key(
+                &ch("ф"),
+                &ch("ф"),
+                PhysicalKey::Code(KeyCode::KeyA),
+                Modifiers::NONE
+            ),
             Some(Key::Char('ф'))
         );
     }
