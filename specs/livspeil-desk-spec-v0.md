@@ -585,8 +585,10 @@ One piece of work each, on `main` when the checks pass.
     Floor the pointer left, which ends the constraint. Live's own keys
     work meanwhile. Not done: the lock's cursor position hint (the pointer
     is not moved there when it ends), relative motion while no constraint
-    is active, confinement to the client's region (the host confines to
-    Live's window).
+    is active in nested Live (on the seat every move is relative motion
+    too, from the session host, since 2026-12-05: XWayland makes X11
+    games' raw mouse input of it), confinement to the client's region
+    (the host confines to Live's window).
   - *Fullscreen.* A window state of the model, `Fullscreen`, beside
     floating, tiled and filled. A client asks with
     `Request::SetFullscreen` (from `xdg_toplevel.set_fullscreen` and

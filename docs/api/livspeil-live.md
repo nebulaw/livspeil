@@ -696,6 +696,8 @@ impl SessionInput {
     pub fn pointer(&self) -> Point;
     /// Translate one Floor message at host time `now`: a key and the text it types, a pointer event, or nothing.
     pub fn event(&mut self, message: &FromSession, now: Duration) -> Vec<InputEvent>;
+    /// The relative motion `message` is for the app under the pointer (`zwp_relative_pointer_v1`): across and down, then before acceleration.
+    pub fn relative(&self, message: &FromSession) -> Option<((f64, f64), (f64, f64))>;
     /// When the held key repeats next, if one is held.
     pub fn next_repeat(&self) -> Option<Duration>;
     /// The repeats due at `now`.

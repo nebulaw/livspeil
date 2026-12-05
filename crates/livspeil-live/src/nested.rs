@@ -23,7 +23,9 @@
 //! focused window's client as [`ToFloor::RelativeMotion`] (winit reports
 //! it before acceleration on Linux, so both values are that), and when
 //! the host lets the pointer go (Live's window lost the focus) the Floor
-//! hears the pointer left, which ends the constraint. Live's own keys work
+//! hears the pointer left, which ends the constraint. On the seat every
+//! other move is relative motion too (the session host sends it): X11
+//! games under XWayland read their raw mouse input from it. Live's own keys work
 //! as ever meanwhile.
 //!
 //! Pictures do not go through the desktop: each committed buffer is put

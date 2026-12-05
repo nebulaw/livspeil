@@ -53,7 +53,7 @@ use livspeil_ui_layout::Size;
 
 use crate::Live;
 use crate::nested::serve;
-use crate::nested::server::ServerOptions;
+use crate::nested::server::{FloorSender, ServerOptions, ToFloor};
 use crate::pictures::Direct;
 use crate::pointer;
 use crate::seat::SeatOptions;
@@ -147,6 +147,7 @@ pub fn run<R: SceneRenderer>(
     app.set_viewport(Size::new(size.0, size.1));
     let mut pacing = Pacing::default();
     let mut st = State {
+        floor: nested.sender(),
         scheduler: FrameScheduler::new(Duration::from_micros(16_667)),
         input: SessionInput::new(Size::new(size.0, size.1)),
         gpu: None,
@@ -324,6 +325,8 @@ pub fn run<R: SceneRenderer>(
 
 /// What the loop keeps between frames.
 struct State {
+    /// The Wayland server, for the apps' relative motion.
+    floor: FloorSender,
     scheduler: FrameScheduler,
     input: SessionInput,
     gpu: Option<SessionGpu>,
@@ -378,6 +381,7 @@ impl State {
         (live, pointer_view): (Model<Live>, Option<EntityId>),
     ) -> Result<(), String> {
         let State {
+            floor,
             scheduler,
             input,
             gpu,
@@ -462,8 +466,19 @@ impl State {
             FromSession::Key(_) | FromSession::Pointer(_) => {
                 // A game may have taken or let go of the pointer since.
                 input.set_grab(app.pointer_grab());
+                let relative = input.relative(&message);
                 for event in input.event(&message, now) {
                     app.dispatch(event);
+                }
+                // Relative motion with every move for the app under the
+                // pointer (after the move, which gives it the pointer);
+                // the Floor drops it over Live's own parts.
+                if let Some(((dx, dy), unaccelerated)) = relative {
+                    floor.send(ToFloor::RelativeMotion {
+                        dx,
+                        dy,
+                        unaccelerated: Some(unaccelerated),
+                    });
                 }
             }
             FromSession::Stopped(reason) => return Err(format!("session stopped: {reason}")),
