@@ -15,9 +15,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 
+use smithay::backend::allocator::dmabuf::{Dmabuf, DmabufFlags};
+use smithay::backend::allocator::format::get_opaque;
 use smithay::backend::allocator::gbm::{GbmBuffer, GbmBufferFlags, GbmDevice};
 use smithay::backend::allocator::{Fourcc, Modifier};
-use smithay::backend::drm::gbm::{GbmFramebuffer, framebuffer_from_bo};
+use smithay::backend::drm::gbm::{GbmFramebuffer, framebuffer_from_bo, framebuffer_from_dmabuf};
 use smithay::backend::drm::{
     DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode, DrmSurface,
     NodeType, PlaneConfig, PlaneState,
@@ -34,7 +36,8 @@ use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 use super::probe::{connector_name, mode_info};
 use super::seat::{Action, SeatInput};
 use super::{
-    Candidate, DmabufPlane, Flips, FromSession, Screen, Step, ToSession, choose_layouts, pick_mode,
+    CLIENT_FRAMEBUFFERS, Candidate, DmabufPlane, Flips, Frame, FromSession, Screen, Step,
+    ToSession, choose_layouts, pick_mode,
 };
 
 /// How to start the session's screen.
@@ -338,6 +341,11 @@ struct Output {
     plane: Vec<(u32, u64)>,
     /// The cursor plane, when the screen has one Live may use.
     cursor: Option<Cursor>,
+    /// Framebuffers of clients' buffers shown as they are, oldest first.
+    clients: Vec<(u64, GbmFramebuffer)>,
+    /// Client buffers Live said are gone, whose framebuffers go once
+    /// nothing shows them.
+    forgotten: Vec<u64>,
     count: usize,
     serial: u64,
     outbox: Outbox,
@@ -516,6 +524,8 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
         refresh_mhz: info.refresh_mhz,
         plane,
         cursor,
+        clients: Vec::new(),
+        forgotten: Vec::new(),
         count: options.buffers.max(2),
         serial: 0,
         outbox,
@@ -601,6 +611,18 @@ impl Output {
                     Err(e) => tracing::warn!("Live presented buffer {} it does not hold", e.0),
                 }
             }
+            ToSession::Scanout {
+                screen,
+                id,
+                plane,
+                size,
+            } => self.scanout(screen, id, plane, size),
+            ToSession::Forget(id) => {
+                if !self.forgotten.contains(&id) {
+                    self.forgotten.push(id);
+                }
+                self.prune();
+            }
             ToSession::CursorImage {
                 pixels,
                 size,
@@ -628,6 +650,107 @@ impl Output {
             }
             ToSession::Shutdown => self.stop = true,
         }
+    }
+
+    /// Live presents client buffer `id` to be shown as it is: make its
+    /// framebuffer the first time, then flip it as a frame. Refused when
+    /// the primary plane does not take it.
+    fn scanout(&mut self, screen: u64, id: u64, plane: DmabufPlane, size: (u32, u32)) {
+        let Some(serial) = self.screen.as_ref().map(|s| s.serial) else {
+            return;
+        };
+        if serial != screen {
+            tracing::debug!("a client buffer for screen {screen}, not the current one");
+            self.outbox.send(FromSession::Refused { screen, id });
+            return;
+        }
+        if !self.clients.iter().any(|(c, _)| *c == id) {
+            match self.client_framebuffer(plane, size) {
+                Ok(fb) => {
+                    tracing::info!(
+                        "direct scanout: client buffer {id} ({size:?}) goes to the screen as it is"
+                    );
+                    self.clients.push((id, fb));
+                    self.prune();
+                }
+                Err(why) => {
+                    tracing::info!("direct scanout of client buffer {id} refused: {why}");
+                    self.outbox.send(FromSession::Refused { screen, id });
+                    return;
+                }
+            }
+        }
+        let steps = self
+            .screen
+            .as_mut()
+            .map(|s| s.flips.present_client(id))
+            .unwrap_or_default();
+        self.steps(steps, None);
+    }
+
+    /// A framebuffer of a client's buffer, if the primary plane takes
+    /// its layout and it is the screen's size.
+    fn client_framebuffer(
+        &self,
+        plane: DmabufPlane,
+        size: (u32, u32),
+    ) -> Result<GbmFramebuffer, String> {
+        if size != self.size {
+            return Err(format!("{size:?}, the screen is {:?}", self.size));
+        }
+        let format = Fourcc::try_from(plane.format).map_err(|e| e.to_string())?;
+        // Shown opaque: an alpha format goes as its opaque twin.
+        let shown = get_opaque(format).unwrap_or(format);
+        if !self.plane.contains(&(shown as u32, plane.modifier)) {
+            return Err(format!(
+                "the primary plane does not take {shown:?} with modifier {:#018x}",
+                plane.modifier
+            ));
+        }
+        let (w, h) = (
+            i32::try_from(size.0).map_err(|e| e.to_string())?,
+            i32::try_from(size.1).map_err(|e| e.to_string())?,
+        );
+        let mut builder = Dmabuf::builder(
+            (w, h),
+            format,
+            Modifier::from(plane.modifier),
+            DmabufFlags::empty(),
+        );
+        builder.add_plane(plane.fd, 0, plane.offset, plane.stride);
+        let dmabuf = builder.build().ok_or("no plane")?;
+        framebuffer_from_dmabuf(&self.drm_fd, &self.gbm, &dmabuf, true, false)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Let go of client framebuffers nothing shows: those forgotten, and
+    /// the oldest past [`CLIENT_FRAMEBUFFERS`]. One on the screen is kept
+    /// (removing it would turn the CRTC off).
+    fn prune(&mut self) {
+        let used = |id: u64| {
+            [self.screen.as_ref(), self.retired.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|s| s.flips.uses_client(id))
+        };
+        let mut keep = Vec::with_capacity(self.clients.len());
+        let mut over = self.clients.len().saturating_sub(CLIENT_FRAMEBUFFERS);
+        for (id, fb) in std::mem::take(&mut self.clients) {
+            if used(id) {
+                keep.push((id, fb));
+            } else if let Some(at) = self.forgotten.iter().position(|f| *f == id) {
+                self.forgotten.swap_remove(at);
+            } else if over > 0 {
+                over -= 1;
+            } else {
+                keep.push((id, fb));
+            }
+        }
+        self.clients = keep;
+        // Forgotten ones never made into framebuffers.
+        let clients = &self.clients;
+        self.forgotten
+            .retain(|f| clients.iter().any(|(c, _)| c == f));
     }
 
     /// The cursor moved or changed: commit it now, or with the next
@@ -774,6 +897,14 @@ impl Output {
     }
 
     fn plane_state<'a>(&self, buffer: &Scanout) -> PlaneState<'a> {
+        self.primary_state(*buffer.fb.as_ref())
+    }
+
+    /// The primary plane showing framebuffer `fb`, the screen's size.
+    fn primary_state<'a>(
+        &self,
+        fb: smithay::reexports::drm::control::framebuffer::Handle,
+    ) -> PlaneState<'a> {
         let (w, h) = self.size;
         let (wi, hi) = (
             i32::try_from(w).unwrap_or(i32::MAX),
@@ -787,7 +918,7 @@ impl Output {
                 transform: Transform::Normal,
                 alpha: 1.0,
                 damage_clips: None,
-                fb: *buffer.fb.as_ref(),
+                fb,
                 fence: None,
             }),
         }
@@ -804,20 +935,62 @@ impl Output {
             match step {
                 Step::Free(buffer) => self.outbox.send(FromSession::Free {
                     screen: serial,
-                    buffer,
+                    frame: Frame::Buffer(buffer),
                 }),
-                Step::Shown(buffer) => {
-                    self.retired = None;
-                    let (sequence, time) = vblank.map_or((0, None), |m| {
-                        let time = match m.time {
-                            DrmEventTime::Monotonic(d) => Some(d),
-                            DrmEventTime::Realtime(_) => None,
-                        };
-                        (m.sequence, time)
+                Step::FreeClient(id) => {
+                    self.outbox.send(FromSession::Free {
+                        screen: serial,
+                        frame: Frame::Client(id),
                     });
+                    self.prune();
+                }
+                Step::Refused(id) => {
+                    self.outbox
+                        .send(FromSession::Refused { screen: serial, id });
+                    self.prune();
+                }
+                Step::ShownClient(id) => {
+                    self.retired = None;
+                    let (sequence, time) = vblank_of(vblank);
                     self.outbox.send(FromSession::Shown {
                         screen: serial,
-                        buffer,
+                        frame: Frame::Client(id),
+                        sequence,
+                        time,
+                    });
+                }
+                Step::FlipClient { id, modeset } => {
+                    let Some(fb) = self
+                        .clients
+                        .iter()
+                        .find(|(c, _)| *c == id)
+                        .map(|(_, fb)| *fb.as_ref())
+                    else {
+                        if let Some(s) = self.screen.as_mut() {
+                            queue.extend(s.flips.failed_client(id, modeset));
+                        }
+                        continue;
+                    };
+                    let planes = std::iter::once(self.primary_state(fb))
+                        .chain(self.cursor.as_ref().map(Cursor::state));
+                    let done = if modeset {
+                        self.surface.commit(planes, true)
+                    } else {
+                        self.surface.page_flip(planes, true)
+                    };
+                    if let Err(e) = done {
+                        tracing::info!("direct scanout of client buffer {id} refused: {e}");
+                        if let Some(s) = self.screen.as_mut() {
+                            queue.extend(s.flips.failed_client(id, modeset));
+                        }
+                    }
+                }
+                Step::Shown(buffer) => {
+                    self.retired = None;
+                    let (sequence, time) = vblank_of(vblank);
+                    self.outbox.send(FromSession::Shown {
+                        screen: serial,
+                        frame: Frame::Buffer(buffer),
                         sequence,
                         time,
                     });
@@ -929,4 +1102,15 @@ impl Output {
         self.outbox.send(FromSession::Stopped(why));
         self.stop = true;
     }
+}
+
+/// The vblank's number and time (monotonic), when there was one.
+fn vblank_of(vblank: Option<&DrmEventMetadata>) -> (u32, Option<std::time::Duration>) {
+    vblank.map_or((0, None), |m| {
+        let time = match m.time {
+            DrmEventTime::Monotonic(d) => Some(d),
+            DrmEventTime::Realtime(_) => None,
+        };
+        (m.sequence, time)
+    })
 }

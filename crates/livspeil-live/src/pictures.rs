@@ -16,6 +16,11 @@
 //! [`Store`] is what the Floor's messages fill, on the UI thread;
 //! [`Pictures`] is the host's [`SurfaceSource`], which uploads, imports and
 //! answers each frame.
+//!
+//! On the seat a window's GPU buffer can also go to the screen as it is
+//! (direct scanout, [`Pictures::scanout`]): then the screen holds it too,
+//! and a commit of it goes back to its client only once the screen let
+//! go of it ([`Pictures::off_screen`]) as well.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -334,6 +339,73 @@ struct Imported {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     opaque: bool,
+    /// Its plane and size, to show it on the screen as it is.
+    scan: Option<(DmabufPlane, (u32, u32))>,
+}
+
+/// The GPU buffers the screen holds (shown as they are, or about to
+/// be), and the commits of them a window is done with, given back only
+/// once the screen lets go.
+#[derive(Debug, Default)]
+struct ScreenHolds {
+    on: HashSet<u64>,
+    /// The last commit of each buffer held, to give back after.
+    after: HashMap<u64, u64>,
+    /// Buffers the screen would not show as they are.
+    refused: HashSet<u64>,
+}
+
+impl ScreenHolds {
+    fn hold(&mut self, id: u64) {
+        self.on.insert(id);
+    }
+
+    fn holds(&self, id: u64) -> bool {
+        self.on.contains(&id)
+    }
+
+    fn held(&self) -> Vec<u64> {
+        self.on.iter().copied().collect()
+    }
+
+    /// Commits of `id` up to `upto` are done with: kept for later (true)
+    /// while the screen holds it, else to give back now (false).
+    fn keep(&mut self, id: u64, upto: u64) -> bool {
+        if !self.on.contains(&id) {
+            return false;
+        }
+        let last = self.after.entry(id).or_insert(upto);
+        *last = (*last).max(upto);
+        true
+    }
+
+    /// The screen let go of `id` (`refused`: it would not show it): the
+    /// last commit kept for it, to give back now.
+    fn let_go(&mut self, id: u64, refused: bool) -> Option<u64> {
+        self.on.remove(&id);
+        if refused {
+            self.refused.insert(id);
+        }
+        self.after.remove(&id)
+    }
+}
+
+/// What [`Pictures::scanout`] makes of a window that is the whole screen.
+#[derive(Debug)]
+pub enum Direct {
+    /// Show this buffer as it is: the screen holds it until it lets go
+    /// ([`Pictures::off_screen`]).
+    Present {
+        /// The buffer's number.
+        id: u64,
+        /// Its plane (a copy of the file).
+        plane: DmabufPlane,
+        /// Its size in pixels.
+        size: (u32, u32),
+    },
+    /// The screen shows (or is about to show) this window's buffer
+    /// already: nothing to do.
+    Showing,
 }
 
 /// Draws the pictures of Wayland windows for the host. A shared-memory
@@ -352,6 +424,13 @@ pub struct Pictures {
     forgotten: HashSet<u64>,
     /// GPU buffers that failed to import (said once).
     refused: HashSet<u64>,
+    /// GPU buffers the screen holds, and those it would not show.
+    screen: ScreenHolds,
+    /// GPU buffers ever offered to the screen.
+    offered: HashSet<u64>,
+    /// Of those, the ones their clients destroyed, for the screen to let
+    /// go of ([`Pictures::take_gone_scanouts`]).
+    gone_scanouts: Vec<u64>,
 }
 
 impl std::fmt::Debug for Pictures {
@@ -380,6 +459,110 @@ impl Pictures {
             imported: HashMap::new(),
             forgotten: HashSet::new(),
             refused: HashSet::new(),
+            screen: ScreenHolds::default(),
+            offered: HashSet::new(),
+            gone_scanouts: Vec::new(),
+        }
+    }
+
+    /// Show `surface`'s GPU buffer on the screen as it is, if it can be:
+    /// its newest buffer (taken now, as a frame would), opaque, shown
+    /// whole, `size` pixels, and not refused by the screen before. `None`
+    /// when it cannot (a shared-memory picture, a buffer cut by its
+    /// window, another size): draw the frame instead.
+    pub fn scanout(
+        &mut self,
+        surface: livspeil_ui_core::SurfaceId,
+        size: (u32, u32),
+    ) -> Option<Direct> {
+        self.tidy();
+        let window = WindowId(surface.0);
+        let gpu = {
+            let mut store = self.store.borrow_mut();
+            if !store.has(window) || store.waiting(window).is_some() {
+                return None;
+            }
+            store.take_gpu(window)
+        };
+        if let Some(buffer) = &gpu {
+            self.show_gpu(window, buffer);
+        }
+        let id = self.store.borrow().shows_gpu(window)?;
+        if self.screen.holds(id) {
+            return Some(Direct::Showing);
+        }
+        if self.screen.refused.contains(&id) {
+            return None;
+        }
+        let imported = self.imported.get(&id)?;
+        let (plane, at) = imported.scan.as_ref()?;
+        if !imported.opaque || *at != size {
+            return None;
+        }
+        let fd = plane.fd.try_clone().ok()?;
+        self.screen.hold(id);
+        self.offered.insert(id);
+        Some(Direct::Present {
+            id,
+            plane: DmabufPlane {
+                fd,
+                format: plane.format,
+                modifier: plane.modifier,
+                offset: plane.offset,
+                stride: plane.stride,
+            },
+            size,
+        })
+    }
+
+    /// The screen let go of buffer `id` (another frame replaced it, or
+    /// the session paused), or `refused` to show it as it is (it is
+    /// drawn from now on). Its commits the window is done with go back
+    /// to its client.
+    pub fn off_screen(&mut self, id: u64, refused: bool) {
+        if let Some(upto) = self.screen.let_go(id, refused) {
+            self.release_after_gpu(id, upto);
+        }
+    }
+
+    /// A new screen: the old one let go of every buffer it held (it
+    /// is gone with its flips).
+    pub fn all_off_screen(&mut self) {
+        for id in self.screen.held() {
+            self.off_screen(id, false);
+        }
+    }
+
+    /// Buffers offered to the screen that their clients destroyed since
+    /// the last call: the screen may let go of their framebuffers.
+    pub fn take_gone_scanouts(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.gone_scanouts)
+    }
+
+    /// Windows gone and buffers destroyed: let go of what they held.
+    fn tidy(&mut self) {
+        let (gone, forgotten) = {
+            let mut store = self.store.borrow_mut();
+            (store.take_gone(), store.take_forgotten())
+        };
+        for w in gone {
+            self.textures.remove(&w);
+            let shown = self.store.borrow_mut().showing.remove(&w);
+            if let Some((id, commit)) = shown {
+                self.release_after_gpu(id, commit);
+            }
+        }
+        for id in forgotten {
+            if self.offered.remove(&id) {
+                self.gone_scanouts.push(id);
+                self.screen.refused.remove(&id);
+            }
+            let shown = self.store.borrow().showing.values().any(|&(s, _)| s == id);
+            if shown {
+                self.forgotten.insert(id);
+            } else {
+                self.imported.remove(&id);
+            }
         }
     }
 
@@ -518,6 +701,10 @@ impl Pictures {
     /// drew it, a copy from it) is done; let go of its texture if its
     /// client destroyed it.
     fn release_after_gpu(&mut self, id: u64, upto: u64) {
+        if self.screen.keep(id, upto) {
+            // The screen shows it as it is: once it lets go.
+            return;
+        }
         self.store.borrow().release(id, upto);
         if self.forgotten.remove(&id) {
             self.imported.remove(&id);
@@ -541,6 +728,19 @@ impl Pictures {
                 self.store.borrow().send(ToFloor::Resend(window));
                 return;
             };
+            // A copy of the plane, to show it on the screen as it is.
+            let scan = plane.fd.try_clone().ok().map(|fd| {
+                (
+                    DmabufPlane {
+                        fd,
+                        format: plane.format,
+                        modifier: plane.modifier,
+                        offset: plane.offset,
+                        stride: plane.stride,
+                    },
+                    buffer.size,
+                )
+            });
             let dmabuf = Dmabuf {
                 fd: plane.fd,
                 format: plane.format,
@@ -561,6 +761,7 @@ impl Pictures {
                             texture: imported.texture,
                             view,
                             opaque: imported.opaque,
+                            scan,
                         },
                     );
                 }
@@ -688,25 +889,7 @@ impl SurfaceSource for Pictures {
         // Windows gone and buffers destroyed first: the host asks only
         // for windows still laid out (a closed one during its close
         // animation), so the last window closed lets go too.
-        let (gone, forgotten) = {
-            let mut store = self.store.borrow_mut();
-            (store.take_gone(), store.take_forgotten())
-        };
-        for w in gone {
-            self.textures.remove(&w);
-            let shown = self.store.borrow_mut().showing.remove(&w);
-            if let Some((id, commit)) = shown {
-                self.release_after_gpu(id, commit);
-            }
-        }
-        for id in forgotten {
-            let shown = self.store.borrow().showing.values().any(|&(s, _)| s == id);
-            if shown {
-                self.forgotten.insert(id);
-            } else {
-                self.imported.remove(&id);
-            }
-        }
+        self.tidy();
         let (fresh, gpu) = {
             let mut store = self.store.borrow_mut();
             if !store.has(window) {
@@ -741,7 +924,29 @@ impl SurfaceSource for Pictures {
 
 #[cfg(test)]
 mod tests {
-    use super::Upload;
+    use super::{ScreenHolds, Upload};
+
+    #[test]
+    fn a_buffer_on_the_screen_goes_back_only_once_the_screen_lets_go() {
+        let mut s = ScreenHolds::default();
+        // Not on the screen: given back at once.
+        assert!(!s.keep(1, 3));
+        s.hold(1);
+        assert!(s.holds(1));
+        // Replaced in its window twice while shown: kept, the last commit.
+        assert!(s.keep(1, 3));
+        assert!(s.keep(1, 5));
+        assert!(s.keep(1, 4));
+        assert!(!s.keep(2, 1), "another buffer is not held");
+        assert_eq!(s.let_go(1, false), Some(5));
+        assert!(!s.holds(1));
+        assert!(!s.keep(1, 6), "let go: at once again");
+        // Let go while its window still shows it: nothing to give back.
+        s.hold(2);
+        assert_eq!(s.let_go(2, true), None);
+        assert!(s.refused.contains(&2));
+        assert_eq!(s.held(), Vec::<u64>::new());
+    }
     use livspeil_floor::server::Area;
 
     #[test]

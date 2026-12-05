@@ -1306,23 +1306,30 @@ pub enum FromSession {
     },
     /// The screen is ready: its buffers are lent to Live, all of them Live's to draw into until presented.
     Screen(Screen),
-    /// Buffer `buffer` of screen `screen` is on the screen since vblank `sequence`, at `time` (`CLOCK_MONOTONIC`, when the driver gives it).
+    /// `frame` of screen `screen` is on the screen since vblank `sequence`, at `time` (`CLOCK_MONOTONIC`, when the driver gives it).
     Shown {
         /// The screen's number.
         screen: u64,
-        /// The buffer.
-        buffer: usize,
+        /// What is shown: a buffer of the screen's or a client's.
+        frame: Frame,
         /// The vblank's number (the CRTC's counter).
         sequence: u32,
         /// When it happened, on the monotonic clock.
         time: Option<Duration>,
     },
-    /// Buffer `buffer` of screen `screen` is Live's again: nothing shows it, or it was presented and dropped unshown.
+    /// `frame` of screen `screen` is Live's again: nothing shows it, or it was presented and dropped unshown.
     Free {
         /// The screen's number.
         screen: u64,
-        /// The buffer.
-        buffer: usize,
+        /// The buffer of the screen's or the client's.
+        frame: Frame,
+    },
+    /// Client buffer `id`, presented with [`ToSession::Scanout`], cannot be shown as it is (its layout, size or the driver): it is Live's again, and Live draws it into its frames instead.
+    Refused {
+        /// The screen's number.
+        screen: u64,
+        /// The client buffer.
+        id: u64,
     },
     /// The session paused (a VT switch away): every buffer is Live's and nothing is shown until [`FromSession::Resumed`].
     Paused,
@@ -1376,6 +1383,19 @@ pub enum ToSession {
         /// The buffer.
         buffer: usize,
     },
+    /// Show client buffer `id` as it is, the whole screen, in place of a frame of Live's (direct scanout): presented as [`ToSession::Present`] presents a buffer, and Live's until it is [`FromSession::Free`] (or [`FromSession::Refused`]).
+    Scanout {
+        /// The screen's number.
+        screen: u64,
+        /// The client buffer, numbered by Live.
+        id: u64,
+        /// Its plane.
+        plane: DmabufPlane,
+        /// Its width and height.
+        size: (u32, u32),
+    },
+    /// Client buffer `id` is gone: its framebuffer may go once the screen no longer shows it.
+    Forget(u64),
     /// The pointer's picture for the cursor plane: `size` pixels (the plane's, [`Screen::cursor`]) in ARGB8888 (B, G, R, A bytes, premultiplied), row by row, the pointer's tip at `hotspot`.
     CursorImage {
         /// The pixels.
@@ -1390,6 +1410,9 @@ pub enum ToSession {
     /// Give the screen up and stop.
     Shutdown,
 }
+
+/// The most client framebuffers the Floor keeps for direct scanout: a client's swapchain is two to four buffers; more are let go, oldest first, once nothing shows them.
+pub const CLIENT_FRAMEBUFFERS: usize = 8;
 
 /// A mode's refresh in millihertz, from its pixel clock (kHz), totals and flags, as the kernel computes it (`drm_mode_vrefresh`, rounded to the nearest millihertz instead of hertz).
 pub fn refresh_mhz(
@@ -1472,6 +1495,28 @@ pub enum Step {
     Shown(usize),
     /// Commit the cursor plane alone (it moved or changed, and no flip is coming to carry it), with an event.
     Cursor,
+    /// Put client buffer `id` on the screen as [`Step::Flip`] does.
+    FlipClient {
+        /// The client buffer, as Live names it.
+        id: u64,
+        /// Set the mode with it.
+        modeset: bool,
+    },
+    /// Client buffer `id` is off the screen: tell Live (it gives it back to its client).
+    FreeClient(u64),
+    /// Client buffer `id` is on the screen now: tell Live.
+    ShownClient(u64),
+    /// The driver refused to show client buffer `id`: tell Live, which draws it instead.
+    Refused(u64),
+}
+
+/// What the screen shows, or is about to: one of its buffers, or a client's buffer as it is (direct scanout).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Frame {
+    /// The screen's buffer, by its place in [`Screen::buffers`].
+    Buffer(usize),
+    /// A client's buffer, by the number Live gave it ([`ToSession::Scanout`]).
+    Client(u64),
 }
 
 /// The scanout buffers of one screen: which Live holds, which waits, which flips and which is shown, and the cursor's commits.
@@ -1482,19 +1527,25 @@ impl Flips {
     pub fn new(count: usize) -> Flips;
     /// Where `buffer` is.
     pub fn held(&self, buffer: usize) -> Option<Held>;
+    /// Whether client buffer `id` waits, flips or is shown: the Floor keeps its framebuffer while it does.
+    pub fn uses_client(&self, id: u64) -> bool;
     /// Whether the session is active (not paused).
     pub fn active(&self) -> bool;
     /// The cursor moved or changed.
     pub fn cursor_changed(&mut self) -> Vec<Step>;
-    /// The driver refused a cursor-only commit: it is dropped (the next change tries again), and a waiting buffer flips.
+    /// The driver refused a cursor-only commit: it is dropped (the next change tries again), and a waiting frame flips.
     pub fn cursor_failed(&mut self) -> Vec<Step>;
     /// Live presents `buffer`.
     pub fn present(&mut self, buffer: usize) -> Result<Vec<Step>, NotLive>;
+    /// Live presents client buffer `id` to be shown as it is: as [`Flips::present`].
+    pub fn present_client(&mut self, id: u64) -> Vec<Step>;
     /// The commit in flight ended (its vblank came).
     pub fn flipped(&mut self) -> Vec<Step>;
-    /// The driver refused the flip of `buffer` (a `Step::Flip` with `modeset`): it goes back to Live, the mode is set again with the next flip when it was a modeset, and a waiting buffer flips.
+    /// The driver refused the flip of `buffer` (a `Step::Flip` with `modeset`): it goes back to Live, the mode is set again with the next flip when it was a modeset, and a waiting frame flips.
     pub fn failed(&mut self, buffer: usize, modeset: bool) -> Vec<Step>;
-    /// The session paused: every buffer is Live's (each one Live did not hold is freed), and the next flip sets the mode.
+    /// The driver refused to show client buffer `id` (a [`Step::FlipClient`], or its framebuffer could not be made): as [`Flips::failed`], and Live is told it was refused rather than that it is free.
+    pub fn failed_client(&mut self, id: u64, modeset: bool) -> Vec<Step>;
+    /// The session paused: every frame goes back to Live (each one Live did not hold is freed), and the next flip sets the mode.
     pub fn pause(&mut self) -> Vec<Step>;
     /// The session is active again.
     pub fn resume(&mut self);

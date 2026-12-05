@@ -19,6 +19,9 @@
 //! [`DamageHistory`] adds frames up for a host that draws into one of
 //! several buffers: a buffer drawn `age` frames ago needs the damage of
 //! those frames.
+//!
+//! [`covering_surface`] finds a frame that is one picture and nothing
+//! else, which a host may show as it is (direct scanout).
 
 use std::collections::{HashMap, VecDeque};
 
@@ -243,6 +246,47 @@ impl DamageHistory {
 }
 
 /// The scene's items, with their state and bounds.
+/// The picture that is all `scene` shows within `viewport`, if one is:
+/// drawn last of everything visible there, exactly over the viewport
+/// (within a hundredth of a pixel), with no rounded corners, no
+/// transform other than a move, fully opaque, and not clipped. Whatever
+/// is drawn before it is hidden as long as the picture itself is opaque,
+/// which the host knows. A host may then show the picture's buffer as it
+/// is instead of drawing the frame (direct scanout).
+#[must_use]
+pub fn covering_surface(scene: &Scene, viewport: Size) -> Option<SurfaceId> {
+    let view = Rect::new(0.0, 0.0, viewport.width, viewport.height);
+    let items = items(scene);
+    let last = items
+        .iter()
+        .rev()
+        .find(|i| i.bounds.and_then(|b| b.intersection(&view)).is_some())?;
+    let PaintCmd::Surface(s) = &last.cmd else {
+        return None;
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+    let at = last.transform.apply_rect(&s.rect);
+    let exact = near(at.x, 0.0)
+        && near(at.y, 0.0)
+        && near(at.width, viewport.width)
+        && near(at.height, viewport.height)
+        // A move only: the rectangle's size is kept.
+        && near(s.rect.width, at.width)
+        && near(s.rect.height, at.height);
+    let round = [
+        s.radii.top_left,
+        s.radii.top_right,
+        s.radii.bottom_right,
+        s.radii.bottom_left,
+    ]
+    .iter()
+    .any(|r| *r > 0.0);
+    let clipped = last.clip.is_some_and(|c| {
+        !(c.x <= 0.0 && c.y <= 0.0 && c.right() >= viewport.width && c.bottom() >= viewport.height)
+    });
+    (exact && !round && !clipped && last.opacity >= 1.0).then_some(s.surface)
+}
+
 fn items(scene: &Scene) -> Vec<Item> {
     #[derive(Clone, Copy)]
     struct State {
@@ -508,6 +552,70 @@ mod tests {
         assert_eq!(r.len(), 2);
         assert!(r.contains(&Rect::new(699.0, 0.0, 12.0, 11.0)));
         assert!(r.contains(&Rect::new(9.0, 699.0, 12.0, 12.0)));
+    }
+
+    #[test]
+    fn a_picture_over_the_whole_viewport_and_nothing_on_it_covers() {
+        let pic = |rect: Rect, radius: f32| {
+            PaintCmd::Surface(SurfaceRun {
+                element: ElementId(7),
+                rect,
+                radii: Corners::all(radius),
+                surface: SurfaceId(9),
+                placeholder: Color::srgb(0.0, 0.0, 0.0, 1.0),
+            })
+        };
+        let full = Rect::new(0.0, 0.0, VIEW.width, VIEW.height);
+        let under = quad(1, Rect::new(0.0, 0.0, 300.0, 300.0), 0.1);
+        let covers = |cmds: Vec<PaintCmd>| covering_surface(&scene(cmds), VIEW);
+        // Over a quad: it covers; a quad over it, or off the viewport
+        // after it, changes that only when it shows.
+        assert_eq!(
+            covers(vec![under.clone(), pic(full, 0.0)]),
+            Some(SurfaceId(9))
+        );
+        assert_eq!(covers(vec![pic(full, 0.0), under.clone()]), None);
+        let off = quad(2, Rect::new(2000.0, 0.0, 10.0, 10.0), 0.2);
+        assert_eq!(covers(vec![pic(full, 0.0), off]), Some(SurfaceId(9)));
+        // Not the whole viewport, rounded, faded, scaled, clipped: no.
+        assert_eq!(
+            covers(vec![pic(Rect::new(0.0, 0.0, 999.0, 800.0), 0.0)]),
+            None
+        );
+        assert_eq!(covers(vec![pic(full, 8.0)]), None);
+        let wrapped = |push: PaintCmd, pop: PaintCmd| covers(vec![push, pic(full, 0.0), pop]);
+        assert_eq!(
+            wrapped(PaintCmd::PushOpacity(0.5), PaintCmd::PopOpacity),
+            None
+        );
+        assert_eq!(
+            wrapped(
+                PaintCmd::PushTransform(Transform2D::scale(1.01, 1.01)),
+                PaintCmd::PopTransform
+            ),
+            None
+        );
+        assert_eq!(
+            wrapped(
+                PaintCmd::PushClip {
+                    rect: Rect::new(0.0, 0.0, 500.0, 800.0),
+                    radii: Corners::default(),
+                },
+                PaintCmd::PopClip
+            ),
+            None
+        );
+        // Moved into place: it covers.
+        assert_eq!(
+            covers(vec![
+                PaintCmd::PushTransform(Transform2D::translate(livspeil_ui_layout::Vec2::new(
+                    -10.0, 0.0
+                ))),
+                pic(Rect::new(10.0, 0.0, VIEW.width, VIEW.height), 0.0),
+                PaintCmd::PopTransform,
+            ]),
+            Some(SurfaceId(9))
+        );
     }
 
     #[test]

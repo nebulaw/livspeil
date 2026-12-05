@@ -23,7 +23,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use livspeil_floor::session::{FromSession, Screen, ToSession};
+use livspeil_floor::session::{DmabufPlane, Frame, FromSession, Screen, ToSession};
 use livspeil_gpu_interop::{Dmabuf, ImportError, dmabuf_support, import_target};
 use livspeil_ui_host_winit::{RenderTarget, wgpu};
 
@@ -45,8 +45,8 @@ pub fn targets(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Option<ToSessi
 /// A frame on the screen: when to draw the next from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown {
-    /// The buffer shown.
-    pub buffer: usize,
+    /// What is shown: a buffer of the screen's, or a client's.
+    pub frame: Frame,
     /// The vblank's number.
     pub sequence: u32,
     /// Its time on the monotonic clock, when the driver gives it.
@@ -162,15 +162,18 @@ impl SessionScreen {
         match message {
             FromSession::Shown {
                 screen,
-                buffer,
+                frame,
                 sequence,
                 time,
             } if *screen == self.serial => Some(Shown {
-                buffer: *buffer,
+                frame: *frame,
                 sequence: *sequence,
                 time: *time,
             }),
-            FromSession::Free { screen, buffer } if *screen == self.serial => {
+            FromSession::Free {
+                screen,
+                frame: Frame::Buffer(buffer),
+            } if *screen == self.serial => {
                 if let Some(t) = self.targets.get_mut(*buffer) {
                     t.held = true;
                 }
@@ -189,6 +192,29 @@ impl SessionScreen {
             }
             _ => None,
         }
+    }
+
+    /// Show client buffer `id` (`plane`, `size` pixels) as it is in
+    /// place of a frame (direct scanout): presented now (the client's
+    /// GPU work is done before Live gets a buffer). Nothing while the
+    /// session is paused.
+    pub fn scanout(&self, id: u64, plane: DmabufPlane, size: (u32, u32)) -> bool {
+        if self.paused {
+            return false;
+        }
+        (self.send)(ToSession::Scanout {
+            screen: self.serial,
+            id,
+            plane,
+            size,
+        });
+        true
+    }
+
+    /// Client buffer `id` is gone: the Floor may let go of what it made
+    /// of it.
+    pub fn forget(&self, id: u64) {
+        (self.send)(ToSession::Forget(id));
     }
 
     /// Draw a frame into a buffer Live holds with `draw` (it gets the

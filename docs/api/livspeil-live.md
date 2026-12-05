@@ -374,6 +374,18 @@ pub struct Pictures { /* private fields */ }
 impl Pictures {
     /// Whether `surface` has a new picture waiting (its client drew since the last frame took one): where it shows is damaged.
     pub fn changed(&self, surface: livspeil_ui_core::SurfaceId) -> bool;
+    /// Show `surface`'s GPU buffer on the screen as it is, if it can be: its newest buffer (taken now, as a frame would), opaque, shown whole, `size` pixels, and not refused by the screen before.
+    pub fn scanout(
+        &mut self,
+        surface: livspeil_ui_core::SurfaceId,
+        size: (u32, u32),
+    ) -> Option<Direct>;
+    /// The screen let go of buffer `id` (another frame replaced it, or the session paused), or `refused` to show it as it is (it is drawn from now on).
+    pub fn off_screen(&mut self, id: u64, refused: bool);
+    /// A new screen: the old one let go of every buffer it held (it is gone with its flips).
+    pub fn all_off_screen(&mut self);
+    /// Buffers offered to the screen that their clients destroyed since the last call: the screen may let go of their framebuffers.
+    pub fn take_gone_scanouts(&mut self) -> Vec<u64>;
 }
 // impl Debug, SurfaceSource
 
@@ -569,8 +581,8 @@ pub fn targets(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Option<ToSessi
 /// A frame on the screen: when to draw the next from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown {
-    /// The buffer shown.
-    pub buffer: usize,
+    /// What is shown: a buffer of the screen's, or a client's.
+    pub frame: Frame,
     /// The vblank's number.
     pub sequence: u32,
     /// Its time on the monotonic clock, when the driver gives it.
@@ -596,6 +608,10 @@ impl SessionScreen {
     pub fn free_buffer(&self) -> Option<usize>;
     /// Take in a message of the Floor's.
     pub fn message(&mut self, message: &FromSession) -> Option<Shown>;
+    /// Show client buffer `id` (`plane`, `size` pixels) as it is in place of a frame (direct scanout): presented now (the client's GPU work is done before Live gets a buffer).
+    pub fn scanout(&self, id: u64, plane: DmabufPlane, size: (u32, u32)) -> bool;
+    /// Client buffer `id` is gone: the Floor may let go of what it made of it.
+    pub fn forget(&self, id: u64);
     /// Draw a frame into a buffer Live holds with `draw` (it gets the buffer as a [`RenderTarget`] at `scale` and must draw all of it and submit its work), then present it: "present" goes to the Floor once the GPU finished the work submitted to `q...
     pub fn render<E>(
         &mut self,
