@@ -86,6 +86,8 @@ pub struct Store {
     frames: HashMap<WindowId, SurfaceFrame>,
     /// Last composed SHM content for parts that may be kept by a later frame.
     frame_parts: HashMap<WindowId, HashMap<SurfacePartId, Picture>>,
+    /// Last layout metadata used to invalidate moved or removed parts.
+    frame_layouts: HashMap<WindowId, HashMap<SurfacePartId, PartLayout>>,
     /// Planes of GPU buffers not imported yet, by buffer number.
     planes: HashMap<u64, DmabufPlane>,
     /// The GPU buffer each window shows as it is (not copied): its
@@ -115,6 +117,7 @@ impl Store {
             gpu: HashMap::new(),
             frames: HashMap::new(),
             frame_parts: HashMap::new(),
+            frame_layouts: HashMap::new(),
             planes: HashMap::new(),
             showing: HashMap::new(),
             queue: None,
@@ -307,6 +310,7 @@ impl Store {
     /// mixed frame returns `None` without changing the cached parts.
     fn compose_shm_frame(&mut self, window: WindowId, frame: &SurfaceFrame) -> Option<Picture> {
         let mut parts = self.frame_parts.get(&window).cloned().unwrap_or_default();
+        let previous_layouts = self.frame_layouts.get(&window).cloned().unwrap_or_default();
         for part in &frame.parts {
             match &part.content {
                 SurfaceContent::Picture(picture) => {
@@ -324,24 +328,49 @@ impl Store {
         let mut composed = Picture::new(root.width, root.height);
         composed.logical = root.logical;
         composed.opaque = root.opaque;
+        let scale_x = if root.logical.0 == 0 {
+            1.0
+        } else {
+            f64::from(root.width) / f64::from(root.logical.0)
+        };
+        let scale_y = if root.logical.1 == 0 {
+            1.0
+        } else {
+            f64::from(root.height) / f64::from(root.logical.1)
+        };
+        let mut layouts = HashMap::with_capacity(frame.parts.len());
+        let mut changed = Area::EMPTY;
         for part in &frame.parts {
             let picture = parts.get(&part.id)?;
-            let scale_x = if root.logical.0 == 0 {
-                1.0
-            } else {
-                f64::from(root.width) / f64::from(root.logical.0)
-            };
-            let scale_y = if root.logical.1 == 0 {
-                1.0
-            } else {
-                f64::from(root.height) / f64::from(root.logical.1)
-            };
             let x = (f64::from(part.offset.0) * scale_x).round() as i64;
             let y = (f64::from(part.offset.1) * scale_y).round() as i64;
+            let layout = PartLayout {
+                x,
+                y,
+                width: picture.width,
+                height: picture.height,
+                opaque: picture.opaque,
+            };
+            let part_changed = matches!(&part.content, SurfaceContent::Picture(p) if !p.changed.is_empty())
+                || previous_layouts.get(&part.id) != Some(&layout);
+            if part_changed {
+                changed = changed
+                    .union(layout_area(layout, root.width, root.height))
+                    .union(previous_layouts.get(&part.id).map_or(Area::EMPTY, |old| {
+                        layout_area(*old, root.width, root.height)
+                    }));
+            }
+            layouts.insert(part.id, layout);
             blend_picture(&mut composed, picture, x, y);
         }
-        composed.changed = composed.whole();
+        for (id, old) in &previous_layouts {
+            if !layouts.contains_key(id) {
+                changed = changed.union(layout_area(*old, root.width, root.height));
+            }
+        }
+        composed.changed = changed;
         self.frame_parts.insert(window, parts);
+        self.frame_layouts.insert(window, layouts);
         Some(composed)
     }
 
@@ -365,6 +394,7 @@ impl Store {
         self.surfaces.remove(&window);
         self.fresh.remove(&window);
         self.frame_parts.remove(&window);
+        self.frame_layouts.remove(&window);
         if let Some(frame) = self.frames.remove(&window) {
             self.send(ToFloor::SurfaceFrameDone { window, frame });
         }
@@ -426,6 +456,15 @@ impl Store {
 }
 
 /// A window's texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PartLayout {
+    x: i64,
+    y: i64,
+    width: u32,
+    height: u32,
+    opaque: bool,
+}
+
 struct Texture {
     view: wgpu::TextureView,
     size: (u32, u32),
@@ -794,6 +833,28 @@ impl Upload {
 /// Alpha-composite one premultiplied BGRA picture into `destination`.
 /// Coordinates outside the destination are clipped without indexing before
 /// bounds are checked; subsurfaces may legitimately have negative offsets.
+fn layout_area(layout: PartLayout, width: u32, height: u32) -> Area {
+    let x0 = layout.x.clamp(0, i64::from(width));
+    let y0 = layout.y.clamp(0, i64::from(height));
+    let x1 = layout
+        .x
+        .saturating_add(i64::from(layout.width))
+        .clamp(0, i64::from(width));
+    let y1 = layout
+        .y
+        .saturating_add(i64::from(layout.height))
+        .clamp(0, i64::from(height));
+    if x1 <= x0 || y1 <= y0 {
+        return Area::EMPTY;
+    }
+    Area {
+        x: u32::try_from(x0).unwrap_or(0),
+        y: u32::try_from(y0).unwrap_or(0),
+        width: u32::try_from(x1 - x0).unwrap_or(0),
+        height: u32::try_from(y1 - y0).unwrap_or(0),
+    }
+}
+
 fn blend_picture(destination: &mut Picture, source: &Picture, x: i64, y: i64) {
     let dst_width = i64::from(destination.width);
     let dst_height = i64::from(destination.height);
@@ -1070,8 +1131,8 @@ impl SurfaceSource for Pictures {
 
 #[cfg(test)]
 mod tests {
-    use super::{ScreenHolds, Upload, blend_picture};
-    use livspeil_floor::server::Picture;
+    use super::{PartLayout, ScreenHolds, Upload, blend_picture, layout_area};
+    use livspeil_floor::server::{Area, Picture};
 
     #[test]
     fn a_buffer_on_the_screen_goes_back_only_once_the_screen_lets_go() {
@@ -1094,8 +1155,6 @@ mod tests {
         assert!(s.refused.contains(&2));
         assert_eq!(s.held(), Vec::<u64>::new());
     }
-    use livspeil_floor::server::Area;
-
     #[test]
     fn only_what_changed_is_uploaded_from_where_it_is() {
         let area = Area {
@@ -1142,5 +1201,25 @@ mod tests {
         ];
         blend_picture(&mut destination, &source, -1, -1);
         assert_eq!(&destination.pixels[0..4], &[100, 110, 120, 255]);
+    }
+
+    #[test]
+    fn surface_part_damage_is_clipped_to_the_composed_picture() {
+        let layout = PartLayout {
+            x: -3,
+            y: 2,
+            width: 8,
+            height: 5,
+            opaque: false,
+        };
+        assert_eq!(
+            layout_area(layout, 4, 4),
+            Area {
+                x: 0,
+                y: 2,
+                width: 4,
+                height: 2,
+            }
+        );
     }
 }
