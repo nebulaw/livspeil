@@ -2117,6 +2117,7 @@ dependencies = [
  "livspeil-graph",
  "livspeil-node-api",
  "livspeil-nodes-core",
+ "livspeil-release",
  "livspeil-script",
  "livspeil-testkit",
  "livspeil-wasm-host",
@@ -2231,6 +2232,7 @@ dependencies = [
  "livspeil-desk",
  "livspeil-floor",
  "livspeil-gpu-interop",
+ "livspeil-release",
  "livspeil-ui-core",
  "livspeil-ui-host-winit",
  "livspeil-ui-layout",
@@ -2242,6 +2244,7 @@ dependencies = [
  "livspeil-ui-widgets",
  "pollster",
  "smithay-client-toolkit",
+ "tempfile",
  "toml",
  "wayland-client",
  "x11rb",
@@ -2275,6 +2278,14 @@ dependencies = [
  "livspeil-testkit",
  "proptest",
  "serde",
+]
+
+[[package]]
+name = "livspeil-release"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "toml",
 ]
 
 [[package]]
@@ -5450,6 +5461,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 name = "xtask"
 version = "0.0.0"
 dependencies = [
+ "livspeil-release",
  "prettyplease",
  "proc-macro2",
  "quote",

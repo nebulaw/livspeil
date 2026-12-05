@@ -6,7 +6,7 @@
 # them (CLAUDE.md); they use the headless targets.
 
 .DEFAULT_GOAL := help
-.PHONY: help check api build wake nested dream gallery test-gpu probe goldens
+.PHONY: help check api build release wake nested dream gallery test-gpu probe goldens
 
 # Apps for `make nested`, one word each (foot, alacritty). For a command
 # with arguments use ARGS: make nested ARGS='--spawn "vkcube --wsi wayland"'
@@ -32,6 +32,9 @@ api: ## Write docs/api again after a public API change
 
 build: ## Release build of livspeil and livspeil-live
 	cargo build --release -p livspeil-cli -p livspeil-live
+
+release: ## (owner) Build and install a numbered local release
+	cargo xtask release
 
 wake: build ## (owner) Live with sample windows
 	target/release/livspeil wake

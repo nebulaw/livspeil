@@ -10,12 +10,13 @@
 //! error, 3 load error.
 //!
 //! See the `cook` module for the cook clock, sinks and output formats, the
-//! `diff` module for the JSONL schema, `assets` for `assets.lock` and `run`
-//! for scripts.
+//! `diff` module for the JSONL schema, `assets` for `assets.lock`, `run`
+//! for scripts and `releases` for the local releases (D93).
 
 mod assets;
 mod cook;
 mod diff;
+mod releases;
 mod run;
 
 use std::fs;
@@ -67,6 +68,19 @@ COMMANDS:
                             livspeil-live program (next to this one, else
                             on PATH) with the same options (--nested
                             --spawn CMD on Linux; livspeil wake --help)
+    releases                List the installed releases (D93), oldest
+                            first: id, when built, changes, and which is
+                            current and which a running Live is from
+    release [ID]            Show the release this program is from (or
+                            release ID) with its changes
+    update                  Make the newest release current; Live starts
+                            it at its next start
+    rollback                Make the release before the current one
+                            current; the one left is not offered again
+
+    Releases are installed by `make release` (cargo xtask release) into
+    $XDG_DATA_HOME/livspeil/releases (default ~/.local/share), and
+    ~/.local/bin/livspeil runs the current one.
 
 <path> is a room package directory (Name.room/) or its room.kdl file.
 
@@ -204,17 +218,23 @@ fn run(args: Vec<String>) -> ExitCode {
         Some("assets") => assets::run(args),
         Some("run") => run::run(args),
         Some("wake") => wake(args.collect()),
+        Some("releases") => releases::list(args),
+        Some("release") => releases::show(args),
+        Some("update") => releases::update(args),
+        Some("rollback") => releases::rollback(args),
         Some(other) => usage(&format!("unknown command or option '{other}'")),
     }
 }
 
 /// The desktop is its own program (it draws, so this headless tool does
 /// not link it): `livspeil wake ...` runs `livspeil-live ...`, the one
-/// beside this executable when there is one (a cargo build), else the one
-/// on PATH, and returns its exit code.
+/// beside this executable when there is one (a cargo build, or a release:
+/// links such as `~/.local/bin/livspeil` are followed first, so a release
+/// runs its own Live), else the one on PATH, and returns its exit code.
 fn wake(args: Vec<String>) -> ExitCode {
     const PROGRAM: &str = "livspeil-live";
     let beside = std::env::current_exe().ok().and_then(|exe| {
+        let exe = fs::canonicalize(&exe).unwrap_or(exe);
         let p = exe.with_file_name(format!("{PROGRAM}{}", std::env::consts::EXE_SUFFIX));
         p.is_file().then_some(p)
     });

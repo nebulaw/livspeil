@@ -1,0 +1,231 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! `manifest.toml`: what a release is.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::date::{date_seconds, stamp};
+use crate::{ReleaseError, read_limited};
+
+/// The largest manifest read; a bigger file is not a manifest.
+pub const MAX_MANIFEST: u64 = 1024 * 1024;
+
+/// The most change lines a manifest keeps (the newest first, as `git log`
+/// gives them).
+pub const MAX_CHANGES: usize = 1000;
+
+/// What a release is, as `manifest.toml` in its folder says.
+///
+/// ```toml
+/// id = "20261205-2140-6472ce2"
+/// commit = "6472ce2..."
+/// date = "2026-12-05T21:40:12+04:00"
+/// previous = "20261204-1810-f1965f6"
+/// dirty = false
+/// changes = ["session: Live renders into the screen's buffers", "..."]
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Manifest {
+    /// The release's id, also its folder's name ([`release_id`]).
+    pub id: String,
+    /// The full git commit it was built from.
+    pub commit: String,
+    /// When it was built: local time with its offset
+    /// (`2026-12-05T21:40:12+04:00`).
+    pub date: String,
+    /// The release that was newest when this one was made, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
+    /// Built from a tree with changes not committed.
+    #[serde(default)]
+    pub dirty: bool,
+    /// The subjects of the commits since `previous`, newest first.
+    #[serde(default)]
+    pub changes: Vec<String>,
+}
+
+impl Manifest {
+    /// Read a manifest from its text, checking that its id, commit and
+    /// date are well formed.
+    ///
+    /// # Errors
+    ///
+    /// A message for text that is not TOML, misses a field or has one
+    /// that is not well formed.
+    pub fn parse(text: &str) -> Result<Manifest, String> {
+        let mut m: Manifest = toml::from_str(text).map_err(|e| e.message().to_owned())?;
+        if !is_valid_id(&m.id) {
+            return Err(format!("id {:?} is not a release id", m.id));
+        }
+        if !is_commit(&m.commit) {
+            return Err(format!("commit {:?} is not a git commit", m.commit));
+        }
+        if date_seconds(&m.date).is_none() {
+            return Err(format!("date {:?} is not a date", m.date));
+        }
+        if m.previous.as_deref().is_some_and(|p| !is_valid_id(p)) {
+            return Err("previous is not a release id".to_owned());
+        }
+        m.changes.truncate(MAX_CHANGES);
+        for c in &mut m.changes {
+            *c = one_line(c);
+        }
+        Ok(m)
+    }
+
+    /// Read `path` (at most [`MAX_MANIFEST`] bytes).
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be read, or is not a manifest.
+    pub fn read(path: &Path) -> Result<Manifest, ReleaseError> {
+        let text = read_limited(path, MAX_MANIFEST)?;
+        Manifest::parse(&text).map_err(|message| ReleaseError::Manifest {
+            path: path.to_owned(),
+            message,
+        })
+    }
+
+    /// The manifest as TOML.
+    #[must_use]
+    pub fn to_toml(&self) -> String {
+        // Strings and a list of strings always serialize.
+        toml::to_string(self).unwrap_or_default()
+    }
+
+    /// When it was built, in seconds since the Unix epoch (0 if the date
+    /// does not read, which [`Manifest::parse`] does not let through).
+    #[must_use]
+    pub fn seconds(&self) -> i64 {
+        date_seconds(&self.date).unwrap_or(0)
+    }
+}
+
+/// `s` on one line, without control characters.
+fn one_line(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn is_commit(s: &str) -> bool {
+    (4..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Whether `id` can name a release: 1 to 80 of `A-Z a-z 0-9 . _ -`, not
+/// starting with a dot or a dash (so it is never a hidden file, a path or
+/// an option).
+#[must_use]
+pub fn is_valid_id(id: &str) -> bool {
+    (1..=80).contains(&id.len())
+        && !id.starts_with(['.', '-'])
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// The id of a release built at `date` (local time, as manifests keep it)
+/// from `commit` (its short form is taken, 7 characters):
+/// `20261205-2140-6472ce2`, with `-dirty` after it for a tree with
+/// changes not committed. `None` if `date` is not a date or `commit` not
+/// a commit.
+#[must_use]
+pub fn release_id(date: &str, commit: &str, dirty: bool) -> Option<String> {
+    if !is_commit(commit) {
+        return None;
+    }
+    let short = &commit[..commit.len().min(7)];
+    let mut id = format!("{}-{}", stamp(date)?, short.to_ascii_lowercase());
+    if dirty {
+        id.push_str("-dirty");
+    }
+    Some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Manifest {
+        Manifest {
+            id: "20261205-2140-6472ce2".into(),
+            commit: "6472ce2a2b3c4d5e6f708192a3b4c5d6e7f80912".into(),
+            date: "2026-12-05T21:40:12+04:00".into(),
+            previous: Some("20261204-1810-f1965f6".into()),
+            dirty: false,
+            changes: vec![
+                "session: Live renders into the screen's buffers; the Floor flips them (T1)".into(),
+                "a \"quoted\" subject with a \\ and ünïcode".into(),
+            ],
+        }
+    }
+
+    #[test]
+    fn r01_ids() {
+        let commit = "6472ce2a2b3c4d5e6f708192a3b4c5d6e7f80912";
+        assert_eq!(
+            release_id("2026-12-05T21:40:12+04:00", commit, false).as_deref(),
+            Some("20261205-2140-6472ce2")
+        );
+        assert_eq!(
+            release_id("2026-12-05T21:40:12+04:00", commit, true).as_deref(),
+            Some("20261205-2140-6472ce2-dirty")
+        );
+        assert_eq!(release_id("today", commit, false), None);
+        assert_eq!(release_id("2026-12-05T21:40:12Z", "not hex", false), None);
+        for good in ["20261205-2140-6472ce2", "a", "x.y_z-2"] {
+            assert!(is_valid_id(good), "{good}");
+        }
+        let long = "a".repeat(81);
+        for bad in ["", ".hidden", "-x", "a/b", "..", "a b", "ä", long.as_str()] {
+            assert!(!is_valid_id(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn r02_manifest_round_trip() {
+        let m = sample();
+        let text = m.to_toml();
+        assert_eq!(Manifest::parse(&text).unwrap(), m);
+        let first = Manifest {
+            previous: None,
+            changes: Vec::new(),
+            dirty: true,
+            ..sample()
+        };
+        let text = first.to_toml();
+        assert!(!text.contains("previous"), "{text}");
+        assert_eq!(Manifest::parse(&text).unwrap(), first);
+        // Fields a later version adds are no reason to refuse it.
+        let later = format!("{}\nsigned_by = \"someone\"\n", sample().to_toml());
+        assert_eq!(Manifest::parse(&later).unwrap(), sample());
+    }
+
+    #[test]
+    fn r03_bad_manifests() {
+        let good = sample().to_toml();
+        for (bad, why) in [
+            ("not toml at all [", "TOML"),
+            ("id = \"x\"", "missing"),
+            (&good.replace("20261205-2140-6472ce2", "../escape"), "id"),
+            (&good.replace("6472ce2a2b", "zz72ce2a2b"), "commit"),
+            (
+                &good.replace("2026-12-05T21:40:12+04:00", "yesterday"),
+                "date",
+            ),
+            (&good.replace("20261204-1810-f1965f6", "a/b"), "previous"),
+        ] {
+            assert!(Manifest::parse(bad).is_err(), "{why}: {bad}");
+        }
+        // Control characters in a subject become spaces.
+        let odd = "id = \"a\"\ncommit = \"abcd\"\ndate = \"2026-12-05T21:40:12Z\"\n\
+                   changes = [\"line\\nbreak\\u0007\"]\n";
+        let m = Manifest::parse(odd).unwrap();
+        assert_eq!(m.changes, ["line break"]);
+    }
+}

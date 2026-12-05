@@ -29,6 +29,7 @@ livspeil-doc = { path = "../livspeil-doc" }
 livspeil-graph = { path = "../livspeil-graph" }
 livspeil-node-api = { path = "../livspeil-node-api" }
 livspeil-nodes-core = { path = "../livspeil-nodes-core" }
+livspeil-release = { path = "../livspeil-release" }
 livspeil-script = { path = "../livspeil-script" }
 # Optional (feature `wasm`).
 livspeil-wasm-host = { path = "../livspeil-wasm-host", optional = true }

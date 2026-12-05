@@ -59,6 +59,7 @@ mod motion;
 pub mod nested;
 #[cfg(target_os = "linux")]
 mod pictures;
+pub mod releases;
 #[cfg(target_os = "linux")]
 pub mod session;
 mod view;

@@ -16,6 +16,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+livspeil-release = { path = "../crates/livspeil-release" }
 # `cargo xtask api`: read the crates' source and print signatures.
 prettyplease = "0.2"
 proc-macro2 = "1"
