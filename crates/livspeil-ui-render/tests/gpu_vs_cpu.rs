@@ -786,3 +786,115 @@ fn a_damaged_frame_over_the_last_is_the_whole_frame() {
         );
     }
 }
+
+/// Quads, a shadow, glyphs, curves and a surface's placeholder under rounded
+/// clips (continuous corners, as a window's content in its frame), plain,
+/// moved and faded.
+fn rounded_clip_list() -> DisplayList {
+    let mut list = DisplayList::new();
+    let clip = Some(Rect::new(20.0, 15.0, 110.0, 80.0));
+    let radii = Radii {
+        tl: 0.0,
+        tr: 6.0,
+        br: 14.0,
+        bl: 14.0,
+    };
+    list.add(Quad {
+        clip,
+        clip_radii: radii,
+        ..Quad::new(
+            Rect::new(0.0, 0.0, 160.0, 120.0),
+            Color::oklch(0.85, 0.0, 0.0),
+        )
+    });
+    list.add(Quad {
+        clip,
+        clip_radii: radii,
+        ..Quad::new(
+            Rect::new(90.0, 50.0, 60.0, 60.0),
+            Color::oklch(0.5, 0.15, 30.0),
+        )
+        .radius(5.0)
+        .shadows(&[Shadow {
+            offset: [2.0, 3.0],
+            blur: 6.0,
+            spread: 0.0,
+            color: Color::BLACK.with_alpha(0.5),
+        }])
+    });
+    list.add(Glyphs {
+        clip,
+        clip_radii: radii,
+        ..Glyphs::new(
+            0,
+            vec![GlyphSprite {
+                rect: Rect::new(14.0, 84.0, 12.0, 12.0),
+                texels: [16, 0, 12, 12],
+            }],
+            Color::BLACK,
+        )
+    });
+    list.add(Curve {
+        clip,
+        clip_radii: radii,
+        ..Curve::new(
+            [[10.0, 100.0], [60.0, 60.0], [100.0, 120.0], [150.0, 10.0]],
+            3.0,
+            Color::oklch(0.6, 0.15, 250.0),
+        )
+    });
+    list.add(Surface {
+        clip,
+        clip_radii: radii,
+        opacity: 0.8,
+        transform: Affine::translate(2.0, 1.0),
+        ..Surface::new(
+            1,
+            Rect::new(10.0, 70.0, 40.0, 40.0),
+            Color::oklch(0.7, 0.1, 150.0),
+        )
+    });
+    list
+}
+
+#[test]
+fn rounded_clips_gpu_matches_cpu() {
+    let mut store = AtlasStore::new();
+    store.apply_all(&glyph_atlas(0)).unwrap();
+    // The CPU reference: a clip's rounded corner is cut, its square one
+    // and its middle are not.
+    let frame = encode(&rounded_clip_list(), opts(160, 120, 1.0)).unwrap();
+    let cpu = render_cpu_with(&frame, &store);
+    let lightness = |x: u32, y: u32| cpu.pixel(x, y).map_or(0, |p| p[0]);
+    let background = lightness(2, 2);
+    assert_eq!(
+        lightness(129, 94),
+        background,
+        "the bottom right corner is cut"
+    );
+    assert_eq!(
+        lightness(20, 94),
+        background,
+        "the bottom left corner is cut"
+    );
+    assert!(lightness(20, 15) > 150, "the top left corner is square");
+    assert!(lightness(75, 20) > 150, "inside");
+    let Some((_gpu, ctx, mut renderer)) = gpu() else {
+        return;
+    };
+    renderer
+        .update_atlases(&ctx.device, &ctx.queue, &glyph_atlas(0))
+        .unwrap();
+    for (scale, w, h) in [(1.0, 160, 120), (2.0, 320, 240), (1.5, 240, 180)] {
+        let frame = encode(&rounded_clip_list(), opts(w, h, scale)).unwrap();
+        let cpu = render_cpu_with(&frame, &store);
+        let gpu = ctx.render_to_image(&mut renderer, &frame).unwrap();
+        let (max, over) = diff(&cpu, &gpu);
+        eprintln!("rounded clips scale {scale}: max delta {max}, {over} pixels over 4");
+        let limit = if ctx.is_software() { 0.002 } else { 0.001 };
+        assert!(
+            (over as f64) <= limit * f64::from(w * h),
+            "scale {scale}: {over} pixels differ"
+        );
+    }
+}

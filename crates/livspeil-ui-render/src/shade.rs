@@ -9,8 +9,8 @@
 use crate::color::oklab_to_srgb;
 use crate::encode::TEXT_GAMMA;
 use crate::record::{
-    BackdropRecord, CurveRecord, GradientRecord, Property, QuadRecord, ShadowRecord, SpriteRecord,
-    fill_kind,
+    BackdropRecord, ClipShape, CurveRecord, GradientRecord, Property, QuadRecord, ShadowRecord,
+    SpriteRecord, fill_kind,
 };
 
 type V2 = [f32; 2];
@@ -127,9 +127,35 @@ fn scaled(c: V4, k: f32) -> V4 {
     [c[0] * k, c[1] * k, c[2] * k, c[3] * k]
 }
 
+/// A property with its clip's rounded corners read from the records (the
+/// shader reads them where it needs them).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Prop {
+    pub property: Property,
+    pub clip_shape: Option<ClipShape>,
+}
+
+impl std::ops::Deref for Prop {
+    type Target = Property;
+
+    fn deref(&self) -> &Property {
+        &self.property
+    }
+}
+
 /// Opacity times the clip's coverage at `px`.
-fn visibility(prop: &Property, px: V2) -> f32 {
-    prop.opacity * clip_coverage(px, prop.clip)
+fn visibility(prop: &Prop, px: V2) -> f32 {
+    match prop.clip_shape {
+        Some(shape) => prop.opacity * rounded_clip_coverage(px, prop.clip, &shape),
+        None => prop.opacity * clip_coverage(px, prop.clip),
+    }
+}
+
+/// Coverage of a rounded clip at `px`: its continuous corners, as a
+/// quad's (physical pixels).
+pub(crate) fn rounded_clip_coverage(px: V2, clip: V4, shape: &ClipShape) -> f32 {
+    let rect = [clip[0], clip[1], clip[2] - clip[0], clip[3] - clip[1]];
+    clamp01(0.5 - sd_shape(px, rect, shape.ext, shape.exps))
 }
 
 fn corner_index(q: V2) -> usize {
@@ -227,7 +253,7 @@ fn circle_equivalent(ext: f32, n: f32) -> f32 {
 }
 
 /// A drop shadow at one pixel, premultiplied gamma sRGB.
-pub(crate) fn shade_shadow(sh: &ShadowRecord, prop: &Property, px: V2, scale: f32) -> V4 {
+pub(crate) fn shade_shadow(sh: &ShadowRecord, prop: &Prop, px: V2, scale: f32) -> V4 {
     let p = local_pos(prop, px, scale);
     let rect = sh.rect;
     let [dx, dy, spread, sigma] = sh.shadow;
@@ -296,7 +322,7 @@ fn gradient(g: &GradientRecord, flags: u32, p: V2) -> V4 {
 pub(crate) fn shade_quad(
     q: &QuadRecord,
     grad: Option<&GradientRecord>,
-    prop: &Property,
+    prop: &Prop,
     px: V2,
     scale: f32,
 ) -> V4 {
@@ -332,7 +358,7 @@ pub(crate) fn shade_quad(
 }
 
 /// A curve at a pixel `distance` local units from its polyline.
-pub(crate) fn shade_curve(curve: &CurveRecord, prop: &Property, px: V2, distance: f32) -> V4 {
+pub(crate) fn shade_curve(curve: &CurveRecord, prop: &Prop, px: V2, distance: f32) -> V4 {
     let cov = coverage(distance - curve.half_width, prop.ppu);
     scaled(curve.color, cov * visibility(prop, px))
 }
@@ -350,7 +376,7 @@ pub(crate) fn glyph_alpha(a: f32, l: f32, inv_g: f32) -> f32 {
 /// bilinear filter never bleeds.
 pub(crate) fn shade_sprite(
     sprite: &SpriteRecord,
-    prop: &Property,
+    prop: &Prop,
     px: V2,
     scale: f32,
     texel: impl Fn(i64, i64) -> f32,
@@ -394,7 +420,7 @@ fn saturate(c: [f32; 3], s: f32) -> [f32; 3] {
 /// the blurred level (ignored without blur).
 pub(crate) fn shade_backdrop(
     b: &BackdropRecord,
-    prop: &Property,
+    prop: &Prop,
     px: V2,
     scale: f32,
     blurred: [f32; 3],

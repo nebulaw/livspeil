@@ -71,6 +71,9 @@ struct Item {
     transform: Transform2D,
     opacity: f32,
     clip: Option<Rect>,
+    /// The largest corner radii of the clips it is under (`[tl, tr, br,
+    /// bl]`, as given): a rounded clip cuts its corners.
+    clip_radii: [f32; 4],
     /// Where it draws on screen; `None`: nowhere (clipped away, clear).
     bounds: Option<Rect>,
     /// What a backdrop blur reads and changes: when damage touches it,
@@ -84,6 +87,7 @@ impl Item {
             && self.transform == other.transform
             && self.opacity == other.opacity
             && self.clip == other.clip
+            && self.clip_radii == other.clip_radii
     }
 
     fn surface(&self) -> Option<SurfaceId> {
@@ -281,9 +285,10 @@ pub fn covering_surface(scene: &Scene, viewport: Size) -> Option<SurfaceId> {
     ]
     .iter()
     .any(|r| *r > 0.0);
+    // Any clip that cuts it, or rounds its corners.
     let clipped = last.clip.is_some_and(|c| {
         !(c.x <= 0.0 && c.y <= 0.0 && c.right() >= viewport.width && c.bottom() >= viewport.height)
-    });
+    }) || last.clip_radii.iter().any(|r| *r > 0.0);
     (exact && !round && !clipped && last.opacity >= 1.0).then_some(s.surface)
 }
 
@@ -293,11 +298,13 @@ fn items(scene: &Scene) -> Vec<Item> {
         transform: Transform2D,
         opacity: f32,
         clip: Option<Rect>,
+        clip_radii: [f32; 4],
     }
     let mut st = State {
         transform: Transform2D::IDENTITY,
         opacity: 1.0,
         clip: None,
+        clip_radii: [0.0; 4],
     };
     let (mut transforms, mut opacities, mut clips) = (Vec::new(), Vec::new(), Vec::new());
     let mut counts: HashMap<(ElementId, u8), u32> = HashMap::new();
@@ -322,8 +329,17 @@ fn items(scene: &Scene) -> Vec<Item> {
                 st.opacity = opacities.pop().unwrap_or(1.0);
                 continue;
             }
-            PaintCmd::PushClip { rect, .. } => {
-                clips.push(st.clip);
+            PaintCmd::PushClip { rect, radii } => {
+                clips.push((st.clip, st.clip_radii));
+                let corners = [
+                    radii.top_left,
+                    radii.top_right,
+                    radii.bottom_right,
+                    radii.bottom_left,
+                ];
+                for (r, c) in st.clip_radii.iter_mut().zip(corners) {
+                    *r = r.max(c);
+                }
                 let r = st.transform.apply_rect(rect);
                 st.clip = Some(match st.clip {
                     Some(c) => c.intersection(&r).unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0)),
@@ -332,7 +348,7 @@ fn items(scene: &Scene) -> Vec<Item> {
                 continue;
             }
             PaintCmd::PopClip => {
-                st.clip = clips.pop().unwrap_or(None);
+                (st.clip, st.clip_radii) = clips.pop().unwrap_or((None, [0.0; 4]));
                 continue;
             }
             PaintCmd::Quad(q) => {
@@ -395,6 +411,7 @@ fn items(scene: &Scene) -> Vec<Item> {
             transform: st.transform,
             opacity: st.opacity,
             clip: st.clip,
+            clip_radii: st.clip_radii,
             bounds,
             zone,
         });
@@ -604,6 +621,16 @@ mod tests {
                 PaintCmd::PopClip
             ),
             None
+        );
+        // A clip over all of it that rounds its corners: no; square: yes.
+        let over_all = |radius: f32| PaintCmd::PushClip {
+            rect: full,
+            radii: Corners::all(radius),
+        };
+        assert_eq!(wrapped(over_all(12.0), PaintCmd::PopClip), None);
+        assert_eq!(
+            wrapped(over_all(0.0), PaintCmd::PopClip),
+            Some(SurfaceId(9))
         );
         // Moved into place: it covers.
         assert_eq!(

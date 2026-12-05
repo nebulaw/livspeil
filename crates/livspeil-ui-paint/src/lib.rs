@@ -26,7 +26,10 @@
 //! - **Wires**: one [`Curve`](livspeil_ui_render::Curve) each, with the
 //!   current transform, clip and opacity.
 //! - **Stacks**: transforms compose, opacity multiplies, clips intersect
-//!   (as screen-space rectangles: rounded clips clip to their bounds).
+//!   as screen-space rectangles, each corner rounded (continuous, as a
+//!   quad's) as the clip whose corner it is. Exact for content inside a
+//!   rounded container; close where two clips cut through each other's
+//!   corners; square under a rotation or skew.
 //! - **Text**: shaped with `livspeil-ui-text` and cached by text, style
 //!   and wrap width (unchanged labels are neither reshaped nor
 //!   re-rasterized; each run snaps to whole pixels, so glyph placements are
@@ -187,6 +190,7 @@ impl PaintBridge {
             transform: item.transform,
             opacity: item.opacity,
             clip: item.clip,
+            clip_radii: livspeil_ui_render::Radii::default(),
         };
         scene::draw_text(
             &mut self.text,

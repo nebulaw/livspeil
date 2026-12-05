@@ -27,8 +27,9 @@ use crate::list::{
     HighlightKind, MAX_GRADIENT_STOPS, Primitive, Quad, Radii, Shadow, Surface,
 };
 use crate::record::{
-    BackdropRecord, CurveRecord, Family, GradientRecord, InstanceRef, MAX_SLOT, PROPERTY_BYTES,
-    Property, QuadRecord, SLOT_BYTES, ShadowRecord, Slot, SpriteRecord, SurfaceRecord, fill_kind,
+    BackdropRecord, ClipShape, CurveRecord, Family, GradientRecord, InstanceRef, MAX_SLOT,
+    NO_CLIP_SHAPE, PROPERTY_BYTES, Property, QuadRecord, SLOT_BYTES, ShadowRecord, Slot,
+    SpriteRecord, SurfaceRecord, fill_kind,
 };
 use crate::shade;
 
@@ -286,7 +287,7 @@ struct Prop {
 }
 
 /// Everything a property entry is made of: transform, clip, opacity.
-type PropKey = [u32; 11];
+type PropKey = [u32; 15];
 
 struct Encoder<'a> {
     frame: &'a mut Frame,
@@ -474,6 +475,7 @@ impl Encoder<'_> {
         index: usize,
         transform: Affine,
         clip: Option<Rect>,
+        clip_radii: Radii,
         opacity: f32,
     ) -> Result<Option<Prop>, RenderError> {
         if !opacity.is_finite() {
@@ -489,9 +491,35 @@ impl Encoder<'_> {
             Some(c) => [c.x * s, c.y * s, c.right() * s, c.bottom() * s],
             None => NO_CLIP,
         };
+        // A rounded clip's corners, as a quad's of the same rect and radii.
+        let clip_shape = match clip {
+            Some(c) if clip_radii.to_array().iter().any(|r| *r > 0.0) => {
+                let (ext, exps) = corner_params(c, clip_radii, CornerStyle::Continuous);
+                Some(ClipShape {
+                    ext: ext.map(|v| v * s),
+                    exps,
+                })
+            }
+            _ => None,
+        };
+        let clip_ext = clip_shape.map_or([0.0; 4], |c| c.ext);
         let [a, b, c, d, e, f] = transform.m;
         let key: PropKey = [
-            a, b, c, d, e, f, clip_px[0], clip_px[1], clip_px[2], clip_px[3], opacity,
+            a,
+            b,
+            c,
+            d,
+            e,
+            f,
+            clip_px[0],
+            clip_px[1],
+            clip_px[2],
+            clip_px[3],
+            opacity,
+            clip_ext[0],
+            clip_ext[1],
+            clip_ext[2],
+            clip_ext[3],
         ]
         .map(f32::to_bits);
         if let Some((k, prop)) = &self.last_prop
@@ -513,7 +541,8 @@ impl Encoder<'_> {
                     clip: clip_px,
                     ppu: s * transform.det().abs().sqrt(),
                     opacity,
-                    pad: [0.0; 2],
+                    clip_shape: clip_shape.map_or(NO_CLIP_SHAPE, |c| self.effect(c.to_slots())),
+                    pad: 0.0,
                 };
                 let prop = Prop {
                     index: self.frame.properties.len() as u32,
@@ -555,7 +584,7 @@ impl Encoder<'_> {
         if !g.color.to_array().iter().all(|v| v.is_finite()) {
             return Err(invalid(index, "glyph color is not finite"));
         }
-        let Some(prop) = self.property(index, g.transform, g.clip, g.opacity)? else {
+        let Some(prop) = self.property(index, g.transform, g.clip, g.clip_radii, g.opacity)? else {
             return Ok(());
         };
         let color = self.colors.srgb_premul(g.color);
@@ -626,7 +655,7 @@ impl Encoder<'_> {
 
     fn quad(&mut self, index: usize, q: &Quad) -> Result<(), RenderError> {
         valid_rect(index, q.rect)?;
-        let Some(prop) = self.property(index, q.transform, q.clip, q.opacity)? else {
+        let Some(prop) = self.property(index, q.transform, q.clip, q.clip_radii, q.opacity)? else {
             return Ok(());
         };
         let shape = Shape::new(q.rect, q.radii, q.corners);
@@ -703,7 +732,7 @@ impl Encoder<'_> {
         if !s.placeholder.to_array().iter().all(|v| v.is_finite()) {
             return Err(invalid(index, "placeholder color is not finite"));
         }
-        let Some(prop) = self.property(index, s.transform, s.clip, s.opacity)? else {
+        let Some(prop) = self.property(index, s.transform, s.clip, s.clip_radii, s.opacity)? else {
             return Ok(());
         };
         let shape = Shape::new(s.rect, s.radii, s.corners);
@@ -750,7 +779,7 @@ impl Encoder<'_> {
         if c.width <= 0.0 || c.color.alpha <= 0.0 || length <= MIN_CURVE_LENGTH {
             return Ok(());
         }
-        let Some(prop) = self.property(index, c.transform, c.clip, c.opacity)? else {
+        let Some(prop) = self.property(index, c.transform, c.clip, c.clip_radii, c.opacity)? else {
             return Ok(());
         };
         // A stroke is at least one physical pixel wide; thinner ones fade.
@@ -791,7 +820,7 @@ impl Encoder<'_> {
 
     fn backdrop(&mut self, index: usize, b: &Backdrop) -> Result<(), RenderError> {
         valid_rect(index, b.rect)?;
-        let Some(prop) = self.property(index, b.transform, b.clip, b.opacity)? else {
+        let Some(prop) = self.property(index, b.transform, b.clip, b.clip_radii, b.opacity)? else {
             return Ok(());
         };
         let finite = [b.blur, b.saturation, b.grain]

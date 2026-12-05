@@ -475,6 +475,8 @@ pub struct Backdrop {
     pub grain: f32,
     /// Clip rectangle in logical screen coordinates.
     pub clip: Option<Rect>,
+    /// Corner radii of the clip (continuous corners, as a quad's); zero: a plain rectangle.
+    pub clip_radii: Radii,
     /// Multiplies the alpha of everything the backdrop draws.
     pub opacity: f32,
     /// Local-to-screen transform.
@@ -527,6 +529,8 @@ pub struct Curve {
     pub color: Color,
     /// Clip rectangle in logical screen coordinates (after the transform).
     pub clip: Option<Rect>,
+    /// Corner radii of the clip (continuous corners, as a quad's); zero: a plain rectangle.
+    pub clip_radii: Radii,
     /// Multiplies the curve's alpha.
     pub opacity: f32,
     /// Local-to-screen transform.
@@ -609,6 +613,8 @@ pub struct Glyphs {
     pub color: Color,
     /// Clip rectangle in logical screen coordinates (after the transform).
     pub clip: Option<Rect>,
+    /// Corner radii of the clip (continuous corners, as a quad's); zero: a plain rectangle.
+    pub clip_radii: Radii,
     /// Multiplies the text's alpha.
     pub opacity: f32,
     /// Local-to-screen transform.
@@ -710,6 +716,8 @@ pub struct Quad {
     pub shadows: Vec<Shadow>,
     /// Clip rectangle in logical screen coordinates (after the transform).
     pub clip: Option<Rect>,
+    /// Corner radii of the clip (continuous corners, as a quad's); zero: a plain rectangle.
+    pub clip_radii: Radii,
     /// Multiplies the alpha of everything the quad draws.
     pub opacity: f32,
     /// Local-to-screen transform (logical pixels).
@@ -775,6 +783,8 @@ pub struct Surface {
     pub placeholder: Color,
     /// Clip rectangle in logical screen coordinates.
     pub clip: Option<Rect>,
+    /// Corner radii of the clip (continuous corners, as a quad's); zero: a plain rectangle.
+    pub clip_radii: Radii,
     /// Multiplies the picture's alpha.
     pub opacity: f32,
     /// Local-to-screen transform.

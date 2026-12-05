@@ -264,9 +264,26 @@ record! {
         /// Physical pixels per local unit.
         ppu: f32,
         opacity: f32,
-        pad: [f32; 2],
+        /// Slot of the clip's [`ClipShape`] when its corners are rounded,
+        /// else [`NO_CLIP_SHAPE`].
+        clip_shape: u32,
+        pad: f32,
     }
 }
+
+record! {
+    /// The rounded corners of a clip (effect data of a [`Property`]): as a
+    /// quad's, in physical pixels.
+    ClipShape, slots = 2 {
+        /// Corner extents `[tl, tr, br, bl]`.
+        ext: [f32; 4],
+        /// Corner exponents (superellipse).
+        exps: [f32; 4],
+    }
+}
+
+/// [`Property::clip_shape`] of a clip with square corners.
+pub(crate) const NO_CLIP_SHAPE: u32 = u32::MAX;
 
 /// Fill kinds ([`QuadRecord::flags`]).
 pub(crate) mod fill_kind {
@@ -492,6 +509,7 @@ mod tests {
             BackdropRecord::SLOTS,
         );
         check("Property", Property::LAYOUT, Property::SLOTS);
+        check("ClipShape", ClipShape::LAYOUT, ClipShape::SLOTS);
     }
 
     /// The constants the shader repeats have the values used here.
@@ -527,6 +545,7 @@ mod tests {
             check(name, tag.into());
         }
         check("FILL_SOLID", fill_kind::SOLID.into());
+        check("NO_CLIP_SHAPE", NO_CLIP_SHAPE.into());
         check("FILL_LINEAR", fill_kind::LINEAR.into());
         check("MAX_CURVE_SEGMENTS", crate::MAX_CURVE_SEGMENTS.into());
         check("CLAIM_MARGIN_PX", crate::shade::CLAIM_MARGIN_PX.into());

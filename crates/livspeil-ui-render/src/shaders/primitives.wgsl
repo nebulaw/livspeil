@@ -20,6 +20,7 @@ const FAMILY_CURVE: u32 = 3u;
 const FAMILY_BACKDROP: u32 = 4u;
 const FAMILY_SURFACE: u32 = 5u;
 
+const NO_CLIP_SHAPE: u32 = 0xffffffffu;
 const FILL_SOLID: u32 = 1u;
 const FILL_LINEAR: u32 = 2u;
 
@@ -110,8 +111,14 @@ struct Property {
     clip: vec4<f32>,      // physical pixels x0 y0 x1 y1
     ppu: f32,             // physical pixels per local unit
     opacity: f32,
-    pad0: f32,
+    clip_shape: u32,      // slot of its ClipShape, or NO_CLIP_SHAPE
     pad1: f32,
+}
+
+// The rounded corners of a clip, physical pixels (in the records).
+struct ClipShape {
+    ext: vec4<f32>,
+    exps: vec4<f32>,
 }
 
 struct Globals {
@@ -453,8 +460,19 @@ fn local_pos(prop: Property, px: vec2<f32>) -> vec2<f32> {
     );
 }
 
+// Coverage of a rounded clip: its continuous corners, as a quad's.
+fn rounded_clip_coverage(px: vec2<f32>, clip: vec4<f32>, shape: ClipShape) -> f32 {
+    let d = sd_shape(px, vec4(clip.xy, clip.zw - clip.xy), shape.ext, shape.exps);
+    return clamp(0.5 - d, 0.0, 1.0);
+}
+
 // Opacity times the clip's coverage.
 fn visibility(prop: Property, px: vec2<f32>) -> f32 {
+    if prop.clip_shape != NO_CLIP_SHAPE {
+        let at = prop.clip_shape;
+        let shape = ClipShape(slot_f(at), slot_f(at + 1u));
+        return prop.opacity * rounded_clip_coverage(px, prop.clip, shape);
+    }
     return prop.opacity * clip_coverage(px, prop.clip);
 }
 
