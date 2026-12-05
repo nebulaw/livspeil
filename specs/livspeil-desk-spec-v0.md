@@ -628,6 +628,20 @@ One piece of work each, on `main` when the checks pass.
   Tested headless (plan: N65 to N77, F09 to F16, J53, Z01); not yet tried
   by the owner with real apps (M48 to M51).
 
+- **X1: XWayland in nested Live (partial).** Built (2026-12-05), not
+  tested yet. Nested Live asks the Floor to start Xwayland
+  (`ToFloor::StartXwayland`, after `ToFloor::Dmabuf`, so X11 apps draw on
+  the GPU) and gives its display (`FromFloor::Xwayland`) as `DISPLAY` to
+  the programs it starts (`--spawn`, the launcher); `--spawn` waits for
+  it. The Floor manages X11 windows (`server/state/x11.rs`): toplevels
+  become Live windows through the same path as Wayland ones (title,
+  class as app id, size limits, pictures, configure, close, focus,
+  fullscreen), and Live tells X11 windows where their content is
+  (`ToFloor::Position`). Not yet: Live ignores size requests
+  (`FromFloor::AskSize`) and does not show override-redirect windows
+  (`FromFloor::Overlay`: X11 menus, tooltips, dropdowns), so those do not
+  appear; no tests; X11 and Wayland apps do not share the clipboard.
+
 - **T1: the session's screen (step 2.3 of the hub's desktop plan).**
   Built (2026-12-05), tested headless; no modeset has been done yet
   (`docs/floor-tty-plan.md`, test plan section T). The Floor's

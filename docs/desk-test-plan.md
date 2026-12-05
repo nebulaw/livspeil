@@ -536,6 +536,7 @@ build: `cargo run --release -p livspeil-live` (M28 to M44:
 | M49 | Minecraft (or another game with mouse look) in nested Live: click into the game | The real pointer is hidden and held in Live's window; looking around is smooth and does not stop at the window's edge; mod keys still work |
 | M50 | While the game holds the pointer, switch to another window of the outer desktop (its own keys), come back | The pointer is free as soon as Live loses the focus; clicking back in, the game takes it again |
 | M51 | A game or video player goes fullscreen (F11 or its own button), then leaves; then mod+Shift+F on any window | Edge to edge over the whole Live window, strip and frame gone, no bounce; it comes back where it was; the key does the same |
+| M52 | `make nested SPAWN=xterm` (or `xeyes`, any X11 app; Minecraft's launcher later) | It opens as a Live window with its title, takes typing and the pointer, resizes and closes from Live's frame; its menus do not show yet (X1 partial) |  |
 
 Follow-up to the notes above (2026-12-03):
 
