@@ -58,11 +58,11 @@ internal `FromFloor`/`ToFloor` message boundary. Live applies desktop policy,
 layout, focus and rendering. DMA-BUF clients can be imported without a CPU
 copy; shared-memory clients are uploaded by Live.
 
-XWayland (spec slice X1, partial): nested Live starts its own Xwayland
-through the Floor and gives its display to the programs it starts; X11
-toplevels become Live windows. It never uses the outer desktop's X
-server. X11 menus and tooltips (override-redirect windows) and X11 size
-requests are not shown or answered yet.
+XWayland (spec slice X1): nested Live starts its own Xwayland through
+the Floor and gives its display to the programs it starts; X11 toplevels
+become Live windows, their menus and tooltips (override-redirect windows)
+are Live overlays at their place, and their size requests go to the desk.
+It never uses the outer desktop's X server.
 
 Not yet served are full popup/subsurface rendering, layer-shell,
 drag-and-drop, multi-plane buffers and buffer transforms.

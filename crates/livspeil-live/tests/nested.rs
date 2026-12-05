@@ -1061,3 +1061,101 @@ fn n77_a_locked_pointer_has_lives_host_hold_it_and_carries_raw_motion() {
         !fx.client(i).constrained && fx.h.app.pointer_grab() == PointerGrab::Free
     });
 }
+
+/// XWayland on its own display, started by the fixture's Floor, and an
+/// X11 connection to that display only (never the desktop's `DISPLAY`);
+/// `None` (the test is skipped) without the Xwayland binary.
+fn xwayland(fx: &mut Fx) -> Option<x11rb::rust_connection::RustConnection> {
+    fx.nested.sender().send(ToFloor::StartXwayland);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let display = loop {
+        if let Some(n) = fx.nested.xdisplay().get() {
+            break n;
+        }
+        if Instant::now() > deadline {
+            eprintln!("SKIPPING: XWayland did not start");
+            return None;
+        }
+        fx.step();
+    };
+    let (conn, _) = x11rb::connect(Some(&format!(":{display}"))).ok()?;
+    Some(conn)
+}
+
+#[test]
+fn x01_x11_windows_their_menus_and_their_size_requests_in_live() {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{
+        AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, PropMode, WindowClass,
+    };
+    use x11rb::wrapper::ConnectionExt as _;
+    let mut fx = fx();
+    let Some(conn) = xwayland(&mut fx) else {
+        return;
+    };
+    let root = conn.setup().roots[0].root;
+    let make = |x: i16, y: i16, w: u16, h: u16, override_redirect: bool| {
+        let id = conn.generate_id().expect("id");
+        let aux = CreateWindowAux::new()
+            .background_pixel(0x0040_4040)
+            .override_redirect(u32::from(override_redirect));
+        conn.create_window(
+            0,
+            id,
+            root,
+            x,
+            y,
+            w,
+            h,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            0,
+            &aux,
+        )
+        .expect("create");
+        id
+    };
+    // A toplevel becomes a Live window with its title and size.
+    let top = make(0, 0, 300, 200, false);
+    conn.change_property8(
+        PropMode::REPLACE,
+        top,
+        AtomEnum::WM_NAME,
+        AtomEnum::STRING,
+        b"xone",
+    )
+    .expect("title");
+    conn.map_window(top).expect("map");
+    conn.flush().expect("flush");
+    fx.until("the X11 window opens", |fx| fx.window("xone").is_some());
+    let rect = fx.window("xone").expect("window").rect();
+    assert_eq!((rect.width, rect.height), (300.0, 200.0 + TITLE_BAR));
+    // It asks for another size: a floating window takes it.
+    conn.configure_window(top, &ConfigureWindowAux::new().width(420).height(260))
+        .expect("configure");
+    conn.flush().expect("flush");
+    fx.until("resized as asked", |fx| {
+        let r = fx.window("xone").expect("window").rect();
+        (r.width, r.height) == (420.0, 260.0 + TITLE_BAR)
+    });
+    // A menu (override-redirect) is shown at its place, unframed, above.
+    let menu = make(50, 60, 120, 40, true);
+    conn.map_window(menu).expect("map");
+    conn.flush().expect("flush");
+    fx.until("the menu is shown", |fx| {
+        fx.m.live.read(&fx.h.app).overlays().len() == 1
+    });
+    let o = fx.m.live.read(&fx.h.app).overlays()[0];
+    assert_eq!(
+        (o.rect.x, o.rect.y, o.rect.width, o.rect.height),
+        (50.0, 60.0, 120.0, 40.0)
+    );
+    assert!(fx.h.app.find("overlay").is_some(), "drawn in the view");
+    // Unmapped, it goes; the window stays.
+    conn.unmap_window(menu).expect("unmap");
+    conn.flush().expect("flush");
+    fx.until("the menu is gone", |fx| {
+        fx.m.live.read(&fx.h.app).overlays().is_empty()
+    });
+    assert!(fx.window("xone").is_some());
+}

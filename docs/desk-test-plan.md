@@ -34,6 +34,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73 (the Floor; N56 to N62 and N64 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N37, N74 to N77 (nested Live; N36 and N37 on this machine's GPU) |
+| `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
 | `crates/livspeil-ui-host-winit/src/input.rs`, `platform.rs`, `crates/livspeil-ui-core/src/grab.rs` (unit tests) | The pointer grab of N3: raw motion only while held, the end on focus loss, the grab modes |
 | `crates/livspeil-gpu-interop/tests/target.rs` | T01 to T04 (render targets, on this machine's GPU) |
 | `crates/livspeil-floor/src/session/`       | T10 to T18 (the session's choices and flips; T18 reads this machine's GPUs) |
@@ -392,6 +393,17 @@ Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
 cases of M28 to M44 with real apps.
 
+
+## X. XWayland (Linux)
+
+`crates/livspeil-live/tests/nested.rs`: the fixture's Floor starts a real
+Xwayland and an `x11rb` client connects to that display only. Skipped
+without the Xwayland binary.
+
+| Id | Case | Expected |
+| --- | --- | --- |
+| X01 | An X11 toplevel with a title; it asks for 420 by 260; an override-redirect window at (50, 60), 120 by 40, mapped then unmapped | A Live window with the title and its size plus the title bar; floating, it takes the asked size; the menu is a Live overlay at (50, 60), 120 by 40, drawn in the view, gone when unmapped, the window stays |
+
 ## T. The session's screen (Linux)
 
 Slice T1: the Floor drives the monitor and Live draws into its scanout
@@ -536,7 +548,7 @@ build: `cargo run --release -p livspeil-live` (M28 to M44:
 | M49 | Minecraft (or another game with mouse look) in nested Live: click into the game | The real pointer is hidden and held in Live's window; looking around is smooth and does not stop at the window's edge; mod keys still work |
 | M50 | While the game holds the pointer, switch to another window of the outer desktop (its own keys), come back | The pointer is free as soon as Live loses the focus; clicking back in, the game takes it again |
 | M51 | A game or video player goes fullscreen (F11 or its own button), then leaves; then mod+Shift+F on any window | Edge to edge over the whole Live window, strip and frame gone, no bounce; it comes back where it was; the key does the same |
-| M52 | `make nested SPAWN=xterm` (or `xeyes`, any X11 app; Minecraft's launcher later) | It opens as a Live window with its title, takes typing and the pointer, resizes and closes from Live's frame; its menus do not show yet (X1 partial) |  |
+| M52 | `make nested SPAWN=xterm` (or `xeyes`, any X11 app; Minecraft's launcher later) | It opens as a Live window with its title, takes typing and the pointer, resizes and closes from Live's frame; its menus and tooltips open at their place |  |
 
 Follow-up to the notes above (2026-12-03):
 

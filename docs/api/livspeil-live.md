@@ -171,6 +171,8 @@ pub trait Client {
     fn event(&mut self, event: ClientEvent, out: &mut Outbox);
     /// What it shows inside the window `surface`, below the frame.
     fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
+    /// What it shows in its overlay `key` ([`crate::live::Overlay`]): a surface of its own above every window, with no frame (an X11 menu or tooltip).
+    fn overlay(&mut self, _key: u64, _theme: &Theme) -> Element;
     /// Messages for it arrived from outside (another thread or process): send what they ask for.
     fn poll(&mut self, _out: &mut Outbox);
     /// The desktop's answers to the requests it just sent, in order.
@@ -280,6 +282,14 @@ impl Live {
     pub fn poll(&mut self, id: ClientId);
     /// The client `id` is gone (its program quit or was cut off): its windows close without asking it.
     pub fn disconnect(&mut self, id: ClientId);
+    /// Show `client`'s overlay `key` at `rect` of the output, or move it there.
+    pub fn set_overlay(&mut self, client: ClientId, key: u64, rect: Rect);
+    /// `client`'s overlay `key` is gone.
+    pub fn remove_overlay(&mut self, client: ClientId, key: u64);
+    /// The overlays, in the order they are drawn.
+    pub fn overlays(&self) -> &[Overlay];
+    /// What `overlay` shows, drawn by its client; nothing when the client is gone or failed.
+    pub fn overlay_content(&mut self, overlay: Overlay, theme: &Theme) -> Element;
     /// A key Live's own keys did not take: the focused window's client may take it.
     pub fn key(&mut self, key: &KeyEvent) -> bool;
     /// While the host holds the pointer: the focused window's client hears its raw motion, or that the hold ended.
@@ -294,6 +304,17 @@ impl Live {
     pub fn resized(&mut self, surface: SurfaceId);
 }
 // impl Debug
+
+/// A client's overlay: a surface of its own above every window, with no frame, not focusable, outside the desk model (an X11 menu, tooltip or dropdown, which X11 places itself).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Overlay {
+    /// Its client.
+    pub client: ClientId,
+    /// The client's name for it.
+    pub key: u64,
+    /// Where it is on the output (logical pixels).
+    pub rect: Rect,
+}
 ```
 
 ## `nested`

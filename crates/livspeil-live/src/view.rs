@@ -764,9 +764,27 @@ impl Render for DesktopView {
             let ks = ks.clone();
             root = root.on_action(action, move |cx| run(&ks, cx, act));
         }
-        let root = root
+        let mut root = root
             .child(indicator(&dots, shown, self.inset, viewport.width, &theme))
             .child(stage_el);
+        // Clients' overlays (X11 menus and tooltips) above everything, at
+        // the place their client gave, unframed.
+        let overlays = live.read(cx).overlays().to_vec();
+        for o in overlays {
+            let content = live.update(cx, |l, _| l.overlay_content(o, &theme));
+            root = root.child(
+                div()
+                    .key(format!("overlay-{:?}-{}", o.client, o.key))
+                    .name("overlay")
+                    .absolute(livspeil_ui_layout::Rect::new(
+                        o.rect.x,
+                        o.rect.y,
+                        o.rect.width,
+                        o.rect.height,
+                    ))
+                    .child(content),
+            );
+        }
 
         let moving = {
             let s = self.stage.borrow();

@@ -73,6 +73,13 @@ pub trait Client {
     /// What it shows inside the window `surface`, below the frame.
     fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
 
+    /// What it shows in its overlay `key` ([`crate::live::Overlay`]): a
+    /// surface of its own above every window, with no frame (an X11 menu
+    /// or tooltip).
+    fn overlay(&mut self, _key: u64, _theme: &Theme) -> Element {
+        div()
+    }
+
     /// Messages for it arrived from outside (another thread or process):
     /// send what they ask for. Called again while it sends requests.
     fn poll(&mut self, _out: &mut Outbox) {}
