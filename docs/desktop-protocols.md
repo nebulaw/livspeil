@@ -68,6 +68,9 @@ Not yet served are full popup/subsurface rendering, layer-shell,
 drag-and-drop, multi-plane buffers and buffer transforms; see "What apps
 need" for what each breaks.
 
+The planned subsurface ownership and lifetime boundary is specified in
+[`docs/wayland-surface-tree.md`](wayland-surface-tree.md).
+
 ## What apps need
 
 The globals a client sees, by interface and version. The Floor's test
