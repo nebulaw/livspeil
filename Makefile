@@ -6,7 +6,7 @@
 # them (CLAUDE.md); they use the headless targets.
 
 .DEFAULT_GOAL := help
-.PHONY: help check api build release wake nested dream gallery test-gpu probe goldens
+.PHONY: help check api build release wake nested session dream gallery test-gpu probe goldens
 
 # Apps for `make nested`, one word each (foot, alacritty). For a command
 # with arguments use ARGS: make nested ARGS='--spawn "vkcube --wsi wayland"'
@@ -14,6 +14,8 @@ SPAWN ?= foot
 ARGS ?=
 ROOM ?= examples/sun-and-lamp.room
 CRATE ?=
+# Where `make session` keeps the session's output (Live and the Floor).
+SESSION_LOG ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/livspeil/session.log
 
 # Checks and tests save disk: no debug info, no incremental cache.
 check api test-gpu probe goldens: export CARGO_PROFILE_DEV_DEBUG := 0
@@ -41,6 +43,13 @@ wake: build ## (owner) Live with sample windows
 
 nested: build ## (owner) Nested Live with real apps: SPAWN="foot alacritty", ARGS=...
 	target/release/livspeil wake --nested $(foreach app,$(SPAWN),--spawn $(app)) $(ARGS)
+
+# pipefail: the session's exit status, not tee's.
+session: SHELL := bash
+session: build ## (owner, from a console) Live on the seat with real apps: SPAWN=..., Super+Shift+Q leaves; log in ~/.local/state/livspeil
+	@mkdir -p $(dir $(SESSION_LOG))
+	@echo "session log: $(SESSION_LOG)"
+	set -o pipefail; target/release/livspeil wake --session $(foreach app,$(SPAWN),--spawn $(app)) $(ARGS) 2>&1 | tee $(SESSION_LOG)
 
 dream: ## (owner) Dream Mode on ROOM=examples/sun-and-lamp.room
 	cargo run --release -p livspeil-dream -- $(ROOM)

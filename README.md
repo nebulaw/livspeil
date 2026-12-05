@@ -44,7 +44,7 @@ Status: **Phase 0 (kernel) and Phase 1 (UI toolkit)**. This repository holds the
 
 `make` lists shortcuts for the commands used day to day: `make check` (the
 full local gate), `make api`, `make build`, `make nested SPAWN="foot
-alacritty"`, `make test-gpu`, `make probe`, `make goldens CRATE=...`, and
+alacritty"`, `make session`, `make test-gpu`, `make probe`, `make goldens CRATE=...`, and
 others. Targets marked (owner) open windows; agents use only the headless
 ones.
 
@@ -428,6 +428,22 @@ Live asks the app, which may ask you first. Not yet: popups (menus of GTK
 apps close at once), the pictures of subsurfaces, the app's own cursor,
 clipboard, XWayland, scales other than 1, and GPU buffers (apps fall back
 to shared memory).
+
+### On the seat: Live as the desktop (Linux)
+
+From a text console (Ctrl+Alt+F3; inside tmux is fine):
+
+```sh
+make session                 # foot opens; SPAWN="foot alacritty" for more
+```
+
+Live takes the screen and the input devices; no other desktop runs. Super
+is the desktop key: Super+Space opens the launcher, the window keys are
+those above with Super instead of Alt. Live draws the pointer. Ctrl+Alt+F1
+to F12 switch consoles and back. Super+Shift+Q leaves: the apps close and
+the console returns. Everything Live and the Floor say is kept in
+`~/.local/state/livspeil/session.log` (`RUST_LOG=debug make session` for
+more).
 
 ### The launcher
 

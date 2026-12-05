@@ -10,16 +10,17 @@ use livspeil_ui_icons::{Command, IconId, IconRasterizer, VIEW_BOX, parse_svg};
 
 #[test]
 fn registry_matches_the_vendored_directory() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/boxicons");
-    let on_disk: BTreeSet<String> = std::fs::read_dir(dir)
-        .unwrap()
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons");
+    let on_disk: BTreeSet<String> = ["boxicons", "livspeil"]
+        .iter()
+        .flat_map(|dir| std::fs::read_dir(root.join(dir)).unwrap())
         .filter_map(|e| {
             let name = e.unwrap().file_name().into_string().unwrap();
             name.strip_suffix(".svg").map(str::to_owned)
         })
         .collect();
     let names: Vec<&str> = IconId::all().map(IconId::name).collect();
-    assert_eq!(names.len(), 49);
+    assert_eq!(names.len(), 51);
     // Sorted (name lookup is a binary search) and the same set.
     assert!(names.windows(2).all(|w| w[0] < w[1]));
     assert_eq!(on_disk, names.iter().map(|n| (*n).to_owned()).collect());

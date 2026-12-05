@@ -42,6 +42,8 @@ pub struct Live {
     focus: Option<SurfaceId>,
     /// The clients' overlays, oldest first (drawn in this order).
     overlays: Vec<Overlay>,
+    /// Asked to leave the session.
+    quit: bool,
 }
 
 /// A client's overlay: a surface of its own above every window, with no
@@ -168,7 +170,19 @@ impl Live {
             notices: Vec::new(),
             configured: HashMap::new(),
             focus: None,
+            quit: false,
         }
+    }
+
+    /// The person asked to leave the session (mod+Shift+Q on the seat):
+    /// the session host ends, the apps with it.
+    #[must_use]
+    pub fn quit_requested(&self) -> bool {
+        self.quit
+    }
+
+    pub(crate) fn request_quit(&mut self) {
+        self.quit = true;
     }
 
     /// Notices for the person since the last call.

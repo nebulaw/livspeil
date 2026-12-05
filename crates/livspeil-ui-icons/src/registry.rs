@@ -1,68 +1,74 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The embedded icon set, by Boxicons name.
+//! The embedded icon set, by name: Boxicons (`bx-`) and Livspeil's own
+//! (`lv-`).
 
 macro_rules! icons {
-    ($($name:literal),* $(,)?) => {
+    ($($dir:literal: [$($name:literal),* $(,)?]),* $(,)?) => {
         /// `(name, SVG source)`, sorted by name.
-        const ICONS: &[(&str, &str)] = &[$((
+        const ICONS: &[(&str, &str)] = &[$($((
             $name,
-            include_str!(concat!("../../../assets/icons/boxicons/", $name, ".svg")),
-        )),*];
+            include_str!(concat!("../../../assets/icons/", $dir, "/", $name, ".svg")),
+        ),)*)*];
     };
 }
 
 icons![
-    "bx-bar-chart-big",
-    "bx-bell",
-    "bx-blob",
-    "bx-blocks",
-    "bx-bolt-alt",
-    "bx-book-content",
-    "bx-bookmark-alt",
-    "bx-bookmarks",
-    "bx-brick",
-    "bx-brush-sparkles",
-    "bx-bullseye",
-    "bx-circuit-board",
-    "bx-clover",
-    "bx-cognition",
-    "bx-columns-4",
-    "bx-copy",
-    "bx-core",
-    "bx-dock-bottom-arrow",
-    "bx-dock-left-arrow",
-    "bx-dock-right-arrow",
-    "bx-enter",
-    "bx-envelope",
-    "bx-fire-alt",
-    "bx-flag",
-    "bx-flower",
-    "bx-folder",
-    "bx-gear",
-    "bx-grid-plus",
-    "bx-groceries",
-    "bx-group-alt",
-    "bx-heart",
-    "bx-home-alt-2",
-    "bx-inbox",
-    "bx-layers-down-left",
-    "bx-medical-flask",
-    "bx-message-circle-dots-2",
-    "bx-message-circle-notification",
-    "bx-meteor",
-    "bx-path",
-    "bx-pencil-sparkles",
-    "bx-route",
-    "bx-scribble",
-    "bx-sidebar-right",
-    "bx-sparkles-alt",
-    "bx-star",
-    "bx-task",
-    "bx-ticket",
-    "bx-ticket-star",
-    "bx-unlink",
+    "boxicons": [
+        "bx-bar-chart-big",
+        "bx-bell",
+        "bx-blob",
+        "bx-blocks",
+        "bx-bolt-alt",
+        "bx-book-content",
+        "bx-bookmark-alt",
+        "bx-bookmarks",
+        "bx-brick",
+        "bx-brush-sparkles",
+        "bx-bullseye",
+        "bx-circuit-board",
+        "bx-clover",
+        "bx-cognition",
+        "bx-columns-4",
+        "bx-copy",
+        "bx-core",
+        "bx-dock-bottom-arrow",
+        "bx-dock-left-arrow",
+        "bx-dock-right-arrow",
+        "bx-enter",
+        "bx-envelope",
+        "bx-fire-alt",
+        "bx-flag",
+        "bx-flower",
+        "bx-folder",
+        "bx-gear",
+        "bx-grid-plus",
+        "bx-groceries",
+        "bx-group-alt",
+        "bx-heart",
+        "bx-home-alt-2",
+        "bx-inbox",
+        "bx-layers-down-left",
+        "bx-medical-flask",
+        "bx-message-circle-dots-2",
+        "bx-message-circle-notification",
+        "bx-meteor",
+        "bx-path",
+        "bx-pencil-sparkles",
+        "bx-route",
+        "bx-scribble",
+        "bx-sidebar-right",
+        "bx-sparkles-alt",
+        "bx-star",
+        "bx-task",
+        "bx-ticket",
+        "bx-ticket-star",
+        "bx-unlink",
+    ],
+    // Live's pointer on the seat: the edge drawn dark, the arrow light
+    // inside it.
+    "livspeil": ["lv-pointer", "lv-pointer-edge"],
 ];
 
 /// An icon of the embedded set.
@@ -70,8 +76,8 @@ icons![
 pub struct IconId(u16);
 
 impl IconId {
-    /// The icon with this Boxicons name (`bx-copy`), or `None` if the set
-    /// has no such icon.
+    /// The icon with this name (`bx-copy`, `lv-pointer`), or `None` if the
+    /// set has no such icon.
     #[must_use]
     pub fn from_name(name: &str) -> Option<IconId> {
         let at = ICONS.binary_search_by(|(n, _)| (*n).cmp(name)).ok()?;
@@ -83,7 +89,7 @@ impl IconId {
         (0..ICONS.len() as u16).map(IconId)
     }
 
-    /// The Boxicons name.
+    /// The name (`bx-copy`).
     #[must_use]
     pub fn name(self) -> &'static str {
         ICONS[usize::from(self.0)].0

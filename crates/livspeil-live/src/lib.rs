@@ -59,6 +59,7 @@ mod motion;
 pub mod nested;
 #[cfg(target_os = "linux")]
 mod pictures;
+mod pointer;
 pub mod releases;
 #[cfg(target_os = "linux")]
 pub mod session;
@@ -133,7 +134,11 @@ pub fn mount(app: &mut App, env: &Env, live: Live, inset: f32) -> Mounted {
 pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: HostMode) -> Mounted {
     let mut keymap = app.keymap().clone();
     keymap.extend(&livspeil_ui_widgets::keymap());
-    keymap.extend(&keys::keymap(mode.modifier(), mode.has_sample()));
+    keymap.extend(&keys::keymap(
+        mode.modifier(),
+        mode.has_sample(),
+        matches!(mode, HostMode::Session),
+    ));
     app.set_keymap(keymap);
     // Holding a key repeats only moves, focus moves, workspace steps and
     // resizes; fill, close and the rest happen once per press.
@@ -146,6 +151,11 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
     // The widget root adds the overlay layer menus open in.
     let root = env.root(app, desktop);
     app.set_root(root);
+    // On the seat no outer desktop draws a pointer: Live does, above all.
+    if matches!(mode, HostMode::Session) {
+        let top = app.new_view(pointer::SeatPointer::new(root));
+        app.set_root(top);
+    }
     // System notices, in the widget overlay.
     let toasts = livspeil_ui_widgets::Toasts::new(env, app);
     desktop.update(app, |d, cx| {

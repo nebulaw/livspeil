@@ -449,11 +449,21 @@ text console.
 | T21 | Live draws a frame into a lent buffer, then two more, then a fourth with none free; the Floor shows 0 and frees it | No present before the GPU is done, then present 0 with the screen's serial; the buffer holds the frame; 1 and 2 next, then nothing drawn; a free of another screen is ignored, the right one makes 0 drawable |
 | T22 | A draw that fails; a pause; a resume | The buffer stays Live's and nothing is presented; nothing is drawn while paused; after resume buffer 0 is free |
 | T23 | Live's own renderer (`PaintRenderer`) draws a frame into a lent buffer | Presented once the GPU is done; the buffer holds its clear colour |
+| T40 | The pointer on the seat over a window (golden `seat-pointer`); a nested mount | The arrow with its tip at the pointer, light with a dark edge, above the window; none drawn in nested Live |
+| T41 | Super+Shift+Q on the seat; Alt+Shift+Q and Super+Shift+Q in nested Live | The seat asks Live to leave; nested Live does not |
+| T42 | Pacing: nothing to draw, no buffer, a present, its vblank, a pause | Draws only with a frame needed, a buffer and none on its way; the vblank or a pause lets the next go |
+| T43 | Seat keys: a letter, the same with Ctrl, held 600 ms and longer, a stall, a release, a pause | Text with the press but not with Ctrl; the first repeat at 600 ms, then every 40 ms, one after a stall; none after the release or the pause |
+| T44 | The bindings on the seat and in nested Live | Super on the seat with the launcher and Super+Shift+Q, no sample windows; Alt in nested Live with sample windows and no quit |
 | T30 | (owner) `floor-tty --list` on this machine | DP-1, 2560x1440 at 165 Hz picked; plane and Live both take XRGB8888 block-linear |
 | T31 | (owner) `floor-tty --try-screen 10` from a text console | The mode is set on DP-1 at 165 Hz; a dark screen with a light bar moving left to right |
 | T32 | (owner) Watch the bar | Smooth, no tearing, flicker, garbage or black frames |
 | T33 | (owner) The report | About 1650 frames in 10 s, mean near 6.06 ms, few or no vblanks missed |
 | T34 | (owner) When it ends | The text console comes back |
+| T50 | (owner) `make session` from a text console (tmux is fine) | Live on the screen at the monitor's refresh, foot open; the log at `~/.local/state/livspeil/session.log` |
+| T51 | (owner) Move the pointer, click and type in foot; hold a key; Super+Space and type an app's name | The arrow follows with no lag; foot types and repeats; the launcher types, repeats Backspace and starts the app |
+| T52 | (owner) An X11 app, a GPU app (vkcube), a game | They open and draw smoothly; a game locking the pointer hides the arrow |
+| T53 | (owner) Ctrl+Alt+F2 and back | The console shows; coming back, Live draws again and no key is stuck |
+| T54 | (owner) Super+Shift+Q | The apps close, the text console returns, `make session` ends |
 
 Not automated: the seat, the modeset, flips and vblanks themselves
 (`SessionOutput` needs the screen), pause and resume by a VT switch.

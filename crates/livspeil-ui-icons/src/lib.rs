@@ -3,8 +3,8 @@
 
 //! Livspeil UI icons (UI spec §3, decision D22).
 //!
-//! - [`IconId`]: the registry of the embedded Boxicons free set, looked up
-//!   by Boxicons name (`bx-copy`).
+//! - [`IconId`]: the registry of the embedded icons, looked up by name: the
+//!   Boxicons free set (`bx-copy`) and Livspeil's own (`lv-pointer`).
 //! - [`IconRasterizer`]: an icon as an 8-bit coverage mask at a physical
 //!   pixel size. No colour and no GPU types: `livspeil-ui-paint` caches the
 //!   masks in the glyph atlas and tints them at draw time.
@@ -13,6 +13,7 @@
 //!
 //! The icons are CC BY 4.0, Copyright 2025 Boxicons
 //! (<https://boxicons.com>); see `assets/icons/boxicons/README.md`.
+//! Livspeil's own (`assets/icons/livspeil`) are MPL-2.0.
 
 #![forbid(unsafe_code)]
 

@@ -66,8 +66,9 @@ COMMANDS:
                             \"script\"); nothing is written without --save
     wake [OPTIONS]          Start Live Mode, the desktop: runs the
                             livspeil-live program (next to this one, else
-                            on PATH) with the same options (--nested
-                            --spawn CMD on Linux; livspeil wake --help)
+                            on PATH) with the same options (--nested,
+                            --session, --spawn CMD on Linux; livspeil wake
+                            --help)
     releases                List the installed releases (D93), oldest
                             first: id, when built, changes, and which is
                             current and which a running Live is from

@@ -2246,6 +2246,7 @@ dependencies = [
  "smithay-client-toolkit",
  "tempfile",
  "toml",
+ "tracing-subscriber",
  "wayland-client",
  "wgpu",
  "x11rb",

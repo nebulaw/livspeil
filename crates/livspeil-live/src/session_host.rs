@@ -80,7 +80,8 @@ impl Pacing {
 /// `spawn` started once the GPU is known, the launcher starting apps.
 ///
 /// This function does not create a window or enter winit. It blocks until
-/// the Floor reports that the session stopped or the output is lost.
+/// the person leaves (mod+Shift+Q, `Ok`), or the Floor reports that the
+/// session stopped or the output is lost.
 ///
 /// # Errors
 /// When the session, its GPU or the Wayland server cannot be set up, or a
@@ -99,6 +100,7 @@ pub fn run<R: SceneRenderer>(
         let _ = session_wake.send(());
     })
     .map_err(|e| format!("cannot start the session output: {e}"))?;
+    let live = mounted.live;
     #[allow(clippy::cast_possible_truncation)]
     let server = ServerOptions {
         output: (size.0 as i32, size.1 as i32),
@@ -112,16 +114,28 @@ pub fn run<R: SceneRenderer>(
     let sender = output.sender();
     let start = Instant::now();
     app.set_viewport(Size::new(size.0, size.1));
-    let mut scheduler = FrameScheduler::new(Duration::from_micros(16_667));
-    let mut input = SessionInput::new(Size::new(size.0, size.1));
     let mut pacing = Pacing::default();
-    let mut gpu: Option<SessionGpu> = None;
-    let mut screen: Option<SessionScreen> = None;
+    let mut st = State {
+        scheduler: FrameScheduler::new(Duration::from_micros(16_667)),
+        input: SessionInput::new(Size::new(size.0, size.1)),
+        gpu: None,
+        screen: None,
+    };
 
     loop {
-        let buffer_free = screen.as_ref().is_some_and(|s| s.free_buffer().is_some());
-        let draw_now = pacing.may_draw(scheduler.should_draw(&app), buffer_free);
-        let wait = if draw_now { Duration::ZERO } else { IDLE };
+        let buffer_free = st
+            .screen
+            .as_ref()
+            .is_some_and(|s| s.free_buffer().is_some());
+        let draw_now = pacing.may_draw(st.scheduler.should_draw(&app), buffer_free);
+        let wait = if draw_now {
+            Duration::ZERO
+        } else {
+            // Wake for the held key's next repeat.
+            st.input
+                .next_repeat()
+                .map_or(IDLE, |at| at.saturating_sub(start.elapsed()).min(IDLE))
+        };
         match wake_rx.recv_timeout(wait) {
             Ok(()) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
@@ -131,33 +145,33 @@ pub fn run<R: SceneRenderer>(
         // Everything waiting: the session's messages, then the apps'.
         while let Ok(message) = messages.try_recv() {
             pacing.message(&message);
-            let attach = matches!(message, FromSession::Gpu { .. }) && gpu.is_none();
-            handle(
-                message,
-                &sender,
-                &mut app,
-                &mut scheduler,
-                &mut input,
-                &mut gpu,
-                &mut screen,
-            )?;
-            if attach && let Some(gpu) = &gpu {
+            let attach = matches!(message, FromSession::Gpu { .. }) && st.gpu.is_none();
+            st.handle(message, &sender, &mut app, start.elapsed())?;
+            if attach && let Some(gpu) = &st.gpu {
                 // Apps draw on this GPU: the Floor offers what it imports,
                 // then the programs asked for start.
                 pictures.attach(&gpu.surface_gpu());
             }
         }
+        for event in st.input.repeats(start.elapsed()) {
+            app.dispatch(event);
+        }
         nested.pump(&mut app);
-        let (Some(gpu), Some(screen)) = (gpu.as_ref(), screen.as_mut()) else {
+        if live.read(&app).quit_requested() {
+            // Back to the console: the seat and the apps go as this
+            // returns.
+            return Ok(());
+        }
+        let (Some(gpu), Some(screen)) = (st.gpu.as_ref(), st.screen.as_mut()) else {
             continue;
         };
         let buffer_free = screen.free_buffer().is_some();
-        if !pacing.may_draw(scheduler.should_draw(&app), buffer_free) {
+        if !pacing.may_draw(st.scheduler.should_draw(&app), buffer_free) {
             continue;
         }
-        let dt = scheduler.begin(start.elapsed());
+        let dt = st.scheduler.begin(start.elapsed());
         let frame = app.draw_frame(dt);
-        scheduler.end(frame.needs_next_frame);
+        st.scheduler.end(frame.needs_next_frame);
         let drawn = screen
             .render(&gpu.context.queue, 1.0, |target| {
                 let mut source = |request| pictures.picture(&mut app, request);
@@ -180,61 +194,77 @@ pub fn run<R: SceneRenderer>(
     }
 }
 
-fn handle(
-    message: FromSession,
-    sender: &livspeil_floor::session::SessionSender,
-    app: &mut App,
-    scheduler: &mut FrameScheduler,
-    input: &mut SessionInput,
-    gpu: &mut Option<SessionGpu>,
-    screen: &mut Option<SessionScreen>,
-) -> Result<(), String> {
-    match message {
-        FromSession::Gpu { render_node } => {
-            if gpu.is_some() {
-                return Ok(());
+/// What the loop keeps between frames.
+struct State {
+    scheduler: FrameScheduler,
+    input: SessionInput,
+    gpu: Option<SessionGpu>,
+    screen: Option<SessionScreen>,
+}
+
+impl State {
+    /// Take in one of the session's messages at host time `now`.
+    fn handle(
+        &mut self,
+        message: FromSession,
+        sender: &livspeil_floor::session::SessionSender,
+        app: &mut App,
+        now: Duration,
+    ) -> Result<(), String> {
+        let State {
+            scheduler,
+            input,
+            gpu,
+            screen,
+        } = self;
+        match message {
+            FromSession::Gpu { render_node } => {
+                if gpu.is_some() {
+                    return Ok(());
+                }
+                let selected = SessionGpu::for_render_node(render_node)?;
+                let message = targets(&selected.adapter, &selected.context.device)
+                    .ok_or("the selected GPU cannot import session DMA-BUF targets")?;
+                sender.send(message);
+                *gpu = Some(selected);
             }
-            let selected = SessionGpu::for_render_node(render_node)?;
-            let message = targets(&selected.adapter, &selected.context.device)
-                .ok_or("the selected GPU cannot import session DMA-BUF targets")?;
-            sender.send(message);
-            *gpu = Some(selected);
-        }
-        FromSession::Screen(screen_info) => {
-            let selected = gpu.as_ref().ok_or("Floor sent a screen before its GPU")?;
-            #[allow(clippy::cast_precision_loss)]
-            let size = Size::new(screen_info.size.0 as f32, screen_info.size.1 as f32);
-            app.set_viewport(size);
-            input.set_viewport(size);
-            if screen_info.refresh_mhz > 0 {
-                let micros = 1_000_000_000 / u64::from(screen_info.refresh_mhz);
-                scheduler.set_interval(Duration::from_micros(micros));
-            }
-            app.request_frame();
-            let sender = sender.clone();
-            *screen = Some(
-                SessionScreen::new(&selected.context.device, screen_info, move |message| {
-                    sender.send(message);
-                })
-                .map_err(|e| format!("cannot import session scanout buffers: {e}"))?,
-            );
-        }
-        FromSession::Key(_) | FromSession::Pointer(_) => {
-            if let Some(event) = input.event(&message) {
-                app.dispatch(event);
-            }
-        }
-        FromSession::Stopped(reason) => return Err(format!("session stopped: {reason}")),
-        message => {
-            if let Some(screen) = screen.as_mut() {
-                screen.message(&message);
-            }
-            if matches!(message, FromSession::Resumed) {
+            FromSession::Screen(screen_info) => {
+                let selected = gpu.as_ref().ok_or("Floor sent a screen before its GPU")?;
+                #[allow(clippy::cast_precision_loss)]
+                let size = Size::new(screen_info.size.0 as f32, screen_info.size.1 as f32);
+                app.set_viewport(size);
+                input.set_viewport(size);
+                if screen_info.refresh_mhz > 0 {
+                    let micros = 1_000_000_000 / u64::from(screen_info.refresh_mhz);
+                    scheduler.set_interval(Duration::from_micros(micros));
+                }
                 app.request_frame();
+                let sender = sender.clone();
+                *screen = Some(
+                    SessionScreen::new(&selected.context.device, screen_info, move |message| {
+                        sender.send(message);
+                    })
+                    .map_err(|e| format!("cannot import session scanout buffers: {e}"))?,
+                );
+            }
+            FromSession::Key(_) | FromSession::Pointer(_) => {
+                for event in input.event(&message, now) {
+                    app.dispatch(event);
+                }
+            }
+            FromSession::Stopped(reason) => return Err(format!("session stopped: {reason}")),
+            message => {
+                input.event(&message, now);
+                if let Some(screen) = screen.as_mut() {
+                    screen.message(&message);
+                }
+                if matches!(message, FromSession::Resumed) {
+                    app.request_frame();
+                }
             }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]
