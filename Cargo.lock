@@ -2247,6 +2247,7 @@ dependencies = [
  "tempfile",
  "toml",
  "wayland-client",
+ "wgpu",
  "x11rb",
 ]
 

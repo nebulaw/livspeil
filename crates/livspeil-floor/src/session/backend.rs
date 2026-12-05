@@ -3,8 +3,9 @@
 
 //! The session's screen on a thread of its own (feature `session`): the
 //! seat through libseat, the primary GPU through udev, the mode and the
-//! flips through Smithay's DRM backend, the scanout buffers through GBM.
-//! See the module docs of `session` for the exchange with Live.
+//! flips through Smithay's DRM backend, the scanout buffers through GBM,
+//! the input devices through libinput (`seat`). See the module docs of
+//! `session` for the exchange with Live.
 //!
 //! Never run in tests: it takes the seat and sets the mode. The owner's
 //! first run is `floor-tty --try-screen` (`docs/floor-tty-plan.md`).
@@ -21,6 +22,7 @@ use smithay::backend::drm::{
     DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode, DrmSurface,
     NodeType, PlaneConfig, PlaneState,
 };
+use smithay::backend::libinput::LibinputInputBackend;
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{all_gpus, primary_gpu};
@@ -30,6 +32,7 @@ use smithay::reexports::rustix::fs::OFlags;
 use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 
 use super::probe::{connector_name, mode_info};
+use super::seat::{Action, SeatInput};
 use super::{
     Candidate, DmabufPlane, Flips, FromSession, Screen, Step, ToSession, choose_layouts, pick_mode,
 };
@@ -43,6 +46,10 @@ pub struct OutputOptions {
     /// How many scanout buffers to lend (at least 2; 3 lets Live draw
     /// while one is shown and one waits for its flip).
     pub buffers: usize,
+    /// Read the seat's keyboards and pointers (libinput) and send them
+    /// to Live; Ctrl+Alt+F1 to F12 switch consoles. On by default: a
+    /// session without input has no way back but its time limit.
+    pub input: bool,
 }
 
 impl Default for OutputOptions {
@@ -50,6 +57,7 @@ impl Default for OutputOptions {
         OutputOptions {
             connector: None,
             buffers: 3,
+            input: true,
         }
     }
 }
@@ -98,8 +106,9 @@ impl SessionOutput {
     ///
     /// # Errors
     /// When the seat cannot be taken (another session has it: run from a
-    /// text console), no GPU or connector is found, or the thread cannot
-    /// start.
+    /// text console), no GPU or connector is found, the input devices
+    /// cannot be read (with [`OutputOptions::input`]), or the thread
+    /// cannot start.
     pub fn start(
         options: OutputOptions,
         wake: impl Fn() + Send + Sync + 'static,
@@ -212,7 +221,9 @@ struct Output {
     serial: u64,
     outbox: Outbox,
     stop: bool,
-    _session: LibSeatSession,
+    /// The seat's input devices, when read.
+    input: Option<SeatInput>,
+    session: LibSeatSession,
 }
 
 fn run(
@@ -235,7 +246,7 @@ fn run(
             return;
         }
     };
-    let (session_notifier, drm_notifier) = notifiers;
+    let (session_notifier, drm_notifier, input_source) = notifiers;
     let handle = event_loop.handle();
     let inserted = handle
         .insert_source(channel, |event, (), output: &mut Output| match event {
@@ -256,6 +267,17 @@ fn run(
                     output.session_event(&event);
                 })
                 .map_err(|e| ctx("session source", e.error))
+        })
+        .and_then(|_| {
+            let Some(source) = input_source else {
+                return Ok(());
+            };
+            handle
+                .insert_source(source, |event, (), output: &mut Output| {
+                    output.input_event(event);
+                })
+                .map(|_| ())
+                .map_err(|e| ctx("libinput source", e.error))
         });
     if let Err(e) = inserted {
         let _ = ready.send(Err(e));
@@ -281,6 +303,7 @@ fn run(
 type Notifiers = (
     smithay::backend::session::libseat::LibSeatSessionNotifier,
     smithay::backend::drm::DrmDeviceNotifier,
+    Option<LibinputInputBackend>,
 );
 
 /// Take the seat, open the GPU, pick the output and make its surface.
@@ -336,6 +359,12 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
         .iter()
         .map(|f| (f.code as u32, u64::from(f.modifier)))
         .collect();
+    let (input, input_source) = if options.input {
+        let (input, source) = SeatInput::new(&session)?;
+        (Some(input), Some(source))
+    } else {
+        (None, None)
+    };
     let (w, h) = pick.mode.size();
     let output = Output {
         screen: None,
@@ -353,9 +382,10 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
         serial: 0,
         outbox,
         stop: false,
-        _session: session,
+        input,
+        session,
     };
-    Ok((output, (session_notifier, drm_notifier)))
+    Ok((output, (session_notifier, drm_notifier, input_source)))
 }
 
 /// The connector named `wanted`, or the first connected one, with its
@@ -655,6 +685,9 @@ impl Output {
         match event {
             SessionEvent::PauseSession => {
                 tracing::info!("session paused (a VT switch away)");
+                if let Some(input) = &mut self.input {
+                    input.suspend();
+                }
                 self.drm.pause();
                 let steps = self
                     .screen
@@ -675,8 +708,29 @@ impl Output {
                 if let Some(s) = self.screen.as_mut() {
                     s.flips.resume();
                 }
+                if let Some(input) = &mut self.input {
+                    input.resume();
+                }
                 self.outbox.send(FromSession::Resumed);
             }
+        }
+    }
+
+    /// An event of the seat's input devices: to Live, or a console
+    /// switch (the session pauses when it happens).
+    fn input_event(&mut self, event: smithay::backend::input::InputEvent<LibinputInputBackend>) {
+        let Some(input) = &mut self.input else {
+            return;
+        };
+        match input.event(event) {
+            Some(Action::Send(message)) => self.outbox.send(message),
+            Some(Action::SwitchVt(vt)) => {
+                tracing::info!("switch to console {vt}");
+                if let Err(e) = self.session.change_vt(vt) {
+                    tracing::warn!("switch to console {vt}: {e}");
+                }
+            }
+            None => {}
         }
     }
 

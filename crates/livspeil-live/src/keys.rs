@@ -211,15 +211,36 @@ pub(crate) fn is_live_key(app: &livspeil_ui_core::App, key: &livspeil_ui_core::K
             .is_some_and(|action| actions().any(|a| a == &*action))
 }
 
-/// The desktop's bindings.
-pub(crate) fn keymap() -> Keymap {
+/// The desktop's bindings, on `modifier` (Alt in a window, Super on the
+/// real seat, D82); mod+Enter opens a sample window only when `sample`.
+pub(crate) fn keymap(modifier: &str, sample: bool) -> Keymap {
     let mut km = Keymap::default();
     let launch = [(LAUNCH, "enter"), (LAUNCHER, "space")];
     let bound = ACTIONS.iter().map(|&(a, k, _)| (a, k)).chain(launch);
     for (action, keys) in bound {
-        if let Ok(k) = Keystroke::parse(&format!("{MOD}-{keys}")) {
+        if action == LAUNCH && !sample {
+            continue;
+        }
+        if let Ok(k) = Keystroke::parse(&format!("{modifier}-{keys}")) {
             km.bind(k, action, None);
         }
     }
     km
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_seat_uses_super_and_has_the_launcher_but_no_samples() {
+        let key = |km: &Keymap, k: &str| km.action_for(&Keystroke::parse(k).unwrap(), &[]);
+        let session = keymap("super", false);
+        assert_eq!(key(&session, "super-f").as_deref(), Some(FILL));
+        assert_eq!(key(&session, "super-space").as_deref(), Some(LAUNCHER));
+        assert!(key(&session, "super-enter").is_none(), "no sample windows");
+        let nested = keymap("alt", true);
+        assert_eq!(key(&nested, "alt-space").as_deref(), Some(LAUNCHER));
+        assert_eq!(key(&nested, "alt-enter").as_deref(), Some(LAUNCH));
+    }
 }

@@ -1014,6 +1014,7 @@ impl Server {
 Also here, listed in their own module below:
 
 - `crate::server::DmabufPlane`
+- `crate::server::Mods`
 
 ```rust
 /// How to start the session's screen.
@@ -1023,6 +1024,8 @@ pub struct OutputOptions {
     pub connector: Option<String>,
     /// How many scanout buffers to lend (at least 2; 3 lets Live draw while one is shown and one waits for its flip).
     pub buffers: usize,
+    /// Read the seat's keyboards and pointers (libinput) and send them to Live; Ctrl+Alt+F1 to F12 switch consoles.
+    pub input: bool,
 }
 // impl Default
 
@@ -1055,6 +1058,151 @@ impl SessionSender {
     /// Send `message`.
     pub fn send(&self, message: ToSession);
 }
+
+/// A key of the seat's keyboard, as Live gets it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyInput {
+    /// Its evdev code (`KEY_A` is 30).
+    pub code: u32,
+    /// Pressed or released.
+    pub pressed: bool,
+    /// The modifiers held once this key is taken into account (pressing Shift gives Shift; releasing it, none).
+    pub mods: Mods,
+    /// Its keysym's name (`a`, `A`, `Return`, `ISO_Left_Tab`, `Shift_L`), with the modifiers held before it.
+    pub keysym: String,
+    /// The character of that keysym, whatever Ctrl does to the text (`a` for Ctrl+A), when it has a printable one.
+    pub character: Option<char>,
+    /// The text a press types (empty for a release, and for keys that type nothing); control characters included, as xkb makes them.
+    pub text: String,
+    /// The keymap says the key repeats while held (letters do, modifiers do not).
+    pub repeats: bool,
+    /// libinput's time of the event (monotonic).
+    pub time: Duration,
+}
+
+/// What the Floor does with a key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyOutcome {
+    /// Send it to Live.
+    Key(KeyInput),
+    /// Switch to console `n` (Ctrl+Alt+Fn): Live never hears of it.
+    SwitchVt(i32),
+    /// Keep it: the release of a key whose press switched consoles.
+    Kept,
+}
+
+/// The seat's keyboard: an xkb keymap and its state.
+pub struct Keyboard { /* private fields */ }
+impl Keyboard {
+    /// A keyboard with the keymap `names` gives (the environment is not read: see [`KeymapNames::from_env`]).
+    pub fn new(names: &KeymapNames) -> Result<Keyboard, KeymapError>;
+    /// The modifiers held now.
+    pub fn mods(&self) -> Mods;
+    /// The key with evdev code `code` was pressed or released at `time`.
+    pub fn key(&mut self, code: u32, pressed: bool, time: Duration) -> KeyOutcome;
+}
+// impl Debug
+
+/// Why a keymap could not be made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeymapError(pub String);
+// impl Display, Error
+
+/// The names xkb builds a keymap from (rules, model, layout, variant and options); empty ones are xkb's defaults (`evdev`, `pc105`, `us`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeymapNames {
+    /// `XKB_DEFAULT_RULES`.
+    pub rules: String,
+    /// `XKB_DEFAULT_MODEL`.
+    pub model: String,
+    /// `XKB_DEFAULT_LAYOUT`, such as `us,de`.
+    pub layout: String,
+    /// `XKB_DEFAULT_VARIANT`.
+    pub variant: String,
+    /// `XKB_DEFAULT_OPTIONS`, such as `grp:alt_shift_toggle`.
+    pub options: Option<String>,
+}
+impl KeymapNames {
+    /// The names in the environment `env` gives (`XKB_DEFAULT_*`).
+    pub fn from_env(env: impl Fn(&str) -> Option<String>) -> KeymapNames;
+}
+
+/// The pointer, as Live gets it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PointerInput {
+    /// A mouse or touchpad moved by (`dx`, `dy`), after pointer acceleration; `unaccelerated` is the same motion before it.
+    Motion {
+        /// Across.
+        dx: f64,
+        /// Down.
+        dy: f64,
+        /// Before acceleration, across and down.
+        unaccelerated: (f64, f64),
+        /// libinput's time.
+        time: Duration,
+    },
+    /// A device with absolute positions (a tablet, a virtual machine's pointer) is at (`x`, `y`), each from 0 to 1 of the screen.
+    Absolute {
+        /// Across, 0 to 1.
+        x: f64,
+        /// Down, 0 to 1.
+        y: f64,
+        /// libinput's time.
+        time: Duration,
+    },
+    /// A button (evdev code, `0x110` is the left one) pressed or released.
+    Button {
+        /// The button.
+        button: u32,
+        /// Pressed or released.
+        pressed: bool,
+        /// libinput's time.
+        time: Duration,
+    },
+    /// Scrolling by (`x`, `y`) pixels, positive right and down (as Wayland's axes), with wheel steps in 120ths of a step when it came from a wheel.
+    Axis {
+        /// Across.
+        x: f64,
+        /// Down.
+        y: f64,
+        /// Wheel steps across and down, in 120ths.
+        steps: Option<(i32, i32)>,
+        /// libinput's time.
+        time: Duration,
+    },
+}
+
+/// Where a scroll came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollSource {
+    /// A wheel, or a tilted wheel: steps.
+    Wheel,
+    /// Fingers on a touchpad: pixels.
+    Finger,
+    /// A trackball or a button held while moving: pixels.
+    Continuous,
+}
+
+/// An absolute position (`x`, `y`, each a fraction of the device's area), kept on the screen.
+pub fn absolute(x: f64, y: f64, time: Duration) -> Option<PointerInput>;
+
+/// A scroll from `source`: `amount` across and down in pixels, and for a wheel `v120` in 120ths of a step (each `None` when the axis did not move).
+pub fn axis(
+    source: ScrollSource,
+    amount: (Option<f64>, Option<f64>),
+    v120: (Option<f64>, Option<f64>),
+    time: Duration,
+) -> Option<PointerInput>;
+
+/// A relative motion; `None` when it is not a number.
+pub fn motion(
+    delta: (f64, f64),
+    unaccelerated: (f64, f64),
+    time: Duration,
+) -> Option<PointerInput>;
+
+/// The console a key switches to: `XF86Switch_VT_1` to `_12` (what Ctrl+Alt+F1 to F12 give in xkb's keymaps), or F1 to F12 with Ctrl and Alt held (keymaps without those keysyms).
+pub fn vt_key(sym: Keysym, held: Mods) -> Option<i32>;
 
 /// A connector and what the kernel last read of its monitor.
 #[derive(Clone, Debug)]
@@ -1180,6 +1328,10 @@ pub enum FromSession {
     Paused,
     /// The session is active again: present a frame (it sets the mode).
     Resumed,
+    /// A key of the seat's keyboard (never Ctrl+Alt+F1 to F12, which switch consoles).
+    Key(KeyInput),
+    /// The seat's pointer moved, clicked or scrolled.
+    Pointer(PointerInput),
     /// The Floor gave up the screen and will send nothing more.
     Stopped(String),
 }

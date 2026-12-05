@@ -323,6 +323,11 @@ pub struct GpuContext {
 impl GpuContext {
     /// Picks an adapter (any backend; `WGPU_BACKEND` and `WGPU_ADAPTER_NAME` are honored), falling back to a software adapter.
     pub fn headless() -> Result<GpuContext, RenderError>;
+    /// Create a device from an adapter selected by a host.
+    pub fn from_adapter(
+        adapter: &wgpu::Adapter,
+        required_features: wgpu::Features,
+    ) -> Result<GpuContext, RenderError>;
     /// Whether the adapter is a software rasterizer (llvmpipe, lavapipe, WARP, SwiftShader).
     pub fn is_software(&self) -> bool;
     /// Renders a frame into a new offscreen texture and reads it back.

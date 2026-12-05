@@ -14,7 +14,9 @@ use std::rc::Rc;
 use livspeil_desk::{Launch, Rect};
 use livspeil_live::launcher::{Recents, recents_path};
 use livspeil_live::releases::{self, RELEASES_TAG, ReleaseMonitor};
-use livspeil_live::{Blank, Live, RULES_TAG, apps, load_rules, mount, rules_changed, rules_path};
+use livspeil_live::{
+    Blank, HostMode, Live, RULES_TAG, apps, load_rules, mount_for_mode, rules_changed, rules_path,
+};
 use livspeil_ui_core::{App, KEYMAP_FILE};
 use livspeil_ui_host_winit::frame_stats::default_log_path;
 use livspeil_ui_host_winit::{
@@ -35,6 +37,7 @@ USAGE:
 OPTIONS:
     --nested        Serve real Wayland clients on a socket of Live's own
                     (Linux); prints WAYLAND_DISPLAY=wayland-N
+    --session       Take the Linux seat and drive a real DRM connector
     --spawn CMD     With --nested: start CMD (through sh -c) as a client
                     of that socket; may be given more than once
     -h, --help      Print this and exit
@@ -51,6 +54,7 @@ ENVIRONMENT:
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Args {
     nested: bool,
+    session: bool,
     spawn: Vec<String>,
 }
 
@@ -62,6 +66,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String>
         match arg.as_str() {
             "-h" | "--help" => return Ok(None),
             "--nested" => out.nested = true,
+            "--session" => out.session = true,
             "--spawn" => match args.next() {
                 Some(cmd) if !cmd.trim().is_empty() => out.spawn.push(cmd),
                 _ => return Err("--spawn needs a command".to_owned()),
@@ -71,6 +76,9 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String>
     }
     if !out.spawn.is_empty() && !out.nested {
         return Err("--spawn needs --nested".to_owned());
+    }
+    if out.nested && out.session {
+        return Err("--nested and --session are mutually exclusive".to_owned());
     }
     Ok(Some(out))
 }
@@ -94,6 +102,10 @@ fn main() -> ExitCode {
         eprintln!("livspeil-live: --nested needs Linux (it serves Wayland clients)");
         return ExitCode::from(2);
     }
+    if args.session && !cfg!(target_os = "linux") {
+        eprintln!("livspeil-live: --session needs Linux (it takes the seat and DRM output)");
+        return ExitCode::from(2);
+    }
     let mut app = App::new();
     let renderer = PaintRenderer::for_theme(PaintBridge::new(FontSystem::new()), app.theme());
     renderer.install_measurer(&mut app);
@@ -113,16 +125,37 @@ fn main() -> ExitCode {
     }
     // Nested, the desktop starts empty: its windows are the clients'.
     if !args.nested
+        && !args.session
         && let Err(e) = live.launch(Launch::User, Box::new(Blank::new("Window 1")))
     {
         eprintln!("livspeil-live: {e}");
     }
-    let mounted = mount(&mut app, &env, live, inset);
+    let mode = if args.session {
+        HostMode::Session
+    } else if args.nested {
+        HostMode::Nested
+    } else {
+        HostMode::Augmented
+    };
+    let mounted = mount_for_mode(&mut app, &env, live, inset, mode);
     // The launcher's apps and the ones opened last (a missing or bad
     // recents file is no recents).
-    mounted.launcher.set_apps(&app, apps::installed());
-    if let Some(path) = recents_path(|k| std::env::var(k).ok()) {
-        mounted.launcher.set_recents(&app, Recents::load(path));
+    if !args.session {
+        mounted.launcher.set_apps(&app, apps::installed());
+        if let Some(path) = recents_path(|k| std::env::var(k).ok()) {
+            mounted.launcher.set_recents(&app, Recents::load(path));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    if args.session {
+        return match livspeil_live::session_host::run(app, renderer, SIZE) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("livspeil-live: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
 
     // Frame times on the real GPU: F3 shows them, F4 writes the log;
@@ -302,10 +335,19 @@ mod tests {
             args(&["--nested", "--spawn", "foot", "--spawn", "gtk4-demo"]),
             Ok(Some(Args {
                 nested: true,
+                session: false,
                 spawn: vec!["foot".to_owned(), "gtk4-demo".to_owned()],
             }))
         );
+        assert_eq!(
+            args(&["--session"]),
+            Ok(Some(Args {
+                session: true,
+                ..Args::default()
+            }))
+        );
         assert!(args(&["--spawn", "foot"]).is_err());
+        assert!(args(&["--nested", "--session"]).is_err());
         assert!(args(&["--nested", "--spawn"]).is_err());
         assert!(args(&["--frobnicate"]).is_err());
     }

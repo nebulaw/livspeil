@@ -253,7 +253,12 @@ pub fn run(limit: Duration, connector: Option<String>) -> Result<String, String>
             }
             FromSession::Resumed => paused = false,
             FromSession::Stopped(why) => return Err(why),
-            FromSession::Gpu { .. } | FromSession::Screen(_) => {}
+            // Input is read (Ctrl+Alt+F1 to F12 switch consoles in the
+            // Floor) and nothing here answers it.
+            FromSession::Gpu { .. }
+            | FromSession::Screen(_)
+            | FromSession::Key(_)
+            | FromSession::Pointer(_) => {}
         }
         if !paused && waiting.is_none() {
             waiting = present(&mut held, &mut n);
