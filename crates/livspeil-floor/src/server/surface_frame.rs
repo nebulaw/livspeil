@@ -64,6 +64,8 @@ pub struct SurfaceFrame {
 pub enum InvalidSurfaceFrame {
     /// Generations start at one and must not wrap to zero.
     ZeroGeneration,
+    /// Part identities start at one and zero is never server-assigned.
+    ZeroPartId,
     /// A frame must contain at least its root part.
     Empty,
     /// The root identity was not included in `parts`.
@@ -85,6 +87,9 @@ impl SurfaceFrame {
         };
         let mut ids = HashSet::with_capacity(self.parts.len());
         for part in &self.parts {
+            if part.id.0 == 0 {
+                return Err(InvalidSurfaceFrame::ZeroPartId);
+            }
             if !ids.insert(part.id) {
                 return Err(InvalidSurfaceFrame::DuplicatePart);
             }
@@ -178,6 +183,14 @@ mod tests {
                     parts: vec![part(1, (0, 0))],
                 },
                 InvalidSurfaceFrame::ZeroGeneration,
+            ),
+            (
+                SurfaceFrame {
+                    generation: 1,
+                    root: SurfacePartId(0),
+                    parts: vec![part(0, (0, 0))],
+                },
+                InvalidSurfaceFrame::ZeroPartId,
             ),
             (
                 SurfaceFrame {
