@@ -287,7 +287,6 @@ pub(crate) fn window(
         .flex_col()
         .rounded(radius)
         .bg(colors.surface[1])
-        .border(1.0, edge)
         .transition(MotionClass::Micro)
         .elevation(if focused {
             Elevation::E4
@@ -300,7 +299,8 @@ pub(crate) fn window(
             move |s: Semantics| s.label(name)
         })
         .child(title_bar)
-        .child(body);
+        .child(body)
+        .child(outline(radius, edge));
     if !interactive {
         return frame.child(buttons(id, false, filled, shared, theme));
     }
@@ -374,6 +374,28 @@ fn fullscreen(
 
 /// The overlay that marks a tile as where a dragged tile would go: shown
 /// through its layer, so it fades in and out without drawing the window.
+/// The window's border, drawn over its content: the border of the frame
+/// itself takes no room, so an app's picture, which fills the content,
+/// would hide it everywhere but along the title bar. It covers the app's
+/// outermost pixel.
+fn outline(radius: f32, edge: Color) -> Element {
+    use livspeil_ui_layout::style::{LengthPercentageAuto, Position};
+    div()
+        .key("outline")
+        .name("outline")
+        .hit_test(false)
+        .rounded(radius)
+        .border(1.0, edge)
+        .style(|s| {
+            let zero = LengthPercentageAuto::length(0.0);
+            s.position = Position::Absolute;
+            s.inset.top = zero;
+            s.inset.left = zero;
+            s.inset.right = zero;
+            s.inset.bottom = zero;
+        })
+}
+
 fn drop_overlay(radius: f32, layer: Layer, theme: &Theme) -> Element {
     use livspeil_ui_layout::style::{LengthPercentageAuto, Position};
     let color = match theme.scheme {
