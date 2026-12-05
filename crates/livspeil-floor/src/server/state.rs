@@ -317,6 +317,9 @@ struct Window {
     /// Content lifetime state for the root surface. Subsurfaces use the
     /// same ledger shape when tree frames are enabled.
     content: PartState,
+    /// Content lifetime state for mapped child surfaces, keyed by their
+    /// stable server-owned identity.
+    child_content: HashMap<SurfacePartId, PartState>,
     /// The configure sent and not answered yet, and when.
     configured: Option<(Serial, Instant)>,
     /// The size last sent.
@@ -351,6 +354,7 @@ impl Window {
             mapped: false,
             offset: (0, 0),
             content: PartState::default(),
+            child_content: HashMap::new(),
             configured: None,
             sent_size: None,
             acked: None,
@@ -386,6 +390,9 @@ impl Window {
     /// is read whole. Returns whether Live was told it is open.
     fn unmap(&mut self) -> bool {
         self.content.unmap();
+        for (_, mut part) in self.child_content.drain() {
+            part.unmap();
+        }
         std::mem::take(&mut self.mapped)
     }
 }
@@ -2079,7 +2086,23 @@ impl CompositorHandler for ServerState {
         // A commit waiting on a point never comes once its surface is
         // gone: its source goes, and its release point is signalled.
         add_destruction_hook::<Self, _>(surface, |state, surface| {
-            state.surface_parts.remove(&surface.id());
+            let object = surface.id();
+            if let Some(part_id) = state.surface_parts.remove(&object) {
+                for window in &mut state.windows {
+                    if window
+                        .surface
+                        .as_ref()
+                        .is_some_and(|root| root.id() == object)
+                    {
+                        window.content.unmap();
+                        for (_, mut part) in window.child_content.drain() {
+                            part.unmap();
+                        }
+                    } else if let Some(mut part) = window.child_content.remove(&part_id) {
+                        part.unmap();
+                    }
+                }
+            }
             let id = surface.id();
             state.drop_waits(|w| w.surface == id);
             if let Some(kept) = state.unpaired.remove(&id) {
