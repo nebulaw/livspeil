@@ -30,6 +30,17 @@ pub const TITLE_BAR: f32 = 36.0;
 /// The desktop modifier, as `keymap.toml` writes it: `alt` (Option on a Mac keyboard), on every system the app runs on.
 pub const MOD: &str = "alt";
 
+/// Which host owns the desktop's external client boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostMode {
+    /// A normal application window with a built-in sample client.
+    Augmented,
+    /// A Wayland compositor inside a host window.
+    Nested,
+    /// The real Linux seat and DRM output.
+    Session,
+}
+
 /// The tag `rules.toml` is watched under.
 pub const RULES_TAG: &str = "desk-rules";
 
@@ -46,6 +57,15 @@ pub struct Mounted {
 
 /// Make `live` the app's root view, with the desktop's keys added to the keymap.
 pub fn mount(app: &mut App, env: &Env, live: Live, inset: f32) -> Mounted;
+
+/// Make `live` the app's root view with the policy for `mode`.
+pub fn mount_for_mode(
+    app: &mut App,
+    env: &Env,
+    live: Live,
+    inset: f32,
+    mode: HostMode,
+) -> Mounted;
 
 /// `rules.toml`: in `livspeil/desk/` beside the UI's config folder.
 pub fn rules_path() -> Option<PathBuf>;
@@ -516,4 +536,55 @@ impl SessionScreen {
     ) -> Result<Option<usize>, E>;
 }
 // impl Debug
+```
+
+## `session_gpu`
+
+```rust
+/// A DMA-BUF-capable UI device matched to Floor's render node.
+#[derive(Debug)]
+pub struct SessionGpu {
+    /// The selected rendering context.
+    pub context: GpuContext,
+    /// The selected adapter, used to advertise importable layouts.
+    pub adapter: wgpu::Adapter,
+    /// The adapter's identity, useful for diagnostics.
+    pub adapter_info: wgpu::AdapterInfo,
+}
+// (and private fields)
+impl SessionGpu {
+    /// Select and create a device for Floor's DRM render node.
+    pub fn for_render_node(render_node: u64) -> Result<Self, String>;
+    /// The wgpu instance is intentionally kept alive for this device.
+    pub fn instance(&self) -> &wgpu::Instance;
+}
+```
+
+## `session_host`
+
+```rust
+/// Run Live directly on the session's DRM output.
+pub fn run<R: SceneRenderer>(
+    app: App,
+    mut renderer: R,
+    size: (f32, f32),
+) -> Result<(), String>;
+```
+
+## `session_input`
+
+```rust
+/// The session input adapter and its current pointer position.
+#[derive(Clone, Copy, Debug)]
+pub struct SessionInput { /* private fields */ }
+impl SessionInput {
+    /// Create an adapter for a physical screen size in logical pixels.
+    pub fn new(viewport: Size) -> Self;
+    /// Change the desktop coordinate space, retaining the pointer in bounds.
+    pub fn set_viewport(&mut self, viewport: Size);
+    /// The current pointer position in logical pixels.
+    pub fn pointer(&self) -> Point;
+    /// Translate one Floor message, if it is an input message.
+    pub fn event(&mut self, message: &FromSession) -> Option<InputEvent>;
+}
 ```

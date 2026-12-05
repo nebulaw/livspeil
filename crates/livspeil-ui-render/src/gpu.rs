@@ -62,10 +62,29 @@ impl GpuContext {
             }))
         })
         .map_err(|e| RenderError::NoAdapter(e.to_string()))?;
+        Self::from_adapter(&adapter, wgpu::Features::empty())
+    }
+
+    /// Create a device from an adapter selected by a host.
+    ///
+    /// Hosts that must match an external device, such as a DRM render node,
+    /// can enumerate adapters themselves and request the features needed by
+    /// their import path before constructing the shared renderer context.
+    pub fn from_adapter(
+        adapter: &wgpu::Adapter,
+        required_features: wgpu::Features,
+    ) -> Result<GpuContext, RenderError> {
+        let available = adapter.features();
+        if !available.contains(required_features) {
+            return Err(RenderError::Device(format!(
+                "adapter does not support required features: {:?}",
+                required_features & !available
+            )));
+        }
         let adapter_info = adapter.get_info();
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("livspeil-ui-render"),
-            required_features: wgpu::Features::empty(),
+            required_features,
             required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
         }))

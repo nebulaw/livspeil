@@ -28,12 +28,14 @@ toml = { version = "1.2.2", default-features = false, features = ["std", "parse"
 # Nested Live (`livspeil wake --nested`) serves real Wayland clients
 # through the Floor, which is Linux only.
 [target.'cfg(target_os = "linux")'.dependencies]
-livspeil-floor = { path = "../livspeil-floor" }
+livspeil-floor = { path = "../livspeil-floor", features = ["session"] }
 # Client DMA-BUFs imported into the UI's GPU device (D88).
 livspeil-gpu-interop = { path = "../livspeil-gpu-interop" }
+livspeil-ui-render = { path = "../livspeil-ui-render" }
+pollster = "1"
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan"] }
 
 [dev-dependencies]
-livspeil-ui-render = { path = "../livspeil-ui-render" }
 livspeil-ui-shot = { path = "../livspeil-ui-shot" }
 tempfile = "3"
 
@@ -41,7 +43,6 @@ tempfile = "3"
 smithay-client-toolkit = { version = "0.19", default-features = false }
 wayland-client = "0.31"
 # The GPU path on this machine's GPU (N36): a device, and DMA-BUFs to show.
-pollster = "1"
 gbm = { version = "0.18", default-features = false }
 # An X11 client for the XWayland cases (section X), connected only to the
 # display of the Xwayland the test's Floor started.

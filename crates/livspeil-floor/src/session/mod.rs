@@ -18,10 +18,14 @@
 //!   into, which waits for a flip, which is on the screen.
 //! - [`probe`]: what the GPUs, connectors, modes and planes are, read
 //!   without DRM master, so it is safe to run inside another desktop.
+//! - The seat's keyboard and pointer ([`Keyboard`], [`PointerInput`],
+//!   [`vt_key`]): libinput's events turned into messages for Live, with
+//!   xkb's keymap from `XKB_DEFAULT_*`; Ctrl+Alt+F1 to F12 switch
+//!   consoles here (desk spec slice T2).
 //! - `backend` (feature `session`): the thread that takes the seat
-//!   through libseat, opens the primary GPU, sets the mode and flips.
-//!   It needs libseat, libudev and libgbm; this module without it does
-//!   not.
+//!   through libseat, opens the primary GPU, sets the mode and flips,
+//!   and reads the seat's input devices with libinput. It needs libseat,
+//!   libudev, libgbm and libinput; this module without it does not.
 //!
 //! # How a frame reaches the screen
 //!
@@ -47,21 +51,36 @@
 //! Live and nothing is shown until it resumes; the next present sets the
 //! mode again.
 //!
-//! Not done (later, the hub's desktop plan): input (Wave 2, on the same
-//! session), hotplug and a second monitor, damage, direct scanout of a
-//! client's buffer, VRR, a cursor plane, gamma.
+//! # Input
+//!
+//! On the same seat the Floor reads the keyboards and pointers through
+//! libinput (touchpads tap to click) and sends each key and pointer
+//! event to Live as it comes ([`FromSession::Key`],
+//! [`FromSession::Pointer`]). Live does the rest: key repeat, where the
+//! pointer is, drawing it. While the session is paused nothing is read.
+//!
+//! Not done (later, the hub's desktop plan): hotplug and a second
+//! monitor, damage, direct scanout of a client's buffer, VRR, a cursor
+//! plane, gamma; touch screens, tablets' pens and gestures.
 
 #[cfg(feature = "session")]
 mod backend;
+mod input;
 mod probe;
+#[cfg(feature = "session")]
+mod seat;
 
 use std::time::Duration;
 
 #[cfg(feature = "session")]
 pub use backend::{OutputOptions, SessionError, SessionOutput, SessionSender};
+pub use input::{
+    KeyInput, KeyOutcome, Keyboard, KeymapError, KeymapNames, PointerInput, ScrollSource, absolute,
+    axis, motion, vt_key,
+};
 pub use probe::{Connector, Gpu, ModeInfo, Plane, PlaneKind, ProbeError, gpus, probe};
 
-pub use crate::server::DmabufPlane;
+pub use crate::server::{DmabufPlane, Mods};
 
 /// What the Floor tells Live about the screen.
 #[derive(Debug)]
@@ -101,6 +120,11 @@ pub enum FromSession {
     Paused,
     /// The session is active again: present a frame (it sets the mode).
     Resumed,
+    /// A key of the seat's keyboard (never Ctrl+Alt+F1 to F12, which
+    /// switch consoles). Live repeats held keys itself.
+    Key(KeyInput),
+    /// The seat's pointer moved, clicked or scrolled.
+    Pointer(PointerInput),
     /// The Floor gave up the screen and will send nothing more.
     Stopped(String),
 }

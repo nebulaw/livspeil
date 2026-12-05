@@ -19,13 +19,15 @@ publish.workspace = true
 
 [features]
 default = []
-# The screen of Live's session (`session::SessionOutput`): libseat, udev,
-# DRM/KMS and GBM (needs the libseat, libudev and libgbm development
-# packages at build time). Without it `session` has the messages, the
-# choices and the probe only.
+# The screen and input of Live's session (`session::SessionOutput`):
+# libseat, udev, DRM/KMS, GBM and libinput (needs the libseat, libudev,
+# libgbm and libinput development packages at build time). Without it
+# `session` has the messages, the choices, the keyboard's keymap and the
+# probe only.
 session = [
   "smithay/backend_drm",
   "smithay/backend_gbm",
+  "smithay/backend_libinput",
   "smithay/backend_udev",
   "smithay/backend_session_libseat",
 ]

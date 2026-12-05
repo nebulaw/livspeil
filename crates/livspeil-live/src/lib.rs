@@ -62,6 +62,12 @@ mod pictures;
 pub mod releases;
 #[cfg(target_os = "linux")]
 pub mod session;
+#[cfg(target_os = "linux")]
+pub mod session_gpu;
+#[cfg(target_os = "linux")]
+pub mod session_host;
+#[cfg(target_os = "linux")]
+pub mod session_input;
 mod view;
 
 use std::path::PathBuf;
@@ -76,6 +82,32 @@ pub use frame::TITLE_BAR;
 pub use keys::MOD;
 pub use launcher::Launcher;
 pub use live::Live;
+
+/// Which host owns the desktop's external client boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostMode {
+    /// A normal application window with a built-in sample client.
+    Augmented,
+    /// A Wayland compositor inside a host window.
+    Nested,
+    /// The real Linux seat and DRM output.
+    Session,
+}
+
+impl HostMode {
+    fn modifier(self) -> &'static str {
+        match self {
+            HostMode::Session => "super",
+            HostMode::Augmented | HostMode::Nested => MOD,
+        }
+    }
+
+    /// mod+Enter opens a sample window: in augmented and nested Live, not
+    /// on the real seat.
+    fn has_sample(self) -> bool {
+        !matches!(self, HostMode::Session)
+    }
+}
 
 /// The tag `rules.toml` is watched under.
 pub const RULES_TAG: &str = "desk-rules";
@@ -94,9 +126,14 @@ pub struct Mounted {
 /// Make `live` the app's root view, with the desktop's keys added to the
 /// keymap. `inset` is kept free at the top (the host window's buttons).
 pub fn mount(app: &mut App, env: &Env, live: Live, inset: f32) -> Mounted {
+    mount_for_mode(app, env, live, inset, HostMode::Augmented)
+}
+
+/// Make `live` the app's root view with the policy for `mode`.
+pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: HostMode) -> Mounted {
     let mut keymap = app.keymap().clone();
     keymap.extend(&livspeil_ui_widgets::keymap());
-    keymap.extend(&keys::keymap());
+    keymap.extend(&keys::keymap(mode.modifier(), mode.has_sample()));
     app.set_keymap(keymap);
     // Holding a key repeats only moves, focus moves, workspace steps and
     // resizes; fill, close and the rest happen once per press.
