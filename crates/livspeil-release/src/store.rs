@@ -1,0 +1,1023 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! [`Store`]: the installed releases and which one is current.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
+
+use crate::manifest::{Manifest, is_valid_id};
+use crate::{ReleaseError, io, read_limited};
+
+/// The folder of the store holding one folder per release.
+pub const RELEASES_DIR: &str = "releases";
+/// The link to the release in use, in the store.
+pub const CURRENT_LINK: &str = "current";
+/// The file holding the newest release's id, rewritten by each install
+/// (Live watches it to notice a new release cheaply).
+pub const NEWEST_FILE: &str = "newest";
+/// The file listing the releases `rollback` went back from, one id a
+/// line: Live does not offer them.
+pub const SKIPPED_FILE: &str = "skipped";
+/// A release's manifest, in its folder.
+pub const MANIFEST_FILE: &str = "manifest.toml";
+/// The command line program, and the name of the command link.
+pub const COMMAND: &str = "livspeil";
+/// Live's program.
+pub const LIVE: &str = "livspeil-live";
+
+/// The largest `skipped` file read.
+const MAX_SKIPPED: u64 = 64 * 1024;
+
+/// An installed release.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    /// What it is.
+    pub manifest: Manifest,
+    /// Its folder (`<store>/releases/<id>`).
+    pub dir: PathBuf,
+}
+
+impl Release {
+    /// Its id.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.manifest.id
+    }
+
+    /// The path of its program `name` (`<dir>/bin/<name>`).
+    #[must_use]
+    pub fn bin(&self, name: &str) -> PathBuf {
+        self.dir.join("bin").join(name)
+    }
+
+    /// Whether it was built after `other` (by the moment, then by id).
+    #[must_use]
+    pub fn is_newer_than(&self, other: &Release) -> bool {
+        self.key() > other.key()
+    }
+
+    fn key(&self) -> (i64, &str) {
+        (self.manifest.seconds(), self.id())
+    }
+}
+
+/// A change of the current release.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Switch {
+    /// The one current before, if any.
+    pub from: Option<String>,
+    /// The one current now.
+    pub to: String,
+}
+
+impl Switch {
+    /// Whether anything changed.
+    #[must_use]
+    pub fn changed(&self) -> bool {
+        self.from.as_deref() != Some(self.to.as_str())
+    }
+}
+
+/// What is at the command link's place ([`Store::link_state`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkState {
+    /// Nothing: installing makes the link.
+    Missing,
+    /// A link into the store (to this target), left as it is.
+    IntoStore(PathBuf),
+}
+
+/// What [`Store::install`] did with the command link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkOutcome {
+    /// It made it.
+    Made(PathBuf),
+    /// One into the store was there; it is kept.
+    Kept(PathBuf),
+    /// None was asked for, or the release has no `livspeil`.
+    NotMade,
+}
+
+/// A release to install.
+#[derive(Clone, Debug)]
+pub struct Install {
+    /// Its manifest; the id names its folder.
+    pub manifest: Manifest,
+    /// The programs, copied into `bin/` under their own names.
+    pub binaries: Vec<PathBuf>,
+    /// Where to make the command link if nothing is there
+    /// ([`command_link`]); `None` for no link.
+    pub command_link: Option<PathBuf>,
+}
+
+/// What [`Store::install`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Installed {
+    /// The release, in the store.
+    pub release: Release,
+    /// It became current (it is the first).
+    pub made_current: bool,
+    /// The command link.
+    pub link: LinkOutcome,
+}
+
+/// The installed releases: a folder ([`crate`] shows its layout).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Store {
+    root: PathBuf,
+}
+
+/// Where data goes: `$XDG_DATA_HOME`, else `$HOME/.local/share`; a
+/// relative path is ignored, as the XDG spec says. `env` reads a variable.
+pub fn data_home(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let absolute = |v: Option<String>| v.map(PathBuf::from).filter(|p| p.is_absolute());
+    absolute(env("XDG_DATA_HOME"))
+        .or_else(|| absolute(env("HOME")).map(|h| h.join(".local").join("share")))
+}
+
+/// The command link: `$HOME/.local/bin/livspeil`.
+pub fn command_link(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let home = PathBuf::from(env("HOME")?);
+    home.is_absolute()
+        .then(|| home.join(".local").join("bin").join(COMMAND))
+}
+
+impl Store {
+    /// The store at `root`.
+    #[must_use]
+    pub fn new(root: impl Into<PathBuf>) -> Store {
+        Store { root: root.into() }
+    }
+
+    /// The owner's store: `livspeil` in [`data_home`].
+    pub fn from_env(env: impl Fn(&str) -> Option<String>) -> Option<Store> {
+        data_home(env).map(|d| Store::new(d.join("livspeil")))
+    }
+
+    /// The store and release the program at `exe` is part of: it is
+    /// `<store>/releases/<id>/bin/<name>` once links are followed, and
+    /// that release's manifest reads. `None` for a program run from a
+    /// cargo build (the development tree).
+    #[must_use]
+    pub fn of_executable(exe: &Path) -> Option<(Store, Release)> {
+        let exe = fs::canonicalize(exe).ok()?;
+        let (root, id) = split_executable(&exe)?;
+        let store = Store::new(root);
+        let release = store.release(&id)?;
+        Some((store, release))
+    }
+
+    /// The store's folder.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The file Live watches to notice new releases ([`NEWEST_FILE`]).
+    #[must_use]
+    pub fn newest_file(&self) -> PathBuf {
+        self.root.join(NEWEST_FILE)
+    }
+
+    fn releases_dir(&self) -> PathBuf {
+        self.root.join(RELEASES_DIR)
+    }
+
+    /// The installed release `id`, if its folder holds a manifest that
+    /// reads and names it.
+    #[must_use]
+    pub fn release(&self, id: &str) -> Option<Release> {
+        if !is_valid_id(id) {
+            return None;
+        }
+        let dir = self.releases_dir().join(id);
+        if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+            return None;
+        }
+        let manifest = Manifest::read(&dir.join(MANIFEST_FILE)).ok()?;
+        (manifest.id == id).then_some(Release { manifest, dir })
+    }
+
+    /// Every installed release, oldest first (by when it was built, then
+    /// by id). Folders that are hidden, links, or without a manifest that
+    /// reads and names them are skipped.
+    #[must_use]
+    pub fn releases(&self) -> Vec<Release> {
+        let Ok(entries) = fs::read_dir(self.releases_dir()) else {
+            return Vec::new();
+        };
+        let mut list: Vec<Release> = entries
+            .filter_map(Result::ok)
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter_map(|name| self.release(&name))
+            .collect();
+        list.sort_by(|a, b| a.key().cmp(&b.key()));
+        list
+    }
+
+    /// The newest installed release.
+    #[must_use]
+    pub fn newest(&self) -> Option<Release> {
+        self.releases().pop()
+    }
+
+    /// The id of the current release, if `current` links to an installed
+    /// one.
+    #[must_use]
+    pub fn current(&self) -> Option<String> {
+        let target = fs::read_link(self.root.join(CURRENT_LINK)).ok()?;
+        let id = target.file_name()?.to_str()?.to_owned();
+        let parent = target.parent()?.file_name()?;
+        (parent == RELEASES_DIR && self.release(&id).is_some()).then_some(id)
+    }
+
+    /// The ids `rollback` went back from (Live does not offer them).
+    #[must_use]
+    pub fn skipped(&self) -> Vec<String> {
+        read_limited(&self.root.join(SKIPPED_FILE), MAX_SKIPPED)
+            .map(|text| {
+                text.lines()
+                    .map(str::trim)
+                    .filter(|l| is_valid_id(l))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn set_skipped(&self, ids: &[String]) -> Result<(), ReleaseError> {
+        let mut text = String::new();
+        for id in ids {
+            text.push_str(id);
+            text.push('\n');
+        }
+        write_atomic(&self.root.join(SKIPPED_FILE), &text)
+    }
+
+    /// The release to offer a program of release `running`: the newest
+    /// installed one built after it that `rollback` did not go back from.
+    #[must_use]
+    pub fn offer(&self, running: &Release) -> Option<Release> {
+        let skipped = self.skipped();
+        self.releases()
+            .into_iter()
+            .rev()
+            .find(|r| r.is_newer_than(running) && !skipped.iter().any(|s| s == r.id()))
+    }
+
+    /// Make `id` current: a new link beside `current`, renamed over it,
+    /// so `current` is always whole. `id` is no longer skipped.
+    ///
+    /// # Errors
+    ///
+    /// `id` is not installed, `current` is something other than a link,
+    /// or the store cannot be written.
+    pub fn make_current(&self, id: &str) -> Result<Switch, ReleaseError> {
+        let switch = self.set_current(id)?;
+        let mut skipped = self.skipped();
+        if skipped.iter().any(|s| s == id) {
+            skipped.retain(|s| s != id);
+            self.set_skipped(&skipped)?;
+        }
+        Ok(switch)
+    }
+
+    fn set_current(&self, id: &str) -> Result<Switch, ReleaseError> {
+        if self.release(id).is_none() {
+            return Err(if is_valid_id(id) {
+                ReleaseError::Unknown(id.to_owned())
+            } else {
+                ReleaseError::BadId(id.to_owned())
+            });
+        }
+        let link = self.root.join(CURRENT_LINK);
+        match fs::symlink_metadata(&link) {
+            Ok(m) if !m.file_type().is_symlink() => {
+                return Err(ReleaseError::Refused {
+                    path: link,
+                    why: "is not a link: the store's `current` must be one; move it away".into(),
+                });
+            }
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(io(&link)(e)),
+            _ => {}
+        }
+        let from = self.current();
+        let tmp = self
+            .root
+            .join(format!(".{CURRENT_LINK}.{}.tmp", std::process::id()));
+        remove_our_link(&tmp)?;
+        symlink(&Path::new(RELEASES_DIR).join(id), &tmp).map_err(io(&tmp))?;
+        if let Err(e) = fs::rename(&tmp, &link) {
+            let _ = fs::remove_file(&tmp);
+            return Err(io(&link)(e));
+        }
+        Ok(Switch {
+            from,
+            to: id.to_owned(),
+        })
+    }
+
+    /// Make the newest release current (`livspeil update`).
+    ///
+    /// # Errors
+    ///
+    /// None is installed, or [`Store::make_current`] fails.
+    pub fn update(&self) -> Result<Switch, ReleaseError> {
+        let newest = self.newest().ok_or(ReleaseError::NoReleases)?;
+        self.make_current(newest.id())
+    }
+
+    /// Make the release before the current one current (`livspeil
+    /// rollback`); the one left is skipped, so Live does not offer it
+    /// again (installing a newer one, or `update`, ends that).
+    ///
+    /// # Errors
+    ///
+    /// None is current, the current one is the oldest, or the store
+    /// cannot be written.
+    pub fn rollback(&self) -> Result<Switch, ReleaseError> {
+        let current = self.current().ok_or(ReleaseError::NoCurrent)?;
+        let list = self.releases();
+        let at = list
+            .iter()
+            .position(|r| r.id() == current)
+            .ok_or_else(|| ReleaseError::Unknown(current.clone()))?;
+        let Some(before) = at.checked_sub(1).map(|i| &list[i]) else {
+            return Err(ReleaseError::Oldest(current));
+        };
+        let switch = self.set_current(before.id())?;
+        let mut skipped = self.skipped();
+        if !skipped.contains(&current) {
+            skipped.push(current);
+            self.set_skipped(&skipped)?;
+        }
+        Ok(switch)
+    }
+
+    /// `base`, or `base-2`, `base-3`... if a release (or an install in
+    /// progress) already has it.
+    #[must_use]
+    pub fn free_id(&self, base: &str) -> String {
+        let taken = |id: &str| {
+            fs::symlink_metadata(self.releases_dir().join(id)).is_ok()
+                || fs::symlink_metadata(self.install_dir(id)).is_ok()
+        };
+        if !taken(base) {
+            return base.to_owned();
+        }
+        (2..)
+            .map(|n| format!("{base}-{n}"))
+            .find(|id| !taken(id))
+            .unwrap_or_else(|| base.to_owned())
+    }
+
+    fn install_dir(&self, id: &str) -> PathBuf {
+        self.releases_dir()
+            .join(format!(".install-{id}-{}", std::process::id()))
+    }
+
+    /// What is at `link`: nothing, or a link into the store.
+    ///
+    /// # Errors
+    ///
+    /// [`ReleaseError::Refused`] for anything else (a file, a folder, a
+    /// link elsewhere): it is the owner's and is left alone.
+    pub fn link_state(&self, link: &Path) -> Result<LinkState, ReleaseError> {
+        let meta = match fs::symlink_metadata(link) {
+            Ok(m) => m,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(LinkState::Missing),
+            Err(e) => return Err(io(link)(e)),
+        };
+        if !meta.file_type().is_symlink() {
+            return Err(ReleaseError::Refused {
+                path: link.to_owned(),
+                why: format!(
+                    "is not a link into the release store {} (a livspeil installed another \
+                     way?); it is left alone: move it away to let releases make the link",
+                    self.root.display()
+                ),
+            });
+        }
+        let target = fs::read_link(link).map_err(io(link))?;
+        let absolute = normalize(&link.parent().unwrap_or(Path::new("/")).join(&target));
+        let roots = [
+            Some(normalize(&self.root)),
+            fs::canonicalize(&self.root).ok(),
+        ];
+        if roots.iter().flatten().any(|r| absolute.starts_with(r)) {
+            Ok(LinkState::IntoStore(target))
+        } else {
+            Err(ReleaseError::Refused {
+                path: link.to_owned(),
+                why: format!(
+                    "links to {}, outside the release store {}; it is left alone: remove it \
+                     to let releases make the link",
+                    target.display(),
+                    self.root.display()
+                ),
+            })
+        }
+    }
+
+    /// Install a release: its programs into `bin/` and its manifest, in a
+    /// hidden folder of the store renamed to the id at the end, so a
+    /// release is whole or absent. Then `newest` is rewritten. The first
+    /// release (none current) becomes current; later ones do not. The
+    /// command link is made if nothing is at its place.
+    ///
+    /// Nothing is written when the id is taken, a program is missing or
+    /// the command link's place holds something that is not a link into
+    /// the store.
+    ///
+    /// # Errors
+    ///
+    /// Those cases, and the store not being writable.
+    pub fn install(&self, plan: Install) -> Result<Installed, ReleaseError> {
+        let id = plan.manifest.id.clone();
+        if !is_valid_id(&id) {
+            return Err(ReleaseError::BadId(id));
+        }
+        for bin in &plan.binaries {
+            if !bin.is_file() || bin.file_name().is_none() {
+                return Err(ReleaseError::MissingBinary(bin.clone()));
+            }
+        }
+        let link_state = match &plan.command_link {
+            Some(link) => Some(self.link_state(link)?),
+            None => None,
+        };
+        let releases = self.releases_dir();
+        fs::create_dir_all(&releases).map_err(io(&releases))?;
+        let dir = releases.join(&id);
+        if fs::symlink_metadata(&dir).is_ok() {
+            return Err(ReleaseError::Exists(id));
+        }
+        let tmp = self.install_dir(&id);
+        if fs::symlink_metadata(&tmp).is_ok() {
+            fs::remove_dir_all(&tmp).map_err(io(&tmp))?;
+        }
+        if let Err(e) = self.fill(&tmp, &plan) {
+            let _ = fs::remove_dir_all(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = fs::rename(&tmp, &dir) {
+            let _ = fs::remove_dir_all(&tmp);
+            return Err(io(&dir)(e));
+        }
+        let release = self
+            .release(&id)
+            .ok_or_else(|| ReleaseError::Unknown(id.clone()))?;
+        if let Some(newest) = self.newest() {
+            write_atomic(&self.newest_file(), &format!("{}\n", newest.id()))?;
+        }
+        let made_current = self.current().is_none();
+        if made_current {
+            self.set_current(&id)?;
+        }
+        let has_command = plan
+            .binaries
+            .iter()
+            .any(|b| b.file_name().is_some_and(|n| n == COMMAND));
+        let link = match (plan.command_link, link_state) {
+            (Some(link), Some(LinkState::Missing)) if has_command => {
+                if let Some(parent) = link.parent() {
+                    fs::create_dir_all(parent).map_err(io(parent))?;
+                }
+                let target = self.root.join(CURRENT_LINK).join("bin").join(COMMAND);
+                symlink(&target, &link).map_err(io(&link))?;
+                LinkOutcome::Made(link)
+            }
+            (Some(link), Some(LinkState::IntoStore(_))) => LinkOutcome::Kept(link),
+            _ => LinkOutcome::NotMade,
+        };
+        Ok(Installed {
+            release,
+            made_current,
+            link,
+        })
+    }
+
+    /// Write the release into `tmp`.
+    fn fill(&self, tmp: &Path, plan: &Install) -> Result<(), ReleaseError> {
+        let bin = tmp.join("bin");
+        fs::create_dir_all(&bin).map_err(io(&bin))?;
+        for src in &plan.binaries {
+            let Some(name) = src.file_name() else {
+                return Err(ReleaseError::MissingBinary(src.clone()));
+            };
+            let dest = bin.join(name);
+            fs::copy(src, &dest).map_err(io(&dest))?;
+            make_executable(&dest)?;
+        }
+        let manifest = tmp.join(MANIFEST_FILE);
+        fs::write(&manifest, plan.manifest.to_toml()).map_err(io(&manifest))
+    }
+
+    /// The ids of the releases a `livspeil-live` of this store runs from
+    /// right now (Linux, from `/proc`; empty elsewhere).
+    #[must_use]
+    pub fn running_live(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        #[cfg(target_os = "linux")]
+        {
+            let root = fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+            let Ok(procs) = fs::read_dir("/proc") else {
+                return ids;
+            };
+            for entry in procs.filter_map(Result::ok) {
+                let name = entry.file_name();
+                if !name.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
+                    continue;
+                }
+                let Ok(exe) = fs::read_link(entry.path().join("exe")) else {
+                    continue;
+                };
+                let exe = exe.to_string_lossy();
+                let exe = Path::new(exe.strip_suffix(" (deleted)").unwrap_or(&exe));
+                if exe.file_name().is_none_or(|n| n != LIVE) {
+                    continue;
+                }
+                if let Some((r, id)) = split_executable(exe)
+                    && r == root
+                    && !ids.contains(&id)
+                {
+                    ids.push(id);
+                }
+            }
+        }
+        ids
+    }
+}
+
+/// `<root>/releases/<id>/bin/<name>` into root and id.
+fn split_executable(exe: &Path) -> Option<(PathBuf, String)> {
+    let bin = exe.parent()?;
+    if bin.file_name()? != "bin" {
+        return None;
+    }
+    let dir = bin.parent()?;
+    let id = dir.file_name()?.to_str()?.to_owned();
+    let releases = dir.parent()?;
+    if releases.file_name()? != RELEASES_DIR || !is_valid_id(&id) {
+        return None;
+    }
+    Some((releases.parent()?.to_owned(), id))
+}
+
+/// `path` without `.` and with `..` taken back, without reading the disk.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Remove `path` if it is a link (a temporary link of ours left behind).
+fn remove_our_link(path: &Path) -> Result<(), ReleaseError> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => fs::remove_file(path).map_err(io(path)),
+        Ok(_) => Err(ReleaseError::Refused {
+            path: path.to_owned(),
+            why: "is not a link; move it away".into(),
+        }),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Write `text` to `path` through a file beside it, renamed over it.
+fn write_atomic(path: &Path, text: &str) -> Result<(), ReleaseError> {
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    fs::write(&tmp, text).map_err(io(&tmp))?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        io(path)(e)
+    })
+}
+
+#[cfg(unix)]
+fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(not(unix))]
+fn symlink(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        ErrorKind::Unsupported,
+        "releases need symbolic links (Linux, macOS)",
+    ))
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path) -> Result<(), ReleaseError> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).map_err(io(path))
+}
+
+#[cfg(not(unix))]
+fn make_executable(_: &Path) -> Result<(), ReleaseError> {
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A fresh folder for one test, removed when dropped.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(name: &str) -> Temp {
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "livspeil-release-{}-{}-{name}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Temp(dir)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A home with a store and two fake programs.
+    struct Fx {
+        t: Temp,
+        store: Store,
+        bins: Vec<PathBuf>,
+    }
+
+    impl Fx {
+        fn new(name: &str) -> Fx {
+            let t = Temp::new(name);
+            let store = Store::from_env(|k| {
+                (k == "HOME").then(|| t.0.join("home").to_string_lossy().into_owned())
+            })
+            .unwrap();
+            let build = t.0.join("target");
+            fs::create_dir_all(&build).unwrap();
+            let bins: Vec<PathBuf> = [COMMAND, LIVE]
+                .iter()
+                .map(|name| {
+                    let p = build.join(name);
+                    fs::write(&p, format!("#!/bin/sh\necho {name}\n")).unwrap();
+                    p
+                })
+                .collect();
+            Fx { t, store, bins }
+        }
+
+        fn link(&self) -> PathBuf {
+            command_link(|k| {
+                (k == "HOME").then(|| self.t.0.join("home").to_string_lossy().into_owned())
+            })
+            .unwrap()
+        }
+
+        /// Install a release built at `hh:mm` from `commit`, with the
+        /// command link.
+        fn install(&self, time: &str, commit: &str) -> Result<Installed, ReleaseError> {
+            let date = format!("2026-12-05T{time}:00+04:00");
+            let id = self
+                .store
+                .free_id(&crate::release_id(&date, commit, false).unwrap());
+            self.store.install(Install {
+                manifest: Manifest {
+                    id,
+                    commit: commit.into(),
+                    date,
+                    previous: self.store.newest().map(|r| r.id().to_owned()),
+                    dirty: false,
+                    changes: vec![format!("change of {commit}")],
+                },
+                binaries: self.bins.clone(),
+                command_link: Some(self.link()),
+            })
+        }
+    }
+
+    #[test]
+    fn r04_the_store_is_found_where_xdg_says() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        assert_eq!(
+            Store::from_env(env(&[("HOME", "/home/o")])).unwrap().root(),
+            Path::new("/home/o/.local/share/livspeil")
+        );
+        assert_eq!(
+            Store::from_env(env(&[("HOME", "/home/o"), ("XDG_DATA_HOME", "/data")]))
+                .unwrap()
+                .root(),
+            Path::new("/data/livspeil")
+        );
+        assert_eq!(
+            Store::from_env(env(&[("HOME", "/home/o"), ("XDG_DATA_HOME", "rel")]))
+                .unwrap()
+                .root(),
+            Path::new("/home/o/.local/share/livspeil")
+        );
+        assert_eq!(Store::from_env(env(&[("HOME", "rel")])), None);
+        assert_eq!(
+            command_link(env(&[("HOME", "/home/o")])).unwrap(),
+            Path::new("/home/o/.local/bin/livspeil")
+        );
+        assert_eq!(command_link(env(&[])), None);
+    }
+
+    #[test]
+    fn r05_install_the_first_becomes_current_later_ones_do_not() {
+        let f = Fx::new("r05");
+        let first = f.install("21:40", "6472ce2a").unwrap();
+        assert_eq!(first.release.id(), "20261205-2140-6472ce2");
+        assert!(first.made_current);
+        assert_eq!(first.link, LinkOutcome::Made(f.link()));
+        assert_eq!(f.store.current().as_deref(), Some("20261205-2140-6472ce2"));
+        // The programs, the manifest and the link through `current`.
+        let dir = &first.release.dir;
+        assert_eq!(
+            fs::read_to_string(dir.join("bin").join(LIVE)).unwrap(),
+            "#!/bin/sh\necho livspeil-live\n"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(dir.join("bin").join(COMMAND))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+        assert_eq!(
+            Manifest::read(&dir.join(MANIFEST_FILE)).unwrap(),
+            first.release.manifest
+        );
+        assert_eq!(
+            fs::read_to_string(f.link()).unwrap(),
+            "#!/bin/sh\necho livspeil\n"
+        );
+        assert_eq!(
+            fs::read_link(f.store.root().join(CURRENT_LINK)).unwrap(),
+            Path::new("releases/20261205-2140-6472ce2")
+        );
+        assert_eq!(
+            fs::read_to_string(f.store.newest_file()).unwrap(),
+            "20261205-2140-6472ce2\n"
+        );
+
+        let second = f.install("22:05", "1234abcd").unwrap();
+        assert!(!second.made_current);
+        assert_eq!(second.link, LinkOutcome::Kept(f.link()));
+        assert_eq!(
+            second.release.manifest.previous.as_deref(),
+            Some("20261205-2140-6472ce2")
+        );
+        assert_eq!(f.store.current().as_deref(), Some("20261205-2140-6472ce2"));
+        assert_eq!(
+            fs::read_to_string(f.store.newest_file()).unwrap(),
+            "20261205-2205-1234abc\n"
+        );
+        // No temporary folder or link is left behind.
+        let left: Vec<String> = fs::read_dir(f.store.root().join(RELEASES_DIR))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with('.'))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn r06_install_is_whole_or_absent() {
+        let f = Fx::new("r06");
+        f.install("21:40", "6472ce2a").unwrap();
+        // The same id again is refused, and free_id finds another.
+        let id = "20261205-2140-6472ce2";
+        let again = f.store.install(Install {
+            manifest: f.store.release(id).unwrap().manifest,
+            binaries: f.bins.clone(),
+            command_link: None,
+        });
+        assert!(matches!(again, Err(ReleaseError::Exists(_))), "{again:?}");
+        assert_eq!(f.store.free_id(id), format!("{id}-2"));
+        assert_eq!(
+            f.install("21:40", "6472ce2a").unwrap().release.id(),
+            format!("{id}-2")
+        );
+        // A missing program: nothing is written.
+        let mut bins = f.bins.clone();
+        bins.push(f.t.0.join("target").join("nope"));
+        let before = f.store.releases().len();
+        let missing = f.store.install(Install {
+            manifest: Manifest {
+                id: "20261205-2300-abcdef0".into(),
+                ..f.store.release(id).unwrap().manifest
+            },
+            binaries: bins,
+            command_link: None,
+        });
+        assert!(matches!(missing, Err(ReleaseError::MissingBinary(_))));
+        assert_eq!(f.store.releases().len(), before);
+        // A half-made release (a crash mid-copy) is hidden and is no
+        // release; nor is a folder without a manifest, with a broken one,
+        // or one that names another id.
+        let releases = f.store.root().join(RELEASES_DIR);
+        fs::create_dir_all(releases.join(".install-x-1/bin")).unwrap();
+        fs::create_dir_all(releases.join("20261206-0000-aaaaaaa")).unwrap();
+        fs::create_dir_all(releases.join("20261206-0001-bbbbbbb")).unwrap();
+        fs::write(
+            releases.join("20261206-0001-bbbbbbb").join(MANIFEST_FILE),
+            "id = [",
+        )
+        .unwrap();
+        fs::create_dir_all(releases.join("20261206-0002-ccccccc")).unwrap();
+        fs::write(
+            releases.join("20261206-0002-ccccccc").join(MANIFEST_FILE),
+            f.store.release(id).unwrap().manifest.to_toml(),
+        )
+        .unwrap();
+        let ids: Vec<String> = f
+            .store
+            .releases()
+            .iter()
+            .map(|r| r.id().to_owned())
+            .collect();
+        assert_eq!(ids, [id.to_owned(), format!("{id}-2")]);
+    }
+
+    #[test]
+    fn r07_the_command_link_never_replaces_a_file() {
+        let f = Fx::new("r07");
+        let link = f.link();
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        // A real file: refused before anything is written, and kept.
+        fs::write(&link, "the owner's own livspeil").unwrap();
+        let refused = f.install("21:40", "6472ce2a");
+        let Err(ReleaseError::Refused { path, why }) = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(path, link);
+        assert!(why.contains("not a link into the release store"), "{why}");
+        assert_eq!(
+            fs::read_to_string(&link).unwrap(),
+            "the owner's own livspeil"
+        );
+        assert!(f.store.releases().is_empty());
+        assert!(!f.store.root().join(RELEASES_DIR).exists());
+        // A link elsewhere: refused too.
+        fs::remove_file(&link).unwrap();
+        symlink(Path::new("/usr/bin/true"), &link).unwrap();
+        let refused = f.install("21:40", "6472ce2a");
+        assert!(
+            matches!(&refused, Err(ReleaseError::Refused { why, .. }) if why.contains("outside")),
+            "{refused:?}"
+        );
+        assert_eq!(fs::read_link(&link).unwrap(), Path::new("/usr/bin/true"));
+        // A link into the store (even a relative one) is kept as it is.
+        fs::remove_file(&link).unwrap();
+        let relative = Path::new("../share/livspeil/current/bin/livspeil");
+        symlink(relative, &link).unwrap();
+        let ok = f.install("21:40", "6472ce2a").unwrap();
+        assert_eq!(ok.link, LinkOutcome::Kept(link.clone()));
+        assert_eq!(fs::read_link(&link).unwrap(), relative);
+        // Without a command link, none is made.
+        let t = Fx::new("r07b");
+        let plain = t
+            .store
+            .install(Install {
+                manifest: ok.release.manifest.clone(),
+                binaries: t.bins.clone(),
+                command_link: None,
+            })
+            .unwrap();
+        assert_eq!(plain.link, LinkOutcome::NotMade);
+        assert!(!t.link().exists());
+    }
+
+    #[test]
+    fn r08_switching_update_and_rollback() {
+        let f = Fx::new("r08");
+        assert!(matches!(f.store.update(), Err(ReleaseError::NoReleases)));
+        assert!(matches!(f.store.rollback(), Err(ReleaseError::NoCurrent)));
+        let a = f.install("10:00", "aaaaaaa1").unwrap().release;
+        let b = f.install("11:00", "bbbbbbb1").unwrap().release;
+        let c = f.install("12:00", "ccccccc1").unwrap().release;
+        assert_eq!(f.store.current().as_deref(), Some(a.id()));
+        assert!(matches!(f.store.rollback(), Err(ReleaseError::Oldest(_))));
+
+        let up = f.store.update().unwrap();
+        assert_eq!(up.from.as_deref(), Some(a.id()));
+        assert_eq!(up.to, c.id());
+        assert!(up.changed());
+        assert!(!f.store.update().unwrap().changed());
+
+        let back = f.store.rollback().unwrap();
+        assert_eq!(
+            (back.from.as_deref(), back.to.as_str()),
+            (Some(c.id()), b.id())
+        );
+        assert_eq!(f.store.skipped(), [c.id()]);
+        // The command link follows `current`.
+        assert_eq!(
+            fs::canonicalize(f.link()).unwrap(),
+            fs::canonicalize(b.bin(COMMAND)).unwrap()
+        );
+        let back = f.store.rollback().unwrap();
+        assert_eq!(back.to, a.id());
+        assert_eq!(f.store.skipped(), [c.id(), b.id()]);
+
+        // make_current takes one out of the skipped ones.
+        f.store.make_current(b.id()).unwrap();
+        assert_eq!(f.store.skipped(), [c.id()]);
+        assert!(matches!(
+            f.store.make_current("20990101-0000-0000000"),
+            Err(ReleaseError::Unknown(_))
+        ));
+        assert!(matches!(
+            f.store.make_current("../x"),
+            Err(ReleaseError::BadId(_))
+        ));
+        // A `current` that is not a link is refused, and left.
+        let t = Fx::new("r08b");
+        let r = t.install("10:00", "aaaaaaa1").unwrap().release;
+        let current = t.store.root().join(CURRENT_LINK);
+        fs::remove_file(&current).unwrap();
+        fs::create_dir(&current).unwrap();
+        assert_eq!(t.store.current(), None);
+        assert!(matches!(
+            t.store.make_current(r.id()),
+            Err(ReleaseError::Refused { .. })
+        ));
+        assert!(current.is_dir());
+    }
+
+    #[test]
+    fn r09_listing_and_offers() {
+        let f = Fx::new("r09");
+        assert!(f.store.releases().is_empty());
+        // Installed out of order: listed by when they were built.
+        let late = f.install("23:00", "ccccccc1").unwrap().release;
+        let early = f.install("09:00", "aaaaaaa1").unwrap().release;
+        let mid = f.install("12:00", "bbbbbbb1").unwrap().release;
+        let ids: Vec<String> = f
+            .store
+            .releases()
+            .iter()
+            .map(|r| r.id().to_owned())
+            .collect();
+        assert_eq!(ids, [early.id(), mid.id(), late.id()]);
+        assert_eq!(f.store.newest().unwrap().id(), late.id());
+        assert_eq!(
+            fs::read_to_string(f.store.newest_file()).unwrap().trim(),
+            late.id()
+        );
+        // Offers: the newest built after the running one.
+        assert_eq!(f.store.offer(&early).unwrap().id(), late.id());
+        assert_eq!(f.store.offer(&late), None);
+        // Not one rollback left.
+        f.store.make_current(late.id()).unwrap();
+        f.store.rollback().unwrap();
+        assert_eq!(f.store.offer(&early).unwrap().id(), mid.id());
+        assert_eq!(f.store.offer(&mid), None);
+        // The release of a program in the store, and none for one outside.
+        let (store, release) = Store::of_executable(&mid.bin(LIVE)).unwrap();
+        assert_eq!(release, f.store.release(mid.id()).unwrap());
+        assert_eq!(
+            fs::canonicalize(store.root()).unwrap(),
+            fs::canonicalize(f.store.root()).unwrap()
+        );
+        let through_link = Store::of_executable(&f.link()).unwrap().1;
+        assert_eq!(through_link.id(), mid.id());
+        assert_eq!(Store::of_executable(&f.bins[1]), None);
+        assert_eq!(Store::of_executable(Path::new("/nonexistent/x")), None);
+        // Nothing of this store runs.
+        assert!(f.store.running_live().is_empty());
+    }
+
+    #[test]
+    fn normalize_takes_dots_out() {
+        assert_eq!(normalize(Path::new("/a/b/../c/./d")), Path::new("/a/c/d"));
+    }
+}

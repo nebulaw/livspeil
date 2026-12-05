@@ -14,6 +14,7 @@ publish.workspace = true
 
 [dependencies]
 livspeil-desk = { path = "../livspeil-desk" }
+livspeil-release = { path = "../livspeil-release" }
 livspeil-ui-core = { path = "../livspeil-ui-core" }
 livspeil-ui-host-winit = { path = "../livspeil-ui-host-winit" }
 livspeil-ui-layout = { path = "../livspeil-ui-layout" }
@@ -34,6 +35,7 @@ livspeil-gpu-interop = { path = "../livspeil-gpu-interop" }
 [dev-dependencies]
 livspeil-ui-render = { path = "../livspeil-ui-render" }
 livspeil-ui-shot = { path = "../livspeil-ui-shot" }
+tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 smithay-client-toolkit = { version = "0.19", default-features = false }

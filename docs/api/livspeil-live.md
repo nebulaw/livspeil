@@ -423,6 +423,33 @@ impl Nested {
 // impl Debug
 ```
 
+## `releases`
+
+```rust
+/// A newer installed release that can be offered to the owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseOffer {
+    /// The release currently running.
+    pub running: Manifest,
+    /// The newest eligible installed release.
+    pub newer: Manifest,
+}
+
+/// One-shot discovery of a newer installed release.
+#[derive(Clone, Debug)]
+pub struct ReleaseMonitor { /* private fields */ }
+impl ReleaseMonitor {
+    /// Create a monitor for a process installed in the local release store.
+    pub fn for_executable(executable: &Path) -> Option<Self>;
+    /// The store file a host may watch to wake a poll.
+    pub fn newest_file(&self) -> std::path::PathBuf;
+    /// Find the newest eligible release once.
+    pub fn poll(&mut self) -> Option<ReleaseOffer>;
+    /// Select an offered release, making it current atomically.
+    pub fn select(&mut self, id: &str) -> Result<Switch, ReleaseError>;
+}
+```
+
 ## `session`
 
 ```rust
