@@ -174,6 +174,29 @@ impl Client for Pictured {
     }
 }
 
+/// A program with one window whose content is opaque and light, as an
+/// app's picture is: it fills the content to the window's edges.
+struct Opaque;
+
+impl Client for Opaque {
+    fn start(&mut self, out: &mut Outbox) {
+        out.send(Request::OpenWindow {
+            title: "Opaque".into(),
+            app_id: "test.opaque".into(),
+            size: Size::new(300.0, 200.0),
+        });
+    }
+
+    fn event(&mut self, _: ClientEvent, _: &mut Outbox) {}
+
+    fn content(&mut self, _: SurfaceId, _: &Theme) -> Element {
+        div()
+            .w_full()
+            .h_full()
+            .bg(livspeil_ui_theme::Color::oklch(0.85, 0.0, 0.0, 1.0))
+    }
+}
+
 const LONG: &str = "A focused window whose title is much too long for its title bar";
 
 #[test]
@@ -619,4 +642,16 @@ fn t49_a_fullscreen_window_covers_the_screen_alone() {
     // Fullscreen no more.
     f.command(Command::ToggleFullscreen(window));
     assert_eq!(covering(&mut f), None, "back in place");
+}
+
+/// The window's border goes all round, over an app's opaque content too,
+/// not only along the title bar.
+#[test]
+fn t42_the_border_goes_over_an_apps_content() {
+    let mut f = fx(360.0, 260.0, 0.0, |l| {
+        l.launch(Launch::User, Box::new(Opaque)).unwrap();
+    });
+    f.place("Opaque", Rect::new(30.0, 30.0, 300.0, 200.0));
+    f.h.run_until_idle(2000);
+    f.golden("window-border-over-content");
 }
