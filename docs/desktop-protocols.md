@@ -65,7 +65,53 @@ are Live overlays at their place, and their size requests go to the desk.
 It never uses the outer desktop's X server.
 
 Not yet served are full popup/subsurface rendering, layer-shell,
-drag-and-drop, multi-plane buffers and buffer transforms.
+drag-and-drop, multi-plane buffers and buffer transforms; see "What apps
+need" for what each breaks.
+
+## What apps need
+
+The globals a client sees, by interface and version. The Floor's test
+`n78_the_globals_are_the_documented_ones` reads this block and fails when
+the server advertises something else, so the list cannot drift. `gpu`:
+only with a render node (not in the headless test); `xwayland`: only to
+Live's own Xwayland.
+
+```globals
+wl_compositor 5
+wl_data_device_manager 3
+wl_output 4
+wl_seat 9
+wl_shm 1
+wl_subcompositor 1
+wp_fractional_scale_manager_v1 1
+wp_viewporter 1
+xdg_activation_v1 1
+xdg_wm_base 6
+zwp_pointer_constraints_v1 1
+zwp_primary_selection_device_manager_v1 1
+zwp_relative_pointer_manager_v1 1
+zxdg_decoration_manager_v1 1
+zwp_linux_dmabuf_v1 gpu
+wp_linux_drm_syncobj_manager_v1 gpu
+xwayland_shell_v1 xwayland
+```
+
+Advertised is not served. What is missing or partial, and what it breaks
+(Seen: observed on the owner's seat; Expected: from how the toolkit
+draws, not seen here yet):
+
+| Feature | State | What breaks | Apps |
+| --- | --- | --- | --- |
+| Subsurface pictures (`wl_subsurface`) | Advertised, only the main surface is drawn | Content drawn in a subsurface is missing | Seen: Firefox (an empty window: it draws the page in a subsurface). Expected: video players' hardware paths, GTK 4 graphics offload |
+| Popups (`xdg_popup`) | Dismissed at once with `popup_done` | Menus, drop-downs, context menus and tooltips close as they open | Expected: every GTK, Qt, Firefox and Electron app. X11 menus work (override-redirect) |
+| Rounded clips | Cut to their bounding box | An app's square bottom corners under the window's rounded ones | Every app with opaque content (golden `window-border-over-content`) |
+| Input methods (`zwp_text_input_v3`) | Not advertised | No IME: Chinese, Japanese, Korean input | GTK, Qt, Firefox |
+| Drag and drop between apps | Not served | Dropping files or text from one app on another | All |
+| Presentation timing (`wp_presentation`) | Not advertised | Apps time frames by their own clock (optional) | Video players, games |
+| Idle inhibit (`zwp_idle_inhibit_manager_v1`) | Not advertised | Nothing yet (Live never blanks the screen) | Video players |
+| Cursor shapes, apps' own cursors | Not shown (hub: not needed) | Apps cannot change the pointer's shape | All |
+| Multi-plane buffers, buffer transforms | Not served | Some video and camera buffers, rotated buffers | Video players |
+| Pointer lock and relative motion | Served; relative motion with every move | Seen: Minecraft's mouse look (through XWayland) failed before 3a24f5e; retest pending | Games |
 
 ## Session mode
 
