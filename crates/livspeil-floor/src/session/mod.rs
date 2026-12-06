@@ -94,7 +94,7 @@ mod seat;
 use std::time::Duration;
 
 #[cfg(feature = "session")]
-pub use backend::{OutputOptions, SessionError, SessionOutput, SessionSender};
+pub use backend::{MAX_SCANOUT_BUFFERS, OutputOptions, SessionError, SessionOutput, SessionSender};
 pub use input::{
     Acceleration, InputSettings, KeyInput, KeyOutcome, Keyboard, KeymapError, KeymapNames,
     PointerInput, PointerSettings, ScrollSource, absolute, axis, motion, vt_key,

@@ -55,6 +55,18 @@ pub struct OutputOptions {
     pub input: bool,
 }
 
+/// The maximum number of scanout buffers a session output will allocate.
+///
+/// More than three rarely improves latency because one buffer is shown, one
+/// may be waiting for vblank, and one is available for rendering. The bound
+/// also keeps a malformed or accidental public option from turning into an
+/// unbounded GBM allocation.
+pub const MAX_SCANOUT_BUFFERS: usize = 8;
+
+fn scanout_count(requested: usize) -> usize {
+    requested.clamp(2, MAX_SCANOUT_BUFFERS)
+}
+
 impl Default for OutputOptions {
     fn default() -> Self {
         OutputOptions {
@@ -541,6 +553,14 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
         }
     };
     let (w, h) = pick.mode.size();
+    let count = scanout_count(options.buffers);
+    if count != options.buffers {
+        tracing::warn!(
+            requested = options.buffers,
+            using = count,
+            "session: scanout buffer count outside supported range"
+        );
+    }
     let output = Output {
         screen: None,
         retired: None,
@@ -559,7 +579,7 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
         vrr_wanted: false,
         clients: Vec::new(),
         forgotten: Vec::new(),
-        count: options.buffers.max(2),
+        count,
         serial: 0,
         outbox,
         stop: false,
@@ -1176,4 +1196,16 @@ fn vblank_of(vblank: Option<&DrmEventMetadata>) -> (u32, Option<std::time::Durat
         };
         (m.sequence, time)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_SCANOUT_BUFFERS, scanout_count};
+
+    #[test]
+    fn scanout_buffer_count_is_bounded() {
+        assert_eq!(scanout_count(0), 2);
+        assert_eq!(scanout_count(3), 3);
+        assert_eq!(scanout_count(usize::MAX), MAX_SCANOUT_BUFFERS);
+    }
 }

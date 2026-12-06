@@ -1157,6 +1157,9 @@ Also here, listed in their own module below:
 - `crate::server::Mods`
 
 ```rust
+/// The maximum number of scanout buffers a session output will allocate.
+pub const MAX_SCANOUT_BUFFERS: usize = 8;
+
 /// How to start the session's screen.
 #[derive(Clone, Debug)]
 pub struct OutputOptions {
