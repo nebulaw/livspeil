@@ -279,6 +279,9 @@ pub struct Store {
     /// Multi-part frames waiting for renderer migration. They remain owned
     /// until the window is queried, then are returned intact.
     frames: HashMap<WindowId, SurfaceFrame>,
+    /// Windows whose latest protocol state is represented by a complete
+    /// surface-tree frame rather than the legacy root-only path.
+    tree_windows: HashSet<WindowId>,
     /// Last composed SHM content for parts that may be kept by a later frame.
     frame_parts: HashMap<WindowId, HashMap<SurfacePartId, Picture>>,
     /// Last layout metadata used to invalidate moved or removed parts.
@@ -311,6 +314,7 @@ impl Store {
             surfaces: HashMap::new(),
             gpu: HashMap::new(),
             frames: HashMap::new(),
+            tree_windows: HashSet::new(),
             frame_parts: HashMap::new(),
             frame_layouts: HashMap::new(),
             planes: HashMap::new(),
@@ -477,6 +481,7 @@ impl Store {
         }
         if !frame.is_root_only() {
             self.known.insert(window);
+            self.tree_windows.insert(window);
             let resized = match &frame.parts[0].content {
                 SurfaceContent::Picture(picture) => {
                     self.sizes.insert(window, picture.logical) != Some(picture.logical)
@@ -497,6 +502,9 @@ impl Store {
             self.frames.insert(window, frame);
             return resized;
         }
+        self.tree_windows.remove(&window);
+        self.frame_parts.remove(&window);
+        self.frame_layouts.remove(&window);
         self.return_pending_frame(window);
         let Some(part) = frame.parts.into_iter().next() else {
             return false;
@@ -612,6 +620,7 @@ impl Store {
         self.fresh.remove(&window);
         self.frame_parts.remove(&window);
         self.frame_layouts.remove(&window);
+        self.tree_windows.remove(&window);
         self.return_pending_frame(window);
         if let Some(buffer) = self.gpu.remove(&window) {
             self.let_go(window, &buffer);
@@ -647,6 +656,18 @@ impl Store {
     /// Take a pending multi-part frame when the host asks for this window.
     pub(crate) fn take_frame(&mut self, window: WindowId) -> Option<SurfaceFrame> {
         self.frames.remove(&window)
+    }
+
+    /// Whether a complete surface-tree frame is pending or has retained
+    /// shared-memory composition state for `window`.
+    pub(crate) fn has_surface_frame_state(&self, window: WindowId) -> bool {
+        self.tree_windows.contains(&window)
+            || self.frames.contains_key(&window)
+            || self.frame_parts.contains_key(&window)
+    }
+
+    pub(crate) fn surface_tree_active(&self, window: WindowId) -> bool {
+        self.tree_windows.contains(&window)
     }
 
     /// Return a frame consumed by the migration boundary. The current
@@ -920,7 +941,14 @@ impl Pictures {
         let window = WindowId(surface.0);
         let gpu = {
             let mut store = self.store.borrow_mut();
-            if !store.has(window) || store.waiting(window).is_some() {
+            if !store.has(window)
+                || store.waiting(window).is_some()
+                || store.has_surface_frame_state(window)
+                || self
+                    .cached_parts
+                    .keys()
+                    .any(|(cached_window, _)| *cached_window == window)
+            {
                 return None;
             }
             store.take_gpu(window)
@@ -1612,6 +1640,27 @@ fn blend_picture_scaled(
 }
 
 impl Pictures {
+    /// Stop treating a standalone root buffer as the displayed source when a
+    /// complete tree takes ownership of the window's scene. The session may
+    /// still hold the same buffer for scanout; `release_after_gpu` preserves
+    /// that lease until the session explicitly lets it go.
+    fn retire_standalone(&mut self, window: WindowId) {
+        let shown = self.store.borrow_mut().showing.remove(&window);
+        if let Some((id, commit)) = shown {
+            self.release_after_gpu(id, commit);
+        }
+    }
+
+    /// Drop retained per-part textures after the protocol returns to the
+    /// root-only compatibility path.
+    fn clear_surface_cache(&mut self, window: WindowId) {
+        self.cached_parts
+            .retain(|(cached_window, _), _| *cached_window != window);
+        self.part_textures
+            .retain(|(cached_window, _), _| *cached_window != window);
+        self.prune_forgotten_imports();
+    }
+
     /// Give commit `upto` of GPU buffer `id` back: nothing read it.
     fn release_now(&self, id: u64, upto: u64) {
         self.store.borrow().release(id, upto);
@@ -1837,6 +1886,9 @@ impl SurfaceSource for Pictures {
             store.take_frame(window)
         };
         let mut frame_returned = false;
+        if frame.is_some() {
+            self.retire_standalone(window);
+        }
         let composed = if let Some(frame) = frame {
             frame_returned = true;
             if self.frame_requires_gpu(window, &frame) {
@@ -1864,6 +1916,10 @@ impl SurfaceSource for Pictures {
         } else {
             None
         };
+        let tree_active = self.store.borrow().surface_tree_active(window);
+        if !frame_returned && !tree_active {
+            self.clear_surface_cache(window);
+        }
         let (fresh, gpu) = {
             let mut store = self.store.borrow_mut();
             let fresh = composed.is_none().then(|| store.take(window)).flatten();
