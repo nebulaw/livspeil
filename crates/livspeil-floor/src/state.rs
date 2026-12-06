@@ -18,11 +18,14 @@ use smithay::{
     },
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_output, delegate_seat,
     delegate_shm, delegate_xdg_decoration, delegate_xdg_shell,
-    desktop::{PopupKind, PopupManager, Window, WindowSurfaceType},
+    desktop::{
+        PopupGrab, PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab,
+        PopupUngrabStrategy, Window, WindowSurfaceType,
+    },
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::{FilterResult, Keysym, XkbConfig},
-        pointer::{ButtonEvent, CursorImageStatus, MotionEvent},
+        pointer::{ButtonEvent, CursorImageStatus, Focus as PointerGrabFocus, MotionEvent},
     },
     output::{Mode as OutputMode, Output, PhysicalProperties, Subpixel},
     reexports::{
@@ -127,6 +130,7 @@ pub struct FloorState {
     pub dmabuf_importer: Option<DmabufImporter>,
     pub seat_state: SeatState<FloorState>,
     pub popups: PopupManager,
+    popup_grab: Option<PopupGrab<FloorState>>,
 
     pub seat: Seat<FloorState>,
     pub output: Output,
@@ -143,6 +147,9 @@ pub struct FloorState {
     /// Set by Ctrl+Alt+F1..F12; the TTY backend performs the switch.
     pub vt_switch: Option<i32>,
     pub needs_redraw: bool,
+    /// The serial of the most recent pointer press. XDG popup grabs may only
+    /// consume a serial that this compositor actually issued.
+    last_pointer_press: Option<Serial>,
 }
 
 impl std::fmt::Debug for FloorState {
@@ -200,6 +207,7 @@ impl FloorState {
             dmabuf_importer: None,
             seat_state,
             popups: PopupManager::default(),
+            popup_grab: None,
             seat,
             output,
             windows: Vec::new(),
@@ -210,6 +218,7 @@ impl FloorState {
             quit: false,
             vt_switch: None,
             needs_redraw: true,
+            last_pointer_press: None,
         }
     }
 
@@ -317,6 +326,7 @@ impl FloorState {
 
     /// Absolute pointer motion in logical output coordinates.
     pub fn pointer_motion(&mut self, x: f64, y: f64) {
+        self.cleanup_popup_grab();
         let (w, h) = self.output_size();
         self.pointer = (
             x.clamp(0.0, f64::from(w.max(1)) - 1.0),
@@ -360,10 +370,12 @@ impl FloorState {
 
     /// Pointer button (evdev code, e.g. 0x110 for left).
     pub fn pointer_button(&mut self, button: u32, pressed: bool) {
+        self.cleanup_popup_grab();
         let time = self.time_ms();
         let serial = SERIAL_COUNTER.next_serial();
         let (x, y) = self.pointer;
         if pressed {
+            self.last_pointer_press = Some(serial);
             self.swallow_release = false;
             if let Some((i, hit)) = self.hit_at(x, y) {
                 self.focus_window(i);
@@ -413,6 +425,24 @@ impl FloorState {
                 },
             );
             pointer.frame(self);
+        }
+    }
+
+    fn cleanup_popup_grab(&mut self) {
+        if self.popup_grab.as_ref().is_some_and(PopupGrab::has_ended) {
+            self.popup_grab = None;
+        }
+    }
+
+    fn dismiss_popup_grab(&mut self) {
+        let Some(mut grab) = self.popup_grab.take() else {
+            return;
+        };
+        grab.ungrab(PopupUngrabStrategy::All);
+        if let Some(pointer) = self.seat.get_pointer()
+            && pointer.is_grabbed()
+        {
+            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), self.time_ms());
         }
     }
 
@@ -630,11 +660,68 @@ impl XdgShellHandler for FloorState {
         surface.send_repositioned(token);
     }
 
-    fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {
-        // Popup grabs are not implemented in the spike.
+    fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, serial: Serial) {
+        let popup = PopupKind::Xdg(surface.clone());
+        let tracked = self.popups.find_popup(surface.wl_surface()).is_some();
+        let valid_serial = self.last_pointer_press == Some(serial);
+        let mut root = surface.wl_surface().clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        let root_belongs_to_window = self
+            .windows
+            .iter()
+            .any(|window| window.surface().is_some_and(|candidate| candidate == root));
+
+        if !(tracked && valid_serial && root_belongs_to_window) {
+            tracing::warn!(
+                tracked,
+                valid_serial,
+                root_belongs_to_window,
+                "nested floor: rejected invalid popup grab"
+            );
+            surface.send_popup_done();
+            return;
+        }
+
+        let grab = match self
+            .popups
+            .grab_popup::<FloorState>(root, popup, &self.seat, serial)
+        {
+            Ok(grab) => grab,
+            Err(error) => {
+                tracing::warn!(error = ?error, "nested floor: popup manager rejected grab");
+                surface.send_popup_done();
+                return;
+            }
+        };
+
+        if let Some(pointer) = self.seat.get_pointer() {
+            pointer.set_grab(
+                self,
+                PopupPointerGrab::new(&grab),
+                serial,
+                PointerGrabFocus::Keep,
+            );
+        }
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
+        }
+        self.popup_grab = Some(grab);
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        if self.popup_grab.as_ref().is_some_and(|grab| {
+            grab.current_grab().is_some_and(|focus| {
+                let mut root = focus;
+                while let Some(parent) = get_parent(&root) {
+                    root = parent;
+                }
+                root == *surface.wl_surface()
+            })
+        }) {
+            self.dismiss_popup_grab();
+        }
         self.windows
             .retain(|w| w.window.toplevel().map(|t| t != &surface).unwrap_or(true));
         self.hover = None;
