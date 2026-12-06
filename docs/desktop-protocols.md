@@ -2,7 +2,8 @@
 
 This document describes which platform and client protocols are involved in
 each Live Mode. It distinguishes implemented protocol paths from behavior
-that still needs validation on a real seat or with real client applications.
+that has been validated on this machine and coverage that still needs broader
+real-client or cross-driver testing.
 
 ## Mode matrix
 
@@ -15,8 +16,10 @@ that still needs validation on a real seat or with real client applications.
 `livspeil-live --session` (`make session`) runs Live on the seat (spec slice
 T2): the same Wayland server as nested Live serves apps there, on the
 screen's GPU. The session message layer, scanout backend, input mapping,
-session host and headless tests are implemented. Real-seat modesetting,
-vblank behavior and application acceptance remain owner-run validation.
+session host and headless tests are implemented. The owner has validated
+real-seat modesetting, vblank behavior and the basic session path on the
+NVIDIA RTX 5070 Ti / DP-1 setup; broader application and driver coverage
+remains.
 
 ## Augmented mode
 

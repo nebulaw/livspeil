@@ -13,9 +13,10 @@ Smithay's GLES renderer (`floor-tty` without options still runs that
 skeleton; it has never run and stays as research, D89).
 
 Status (2026-12-06): the session output, session host and `livspeil
-wake --session` command path are implemented and tested headless. Real
-seat acquisition, modesetting, vblank behavior and application acceptance
-remain owner-run validation. The low-level first run is
+wake --session` command path are implemented and tested headless. The owner
+validated seat acquisition, modesetting, vblank behavior and the basic
+application path on the NVIDIA RTX 5070 Ti / DP-1 setup. Broader application,
+driver and monitor coverage remains. The low-level validation command is
 `floor-tty --try-screen` (below).
 
 ## Who does what
@@ -109,13 +110,12 @@ next present sets the mode again) and a key returns to the text console.
 ## Not done
 
 - Hotplug, a second monitor, a mode chosen by the person.
-- Real-seat acceptance of the output path, direct scanout, cursor plane and
-  VRR behavior (the implementations and headless tests are in place; the
-  owner's TTY run remains the evidence needed for release readiness).
+- Broader driver and monitor acceptance of the output path, direct scanout,
+  cursor plane and VRR behavior. The NVIDIA RTX 5070 Ti / DP-1 owner run is
+  recorded as validated above.
 - Overlay-plane assignment, tearing control and gamma (hub, "Later"). Output
   damage is now propagated from Live's damage history to the DRM
-  `FB_DAMAGE_CLIPS` property; real-driver acceptance remains part of the TTY
-  run.
+  `FB_DAMAGE_CLIPS` property; broader real-driver acceptance remains.
 - Live's GPU work is waited for on the CPU (`on_submitted_work_done`);
   giving the flip a fence (`IN_FENCE_FD`) instead is later.
 - Queue family ownership: a render target is not released to
