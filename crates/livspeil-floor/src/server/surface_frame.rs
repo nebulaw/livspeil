@@ -54,9 +54,10 @@ pub struct SurfacePart {
 pub struct SurfaceFrame {
     /// Monotonically increasing generation for this root window.
     pub generation: u64,
-    /// The root part. It must be present in `parts` with offset `(0, 0)`.
+    /// The root part. It must be present in `parts` with offset `(0, 0)`;
+    /// its position follows actual Wayland stacking order.
     pub root: SurfacePartId,
-    /// Visible parts in painter order, root first.
+    /// Visible parts in actual painter order.
     pub parts: Vec<SurfacePart>,
 }
 
@@ -71,8 +72,8 @@ pub enum InvalidSurfaceFrame {
     Empty,
     /// The root identity was not included in `parts`.
     MissingRoot,
-    /// The root must be the first painter item at the origin.
-    RootNotFirst,
+    /// The root must be at the origin of the visible root geometry.
+    RootNotAtOrigin,
     /// Two entries claimed the same surface identity.
     DuplicatePart,
 }
@@ -83,9 +84,9 @@ impl SurfaceFrame {
         if self.generation == 0 {
             return Err(InvalidSurfaceFrame::ZeroGeneration);
         }
-        let Some(first) = self.parts.first() else {
+        if self.parts.is_empty() {
             return Err(InvalidSurfaceFrame::Empty);
-        };
+        }
         let mut ids = HashSet::with_capacity(self.parts.len());
         for part in &self.parts {
             if part.id.0 == 0 {
@@ -95,11 +96,11 @@ impl SurfaceFrame {
                 return Err(InvalidSurfaceFrame::DuplicatePart);
             }
         }
-        if !ids.contains(&self.root) {
+        let Some(root) = self.parts.iter().find(|part| part.id == self.root) else {
             return Err(InvalidSurfaceFrame::MissingRoot);
-        }
-        if first.id != self.root || first.offset != (0, 0) {
-            return Err(InvalidSurfaceFrame::RootNotFirst);
+        };
+        if root.offset != (0, 0) {
+            return Err(InvalidSurfaceFrame::RootNotAtOrigin);
         }
         Ok(())
     }
@@ -244,7 +245,7 @@ mod tests {
                     root: SurfacePartId(1),
                     parts: vec![part(1, (1, 0))],
                 },
-                InvalidSurfaceFrame::RootNotFirst,
+                InvalidSurfaceFrame::RootNotAtOrigin,
             ),
             (
                 SurfaceFrame {

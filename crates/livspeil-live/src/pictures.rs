@@ -485,14 +485,17 @@ impl Store {
         if !frame.is_root_only() {
             self.known.insert(window);
             self.tree_windows.insert(window);
-            let resized = match &frame.parts[0].content {
-                SurfaceContent::Picture(picture) => {
-                    self.sizes.insert(window, picture.logical) != Some(picture.logical)
-                }
-                SurfaceContent::Buffer(buffer) => {
-                    self.sizes.insert(window, buffer.logical) != Some(buffer.logical)
-                }
-                SurfaceContent::Keep => false,
+            let resized = match frame.parts.iter().find(|part| part.id == frame.root) {
+                Some(part) => match &part.content {
+                    SurfaceContent::Picture(picture) => {
+                        self.sizes.insert(window, picture.logical) != Some(picture.logical)
+                    }
+                    SurfaceContent::Buffer(buffer) => {
+                        self.sizes.insert(window, buffer.logical) != Some(buffer.logical)
+                    }
+                    SurfaceContent::Keep => false,
+                },
+                None => false,
             };
             self.stash_frame_planes(&mut frame);
             if let Some(mut previous) = self.frames.remove(&window) {
@@ -1333,8 +1336,8 @@ impl Pictures {
         let (device, queue) = self.gpu.clone().ok_or(CompositionError::MissingGpu)?;
         let root = frame
             .parts
-            .first()
-            .filter(|part| part.id == frame.root)
+            .iter()
+            .find(|part| part.id == frame.root)
             .ok_or(CompositionError::InvalidFrame)?;
         let previous = self.cached_parts.clone();
         let mut next = HashMap::with_capacity(frame.parts.len());

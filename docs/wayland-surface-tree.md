@@ -9,8 +9,9 @@ Implementation status (December 6): this is a design contract, not an
 acceptance report. The [stabilization board](stabilization-board.md) records
 where the implementation diverges, particularly retained DMA-BUF lifetime,
 unconsumed snapshot replacement, GPU-root trees and scanout eligibility.
-The root-first ordering described below also needs revision for subsurfaces
-placed below their parent (R08). Popup support has since been partially
+Stacking order for subsurfaces placed below their parent is now preserved
+through the ordered Smithay traversal (R08); focused visual acceptance still
+remains. Popup support has since been partially
 implemented and shares this composition path; its remaining gaps are S05.
 
 This is the design for rendering a mapped Wayland toplevel and its
@@ -40,8 +41,8 @@ WindowFrame {
 }
 ```
 
-The list is in painter order: parent content first, then each subsurface in
-the order required by the Wayland surface tree. `offset` is the part's
+The list is in painter order required by the Wayland surface tree; the root
+may appear between subsurfaces when a child is placed below it. `offset` is the part's
 top-left relative to the visible root geometry, in logical pixels. The root
 part has offset `(0, 0)`; Floor folds each part's own geometry origin into
 this normalized coordinate. A part may contain either a shared-memory picture or a DMA-BUF

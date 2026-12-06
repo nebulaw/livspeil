@@ -757,8 +757,8 @@ pub enum InvalidSurfaceFrame {
     Empty,
     /// The root identity was not included in `parts`.
     MissingRoot,
-    /// The root must be the first painter item at the origin.
-    RootNotFirst,
+    /// The root must be at the origin of the visible root geometry.
+    RootNotAtOrigin,
     /// Two entries claimed the same surface identity.
     DuplicatePart,
 }
@@ -781,7 +781,7 @@ pub struct SurfaceFrame {
     pub generation: u64,
     /// The root part.
     pub root: SurfacePartId,
-    /// Visible parts in painter order, root first.
+    /// Visible parts in actual painter order.
     pub parts: Vec<SurfacePart>,
 }
 impl SurfaceFrame {
