@@ -450,6 +450,38 @@ fn n02b_j_destroyed_subsurface_can_leave_a_held_frame() {
 }
 
 #[test]
+fn n02b_k_invalid_returned_frame_still_reclaims_its_pictures() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (16, 12))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (220, 140), 190);
+
+    fx.show(window, 1);
+    let mut returned = fx.take_frame(window);
+    returned.generation = 0;
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: returned,
+    });
+
+    // A malformed frame is rejected semantically, but its valid lend
+    // numbers still return the root and child pictures. A later child commit
+    // must therefore produce a replacement instead of waiting forever.
+    fx.client.draw_subsurface(&child, &qh, (220, 140), 180);
+    let replacement = fx.take_frame(window);
+    assert_eq!(replacement.parts.len(), 2);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: replacement,
+    });
+}
+
+#[test]
 fn n02b_g_deep_subsurface_trees_do_not_use_the_call_stack() {
     const DEPTH: i32 = 128;
 

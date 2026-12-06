@@ -1737,24 +1737,35 @@ impl ServerState {
 
     /// Return a complete surface-tree frame. Each picture is accepted only
     /// by the part whose lending number produced it; DMA-BUF ownership goes
-    /// through the existing commit-number release ledger.
+    /// through the existing commit-number release ledger. Validation is
+    /// advisory here: even a malformed frame must still return any content
+    /// it carries, or a client-side bug could strand server-owned buffers.
     fn frame_done_surface(&mut self, window: WindowId, frame: SurfaceFrame) {
         if frame.validate().is_err() {
             tracing::warn!(window = ?window, "floor: ignoring invalid returned surface frame");
-            return;
         }
         let Some(index) = self.windows.iter().position(|w| w.id == window) else {
+            for part in frame.parts {
+                if let SurfaceContent::Buffer(buffer) = part.content {
+                    self.release_gpu_for(buffer.id, buffer.commit, Some(window));
+                }
+            }
             return;
         };
-        let root = frame.root;
+        let root = self.windows[index]
+            .surface
+            .as_ref()
+            .and_then(|surface| self.surface_parts.get(&surface.id()).copied());
         let mut root_picture = None;
         for part in frame.parts {
             match part.content {
-                SurfaceContent::Picture(picture) if part.id == root => {
-                    root_picture = Some(picture);
-                }
                 SurfaceContent::Picture(picture) => {
-                    self.return_child_picture(index, part.id, picture);
+                    let owner = self.lent_picture_part(index, picture.lend);
+                    if owner == root && root_picture.is_none() {
+                        root_picture = Some(picture);
+                    } else if let Some(owner) = owner {
+                        self.return_child_picture(index, owner, picture);
+                    }
                 }
                 SurfaceContent::Buffer(buffer) => {
                     self.release_gpu_for(buffer.id, buffer.commit, Some(window));
@@ -1763,6 +1774,24 @@ impl ServerState {
             }
         }
         self.frame_done(window, root_picture);
+    }
+
+    /// Find the actual surface part that owns a returned SHM picture. The
+    /// part id in a client-returned frame is untrusted; the lend number is
+    /// the ownership capability issued by this server.
+    fn lent_picture_part(&self, index: usize, lend: u64) -> Option<SurfacePartId> {
+        let window = self.windows.get(index)?;
+        let root = window
+            .surface
+            .as_ref()
+            .and_then(|surface| self.surface_parts.get(&surface.id()).copied());
+        if root.is_some() && window.content.lent == Some(lend) {
+            return root;
+        }
+        window
+            .child_content
+            .iter()
+            .find_map(|(&part, content)| (content.lent == Some(lend)).then_some(part))
     }
 
     fn return_child_picture(&mut self, index: usize, part: SurfacePartId, mut picture: Picture) {
