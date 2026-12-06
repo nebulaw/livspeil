@@ -219,7 +219,11 @@ impl FrameComposer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: self.uniforms.as_entire_binding(),
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &self.uniforms,
+                            offset: 0,
+                            size: Some(wgpu::BufferSize::new(32).expect("non-zero")),
+                        }),
                     },
                 ],
             });
