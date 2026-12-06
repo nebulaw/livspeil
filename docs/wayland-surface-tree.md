@@ -42,8 +42,9 @@ WindowFrame {
 
 The list is in painter order: parent content first, then each subsurface in
 the order required by the Wayland surface tree. `offset` is the part's
-top-left in the toplevel's surface coordinates. The root part has offset
-`(0, 0)`. A part may contain either a shared-memory picture or a DMA-BUF
+top-left relative to the visible root geometry, in logical pixels. The root
+part has offset `(0, 0)`; Floor folds each part's own geometry origin into
+this normalized coordinate. A part may contain either a shared-memory picture or a DMA-BUF
 commit; the frame must not assume that all parts use the same buffer path.
 
 The existing single-picture message is the compatibility form of a frame
@@ -101,7 +102,7 @@ alpha, transform, crop or rounded clip forces normal composition.
 
 Live creates one texture/import per active surface part, keyed by the stable
 server-assigned surface identity and buffer identity. It composes parts in
-the order supplied by the Floor, applying each logical offset before the
+the order supplied by the Floor, applying each normalized logical offset before the
 window's existing frame transform. Damage is the union of changed content
 and the old and new bounds of parts whose offset, size, opacity or mapping
 changed.

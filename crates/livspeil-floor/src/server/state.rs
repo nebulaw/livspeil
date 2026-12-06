@@ -285,6 +285,10 @@ struct PartState {
     whole: bool,
     /// The last DMA-BUF commit for this surface.
     gpu: Option<(WlBuffer, u64)>,
+    /// Where this surface's visible geometry starts in its own surface,
+    /// logical pixels. Complete-frame offsets are normalized against the
+    /// root's value before crossing to Live.
+    offset: (i32, i32),
     /// Release point belonging to the current GPU commit until it is put in
     /// a complete frame's global hold ledger.
     gpu_release: Option<DrmSyncPoint>,
@@ -299,6 +303,7 @@ impl PartState {
     fn unmap(&mut self) -> usize {
         signal(self.gpu_release.take());
         self.gpu = None;
+        self.offset = (0, 0);
         if let Some((buffer, _)) = self.held.take() {
             buffer.release();
         }
@@ -2049,6 +2054,7 @@ impl ServerState {
         let mut tree = Vec::new();
         collect_surface_tree(root, (0, 0), &mut tree);
         collect_popups(&self.windows[index], &mut tree);
+        let root_offset = self.windows[index].content.offset;
         tree.into_iter()
             .filter_map(|(surface, offset)| {
                 let part = self.surface_parts.get(&surface.id()).copied()?;
@@ -2062,7 +2068,32 @@ impl ServerState {
                                 || content.gpu.is_some()
                                 || content.dirty
                         });
-                visible.then_some((part, offset))
+                if !visible {
+                    return None;
+                }
+                let content_offset = if surface == *root {
+                    root_offset
+                } else {
+                    self.windows[index]
+                        .child_content
+                        .get(&part)
+                        .map_or((0, 0), |content| content.offset)
+                };
+                let normalized = if surface == *root {
+                    (0, 0)
+                } else {
+                    (
+                        offset
+                            .0
+                            .saturating_add(content_offset.0)
+                            .saturating_sub(root_offset.0),
+                        offset
+                            .1
+                            .saturating_add(content_offset.1)
+                            .saturating_sub(root_offset.1),
+                    )
+                };
+                Some((part, normalized))
             })
             .collect()
     }
@@ -2085,6 +2116,7 @@ impl ServerState {
             return;
         }
         let mut parts = Vec::with_capacity(tree.len());
+        let root_offset = self.windows[index].content.offset;
         let root_keep = {
             let content = &self.windows[index].content;
             content.presented && !content.dirty
@@ -2148,8 +2180,22 @@ impl ServerState {
             });
         }
 
-        for (surface, offset) in tree.into_iter().skip(1) {
+        for (surface, surface_offset) in tree.into_iter().skip(1) {
             let part = self.surface_part_id(&surface);
+            let content_offset = self.windows[index]
+                .child_content
+                .get(&part)
+                .map_or((0, 0), |content| content.offset);
+            let offset = (
+                surface_offset
+                    .0
+                    .saturating_add(content_offset.0)
+                    .saturating_sub(root_offset.0),
+                surface_offset
+                    .1
+                    .saturating_add(content_offset.1)
+                    .saturating_sub(root_offset.1),
+            );
             let keep = self.windows[index]
                 .child_content
                 .get(&part)
@@ -2904,6 +2950,7 @@ impl ServerState {
         picture.changed = picture.changed.union(area);
         let w = &mut self.windows[index];
         w.offset = view.offset;
+        w.content.offset = view.offset;
         let id = w.id;
         if !w.mapped {
             w.mapped = true;
@@ -2937,6 +2984,10 @@ impl ServerState {
                 self.set_popup_mapped(surface, true);
                 let (_id, commit) = self.next_commit(&buffer);
                 let client = self.windows[index].client;
+                let offset = get_dmabuf(&buffer)
+                    .ok()
+                    .and_then(|dmabuf| view_at(surface, (dmabuf.size().w, dmabuf.size().h), false))
+                    .map_or((0, 0), |view| view.offset);
                 let bytes = self.windows[index]
                     .child_content
                     .get_mut(&part)
@@ -2958,6 +3009,7 @@ impl ServerState {
                     signal(content.gpu_release.replace(release));
                 }
                 content.gpu = Some((buffer, commit));
+                content.offset = offset;
                 content.dirty = true;
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
@@ -3078,6 +3130,7 @@ impl ServerState {
             return;
         };
         content.picture = Some(picture);
+        content.offset = view.offset;
         content.dirty = true;
     }
 
@@ -3481,6 +3534,8 @@ impl ServerState {
                     self.windows[index].mapped = true;
                     self.tell_opened(index, view.logical);
                 }
+                self.windows[index].offset = view.offset;
+                self.windows[index].content.offset = view.offset;
                 if tree_frame {
                     if let Some(old_release) = self.windows[index].content.gpu_release.take() {
                         signal(Some(old_release));
