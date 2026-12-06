@@ -909,6 +909,7 @@ fn collect_surface_tree(
         |_surface, _states, _| true,
     );
     let root_id = surface.id();
+    let mut offset_chain_truncated = false;
     for surface in ordered {
         // Painter order is not topology order: a child placed below its
         // parent may be visited first. Resolve coordinates from the parent
@@ -916,7 +917,8 @@ fn collect_surface_tree(
         // populated a cache entry for the parent.
         let mut chain = Vec::new();
         let mut current = surface.clone();
-        while current.id() != root_id {
+        let mut depth = 0;
+        while current.id() != root_id && depth < MAX_SURFACE_TREE_NODES {
             let Some(parent) = get_parent(&current) else {
                 break;
             };
@@ -929,6 +931,10 @@ fn collect_surface_tree(
             });
             chain.push(location);
             current = parent;
+            depth += 1;
+        }
+        if current.id() != root_id && depth == MAX_SURFACE_TREE_NODES {
+            offset_chain_truncated = true;
         }
         let at = chain.iter().rev().fold(offset, |at, location| {
             (
@@ -942,6 +948,12 @@ fn collect_surface_tree(
         tracing::warn!(
             limit = MAX_SURFACE_TREE_NODES,
             "floor: surface tree snapshot truncated"
+        );
+    }
+    if offset_chain_truncated {
+        tracing::warn!(
+            limit = MAX_SURFACE_TREE_NODES,
+            "floor: surface offset chain truncated"
         );
     }
 }
