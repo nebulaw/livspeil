@@ -64,6 +64,62 @@ pub struct Children(Rc<RefCell<Running>>);
 /// The X display owned by this nested compositor, once XWayland is ready.
 pub type XDisplay = Rc<Cell<Option<u32>>>;
 
+#[derive(Clone, Debug)]
+struct LaunchGate(Rc<RefCell<LaunchGateState>>);
+
+#[derive(Debug)]
+struct LaunchGateState {
+    socket: String,
+    children: Children,
+    pending: Vec<Vec<String>>,
+    resolved: bool,
+    display: Option<u32>,
+}
+
+impl LaunchGate {
+    fn new(socket: String, children: Children) -> Self {
+        Self(Rc::new(RefCell::new(LaunchGateState {
+            socket,
+            children,
+            pending: Vec::new(),
+            resolved: false,
+            display: None,
+        })))
+    }
+
+    fn launch(&self, argv: &[String]) -> std::io::Result<()> {
+        let mut state = self.0.borrow_mut();
+        if !state.resolved {
+            state.pending.push(argv.to_vec());
+            return Ok(());
+        }
+        let socket = state.socket.clone();
+        let display = state.display;
+        state
+            .children
+            .spawn_args_with_display(argv, &socket, display)
+    }
+
+    fn resolve(&self, display: Option<u32>) {
+        let (socket, children, pending) = {
+            let mut state = self.0.borrow_mut();
+            state.resolved = true;
+            state.display = display;
+            (
+                state.socket.clone(),
+                state.children.clone(),
+                std::mem::take(&mut state.pending),
+            )
+        };
+        let mut children = children;
+        for argv in pending {
+            if let Err(error) = children.spawn_args_with_display(&argv, &socket, display) {
+                tracing::warn!(command = ?argv, %error, "cannot start queued client");
+            }
+        }
+    }
+}
+
 /// The processes started, stopped when the last [`Children`] goes.
 #[derive(Debug, Default)]
 struct Running(Vec<std::process::Child>);
@@ -179,6 +235,7 @@ pub struct Nested {
     store: Rc<RefCell<Store>>,
     pointer: Rc<PointerState>,
     xdisplay: XDisplay,
+    launch_gate: Option<LaunchGate>,
     output: (i32, i32),
     scale: f32,
     stopped: bool,
@@ -211,7 +268,7 @@ pub fn serve(
     spawn: &[String],
     wake: impl Fn() + Send + Sync + 'static,
 ) -> Result<(Nested, Children), String> {
-    let nested = Nested::start(app, mounted.live, options, wake)
+    let mut nested = Nested::start(app, mounted.live, options, wake)
         .map_err(|e| format!("cannot start the Wayland server: {e}"))?;
     let socket = nested
         .socket_name()
@@ -220,13 +277,11 @@ pub fn serve(
     println!("WAYLAND_DISPLAY={socket}");
     let children = Children::default();
     nested.start_when_ready(spawn.to_vec(), children.clone());
-    let launched = children.clone();
-    let xdisplay = nested.xdisplay();
-    mounted.launcher.set_hook(app, move |argv| {
-        launched
-            .clone()
-            .spawn_args_with_display(argv, &socket, xdisplay.get())
-    });
+    let gate = LaunchGate::new(socket, children.clone());
+    nested.set_launch_gate(gate.clone());
+    mounted
+        .launcher
+        .set_hook(app, move |argv| gate.launch(argv));
     Ok((nested, children))
 }
 
@@ -256,6 +311,7 @@ impl Nested {
             store: Rc::new(RefCell::new(Store::new(floor.clone()))),
             pointer: Rc::new(PointerState::new(floor)),
             xdisplay: Rc::new(Cell::new(None)),
+            launch_gate: None,
             output: options.output,
             scale: options.scale as f32,
             stopped: false,
@@ -273,6 +329,10 @@ impl Nested {
                 .borrow_mut()
                 .start_when_ready(commands, socket.to_owned(), children);
         }
+    }
+
+    fn set_launch_gate(&mut self, gate: LaunchGate) {
+        self.launch_gate = Some(gate);
     }
 
     /// The display number of the XWayland instance owned by this nested
@@ -433,6 +493,9 @@ impl Nested {
                 let display = result.ok();
                 self.xdisplay.set(display);
                 self.store.borrow_mut().xwayland_ready(display);
+                if let Some(gate) = &self.launch_gate {
+                    gate.resolve(display);
+                }
             }
             FromFloor::Closed(window) => {
                 self.store.borrow_mut().remove(window);
