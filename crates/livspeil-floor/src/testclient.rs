@@ -600,6 +600,22 @@ impl TestClient {
         self.window.wl_surface().commit();
     }
 
+    /// Change the root surface's buffer scale and commit it without a new
+    /// buffer. This exercises Wayland's state-only layout transition.
+    pub fn set_buffer_scale(&self, scale: i32) {
+        self.window.wl_surface().set_buffer_scale(scale);
+    }
+
+    /// Change an already-created viewport destination without attaching a
+    /// new buffer. Returns false when the client did not bind viewporter.
+    pub fn set_viewport_destination(&self, width: i32, height: i32) -> bool {
+        let Some(viewport) = &self.viewport else {
+            return false;
+        };
+        viewport.set_destination(width, height);
+        true
+    }
+
     /// Make a `linux-dmabuf-v1` buffer of one plane (`fd`, `stride`) of
     /// `width` by `height`, DRM `format` and `modifier`, attach it whole and
     /// commit. `None` without the protocol.

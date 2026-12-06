@@ -19,7 +19,8 @@ use std::{
 use livspeil_floor::{
     server::{
         Area, Constraint, Edges, FromFloor, GpuBuffer, MAX_SIDE, Mods, Picture, Server,
-        ServerOptions, SurfaceContent, SurfaceFrame, SurfacePart, SurfacePartId, ToFloor, WindowId,
+        ServerOptions, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId,
+        ToFloor, WindowId,
     },
     testclient::{ClientConfig, TestClient},
 };
@@ -594,6 +595,38 @@ fn n02b_o_state_only_geometry_commit_rebases_child_offsets() {
 }
 
 #[test]
+fn n02b_p_state_only_viewport_commit_updates_keep_layout_without_ownership() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+    fx.show(window, 1);
+    let frame = fx.take_frame(window);
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+
+    // The viewport is now established on an attached root buffer. Changing
+    // only its destination must update the retained root layout; no picture
+    // or DMA-BUF ownership may be transferred for this commit.
+    fx.client.draw_scaled(&qh, (720, 450), 1, Some((480, 300)));
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts[0].layout.logical, (480, 300));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+
+    assert!(fx.client.set_viewport_destination(360, 225));
+    fx.client.commit_surface_state();
+    let frame = fx.take_frame(window);
+    assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
+    assert!(matches!(frame.parts[1].content, SurfaceContent::Keep));
+    assert_eq!(frame.parts[0].layout.logical, (360, 225));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+#[test]
 fn n02b_i_large_negative_subsurface_geometry_is_preserved() {
     let mut fx = fx();
     let window = fx.opened();
@@ -857,6 +890,11 @@ fn n02b_e_returned_frame_cannot_release_another_windows_dmabuf() {
             parts: vec![SurfacePart {
                 id: SurfacePartId(1),
                 offset: (0, 0),
+                layout: SurfaceLayout {
+                    crop: Area::whole(480, 300),
+                    logical: (480, 300),
+                    opaque: true,
+                },
                 content: SurfaceContent::Buffer(GpuBuffer {
                     id,
                     commit,

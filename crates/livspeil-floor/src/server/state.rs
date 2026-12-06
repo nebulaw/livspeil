@@ -127,7 +127,7 @@ use super::shm::{self, ReadError};
 use super::{
     ClientKey, Constraint, DmabufPlane, Edges, FromFloor, GpuBuffer, MAX_SHM_BYTES,
     MAX_SHM_BYTES_PER_CLIENT, Mods, Outbox, ServerError, ServerOptions, SurfaceContent,
-    SurfaceFrame, SurfacePart, SurfacePartId, ToFloor, WindowId,
+    SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
 };
 
 /// Frame callbacks a surface may keep waiting; older ones are answered at
@@ -295,6 +295,9 @@ struct PartState {
     /// logical pixels. Complete-frame offsets are normalized against the
     /// root's value before crossing to Live.
     offset: (i32, i32),
+    /// The last committed buffer/view dimensions. This lets a state-only
+    /// commit recompute viewport metadata without taking buffer ownership.
+    view: Option<View>,
     /// Release point belonging to the current GPU commit until it is put in
     /// a complete frame's global hold ledger.
     gpu_release: Option<DrmSyncPoint>,
@@ -310,6 +313,7 @@ impl PartState {
         signal(self.gpu_release.take());
         self.gpu = None;
         self.offset = (0, 0);
+        self.view = None;
         if let Some((buffer, _)) = self.held.take() {
             buffer.release();
         }
@@ -1092,6 +1096,7 @@ fn open_device(dev: u64) -> std::io::Result<File> {
 }
 
 /// How a buffer of a surface is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct View {
     /// The part of the buffer that is the window, in buffer pixels.
     crop: Crop,
@@ -1101,6 +1106,35 @@ struct View {
     offset: (i32, i32),
     /// Its alpha is ignored.
     opaque: bool,
+    /// The attached buffer dimensions, retained for state-only view changes.
+    buffer_size: (i32, i32),
+}
+
+impl View {
+    fn layout(self) -> SurfaceLayout {
+        SurfaceLayout {
+            crop: Area {
+                x: self.crop.x,
+                y: self.crop.y,
+                width: self.crop.width,
+                height: self.crop.height,
+            },
+            logical: self.logical,
+            opaque: self.opaque,
+        }
+    }
+}
+
+fn fallback_layout() -> SurfaceLayout {
+    SurfaceLayout {
+        crop: Area::EMPTY,
+        logical: (1, 1),
+        opaque: false,
+    }
+}
+
+fn layout_of(content: &PartState) -> SurfaceLayout {
+    content.view.map_or_else(fallback_layout, View::layout)
 }
 
 /// How `buffer`, committed on `surface`, is shown: its buffer scale and
@@ -1168,6 +1202,7 @@ fn view_at(surface: &WlSurface, size: (i32, i32), opaque: bool) -> Option<View> 
         logical: (logical(crop.width, rx), logical(crop.height, ry)),
         offset: (px(gx), px(gy)),
         opaque,
+        buffer_size: size,
     })
 }
 
@@ -2233,6 +2268,7 @@ impl ServerState {
             .map(|(index, (surface, _))| (self.surface_part_id(surface), index))
             .collect();
         let root_offset = self.windows[index].content.offset;
+        let root_layout = layout_of(&self.windows[index].content);
         let root_keep = {
             let content = &self.windows[index].content;
             content.presented && !content.dirty
@@ -2241,6 +2277,7 @@ impl ServerState {
             parts.push(SurfacePart {
                 id: root_id,
                 offset: (0, 0),
+                layout: root_layout,
                 content: SurfaceContent::Keep,
             });
         } else if let Some((buffer, commit)) = self.windows[index].content.gpu.clone() {
@@ -2266,6 +2303,7 @@ impl ServerState {
             parts.push(SurfacePart {
                 id: root_id,
                 offset: (0, 0),
+                layout: root_layout,
                 content: SurfaceContent::Buffer(gpu),
             });
         } else {
@@ -2292,6 +2330,7 @@ impl ServerState {
             parts.push(SurfacePart {
                 id: root_id,
                 offset: (0, 0),
+                layout: root_layout,
                 content: SurfaceContent::Picture(root_picture),
             });
         }
@@ -2305,6 +2344,10 @@ impl ServerState {
                 .child_content
                 .get(&part)
                 .map_or((0, 0), |content| content.offset);
+            let child_layout = self.windows[index]
+                .child_content
+                .get(&part)
+                .map_or_else(fallback_layout, layout_of);
             let offset = (
                 surface_offset
                     .0
@@ -2323,6 +2366,7 @@ impl ServerState {
                 parts.push(SurfacePart {
                     id: part,
                     offset,
+                    layout: child_layout,
                     content: SurfaceContent::Keep,
                 });
                 continue;
@@ -2351,6 +2395,7 @@ impl ServerState {
                 parts.push(SurfacePart {
                     id: part,
                     offset,
+                    layout: child_layout,
                     content: SurfaceContent::Picture(picture),
                 });
             } else if let Some((buffer, commit)) = gpu {
@@ -2376,6 +2421,7 @@ impl ServerState {
                 parts.push(SurfacePart {
                     id: part,
                     offset,
+                    layout: child_layout,
                     content: SurfaceContent::Buffer(gpu),
                 });
             }
@@ -3081,6 +3127,7 @@ impl ServerState {
         let w = &mut self.windows[index];
         w.offset = view.offset;
         w.content.offset = view.offset;
+        w.content.view = Some(view);
         let id = w.id;
         if !w.mapped {
             w.mapped = true;
@@ -3114,10 +3161,10 @@ impl ServerState {
                 self.set_popup_mapped(surface, true);
                 let (_id, commit) = self.next_commit(&buffer);
                 let client = self.windows[index].client;
-                let offset = get_dmabuf(&buffer)
+                let view = get_dmabuf(&buffer)
                     .ok()
-                    .and_then(|dmabuf| view_at(surface, (dmabuf.size().w, dmabuf.size().h), false))
-                    .map_or((0, 0), |view| view.offset);
+                    .and_then(|dmabuf| view_at(surface, (dmabuf.size().w, dmabuf.size().h), false));
+                let offset = view.map_or((0, 0), |view| view.offset);
                 let bytes = self.windows[index]
                     .child_content
                     .get_mut(&part)
@@ -3140,6 +3187,7 @@ impl ServerState {
                 }
                 content.gpu = Some((buffer, commit));
                 content.offset = offset;
+                content.view = view;
                 content.dirty = true;
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
@@ -3182,6 +3230,10 @@ impl ServerState {
             None => {
                 signal(release);
                 if let Some(content) = self.windows[index].child_content.get_mut(&part) {
+                    let previous = content.view;
+                    let refreshed =
+                        previous.and_then(|view| view_at(surface, view.buffer_size, view.opaque));
+                    content.view = refreshed;
                     content.offset = geometry_offset(surface);
                 }
             }
@@ -3266,6 +3318,7 @@ impl ServerState {
         };
         content.picture = Some(picture);
         content.offset = view.offset;
+        content.view = Some(view);
         content.dirty = true;
     }
 
@@ -3671,6 +3724,7 @@ impl ServerState {
                 }
                 self.windows[index].offset = view.offset;
                 self.windows[index].content.offset = view.offset;
+                self.windows[index].content.view = Some(view);
                 if tree_frame {
                     if let Some(old_release) = self.windows[index].content.gpu_release.take() {
                         signal(Some(old_release));
@@ -3742,8 +3796,16 @@ impl ServerState {
             None => {
                 signal(release);
                 let offset = geometry_offset(root);
+                let previous = self.windows[index].content.view;
+                let refreshed =
+                    previous.and_then(|view| view_at(root, view.buffer_size, view.opaque));
+                let changed = refreshed.map(View::layout) != previous.map(View::layout);
                 self.windows[index].offset = offset;
                 self.windows[index].content.offset = offset;
+                self.windows[index].content.view = refreshed;
+                if changed {
+                    self.pending_surface_frames.insert(self.windows[index].id);
+                }
             }
         }
     }

@@ -108,7 +108,7 @@ use smithay::reexports::calloop;
 
 pub use picture::{Area, MAX_SIDE, Picture};
 pub use surface_frame::{
-    InvalidSurfaceFrame, SurfaceContent, SurfaceFrame, SurfacePart, SurfacePartId,
+    InvalidSurfaceFrame, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId,
 };
 
 /// Maximum shared-memory picture storage across all clients of one Floor.
