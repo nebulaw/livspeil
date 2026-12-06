@@ -392,13 +392,17 @@ impl Store {
         let Some(before) = at.checked_sub(1).map(|i| &list[i]) else {
             return Err(ReleaseError::Oldest(current));
         };
-        let switch = self.set_current(before.id())?;
         let mut skipped = self.skipped();
         if !skipped.contains(&current) {
             skipped.push(current);
             self.set_skipped(&skipped)?;
         }
-        Ok(switch)
+        // Persist the rollback intent before replacing `current`. If the
+        // switch fails, a retry sees the same current release in `skipped`
+        // and can complete the operation without losing the intent. The
+        // reverse order could leave a successful switch with no durable
+        // record that the newer release must stay out of offers.
+        self.set_current(before.id())
     }
 
     /// `base`, or `base-2`, `base-3`... if a release (or an install in
@@ -488,7 +492,7 @@ impl Store {
         if !self.newest_marker_is(id)? {
             return Ok(true);
         }
-        if self.releases().len() == 1 && self.current().is_none() {
+        if self.current().is_none() {
             return Ok(true);
         }
         Ok(has_command && matches!(link_state, Some(LinkState::Missing)))
@@ -1223,6 +1227,25 @@ mod tests {
     }
 
     #[test]
+    fn r06f_a_missing_current_is_recovered_for_the_newest_release() {
+        let f = Fx::new("r06f");
+        f.install("00:05", "abcdef01").unwrap();
+        let newest = f.install("00:06", "abcdef02").unwrap().release;
+        fs::remove_file(f.store.root().join(CURRENT_LINK)).unwrap();
+
+        let resumed = f.store.install(Install {
+            manifest: newest.manifest.clone(),
+            binaries: f.bins.clone(),
+            command_link: Some(f.link()),
+        });
+        assert!(
+            resumed.is_ok(),
+            "missing current should be recovered: {resumed:?}"
+        );
+        assert_eq!(f.store.current().as_deref(), Some(newest.id()));
+    }
+
+    #[test]
     fn r06c_concurrent_same_id_installs_have_independent_staging() {
         let f = Fx::new("r06c");
         let id = "20261206-0010-abcdef0";
@@ -1566,6 +1589,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(t.store.current(), None);
+    }
+
+    #[test]
+    fn r08c_rollback_records_intent_before_switching_current() {
+        let f = Fx::new("r08c");
+        let first = f.install("10:00", "aaaaaaa1").unwrap().release;
+        let second = f.install("11:00", "bbbbbbb1").unwrap().release;
+        f.store.make_current(second.id()).unwrap();
+        let skipped = f.store.root().join(SKIPPED_FILE);
+        fs::create_dir(&skipped).unwrap();
+
+        let failed = f.store.rollback();
+        assert!(
+            matches!(failed, Err(ReleaseError::Refused { .. })),
+            "{failed:?}"
+        );
+        assert_eq!(f.store.current().as_deref(), Some(second.id()));
+
+        fs::remove_dir(&skipped).unwrap();
+        let switched = f.store.rollback().unwrap();
+        assert_eq!(switched.from.as_deref(), Some(second.id()));
+        assert_eq!(switched.to, first.id());
+        assert_eq!(f.store.skipped(), [second.id()]);
     }
 
     #[test]
