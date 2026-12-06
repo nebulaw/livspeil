@@ -311,6 +311,45 @@ fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
 }
 
 #[test]
+fn n02b_b_nested_subsurface_offsets_accumulate_in_painter_order() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+    fx.show(window, 1);
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 2);
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+
+    let grandchild = fx
+        .client
+        .create_subsurface_of(&qh, &child, (6, 7))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&grandchild, &qh, (12, 9), 140);
+    fx.step();
+    assert!(
+        !fx.broken,
+        "nested subsurface protocol error: {:?}",
+        fx.error
+    );
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 3);
+    assert_eq!(frame.parts[0].offset, (0, 0));
+    assert_eq!(frame.parts[1].offset, (24, 18));
+    assert_eq!(frame.parts[2].offset, (30, 25));
+    assert!(frame.parts.iter().all(|part| matches!(
+        part.content,
+        SurfaceContent::Keep | SurfaceContent::Picture(_)
+    )));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+#[test]
 fn n02_a_new_title_is_told() {
     let mut fx = fx();
     let window = fx.opened();
