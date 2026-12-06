@@ -532,8 +532,8 @@ impl Store {
     }
 
     /// Compose a SHM-only frame into the existing one-texture renderer
-    /// boundary. DMA-BUF parts are left for the future GPU compositor, so a
-    /// mixed frame returns `None` without changing the cached parts.
+    /// boundary. DMA-BUF parts are handled by the GPU compositor, so a mixed
+    /// frame returns `None` without changing the SHM cache.
     fn compose_shm_frame(&mut self, window: WindowId, frame: &SurfaceFrame) -> Option<Picture> {
         let mut parts = self.frame_parts.get(&window).cloned().unwrap_or_default();
         let previous_layouts = self.frame_layouts.get(&window).cloned().unwrap_or_default();
@@ -1424,6 +1424,9 @@ impl Pictures {
         self.cached_parts
             .retain(|(cached_window, _), _| *cached_window != window);
         self.cached_parts.extend(next);
+        self.part_textures.retain(|(cached_window, part), _| {
+            *cached_window != window || self.cached_parts.contains_key(&(*cached_window, *part))
+        });
         self.prune_forgotten_imports();
         Some(())
     }
