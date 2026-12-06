@@ -796,6 +796,20 @@ fn report(
         ),
     );
     line(
+        "composition transfer bytes",
+        format!(
+            "{} SHM upload, {} GPU snapshot",
+            counts.shm_upload_bytes, counts.gpu_snapshot_bytes
+        ),
+    );
+    line(
+        "retained texture storage",
+        format!(
+            "{} bytes now, {} byte peak",
+            counts.resident_texture_bytes, counts.peak_resident_texture_bytes
+        ),
+    );
+    line(
         "closed windows still showing a GPU buffer",
         if held.is_empty() {
             "none".to_owned()

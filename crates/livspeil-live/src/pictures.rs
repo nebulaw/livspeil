@@ -268,6 +268,14 @@ pub struct Counts {
     pub gpu_composition_cpu_ns: u64,
     /// Nanoseconds spent composing SHM frames on the CPU.
     pub shm_composition_cpu_ns: u64,
+    /// Bytes uploaded from client shared memory into GPU textures.
+    pub shm_upload_bytes: u64,
+    /// Bytes copied from imported DMA-BUFs into compositor-owned snapshots.
+    pub gpu_snapshot_bytes: u64,
+    /// Bytes currently occupied by retained window and surface-part textures.
+    pub resident_texture_bytes: u64,
+    /// Highest retained texture storage observed since the store was made.
+    pub peak_resident_texture_bytes: u64,
 }
 
 /// The pictures of Wayland windows lent by the Floor, until the host
@@ -1131,6 +1139,7 @@ impl Pictures {
                 self.imported.remove(&id);
             }
         }
+        self.refresh_resident_storage();
     }
 
     /// The texture of `window`, made anew unless it already has this
@@ -1225,6 +1234,7 @@ impl Pictures {
                 depth_or_array_layers: 1,
             },
         );
+        self.add_shm_upload_bytes(rgba_bytes((copy.width, copy.height)));
     }
 
     fn upload_part(
@@ -1301,6 +1311,7 @@ impl Pictures {
                     depth_or_array_layers: 1,
                 },
             );
+            self.add_shm_upload_bytes(rgba_bytes((copy.width, copy.height)));
         }
         self.part_textures
             .get(&key)
@@ -1398,6 +1409,7 @@ impl Pictures {
             },
         );
         queue.submit([encoder.finish()]);
+        self.add_gpu_snapshot_bytes(rgba_bytes(source_size));
         Some(CachedPart::Snapshot {
             source_size,
             crop,
@@ -1605,6 +1617,38 @@ impl Pictures {
             }
         }
     }
+
+    fn add_shm_upload_bytes(&self, bytes: u64) {
+        let mut store = self.store.borrow_mut();
+        store.counts.shm_upload_bytes = store.counts.shm_upload_bytes.saturating_add(bytes);
+    }
+
+    fn add_gpu_snapshot_bytes(&self, bytes: u64) {
+        let mut store = self.store.borrow_mut();
+        store.counts.gpu_snapshot_bytes = store.counts.gpu_snapshot_bytes.saturating_add(bytes);
+    }
+
+    /// Refresh the retained texture-storage gauge after the frame's ownership
+    /// transitions. Texture sizes are bounded by the device and accumulated
+    /// with saturation so diagnostics cannot wrap on hostile client sizes.
+    fn refresh_resident_storage(&mut self) {
+        let bytes = self
+            .textures
+            .values()
+            .chain(self.part_textures.values())
+            .map(|texture| rgba_bytes(texture.size))
+            .fold(0, u64::saturating_add);
+        let mut store = self.store.borrow_mut();
+        store.counts.resident_texture_bytes = bytes;
+        store.counts.peak_resident_texture_bytes =
+            store.counts.peak_resident_texture_bytes.max(bytes);
+    }
+}
+
+fn rgba_bytes((width, height): (u32, u32)) -> u64 {
+    u64::from(width)
+        .saturating_mul(u64::from(height))
+        .saturating_mul(4)
 }
 
 fn cached_part_geometry(part: CachedPart) -> ((u32, u32), (u32, u32), bool) {
@@ -2044,6 +2088,8 @@ impl SurfaceSource for Pictures {
         // Every window's picture comes again whole: those waiting when they
         // are drawn, the others when the Floor sends them.
         store.resend_all();
+        drop(store);
+        self.refresh_resident_storage();
     }
 
     fn picture(&mut self, _app: &mut App, request: SurfaceRequest) -> Option<SurfaceTexture> {
@@ -2159,6 +2205,7 @@ impl SurfaceSource for Pictures {
         if composed.is_none() && !frame_returned {
             self.store.borrow().shown(window, fresh);
         }
+        self.refresh_resident_storage();
         let shown = self.store.borrow().shows_gpu(window);
         if let Some(i) = shown.and_then(|id| self.imported.get(&id)) {
             return Some(SurfaceTexture {
