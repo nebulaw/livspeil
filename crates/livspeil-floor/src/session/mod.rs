@@ -206,6 +206,12 @@ pub struct DamageRect {
 /// More rectangles are cheaper and safer as a full-frame update.
 pub const MAX_DAMAGE_RECTS: usize = 64;
 
+/// Maximum number of render-target layout offers considered in one session
+/// handshake. The protocol is internal, but bounding it keeps malformed or
+/// accidentally duplicated metadata from turning target selection into an
+/// unbounded search.
+pub const MAX_TARGET_LAYOUTS: usize = 4096;
+
 /// What Live tells the Floor about the screen.
 #[derive(Debug)]
 pub enum ToSession {
@@ -382,6 +388,7 @@ pub const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 /// they share nothing.
 #[must_use]
 pub fn choose_layouts(plane: &[(u32, u64)], targets: &[(u32, u64)]) -> Vec<Candidate> {
+    let targets = &targets[..targets.len().min(MAX_TARGET_LAYOUTS)];
     FORMATS
         .iter()
         .filter_map(|&format| {
@@ -882,6 +889,15 @@ mod tests {
             ]
         );
         assert!(choose_layouts(&plane, &[(XRGB8888, 7)]).is_empty());
+    }
+
+    #[test]
+    fn target_layout_metadata_is_bounded_before_matching() {
+        const NV: u64 = 0x0300_0000_0060_6015;
+        let plane = [(XRGB8888, NV)];
+        let mut targets = vec![(ARGB8888, NV); MAX_TARGET_LAYOUTS];
+        targets.push((XRGB8888, NV));
+        assert!(choose_layouts(&plane, &targets).is_empty());
     }
 
     /// An `IN_FORMATS` blob: a header, the formats, the modifiers.
