@@ -2087,15 +2087,11 @@ impl ServerState {
 
         for (surface, offset) in tree.into_iter().skip(1) {
             let part = self.surface_part_id(&surface);
-            let (dirty, presented, picture, gpu) = {
-                let Some(content) = self.windows[index].child_content.get_mut(&part) else {
-                    continue;
-                };
-                let picture = content.picture.take();
-                let gpu = content.gpu.clone();
-                (content.dirty, content.presented, picture, gpu)
-            };
-            if presented && !dirty {
+            let keep = self.windows[index]
+                .child_content
+                .get(&part)
+                .is_some_and(|content| content.presented && !content.dirty);
+            if keep {
                 parts.push(SurfacePart {
                     id: part,
                     offset,
@@ -2103,6 +2099,12 @@ impl ServerState {
                 });
                 continue;
             }
+            let (picture, gpu) = {
+                let Some(content) = self.windows[index].child_content.get_mut(&part) else {
+                    continue;
+                };
+                (content.picture.take(), content.gpu.clone())
+            };
             if let Some(mut picture) = picture {
                 self.next_lend = self.next_lend.saturating_add(1).max(1);
                 picture.lend = self.next_lend;
