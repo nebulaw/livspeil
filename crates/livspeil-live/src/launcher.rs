@@ -184,7 +184,7 @@ impl Recents {
         if let Some(path) = &self.path
             && let Err(e) = write_recents(path, &self.ids)
         {
-            eprintln!("livspeil-live: {}: {e}", path.display());
+            tracing::warn!(path = %path.display(), error = %e, "cannot write launcher recents");
         }
     }
 }
@@ -394,7 +394,7 @@ fn launch(catalog: &Rc<RefCell<Catalog>>, live: Model<Live>, app: &mut App, entr
             });
         }
         Err(e) => {
-            eprintln!("livspeil-live: cannot start {:?}: {e}", argv.join(" "));
+            tracing::warn!(command = ?argv, error = %e, "cannot start application");
             tell(
                 live,
                 app,

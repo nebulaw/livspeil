@@ -214,7 +214,7 @@ pub fn run<R: SceneRenderer>(
                     ..
                 } => pictures.off_screen(*id, false),
                 FromSession::Refused { id, .. } => {
-                    eprintln!("livspeil-live: direct scanout refused for buffer {id}; drawing it");
+                    tracing::info!(buffer = id, "direct scanout refused; drawing buffer");
                     pictures.off_screen(*id, true);
                     app.request_frame();
                 }
@@ -285,14 +285,7 @@ pub fn run<R: SceneRenderer>(
         let direct = covering.and_then(|s| pictures.scanout(s, screen.size()));
         if direct.is_some() != st.direct {
             st.direct = direct.is_some();
-            eprintln!(
-                "livspeil-live: {}",
-                if st.direct {
-                    "direct scanout: a window is the whole screen"
-                } else {
-                    "drawing frames again"
-                }
-            );
+            tracing::info!(direct = st.direct, "direct scanout state changed");
         }
         match direct {
             Some(Direct::Showing) => continue,
@@ -433,12 +426,13 @@ impl State {
                 // over its scale. The apps hear of the scale through the
                 // server.
                 *scale = seat.scale_for(screen_info.size, screen_info.size_mm);
-                eprintln!(
-                    "livspeil-live: screen {}: {}x{}, {:?} mm, scale {scale}",
-                    screen_info.connector,
-                    screen_info.size.0,
-                    screen_info.size.1,
-                    screen_info.size_mm,
+                tracing::info!(
+                    connector = %screen_info.connector,
+                    width = screen_info.size.0,
+                    height = screen_info.size.1,
+                    size_mm = ?screen_info.size_mm,
+                    scale,
+                    "session screen connected",
                 );
                 app.set_scale_factor(*scale);
                 #[allow(clippy::cast_precision_loss)]
