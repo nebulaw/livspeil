@@ -671,6 +671,14 @@ impl TestClient {
         child.commit();
     }
 
+    /// Destroy the subsurface role and its surface while it is mapped.
+    pub fn destroy_subsurface(&mut self, child: &wl_surface::WlSurface) {
+        if let Some(subsurface) = self.subsurface.take() {
+            subsurface.destroy();
+        }
+        child.destroy();
+    }
+
     /// Unmap the window: attach no buffer and commit.
     pub fn unmap(&mut self) {
         let surface = self.window.wl_surface();

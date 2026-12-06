@@ -2436,6 +2436,7 @@ impl CompositorHandler for ServerState {
             let object = surface.id();
             state.surfaces.remove(&object);
             if let Some(part_id) = state.surface_parts.remove(&object) {
+                let mut changed_window = None;
                 for window in &mut state.windows {
                     if window
                         .surface
@@ -2448,7 +2449,11 @@ impl CompositorHandler for ServerState {
                         }
                     } else if let Some(mut part) = window.child_content.remove(&part_id) {
                         part.unmap();
+                        changed_window = Some(window.id);
                     }
+                }
+                if let Some(window) = changed_window {
+                    state.pending_surface_frames.insert(window);
                 }
             }
             let id = surface.id();

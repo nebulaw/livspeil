@@ -251,6 +251,21 @@ fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
     assert_eq!(frame.parts[0].offset, (0, 0));
     assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+
+    // Destroying a mapped child must also publish a replacement snapshot;
+    // no parent commit follows to act as an incidental wake-up.
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 180);
+    let frame = fx.take_frame(window);
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    fx.client.destroy_subsurface(&child);
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 1);
+    assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 }
 
 #[test]
