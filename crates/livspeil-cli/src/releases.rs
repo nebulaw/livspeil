@@ -223,6 +223,50 @@ pub fn show(args: impl Iterator<Item = String>) -> ExitCode {
 fn print_running(store: &Store) {
     let running = store.running_live();
     if !running.is_empty() {
-        println!("Live runs {}.", running.join(", "));
+        let details = running
+            .iter()
+            .map(|id| running_detail(id, store.release(id).as_ref()))
+            .collect::<Vec<_>>();
+        println!("Live runs {}.", details.join(", "));
+    }
+}
+
+fn running_detail(id: &str, release: Option<&Release>) -> String {
+    match release {
+        Some(release) => format!("{id} (commit {})", release.manifest.commit),
+        None => format!("{id} (manifest unavailable)"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use livspeil_release::Manifest;
+
+    use super::*;
+
+    #[test]
+    fn running_diagnostics_include_exact_commit_or_explain_missing_manifest() {
+        let release = Release {
+            manifest: Manifest {
+                id: "20261207-0700-abcdef0".into(),
+                commit: "abcdef0123456789abcdef0123456789abcdef01".into(),
+                tag: Some("v0.1.0".into()),
+                date: "2026-12-07T07:00:00+04:00".into(),
+                previous: None,
+                dirty: false,
+                changes: Vec::new(),
+            },
+            dir: PathBuf::new(),
+        };
+        assert_eq!(
+            running_detail(release.id(), Some(&release)),
+            "20261207-0700-abcdef0 (commit abcdef0123456789abcdef0123456789abcdef01)"
+        );
+        assert_eq!(
+            running_detail("unknown", None),
+            "unknown (manifest unavailable)"
+        );
     }
 }
