@@ -521,6 +521,20 @@ impl TestClient {
     ) -> Option<wl_buffer::WlBuffer>;
     /// Another surface, with no role (its pictures are not shown).
     pub fn create_surface(&self, qh: &QueueHandle<TestClient>) -> wl_surface::WlSurface;
+    /// Create one desynchronized SHM subsurface below the test window.
+    pub fn create_subsurface(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        offset: (i32, i32),
+    ) -> Option<wl_surface::WlSurface>;
+    /// Attach a small SHM buffer to the fixture's subsurface and commit it.
+    pub fn draw_subsurface(
+        &mut self,
+        child: &wl_surface::WlSurface,
+        qh: &QueueHandle<TestClient>,
+        size: (u32, u32),
+        grey: u8,
+    );
     /// Unmap the window: attach no buffer and commit.
     pub fn unmap(&mut self);
     /// Use explicit sync on the window: from now on every buffer needs an acquire and a release point.
