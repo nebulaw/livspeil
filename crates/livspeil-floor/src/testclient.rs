@@ -584,8 +584,27 @@ impl TestClient {
         format: u32,
         modifier: u64,
     ) -> Option<wl_buffer::WlBuffer> {
+        let surface = self.window.wl_surface().clone();
+        self.attach_dmabuf_to(qh, &surface, fd, width, height, stride, format, modifier)
+    }
+
+    /// Make and commit a `linux-dmabuf-v1` buffer on `surface`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach_dmabuf_to(
+        &self,
+        qh: &QueueHandle<TestClient>,
+        surface: &wl_surface::WlSurface,
+        fd: std::os::fd::BorrowedFd<'_>,
+        width: i32,
+        height: i32,
+        stride: u32,
+        format: u32,
+        modifier: u64,
+    ) -> Option<wl_buffer::WlBuffer> {
         let buffer = self.dmabuf_buffer(qh, fd, width, height, stride, format, modifier)?;
-        self.attach(&buffer, width, height);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, width, height);
+        surface.commit();
         Some(buffer)
     }
 
