@@ -4,7 +4,8 @@
 //! [`Store`]: the installed releases and which one is current.
 
 use std::fs;
-use std::io::ErrorKind;
+use std::fs::OpenOptions;
+use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::manifest::{Manifest, is_valid_id};
@@ -609,7 +610,16 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), ReleaseError> {
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    fs::write(&tmp, text).map_err(io(&tmp))?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(io(&tmp))?;
+    if let Err(error) = file.write_all(text.as_bytes()) {
+        let _ = fs::remove_file(&tmp);
+        return Err(io(&tmp)(error));
+    }
+    drop(file);
     fs::rename(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         io(path)(e)
@@ -1067,5 +1077,22 @@ mod tests {
     #[test]
     fn normalize_takes_dots_out() {
         assert_eq!(normalize(Path::new("/a/b/../c/./d")), Path::new("/a/c/d"));
+    }
+
+    #[test]
+    fn atomic_metadata_writes_do_not_follow_a_temp_symlink() {
+        let root = Temp::new("atomic");
+        let target = root.0.join(NEWEST_FILE);
+        let outside = root.0.join("outside");
+        fs::write(&outside, "keep").unwrap();
+        let temp = root
+            .0
+            .join(format!(".{NEWEST_FILE}.{}.tmp", std::process::id()));
+        symlink(Path::new("outside"), &temp).unwrap();
+
+        assert!(write_atomic(&target, "replace").is_err());
+        assert_eq!(fs::read_to_string(outside).unwrap(), "keep");
+        assert!(!target.exists());
+        assert!(fs::symlink_metadata(temp).unwrap().file_type().is_symlink());
     }
 }
