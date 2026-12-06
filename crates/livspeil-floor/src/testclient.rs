@@ -671,6 +671,14 @@ impl TestClient {
         child.commit();
     }
 
+    /// Move a mapped subsurface without changing its buffer.
+    pub fn move_subsurface(&self, child: &wl_surface::WlSurface, offset: (i32, i32)) {
+        if let Some(subsurface) = &self.subsurface {
+            subsurface.set_position(offset.0, offset.1);
+            child.commit();
+        }
+    }
+
     /// Destroy the subsurface role and its surface while it is mapped.
     pub fn destroy_subsurface(&mut self, child: &wl_surface::WlSurface) {
         if let Some(subsurface) = self.subsurface.take() {

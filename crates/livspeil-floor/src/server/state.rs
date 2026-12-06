@@ -485,6 +485,9 @@ pub(crate) struct ServerState {
     /// Windows whose SHM root commit will be emitted as a complete tree frame
     /// after the compositor dispatch releases Smithay's surface locks.
     pending_surface_frames: HashSet<WindowId>,
+    /// Last visible tree shape. This catches subsurface position and sibling
+    /// order requests, which change tree layout without a surface commit.
+    surface_tree_signatures: HashMap<WindowId, Vec<(SurfacePartId, (i32, i32))>>,
 }
 
 impl std::fmt::Debug for ServerState {
@@ -890,6 +893,7 @@ impl ServerState {
             next_surface_part: 1,
             next_surface_frame: 1,
             pending_surface_frames: HashSet::new(),
+            surface_tree_signatures: HashMap::new(),
         };
         // Our own wl_shm (see `shm`), version 1.
         dh.create_global::<ServerState, smithay::reexports::wayland_server::protocol::wl_shm::WlShm, ()>(1, ());
@@ -1533,10 +1537,53 @@ impl ServerState {
     /// surface-tree locks. The commit callback only records content and
     /// schedules this work; it must not traverse the tree itself.
     fn flush_surface_frames(&mut self) {
+        for index in 0..self.windows.len() {
+            if !self.windows[index].mapped {
+                continue;
+            }
+            let window = self.windows[index].id;
+            let signature = self.surface_tree_signature(index);
+            match self
+                .surface_tree_signatures
+                .insert(window, signature.clone())
+            {
+                Some(previous) if previous != signature => {
+                    self.pending_surface_frames.insert(window);
+                }
+                Some(_) | None => {}
+            }
+        }
         let pending = std::mem::take(&mut self.pending_surface_frames);
         for window in pending {
             self.emit_surface_frame(window);
         }
+    }
+
+    /// Return the currently visible part order and offsets without touching
+    /// content ownership. Called only after dispatch has released Smithay's
+    /// surface-tree locks.
+    fn surface_tree_signature(&self, index: usize) -> Vec<(SurfacePartId, (i32, i32))> {
+        let Some(root) = self.windows[index].surface.as_ref() else {
+            return Vec::new();
+        };
+        let mut tree = Vec::new();
+        collect_surface_tree(root, (0, 0), &mut tree);
+        tree.into_iter()
+            .filter_map(|(surface, offset)| {
+                let part = self.surface_parts.get(&surface.id()).copied()?;
+                let visible = surface == *root
+                    || self.windows[index]
+                        .child_content
+                        .get(&part)
+                        .is_some_and(|content| {
+                            content.presented
+                                || content.picture.is_some()
+                                || content.gpu.is_some()
+                                || content.dirty
+                        });
+                visible.then_some((part, offset))
+            })
+            .collect()
     }
 
     fn emit_surface_frame(&mut self, window: WindowId) {
