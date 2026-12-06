@@ -3,12 +3,14 @@ SPDX-FileCopyrightText: 2026 Livspeil contributors
 SPDX-License-Identifier: CC-BY-4.0
 -->
 
-# Decision: Floor renderer (spike, round 14, decisions D58 and D64)
+# Decision: Floor renderer (historical spike, round 14, decisions D58 and D64)
 
-Status: **proposed**. The owner decides after running
-`docs/floor-spike-checklist.md` on the RTX 5070 Ti machine. Scope:
-`crates/livspeil-floor` (GPL-3.0-or-later, Linux only; the Floor is
-core, not UI).
+Status: **superseded by the session renderer**. This document records the
+early GLES spike and its trade-offs. The shipped session path uses wgpu for
+Live's rendering into Floor-owned GBM scanout buffers; see
+[`docs/floor-tty-plan.md`](../floor-tty-plan.md) for the current design and
+validation status. The nested GLES path remains useful as a separate
+research/compatibility path.
 
 **Recommendation: option A, Smithay's own GLES renderer with custom
 shaders. Confidence: about 70% that A is the right first renderer, and
