@@ -375,6 +375,10 @@ pub struct Counts {
     pub composition_failures: u64,
     /// Nanoseconds spent submitting GPU compositions to the compositor queue.
     pub gpu_composition_cpu_ns: u64,
+    /// Nanoseconds spent executing GPU composition command buffers, when optional timestamp queries are supported by the device.
+    pub gpu_composition_gpu_ns: u64,
+    /// Whether GPU timestamp queries are available for composition timing.
+    pub gpu_timing_supported: bool,
     /// Nanoseconds spent composing SHM frames on the CPU.
     pub shm_composition_cpu_ns: u64,
     /// Bytes uploaded from client shared memory into GPU textures.
