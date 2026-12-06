@@ -692,7 +692,8 @@ fn remove_our_link(path: &Path) -> Result<(), ReleaseError> {
             path: path.to_owned(),
             why: "is not a link; move it away".into(),
         }),
-        Err(_) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io(path)(error)),
     }
 }
 
@@ -1362,5 +1363,17 @@ mod tests {
         assert_eq!(fs::read_to_string(outside).unwrap(), "keep");
         assert!(!target.exists());
         assert!(fs::symlink_metadata(temp).unwrap().file_type().is_symlink());
+    }
+
+    #[test]
+    fn temporary_link_cleanup_does_not_hide_parent_path_errors() {
+        let root = Temp::new("temporary-link-parent-error");
+        let parent = root.0.join("not-a-directory");
+        fs::write(&parent, "owner data").unwrap();
+        let path = parent.join("temporary-link");
+
+        let error = remove_our_link(&path).expect_err("ENOTDIR must be reported");
+        assert!(matches!(error, ReleaseError::Io { path: error_path, .. } if error_path == path));
+        assert_eq!(fs::read_to_string(parent).unwrap(), "owner data");
     }
 }
