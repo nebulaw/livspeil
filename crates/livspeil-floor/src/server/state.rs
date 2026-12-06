@@ -271,6 +271,10 @@ struct PartState {
     /// Release point belonging to the current GPU commit until it is put in
     /// a complete frame's global hold ledger.
     gpu_release: Option<DrmSyncPoint>,
+    /// A new commit must be transferred instead of retained by `Keep`.
+    dirty: bool,
+    /// Live has received at least one frame for this part.
+    presented: bool,
 }
 
 impl PartState {
@@ -284,6 +288,8 @@ impl PartState {
         self.picture = None;
         self.lent = None;
         self.whole = true;
+        self.dirty = false;
+        self.presented = false;
         true
     }
 }
@@ -1544,45 +1550,69 @@ impl ServerState {
         collect_surface_tree(&root, (0, 0), &mut tree);
 
         let root_id = self.surface_part_id(&root);
-        let Some(root_picture) = self.windows[index].content.picture.take() else {
-            return;
-        };
         let mut parts = Vec::with_capacity(tree.len());
-        let mut root_picture = root_picture;
-        self.next_lend = self.next_lend.saturating_add(1).max(1);
-        root_picture.lend = self.next_lend;
-        self.windows[index].content.lent = Some(root_picture.lend);
-        parts.push(SurfacePart {
-            id: root_id,
-            offset: (0, 0),
-            content: SurfaceContent::Picture(root_picture),
-        });
+        let root_keep = {
+            let content = &self.windows[index].content;
+            content.presented && !content.dirty
+        };
+        if root_keep {
+            parts.push(SurfacePart {
+                id: root_id,
+                offset: (0, 0),
+                content: SurfaceContent::Keep,
+            });
+        } else {
+            let Some(mut root_picture) = self.windows[index].content.picture.take() else {
+                return;
+            };
+            self.next_lend = self.next_lend.saturating_add(1).max(1);
+            root_picture.lend = self.next_lend;
+            self.windows[index].content.lent = Some(root_picture.lend);
+            self.windows[index].content.dirty = false;
+            self.windows[index].content.presented = true;
+            parts.push(SurfacePart {
+                id: root_id,
+                offset: (0, 0),
+                content: SurfaceContent::Picture(root_picture),
+            });
+        }
 
         for (surface, offset) in tree.into_iter().skip(1) {
             let part = self.surface_part_id(&surface);
-            let (picture, gpu) = {
+            let (dirty, presented, picture, gpu) = {
                 let Some(content) = self.windows[index].child_content.get_mut(&part) else {
                     continue;
                 };
                 let picture = content.picture.take();
-                let gpu = content
-                    .gpu
-                    .clone()
-                    .map(|(buffer, commit)| (buffer, commit, content.gpu_release.take()));
-                (picture, gpu)
+                let gpu = content.gpu.clone();
+                (content.dirty, content.presented, picture, gpu)
             };
+            if presented && !dirty {
+                parts.push(SurfacePart {
+                    id: part,
+                    offset,
+                    content: SurfaceContent::Keep,
+                });
+                continue;
+            }
             if let Some(mut picture) = picture {
                 self.next_lend = self.next_lend.saturating_add(1).max(1);
                 picture.lend = self.next_lend;
                 if let Some(content) = self.windows[index].child_content.get_mut(&part) {
                     content.lent = Some(picture.lend);
+                    content.dirty = false;
+                    content.presented = true;
                 }
                 parts.push(SurfacePart {
                     id: part,
                     offset,
                     content: SurfaceContent::Picture(picture),
                 });
-            } else if let Some((buffer, commit, release)) = gpu {
+            } else if let Some((buffer, commit)) = gpu {
+                let release = self.windows[index]
+                    .child_content
+                    .get_mut(&part)
+                    .and_then(|content| content.gpu_release.take());
                 let id = self.gpu_ids.get(&buffer.id()).copied();
                 let Some(id) = id else {
                     signal(release);
@@ -1594,6 +1624,10 @@ impl ServerState {
                     continue;
                 };
                 self.hold(id, commit, window, release);
+                if let Some(content) = self.windows[index].child_content.get_mut(&part) {
+                    content.dirty = false;
+                    content.presented = true;
+                }
                 parts.push(SurfacePart {
                     id: part,
                     offset,
@@ -2128,6 +2162,7 @@ impl ServerState {
         self.next_lend += 1;
         picture.lend = self.next_lend;
         self.windows[index].content.lent = Some(picture.lend);
+        self.windows[index].content.dirty = true;
         if self.pending_surface_frames.contains(&id) {
             self.windows[index].content.picture = Some(picture);
             self.windows[index].content.lent = None;
@@ -2158,6 +2193,7 @@ impl ServerState {
                 }
                 content.picture = None;
                 content.gpu = Some((buffer, commit));
+                content.dirty = true;
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 let waiting = self.windows[index]
@@ -2234,6 +2270,7 @@ impl ServerState {
         picture.logical = view.logical;
         picture.changed = picture.changed.union(area);
         content.picture = Some(picture);
+        content.dirty = true;
     }
 
     /// Release every buffer a subsurface or popup of this tree attached:
