@@ -858,6 +858,21 @@ impl TestClient {
         }
     }
 
+    /// Place one mapped subsurface below a sibling without changing buffers.
+    pub fn place_subsurface_below(
+        &self,
+        child: &wl_surface::WlSurface,
+        sibling: &wl_surface::WlSurface,
+    ) {
+        if let Some((_, subsurface)) = self
+            .subsurfaces
+            .iter()
+            .find(|(surface, _)| surface == child)
+        {
+            subsurface.place_below(sibling);
+        }
+    }
+
     /// Destroy the subsurface role and its surface while it is mapped.
     pub fn destroy_subsurface(&mut self, child: &wl_surface::WlSurface) {
         if let Some(position) = self
