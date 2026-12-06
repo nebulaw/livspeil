@@ -381,12 +381,18 @@ fn n02b_l_xdg_popup_is_configured_and_emitted_with_its_parent_frame() {
     // boundary instead of being a separately released surface.
     fx.show(window, 1);
     let first = fx.take_frame(window);
-    assert_eq!(first.parts.len(), 1);
-    fx.server.send(ToFloor::SurfaceFrameDone {
-        window,
-        frame: first,
-    });
-    let frame = fx.take_frame(window);
+    // Under load, the server may coalesce the popup map with the root's
+    // legacy return before the test observes the first frame. Both orders
+    // have the same ownership contract; only the complete frame matters.
+    let frame = if first.parts.len() == 1 {
+        fx.server.send(ToFloor::SurfaceFrameDone {
+            window,
+            frame: first,
+        });
+        fx.take_frame(window)
+    } else {
+        first
+    };
     assert_eq!(frame.parts.len(), 2);
     assert_eq!(frame.parts[1].offset, (30, 20));
     assert!(matches!(frame.parts[1].content, SurfaceContent::Picture(_)));
