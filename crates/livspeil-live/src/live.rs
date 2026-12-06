@@ -209,10 +209,9 @@ impl Live {
         self.notices.push(notice);
     }
 
-    /// Note `refused`: printed on the terminal, and told to the person
-    /// when it needs words.
+    /// Note `refused`: logged, and told to the person when it needs words.
     fn refused(&mut self, what: &str, refused: &Refused) {
-        eprintln!("livspeil-live: {what}: {refused}");
+        tracing::warn!(reason = %refused, "desktop request refused: {what}");
         if let Some(n) = notice_for(refused) {
             self.notices.push(n);
         }

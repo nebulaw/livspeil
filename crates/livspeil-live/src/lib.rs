@@ -201,7 +201,7 @@ pub fn load_rules(live: &mut Live, path: &std::path::Path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => {
             let text = format!("{}: {e}", path.display());
-            eprintln!("livspeil-live: {text}");
+            tracing::warn!(error = %text, "window rules could not be loaded");
             live.notify(rules_notice(text));
         }
     }
@@ -226,14 +226,14 @@ fn apply_rules(live: &mut Live, contents: Option<&str>) {
         None => Rules::default(),
         Some(Ok(rules)) => rules,
         Some(Err(e)) => {
-            eprintln!("livspeil-live: {e}");
+            tracing::warn!(error = %e, "window rules could not be parsed");
             live.notify(rules_notice(e.to_string()));
             return;
         }
     };
     let problems = live.set_rules(rules);
     for p in &problems {
-        eprintln!("livspeil-live: {RULES_FILE}: {p}");
+        tracing::warn!(error = %p, file = RULES_FILE, "window rule was rejected");
     }
     live.notify(if problems.is_empty() {
         live::Notice::Clear(live::Topic::Rules)

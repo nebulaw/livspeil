@@ -458,7 +458,7 @@ impl Nested {
                 }
             }
             FromFloor::Stopped(why) => {
-                eprintln!("livspeil-live: the Wayland server stopped: {why}");
+                tracing::error!(reason = %why, "Wayland server stopped");
                 self.stopped = true;
                 for (_, route) in self.routes.drain() {
                     if let Some(id) = route.id {

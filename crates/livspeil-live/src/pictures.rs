@@ -376,7 +376,7 @@ impl Store {
         if let Some((commands, socket, mut children)) = self.start.take() {
             for cmd in commands {
                 if let Err(e) = children.spawn_with_display(&cmd, &socket, display) {
-                    eprintln!("livspeil-live: cannot start {cmd:?}: {e}");
+                    tracing::warn!(command = ?cmd, error = %e, "cannot start client");
                 }
             }
         }
@@ -1427,7 +1427,7 @@ impl Pictures {
             Err(e) => {
                 self.store.borrow_mut().counts.refused += 1;
                 if self.refused.insert(id) {
-                    eprintln!("livspeil-live: a GPU buffer of window {}: {e}", window.0);
+                    tracing::warn!(window = window.0, error = %e, "GPU buffer import refused");
                 }
                 self.release_now(id, buffer.commit);
                 None
@@ -1544,9 +1544,7 @@ impl SurfaceSource for Pictures {
                     .map(|l| (l.format, l.modifier))
                     .collect(),
             }),
-            None => eprintln!(
-                "livspeil-live: the GPU cannot take DMA-BUFs; apps draw on the CPU (wl_shm)"
-            ),
+            None => tracing::warn!("GPU cannot import DMA-BUFs; clients use shared memory"),
         }
         // XWayland is started only after DMA-BUF negotiation, so clients
         // never observe a compositor that is not ready to import their GPU
