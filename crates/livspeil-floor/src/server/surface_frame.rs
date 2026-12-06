@@ -113,7 +113,7 @@ impl SurfaceFrame {
 #[cfg(test)]
 mod tests {
     use super::{InvalidSurfaceFrame, SurfaceContent, SurfaceFrame, SurfacePart, SurfacePartId};
-    use crate::server::Picture;
+    use crate::server::{Area, GpuBuffer, Picture};
 
     fn part(id: u64, offset: (i32, i32)) -> SurfacePart {
         SurfacePart {
@@ -171,6 +171,43 @@ mod tests {
             ],
         };
         assert!(frame.validate().is_ok());
+    }
+
+    #[test]
+    fn a_mixed_frame_can_retain_unchanged_parts() {
+        let frame = SurfaceFrame {
+            generation: 3,
+            root: SurfacePartId(1),
+            parts: vec![
+                part(1, (0, 0)),
+                SurfacePart {
+                    id: SurfacePartId(2),
+                    offset: (16, -4),
+                    content: SurfaceContent::Buffer(GpuBuffer {
+                        id: 8,
+                        commit: 2,
+                        plane: None,
+                        size: (64, 64),
+                        crop: Area {
+                            x: 0,
+                            y: 0,
+                            width: 32,
+                            height: 32,
+                        },
+                        logical: (32, 32),
+                        opaque: true,
+                    }),
+                },
+                SurfacePart {
+                    id: SurfacePartId(3),
+                    offset: (0, 40),
+                    content: SurfaceContent::Keep,
+                },
+            ],
+        };
+        assert!(frame.validate().is_ok());
+        assert!(matches!(frame.parts[1].content, SurfaceContent::Buffer(_)));
+        assert!(matches!(frame.parts[2].content, SurfaceContent::Keep));
     }
 
     #[test]
