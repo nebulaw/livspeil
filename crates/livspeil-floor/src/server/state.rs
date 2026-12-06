@@ -305,6 +305,10 @@ struct PartState {
     dirty: bool,
     /// Live has received at least one frame for this part.
     presented: bool,
+    /// This part has been returned as part of a complete tree frame. A
+    /// legacy root picture is not enough to retain it when a tree first
+    /// appears: Live still needs that picture in the tree's first snapshot.
+    tree_presented: bool,
 }
 
 impl PartState {
@@ -325,6 +329,7 @@ impl PartState {
         self.whole = true;
         self.dirty = false;
         self.presented = false;
+        self.tree_presented = false;
         bytes
     }
 }
@@ -2081,6 +2086,7 @@ impl ServerState {
                 let content = &mut self.windows[index].content;
                 content.lent = None;
                 content.picture = Some(picture);
+                content.dirty = false;
                 held = content.held.take();
             } else if let Some(part) = root_part {
                 self.release_lent_picture(picture.lend, window, part);
@@ -2271,7 +2277,12 @@ impl ServerState {
         let root_layout = layout_of(&self.windows[index].content);
         let root_keep = {
             let content = &self.windows[index].content;
-            content.presented && !content.dirty
+            if tree.len() == 1 {
+                !content.dirty
+                    && (content.presented || content.picture.is_some() || content.gpu.is_some())
+            } else {
+                content.presented && !content.dirty && content.tree_presented
+            }
         };
         if root_keep {
             parts.push(SurfacePart {
@@ -2427,6 +2438,14 @@ impl ServerState {
             }
         }
         parts.sort_by_key(|part| order.get(&part.id).copied().unwrap_or(usize::MAX));
+        if parts.len() > 1 {
+            self.windows[index].content.tree_presented = true;
+            for part in parts.iter().skip(1) {
+                if let Some(content) = self.windows[index].child_content.get_mut(&part.id) {
+                    content.tree_presented = true;
+                }
+            }
+        }
         self.next_surface_frame = self.next_surface_frame.saturating_add(1).max(1);
         let generation = self.next_surface_frame - 1;
         let callbacks = self.take_surface_frame_callbacks(&callback_tree);
@@ -2453,7 +2472,12 @@ impl ServerState {
         };
         let root_keep = {
             let content = &self.windows[index].content;
-            content.presented && !content.dirty
+            if tree.len() == 1 {
+                !content.dirty
+                    && (content.presented || content.picture.is_some() || content.gpu.is_some())
+            } else {
+                content.presented && !content.dirty && content.tree_presented
+            }
         };
         if !root_keep && let Some((buffer, _)) = self.windows[index].content.gpu.as_ref() {
             let Some(id) = self.gpu_ids.get(&buffer.id()).copied() else {
@@ -2583,6 +2607,7 @@ impl ServerState {
             content.lent = None;
             picture.changed = Area::EMPTY;
             content.picture = Some(picture);
+            content.dirty = false;
             content.held.take()
         };
         if let Some((buffer, damage)) = held {
@@ -3672,6 +3697,18 @@ impl CompositorHandler for ServerState {
             }
         }
         let (assignment, damage) = take_commit(&root);
+        // A callback-only commit has no new content for the legacy path to
+        // carry. Publish a keep-only control frame so Live can return the
+        // callback on its next render, while a first buffer commit continues
+        // through the normal picture/Buffer path.
+        let callback_only = assignment.is_none()
+            && with_states(&root, |states| {
+                let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+                !attributes.current().frame_callbacks.is_empty()
+            });
+        if callback_only {
+            self.pending_surface_frames.insert(self.windows[index].id);
+        }
         // Kept with a GPU buffer Live was sent; any other is signalled
         // at once (the buffer is read or let go now).
         let release = with_states(&root, release_of);

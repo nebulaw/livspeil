@@ -600,6 +600,14 @@ impl TestClient {
         self.window.wl_surface().commit();
     }
 
+    /// Request a frame callback and commit without attaching a new buffer.
+    /// This exercises the protocol's callback-only, no-content-change path.
+    pub fn request_frame(&self, qh: &QueueHandle<TestClient>) {
+        let surface = self.window.wl_surface();
+        surface.frame(qh, surface.clone());
+        surface.commit();
+    }
+
     /// Change the root surface's buffer scale and commit it without a new
     /// buffer. This exercises Wayland's state-only layout transition.
     pub fn set_buffer_scale(&self, scale: i32) {

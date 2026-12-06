@@ -398,6 +398,28 @@ fn n02b_p_surface_frame_callbacks_follow_their_generation() {
 }
 
 #[test]
+fn n02b_q_callback_only_commit_is_returned_as_a_keep_frame() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+
+    // Complete the initial root-only lending before asking for an idle
+    // callback. The second commit changes no content and must not create a
+    // new ownership obligation.
+    fx.show(window, 1);
+    fx.step();
+    let callbacks_before = fx.client.frames_done;
+    fx.client.request_frame(&qh);
+
+    let frame = fx.take_frame(window);
+    assert!(frame.is_root_only());
+    assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    fx.until(|client| client.frames_done == callbacks_before + 1);
+}
+
+#[test]
 fn n02b_l_xdg_popup_is_configured_and_emitted_with_its_parent_frame() {
     let mut fx = fx();
     let window = fx.opened();
