@@ -694,6 +694,32 @@ fn n02b_p_state_only_viewport_commit_updates_keep_layout_without_ownership() {
 }
 
 #[test]
+fn n02b_p_child_scale_only_commit_updates_keep_layout_without_ownership() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (480, 300), 220);
+    fx.show(window, 1);
+    let frame = fx.take_frame(window);
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+
+    // A child can change only its buffer scale. The retained picture remains
+    // owned by Live, while the child layout changes from 480x300 to 240x150.
+    fx.client.set_surface_buffer_scale(&child, 2);
+    child.commit();
+    let frame = fx.take_frame(window);
+    assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
+    assert!(matches!(frame.parts[1].content, SurfaceContent::Keep));
+    assert_eq!(frame.parts[1].layout.logical, (240, 150));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+#[test]
 fn n02b_i_large_negative_subsurface_geometry_is_preserved() {
     let mut fx = fx();
     let window = fx.opened();
