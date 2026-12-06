@@ -208,6 +208,19 @@ fn titlebar_drag_moves_and_close_button_closes() {
 }
 
 #[test]
+fn nested_popup_grab_rejects_an_untrusted_serial() {
+    let (_server, mut client, mut queue) = connect(ClientConfig::default());
+    pump(&mut queue, &mut client, |c| c.configured);
+    let qh = queue.handle();
+    client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    assert!(client.grab_popup(u32::MAX));
+    pump(&mut queue, &mut client, |c| c.popup_done);
+    assert!(client.popup_done);
+}
+
+#[test]
 fn window_is_removed_when_client_disconnects() {
     let (server, mut client, mut queue) = connect(ClientConfig::default());
     pump(&mut queue, &mut client, |c| {
