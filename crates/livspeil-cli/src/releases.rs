@@ -196,6 +196,9 @@ pub fn show(args: impl Iterator<Item = String>) -> ExitCode {
         notes.push(" (current)");
     }
     println!("Release {}{}", m.id, notes.concat());
+    if let Some(tag) = &m.tag {
+        println!("Tag     {tag}");
+    }
     println!("Built   {}", short_date(&m.date));
     println!(
         "Commit  {}{}",
