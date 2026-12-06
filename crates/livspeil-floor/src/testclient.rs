@@ -595,6 +595,11 @@ impl TestClient {
         self.window.set_window_geometry(x, y, width, height);
     }
 
+    /// Commit pending surface state without attaching a new buffer.
+    pub fn commit_surface_state(&self) {
+        self.window.wl_surface().commit();
+    }
+
     /// Make a `linux-dmabuf-v1` buffer of one plane (`fd`, `stride`) of
     /// `width` by `height`, DRM `format` and `modifier`, attach it whole and
     /// commit. `None` without the protocol.

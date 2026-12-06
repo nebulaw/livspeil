@@ -859,6 +859,21 @@ fn root_of(surface: &WlSurface) -> WlSurface {
     root
 }
 
+/// Read the current window-geometry origin without looking at buffer state.
+/// Geometry is double-buffered by Wayland and can change on a commit that
+/// attaches no new buffer, so the persistent part ledger must refresh it
+/// independently of content ownership.
+fn geometry_offset(surface: &WlSurface) -> (i32, i32) {
+    with_states(surface, |states| {
+        states
+            .cached_state
+            .get::<SurfaceCachedState>()
+            .current()
+            .geometry
+            .map_or((0, 0), |geometry| (geometry.loc.x, geometry.loc.y))
+    })
+}
+
 /// Snapshot the current painter-order tree and accumulate each surface's
 /// location in root-surface logical coordinates. Called only outside commit
 /// callbacks, after dispatch has released Smithay's tree locks. Smithay's
@@ -3086,7 +3101,12 @@ impl ServerState {
                     self.release_picture(client, bytes);
                 }
             }
-            None => signal(release),
+            None => {
+                signal(release);
+                if let Some(content) = self.windows[index].child_content.get_mut(&part) {
+                    content.offset = geometry_offset(surface);
+                }
+            }
         }
     }
 
@@ -3639,7 +3659,12 @@ impl ServerState {
                     self.out.send(FromFloor::Closed(window));
                 }
             }
-            None => signal(release),
+            None => {
+                signal(release);
+                let offset = geometry_offset(root);
+                self.windows[index].offset = offset;
+                self.windows[index].content.offset = offset;
+            }
         }
     }
 }
