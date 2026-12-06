@@ -534,7 +534,7 @@ pub trait SurfaceSource {
     fn needs(&self) -> DeviceNeeds;
     /// A device was made.
     fn attach(&mut self, gpu: &SurfaceGpu<'_>);
-    /// Reclaim resources for surfaces that disappeared, even when no visible surface is rendered.
+    /// Reclaim resources for surfaces that disappeared even when no visible surface is rendered in this frame.
     fn maintain(&mut self);
     /// The picture of `request`, rendered now if it is out of date, or `None` to leave the placeholder.
     fn picture(
