@@ -326,6 +326,39 @@ fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
 }
 
 #[test]
+fn n02b_q_repeated_move_only_frames_retain_content_without_new_pictures() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (64, 48), 220);
+    fx.show(window, 1);
+    let frame = fx.take_frame(window);
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    let pictures = fx.pictures().len();
+
+    // Reordering/position-only commits must transfer no new SHM picture.
+    // This is the adversarial path that previously took a returned picture
+    // before deciding that the part could remain Keep-owned.
+    for step in 0..32 {
+        fx.client.move_subsurface(&child, (64 + step, 48 + step));
+        let frame = fx.take_frame(window);
+        assert!(
+            frame
+                .parts
+                .iter()
+                .all(|part| matches!(part.content, SurfaceContent::Keep))
+        );
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    }
+    assert_eq!(fx.pictures().len(), pictures);
+}
+
+#[test]
 fn n02b_p_surface_frame_callbacks_follow_their_generation() {
     let mut fx = fx();
     let window = fx.opened();
