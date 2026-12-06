@@ -2804,10 +2804,15 @@ impl ServerState {
                 if bytes != 0 {
                     self.release_picture(client, bytes);
                 }
-                let content = self.windows[index]
-                    .child_content
-                    .get_mut(&part)
-                    .expect("child ledger was provisioned from the same tree");
+                let Some(content) = self.windows[index].child_content.get_mut(&part) else {
+                    tracing::error!(
+                        ?part,
+                        "floor: child DMA-BUF ledger disappeared during commit"
+                    );
+                    signal(release);
+                    buffer.release();
+                    return;
+                };
                 if let Some(release) = release {
                     signal(content.gpu_release.replace(release));
                 }
@@ -2821,10 +2826,12 @@ impl ServerState {
                     .get(&part)
                     .is_some_and(|content| content.lent.is_some());
                 if waiting {
-                    let content = self.windows[index]
-                        .child_content
-                        .get_mut(&part)
-                        .expect("child ledger was provisioned from the same tree");
+                    let Some(content) = self.windows[index].child_content.get_mut(&part) else {
+                        tracing::error!(?part, "floor: child SHM ledger disappeared while lent");
+                        signal(release);
+                        buffer.release();
+                        return;
+                    };
                     if let Some((older, previous_damage)) = content.held.take() {
                         older.release();
                         content.held = Some((buffer, previous_damage.union(damage)));
@@ -2869,10 +2876,10 @@ impl ServerState {
         };
         let client = self.windows[index].client;
         let (kept, discarded) = {
-            let content = self.windows[index]
-                .child_content
-                .get_mut(&part)
-                .expect("child ledger was provisioned from the same tree");
+            let Some(content) = self.windows[index].child_content.get_mut(&part) else {
+                tracing::error!(?part, "floor: child SHM ledger disappeared before read");
+                return;
+            };
             let whole = std::mem::take(&mut content.whole);
             match content.picture.take() {
                 Some(picture)
@@ -2924,10 +2931,11 @@ impl ServerState {
         picture.opaque = view.opaque;
         picture.logical = view.logical;
         picture.changed = picture.changed.union(area);
-        let content = self.windows[index]
-            .child_content
-            .get_mut(&part)
-            .expect("child ledger was provisioned from the same tree");
+        let Some(content) = self.windows[index].child_content.get_mut(&part) else {
+            tracing::error!(?part, "floor: child SHM ledger disappeared after read");
+            self.release_picture(client, picture.pixels.len());
+            return;
+        };
         content.picture = Some(picture);
         content.dirty = true;
     }
