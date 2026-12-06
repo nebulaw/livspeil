@@ -89,13 +89,14 @@ impl Pacing {
         self.in_flight = true;
     }
 
-    /// The Floor showed a frame, gave a buffer back, or the seat paused or
-    /// came back: the next frame may go.
+    /// The Floor showed a frame, replaced the screen, refused a submission,
+    /// or the seat paused or came back: the next frame may go. A `Free` for a
+    /// superseded queued frame does not mean the vblank completed.
     pub fn message(&mut self, message: &FromSession) {
         if matches!(
             message,
-            FromSession::Shown { .. }
-                | FromSession::Free { .. }
+            FromSession::Screen(_)
+                | FromSession::Shown { .. }
                 | FromSession::Refused { .. }
                 | FromSession::Paused
                 | FromSession::Resumed
@@ -535,6 +536,11 @@ mod tests {
         });
         assert!(p.may_draw(true, true), "shown: the next may go");
         p.presented();
+        p.message(&FromSession::Free {
+            screen: 1,
+            frame: Frame::Buffer(1),
+        });
+        assert!(!p.may_draw(true, true), "a queued release is not a vblank");
         p.message(&FromSession::Paused);
         assert!(p.may_draw(true, true), "a pause frees it");
     }
