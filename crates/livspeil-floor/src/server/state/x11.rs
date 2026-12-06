@@ -8,6 +8,7 @@
 //! windows (menus, tooltips) go as overlays ([`FromFloor::Overlay`]).
 
 use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use smithay::{
@@ -41,6 +42,68 @@ use smithay::wayland::drm_syncobj::DrmSyncPoint;
 /// The display numbers tried for XWayland, first first. `:0` is left to
 /// a desktop's own X server.
 const DISPLAYS: std::ops::RangeInclusive<u32> = 1..=32;
+
+/// Return whether a display's lock owner is still an XWayland process.
+///
+/// X servers normally remove both the lock and socket on exit, but a killed
+/// compositor can leave them behind. Treating their mere existence as an
+/// active server eventually exhausts the small display range. A PID reused
+/// by an unrelated process is kept occupied; only a missing owner, or an
+/// owner whose command line is no longer XWayland, is considered stale.
+fn xwayland_owner_alive(pid: u32) -> bool {
+    let command = Path::new("/proc").join(pid.to_string()).join("cmdline");
+    let Ok(command) = std::fs::read(command) else {
+        return false;
+    };
+    command.split(|byte| *byte == 0).any(|part| {
+        Path::new(std::str::from_utf8(part).unwrap_or(""))
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "Xwayland" || name.starts_with("Xwayland-"))
+    })
+}
+
+fn display_paths(number: u32) -> (PathBuf, PathBuf) {
+    (
+        PathBuf::from(format!("/tmp/.X{number}-lock")),
+        PathBuf::from(format!("/tmp/.X11-unix/X{number}")),
+    )
+}
+
+/// Check a display and reclaim artifacts left by a dead XWayland owner.
+fn display_taken(number: u32) -> bool {
+    let (lock, socket) = display_paths(number);
+    let lock_contents = match std::fs::read(&lock) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return socket.exists();
+        }
+        Err(_) => return true,
+    };
+    let Some(pid) = std::str::from_utf8(&lock_contents)
+        .ok()
+        .and_then(|contents| contents.trim().parse::<u32>().ok())
+    else {
+        return true;
+    };
+    if xwayland_owner_alive(pid) {
+        return true;
+    }
+
+    // Only remove the socket after proving the lock owner is dead. If an
+    // unrelated process reused the PID, xwayland_owner_alive keeps the
+    // display occupied and we never touch its files.
+    if std::fs::remove_file(&lock).is_err() {
+        return true;
+    }
+    let _ = std::fs::remove_file(socket);
+    tracing::info!(
+        x_display = number,
+        owner_pid = pid,
+        "reclaimed stale X11 display"
+    );
+    false
+}
 
 /// The keyboard focus: a Wayland surface, or an X11 window (which is
 /// given the X11 input focus as well as its surface's keyboard).
@@ -177,9 +240,7 @@ fn spawn(
 ) -> std::io::Result<(XWayland, Client)> {
     let mut last = std::io::Error::new(std::io::ErrorKind::AddrInUse, "no free X11 display");
     for display in DISPLAYS {
-        let taken = std::path::Path::new(&format!("/tmp/.X{display}-lock")).exists()
-            || std::path::Path::new(&format!("/tmp/.X11-unix/X{display}")).exists();
-        if taken {
+        if display_taken(display) {
             continue;
         }
         match XWayland::spawn(
