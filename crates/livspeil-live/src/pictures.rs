@@ -547,11 +547,13 @@ impl Store {
             let picture = parts.get(&part.id)?;
             let x = (f64::from(part.offset.0) * scale_x).round() as i64;
             let y = (f64::from(part.offset.1) * scale_y).round() as i64;
+            let (width, height) =
+                composed_size(picture.logical, (root.width, root.height), root.logical);
             let layout = PartLayout {
                 x,
                 y,
-                width: picture.width,
-                height: picture.height,
+                width,
+                height,
                 opaque: picture.opaque,
             };
             let part_changed = matches!(&part.content, SurfaceContent::Picture(p) if !p.changed.is_empty())
@@ -564,7 +566,7 @@ impl Store {
                     }));
             }
             layouts.insert(part.id, layout);
-            blend_picture(&mut composed, picture, x, y);
+            blend_picture_scaled(&mut composed, picture, x, y, width, height);
         }
         for (id, old) in &previous_layouts {
             if !layouts.contains_key(id) {
@@ -1183,17 +1185,19 @@ impl Pictures {
                 }
                 SurfaceContent::Keep => *previous.get(&(window, part.id))?,
             };
-            let (view, size, uv) = cached_part_source(self, window, part.id, cached)?;
+            let (view, _, uv) = cached_part_source(self, window, part.id, cached)?;
             next.insert((window, part.id), cached);
             let x = f64::from(part.offset.0) * f64::from(target_size.0) / f64::from(logical.0);
             let y = f64::from(part.offset.1) * f64::from(target_size.1) / f64::from(logical.1);
+            let part_logical = cached_part_geometry(cached).1;
+            let (width, height) = composed_size(part_logical, target_size, logical);
             layers.push(GpuLayer {
                 view,
                 rect: [
                     x as f32 / target_size.0 as f32,
                     y as f32 / target_size.1 as f32,
-                    size.0 as f32 / target_size.0 as f32,
-                    size.1 as f32 / target_size.1 as f32,
+                    width as f32 / target_size.0 as f32,
+                    height as f32 / target_size.1 as f32,
                 ],
                 uv,
             });
@@ -1341,19 +1345,48 @@ fn layout_area(layout: PartLayout, width: u32, height: u32) -> Area {
     }
 }
 
-fn blend_picture(destination: &mut Picture, source: &Picture, x: i64, y: i64) {
+fn composed_size(
+    logical: (u32, u32),
+    target_size: (u32, u32),
+    root_logical: (u32, u32),
+) -> (u32, u32) {
+    let scale_x = f64::from(target_size.0) / f64::from(root_logical.0.max(1));
+    let scale_y = f64::from(target_size.1) / f64::from(root_logical.1.max(1));
+    (
+        (f64::from(logical.0) * scale_x).round().max(1.0) as u32,
+        (f64::from(logical.1) * scale_y).round().max(1.0) as u32,
+    )
+}
+
+fn blend_picture_scaled(
+    destination: &mut Picture,
+    source: &Picture,
+    x: i64,
+    y: i64,
+    width: u32,
+    height: u32,
+) {
     let dst_width = i64::from(destination.width);
     let dst_height = i64::from(destination.height);
-    for sy in 0..i64::from(source.height) {
-        let dy = y + sy;
+    if width == 0 || height == 0 || source.width == 0 || source.height == 0 {
+        return;
+    }
+    for dy_part in 0..i64::from(height) {
+        let dy = y + dy_part;
         if !(0..dst_height).contains(&dy) {
             continue;
         }
-        for sx in 0..i64::from(source.width) {
-            let dx = x + sx;
+        let sy = (u64::try_from(dy_part).unwrap_or(0) * u64::from(source.height)
+            / u64::from(height))
+        .min(u64::from(source.height - 1)) as i64;
+        for dx_part in 0..i64::from(width) {
+            let dx = x + dx_part;
             if !(0..dst_width).contains(&dx) {
                 continue;
             }
+            let sx = (u64::try_from(dx_part).unwrap_or(0) * u64::from(source.width)
+                / u64::from(width))
+            .min(u64::from(source.width - 1)) as i64;
             let source_index = ((sy * i64::from(source.width) + sx) * 4) as usize;
             let destination_index = ((dy * dst_width + dx) * 4) as usize;
             let alpha = if source.opaque {
@@ -1656,7 +1689,9 @@ impl SurfaceSource for Pictures {
 
 #[cfg(test)]
 mod tests {
-    use super::{PartLayout, ScreenHolds, Upload, blend_picture, layout_area};
+    use super::{
+        PartLayout, ScreenHolds, Upload, blend_picture_scaled, composed_size, layout_area,
+    };
     use livspeil_floor::server::{Area, Picture};
 
     #[test]
@@ -1724,8 +1759,24 @@ mod tests {
             70, 80, 90, 255, // bottom-left
             100, 110, 120, 255,
         ];
-        blend_picture(&mut destination, &source, -1, -1);
+        blend_picture_scaled(&mut destination, &source, -1, -1, 2, 2);
         assert_eq!(&destination.pixels[0..4], &[100, 110, 120, 255]);
+    }
+
+    #[test]
+    fn surface_part_is_scaled_from_its_logical_size() {
+        let mut destination = Picture::new(2, 2);
+        let mut source = Picture::new(1, 1);
+        source.logical = (1, 1);
+        source.pixels = vec![10, 20, 30, 255];
+        let size = composed_size(source.logical, (2, 2), (1, 1));
+        blend_picture_scaled(&mut destination, &source, 0, 0, size.0, size.1);
+        assert_eq!(
+            destination.pixels,
+            vec![
+                10, 20, 30, 255, 10, 20, 30, 255, 10, 20, 30, 255, 10, 20, 30, 255,
+            ]
+        );
     }
 
     #[test]
