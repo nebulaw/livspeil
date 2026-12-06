@@ -2057,6 +2057,31 @@ impl ServerState {
                 offset: (0, 0),
                 content: SurfaceContent::Keep,
             });
+        } else if let Some((buffer, commit)) = self.windows[index].content.gpu.clone() {
+            let release = self.windows[index].content.gpu_release.take();
+            let Some(id) = self.gpu_ids.get(&buffer.id()).copied() else {
+                signal(release);
+                buffer.release();
+                self.pending_surface_frames.insert(window);
+                return;
+            };
+            let Some((gpu, _)) = self.gpu_buffer(&root, &buffer, id, commit) else {
+                signal(release);
+                buffer.release();
+                self.pending_surface_frames.insert(window);
+                return;
+            };
+            self.hold(id, commit, window, release);
+            if let Some(content) = self.windows[index].content.gpu.as_ref() {
+                debug_assert_eq!(content.1, commit);
+            }
+            self.windows[index].content.dirty = false;
+            self.windows[index].content.presented = true;
+            parts.push(SurfacePart {
+                id: root_id,
+                offset: (0, 0),
+                content: SurfaceContent::Buffer(gpu),
+            });
         } else {
             let Some(mut root_picture) = self.windows[index].content.picture.take() else {
                 // The root may still be lent through the legacy single-part
@@ -3314,7 +3339,11 @@ impl ServerState {
     ) {
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
-                self.pending_surface_frames.remove(&self.windows[index].id);
+                let window = self.windows[index].id;
+                let tree_frame = self.surface_tree_signature(index).len() > 1;
+                if !tree_frame {
+                    self.pending_surface_frames.remove(&window);
+                }
                 let (number, commit) = self.next_commit(&buffer);
                 let client = self.windows[index].client;
                 let bytes = self.windows[index]
@@ -3325,25 +3354,38 @@ impl ServerState {
                 if bytes != 0 {
                     self.release_picture(client, bytes);
                 }
-                let w = &mut self.windows[index];
-                w.content.gpu = Some((buffer.clone(), commit));
-                let id = w.id;
-                if !w.mapped {
-                    let view = get_dmabuf(&buffer)
-                        .ok()
-                        .map(|d| d.size())
-                        .and_then(|size| view_at(root, (size.w, size.h), false));
-                    let Some(view) = view else {
-                        signal(release);
-                        return;
-                    };
+                let view = get_dmabuf(&buffer)
+                    .ok()
+                    .map(|d| d.size())
+                    .and_then(|size| view_at(root, (size.w, size.h), false));
+                let Some(view) = view else {
+                    signal(release);
+                    buffer.release();
+                    return;
+                };
+                if !self.windows[index].mapped {
                     self.windows[index].mapped = true;
                     self.tell_opened(index, view.logical);
                 }
+                if tree_frame {
+                    if let Some(old_release) = self.windows[index].content.gpu_release.take() {
+                        signal(Some(old_release));
+                        if let Some((old, _)) = self.windows[index].content.gpu.take() {
+                            old.release();
+                        }
+                    }
+                    self.windows[index].content.gpu = Some((buffer, commit));
+                    self.windows[index].content.gpu_release = release;
+                    self.windows[index].content.dirty = true;
+                    return;
+                }
+                let id = self.windows[index].id;
+                self.windows[index].content.gpu = Some((buffer.clone(), commit));
                 if self.show_gpu(root, id, &buffer, number, commit) {
                     self.hold(number, commit, id, release);
                 } else {
                     signal(release);
+                    buffer.release();
                 }
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
