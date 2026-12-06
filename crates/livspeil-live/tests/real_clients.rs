@@ -18,11 +18,12 @@
 //! the app (at most six seconds, also when the test fails). It prints:
 //! the window and its size; the shared-memory pictures and GPU buffers that
 //! reached Live, how many GPU buffers, whether they were shown as they are
-//! or copied, and how many went back; the frames drawn; the app's CPU
-//! time; and from its `WAYLAND_DEBUG=client` log the globals it bound, the
-//! DMA-BUF formats and modifiers it used, and any protocol error. The logs
-//! are kept in the temporary directory; their paths are printed. An app
-//! that is not installed, or no GPU that imports DMA-BUFs, skips the test.
+//! or copied, how many went back, composition totals and CPU submission
+//! time; the frames drawn; the app's CPU time; and from its
+//! `WAYLAND_DEBUG=client` log the globals it bound, the DMA-BUF formats and
+//! modifiers it used, and any protocol error. The logs are kept in the
+//! temporary directory; their paths are printed. An app that is not
+//! installed, or no GPU that imports DMA-BUFs, skips the test.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::unix::process::CommandExt;
@@ -75,6 +76,20 @@ fn alacritty_opengl() {
 #[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
 fn foot_shared_memory() {
     probe("foot", "foot", &["sh", "-c", "seq 1 2000; sleep 2"], &[]);
+}
+
+#[test]
+#[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn firefox_wayland() {
+    let profile = tempfile::tempdir().expect("temporary Firefox profile");
+    let args = vec![
+        "--no-remote".to_owned(),
+        "--new-instance".to_owned(),
+        "--profile".to_owned(),
+        profile.path().display().to_string(),
+        "about:blank".to_owned(),
+    ];
+    probe_owned("firefox", "firefox", args, &[("MOZ_ENABLE_WAYLAND", "1")]);
 }
 
 /// Live headless with the Floor listening, and a GPU device given to its
@@ -392,6 +407,17 @@ fn find(program: &str) -> Option<PathBuf> {
 /// Start `program` with `args` against a fresh nested Live, draw for
 /// [`RUN`], stop it, and print what happened.
 fn probe(name: &str, program: &str, args: &[&str], extra: &[(&str, &str)]) {
+    probe_owned(
+        name,
+        program,
+        args.iter().map(|arg| (*arg).to_owned()).collect(),
+        extra,
+    );
+}
+
+/// The owned-argument form is used for probes that need an isolated
+/// temporary profile or another per-run path.
+fn probe_owned(name: &str, program: &str, args: Vec<String>, extra: &[(&str, &str)]) {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let Some(path) = find(program) else {
         eprintln!("SKIPPING {name}: {program} is not installed");
@@ -421,7 +447,8 @@ fn probe(name: &str, program: &str, args: &[&str], extra: &[(&str, &str)]) {
         "the server's socket is there"
     );
     let log = std::env::temp_dir().join(format!("livspeil-real-{name}-{}.log", std::process::id()));
-    let mut app = Spawned::start(&path, args, &socket, extra, &log).expect("start the app");
+    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut app = Spawned::start(&path, &argv, &socket, extra, &log).expect("start the app");
     let mut run = Run::default();
     let start = Instant::now();
     let mut next = start;
@@ -754,6 +781,20 @@ fn report(
         format!("{} distinct", run.shown.len()),
     );
     line("GPU buffers refused (import)", counts.refused.to_string());
+    line(
+        "surface frames composed",
+        format!(
+            "{} GPU, {} SHM, {} failed",
+            counts.gpu_compositions, counts.shm_compositions, counts.composition_failures
+        ),
+    );
+    line(
+        "composition CPU time",
+        format!(
+            "{} ns GPU submission, {} ns SHM",
+            counts.gpu_composition_cpu_ns, counts.shm_composition_cpu_ns
+        ),
+    );
     line(
         "closed windows still showing a GPU buffer",
         if held.is_empty() {
