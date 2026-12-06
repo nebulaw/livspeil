@@ -403,6 +403,12 @@ pub struct TestClient {
     pub history: Vec<(Option<u32>, Option<u32>, bool)>,
     /// Frame callbacks the server answered.
     pub frames_done: u32,
+    /// The popup's initial configure was received and its content committed.
+    pub popup_configured: bool,
+    /// The compositor dismissed the popup.
+    pub popup_done: bool,
+    /// The popup configure's logical position and size.
+    pub popup_geometry: Option<((i32, i32), (i32, i32))>,
     /// The keyboard: whether it is focused here, keys (evdev code, pressed), the depressed modifier mask each key came with, and the mask now.
     pub keyboard_focus: bool,
     pub keys: Vec<(u32, bool)>,
@@ -533,6 +539,13 @@ impl TestClient {
     ) -> Option<wl_buffer::WlBuffer>;
     /// Another surface, with no role (its pictures are not shown).
     pub fn create_surface(&self, qh: &QueueHandle<TestClient>) -> wl_surface::WlSurface;
+    /// Create an XDG popup anchored to the window and draw a small SHM menu when its initial configure arrives.
+    pub fn create_popup(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        size: (u32, u32),
+        offset: (i32, i32),
+    ) -> Option<wl_surface::WlSurface>;
     /// Create one desynchronized SHM subsurface below the test window.
     pub fn create_subsurface(
         &mut self,
@@ -613,7 +626,7 @@ impl TestClient {
         height: i32,
     );
 }
-// impl Debug, CompositorHandler, OutputHandler, ShmHandler, WindowHandler, Dispatch, ProvidesRegistryState
+// impl Debug, CompositorHandler, OutputHandler, ShmHandler, WindowHandler, Dispatch, PopupHandler, ProvidesRegistryState
 
 /// The types of a clipboard or primary selection offer.
 #[derive(Debug, Default)]
