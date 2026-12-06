@@ -2150,6 +2150,16 @@ mod tests {
     }
 
     #[test]
+    fn opaque_surface_parts_ignore_the_unused_alpha_byte() {
+        let mut destination = Picture::new(1, 1);
+        let mut source = Picture::new(1, 1);
+        source.opaque = true;
+        source.pixels = vec![10, 20, 30, 0];
+        blend_picture_scaled(&mut destination, &source, 0, 0, 1, 1);
+        assert_eq!(destination.pixels, vec![10, 20, 30, 255]);
+    }
+
+    #[test]
     fn surface_part_damage_is_clipped_to_the_composed_picture() {
         let layout = PartLayout {
             x: -3,
