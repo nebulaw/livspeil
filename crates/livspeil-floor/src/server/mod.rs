@@ -18,18 +18,17 @@
 //! that shrinks its file under the server gets a read error and is
 //! disconnected; nothing here panics on a client's input.
 //!
-//! Pictures: each window has one, whole, that goes back and forth between
-//! the server and Live. A commit's damage is read into it (only those
-//! rows, with one `pread` when they lie together) and it is lent to Live,
-//! which uploads only that part and gives it back with "frame done";
-//! meanwhile the newest buffer is kept unread and its damage added up.
-//! Nothing is converted (the GPU reads B, G, R, A itself; XRGB is drawn
-//! opaque). Configures are paced: a client is sent its newest state only
-//! once it answered the last (acked and committed), or 100 ms passed.
-//! Scale: the output has Live's scale; clients are told it as
-//! `preferred_buffer_scale` and `wp_fractional_scale_v1`, and draw with
-//! `wp_viewporter`; a picture's logical size comes from its buffer scale
-//! and viewport.
+//! Pictures: each mapped surface part has one whole picture, which goes back
+//! and forth between the server and Live. A commit's damage is read into it
+//! (only those rows, with one `pread` when they lie together) and it is lent
+//! to Live as part of an immutable surface-tree frame; meanwhile the newest
+//! buffer is kept unread and its damage added up. Nothing is converted (the
+//! GPU reads B, G, R, A itself; XRGB is drawn opaque). Configures are paced:
+//! a client is sent its newest state only once it answered the last (acked
+//! and committed), or 100 ms passed. Scale: the output has Live's scale;
+//! clients are told it as `preferred_buffer_scale` and
+//! `wp_fractional_scale_v1`, and draw with `wp_viewporter`; a picture's
+//! logical size comes from its buffer scale and viewport.
 //!
 //! GPU buffers (D91): once Live says what its GPU imports
 //! ([`ToFloor::Dmabuf`]), `linux-dmabuf-v1` is offered (version 5, with
@@ -87,9 +86,9 @@
 //! mapped is told just after it opens.
 //!
 //! Not served yet: multi-plane buffers, popups (dismissed at once with
-//! `popup_done`), the pictures of subsurfaces (only a toplevel's main
-//! surface is shown), drag and drop between clients, layer-shell,
-//! XWayland, buffer transforms, the cursor position hint of a lock.
+//! `popup_done`), drag and drop between clients, layer-shell, buffer
+//! transforms, the cursor position hint of a lock, and text-input/IME
+//! protocols.
 
 mod picture;
 mod shm;
