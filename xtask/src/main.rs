@@ -15,7 +15,7 @@ cargo xtask <task>
 
 TASKS:
     check    fmt --check, the API indexes are up to date, clippy -D
-             warnings, tests, then license checks when the tools are
+             warnings, serialized tests, then license checks when the tools are
              installed (cargo-deny, reuse)
     api      Write docs/api/<crate>.md, an index of each library crate's
              public API (signatures and first doc sentences); `api --check`
@@ -52,7 +52,7 @@ fn main() -> ExitCode {
         Some("check") => check(),
         Some("api") => api::run(std::env::args().nth(2).as_deref() == Some("--check")),
         Some("fmt") => run("cargo", &["fmt", "--all"]),
-        Some("test") => run("cargo", &["test", "--workspace"]),
+        Some("test") => run("cargo", &["test", "--workspace", "--", "--test-threads=1"]),
         Some("bench") => bench(),
         Some("node-specs") => run_with_env(
             "cargo",
@@ -232,7 +232,13 @@ fn check() -> bool {
                 "warnings",
             ],
         )
-        && run("cargo", &["test", "--workspace"])
+        // Floor's protocol tests create real Wayland sockets. Keeping the
+        // workspace test phase single-threaded avoids cross-test socket and
+        // compositor contention while preserving parallel compilation.
+        && run(
+            "cargo",
+            &["test", "--workspace", "--", "--test-threads=1"],
+        )
         && run_optional("cargo", &["deny", "check"], "cargo-deny")
         && run_optional("reuse", &["lint"], "reuse")
 }
