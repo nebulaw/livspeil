@@ -535,6 +535,8 @@ impl TestClient {
         size: (u32, u32),
         grey: u8,
     );
+    /// Unmap a subsurface without replacing its buffer.
+    pub fn unmap_subsurface(&self, child: &wl_surface::WlSurface);
     /// Unmap the window: attach no buffer and commit.
     pub fn unmap(&mut self);
     /// Use explicit sync on the window: from now on every buffer needs an acquire and a release point.
