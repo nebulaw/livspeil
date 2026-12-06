@@ -282,6 +282,15 @@ fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
     assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 
+    // Replacing the null buffer remaps the same role and keeps its tree order.
+    fx.client.draw_subsurface(&child, &qh, (48, 30), 180);
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 3);
+    assert_eq!(frame.parts[1].offset, (8, 10));
+    assert_eq!(frame.parts[2].offset, (48, 30));
+    assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+
     // Destroying a mapped child must also publish a replacement snapshot;
     // no parent commit follows to act as an incidental wake-up.
     let child = fx
@@ -293,9 +302,10 @@ fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
     fx.client.destroy_subsurface(&child);
     let frame = fx.take_frame(window);
-    assert_eq!(frame.parts.len(), 2);
+    assert_eq!(frame.parts.len(), 3);
     assert_eq!(frame.parts[0].offset, (0, 0));
     assert_eq!(frame.parts[1].offset, (8, 10));
+    assert_eq!(frame.parts[2].offset, (48, 30));
     assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 }
