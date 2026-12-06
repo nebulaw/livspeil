@@ -851,8 +851,15 @@ fn report(
     line(
         "composition CPU time",
         format!(
-            "{} ns GPU submission, {} ns SHM",
-            counts.gpu_composition_cpu_ns, counts.shm_composition_cpu_ns
+            "{} ns GPU submission, {} ns GPU execution ({}), {} ns SHM",
+            counts.gpu_composition_cpu_ns,
+            counts.gpu_composition_gpu_ns,
+            if counts.gpu_timing_supported {
+                "timestamp queries"
+            } else {
+                "unavailable"
+            },
+            counts.shm_composition_cpu_ns
         ),
     );
     line(

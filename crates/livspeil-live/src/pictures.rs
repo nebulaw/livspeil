@@ -29,7 +29,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use livspeil_desk::SurfaceId;
 use livspeil_floor::server::{
@@ -42,6 +42,7 @@ use livspeil_ui_host_winit::wgpu;
 use livspeil_ui_host_winit::{
     DeviceNeeds, SurfaceGpu, SurfaceRequest, SurfaceSource, SurfaceTexture,
 };
+use livspeil_ui_render::GpuTimer;
 
 use crate::nested::Children;
 
@@ -52,6 +53,8 @@ struct FrameComposer {
     uniforms: wgpu::Buffer,
     uniform_stride: u64,
     uniform_capacity: u64,
+    gpu_timer: Option<GpuTimer>,
+    last_gpu_time: Option<Duration>,
 }
 
 struct GpuLayer {
@@ -62,7 +65,7 @@ struct GpuLayer {
 }
 
 impl FrameComposer {
-    fn new(device: &wgpu::Device) -> Self {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("surface frame layer"),
             entries: &[
@@ -155,6 +158,8 @@ impl FrameComposer {
             uniforms,
             uniform_stride,
             uniform_capacity,
+            gpu_timer: GpuTimer::new(device, queue),
+            last_gpu_time: None,
         }
     }
 
@@ -173,18 +178,25 @@ impl FrameComposer {
         self.uniform_capacity = capacity;
     }
 
+    fn gpu_timing_supported(&self) -> bool {
+        self.gpu_timer.is_some()
+    }
+
     fn render(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target: &wgpu::Texture,
         layers: &[GpuLayer],
-    ) {
+    ) -> Option<Duration> {
         self.ensure_uniform_capacity(device, layers.len());
         let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("surface frame composition"),
         });
+        if let Some(timer) = &mut self.gpu_timer {
+            timer.start(device, &mut encoder);
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("surface frame composition"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -237,7 +249,20 @@ impl FrameComposer {
             pass.draw(0..6, 0..1);
         }
         drop(pass);
+        if let Some(timer) = &mut self.gpu_timer {
+            timer.stop(&mut encoder);
+        }
         queue.submit([encoder.finish()]);
+        let Some(timer) = &mut self.gpu_timer else {
+            return None;
+        };
+        timer.submitted();
+        let latest = timer.latest();
+        if latest == self.last_gpu_time {
+            return None;
+        }
+        self.last_gpu_time = latest;
+        latest
     }
 }
 
@@ -266,6 +291,11 @@ pub struct Counts {
     /// Nanoseconds spent submitting GPU compositions to the compositor
     /// queue. This measures CPU submission time, not GPU execution time.
     pub gpu_composition_cpu_ns: u64,
+    /// Nanoseconds spent executing GPU composition command buffers, when
+    /// optional timestamp queries are supported by the device.
+    pub gpu_composition_gpu_ns: u64,
+    /// Whether GPU timestamp queries are available for composition timing.
+    pub gpu_timing_supported: bool,
     /// Nanoseconds spent composing SHM frames on the CPU.
     pub shm_composition_cpu_ns: u64,
     /// Bytes uploaded from client shared memory into GPU textures.
@@ -813,6 +843,11 @@ fn preserve_frame_dependencies(previous: &mut SurfaceFrame, next: &mut SurfaceFr
 /// wrap the public diagnostic counter.
 fn elapsed_nanos(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// Return a completed GPU duration in the counter's integer unit.
+fn duration_nanos(duration: Duration) -> u64 {
+    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
 /// A window's texture.
@@ -1560,7 +1595,7 @@ impl Pictures {
             .composer
             .as_mut()
             .ok_or(CompositionError::ComposerUnavailable)?;
-        composer.render(&device, &queue, &target_texture, &layers);
+        let gpu_time = composer.render(&device, &queue, &target_texture, &layers);
         shm_parts.retain(|id, _| matches!(next.get(&(window, *id)), Some(CachedPart::Shm { .. })));
         shm_layouts
             .retain(|id, _| matches!(next.get(&(window, *id)), Some(CachedPart::Shm { .. })));
@@ -1576,6 +1611,13 @@ impl Pictures {
             *cached_window != window || self.cached_parts.contains_key(&(*cached_window, *part))
         });
         self.prune_forgotten_imports();
+        if let Some(gpu_time) = gpu_time {
+            let mut store = self.store.borrow_mut();
+            store.counts.gpu_composition_gpu_ns = store
+                .counts
+                .gpu_composition_gpu_ns
+                .saturating_add(duration_nanos(gpu_time));
+        }
         Ok(())
     }
 
@@ -2055,12 +2097,15 @@ impl SurfaceSource for Pictures {
 
     fn attach(&mut self, gpu: &SurfaceGpu<'_>) {
         self.gpu = Some((gpu.device.clone(), gpu.queue.clone()));
-        self.composer = Some(FrameComposer::new(gpu.device));
+        let composer = FrameComposer::new(gpu.device, gpu.queue);
+        let gpu_timing_supported = composer.gpu_timing_supported();
+        self.composer = Some(composer);
         self.textures.clear();
         self.part_textures.clear();
         self.imported.clear();
         self.forgotten.clear();
         let mut store = self.store.borrow_mut();
+        store.counts.gpu_timing_supported = gpu_timing_supported;
         store.queue = Some(gpu.queue.clone());
         // What the old device showed is nobody's now.
         let shown: Vec<(u64, u64)> = store.showing.drain().map(|(_, s)| s).collect();
