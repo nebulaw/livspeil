@@ -420,7 +420,7 @@ owner's.
 | R02 | The same, nested; Restart now | B current, the restart hook runs once, into `current/bin/livspeil-live` |
 | R03 | Live run from a cargo build | Not a release: nothing offered |
 | R10 | The offer over a window (golden `release-offer`) | "Update ready", the date, 3 changes and the newest, the two actions in a row under the text, neutral |
-| R20 | Owner: `make release`; run `~/.local/bin/livspeil wake`; commit something; `make release` again | The second release is offered within seconds; Later, then quit and start: the new one runs (`livspeil release`); `livspeil rollback` goes back; Restart now starts Live again into the newest |
+| R20 | Owner: create a Git tag, run `make release`; run `~/.local/bin/livspeil wake`; commit something; try `make release` without a tag, then tag and release again | The tagged release records its tag; an untagged commit is refused; the second tagged release is offered within seconds; Later, then quit and start: the new one runs (`livspeil release`); `livspeil rollback` goes back; Restart now starts Live again into the newest |
 
 ## T. The session's screen (Linux)
 
