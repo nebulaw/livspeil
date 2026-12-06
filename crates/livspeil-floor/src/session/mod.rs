@@ -654,11 +654,11 @@ impl Flips {
     }
 
     /// Live presents client buffer `id` to be shown as it is: as
-    /// [`Flips::present`]. One already waiting, flipping or shown is
-    /// given back at once (Live holds a buffer once).
+    /// [`Flips::present`]. A buffer already waiting, flipping or shown is
+    /// ignored: Live still owns it and must not receive a duplicate release.
     pub fn present_client(&mut self, id: u64) -> Vec<Step> {
         if self.uses_client(id) {
-            return vec![Step::FreeClient(id)];
+            return Vec::new();
         }
         self.present_frame(Frame::Client(id))
     }
@@ -1049,7 +1049,8 @@ mod tests {
         );
         assert!(f.uses_client(7));
         assert_eq!(f.flipped(), vec![Free(0), ShownClient(7)]);
-        // The newest wins while one flips; one given twice goes back.
+        // The newest wins while one flips; presenting an already-held client
+        // buffer is idempotent and must not manufacture a duplicate release.
         assert_eq!(
             f.present_client(8),
             vec![FlipClient {
@@ -1057,14 +1058,22 @@ mod tests {
                 modeset: false
             }]
         );
-        assert_eq!(f.present_client(9), vec![]);
-        assert_eq!(f.present_client(10), vec![FreeClient(9)]);
-        assert_eq!(f.present_client(8), vec![FreeClient(8)]);
+        assert_eq!(f.flipped(), vec![FreeClient(7), ShownClient(8)]);
+        assert_eq!(f.present_client(8), vec![]);
+        assert_eq!(
+            f.present_client(9),
+            vec![FlipClient {
+                id: 9,
+                modeset: false
+            }]
+        );
+        assert_eq!(f.present_client(10), vec![]);
+        assert_eq!(f.present_client(8), vec![]);
         assert_eq!(
             f.flipped(),
             vec![
-                FreeClient(7),
-                ShownClient(8),
+                FreeClient(8),
+                ShownClient(9),
                 FlipClient {
                     id: 10,
                     modeset: false
@@ -1085,7 +1094,7 @@ mod tests {
             ]
         );
         assert!(!f.uses_client(10));
-        assert_eq!(f.flipped(), vec![FreeClient(8), Shown(1)]);
+        assert_eq!(f.flipped(), vec![FreeClient(9), Shown(1)]);
         // A pause gives everything back, the client's too.
         assert_eq!(
             f.present_client(11),
