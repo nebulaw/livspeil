@@ -157,7 +157,7 @@ pub struct TestClient {
     /// Selections of this client that another one replaced.
     pub cancelled: u32,
     pointer: Option<wl_pointer::WlPointer>,
-    subsurface: Option<wl_subsurface::WlSubsurface>,
+    subsurfaces: Vec<(wl_surface::WlSurface, wl_subsurface::WlSubsurface)>,
     constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
     relative_manager: Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
     relative: Option<zwp_relative_pointer_v1::ZwpRelativePointerV1>,
@@ -350,7 +350,7 @@ impl TestClient {
             primary: None,
             cancelled: 0,
             pointer: None,
-            subsurface: None,
+            subsurfaces: Vec::new(),
             constraints,
             relative_manager,
             relative: None,
@@ -634,7 +634,7 @@ impl TestClient {
         let subsurface = manager.get_subsurface(&child, self.window.wl_surface(), qh, ());
         subsurface.set_position(offset.0, offset.1);
         subsurface.set_desync();
-        self.subsurface = Some(subsurface);
+        self.subsurfaces.push((child.clone(), subsurface));
         Some(child)
     }
 
@@ -673,15 +673,39 @@ impl TestClient {
 
     /// Move a mapped subsurface without changing its buffer.
     pub fn move_subsurface(&self, child: &wl_surface::WlSurface, offset: (i32, i32)) {
-        if let Some(subsurface) = &self.subsurface {
+        if let Some((_, subsurface)) = self
+            .subsurfaces
+            .iter()
+            .find(|(surface, _)| surface == child)
+        {
             subsurface.set_position(offset.0, offset.1);
             child.commit();
         }
     }
 
+    /// Place one mapped subsurface above a sibling without changing buffers.
+    pub fn place_subsurface_above(
+        &self,
+        child: &wl_surface::WlSurface,
+        sibling: &wl_surface::WlSurface,
+    ) {
+        if let Some((_, subsurface)) = self
+            .subsurfaces
+            .iter()
+            .find(|(surface, _)| surface == child)
+        {
+            subsurface.place_above(sibling);
+        }
+    }
+
     /// Destroy the subsurface role and its surface while it is mapped.
     pub fn destroy_subsurface(&mut self, child: &wl_surface::WlSurface) {
-        if let Some(subsurface) = self.subsurface.take() {
+        if let Some(position) = self
+            .subsurfaces
+            .iter()
+            .position(|(surface, _)| surface == child)
+        {
+            let (_, subsurface) = self.subsurfaces.swap_remove(position);
             subsurface.destroy();
         }
         child.destroy();
