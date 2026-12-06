@@ -892,6 +892,52 @@ fn n02b_c_gpu_root_and_shm_child_share_one_frame_lifetime() {
 }
 
 #[test]
+fn n02b_c_gpu_root_and_gpu_child_release_as_one_frame() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.show(window, 1);
+
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    let child_plane = file(480 * 300 * 4);
+    let child_buffer = fx
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &child,
+            child_plane.as_fd(),
+            480,
+            300,
+            480 * 4,
+            ARGB,
+            LINEAR,
+        )
+        .expect("child dmabuf buffer");
+    let root_plane = file(480 * 300 * 4);
+    let root_buffer = fx
+        .client
+        .attach_dmabuf(&qh, root_plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("root dmabuf buffer");
+    let child_id = wayland_client::Proxy::id(&child_buffer);
+    let root_id = wayland_client::Proxy::id(&root_buffer);
+
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 2);
+    assert!(
+        frame
+            .parts
+            .iter()
+            .all(|part| matches!(part.content, SurfaceContent::Buffer(_)))
+    );
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    fx.until(|client| client.released.contains(&child_id) && client.released.contains(&root_id));
+}
+
+#[test]
 fn n02b_h_subsurface_dmabuf_commits_release_in_order() {
     let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
     let window = fx.opened();
