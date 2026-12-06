@@ -439,6 +439,12 @@ impl Store {
         if !is_valid_id(&id) {
             return Err(ReleaseError::BadId(id));
         }
+        if let Err(message) = Manifest::parse(&plan.manifest.to_toml()) {
+            return Err(ReleaseError::Manifest {
+                path: self.releases_dir().join(&id).join(MANIFEST_FILE),
+                message,
+            });
+        }
         for bin in &plan.binaries {
             if !bin.is_file() || bin.file_name().is_none() {
                 return Err(ReleaseError::MissingBinary(bin.clone()));
@@ -866,6 +872,28 @@ mod tests {
             .map(|r| r.id().to_owned())
             .collect();
         assert_eq!(ids, [id.to_owned(), format!("{id}-2")]);
+    }
+
+    #[test]
+    fn r06b_invalid_manifest_is_refused_before_store_mutation() {
+        let f = Fx::new("r06b");
+        let id = "20261206-0003-abcdef0";
+        let result = f.store.install(Install {
+            manifest: Manifest {
+                id: id.into(),
+                commit: "not-a-commit".into(),
+                tag: None,
+                date: "2026-12-06T00:03:00+04:00".into(),
+                previous: None,
+                dirty: false,
+                changes: Vec::new(),
+            },
+            binaries: f.bins.clone(),
+            command_link: None,
+        });
+        assert!(matches!(result, Err(ReleaseError::Manifest { .. })));
+        assert!(f.store.release(id).is_none());
+        assert!(!f.store.root().join(RELEASES_DIR).exists());
     }
 
     #[test]
