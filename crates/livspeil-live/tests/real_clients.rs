@@ -475,6 +475,10 @@ fn probe(name: &str, program: &str, args: &[&str], extra: &[(&str, &str)]) {
         .filter(|&id| !store.borrow().has(WindowId(id)))
         .filter_map(|id| store.borrow().shows_gpu(WindowId(id)).map(|b| (id, b)))
         .collect();
+    assert!(
+        held.is_empty(),
+        "{name}: closed windows still retain GPU buffers: {held:?}"
+    );
     let wire = Wire::read(&log);
     report(
         name,
