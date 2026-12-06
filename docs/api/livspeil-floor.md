@@ -417,7 +417,11 @@ pub struct TestClient {
     /// The pointer: whether it is over the window, where, buttons (code, pressed) and the sum of vertical scrolling.
     pub pointer_focus: bool,
     pub pointer_at: (f64, f64),
+    pub pointer_on_popup: bool,
+    pub pointer_surface: Option<wayland_client::backend::ObjectId>,
     pub buttons: Vec<(u32, bool)>,
+    /// The serial of the last pointer button event.
+    pub pointer_serial: u32,
     /// The depressed modifier mask each button event came with.
     pub button_mods: Vec<u32>,
     pub scrolled: f64,
@@ -548,6 +552,8 @@ impl TestClient {
     ) -> Option<wl_surface::WlSurface>;
     /// Destroy the fixture's popup role and surface.
     pub fn destroy_popup(&mut self);
+    /// Request an explicit grab for the fixture's popup.
+    pub fn grab_popup(&self, serial: u32) -> bool;
     /// Request a reactive popup reposition.
     pub fn reposition_popup(&mut self, offset: (i32, i32), token: u32) -> bool;
     /// Create one desynchronized SHM subsurface below the test window.

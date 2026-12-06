@@ -47,7 +47,7 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler, slot::SlotPool},
 };
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle, WEnum,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
     globals::registry_queue_init,
     protocol::{
         wl_buffer, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
@@ -123,7 +123,11 @@ pub struct TestClient {
     /// pressed) and the sum of vertical scrolling.
     pub pointer_focus: bool,
     pub pointer_at: (f64, f64),
+    pub pointer_on_popup: bool,
+    pub pointer_surface: Option<wayland_client::backend::ObjectId>,
     pub buttons: Vec<(u32, bool)>,
+    /// The serial of the last pointer button event.
+    pub pointer_serial: u32,
     /// The depressed modifier mask each button event came with.
     pub button_mods: Vec<u32>,
     pub scrolled: f64,
@@ -341,7 +345,10 @@ impl TestClient {
             mods_depressed: 0,
             pointer_focus: false,
             pointer_at: (0.0, 0.0),
+            pointer_on_popup: false,
+            pointer_surface: None,
             buttons: Vec::new(),
+            pointer_serial: 0,
             button_mods: Vec::new(),
             scrolled: 0.0,
             scale_told: 1,
@@ -687,6 +694,15 @@ impl TestClient {
     /// Destroy the fixture's popup role and surface.
     pub fn destroy_popup(&mut self) {
         self.popup.take();
+    }
+
+    /// Request an explicit grab for the fixture's popup.
+    pub fn grab_popup(&self, serial: u32) -> bool {
+        let (Some(popup), Some(seat)) = (self.popup.as_ref(), self.seat.as_ref()) else {
+            return false;
+        };
+        popup.xdg_popup().grab(seat, serial);
+        true
     }
 
     /// Request a reactive popup reposition.
@@ -1126,14 +1142,24 @@ impl Dispatch<wl_pointer::WlPointer, ()> for TestClient {
     ) {
         match event {
             wl_pointer::Event::Enter {
+                surface,
                 surface_x,
                 surface_y,
                 ..
             } => {
                 state.pointer_focus = true;
+                state.pointer_surface = Some(surface.id());
+                state.pointer_on_popup = state
+                    .popup
+                    .as_ref()
+                    .is_some_and(|popup| popup.wl_surface() == &surface);
                 state.pointer_at = (surface_x, surface_y);
             }
-            wl_pointer::Event::Leave { .. } => state.pointer_focus = false,
+            wl_pointer::Event::Leave { .. } => {
+                state.pointer_focus = false;
+                state.pointer_on_popup = false;
+                state.pointer_surface = None;
+            }
             wl_pointer::Event::Motion {
                 surface_x,
                 surface_y,
@@ -1145,8 +1171,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for TestClient {
             wl_pointer::Event::Button {
                 button,
                 state: WEnum::Value(s),
+                serial,
                 ..
             } => {
+                state.pointer_serial = serial;
                 state
                     .buttons
                     .push((button, s == wl_pointer::ButtonState::Pressed));

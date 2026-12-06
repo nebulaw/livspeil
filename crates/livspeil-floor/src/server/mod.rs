@@ -85,11 +85,14 @@
 //! one, even when nothing changed. A request made before the window is
 //! mapped is told just after it opens.
 //!
-//! Not served yet: multi-plane buffers, popup grabs and constraint-aware
+//! Not served yet: full compositor-level popup grabs and constraint-aware
 //! popup placement, drag and drop between clients, layer-shell, buffer
 //! transforms, the cursor position hint of a lock, and text-input/IME
 //! protocols. XDG popup surfaces are configured, tracked under their parent
 //! toplevel, and included in the same returned surface frame as its content.
+//! The server validates popup-grab serials and ownership and routes mapped
+//! popup hit-testing, but true press-time implicit-grab integration remains
+//! an explicit follow-up.
 
 mod picture;
 mod shm;
