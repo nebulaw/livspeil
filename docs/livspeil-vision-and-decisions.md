@@ -242,7 +242,7 @@ real seat/modeset and application runs remain owner validation.
 3. One whole picture per shared-memory window stays in memory (up to 256 MB for an 8192 by 8192 window). The Floor now enforces a 1 GiB server-wide and 512 MiB per-client SHM picture budget, releasing the charge only when retained or lent ownership ends; a commit that cannot fit is rejected. The limits are intentionally fixed safety ceilings until real-client memory measurements justify configurability.
 
 **Desktop plan (owner, 2026-12-04)**
-Goal: Live as the owner's daily desktop, started from a TTY (inside tmux is fine): a terminal, GPU apps, games (Minecraft), a launcher, and updates from local releases. Not needed by the owner, so left out: popups and menus, apps' own cursors, screenshots, screen sharing, notifications, bars, screen lock. At most three agents at a time.
+Goal: Live as the owner's daily desktop, started from a TTY (inside tmux is fine): a terminal, GPU apps, games (Minecraft), a launcher, and updates from local releases. Not needed by the owner, so left out: popup input grabs and edge-placement policy, apps' own cursors, screenshots, screen sharing, notifications, bars, screen lock. At most three agents at a time.
 
 1. Done: explicit sync (N2b, D92), checked with vkcube and alacritty on the NVIDIA driver, headless.
 2. Wave 1, in parallel:
@@ -256,7 +256,7 @@ Goal: Live as the owner's daily desktop, started from a TTY (inside tmux is fine
 4. Owner validation: `livspeil wake --session` from a TTY, Ctrl+Alt+F1 to F12 switch consoles, a key returns to the TTY, a log in `~/.local/state/livspeil/`, `make session`; it runs the current release. Then the owner tries it on a spare TTY (foot, alacritty, vkcube, Minecraft), and the fixes it needs.
    1. The seat's screen (D94, spec slice T3), in order: scale, a hardware cursor plane, damage, direct scanout of fullscreen apps and VRR for fullscreen apps (all built 2026-12-05, tested headless; the owner's first seat run on 2026-12-05 found the launcher empty on the seat, the wheel inverted and 120 times too far, and no mouse look in games: fixed the same day). Several monitors wait for a second monitor.
    2. The launcher's look, to redo (owner, 2026-12-05): its design is well behind what Spotlight looks like. Improve it later; no direction given yet.
-5. Later: export Live's GPU fence into release points; a snapshot for closing windows; `wp_presentation`, `fifo-v1`, `commit-timing-v1`; multi-plane formats; what N1 left out and the owner does not need now (popups, subsurfaces, app cursors, layer-shell); in `--session` tearing control and further output features; Motion Jump, workspace wrap, L5, L6.
+5. Later: export Live's GPU fence into release points; a snapshot for closing windows; `wp_presentation`, `fifo-v1`, `commit-timing-v1`; multi-plane formats; popup grabs and edge-placement policy, app cursors, layer-shell; in `--session` tearing control and further output features; Motion Jump, workspace wrap, L5, L6.
 
 **Decisions for the owner**
 1. During size animations, stretch an app's picture to the animated size (as Hyprland does) or keep it at its own size with an empty strip until the app redraws (now)?
