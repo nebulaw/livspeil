@@ -57,6 +57,7 @@ struct GpuLayer {
     view: wgpu::TextureView,
     rect: [f32; 4],
     uv: [f32; 4],
+    opaque: bool,
 }
 
 impl FrameComposer {
@@ -86,7 +87,7 @@ impl FrameComposer {
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: true,
-                        min_binding_size: Some(wgpu::BufferSize::new(32).expect("non-zero")),
+                        min_binding_size: Some(wgpu::BufferSize::new(48).expect("non-zero")),
                     },
                     count: None,
                 },
@@ -136,7 +137,7 @@ impl FrameComposer {
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
-        let uniform_stride = 32u64.div_ceil(u64::from(
+        let uniform_stride = 48u64.div_ceil(u64::from(
             device.limits().min_uniform_buffer_offset_alignment,
         )) * u64::from(device.limits().min_uniform_buffer_offset_alignment);
         let uniform_capacity = uniform_stride;
@@ -202,10 +203,12 @@ impl FrameComposer {
         pass.set_pipeline(&self.pipeline);
         for (index, layer) in layers.iter().enumerate() {
             let offset = self.uniform_stride * u64::try_from(index).unwrap_or(u64::MAX);
-            let mut bytes = Vec::with_capacity(32);
+            let mut bytes = Vec::with_capacity(48);
             for value in layer.rect.into_iter().chain(layer.uv) {
                 bytes.extend_from_slice(&value.to_ne_bytes());
             }
+            bytes.extend_from_slice(&(if layer.opaque { 1.0f32 } else { 0.0 }).to_ne_bytes());
+            bytes.extend_from_slice(&[0; 12]);
             queue.write_buffer(&self.uniforms, offset, &bytes);
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("surface frame layer"),
@@ -224,7 +227,7 @@ impl FrameComposer {
                         resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                             buffer: &self.uniforms,
                             offset: 0,
-                            size: Some(wgpu::BufferSize::new(32).expect("non-zero")),
+                            size: Some(wgpu::BufferSize::new(48).expect("non-zero")),
                         }),
                     },
                 ],
@@ -1399,6 +1402,7 @@ impl Pictures {
                     height as f32 / target_size.1 as f32,
                 ],
                 uv,
+                opaque: cached_part_geometry(cached).2,
             });
         }
         let target_texture = {
