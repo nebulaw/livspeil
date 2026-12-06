@@ -229,8 +229,12 @@ impl Store {
     pub fn current(&self) -> Option<String> {
         let target = fs::read_link(self.root.join(CURRENT_LINK)).ok()?;
         let id = target.file_name()?.to_str()?.to_owned();
-        let parent = target.parent()?.file_name()?;
-        (parent == RELEASES_DIR && self.release(&id).is_some()).then_some(id)
+        if !is_valid_id(&id) || target.parent()?.file_name()? != RELEASES_DIR {
+            return None;
+        }
+        let actual = normalize(&self.root.join(CURRENT_LINK).parent()?.join(&target));
+        let expected = normalize(&self.releases_dir().join(&id));
+        (actual == expected && self.release(&id).is_some()).then_some(id)
     }
 
     /// The ids `rollback` went back from (Live does not offer them).
@@ -1000,6 +1004,21 @@ mod tests {
             Err(ReleaseError::Refused { .. })
         ));
         assert!(current.is_dir());
+
+        // A link whose spelling resembles a release path but escapes the
+        // store is not considered current.
+        let outside = t.store.root().join("outside/releases");
+        fs::create_dir_all(&outside).unwrap();
+        let escaped = outside.join(r.id());
+        fs::create_dir_all(&escaped).unwrap();
+        fs::copy(r.dir.join(MANIFEST_FILE), escaped.join(MANIFEST_FILE)).unwrap();
+        fs::remove_dir(&current).unwrap();
+        symlink(
+            Path::new("../outside/releases").join(r.id()).as_path(),
+            &current,
+        )
+        .unwrap();
+        assert_eq!(t.store.current(), None);
     }
 
     #[test]
