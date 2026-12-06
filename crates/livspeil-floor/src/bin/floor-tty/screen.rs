@@ -217,6 +217,9 @@ pub fn run(limit: Duration, connector: Option<String>) -> Result<String, String>
         output.send(ToSession::Present {
             screen: screen.serial,
             buffer,
+            // The validation pattern redraws the complete bar every frame.
+            // Omitting damage requests the backend's safe full-frame path.
+            damage: None,
         });
         Some(buffer)
     };
