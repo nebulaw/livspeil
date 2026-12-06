@@ -163,6 +163,7 @@ pub struct Summary {
     pub mean: f64,
     pub p50: f64,
     pub p95: f64,
+    pub p99: f64,
     pub max: f64,
 }
 // impl Display
