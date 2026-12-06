@@ -510,8 +510,12 @@ impl TestClient {
     pub fn set_geometry(&self, x: u32, y: u32, width: u32, height: u32);
     /// Commit pending surface state without attaching a new buffer.
     pub fn commit_surface_state(&self);
+    /// Request a frame callback and commit without attaching a new buffer.
+    pub fn request_frame(&self, qh: &QueueHandle<TestClient>);
     /// Change the root surface's buffer scale and commit it without a new buffer.
     pub fn set_buffer_scale(&self, scale: i32);
+    /// Change a surface's buffer scale without attaching a new buffer.
+    pub fn set_surface_buffer_scale(&self, surface: &wl_surface::WlSurface, scale: i32);
     /// Change an already-created viewport destination without attaching a new buffer.
     pub fn set_viewport_destination(&self, width: i32, height: i32) -> bool;
     /// Make a `linux-dmabuf-v1` buffer of one plane (`fd`, `stride`) of `width` by `height`, DRM `format` and `modifier`, attach it whole and commit.
