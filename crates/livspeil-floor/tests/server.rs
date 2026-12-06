@@ -938,6 +938,97 @@ fn n02b_c_gpu_root_and_gpu_child_release_as_one_frame() {
 }
 
 #[test]
+fn n02b_c_child_only_animation_keeps_the_root_content() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+
+    fx.show(window, 1);
+    let first = fx.take_frame(window);
+    assert_eq!(first.parts.len(), 2);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: first,
+    });
+
+    // Only the child commits a new buffer. The root is still the same
+    // complete-tree part and must remain Keep-owned in the replacement.
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 140);
+    let second = fx.take_frame(window);
+    assert_eq!(second.parts.len(), 2);
+    assert!(matches!(second.parts[0].content, SurfaceContent::Keep));
+    let SurfaceContent::Picture(picture) = &second.parts[1].content else {
+        panic!("child-only animation did not provide new SHM content");
+    };
+    assert_eq!(picture.pixels[0], 140);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: second,
+    });
+}
+
+#[test]
+fn n02b_c_child_buffer_type_transition_preserves_tree_ownership() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+    fx.show(window, 1);
+    let first = fx.take_frame(window);
+    assert_eq!(first.parts.len(), 2);
+    assert!(matches!(first.parts[0].content, SurfaceContent::Picture(_)));
+    assert!(matches!(first.parts[1].content, SurfaceContent::Picture(_)));
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: first,
+    });
+
+    // Replace the child SHM buffer with a DMA-BUF while retaining the root.
+    let plane = file(480 * 300 * 4);
+    let gpu_buffer = fx
+        .client
+        .attach_dmabuf_to(&qh, &child, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("child dmabuf buffer");
+    let gpu_id = wayland_client::Proxy::id(&gpu_buffer);
+    let second = fx.take_frame(window);
+    assert_eq!(second.parts.len(), 2);
+    assert!(matches!(second.parts[0].content, SurfaceContent::Keep));
+    assert!(matches!(second.parts[1].content, SurfaceContent::Buffer(_)));
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: second,
+    });
+    fx.until(|client| client.released.contains(&gpu_id));
+
+    // And replace it back with SHM. This catches stale GPU ownership being
+    // retained when a later complete tree no longer contains that buffer.
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 180);
+    let third = fx.take_frame(window);
+    assert_eq!(third.parts.len(), 2);
+    assert!(matches!(third.parts[0].content, SurfaceContent::Keep));
+    let SurfaceContent::Picture(picture) = &third.parts[1].content else {
+        panic!("SHM replacement after DMA-BUF was not emitted as a picture");
+    };
+    assert_eq!(picture.pixels[0], 180);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: third,
+    });
+}
+
+#[test]
 fn n02b_h_subsurface_dmabuf_commits_release_in_order() {
     let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
     let window = fx.opened();
