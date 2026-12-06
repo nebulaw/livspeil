@@ -507,6 +507,8 @@ impl TestClient {
     );
     /// Set the window geometry (the part of the surface that is the window), applied with the next commit.
     pub fn set_geometry(&self, x: u32, y: u32, width: u32, height: u32);
+    /// Commit pending surface state without attaching a new buffer.
+    pub fn commit_surface_state(&self);
     /// Make a `linux-dmabuf-v1` buffer of one plane (`fd`, `stride`) of `width` by `height`, DRM `format` and `modifier`, attach it whole and commit.
     pub fn attach_dmabuf(
         &mut self,
@@ -598,6 +600,12 @@ impl TestClient {
     pub fn move_subsurface(&self, child: &wl_surface::WlSurface, offset: (i32, i32));
     /// Place one mapped subsurface above a sibling without changing buffers.
     pub fn place_subsurface_above(
+        &self,
+        child: &wl_surface::WlSurface,
+        sibling: &wl_surface::WlSurface,
+    );
+    /// Place one mapped subsurface below a sibling without changing buffers.
+    pub fn place_subsurface_below(
         &self,
         child: &wl_surface::WlSurface,
         sibling: &wl_surface::WlSurface,
