@@ -114,14 +114,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    #[cfg(target_os = "linux")]
     log(args.session);
     if args.nested && !cfg!(target_os = "linux") {
-        eprintln!("livspeil-live: --nested needs Linux (it serves Wayland clients)");
+        tracing::error!("--nested needs Linux (it serves Wayland clients)");
         return ExitCode::from(2);
     }
     if args.session && !cfg!(target_os = "linux") {
-        eprintln!("livspeil-live: --session needs Linux (it takes the seat and DRM output)");
+        tracing::error!("--session needs Linux (it takes the seat and DRM output)");
         return ExitCode::from(2);
     }
     let mut app = App::new();
@@ -146,7 +145,7 @@ fn main() -> ExitCode {
         && !args.session
         && let Err(e) = live.launch(Launch::User, Box::new(Blank::new("Window 1")))
     {
-        eprintln!("livspeil-live: {e}");
+        tracing::error!(error = %e, "could not launch initial window");
     }
     let mode = if args.session {
         HostMode::Session
@@ -168,7 +167,7 @@ fn main() -> ExitCode {
         let seat = match seat_options(args.scale) {
             Ok(seat) => seat,
             Err(e) => {
-                eprintln!("livspeil-live: {e}");
+                tracing::error!(error = %e, "could not load session options");
                 return ExitCode::from(2);
             }
         };
@@ -182,7 +181,7 @@ fn main() -> ExitCode {
         ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("livspeil-live: {e}");
+                tracing::error!(error = %e, "session ended with an error");
                 ExitCode::FAILURE
             }
         };
@@ -194,10 +193,7 @@ fn main() -> ExitCode {
         std::env::var("LIVSPEIL_HUD").is_ok_and(|v| !matches!(v.as_str(), "" | "0" | "false"));
     let log_path = default_log_path("live-frames.log");
     if let Some(p) = &log_path {
-        eprintln!(
-            "livspeil-live: frame log: {} (F3 HUD, F4 dump)",
-            p.display()
-        );
+        tracing::info!(path = %p.display(), "frame log enabled (F3 HUD, F4 dump)");
     }
     let mut options = HostOptions::default()
         .title("Livspeil")
@@ -218,10 +214,10 @@ fn main() -> ExitCode {
     let restart = restart_hook();
     match &releases {
         Some(m) => {
-            eprintln!("livspeil-live: release {}", m.borrow().running().id);
+            tracing::info!(release = %m.borrow().running().id, "running release");
             releases::check(&mut app, mounted.toasts, m, args.nested, &restart);
         }
-        None => eprintln!("livspeil-live: not a release (the development tree)"),
+        None => tracing::info!("running development tree (not a release)"),
     }
     // Hot reload the desktop's rules and the UI's theme, motion and keymap,
     // and notice releases installed meanwhile.
@@ -233,7 +229,7 @@ fn main() -> ExitCode {
         watcher.watch(ui.join(KEYMAP_FILE), ConfigKind::Raw("keymap"));
     }
     if let Some(path) = rules_path() {
-        eprintln!("livspeil-live: window rules: {}", path.display());
+        tracing::info!(path = %path.display(), "watching window rules");
         watcher.watch(path, ConfigKind::Raw(RULES_TAG));
     }
     if let Some(m) = &releases {
@@ -257,7 +253,7 @@ fn main() -> ExitCode {
         return match nested(&app, mounted, &args.spawn, options) {
             Ok((options, children)) => finish(run(app, renderer, options), children),
             Err(e) => {
-                eprintln!("livspeil-live: {e}");
+                tracing::error!(error = %e, "nested mode ended with an error");
                 ExitCode::FAILURE
             }
         };
@@ -282,13 +278,10 @@ fn restart_hook() -> releases::Restart {
             let err = std::process::Command::new(&live)
                 .args(std::env::args_os().skip(1))
                 .exec();
-            eprintln!(
-                "livspeil-live: cannot restart into {}: {err}",
-                live.display()
-            );
+            tracing::error!(path = %live.display(), error = %err, "cannot restart into release");
         }
         #[cfg(not(unix))]
-        eprintln!("livspeil-live: restart into {} by hand", live.display());
+        tracing::warn!(path = %live.display(), "restart into release by hand");
     })
 }
 
@@ -297,7 +290,7 @@ fn finish<C>(result: Result<(), livspeil_ui_host_winit::HostError>, children: C)
     let code = match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("livspeil-live: {e}");
+            tracing::error!(error = %e, "Live host ended with an error");
             ExitCode::FAILURE
         }
     };
@@ -319,9 +312,8 @@ fn seat_options(scale: Option<Option<f32>>) -> Result<livspeil_live::seat::SeatO
     Ok(seat)
 }
 
-/// The Floor's log on stderr, as `RUST_LOG` says, else warnings (and,
-/// on the seat, what it does: devices, the screen, the seat pausing).
-#[cfg(target_os = "linux")]
+/// Configure the process log on stderr, as `RUST_LOG` says, else warnings
+/// (and, on the session, what the seat, screen and devices are doing).
 fn log(session: bool) {
     use tracing_subscriber::EnvFilter;
     let filter = EnvFilter::try_from_default_env()
