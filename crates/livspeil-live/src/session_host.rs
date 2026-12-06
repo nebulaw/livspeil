@@ -43,9 +43,9 @@
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use livspeil_floor::session::{Frame, FromSession, SessionOutput, ToSession};
+use livspeil_floor::session::{DamageRect, Frame, FromSession, SessionOutput, ToSession};
 use livspeil_ui_core::{
-    App, DamageHistory, DamageTracker, EntityId, FrameScheduler, Model, PointerGrab,
+    App, Damage, DamageHistory, DamageTracker, EntityId, FrameScheduler, Model, PointerGrab,
     covering_surface,
 };
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource, wgpu};
@@ -323,8 +323,9 @@ pub fn run<R: SceneRenderer>(
             // Nothing visible changed: the screen keeps what it shows.
             continue;
         }
+        let output_damage = physical_damage(&damage, st.scale, screen.size());
         let drawn = screen
-            .render(&gpu.context.queue, st.scale, |target| {
+            .render_damaged(&gpu.context.queue, st.scale, output_damage, |target| {
                 let mut source = |request| pictures.picture(&mut app, request);
                 renderer
                     .render_damaged(&gpu.context, target, &frame.scene, &mut source, &damage)
@@ -346,6 +347,33 @@ pub fn run<R: SceneRenderer>(
                 .map_err(|e| format!("GPU polling failed: {e}"))?;
         }
     }
+}
+
+/// Convert logical UI damage into clipped physical-pixel rectangles for DRM.
+/// Full damage remains `None`, covering scale and viewport changes safely.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn physical_damage(damage: &Damage, scale: f32, size: (u32, u32)) -> Option<Vec<DamageRect>> {
+    let Damage::Rects(rects) = damage else {
+        return None;
+    };
+    let max_x = size.0.min(i32::MAX as u32) as f32;
+    let max_y = size.1.min(i32::MAX as u32) as f32;
+    let mut output = Vec::with_capacity(rects.len());
+    for rect in rects {
+        let x1 = (rect.x * scale).floor().clamp(0.0, max_x) as i32;
+        let y1 = (rect.y * scale).floor().clamp(0.0, max_y) as i32;
+        let x2 = ((rect.x + rect.width) * scale).ceil().clamp(0.0, max_x) as i32;
+        let y2 = ((rect.y + rect.height) * scale).ceil().clamp(0.0, max_y) as i32;
+        if x2 > x1 && y2 > y1 {
+            output.push(DamageRect {
+                x: x1,
+                y: y1,
+                width: (x2 - x1) as u32,
+                height: (y2 - y1) as u32,
+            });
+        }
+    }
+    Some(output)
 }
 
 /// What the loop keeps between frames.
@@ -619,5 +647,20 @@ mod tests {
             livspeil_floor::session::Acceleration::Flat
         );
         assert!(sent.touchpad.natural_scroll && !sent.mouse.natural_scroll);
+    }
+
+    #[test]
+    fn physical_damage_rounds_out_and_clips_to_the_screen() {
+        let damage = Damage::Rects(vec![livspeil_ui_layout::Rect::new(-1.0, 1.25, 3.1, 2.1)]);
+        assert_eq!(
+            physical_damage(&damage, 2.0, (4, 5)),
+            Some(vec![DamageRect {
+                x: 0,
+                y: 2,
+                width: 4,
+                height: 3,
+            }])
+        );
+        assert_eq!(physical_damage(&Damage::Full, 2.0, (4, 5)), None);
     }
 }

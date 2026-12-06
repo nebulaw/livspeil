@@ -138,12 +138,16 @@ the internal `FromSession`/`ToSession` messages:
 
 ```text
 Floor:  Gpu -> Screen -> Shown/Free, input, pause/resume
-Live:   Targets -> Present -> Shutdown
+Live:   Targets -> Present(damage) -> Shutdown
 ```
 
 `Targets` tells the Floor which render-target layouts Live can import.
 `Screen` lends GBM/DMA-BUF buffers. Live renders into one held buffer and
-sends `Present` only after its GPU work completes. DRM reports the vblank as
+sends `Present` only after its GPU work completes, including conservative
+physical-pixel damage when only part of the desktop changed. The Floor turns
+that damage into DRM `FB_DAMAGE_CLIPS` for normal Live flips; full damage is
+used for first frames, scale changes and other invalidated targets. Direct
+scanout and modeset commits remain full-frame. DRM reports the vblank as
 `Shown`, and the replaced buffer returns as `Free`. While the seat is paused,
 all buffers return to Live and no modeset or flip is attempted.
 

@@ -22,7 +22,7 @@ use smithay::backend::allocator::{Fourcc, Modifier};
 use smithay::backend::drm::gbm::{GbmFramebuffer, framebuffer_from_bo, framebuffer_from_dmabuf};
 use smithay::backend::drm::{
     DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode, DrmSurface,
-    NodeType, PlaneConfig, PlaneState, VrrSupport,
+    NodeType, PlaneConfig, PlaneDamageClips, PlaneState, VrrSupport,
 };
 use smithay::backend::libinput::LibinputInputBackend;
 use smithay::backend::session::libseat::LibSeatSession;
@@ -654,12 +654,16 @@ impl Output {
                 render_node,
                 layouts,
             } => self.targets(render_node, &layouts),
-            ToSession::Present { screen, buffer } => {
+            ToSession::Present {
+                screen,
+                buffer,
+                damage,
+            } => {
                 let Some(s) = self.screen.as_mut().filter(|s| s.serial == screen) else {
                     tracing::debug!("present of screen {screen}, not the current one");
                     return;
                 };
-                match s.flips.present(buffer) {
+                match s.flips.present_with_damage(buffer, damage) {
                     Ok(steps) => self.steps(steps, None),
                     Err(e) => tracing::warn!("Live presented buffer {} it does not hold", e.0),
                 }
@@ -978,13 +982,14 @@ impl Output {
     }
 
     fn plane_state<'a>(&self, buffer: &Scanout) -> PlaneState<'a> {
-        self.primary_state(*buffer.fb.as_ref())
+        self.primary_state(*buffer.fb.as_ref(), None)
     }
 
     /// The primary plane showing framebuffer `fb`, the screen's size.
     fn primary_state<'a>(
         &self,
         fb: smithay::reexports::drm::control::framebuffer::Handle,
+        damage: Option<&'a PlaneDamageClips>,
     ) -> PlaneState<'a> {
         let (w, h) = self.size;
         let (wi, hi) = (
@@ -998,7 +1003,7 @@ impl Output {
                 dst: Rectangle::<i32, Physical>::from_size(Size::from((wi, hi))),
                 transform: Transform::Normal,
                 alpha: 1.0,
-                damage_clips: None,
+                damage_clips: damage.map(PlaneDamageClips::blob),
                 fb,
                 fence: None,
             }),
@@ -1052,7 +1057,7 @@ impl Output {
                         }
                         continue;
                     };
-                    let planes = std::iter::once(self.primary_state(fb))
+                    let planes = std::iter::once(self.primary_state(fb, None))
                         .chain(self.cursor.as_ref().map(Cursor::state));
                     let done = if modeset {
                         self.surface.commit(planes, true)
@@ -1076,13 +1081,44 @@ impl Output {
                         time,
                     });
                 }
-                Step::Flip { buffer, modeset } => {
+                Step::Flip {
+                    buffer,
+                    modeset,
+                    damage,
+                } => {
                     let Some(scanout) = screen.buffers.get(buffer) else {
                         continue;
                     };
+                    let damage_clips = (!modeset).then_some(damage).flatten().and_then(|rects| {
+                        let (w, h) = self.size;
+                        let src = Rectangle::from_size(Size::from((f64::from(w), f64::from(h))));
+                        let dst = Rectangle::<i32, Physical>::from_size(Size::from((
+                            i32::try_from(w).unwrap_or(i32::MAX),
+                            i32::try_from(h).unwrap_or(i32::MAX),
+                        )));
+                        PlaneDamageClips::from_damage(
+                            &self.drm_fd,
+                            src,
+                            dst,
+                            rects.into_iter().map(|r| {
+                                Rectangle::<i32, Physical>::new(
+                                    (r.x, r.y).into(),
+                                    (
+                                        i32::try_from(r.width).unwrap_or(i32::MAX),
+                                        i32::try_from(r.height).unwrap_or(i32::MAX),
+                                    )
+                                        .into(),
+                                )
+                            }),
+                        )
+                        .ok()
+                        .flatten()
+                    });
                     // Every flip carries the cursor as it is.
-                    let planes = std::iter::once(self.plane_state(scanout))
-                        .chain(self.cursor.as_ref().map(Cursor::state));
+                    let planes = std::iter::once(
+                        self.primary_state(*scanout.fb.as_ref(), damage_clips.as_ref()),
+                    )
+                    .chain(self.cursor.as_ref().map(Cursor::state));
                     let done = if modeset {
                         self.surface.commit(planes, true)
                     } else {

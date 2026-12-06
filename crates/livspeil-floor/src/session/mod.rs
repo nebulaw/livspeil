@@ -188,6 +188,19 @@ pub struct Screen {
     pub buffers: Vec<DmabufPlane>,
 }
 
+/// A damaged rectangle in physical screen pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DamageRect {
+    /// Left edge.
+    pub x: i32,
+    /// Top edge.
+    pub y: i32,
+    /// Width, never zero.
+    pub width: u32,
+    /// Height, never zero.
+    pub height: u32,
+}
+
 /// What Live tells the Floor about the screen.
 #[derive(Debug)]
 pub enum ToSession {
@@ -207,6 +220,8 @@ pub enum ToSession {
         screen: u64,
         /// The buffer.
         buffer: usize,
+        /// Damage in physical pixels. `None` means the whole buffer.
+        damage: Option<Vec<DamageRect>>,
     },
     /// Show client buffer `id` as it is, the whole screen, in place of
     /// a frame of Live's (direct scanout): presented as
@@ -438,7 +453,7 @@ pub enum Held {
 }
 
 /// What the Floor does next, from [`Flips`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
     /// Put `buffer` on the screen: a page flip, or a commit that sets the
     /// mode when `modeset`.
@@ -447,6 +462,8 @@ pub enum Step {
         buffer: usize,
         /// Set the mode with it.
         modeset: bool,
+        /// Damage in physical pixels. `None` means the whole buffer.
+        damage: Option<Vec<DamageRect>>,
     },
     /// `buffer` is Live's again: tell Live.
     Free(usize),
@@ -499,8 +516,8 @@ pub enum Frame {
 #[derive(Clone, Debug)]
 pub struct Flips {
     count: usize,
-    ready: Option<Frame>,
-    flipping: Option<Frame>,
+    ready: Option<PendingFrame>,
+    flipping: Option<PendingFrame>,
     shown: Option<Frame>,
     active: bool,
     modeset: bool,
@@ -508,6 +525,12 @@ pub struct Flips {
     cursor: bool,
     /// The cursor changed since the last commit that carried it.
     cursor_dirty: bool,
+}
+
+#[derive(Clone, Debug)]
+struct PendingFrame {
+    frame: Frame,
+    damage: Option<Vec<DamageRect>>,
 }
 
 /// [`Flips::present`] of a buffer Live does not hold.
@@ -519,6 +542,10 @@ fn free(frame: Frame) -> Step {
         Frame::Buffer(b) => Step::Free(b),
         Frame::Client(id) => Step::FreeClient(id),
     }
+}
+
+fn free_pending(frame: PendingFrame) -> Step {
+    free(frame.frame)
 }
 
 fn shown(frame: Frame) -> Step {
@@ -550,12 +577,12 @@ impl Flips {
         if buffer >= self.count {
             return None;
         }
-        let b = Some(Frame::Buffer(buffer));
-        Some(if self.ready == b {
+        let b = Frame::Buffer(buffer);
+        Some(if self.ready.as_ref().is_some_and(|f| f.frame == b) {
             Held::Ready
-        } else if self.flipping == b {
+        } else if self.flipping.as_ref().is_some_and(|f| f.frame == b) {
             Held::Flipping
-        } else if self.shown == b {
+        } else if self.shown == Some(b) {
             Held::Shown
         } else {
             Held::Live
@@ -566,8 +593,10 @@ impl Flips {
     /// keeps its framebuffer while it does.
     #[must_use]
     pub fn uses_client(&self, id: u64) -> bool {
-        let c = Some(Frame::Client(id));
-        self.ready == c || self.flipping == c || self.shown == c
+        let c = Frame::Client(id);
+        self.ready.as_ref().is_some_and(|f| f.frame == c)
+            || self.flipping.as_ref().is_some_and(|f| f.frame == c)
+            || self.shown == Some(c)
     }
 
     /// Whether the session is active (not paused).
@@ -581,13 +610,20 @@ impl Flips {
         self.cursor || self.flipping.is_some()
     }
 
-    fn start(&mut self, frame: Frame) -> Step {
-        self.flipping = Some(frame);
+    fn start(&mut self, pending: PendingFrame) -> Step {
+        let frame = pending.frame;
+        let damage = pending.damage.clone();
+        self.flipping = Some(pending);
         // The flip carries the cursor as it is.
         self.cursor_dirty = false;
         let modeset = std::mem::take(&mut self.modeset);
+        let damage = (!modeset).then_some(damage).flatten();
         match frame {
-            Frame::Buffer(buffer) => Step::Flip { buffer, modeset },
+            Frame::Buffer(buffer) => Step::Flip {
+                buffer,
+                modeset,
+                damage,
+            },
             Frame::Client(id) => Step::FlipClient { id, modeset },
         }
     }
@@ -628,15 +664,16 @@ impl Flips {
         self.next().into_iter().collect()
     }
 
-    fn present_frame(&mut self, frame: Frame) -> Vec<Step> {
+    fn present_frame(&mut self, frame: Frame, damage: Option<Vec<DamageRect>>) -> Vec<Step> {
+        let pending = PendingFrame { frame, damage };
         if !self.active {
-            return vec![free(frame)];
+            return vec![free_pending(pending)];
         }
         if self.busy() {
-            let old = self.ready.replace(frame);
-            return old.map(free).into_iter().collect();
+            let old = self.ready.replace(pending);
+            return old.map(free_pending).into_iter().collect();
         }
-        vec![self.start(frame)]
+        vec![self.start(pending)]
     }
 
     /// Live presents `buffer`. While paused it goes straight back to
@@ -647,10 +684,20 @@ impl Flips {
     /// When Live does not hold `buffer` (it is not one, or Live presented
     /// it already): nothing changes.
     pub fn present(&mut self, buffer: usize) -> Result<Vec<Step>, NotLive> {
+        self.present_with_damage(buffer, None)
+    }
+
+    /// Live presents `buffer` with the physical rectangles changed since its
+    /// previous contents. `None` means the whole buffer changed.
+    pub fn present_with_damage(
+        &mut self,
+        buffer: usize,
+        damage: Option<Vec<DamageRect>>,
+    ) -> Result<Vec<Step>, NotLive> {
         if self.held(buffer) != Some(Held::Live) {
             return Err(NotLive(buffer));
         }
-        Ok(self.present_frame(Frame::Buffer(buffer)))
+        Ok(self.present_frame(Frame::Buffer(buffer), damage))
     }
 
     /// Live presents client buffer `id` to be shown as it is: as
@@ -660,7 +707,7 @@ impl Flips {
         if self.uses_client(id) {
             return Vec::new();
         }
-        self.present_frame(Frame::Client(id))
+        self.present_frame(Frame::Client(id), None)
     }
 
     /// The commit in flight ended (its vblank came). A flip's frame is
@@ -673,8 +720,13 @@ impl Flips {
             }
             return Vec::new();
         };
-        let mut steps: Vec<Step> = self.shown.replace(new).map(free).into_iter().collect();
-        steps.push(shown(new));
+        let mut steps: Vec<Step> = self
+            .shown
+            .replace(new.frame)
+            .map(free)
+            .into_iter()
+            .collect();
+        steps.push(shown(new.frame));
         steps.extend(self.next());
         steps
     }
@@ -695,7 +747,7 @@ impl Flips {
     }
 
     fn failed_frame(&mut self, frame: Frame, modeset: bool) -> Vec<Step> {
-        if self.flipping != Some(frame) {
+        if self.flipping.as_ref().map(|f| f.frame) != Some(frame) {
             return Vec::new();
         }
         self.flipping = None;
@@ -716,7 +768,11 @@ impl Flips {
         // The modeset after the pause carries the cursor.
         self.cursor = false;
         self.cursor_dirty = false;
-        let mut frames = [self.shown.take(), self.flipping.take(), self.ready.take()];
+        let pending = [self.flipping.take(), self.ready.take()];
+        let mut frames = [self.shown.take(), None, None];
+        for (slot, pending) in frames[1..].iter_mut().zip(pending) {
+            *slot = pending.map(|p| p.frame);
+        }
         frames.sort_by_key(|f| match f {
             Some(Frame::Buffer(b)) => (0, *b as u64),
             Some(Frame::Client(id)) => (1, *id),
@@ -872,7 +928,8 @@ mod tests {
             f.present(0),
             Ok(vec![Step::Flip {
                 buffer: 0,
-                modeset: true
+                modeset: true,
+                damage: None,
             }])
         );
         // Presented twice, or a buffer that is not one: refused.
@@ -883,7 +940,8 @@ mod tests {
             f.present(1),
             Ok(vec![Step::Flip {
                 buffer: 1,
-                modeset: false
+                modeset: false,
+                damage: None,
             }])
         );
         // The vblank shows 1 and gives 0 back.
@@ -908,11 +966,53 @@ mod tests {
                 Step::Shown(0),
                 Step::Flip {
                     buffer: 2,
-                    modeset: false
+                    modeset: false,
+                    damage: None,
                 }
             ]
         );
         assert_eq!(f.flipped(), vec![Step::Free(0), Step::Shown(2)]);
+    }
+
+    #[test]
+    fn a_replaced_frame_keeps_only_the_new_damage() {
+        let mut f = Flips::new(3);
+        let first = vec![DamageRect {
+            x: 1,
+            y: 2,
+            width: 3,
+            height: 4,
+        }];
+        let newest = vec![DamageRect {
+            x: 10,
+            y: 20,
+            width: 30,
+            height: 40,
+        }];
+        assert_eq!(
+            f.present_with_damage(0, Some(first.clone())),
+            Ok(vec![Step::Flip {
+                buffer: 0,
+                modeset: true,
+                damage: None,
+            }])
+        );
+        assert_eq!(f.present_with_damage(1, Some(first.clone())), Ok(vec![]));
+        assert_eq!(
+            f.present_with_damage(2, Some(newest.clone())),
+            Ok(vec![Step::Free(1)])
+        );
+        assert_eq!(
+            f.flipped(),
+            vec![
+                Step::Shown(0),
+                Step::Flip {
+                    buffer: 2,
+                    modeset: false,
+                    damage: Some(newest),
+                },
+            ]
+        );
     }
 
     #[test]
@@ -926,7 +1026,8 @@ mod tests {
                 Step::Free(0),
                 Step::Flip {
                     buffer: 1,
-                    modeset: true
+                    modeset: true,
+                    damage: None,
                 }
             ]
         );
@@ -957,7 +1058,8 @@ mod tests {
             f.present(2),
             Ok(vec![Step::Flip {
                 buffer: 2,
-                modeset: true
+                modeset: true,
+                damage: None,
             }])
         );
     }
@@ -972,7 +1074,8 @@ mod tests {
             f.present(0).unwrap(),
             vec![Flip {
                 buffer: 0,
-                modeset: true
+                modeset: true,
+                damage: None,
             }]
         );
         // A change during a flip waits; the flip ending sends it.
@@ -985,7 +1088,8 @@ mod tests {
             f.flipped(),
             vec![Flip {
                 buffer: 1,
-                modeset: false
+                modeset: false,
+                damage: None,
             }]
         );
         // A change while a frame waits goes with that frame, not alone.
@@ -998,7 +1102,8 @@ mod tests {
                 Shown(1),
                 Flip {
                     buffer: 2,
-                    modeset: false
+                    modeset: false,
+                    damage: None,
                 }
             ]
         );
@@ -1020,7 +1125,8 @@ mod tests {
             f.present(0).unwrap(),
             vec![Flip {
                 buffer: 0,
-                modeset: true
+                modeset: true,
+                damage: None,
             }]
         );
         assert_eq!(f.flipped(), vec![Shown(0)]);
@@ -1034,7 +1140,8 @@ mod tests {
             f.present(0).unwrap(),
             vec![Flip {
                 buffer: 0,
-                modeset: true
+                modeset: true,
+                damage: None,
             }]
         );
         assert_eq!(f.flipped(), vec![Shown(0)]);
@@ -1089,7 +1196,8 @@ mod tests {
                 Refused(10),
                 Flip {
                     buffer: 1,
-                    modeset: false
+                    modeset: false,
+                    damage: None,
                 }
             ]
         );

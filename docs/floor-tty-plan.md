@@ -112,8 +112,10 @@ next present sets the mode again) and a key returns to the text console.
 - Real-seat acceptance of the output path, direct scanout, cursor plane and
   VRR behavior (the implementations and headless tests are in place; the
   owner's TTY run remains the evidence needed for release readiness).
-- Overlay-plane assignment, output damage on the DRM commit, tearing control
-  and gamma (hub, "Later").
+- Overlay-plane assignment, tearing control and gamma (hub, "Later"). Output
+  damage is now propagated from Live's damage history to the DRM
+  `FB_DAMAGE_CLIPS` property; real-driver acceptance remains part of the TTY
+  run.
 - Live's GPU work is waited for on the CPU (`on_submitted_work_done`);
   giving the flip a fence (`IN_FENCE_FD`) instead is later.
 - Queue family ownership: a render target is not released to
