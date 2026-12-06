@@ -523,6 +523,10 @@ fn probe(name: &str, program: &str, args: &[&str], extra: &[(&str, &str)]) {
         &held,
         &wire,
     );
+    // Release the Vulkan device, queue and nested server before the next
+    // serialized probe creates its own device. This keeps cross-probe
+    // teardown deterministic on drivers that retain global queue state.
+    drop(fx);
 }
 
 /// What the app's `WAYLAND_DEBUG=client` log says.
