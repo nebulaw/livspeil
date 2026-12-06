@@ -74,6 +74,8 @@ const IDLE: Duration = Duration::from_millis(500);
 pub struct Pacing {
     /// A frame was presented and its vblank not seen yet.
     in_flight: bool,
+    /// The screen generation whose events may release `in_flight`.
+    screen: Option<u64>,
 }
 
 impl Pacing {
@@ -93,15 +95,22 @@ impl Pacing {
     /// or the seat paused or came back: the next frame may go. A `Free` for a
     /// superseded queued frame does not mean the vblank completed.
     pub fn message(&mut self, message: &FromSession) {
-        if matches!(
-            message,
-            FromSession::Screen(_)
-                | FromSession::Shown { .. }
-                | FromSession::Refused { .. }
-                | FromSession::Paused
-                | FromSession::Resumed
-        ) {
-            self.in_flight = false;
+        match message {
+            FromSession::Screen(screen)
+                if self.screen.is_none_or(|current| screen.serial > current) =>
+            {
+                self.screen = Some(screen.serial);
+                self.in_flight = false;
+            }
+            FromSession::Shown { screen, .. } | FromSession::Refused { screen, .. }
+                if self.screen == Some(*screen) =>
+            {
+                self.in_flight = false;
+            }
+            FromSession::Paused | FromSession::Resumed => {
+                self.in_flight = false;
+            }
+            _ => {}
         }
     }
 }
@@ -422,6 +431,15 @@ impl State {
                 *gpu = Some(selected);
             }
             FromSession::Screen(screen_info) => {
+                let current_serial = screen.as_ref().map(SessionScreen::serial);
+                if current_serial.is_some_and(|current| screen_info.serial <= current) {
+                    tracing::debug!(
+                        screen = screen_info.serial,
+                        current = current_serial,
+                        "ignoring stale session screen"
+                    );
+                    return Ok(());
+                }
                 let selected = gpu.as_ref().ok_or("Floor sent a screen before its GPU")?;
                 // The desktop is laid out in logical pixels: the screen's
                 // over its scale. The apps hear of the scale through the
@@ -519,10 +537,26 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use livspeil_floor::session::Screen;
+
+    fn screen(serial: u64) -> Screen {
+        Screen {
+            serial,
+            connector: "test".to_owned(),
+            size: (1280, 800),
+            size_mm: None,
+            refresh_mhz: 60_000,
+            cursor: None,
+            format: 0,
+            modifier: 0,
+            buffers: Vec::new(),
+        }
+    }
 
     #[test]
     fn one_frame_on_its_way_at_most_and_only_when_needed() {
         let mut p = Pacing::default();
+        p.message(&FromSession::Screen(screen(1)));
         assert!(!p.may_draw(false, true), "nothing to draw");
         assert!(!p.may_draw(true, false), "no buffer");
         assert!(p.may_draw(true, true));
@@ -543,6 +577,31 @@ mod tests {
         assert!(!p.may_draw(true, true), "a queued release is not a vblank");
         p.message(&FromSession::Paused);
         assert!(p.may_draw(true, true), "a pause frees it");
+    }
+
+    #[test]
+    fn stale_screen_events_cannot_release_new_screen_pacing() {
+        let mut p = Pacing::default();
+        p.message(&FromSession::Screen(screen(1)));
+        p.presented();
+        p.message(&FromSession::Screen(screen(2)));
+        assert!(p.may_draw(true, true), "the new screen starts clean");
+
+        p.presented();
+        p.message(&FromSession::Shown {
+            screen: 1,
+            frame: Frame::Buffer(0),
+            sequence: 1,
+            time: None,
+        });
+        assert!(!p.may_draw(true, true), "an old vblank is ignored");
+        p.message(&FromSession::Shown {
+            screen: 2,
+            frame: Frame::Buffer(0),
+            sequence: 2,
+            time: None,
+        });
+        assert!(p.may_draw(true, true), "the current vblank releases it");
     }
 
     #[test]
