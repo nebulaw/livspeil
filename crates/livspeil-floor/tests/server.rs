@@ -521,6 +521,34 @@ fn n02b_b_nested_subsurface_offsets_accumulate_in_painter_order() {
 }
 
 #[test]
+fn n02b_o_state_only_geometry_commit_rebases_child_offsets() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+    fx.show(window, 1);
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts[1].offset, (24, 18));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+
+    // Geometry is double-buffered and may be committed without attaching a
+    // buffer. The child picture remains Keep-owned, but its visible origin
+    // must be normalized against the new root geometry.
+    fx.client.set_geometry(20, 12, 440, 276);
+    fx.client.commit_surface_state();
+    let frame = fx.take_frame(window);
+    assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
+    assert!(matches!(frame.parts[1].content, SurfaceContent::Keep));
+    assert_eq!(frame.parts[1].offset, (4, 6));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+#[test]
 fn n02b_i_large_negative_subsurface_geometry_is_preserved() {
     let mut fx = fx();
     let window = fx.opened();
