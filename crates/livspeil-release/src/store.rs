@@ -342,16 +342,7 @@ impl Store {
             });
         }
         let link = self.root.join(CURRENT_LINK);
-        match fs::symlink_metadata(&link) {
-            Ok(m) if !m.file_type().is_symlink() => {
-                return Err(ReleaseError::Refused {
-                    path: link,
-                    why: "is not a link: the store's `current` must be one; move it away".into(),
-                });
-            }
-            Err(e) if e.kind() != ErrorKind::NotFound => return Err(io(&link)(e)),
-            _ => {}
-        }
+        validate_current_target(&link)?;
         let from = self.current();
         let tmp = self.root.join(format!(
             ".{CURRENT_LINK}.{}-{}.tmp",
@@ -529,6 +520,8 @@ impl Store {
         let _lock = self.lock()?;
         let releases = self.releases_dir();
         fs::create_dir_all(&releases).map_err(io(&releases))?;
+        validate_atomic_target(&self.newest_file())?;
+        validate_current_target(&self.root.join(CURRENT_LINK))?;
         let dir = releases.join(&id);
         if fs::symlink_metadata(&dir).is_ok() {
             return Err(ReleaseError::Exists(id));
@@ -719,6 +712,7 @@ fn atomic_temp_path(path: &Path) -> PathBuf {
 }
 
 fn write_atomic_at(path: &Path, text: &str, tmp: &Path) -> Result<(), ReleaseError> {
+    validate_atomic_target(path)?;
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -738,6 +732,36 @@ fn write_atomic_at(path: &Path, text: &str, tmp: &Path) -> Result<(), ReleaseErr
         io(path)(e)
     })?;
     sync_parent(path)
+}
+
+/// An atomic rename never follows a target symlink, but replacing an object
+/// that is not one of the store's regular metadata files would still be an
+/// unsafe surprise. Validate before staging so callers fail before a release
+/// publication has made progress.
+fn validate_atomic_target(path: &Path) -> Result<(), ReleaseError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_file() => Ok(()),
+        Ok(_) => Err(ReleaseError::Refused {
+            path: path.to_owned(),
+            why: "is not a regular metadata file; move it away".into(),
+        }),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io(path)(error)),
+    }
+}
+
+/// `current` is a symlink slot, unlike the text metadata files. A real file
+/// or directory in its place is never ours to replace.
+fn validate_current_target(path: &Path) -> Result<(), ReleaseError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Ok(()),
+        Ok(_) => Err(ReleaseError::Refused {
+            path: path.to_owned(),
+            why: "is not a link; the store's `current` must be one; move it away".into(),
+        }),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io(path)(error)),
+    }
 }
 
 /// Persist a directory entry after an atomic rename. Linux and the other
@@ -1375,5 +1399,27 @@ mod tests {
         let error = remove_our_link(&path).expect_err("ENOTDIR must be reported");
         assert!(matches!(error, ReleaseError::Io { path: error_path, .. } if error_path == path));
         assert_eq!(fs::read_to_string(parent).unwrap(), "owner data");
+    }
+
+    #[test]
+    fn metadata_substitution_is_refused_before_release_publication() {
+        let f = Fx::new("metadata-substitution");
+        let newest = f.store.newest_file();
+        fs::create_dir_all(&newest).unwrap();
+
+        let result = f.install("21:40", "6472ce2a");
+        assert!(matches!(result, Err(ReleaseError::Refused { path, .. }) if path == newest));
+        assert!(f.store.releases().is_empty());
+        assert!(newest.is_dir());
+
+        fs::remove_dir(&newest).unwrap();
+        let outside = f.t.0.join("outside-newest");
+        fs::write(&outside, "owner data").unwrap();
+        symlink(&outside, &newest).unwrap();
+
+        let result = f.install("21:40", "1234abcd");
+        assert!(matches!(result, Err(ReleaseError::Refused { path, .. }) if path == newest));
+        assert!(f.store.releases().is_empty());
+        assert_eq!(fs::read_to_string(outside).unwrap(), "owner data");
     }
 }
