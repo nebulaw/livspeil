@@ -436,6 +436,11 @@ impl Nested {
             }
             FromFloor::Closed(window) => {
                 self.store.borrow_mut().remove(window);
+                // The desktop may otherwise be visually unchanged (in
+                // particular when this was the last client window). A
+                // frame gives the host's surface source a chance to run
+                // its maintenance hook and release closed-window state.
+                app.request_frame();
                 if let Some((_, id)) = self.overlays.remove(&window) {
                     self.live.update(app, |l, cx| {
                         l.remove_overlay(id, window.0);
