@@ -411,6 +411,22 @@ fn n02b_m_xdg_popup_grab_routes_pointer_and_dismisses_on_leave() {
 }
 
 #[test]
+fn n02b_n_xdg_popup_grab_rejects_an_untrusted_serial() {
+    let mut fx = fx();
+    fx.opened();
+    fx.until(TestClient::has_seat);
+    let qh = fx.queue.handle();
+    fx.client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+
+    // No pointer press produced this serial. The server must not let an
+    // arbitrary client claim a grab, even before the popup is mapped.
+    assert!(fx.client.grab_popup(u32::MAX));
+    fx.until(|client| client.popup_done);
+}
+
+#[test]
 fn n02b_f_synchronized_children_publish_with_the_parent_commit() {
     let mut fx = fx();
     let window = fx.opened();
