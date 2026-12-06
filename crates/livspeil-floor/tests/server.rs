@@ -422,10 +422,8 @@ fn n02b_e_returned_frame_cannot_release_another_windows_dmabuf() {
         other_queue
             .roundtrip(&mut other)
             .expect("second client roundtrip");
-        if let Ok(message) = fx.rx.recv_timeout(Duration::from_secs(1)) {
-            if let FromFloor::Opened { window, .. } = message {
-                break window;
-            }
+        if let Ok(FromFloor::Opened { window, .. }) = fx.rx.recv_timeout(Duration::from_secs(1)) {
+            break window;
         }
     };
 
