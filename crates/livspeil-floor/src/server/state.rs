@@ -142,6 +142,11 @@ const ANSWER_WAIT: Duration = Duration::from_millis(100);
 /// commit is never released merely to make room for a newer one.
 const MAX_HELD: usize = 16;
 
+/// Maximum number of subsurfaces and popups included in one scene snapshot.
+/// The protocol state remains owned by Smithay; this bounds work and detached
+/// snapshot memory when an untrusted client creates an unusually wide tree.
+const MAX_SURFACE_TREE_NODES: usize = 4096;
+
 /// Commits of one client waiting on an acquire point. Each costs an
 /// eventfd and a source in the loop, so a client that sets points it
 /// never signals is cut off past this many.
@@ -859,10 +864,19 @@ fn collect_surface_tree(
     tree: &mut Vec<(WlSurface, (i32, i32))>,
 ) {
     let mut pending = vec![(surface.clone(), offset)];
+    let mut truncated = false;
     while let Some((surface, offset)) = pending.pop() {
+        if tree.len() >= MAX_SURFACE_TREE_NODES {
+            truncated = true;
+            break;
+        }
         tree.push((surface.clone(), offset));
         let children = get_children(&surface);
         for child in children.into_iter().rev() {
+            if tree.len().saturating_add(pending.len()) >= MAX_SURFACE_TREE_NODES {
+                truncated = true;
+                break;
+            }
             let location = with_states(&child, |states| {
                 states
                     .cached_state
@@ -870,8 +884,20 @@ fn collect_surface_tree(
                     .current()
                     .location
             });
-            pending.push((child, (offset.0 + location.x, offset.1 + location.y)));
+            pending.push((
+                child,
+                (
+                    offset.0.saturating_add(location.x),
+                    offset.1.saturating_add(location.y),
+                ),
+            ));
         }
+    }
+    if truncated {
+        tracing::warn!(
+            limit = MAX_SURFACE_TREE_NODES,
+            "floor: surface tree snapshot truncated"
+        );
     }
 }
 
@@ -879,13 +905,23 @@ fn collect_surface_tree(
 /// separate shell roles rather than subsurfaces, so Smithay's surface-tree
 /// traversal intentionally does not visit them.
 fn collect_popups(window: &Window, tree: &mut Vec<(WlSurface, (i32, i32))>) {
+    let room = MAX_SURFACE_TREE_NODES.saturating_sub(tree.len());
+    let mut mapped = window
+        .popups
+        .iter()
+        .filter(|popup| popup.surface.alive() && popup.mapped);
     tree.extend(
-        window
-            .popups
-            .iter()
-            .filter(|popup| popup.surface.alive() && popup.mapped)
+        mapped
+            .by_ref()
+            .take(room)
             .map(|popup| (popup.surface.wl_surface().clone(), popup.offset)),
     );
+    if mapped.next().is_some() {
+        tracing::warn!(
+            limit = MAX_SURFACE_TREE_NODES,
+            "floor: popup snapshot truncated"
+        );
+    }
 }
 
 /// The buffer a surface's last commit attached, taken so it is handled
