@@ -527,6 +527,13 @@ impl TestClient {
         qh: &QueueHandle<TestClient>,
         offset: (i32, i32),
     ) -> Option<wl_surface::WlSurface>;
+    /// Create one desynchronized SHM subsurface below `parent`.
+    pub fn create_subsurface_of(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        parent: &wl_surface::WlSurface,
+        offset: (i32, i32),
+    ) -> Option<wl_surface::WlSurface>;
     /// Attach a small SHM buffer to the fixture's subsurface and commit it.
     pub fn draw_subsurface(
         &mut self,
