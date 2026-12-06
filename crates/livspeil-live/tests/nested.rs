@@ -542,6 +542,45 @@ fn n34_apps_draw_at_lives_scale_and_show_at_their_logical_size() {
 }
 
 #[test]
+fn n34b_surface_tree_resize_updates_the_logical_picture_size() {
+    tree_resize((640, 400), 2, None, (320, 200));
+    tree_resize((1000, 625), 1, Some((800, 500)), (800, 500));
+}
+
+fn tree_resize(pixels: (u32, u32), scale: i32, viewport: Option<(i32, i32)>, logical: (u32, u32)) {
+    let mut fx = fx();
+    let i = fx.open("one");
+    for _ in 0..5 {
+        fx.host_frame();
+    }
+    let qh = fx.clients[i].queue.handle();
+    let child = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("subcompositor");
+    fx.clients[i]
+        .client
+        .draw_subsurface(&child, &qh, (32, 20), 220);
+    // The new root and child are delivered together. Physical buffer size
+    // must not become layout size, nor may layout retain the first frame's
+    // 480x300 logical size after a surface-tree resize.
+    fx.clients[i]
+        .client
+        .draw_scaled(&qh, pixels, scale, viewport);
+    let store = fx.nested.store();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while store.borrow().size(WindowId(1)) != Some(logical) {
+        assert!(
+            Instant::now() < deadline,
+            "surface-tree logical size stayed stale"
+        );
+        fx.host_frame();
+    }
+    let r = part(&fx, "one", &["content", "wayland", "picture"]);
+    assert_eq!((r.width, r.height), (logical.0 as f32, logical.1 as f32));
+}
+
+#[test]
 fn n35_a_gpu_buffer_replaced_before_any_frame_drew_it_goes_back_at_once() {
     use std::os::fd::AsFd;
     const ARGB: u32 = 0x3432_5241;

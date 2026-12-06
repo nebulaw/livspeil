@@ -467,15 +467,23 @@ impl Store {
         self.sizes.insert(window, size) != Some(size)
     }
 
-    /// Accept the compatibility one-part surface-tree boundary. A valid
-    /// multi-part frame is returned intact until the renderer can consume
-    /// its ordering and offsets; it is never flattened or silently dropped.
+    /// Keep a complete surface-tree frame and report changes to its logical
+    /// root size, just as the single-picture and single-buffer paths do.
     pub(crate) fn set_frame(&mut self, window: WindowId, mut frame: SurfaceFrame) -> bool {
         if frame.validate().is_err() {
             return false;
         }
         if !frame.is_root_only() {
             self.known.insert(window);
+            let resized = match &frame.parts[0].content {
+                SurfaceContent::Picture(picture) => {
+                    self.sizes.insert(window, picture.logical) != Some(picture.logical)
+                }
+                SurfaceContent::Buffer(buffer) => {
+                    self.sizes.insert(window, buffer.logical) != Some(buffer.logical)
+                }
+                SurfaceContent::Keep => false,
+            };
             self.stash_frame_planes(&mut frame);
             if let Some(previous) = self.frames.insert(window, frame) {
                 self.send(ToFloor::SurfaceFrameDone {
@@ -483,7 +491,7 @@ impl Store {
                     frame: previous,
                 });
             }
-            return false;
+            return resized;
         }
         self.return_pending_frame(window);
         let Some(part) = frame.parts.into_iter().next() else {
