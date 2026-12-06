@@ -48,8 +48,9 @@ nested: build ## (owner) Nested Live with real apps: SPAWN="foot alacritty", ARG
 
 # pipefail: the session's exit status, not tee's.
 session: SHELL := bash
-session: build ## (owner, from a console) Live on the seat with real apps: SPAWN=..., Super+Shift+Q leaves; log in ~/.local/state/livspeil
+session: ## (owner, from a console) Live on the seat with real apps: SPAWN=..., Super+Shift+Q leaves; log in ~/.local/state/livspeil
 	@test -n "$(SESSION_LOG)" || { echo "session: set HOME, absolute XDG_STATE_HOME, or SESSION_LOG" >&2; exit 2; }
+	$(MAKE) build
 	@mkdir -p $(dir $(SESSION_LOG))
 	@echo "session log: $(SESSION_LOG)"
 	set -o pipefail; target/release/livspeil wake --session $(foreach app,$(SPAWN),--spawn $(app)) $(ARGS) 2>&1 | tee $(SESSION_LOG)
