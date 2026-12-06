@@ -796,7 +796,7 @@ impl SurfaceFrame {
 pub struct SurfacePart {
     /// Stable identity of this surface.
     pub id: SurfacePartId,
-    /// Top-left of this surface in root-surface logical coordinates.
+    /// Top-left of this surface relative to the visible root geometry, in logical pixels.
     pub offset: (i32, i32),
     /// The newest content selected for this frame.
     pub content: SurfaceContent,
