@@ -28,6 +28,7 @@ use smithay_client_toolkit::reexports::csd_frame::WindowState;
 use wayland_client::Proxy;
 use wayland_client::{
     Connection, DispatchError, EventQueue, backend::WaylandError, protocol::wl_buffer::WlBuffer,
+    protocol::wl_output,
 };
 
 struct Fx {
@@ -717,6 +718,20 @@ fn n02b_p_child_scale_only_commit_updates_keep_layout_without_ownership() {
     assert!(matches!(frame.parts[1].content, SurfaceContent::Keep));
     assert_eq!(frame.parts[1].layout.logical, (240, 150));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+#[test]
+fn n02b_r_unsupported_buffer_transform_is_rejected() {
+    let mut fx = fx();
+    fx.opened();
+    fx.client.set_buffer_transform(wl_output::Transform::_90);
+    fx.client.commit_surface_state();
+    fx.expect(|message| matches!(message, FromFloor::Disconnected(_)).then_some(()));
+    assert!(fx.broken, "the client must observe invalid_transform");
+    assert_eq!(
+        fx.error.as_ref().map(|(_, interface)| interface.as_str()),
+        Some("wl_surface")
+    );
 }
 
 #[test]
