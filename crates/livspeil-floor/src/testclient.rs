@@ -614,6 +614,11 @@ impl TestClient {
         self.window.wl_surface().set_buffer_scale(scale);
     }
 
+    /// Change a surface's buffer scale without attaching a new buffer.
+    pub fn set_surface_buffer_scale(&self, surface: &wl_surface::WlSurface, scale: i32) {
+        surface.set_buffer_scale(scale);
+    }
+
     /// Change an already-created viewport destination without attaching a
     /// new buffer. Returns false when the client did not bind viewporter.
     pub fn set_viewport_destination(&self, width: i32, height: i32) -> bool {
