@@ -478,6 +478,9 @@ impl Store {
             let _ = fs::remove_dir_all(&tmp);
             return Err(io(&dir)(e));
         }
+        // The rename makes the release name visible atomically; persist the
+        // directory entry before publishing metadata that points at it.
+        sync_parent(&dir)?;
         let release = self
             .release(&id)
             .ok_or_else(|| ReleaseError::Unknown(id.clone()))?;
@@ -522,9 +525,23 @@ impl Store {
             let dest = bin.join(name);
             fs::copy(src, &dest).map_err(io(&dest))?;
             make_executable(&dest)?;
+            fs::File::open(&dest)
+                .and_then(|file| file.sync_all())
+                .map_err(io(&dest))?;
         }
         let manifest = tmp.join(MANIFEST_FILE);
-        fs::write(&manifest, plan.manifest.to_toml()).map_err(io(&manifest))
+        fs::write(&manifest, plan.manifest.to_toml()).map_err(io(&manifest))?;
+        fs::File::open(&manifest)
+            .and_then(|file| file.sync_all())
+            .map_err(io(&manifest))?;
+        // Persist the directory entries after all files are durable, so a
+        // crash cannot expose a named release with missing children.
+        fs::File::open(&bin)
+            .and_then(|directory| directory.sync_all())
+            .map_err(io(&bin))?;
+        fs::File::open(tmp)
+            .and_then(|directory| directory.sync_all())
+            .map_err(io(tmp))
     }
 
     /// The ids of the releases a `livspeil-live` of this store runs from
