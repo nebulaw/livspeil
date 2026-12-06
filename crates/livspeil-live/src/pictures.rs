@@ -46,6 +46,9 @@ struct FrameComposer {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    uniforms: wgpu::Buffer,
+    uniform_stride: u64,
+    uniform_capacity: u64,
 }
 
 struct GpuLayer {
@@ -80,8 +83,8 @@ impl FrameComposer {
                     visibility: wgpu::ShaderStages::VERTEX,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                        has_dynamic_offset: true,
+                        min_binding_size: Some(wgpu::BufferSize::new(32).expect("non-zero")),
                     },
                     count: None,
                 },
@@ -131,20 +134,49 @@ impl FrameComposer {
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
+        let uniform_stride = 32u64.div_ceil(u64::from(
+            device.limits().min_uniform_buffer_offset_alignment,
+        )) * u64::from(device.limits().min_uniform_buffer_offset_alignment);
+        let uniform_capacity = uniform_stride;
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("surface frame layer parameters"),
+            size: uniform_capacity,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Self {
             pipeline,
             layout,
             sampler,
+            uniforms,
+            uniform_stride,
+            uniform_capacity,
         }
     }
 
+    fn ensure_uniform_capacity(&mut self, device: &wgpu::Device, layers: usize) {
+        let needed = self.uniform_stride * u64::try_from(layers.max(1)).unwrap_or(u64::MAX);
+        if needed <= self.uniform_capacity {
+            return;
+        }
+        let capacity = needed.next_power_of_two();
+        self.uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("surface frame layer parameters"),
+            size: capacity,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.uniform_capacity = capacity;
+    }
+
     fn render(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target: &wgpu::Texture,
         layers: &[GpuLayer],
     ) {
+        self.ensure_uniform_capacity(device, layers.len());
         let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("surface frame composition"),
@@ -166,18 +198,13 @@ impl FrameComposer {
             multiview_mask: None,
         });
         pass.set_pipeline(&self.pipeline);
-        for layer in layers {
-            let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("surface frame layer parameters"),
-                size: 32,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
+        for (index, layer) in layers.iter().enumerate() {
+            let offset = self.uniform_stride * u64::try_from(index).unwrap_or(u64::MAX);
             let mut bytes = Vec::with_capacity(32);
             for value in layer.rect.into_iter().chain(layer.uv) {
                 bytes.extend_from_slice(&value.to_ne_bytes());
             }
-            queue.write_buffer(&uniform, 0, &bytes);
+            queue.write_buffer(&self.uniforms, offset, &bytes);
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("surface frame layer"),
                 layout: &self.layout,
@@ -192,11 +219,11 @@ impl FrameComposer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: uniform.as_entire_binding(),
+                        resource: self.uniforms.as_entire_binding(),
                     },
                 ],
             });
-            pass.set_bind_group(0, &bind_group, &[]);
+            pass.set_bind_group(0, &bind_group, &[u32::try_from(offset).unwrap_or(u32::MAX)]);
             pass.draw(0..6, 0..1);
         }
         drop(pass);
@@ -1173,7 +1200,7 @@ impl Pictures {
             target.opaque = root_opaque;
             target.texture.clone()
         };
-        let composer = self.composer.as_ref()?;
+        let composer = self.composer.as_mut()?;
         composer.render(&device, &queue, &target_texture, &layers);
         self.cached_parts
             .retain(|(cached_window, _), _| *cached_window != window);
