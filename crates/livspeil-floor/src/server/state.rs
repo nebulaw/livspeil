@@ -3621,6 +3621,8 @@ impl ServerState {
                 }
                 if self.show_gpu(root, id, &buffer, number, commit) {
                     self.hold(number, commit, id, release);
+                    self.windows[index].content.dirty = false;
+                    self.windows[index].content.presented = true;
                 } else {
                     signal(release);
                     buffer.release();
