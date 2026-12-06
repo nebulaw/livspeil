@@ -1740,7 +1740,7 @@ impl ServerState {
                     self.return_child_picture(index, part.id, picture);
                 }
                 SurfaceContent::Buffer(buffer) => {
-                    self.release_gpu(buffer.id, buffer.commit);
+                    self.release_gpu_for(buffer.id, buffer.commit, Some(window));
                 }
                 SurfaceContent::Keep => {}
             }
@@ -1948,13 +1948,29 @@ impl ServerState {
     /// ones of the same window: signal their release points, and tell
     /// the client once no commit holds the buffer.
     fn release_gpu(&mut self, id: u64, upto: u64) {
+        self.release_gpu_for(id, upto, None);
+    }
+
+    /// Release commits returned inside a complete surface frame. Unlike the
+    /// standalone Live release message, this path is scoped to the window
+    /// whose frame carried the buffer, so a stale or malformed frame cannot
+    /// release another window's in-flight commit.
+    fn release_gpu_for(&mut self, id: u64, upto: u64, window: Option<WindowId>) {
         let Some(g) = self.gpu.get_mut(&id) else {
             return;
         };
-        if let Some(window) = g.held.iter().find(|h| h.commit == upto).map(|h| h.window) {
+        let Some(target_window) = g
+            .held
+            .iter()
+            .find(|h| h.commit == upto && window.is_none_or(|window| h.window == window))
+            .map(|h| h.window)
+        else {
+            return;
+        };
+        {
             let (done, held): (Vec<Held>, Vec<Held>) = std::mem::take(&mut g.held)
                 .into_iter()
-                .partition(|h| h.window == window && h.commit <= upto);
+                .partition(|h| h.window == target_window && h.commit <= upto);
             g.held = held;
             for h in done {
                 signal(h.release);
