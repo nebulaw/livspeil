@@ -837,10 +837,21 @@ impl TestClient {
 
     /// Attach `buffer` to the window and commit.
     pub fn attach(&mut self, buffer: &wl_buffer::WlBuffer, width: i32, height: i32) {
-        let surface = self.window.wl_surface();
+        let surface = self.window.wl_surface().clone();
+        self.attach_to(&surface, buffer, width, height);
+    }
+
+    /// Attach `buffer` to `surface` and commit it.
+    pub fn attach_to(
+        &self,
+        surface: &wl_surface::WlSurface,
+        buffer: &wl_buffer::WlBuffer,
+        width: i32,
+        height: i32,
+    ) {
         surface.attach(Some(buffer), 0, 0);
         surface.damage_buffer(0, 0, width, height);
-        self.window.commit();
+        surface.commit();
     }
 
     fn draw(&mut self, qh: &QueueHandle<TestClient>) {
