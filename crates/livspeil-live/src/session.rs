@@ -23,7 +23,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use livspeil_floor::session::{DamageRect, DmabufPlane, Frame, FromSession, Screen, ToSession};
+use livspeil_floor::session::{
+    DamageRect, DmabufPlane, Frame, FromSession, MAX_SCANOUT_BUFFERS, Screen, ToSession,
+};
 use livspeil_gpu_interop::{Dmabuf, ImportError, dmabuf_support, import_target};
 use livspeil_ui_host_winit::{RenderTarget, wgpu};
 
@@ -96,6 +98,17 @@ impl SessionScreen {
         screen: Screen,
         send: impl Fn(ToSession) + Send + Sync + 'static,
     ) -> Result<SessionScreen, ImportError> {
+        if screen.buffers.is_empty() {
+            return Err(ImportError::Driver(
+                "the session screen has no scanout buffers".into(),
+            ));
+        }
+        if screen.buffers.len() > MAX_SCANOUT_BUFFERS {
+            return Err(ImportError::Driver(format!(
+                "the session screen has too many scanout buffers: {}",
+                screen.buffers.len()
+            )));
+        }
         let (width, height) = screen.size;
         let mut targets = Vec::with_capacity(screen.buffers.len());
         for plane in screen.buffers {
@@ -160,6 +173,11 @@ impl SessionScreen {
     /// ignored. Returns the frame shown, for [`FromSession::Shown`].
     pub fn message(&mut self, message: &FromSession) -> Option<Shown> {
         match message {
+            FromSession::Shown {
+                screen,
+                frame: Frame::Buffer(buffer),
+                ..
+            } if *screen == self.serial && *buffer >= self.targets.len() => None,
             FromSession::Shown {
                 screen,
                 frame,

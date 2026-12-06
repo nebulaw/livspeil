@@ -336,6 +336,16 @@ fn t21_a_frame_is_presented_only_once_the_gpu_is_done() {
             time: Some(Duration::from_millis(5)),
         })
     );
+    assert_eq!(
+        screen.message(&FromSession::Shown {
+            screen: 7,
+            frame: Frame::Buffer(usize::MAX),
+            sequence: 42,
+            time: None,
+        }),
+        None,
+        "an invalid Floor buffer cannot release pacing",
+    );
     screen.message(&FromSession::Free {
         screen: 6,
         frame: Frame::Buffer(0),
