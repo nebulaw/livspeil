@@ -124,11 +124,31 @@ impl LaunchGate {
 #[derive(Debug, Default)]
 struct Running(Vec<std::process::Child>);
 
+const CURRENT_DESKTOP: &str = "Livspeil";
+const SESSION_DESKTOP: &str = "livspeil";
+
+/// Give a child the client-side desktop environment without leaking the
+/// compositor that hosts Livspeil. Keeping this policy in one place makes
+/// shell and argv launches behave identically.
+fn client_environment(command: &mut std::process::Command, socket: &str, display: Option<u32>) {
+    command
+        .env("WAYLAND_DISPLAY", socket)
+        .env("XDG_SESSION_TYPE", "wayland")
+        .env("XDG_CURRENT_DESKTOP", CURRENT_DESKTOP)
+        .env("XDG_SESSION_DESKTOP", SESSION_DESKTOP)
+        .env_remove("WAYLAND_SOCKET")
+        .env_remove("DISPLAY");
+    if let Some(display) = display {
+        command.env("DISPLAY", format!(":{display}"));
+    }
+}
+
 impl Children {
     /// Start `cmd` through `sh -c` as a client of the socket `socket`:
     /// `WAYLAND_DISPLAY` is set to it, and the parent's display
-    /// (`WAYLAND_SOCKET`, `DISPLAY` for X11) is removed so the program
-    /// cannot open on the desktop Live runs in.
+    /// (`WAYLAND_SOCKET`, the outer `DISPLAY` for X11) is removed so the
+    /// program cannot open on the desktop Live runs in. Standard desktop
+    /// identity variables describe the client environment as Wayland.
     ///
     /// # Errors
     /// When the shell cannot be started.
@@ -144,15 +164,8 @@ impl Children {
         display: Option<u32>,
     ) -> std::io::Result<()> {
         let mut command = std::process::Command::new("sh");
-        command
-            .arg("-c")
-            .arg(cmd)
-            .env("WAYLAND_DISPLAY", socket)
-            .env_remove("WAYLAND_SOCKET")
-            .env_remove("DISPLAY");
-        if let Some(display) = display {
-            command.env("DISPLAY", format!(":{display}"));
-        }
+        command.arg("-c").arg(cmd);
+        client_environment(&mut command, socket, display);
         let child = command.spawn()?;
         self.0.borrow_mut().0.push(child);
         Ok(())
@@ -185,15 +198,8 @@ impl Children {
         let running = &mut self.0.borrow_mut().0;
         running.retain_mut(|c| !matches!(c.try_wait(), Ok(Some(_))));
         let mut command = std::process::Command::new(program);
-        command
-            .args(args)
-            .env("WAYLAND_DISPLAY", socket)
-            .env_remove("WAYLAND_SOCKET")
-            .env_remove("DISPLAY")
-            .stdin(std::process::Stdio::null());
-        if let Some(display) = display {
-            command.env("DISPLAY", format!(":{display}"));
-        }
+        command.args(args).stdin(std::process::Stdio::null());
+        client_environment(&mut command, socket, display);
         let child = command.spawn()?;
         running.push(child);
         Ok(())
