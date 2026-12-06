@@ -472,6 +472,40 @@ impl Store {
         Ok(())
     }
 
+    /// Whether an existing release is the exact newest release left halfway
+    /// through publication. Older releases must never be allowed to rewrite
+    /// the newest marker or take ownership of the current link during a
+    /// retry.
+    fn needs_publication_recovery(
+        &self,
+        id: &str,
+        link_state: Option<&LinkState>,
+        has_command: bool,
+    ) -> Result<bool, ReleaseError> {
+        if self.newest().is_none_or(|release| release.id() != id) {
+            return Ok(false);
+        }
+        if !self.newest_marker_is(id)? {
+            return Ok(true);
+        }
+        if self.releases().len() == 1 && self.current().is_none() {
+            return Ok(true);
+        }
+        Ok(has_command && matches!(link_state, Some(LinkState::Missing)))
+    }
+
+    /// Whether the durable newest hint names `id` exactly. The release
+    /// directory scan remains authoritative; this file is only the recovery
+    /// and notification record.
+    fn newest_marker_is(&self, id: &str) -> Result<bool, ReleaseError> {
+        let path = self.newest_file();
+        match fs::read_to_string(&path) {
+            Ok(contents) => Ok(contents.lines().count() == 1 && contents.trim() == id),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(io(&path)(error)),
+        }
+    }
+
     /// What is at `link`: nothing, or a link into the store.
     ///
     /// # Errors
@@ -521,9 +555,11 @@ impl Store {
     /// release (none current) becomes current; later ones do not. The
     /// command link is made if nothing is at its place.
     ///
-    /// Nothing is written when the id is taken, a program is missing or
-    /// the command link's place holds something that is not a link into
-    /// the store.
+    /// An exact release left by an interrupted publication is resumed when it
+    /// is still the newest release and one of its publication records is
+    /// incomplete. A normally completed duplicate remains refused. Nothing
+    /// is written when the id is taken, a program is missing or the command
+    /// link's place holds something that is not a link into the store.
     ///
     /// # Errors
     ///
@@ -558,35 +594,48 @@ impl Store {
         self.clean_stale_installs(&releases)?;
         validate_atomic_target(&self.newest_file())?;
         validate_current_target(&self.root.join(CURRENT_LINK))?;
+        let has_command = plan
+            .binaries
+            .iter()
+            .any(|b| b.file_name().is_some_and(|n| n == COMMAND));
         let dir = releases.join(&id);
-        if fs::symlink_metadata(&dir).is_ok() {
-            return Err(ReleaseError::Exists(id));
-        }
-        let tmp = self.install_dir(&id);
-        // The unique staging path is created before any copy.  Apart from
-        // making ownership explicit, this means a stale or substituted path
-        // is rejected instead of being followed by `fill`.
-        fs::create_dir(&tmp).map_err(io(&tmp))?;
-        if let Err(e) = self.fill(&tmp, &plan) {
-            let _ = fs::remove_dir_all(&tmp);
-            return Err(e);
-        }
-        if let Err(e) = fs::rename(&tmp, &dir) {
-            let _ = fs::remove_dir_all(&tmp);
-            if matches!(
-                e.kind(),
-                ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty
-            ) {
+        let release = if fs::symlink_metadata(&dir).is_ok() {
+            let Some(existing) = self.release(&id) else {
+                return Err(ReleaseError::Exists(id));
+            };
+            if existing.manifest != plan.manifest
+                || !self.needs_publication_recovery(&id, link_state.as_ref(), has_command)?
+            {
                 return Err(ReleaseError::Exists(id));
             }
-            return Err(io(&dir)(e));
-        }
-        // The rename makes the release name visible atomically; persist the
-        // directory entry before publishing metadata that points at it.
-        sync_parent(&dir)?;
-        let release = self
-            .release(&id)
-            .ok_or_else(|| ReleaseError::Unknown(id.clone()))?;
+            existing
+        } else {
+            let tmp = self.install_dir(&id);
+            // The unique staging path is created before any copy. Apart from
+            // making ownership explicit, this means a stale or substituted
+            // path is rejected instead of being followed by `fill`.
+            fs::create_dir(&tmp).map_err(io(&tmp))?;
+            if let Err(e) = self.fill(&tmp, &plan) {
+                let _ = fs::remove_dir_all(&tmp);
+                return Err(e);
+            }
+            if let Err(e) = fs::rename(&tmp, &dir) {
+                let _ = fs::remove_dir_all(&tmp);
+                if matches!(
+                    e.kind(),
+                    ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty
+                ) {
+                    return Err(ReleaseError::Exists(id));
+                }
+                return Err(io(&dir)(e));
+            }
+            // The rename makes the release name visible atomically; persist
+            // the directory entry before publishing metadata that points at
+            // it.
+            sync_parent(&dir)?;
+            self.release(&id)
+                .ok_or_else(|| ReleaseError::Unknown(id.clone()))?
+        };
         if let Some(newest) = self.newest() {
             write_atomic(&self.newest_file(), &format!("{}\n", newest.id()))?;
         }
@@ -594,10 +643,6 @@ impl Store {
         if made_current {
             self.set_current(&id)?;
         }
-        let has_command = plan
-            .binaries
-            .iter()
-            .any(|b| b.file_name().is_some_and(|n| n == COMMAND));
         let link = match (plan.command_link, link_state) {
             (Some(link), Some(LinkState::Missing)) if has_command => {
                 if let Some(parent) = link.parent() {
@@ -1150,6 +1195,31 @@ mod tests {
         assert!(installed.is_ok(), "{installed:?}");
         assert!(!stale.exists(), "dead staging was not reclaimed");
         assert!(live.exists(), "live staging was reclaimed");
+    }
+
+    #[test]
+    fn r06e_an_interrupted_newest_publication_is_resumed() {
+        let f = Fx::new("r06e");
+        let installed = f.install("00:05", "abcdef01").unwrap();
+        let id = installed.release.id().to_owned();
+        fs::remove_file(f.store.newest_file()).unwrap();
+        fs::remove_file(f.store.root().join(CURRENT_LINK)).unwrap();
+        fs::remove_file(f.link()).unwrap();
+
+        let resumed = f.store.install(Install {
+            manifest: installed.release.manifest,
+            binaries: f.bins.clone(),
+            command_link: Some(f.link()),
+        });
+        let resumed = resumed.expect("interrupted publication should resume");
+        assert_eq!(resumed.release.id(), id);
+        assert!(resumed.made_current);
+        assert!(matches!(resumed.link, LinkOutcome::Made(_)));
+        assert_eq!(f.store.current().as_deref(), Some(id.as_str()));
+        assert_eq!(
+            fs::read_to_string(f.store.newest_file()).unwrap(),
+            format!("{id}\n")
+        );
     }
 
     #[test]
