@@ -485,7 +485,14 @@ impl Store {
     /// Keep a complete surface-tree frame and report changes to its logical
     /// root size, just as the single-picture and single-buffer paths do.
     pub(crate) fn set_frame(&mut self, window: WindowId, mut frame: SurfaceFrame) -> bool {
-        if frame.validate().is_err() {
+        if let Err(error) = frame.validate() {
+            tracing::warn!(
+                window = window.0,
+                generation = frame.generation,
+                error = ?error,
+                "rejecting invalid surface frame and returning ownership"
+            );
+            self.send(ToFloor::SurfaceFrameDone { window, frame });
             return false;
         }
         if !frame.is_root_only() {
