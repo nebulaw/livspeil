@@ -862,6 +862,36 @@ fn n02b_c_mixed_shm_and_dmabuf_parts_share_one_frame_lifetime() {
 }
 
 #[test]
+fn n02b_c_gpu_root_and_shm_child_share_one_frame_lifetime() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.show(window, 1);
+
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (480, 300), 220);
+    let plane = file(480 * 300 * 4);
+    let root_buffer = fx
+        .client
+        .attach_dmabuf(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("root dmabuf buffer");
+    let root_id = wayland_client::Proxy::id(&root_buffer);
+
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 2);
+    assert!(matches!(frame.parts[0].content, SurfaceContent::Buffer(_)));
+    assert!(matches!(frame.parts[1].content, SurfaceContent::Picture(_)));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+
+    // The root is held by the complete frame, not by the standalone path.
+    fx.until(|client| client.released.contains(&root_id));
+}
+
+#[test]
 fn n02b_h_subsurface_dmabuf_commits_release_in_order() {
     let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
     let window = fx.opened();
