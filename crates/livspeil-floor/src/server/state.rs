@@ -2542,6 +2542,11 @@ impl CompositorHandler for ServerState {
                 return;
             }
             self.collect_child(index, surface);
+            // A desynchronized subsurface becomes visible on its own
+            // commit. Publish a complete tree snapshot even when the root
+            // surface is idle; otherwise the child update is stranded until
+            // an unrelated parent commit.
+            self.pending_surface_frames.insert(self.windows[index].id);
             return;
         }
         let children: Vec<WlSurface> = self

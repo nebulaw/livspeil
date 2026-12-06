@@ -231,7 +231,6 @@ fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
         .create_subsurface(&qh, (24, 18))
         .expect("wl_subcompositor");
     fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
-    fx.client.draw_now(&qh);
 
     // The initial root picture is still lent through the legacy single-part
     // path. Returning it must let the pending tree frame continue, rather
