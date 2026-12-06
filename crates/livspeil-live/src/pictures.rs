@@ -42,6 +42,168 @@ use livspeil_ui_host_winit::{
 
 use crate::nested::Children;
 
+struct FrameComposer {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+}
+
+struct GpuLayer {
+    view: wgpu::TextureView,
+    rect: [f32; 4],
+    uv: [f32; 4],
+}
+
+impl FrameComposer {
+    fn new(device: &wgpu::Device) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("surface frame layer"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("surface_compose.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("surface_compose.wgsl").into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("surface frame composer"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("surface frame composer"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Bgra8Unorm,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("surface frame nearest"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        Self {
+            pipeline,
+            layout,
+            sampler,
+        }
+    }
+
+    fn render(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: &wgpu::Texture,
+        layers: &[GpuLayer],
+    ) {
+        let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("surface frame composition"),
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("surface frame composition"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        for layer in layers {
+            let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("surface frame layer parameters"),
+                size: 32,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut bytes = Vec::with_capacity(32);
+            for value in layer.rect.into_iter().chain(layer.uv) {
+                bytes.extend_from_slice(&value.to_ne_bytes());
+            }
+            queue.write_buffer(&uniform, 0, &bytes);
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("surface frame layer"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&layer.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: uniform.as_entire_binding(),
+                    },
+                ],
+            });
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.draw(0..6, 0..1);
+        }
+        drop(pass);
+        queue.submit([encoder.finish()]);
+    }
+}
+
 /// How many pictures and GPU buffers went through a [`Store`] since it
 /// was made, to read (probes and tests); counting changes nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -585,7 +747,9 @@ pub enum Direct {
 pub struct Pictures {
     store: Rc<RefCell<Store>>,
     gpu: Option<(wgpu::Device, wgpu::Queue)>,
+    composer: Option<FrameComposer>,
     textures: HashMap<WindowId, Texture>,
+    part_textures: HashMap<(WindowId, SurfacePartId), Texture>,
     /// GPU buffers imported, by number.
     imported: HashMap<u64, Imported>,
     /// GPU buffers destroyed by their clients but still shown.
@@ -625,7 +789,9 @@ impl Pictures {
         Pictures {
             store,
             gpu: None,
+            composer: None,
             textures: HashMap::new(),
+            part_textures: HashMap::new(),
             imported: HashMap::new(),
             forgotten: HashSet::new(),
             refused: HashSet::new(),
@@ -717,6 +883,7 @@ impl Pictures {
         };
         for w in gone {
             self.textures.remove(&w);
+            self.part_textures.retain(|(window, _), _| *window != w);
             let shown = self.store.borrow_mut().showing.remove(&w);
             if let Some((id, commit)) = shown {
                 self.release_after_gpu(id, commit);
@@ -768,7 +935,9 @@ impl Pictures {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -826,6 +995,154 @@ impl Pictures {
                 depth_or_array_layers: 1,
             },
         );
+    }
+
+    fn upload_part(
+        &mut self,
+        window: WindowId,
+        part: SurfacePartId,
+        picture: &Picture,
+    ) -> Option<wgpu::TextureView> {
+        let (device, queue) = self.gpu.clone()?;
+        let size = (picture.width, picture.height);
+        let key = (window, part);
+        let max = device.limits().max_texture_dimension_2d;
+        if size.0 == 0 || size.1 == 0 || size.0 > max || size.1 > max {
+            self.part_textures.remove(&key);
+            return None;
+        }
+        let reuse = self
+            .part_textures
+            .get(&key)
+            .is_some_and(|texture| texture.size == size);
+        if !reuse {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("surface part"),
+                size: wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Bgra8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            self.part_textures.insert(
+                key,
+                Texture {
+                    view,
+                    size,
+                    opaque: picture.opaque,
+                    texture,
+                },
+            );
+        }
+        let area = if reuse {
+            picture.changed
+        } else {
+            picture.whole()
+        };
+        if let Some(copy) = Upload::of(area, size) {
+            let texture = &self.part_textures.get(&key)?.texture;
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: copy.x,
+                        y: copy.y,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &picture.pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: copy.offset,
+                    bytes_per_row: Some(size.0 * 4),
+                    rows_per_image: Some(copy.height),
+                },
+                wgpu::Extent3d {
+                    width: copy.width,
+                    height: copy.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        self.part_textures
+            .get(&key)
+            .map(|texture| texture.view.clone())
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn compose_gpu_frame(&mut self, window: WindowId, frame: &SurfaceFrame) -> Option<()> {
+        let (device, queue) = self.gpu.clone()?;
+        let root = frame.parts.first().filter(|part| part.id == frame.root)?;
+        let (target_size, logical, root_opaque) = match &root.content {
+            SurfaceContent::Picture(picture) => (
+                (picture.width, picture.height),
+                picture.logical,
+                picture.opaque,
+            ),
+            SurfaceContent::Buffer(buffer) => (
+                (buffer.crop.width, buffer.crop.height),
+                buffer.logical,
+                buffer.opaque,
+            ),
+            SurfaceContent::Keep => return None,
+        };
+        if target_size.0 == 0 || target_size.1 == 0 || logical.0 == 0 || logical.1 == 0 {
+            return None;
+        }
+        let mut layers = Vec::with_capacity(frame.parts.len());
+        for part in &frame.parts {
+            let (view, size, uv) = match &part.content {
+                SurfaceContent::Picture(picture) => (
+                    self.upload_part(window, part.id, picture)?,
+                    (picture.width, picture.height),
+                    [0.0, 0.0, 1.0, 1.0],
+                ),
+                SurfaceContent::Buffer(buffer) => {
+                    let id = self.ensure_imported(window, buffer)?;
+                    let imported = self.imported.get(&id)?;
+                    (
+                        imported.view.clone(),
+                        (buffer.crop.width, buffer.crop.height),
+                        [
+                            buffer.crop.x as f32 / buffer.size.0 as f32,
+                            buffer.crop.y as f32 / buffer.size.1 as f32,
+                            buffer.crop.width as f32 / buffer.size.0 as f32,
+                            buffer.crop.height as f32 / buffer.size.1 as f32,
+                        ],
+                    )
+                }
+                SurfaceContent::Keep => return None,
+            };
+            let x = f64::from(part.offset.0) * f64::from(target_size.0) / f64::from(logical.0);
+            let y = f64::from(part.offset.1) * f64::from(target_size.1) / f64::from(logical.1);
+            layers.push(GpuLayer {
+                view,
+                rect: [
+                    x as f32 / target_size.0 as f32,
+                    y as f32 / target_size.1 as f32,
+                    size.0 as f32 / target_size.0 as f32,
+                    size.1 as f32 / target_size.1 as f32,
+                ],
+                uv,
+            });
+        }
+        let target_texture = {
+            let (target, _) =
+                self.window_texture(window, target_size, wgpu::TextureFormat::Bgra8Unorm)?;
+            target.opaque = root_opaque;
+            target.texture.clone()
+        };
+        let composer = self.composer.as_ref()?;
+        composer.render(&device, &queue, &target_texture, &layers);
+        Some(())
     }
 }
 
@@ -1095,7 +1412,9 @@ impl SurfaceSource for Pictures {
 
     fn attach(&mut self, gpu: &SurfaceGpu<'_>) {
         self.gpu = Some((gpu.device.clone(), gpu.queue.clone()));
+        self.composer = Some(FrameComposer::new(gpu.device));
         self.textures.clear();
+        self.part_textures.clear();
         self.imported.clear();
         self.forgotten.clear();
         let mut store = self.store.borrow_mut();
@@ -1136,26 +1455,34 @@ impl SurfaceSource for Pictures {
         // for windows still laid out (a closed one during its close
         // animation), so the last window closed lets go too.
         self.tidy();
-        let (composed, fresh, gpu) = {
+        let frame = {
             let mut store = self.store.borrow_mut();
             if !store.has(window) {
                 return None;
             }
-            let composed = store.take_frame(window).and_then(|frame| {
-                let composed = store.compose_shm_frame(window, &frame);
-                if frame
-                    .parts
-                    .iter()
-                    .any(|part| matches!(&part.content, SurfaceContent::Buffer(_)))
-                {
-                    store.shown_frame_after_gpu(window, frame);
-                } else {
-                    store.shown_frame(window, frame);
-                }
+            store.take_frame(window)
+        };
+        let composed = if let Some(frame) = frame {
+            let has_gpu = frame
+                .parts
+                .iter()
+                .any(|part| matches!(&part.content, SurfaceContent::Buffer(_)));
+            if has_gpu {
+                let _ = self.compose_gpu_frame(window, &frame);
+                self.store.borrow().shown_frame_after_gpu(window, frame);
+                None
+            } else {
+                let composed = self.store.borrow_mut().compose_shm_frame(window, &frame);
+                self.store.borrow().shown_frame(window, frame);
                 composed
-            });
+            }
+        } else {
+            None
+        };
+        let (fresh, gpu) = {
+            let mut store = self.store.borrow_mut();
             let fresh = composed.is_none().then(|| store.take(window)).flatten();
-            (composed, fresh, store.take_gpu(window))
+            (fresh, store.take_gpu(window))
         };
         if let Some(buffer) = &gpu {
             self.show_gpu(window, buffer);
