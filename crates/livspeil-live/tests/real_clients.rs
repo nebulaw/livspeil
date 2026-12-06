@@ -480,6 +480,30 @@ fn probe(name: &str, program: &str, args: &[&str], extra: &[(&str, &str)]) {
         "{name}: closed windows still retain GPU buffers: {held:?}"
     );
     let wire = Wire::read(&log);
+    assert!(
+        run.opened.is_some(),
+        "{name}: client never opened a Live window; see {}",
+        log.display()
+    );
+    assert!(
+        wire.commits > 0,
+        "{name}: client never committed a surface; see {}",
+        log.display()
+    );
+    assert_eq!(
+        counts.released,
+        counts.gpu_buffers,
+        "{name}: not every committed GPU buffer was released ({} of {}); see {}",
+        counts.released,
+        counts.gpu_buffers,
+        log.display()
+    );
+    assert!(
+        wire.errors.is_empty(),
+        "{name}: Wayland protocol errors: {:?}; see {}",
+        wire.errors,
+        log.display()
+    );
     report(
         name,
         &format!("{program} {}", args.join(" ")),
@@ -514,7 +538,7 @@ struct Wire {
     /// Frame callbacks the app received (`done` of a callback made by
     /// `wl_surface.frame`, not of a sync).
     frame_dones: u32,
-    /// Protocol errors and other lines that say error.
+    /// Wayland protocol errors received from the server.
     errors: Vec<String>,
     /// The first lines that are not protocol messages (the app's own).
     other: Vec<String>,
@@ -537,9 +561,6 @@ impl Wire {
             let Some(message) = message_of(line) else {
                 if wire.other.len() < 12 && !line.trim().is_empty() {
                     wire.other.push(line.to_owned());
-                }
-                if line.to_lowercase().contains("error") {
-                    wire.errors.push(line.to_owned());
                 }
                 continue;
             };
