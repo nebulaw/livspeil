@@ -539,8 +539,21 @@ impl TestClient {
         qh: &QueueHandle<TestClient>,
         offset: (i32, i32),
     ) -> Option<wl_surface::WlSurface>;
+    /// Create one synchronized SHM subsurface below the test window.
+    pub fn create_synchronized_subsurface(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        offset: (i32, i32),
+    ) -> Option<wl_surface::WlSurface>;
     /// Create one desynchronized SHM subsurface below `parent`.
     pub fn create_subsurface_of(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        parent: &wl_surface::WlSurface,
+        offset: (i32, i32),
+    ) -> Option<wl_surface::WlSurface>;
+    /// Create one synchronized SHM subsurface below `parent`.
+    pub fn create_synchronized_subsurface_of(
         &mut self,
         qh: &QueueHandle<TestClient>,
         parent: &wl_surface::WlSurface,
