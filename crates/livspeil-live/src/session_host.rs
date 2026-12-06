@@ -41,6 +41,8 @@
 //! buffers with no copy, explicit sync) are drawn into each frame.
 
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use livspeil_floor::session::{DamageRect, Frame, FromSession, SessionOutput, ToSession};
@@ -76,6 +78,94 @@ pub struct Pacing {
     in_flight: bool,
     /// The screen generation whose events may release `in_flight`.
     screen: Option<u64>,
+}
+
+#[derive(Debug, Default)]
+struct PollSignal {
+    stop: bool,
+    submitted: bool,
+}
+
+/// Drives wgpu completion callbacks away from the session/input thread.
+///
+/// wgpu callbacks are delivered by `Device::poll`, but waiting for them on
+/// the UI thread couples input latency to GPU execution time. This worker is
+/// submission-driven: it sleeps on a condition variable while idle, then
+/// waits for submitted queue work and lets the existing callbacks wake the
+/// normal session loop.
+struct GpuPoller {
+    signal: Arc<(Mutex<PollSignal>, Condvar)>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl GpuPoller {
+    fn start(device: &wgpu::Device) -> Result<Self, String> {
+        let signal = Arc::new((Mutex::new(PollSignal::default()), Condvar::new()));
+        let worker_signal = signal.clone();
+        let worker_device = device.clone();
+        let thread = std::thread::Builder::new()
+            .name("livspeil-gpu-poller".into())
+            .spawn(move || {
+                loop {
+                    let (lock, wake) = &*worker_signal;
+                    let mut state = match lock.lock() {
+                        Ok(state) => state,
+                        Err(_) => return,
+                    };
+                    while !state.stop && !state.submitted {
+                        state = match wake.wait(state) {
+                            Ok(state) => state,
+                            Err(_) => return,
+                        };
+                    }
+                    if state.stop {
+                        return;
+                    }
+                    state.submitted = false;
+                    drop(state);
+
+                    loop {
+                        let result = worker_device.poll(wgpu::PollType::Wait {
+                            submission_index: None,
+                            timeout: Some(Duration::from_millis(100)),
+                        });
+                        if result.is_ok() {
+                            break;
+                        }
+                        let stop = lock.lock().map(|state| state.stop).unwrap_or(true);
+                        if stop {
+                            return;
+                        }
+                    }
+                }
+            })
+            .map_err(|error| format!("cannot start GPU completion poller: {error}"))?;
+        Ok(Self {
+            signal,
+            thread: Some(thread),
+        })
+    }
+
+    fn submitted(&self) {
+        let (lock, wake) = &*self.signal;
+        if let Ok(mut state) = lock.lock() {
+            state.submitted = true;
+            wake.notify_one();
+        }
+    }
+}
+
+impl Drop for GpuPoller {
+    fn drop(&mut self) {
+        let (lock, wake) = &*self.signal;
+        if let Ok(mut state) = lock.lock() {
+            state.stop = true;
+            wake.notify_one();
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 impl Pacing {
@@ -177,6 +267,7 @@ pub fn run<R: SceneRenderer>(
     let start = Instant::now();
     app.set_viewport(Size::new(size.0, size.1));
     let mut pacing = Pacing::default();
+    let mut gpu_poller = None;
     let mut st = State {
         floor: nested.sender(),
         scheduler: FrameScheduler::new(Duration::from_micros(16_667)),
@@ -242,6 +333,9 @@ pub fn run<R: SceneRenderer>(
             if attach && let Some(gpu) = &st.gpu {
                 // Apps draw on this GPU: the Floor offers what it imports,
                 // then the programs asked for start.
+                if gpu_poller.is_none() {
+                    gpu_poller = Some(GpuPoller::start(&gpu.context.device)?);
+                }
                 pictures.attach(&gpu.surface_gpu());
             }
         }
@@ -338,14 +432,11 @@ pub fn run<R: SceneRenderer>(
         }
         if drawn.is_some() {
             pacing.presented();
-            // "Present" goes out from the GPU's completion callback, which
-            // runs only when the device is polled: wait for this frame's
-            // work (a few milliseconds) so it goes now. The apps' buffers
-            // given back after the GPU (their releases) go out too.
-            gpu.context
-                .device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .map_err(|e| format!("GPU polling failed: {e}"))?;
+            // "Present" and buffer releases go out from completion callbacks.
+            // The dedicated poller waits for them without blocking input.
+            if let Some(poller) = &gpu_poller {
+                poller.submitted();
+            }
         }
     }
 }

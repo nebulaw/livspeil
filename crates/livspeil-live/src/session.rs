@@ -16,9 +16,9 @@
 //! `SceneRenderer` draws into it unchanged.
 //!
 //! "Present" goes to the Floor from wgpu's `on_submitted_work_done`, so
-//! the display never reads a buffer the GPU is still drawing; the host
-//! keeps polling the device (it does each frame) for that callback to
-//! run.
+//! the display never reads a buffer the GPU is still drawing; the session
+//! host drives those callbacks from a submission-triggered completion
+//! poller, away from input and scene rendering.
 
 use std::sync::{
     Arc,
