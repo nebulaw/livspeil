@@ -465,7 +465,19 @@ fn n02b_l_xdg_popup_is_configured_and_emitted_with_its_parent_frame() {
     drop(popup);
     fx.client.destroy_popup();
     fx.step();
-    let frame = fx.take_frame(window);
+    let first = fx.take_frame(window);
+    // Popup destruction and its surface-destruction hook may be observed in
+    // separate dispatch turns. Coalescing preserves the same ownership
+    // contract while the final snapshot removes the popup.
+    let frame = if first.parts.len() == 1 {
+        first
+    } else {
+        fx.server.send(ToFloor::SurfaceFrameDone {
+            window,
+            frame: first,
+        });
+        fx.take_frame(window)
+    };
     assert_eq!(frame.parts.len(), 1);
     assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
@@ -1578,6 +1590,104 @@ fn n51_a_gpu_buffer_is_sent_once_with_its_plane_and_released_when_live_says() {
     });
     let id = wayland_client::Proxy::id(&buffer);
     fx.until(|c| c.released.contains(&id));
+}
+
+#[test]
+fn n51b_gpu_hold_budget_defers_the_seventeenth_commit_until_release() {
+    const MAX_HELD: usize = 16;
+
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    let plane = file(480 * 300 * 4);
+    let qh = fx.queue.handle();
+    let buffer = fx
+        .client
+        .dmabuf_buffer(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+
+    for commit in 1..=MAX_HELD {
+        fx.client.attach(&buffer, 480, 300);
+        while commits(&fx).len() < commit {
+            fx.step();
+        }
+    }
+    let sent = commits(&fx);
+    assert_eq!(sent.len(), MAX_HELD);
+    let id = sent[0].0;
+
+    // The next commit remains in Floor's deferred ledger. It must not be
+    // sent or released while all sixteen prior holds are outstanding.
+    fx.client.attach(&buffer, 480, 300);
+    for _ in 0..10 {
+        fx.step();
+    }
+    assert_eq!(commits(&fx).len(), MAX_HELD);
+    assert!(fx.client.released.is_empty());
+
+    fx.server.send(ToFloor::Release { id, upto: 1 });
+    let frame = fx.take_frame(window);
+    let SurfaceContent::Buffer(deferred) = &frame.parts[0].content else {
+        panic!("deferred GPU commit did not resume as a frame");
+    };
+    assert_eq!((deferred.id, deferred.commit), (id, 17));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    let buffer_id = wayland_client::Proxy::id(&buffer);
+    fx.until(|client| client.released.contains(&buffer_id));
+}
+
+#[test]
+fn n51c_explicit_sync_hold_budget_preserves_release_order() {
+    let Some(gpu) = gpu("n51c") else {
+        return;
+    };
+    const MAX_HELD: u64 = 16;
+    let (mut fx, acquire, timeline) = fx_synced(&gpu);
+    let window = fx.opened();
+    let (release, fd) = gpu.timeline();
+    let qh = fx.queue.handle();
+    let releases = fx
+        .client
+        .import_timeline(&qh, fd.as_fd())
+        .expect("release timeline");
+    let plane = file(480 * 300 * 4);
+    let buffer = fx
+        .client
+        .dmabuf_buffer(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+
+    for n in 1..=MAX_HELD + 1 {
+        fx.client.set_points((&timeline, n), (&releases, n));
+        fx.client.attach(&buffer, 480, 300);
+        gpu.syncobj_timeline_signal(&[acquire], &[n])
+            .expect("acquire signal");
+        if n <= MAX_HELD {
+            while commits(&fx).len() < usize::try_from(n).expect("small") {
+                fx.step();
+            }
+        } else {
+            for _ in 0..10 {
+                fx.step();
+            }
+        }
+    }
+    let sent = commits(&fx);
+    assert_eq!(sent.len(), usize::try_from(MAX_HELD).expect("small"));
+    let id = sent[0].0;
+    assert_eq!(gpu.reached(release), 0);
+
+    fx.server.send(ToFloor::Release { id, upto: 1 });
+    while gpu.reached(release) < 1 {
+        fx.step();
+    }
+    let frame = fx.take_frame(window);
+    let SurfaceContent::Buffer(deferred) = &frame.parts[0].content else {
+        panic!("deferred explicit-sync commit did not resume as a frame");
+    };
+    assert_eq!((deferred.id, deferred.commit), (id, MAX_HELD + 1));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    let buffer_id = wayland_client::Proxy::id(&buffer);
+    fx.until(|client| client.released.contains(&buffer_id));
+    assert!(gpu.reached(release) > MAX_HELD);
 }
 
 #[test]
