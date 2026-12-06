@@ -115,6 +115,12 @@ For direct scanout, a window is eligible only when its complete visible
 surface tree is exactly one opaque root part covering the output. Any child,
 alpha, transform, crop or rounded clip forces normal composition.
 
+The Floor currently accepts only the normal `wl_surface` buffer transform.
+Clients that commit a rotated or flipped buffer receive the standard
+`wl_surface.invalid_transform` protocol error; the buffer is never published
+to Live. This fail-closed boundary remains until transform-aware crop,
+geometry, input and GPU composition support is implemented together.
+
 ## Rendering contract
 
 Live creates one texture/import per active surface part, keyed by the stable

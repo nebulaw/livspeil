@@ -619,6 +619,11 @@ impl TestClient {
         surface.set_buffer_scale(scale);
     }
 
+    /// Change the root surface's buffer transform for the next commit.
+    pub fn set_buffer_transform(&self, transform: wl_output::Transform) {
+        self.window.wl_surface().set_buffer_transform(transform);
+    }
+
     /// Change an already-created viewport destination without attaching a
     /// new buffer. Returns false when the client did not bind viewporter.
     pub fn set_viewport_destination(&self, width: i32, height: i32) -> bool {

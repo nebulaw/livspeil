@@ -62,8 +62,11 @@ use smithay::{
             Client, DataInit, Dispatch, Display, DisplayHandle, Resource,
             backend::{ClientData, ClientId, DisconnectReason, ObjectId, protocol::ProtocolError},
             protocol::{
-                wl_buffer::WlBuffer, wl_callback::WlCallback, wl_output::WlOutput, wl_seat::WlSeat,
-                wl_surface::WlSurface,
+                wl_buffer::WlBuffer,
+                wl_callback::WlCallback,
+                wl_output::{self, WlOutput},
+                wl_seat::WlSeat,
+                wl_surface::{self, WlSurface},
             },
         },
     },
@@ -3623,6 +3626,20 @@ impl CompositorHandler for ServerState {
         if self.cut_off(surface) {
             // A protocol error in this commit (Smithay applies it all the
             // same): nothing of it is shown.
+            return;
+        }
+        let transform = with_states(surface, |states| {
+            states
+                .cached_state
+                .get::<SurfaceAttributes>()
+                .current()
+                .buffer_transform
+        });
+        if transform != wl_output::Transform::Normal {
+            surface.post_error(
+                wl_surface::Error::InvalidTransform,
+                "buffer transforms are not supported",
+            );
             return;
         }
         self.popup_manager.commit(surface);
