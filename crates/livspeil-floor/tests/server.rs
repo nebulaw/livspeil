@@ -339,6 +339,14 @@ fn n02b_l_xdg_popup_is_configured_and_emitted_with_its_parent_frame() {
     assert!(matches!(frame.parts[1].content, SurfaceContent::Picture(_)));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
     assert!(!fx.client.popup_done);
+
+    assert!(fx.client.reposition_popup((60, 25), 7));
+    fx.until(|client| client.popup_geometry == Some(((60, 25), (80, 40))));
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 2);
+    assert_eq!(frame.parts[1].offset, (60, 25));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+
     drop(popup);
     fx.client.destroy_popup();
     fx.step();
