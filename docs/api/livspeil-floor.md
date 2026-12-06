@@ -1572,6 +1572,19 @@ pub struct Screen {
     pub buffers: Vec<DmabufPlane>,
 }
 
+/// A damaged rectangle in physical screen pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DamageRect {
+    /// Left edge.
+    pub x: i32,
+    /// Top edge.
+    pub y: i32,
+    /// Width, never zero.
+    pub width: u32,
+    /// Height, never zero.
+    pub height: u32,
+}
+
 /// What Live tells the Floor about the screen.
 #[derive(Debug)]
 pub enum ToSession {
@@ -1588,6 +1601,8 @@ pub enum ToSession {
         screen: u64,
         /// The buffer.
         buffer: usize,
+        /// Damage in physical pixels.
+        damage: Option<Vec<DamageRect>>,
     },
     /// Show client buffer `id` as it is, the whole screen, in place of a frame of Live's (direct scanout): presented as [`ToSession::Present`] presents a buffer, and Live's until it is [`FromSession::Free`] (or [`FromSession::Refused`]).
     Scanout {
@@ -1690,7 +1705,7 @@ pub enum Held {
 }
 
 /// What the Floor does next, from [`Flips`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
     /// Put `buffer` on the screen: a page flip, or a commit that sets the mode when `modeset`.
     Flip {
@@ -1698,6 +1713,8 @@ pub enum Step {
         buffer: usize,
         /// Set the mode with it.
         modeset: bool,
+        /// Damage in physical pixels.
+        damage: Option<Vec<DamageRect>>,
     },
     /// `buffer` is Live's again: tell Live.
     Free(usize),
@@ -1747,6 +1764,12 @@ impl Flips {
     pub fn cursor_failed(&mut self) -> Vec<Step>;
     /// Live presents `buffer`.
     pub fn present(&mut self, buffer: usize) -> Result<Vec<Step>, NotLive>;
+    /// Live presents `buffer` with the physical rectangles changed since its previous contents.
+    pub fn present_with_damage(
+        &mut self,
+        buffer: usize,
+        damage: Option<Vec<DamageRect>>,
+    ) -> Result<Vec<Step>, NotLive>;
     /// Live presents client buffer `id` to be shown as it is: as [`Flips::present`].
     pub fn present_client(&mut self, id: u64) -> Vec<Step>;
     /// The commit in flight ended (its vblank came).

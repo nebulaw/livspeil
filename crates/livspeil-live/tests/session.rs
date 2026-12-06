@@ -296,7 +296,7 @@ fn t21_a_frame_is_presented_only_once_the_gpu_is_done() {
     assert!(rx.try_recv().is_err(), "no present before the GPU is done");
     fx.wait();
     match rx.recv_timeout(Duration::from_secs(5)) {
-        Ok(ToSession::Present { screen, buffer }) => assert_eq!((screen, buffer), (7, 0)),
+        Ok(ToSession::Present { screen, buffer, .. }) => assert_eq!((screen, buffer), (7, 0)),
         other => panic!("expected present 0, got {other:?}"),
     }
     // What the display would read: the frame, B, G, R.
@@ -411,7 +411,8 @@ fn t23_lives_renderer_draws_into_a_scanout_buffer() {
         rx.recv_timeout(Duration::from_secs(5)),
         Ok(ToSession::Present {
             screen: 7,
-            buffer: 0
+            buffer: 0,
+            ..
         })
     ));
     let px = fx.pixel(0, W / 2, H / 2);

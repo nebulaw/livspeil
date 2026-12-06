@@ -674,6 +674,14 @@ impl SessionScreen {
         scale: f32,
         draw: impl FnOnce(&RenderTarget<'_>) -> Result<(), E>,
     ) -> Result<Option<usize>, E>;
+    /// As [`Self::render`], carrying physical-pixel damage to the Floor.
+    pub fn render_damaged<E>(
+        &mut self,
+        queue: &wgpu::Queue,
+        scale: f32,
+        damage: Option<Vec<DamageRect>>,
+        draw: impl FnOnce(&RenderTarget<'_>) -> Result<(), E>,
+    ) -> Result<Option<usize>, E>;
 }
 // impl Debug
 ```

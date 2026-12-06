@@ -23,7 +23,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use livspeil_floor::session::{DmabufPlane, Frame, FromSession, Screen, ToSession};
+use livspeil_floor::session::{DamageRect, DmabufPlane, Frame, FromSession, Screen, ToSession};
 use livspeil_gpu_interop::{Dmabuf, ImportError, dmabuf_support, import_target};
 use livspeil_ui_host_winit::{RenderTarget, wgpu};
 
@@ -235,6 +235,18 @@ impl SessionScreen {
         scale: f32,
         draw: impl FnOnce(&RenderTarget<'_>) -> Result<(), E>,
     ) -> Result<Option<usize>, E> {
+        self.render_damaged(queue, scale, None, draw)
+    }
+
+    /// As [`Self::render`], carrying physical-pixel damage to the Floor.
+    /// `None` means the whole target changed.
+    pub fn render_damaged<E>(
+        &mut self,
+        queue: &wgpu::Queue,
+        scale: f32,
+        damage: Option<Vec<DamageRect>>,
+        draw: impl FnOnce(&RenderTarget<'_>) -> Result<(), E>,
+    ) -> Result<Option<usize>, E> {
         let Some(buffer) = self.free_buffer() else {
             return Ok(None);
         };
@@ -249,7 +261,13 @@ impl SessionScreen {
         })?;
         self.targets[buffer].held = false;
         let (send, screen) = (self.send.clone(), self.serial);
-        queue.on_submitted_work_done(move || send(ToSession::Present { screen, buffer }));
+        queue.on_submitted_work_done(move || {
+            send(ToSession::Present {
+                screen,
+                buffer,
+                damage,
+            })
+        });
         Ok(Some(buffer))
     }
 }
