@@ -250,6 +250,7 @@ pub fn run<R: SceneRenderer>(
         }
         st.move_cursor(&app, &sender);
         nested.pump(&mut app);
+        pictures.maintain();
         if live.read(&app).quit_requested() {
             // Back to the console: the seat and the apps go as this
             // returns.

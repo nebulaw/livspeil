@@ -673,6 +673,9 @@ impl<R: SceneRenderer> Host<R> {
             scale: self.translator.scale() as f32,
         };
         self.renderer.set_gpu_timing(measuring);
+        if let Some(surfaces) = &mut self.surfaces {
+            surfaces.0.maintain();
+        }
         let (app, surfaces) = (&mut self.app, &mut self.surfaces);
         let mut pictures = |request| surfaces.as_mut()?.0.picture(app, request);
         if let Err(e) = self

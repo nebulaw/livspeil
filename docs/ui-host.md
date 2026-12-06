@@ -121,6 +121,8 @@ The pictures come from a `SurfaceSource` (`HostOptions::surfaces`):
   (filterable float holding gamma-encoded sRGB, premultiplied: `Rgba8Unorm`
   or such a view of an sRGB texture). `None` leaves the placeholder. A
   picture not complete yet asks for another frame.
+- `maintain()` is called once per frame, including frames with no visible
+  surfaces, so a source can reclaim resources for windows that disappeared.
 
 Nothing is copied between devices. A picture that changes while the UI does
 not needs `App::request_frame`. Without a source, on the CPU reference and

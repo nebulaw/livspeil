@@ -167,6 +167,7 @@ impl Fx {
             timeout: Some(Duration::from_secs(1)),
         });
         self.step();
+        self.pictures.maintain();
     }
 }
 
