@@ -1563,6 +1563,11 @@ impl ServerState {
             });
         } else {
             let Some(mut root_picture) = self.windows[index].content.picture.take() else {
+                // The root may still be lent through the legacy single-part
+                // path while a child commit schedules the first tree frame.
+                // Keep the request pending until Live returns that picture;
+                // dropping it here would lose the child's update forever.
+                self.pending_surface_frames.insert(window);
                 return;
             };
             self.next_lend = self.next_lend.saturating_add(1).max(1);

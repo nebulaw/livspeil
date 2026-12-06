@@ -224,6 +224,9 @@ fn n01_a_toplevel_opens_with_its_title_size_and_picture() {
 fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
     let mut fx = fx();
     let window = fx.opened();
+    // The initial root picture is sent through the legacy single-part path.
+    // Return it before asking Floor for the first complete tree snapshot.
+    fx.show(window, 1);
     fx.until(|client| client.configured);
     let qh = fx.queue.handle();
     let child = fx
