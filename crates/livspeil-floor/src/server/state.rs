@@ -55,7 +55,7 @@ use smithay::{
             },
             xdg::{
                 decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
-                shell::server::xdg_toplevel::State as ToplevelState,
+                shell::server::{xdg_positioner, xdg_toplevel::State as ToplevelState},
             },
         },
         wayland_server::{
@@ -66,7 +66,7 @@ use smithay::{
             },
         },
     },
-    utils::{DeviceFd, Serial, SerialCounter, Transform},
+    utils::{DeviceFd, Logical, Rectangle, Serial, SerialCounter, Transform},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -453,6 +453,101 @@ struct Popup {
     mapped: bool,
 }
 
+/// Calculate popup geometry without allowing client-controlled positioner
+/// values to overflow signed coordinates. Smithay's geometry helper follows
+/// the protocol rules but intentionally assumes its inputs are safe; this
+/// server boundary must validate them before calling it.
+fn checked_popup_geometry(positioner: &PositionerState) -> Option<Rectangle<i32, Logical>> {
+    let anchor_x = if matches!(
+        positioner.anchor_edges,
+        xdg_positioner::Anchor::Left
+            | xdg_positioner::Anchor::TopLeft
+            | xdg_positioner::Anchor::BottomLeft
+    ) {
+        positioner.anchor_rect.loc.x
+    } else if matches!(
+        positioner.anchor_edges,
+        xdg_positioner::Anchor::Right
+            | xdg_positioner::Anchor::TopRight
+            | xdg_positioner::Anchor::BottomRight
+    ) {
+        positioner
+            .anchor_rect
+            .loc
+            .x
+            .checked_add(positioner.anchor_rect.size.w)?
+    } else {
+        positioner
+            .anchor_rect
+            .loc
+            .x
+            .checked_add(positioner.anchor_rect.size.w / 2)?
+    };
+    let anchor_y = if matches!(
+        positioner.anchor_edges,
+        xdg_positioner::Anchor::Top
+            | xdg_positioner::Anchor::TopLeft
+            | xdg_positioner::Anchor::TopRight
+    ) {
+        positioner.anchor_rect.loc.y
+    } else if matches!(
+        positioner.anchor_edges,
+        xdg_positioner::Anchor::Bottom
+            | xdg_positioner::Anchor::BottomLeft
+            | xdg_positioner::Anchor::BottomRight
+    ) {
+        positioner
+            .anchor_rect
+            .loc
+            .y
+            .checked_add(positioner.anchor_rect.size.h)?
+    } else {
+        positioner
+            .anchor_rect
+            .loc
+            .y
+            .checked_add(positioner.anchor_rect.size.h / 2)?
+    };
+    let mut x = positioner.offset.x.checked_add(anchor_x)?;
+    let mut y = positioner.offset.y.checked_add(anchor_y)?;
+    let width = positioner.rect_size.w;
+    let height = positioner.rect_size.h;
+    if width < 1 || height < 1 {
+        return None;
+    }
+    if matches!(
+        positioner.gravity,
+        xdg_positioner::Gravity::Left
+            | xdg_positioner::Gravity::TopLeft
+            | xdg_positioner::Gravity::BottomLeft
+    ) {
+        x = x.checked_sub(width)?;
+    } else if !matches!(
+        positioner.gravity,
+        xdg_positioner::Gravity::Right
+            | xdg_positioner::Gravity::TopRight
+            | xdg_positioner::Gravity::BottomRight
+    ) {
+        x = x.checked_sub(width / 2)?;
+    }
+    if matches!(
+        positioner.gravity,
+        xdg_positioner::Gravity::Top
+            | xdg_positioner::Gravity::TopLeft
+            | xdg_positioner::Gravity::TopRight
+    ) {
+        y = y.checked_sub(height)?;
+    } else if !matches!(
+        positioner.gravity,
+        xdg_positioner::Gravity::Bottom
+            | xdg_positioner::Gravity::BottomLeft
+            | xdg_positioner::Gravity::BottomRight
+    ) {
+        y = y.checked_sub(height / 2)?;
+    }
+    Some(Rectangle::new((x, y).into(), (width, height).into()))
+}
+
 #[derive(Debug, Default)]
 struct ShmBudget {
     total: usize,
@@ -502,6 +597,46 @@ mod shm_budget_tests {
         budget.release(first, MAX_SHM_BYTES_PER_CLIENT);
         assert!(budget.reserve(ClientKey(3), 1));
         assert_eq!(budget.total, MAX_SHM_BYTES_PER_CLIENT + 1);
+    }
+}
+
+#[cfg(test)]
+mod popup_geometry_tests {
+    use super::{PositionerState, checked_popup_geometry};
+    use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_positioner;
+
+    #[test]
+    fn positioner_arithmetic_is_checked_before_smithay_geometry() {
+        let mut positioner = PositionerState {
+            rect_size: (32, 24).into(),
+            anchor_rect: smithay::utils::Rectangle::new((i32::MAX - 4, 10).into(), (16, 16).into()),
+            anchor_edges: xdg_positioner::Anchor::Right,
+            gravity: xdg_positioner::Gravity::Bottom,
+            ..PositionerState::default()
+        };
+        assert!(checked_popup_geometry(&positioner).is_none());
+
+        positioner.anchor_rect =
+            smithay::utils::Rectangle::new((10, i32::MIN + 4).into(), (16, 16).into());
+        positioner.anchor_edges = xdg_positioner::Anchor::Bottom;
+        positioner.gravity = xdg_positioner::Gravity::Top;
+        assert!(checked_popup_geometry(&positioner).is_none());
+    }
+
+    #[test]
+    fn positioner_geometry_matches_smithay_for_normal_values() {
+        let positioner = PositionerState {
+            rect_size: (80, 40).into(),
+            anchor_rect: smithay::utils::Rectangle::new((10, 20).into(), (1, 1).into()),
+            anchor_edges: xdg_positioner::Anchor::TopLeft,
+            gravity: xdg_positioner::Gravity::BottomRight,
+            offset: (3, 4).into(),
+            ..PositionerState::default()
+        };
+        assert_eq!(
+            checked_popup_geometry(&positioner),
+            Some(positioner.get_geometry())
+        );
     }
 }
 
@@ -3333,7 +3468,11 @@ impl XdgShellHandler for ServerState {
             surface.send_popup_done();
             return;
         };
-        let geometry = positioner.get_geometry();
+        let Some(geometry) = checked_popup_geometry(&positioner) else {
+            tracing::warn!("floor server: rejected overflowing popup positioner");
+            surface.send_popup_done();
+            return;
+        };
         surface.with_pending_state(|state| {
             state.geometry = geometry;
             state.positioner = positioner;
@@ -3450,7 +3589,10 @@ impl XdgShellHandler for ServerState {
         positioner: PositionerState,
         token: u32,
     ) {
-        let geometry = positioner.get_geometry();
+        let Some(geometry) = checked_popup_geometry(&positioner) else {
+            tracing::warn!("floor server: rejected overflowing popup reposition");
+            return;
+        };
         surface.with_pending_state(|state| {
             state.geometry = geometry;
             state.positioner = positioner;
