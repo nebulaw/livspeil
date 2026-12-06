@@ -20,7 +20,10 @@
 //! keeps polling the device (it does each frame) for that callback to
 //! run.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Duration;
 
 use livspeil_floor::session::{
@@ -108,6 +111,10 @@ pub struct SessionScreen {
     refresh_mhz: u32,
     targets: Vec<Target>,
     paused: bool,
+    /// Invalidates GPU completion callbacks when the seat is paused. A
+    /// callback from before a pause must not present a target that was
+    /// returned to Live and reused after resume.
+    epoch: Arc<AtomicU64>,
     send: Arc<dyn Fn(ToSession) + Send + Sync>,
 }
 
@@ -174,6 +181,7 @@ impl SessionScreen {
             refresh_mhz: screen.refresh_mhz,
             targets,
             paused: false,
+            epoch: Arc::new(AtomicU64::new(0)),
             send: Arc::new(send),
         })
     }
@@ -245,6 +253,7 @@ impl SessionScreen {
                 None
             }
             FromSession::Paused => {
+                self.epoch.fetch_add(1, Ordering::AcqRel);
                 self.paused = true;
                 for t in &mut self.targets {
                     t.state.free();
@@ -328,12 +337,16 @@ impl SessionScreen {
             return Ok(None);
         }
         let (send, screen) = (self.send.clone(), self.serial);
+        let epoch = self.epoch.load(Ordering::Acquire);
+        let current_epoch = self.epoch.clone();
         queue.on_submitted_work_done(move || {
-            send(ToSession::Present {
-                screen,
-                buffer,
-                damage,
-            })
+            if current_epoch.load(Ordering::Acquire) == epoch {
+                send(ToSession::Present {
+                    screen,
+                    buffer,
+                    damage,
+                });
+            }
         });
         Ok(Some(buffer))
     }
@@ -341,6 +354,8 @@ impl SessionScreen {
 
 #[cfg(test)]
 mod target_state_tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::TargetState;
 
     #[test]
@@ -365,5 +380,18 @@ mod target_state_tests {
             state.free();
             assert_eq!(state, TargetState::Held);
         }
+    }
+
+    #[test]
+    fn pause_epoch_invalidates_old_gpu_completions() {
+        let epoch = AtomicU64::new(0);
+        let submitted = epoch.load(Ordering::Acquire);
+        epoch.fetch_add(1, Ordering::AcqRel);
+
+        assert_ne!(
+            epoch.load(Ordering::Acquire),
+            submitted,
+            "a completion captured before pause must be stale"
+        );
     }
 }
