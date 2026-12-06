@@ -487,12 +487,14 @@ impl Store {
                 SurfaceContent::Keep => false,
             };
             self.stash_frame_planes(&mut frame);
-            if let Some(previous) = self.frames.insert(window, frame) {
+            if let Some(mut previous) = self.frames.remove(&window) {
+                preserve_frame_dependencies(&mut previous, &mut frame);
                 self.send(ToFloor::SurfaceFrameDone {
                     window,
                     frame: previous,
                 });
             }
+            self.frames.insert(window, frame);
             return resized;
         }
         self.return_pending_frame(window);
@@ -687,6 +689,34 @@ impl Store {
 
     pub(crate) fn take_gone(&mut self) -> Vec<WindowId> {
         std::mem::take(&mut self.gone)
+    }
+}
+
+/// Move content owned by an older pending frame into a newer frame that says
+/// `Keep` for the same part.
+///
+/// A complete frame is allowed to be replaced before the renderer consumes
+/// it. In that interval the older frame may be the only owner of a lent SHM
+/// picture or a held DMA-BUF commit. Returning the older frame unchanged and
+/// leaving `Keep` in the newer one would release the only renderable content.
+/// Replacing the old entry with `Keep` transfers the ownership obligation to
+/// the newer frame without returning it twice.
+fn preserve_frame_dependencies(previous: &mut SurfaceFrame, next: &mut SurfaceFrame) {
+    for next_part in &mut next.parts {
+        if !matches!(next_part.content, SurfaceContent::Keep) {
+            continue;
+        }
+        let Some(previous_part) = previous
+            .parts
+            .iter_mut()
+            .find(|part| part.id == next_part.id)
+        else {
+            continue;
+        };
+        if matches!(previous_part.content, SurfaceContent::Keep) {
+            continue;
+        }
+        next_part.content = std::mem::replace(&mut previous_part.content, SurfaceContent::Keep);
     }
 }
 
