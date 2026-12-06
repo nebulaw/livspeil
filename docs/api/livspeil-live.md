@@ -377,6 +377,14 @@ pub struct Counts {
     pub gpu_composition_cpu_ns: u64,
     /// Nanoseconds spent composing SHM frames on the CPU.
     pub shm_composition_cpu_ns: u64,
+    /// Bytes uploaded from client shared memory into GPU textures.
+    pub shm_upload_bytes: u64,
+    /// Bytes copied from imported DMA-BUFs into compositor-owned snapshots.
+    pub gpu_snapshot_bytes: u64,
+    /// Bytes currently occupied by retained window and surface-part textures.
+    pub resident_texture_bytes: u64,
+    /// Highest retained texture storage observed since the store was made.
+    pub peak_resident_texture_bytes: u64,
 }
 
 /// Draws the pictures of Wayland windows for the host.
