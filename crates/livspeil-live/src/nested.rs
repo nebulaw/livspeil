@@ -1083,3 +1083,52 @@ fn axis(delta: ScrollDelta) -> ToFloor {
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+    use std::process::Command;
+
+    use super::client_environment;
+
+    fn env(command: &Command, name: &str) -> Option<String> {
+        command
+            .get_envs()
+            .find(|(key, _)| *key == OsStr::new(name))
+            .and_then(|(_, value)| value)
+            .map(|value| value.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn client_environment_isolates_outer_display_and_session_identity() {
+        let mut command = Command::new("true");
+        command
+            .env("DISPLAY", ":99")
+            .env("WAYLAND_SOCKET", "outer.sock")
+            .env("XDG_SESSION_TYPE", "x11");
+
+        client_environment(&mut command, "wayland-42", None);
+
+        assert_eq!(
+            env(&command, "WAYLAND_DISPLAY").as_deref(),
+            Some("wayland-42")
+        );
+        assert_eq!(
+            env(&command, "XDG_SESSION_TYPE").as_deref(),
+            Some("wayland")
+        );
+        assert_eq!(
+            env(&command, "XDG_CURRENT_DESKTOP").as_deref(),
+            Some("Livspeil")
+        );
+        assert_eq!(
+            env(&command, "XDG_SESSION_DESKTOP").as_deref(),
+            Some("livspeil")
+        );
+        assert_eq!(env(&command, "WAYLAND_SOCKET"), None);
+        assert_eq!(env(&command, "DISPLAY"), None);
+
+        client_environment(&mut command, "wayland-42", Some(7));
+        assert_eq!(env(&command, "DISPLAY").as_deref(), Some(":7"));
+    }
+}
