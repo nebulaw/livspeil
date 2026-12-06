@@ -1884,6 +1884,83 @@ fn n51c_explicit_sync_hold_budget_preserves_release_order() {
 }
 
 #[test]
+fn n51d_multi_window_gpu_consumption_is_released_independently() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let first_window = fx.opened();
+    let (mut other, second_window) = fx.other();
+    let first_plane = file(480 * 300 * 4);
+    let second_plane = file(480 * 300 * 4);
+    let first_qh = fx.queue.handle();
+    let first_buffer = fx
+        .client
+        .attach_dmabuf(
+            &first_qh,
+            first_plane.as_fd(),
+            480,
+            300,
+            480 * 4,
+            ARGB,
+            LINEAR,
+        )
+        .expect("first dmabuf buffer");
+    let first_buffer_id = wayland_client::Proxy::id(&first_buffer);
+    let first_commit = loop {
+        if let Some(commit) = fx.log.iter().find_map(|message| match message {
+            FromFloor::Buffer { window, buffer } if *window == first_window => {
+                Some((buffer.id, buffer.commit))
+            }
+            _ => None,
+        }) {
+            break commit;
+        }
+        fx.step();
+    };
+
+    let second_qh = other.queue.handle();
+    let second_buffer = other
+        .client
+        .attach_dmabuf(
+            &second_qh,
+            second_plane.as_fd(),
+            480,
+            300,
+            480 * 4,
+            ARGB,
+            LINEAR,
+        )
+        .expect("second dmabuf buffer");
+    let second_buffer_id = wayland_client::Proxy::id(&second_buffer);
+    let second_commit = loop {
+        if let Some(commit) = fx.log.iter().find_map(|message| match message {
+            FromFloor::Buffer { window, buffer } if *window == second_window => {
+                Some((buffer.id, buffer.commit))
+            }
+            _ => None,
+        }) {
+            break commit;
+        }
+        fx.both(&mut other);
+    };
+
+    // Returning the second window cannot release the first window's held
+    // buffer, even though both are waiting in the same Floor server.
+    fx.server.send(ToFloor::Release {
+        id: second_commit.0,
+        upto: second_commit.1,
+    });
+    fx.until_other(&mut other, |client| {
+        client.released.contains(&second_buffer_id)
+    });
+    assert!(!fx.client.released.contains(&first_buffer_id));
+
+    fx.server.send(ToFloor::Release {
+        id: first_commit.0,
+        upto: first_commit.1,
+    });
+    fx.until(|client| client.released.contains(&first_buffer_id));
+}
+
+#[test]
 fn n52_a_layout_live_does_not_import_is_refused() {
     let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
     fx.opened();
