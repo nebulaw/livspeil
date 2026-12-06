@@ -151,6 +151,12 @@ scanout and modeset commits remain full-frame. DRM reports the vblank as
 `Shown`, and the replaced buffer returns as `Free`. While the seat is paused,
 all buffers return to Live and no modeset or flip is attempted.
 
+Live also epochs GPU completion callbacks. Entering a paused state invalidates
+callbacks submitted before the VT switch before their targets become reusable;
+an old callback therefore cannot present a buffer that Live has already drawn
+into after resume. This is part of the target-ownership contract, not merely a
+backend timing assumption.
+
 Apps on the seat go through the same Floor Wayland server as nested Live
 (`nested::serve`): their buffers are imported on the screen's GPU and drawn
 into each frame Live presents.

@@ -118,6 +118,10 @@ pub struct SessionScreen {
     send: Arc<dyn Fn(ToSession) + Send + Sync>,
 }
 
+fn completion_is_current(epoch: &AtomicU64, submitted: u64) -> bool {
+    epoch.load(Ordering::Acquire) == submitted
+}
+
 impl std::fmt::Debug for SessionScreen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SessionScreen")
@@ -340,7 +344,7 @@ impl SessionScreen {
         let epoch = self.epoch.load(Ordering::Acquire);
         let current_epoch = self.epoch.clone();
         queue.on_submitted_work_done(move || {
-            if current_epoch.load(Ordering::Acquire) == epoch {
+            if completion_is_current(&current_epoch, epoch) {
                 send(ToSession::Present {
                     screen,
                     buffer,
@@ -388,10 +392,6 @@ mod target_state_tests {
         let submitted = epoch.load(Ordering::Acquire);
         epoch.fetch_add(1, Ordering::AcqRel);
 
-        assert_ne!(
-            epoch.load(Ordering::Acquire),
-            submitted,
-            "a completion captured before pause must be stale"
-        );
+        assert!(!super::completion_is_current(&epoch, submitted));
     }
 }
