@@ -373,6 +373,10 @@ pub struct Counts {
     pub shm_compositions: u64,
     /// Complete surface frames whose composition failed.
     pub composition_failures: u64,
+    /// Nanoseconds spent submitting GPU compositions to the compositor queue.
+    pub gpu_composition_cpu_ns: u64,
+    /// Nanoseconds spent composing SHM frames on the CPU.
+    pub shm_composition_cpu_ns: u64,
 }
 
 /// Draws the pictures of Wayland windows for the host.
