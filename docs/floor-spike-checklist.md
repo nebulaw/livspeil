@@ -19,7 +19,8 @@ sudo pacman -S --needed base-devel libxkbcommon seatd libinput libdrm mesa foot
 cat /sys/module/nvidia_drm/parameters/modeset      # want: Y
 git checkout feat/floor-spike
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
-cargo test -p livspeil-floor        # no display needed; expect 15 unit + 4 protocol tests
+# The protocol fixtures share a compositor socket; keep test execution serial.
+cargo test -p livspeil-floor -- --test-threads=1
 cargo build -p livspeil-floor --bins
 cargo build -p livspeil-floor --features tty --bin floor-tty
 ```
