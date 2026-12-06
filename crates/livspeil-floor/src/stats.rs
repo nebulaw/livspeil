@@ -29,6 +29,7 @@ pub struct Summary {
     pub mean: f64,
     pub p50: f64,
     pub p95: f64,
+    pub p99: f64,
     pub max: f64,
 }
 
@@ -36,8 +37,8 @@ impl std::fmt::Display for Summary {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "n={} mean={:.2} p50={:.2} p95={:.2} max={:.2} ms",
-            self.count, self.mean, self.p50, self.p95, self.max
+            "n={} mean={:.2} p50={:.2} p95={:.2} p99={:.2} max={:.2} ms",
+            self.count, self.mean, self.p50, self.p95, self.p99, self.max
         )
     }
 }
@@ -58,6 +59,7 @@ fn summarize(mut v: Vec<f64>) -> Option<Summary> {
         mean: v.iter().sum::<f64>() / v.len() as f64,
         p50: percentile(&v, 50.0),
         p95: percentile(&v, 95.0),
+        p99: percentile(&v, 99.0),
         max: v[v.len() - 1],
     })
 }
@@ -107,6 +109,7 @@ mod tests {
         assert_eq!(c.count, 100);
         assert!((c.p50 - 50.0).abs() < 1e-9);
         assert!((c.p95 - 95.0).abs() < 1e-9);
+        assert!((c.p99 - 99.0).abs() < 1e-9);
         assert!((c.max - 100.0).abs() < 1e-9);
         assert!(s.gpu().is_none());
     }
