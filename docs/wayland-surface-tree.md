@@ -10,8 +10,10 @@ acceptance report. The [stabilization board](stabilization-board.md) records
 where the implementation diverges, particularly retained DMA-BUF lifetime,
 unconsumed snapshot replacement, GPU-root trees and scanout eligibility.
 Stacking order for subsurfaces placed below their parent is now preserved
-through the ordered Smithay traversal (R08); focused visual acceptance still
-remains. Popup support has since been partially
+through the ordered Smithay traversal (R08), and protocol tests cover both
+sibling placement directions; focused visual acceptance still remains. A
+state-only geometry commit now refreshes normalized part origins without
+changing content ownership (R12). Popup support has since been partially
 implemented and shares this composition path; its remaining gaps are S05.
 
 This is the design for rendering a mapped Wayland toplevel and its
