@@ -18,8 +18,8 @@ use std::{
 
 use livspeil_floor::{
     server::{
-        Area, Constraint, Edges, FromFloor, MAX_SIDE, Mods, Picture, Server, ServerOptions,
-        SurfaceContent, SurfaceFrame, ToFloor, WindowId,
+        Area, Constraint, Edges, FromFloor, GpuBuffer, MAX_SIDE, Mods, Picture, Server,
+        ServerOptions, SurfaceContent, SurfaceFrame, SurfacePart, SurfacePartId, ToFloor, WindowId,
     },
     testclient::{ClientConfig, TestClient},
 };
@@ -409,6 +409,77 @@ fn n02b_d_child_recommit_waits_for_the_previous_frame() {
         window,
         frame: replacement,
     });
+}
+
+#[test]
+fn n02b_e_returned_frame_cannot_release_another_windows_dmabuf() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+
+    let (mut other, mut other_queue) = client_of(&fx.server, ClientConfig::default());
+    let other_window = loop {
+        other_queue
+            .roundtrip(&mut other)
+            .expect("second client roundtrip");
+        if let Ok(message) = fx.rx.recv_timeout(Duration::from_secs(1)) {
+            if let FromFloor::Opened { window, .. } = message {
+                break window;
+            }
+        }
+    };
+
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    let plane = file(480 * 300 * 4);
+    let buffer = fx
+        .client
+        .attach_dmabuf_to(&qh, &child, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    let buffer_id = wayland_client::Proxy::id(&buffer);
+    fx.show(window, 1);
+    let frame = fx.take_frame(window);
+    let (id, commit) = frame
+        .parts
+        .iter()
+        .find_map(|part| match &part.content {
+            SurfaceContent::Buffer(buffer) => Some((buffer.id, buffer.commit)),
+            _ => None,
+        })
+        .expect("child DMA-BUF frame part");
+
+    // This structurally valid return is for another window. It must not
+    // release the commit owned by `window`.
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window: other_window,
+        frame: SurfaceFrame {
+            generation: 1,
+            root: SurfacePartId(1),
+            parts: vec![SurfacePart {
+                id: SurfacePartId(1),
+                offset: (0, 0),
+                content: SurfaceContent::Buffer(GpuBuffer {
+                    id,
+                    commit,
+                    plane: None,
+                    size: (480, 300),
+                    crop: Area::whole(480, 300),
+                    logical: (480, 300),
+                    opaque: true,
+                }),
+            }],
+        },
+    });
+    fx.step();
+    assert!(!fx.client.released.contains(&buffer_id));
+
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    fx.until(|client| client.released.contains(&buffer_id));
+    drop(other_queue);
+    drop(other);
 }
 
 #[test]
