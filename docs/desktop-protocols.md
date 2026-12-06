@@ -66,7 +66,7 @@ become Live windows, their menus and tooltips (override-redirect windows)
 are Live overlays at their place, and their size requests go to the desk.
 It never uses the outer desktop's X server.
 
-Not yet served are full compositor-level popup input grabs and constraint-aware placement,
+Not yet served is constraint-aware popup placement,
 layer-shell, drag-and-drop, multi-plane buffers and buffer transforms; see "What apps
 need" for what each breaks.
 
@@ -108,7 +108,7 @@ draws, not seen here yet):
 | Feature | State | What breaks | Apps |
 | --- | --- | --- | --- |
 | Subsurface pictures (`wl_subsurface`) | Implemented in Floor and Live's surface-frame path; headless lifecycle coverage is complete | Real-client acceptance remains to be rerun | Firefox, video players' hardware paths, GTK 4 graphics offload |
-| Popups (`xdg_popup`) | Configured, tracked under the parent toplevel, emitted in the returned surface frame, and given serial/client-validated mapped hit-testing; compositor-level press-time grabs and constraint-aware placement remain | Menus, drop-downs, context menus and tooltips render as part of the parent's frame | Popup input behavior and edge-of-output placement still need real GTK/Qt/browser acceptance. X11 menus work (override-redirect) |
+| Popups (`xdg_popup`) | Configured, tracked under the parent toplevel, emitted in the returned surface frame, and given serial/client-validated press-time compositor grabs with pointer/keyboard lifecycle cleanup; constraint-aware placement remains | Menus, drop-downs, context menus and tooltips render as part of the parent's frame | Popup input and edge-of-output placement still need real GTK/Qt/browser acceptance. X11 menus work (override-redirect) |
 | Input methods (`zwp_text_input_v3`) | Not advertised | No IME: Chinese, Japanese, Korean input | GTK, Qt, Firefox |
 | Drag and drop between apps | Not served | Dropping files or text from one app on another | All |
 | Presentation timing (`wp_presentation`) | Not advertised | Apps time frames by their own clock (optional) | Video players, games |

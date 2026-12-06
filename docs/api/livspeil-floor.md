@@ -554,6 +554,8 @@ impl TestClient {
     pub fn destroy_popup(&mut self);
     /// Request an explicit grab for the fixture's popup.
     pub fn grab_popup(&self, serial: u32) -> bool;
+    /// Request an explicit grab from the popup's configure callback, before its first buffer commit maps it.
+    pub fn grab_popup_on_configure(&mut self, serial: u32) -> bool;
     /// Request a reactive popup reposition.
     pub fn reposition_popup(&mut self, offset: (i32, i32), token: u32) -> bool;
     /// Create one desynchronized SHM subsurface below the test window.
