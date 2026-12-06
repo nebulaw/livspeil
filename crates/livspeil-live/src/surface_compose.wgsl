@@ -1,6 +1,7 @@
 struct Params {
     rect: vec4<f32>,
     uv: vec4<f32>,
+    opaque: vec4<f32>,
 }
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -28,5 +29,9 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    return textureSample(source, sampler_, input.tex_coord);
+    var color = textureSample(source, sampler_, input.tex_coord);
+    if params.opaque.x > 0.5 {
+        color.a = 1.0;
+    }
+    return color;
 }
