@@ -510,6 +510,53 @@ fn n05_a_disconnect_closes_the_window() {
 }
 
 #[test]
+fn n05_b_disconnect_reclaims_a_held_subsurface_frame() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+    fx.show(window, 1);
+    let _held_frame = fx.take_frame(window);
+
+    let Fx {
+        client,
+        queue,
+        mut log,
+        rx,
+        server,
+        ..
+    } = fx;
+    drop(queue);
+    drop(client);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline
+        && !log
+            .iter()
+            .any(|message| matches!(message, FromFloor::Disconnected(_)))
+    {
+        if let Ok(message) = rx.recv_timeout(Duration::from_millis(50)) {
+            log.push(message);
+        }
+    }
+    assert!(
+        log.iter()
+            .any(|message| matches!(message, FromFloor::Closed(id) if *id == window)),
+        "the held tree window did not close: {log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|message| matches!(message, FromFloor::Disconnected(_))),
+        "the held tree client did not disconnect: {log:?}"
+    );
+    drop(server);
+}
+
+#[test]
 fn n06_a_frame_done_answers_the_frame_callback() {
     let mut fx = fx();
     let window = fx.opened();
