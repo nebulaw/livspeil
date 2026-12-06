@@ -260,7 +260,10 @@ Goal: Live as the owner's daily desktop, started from a TTY (inside tmux is fine
 
 **Decisions for the owner**
 1. During size animations, stretch an app's picture to the animated size (as Hyprland does) or keep it at its own size with an empty strip until the app redraws (now)?
-2. A memory budget for pictures (risk 3): how much, and what happens past it?
+
+The SHM picture budget decision is resolved: the Floor enforces a 1 GiB
+server-wide ceiling and a 512 MiB per-client ceiling, rejecting commits that
+cannot fit while preserving all existing ownership and release rules.
 
 ## Open questions, round 15
 1. What must the Floor do before it can replace Hyprland (D68)? To be specified when it starts. A first list: native and XWayland apps (terminal, browser, editor), keyboard layouts and shortcuts, multiple monitors at their refresh rate, NVIDIA, clipboard, screen lock, screenshots and screen sharing, notifications, and always a way back to Hyprland. Its TTY build has never set a display mode.
