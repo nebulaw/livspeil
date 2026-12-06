@@ -415,6 +415,41 @@ fn n02b_i_large_negative_subsurface_geometry_is_preserved() {
 }
 
 #[test]
+fn n02b_j_destroyed_subsurface_can_leave_a_held_frame() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (16, 12))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (220, 140), 190);
+
+    fx.show(window, 1);
+    let held = fx.take_frame(window);
+    assert_eq!(held.parts.len(), 2);
+    fx.client.destroy_subsurface(&child);
+
+    let replacement = fx.take_frame(window);
+    assert_eq!(replacement.parts.len(), 1);
+    assert!(matches!(replacement.parts[0].content, SurfaceContent::Keep));
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: replacement,
+    });
+
+    // The old snapshot is still a valid return even though its child no
+    // longer exists in the current Smithay tree.
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: held,
+    });
+    fx.step();
+    assert!(!fx.broken, "late destroyed-child return broke the client");
+}
+
+#[test]
 fn n02b_g_deep_subsurface_trees_do_not_use_the_call_stack() {
     const DEPTH: i32 = 128;
 
