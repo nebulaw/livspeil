@@ -72,8 +72,8 @@ use smithay::{
         compositor::{
             BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, Damage,
             SubsurfaceCachedState, SurfaceAttributes, SurfaceData, TraversalAction, add_blocker,
-            add_destruction_hook, add_pre_commit_hook, get_children, get_parent,
-            is_sync_subsurface, send_surface_state, with_states, with_surface_tree_downward,
+            add_destruction_hook, add_pre_commit_hook, get_parent, is_sync_subsurface,
+            send_surface_state, with_states, with_surface_tree_downward, with_surface_tree_upward,
         },
         dmabuf::{
             DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
@@ -861,44 +861,58 @@ fn root_of(surface: &WlSurface) -> WlSurface {
 
 /// Snapshot the current painter-order tree and accumulate each surface's
 /// location in root-surface logical coordinates. Called only outside commit
-/// callbacks, after dispatch has released Smithay's tree locks. The explicit
-/// work stack keeps client-controlled tree depth off the Rust call stack.
+/// callbacks, after dispatch has released Smithay's tree locks. Smithay's
+/// ordered traversal includes the parent sentinel, so children placed below
+/// the parent remain below it in the detached frame.
 fn collect_surface_tree(
     surface: &WlSurface,
     offset: (i32, i32),
     tree: &mut Vec<(WlSurface, (i32, i32))>,
 ) {
-    let mut pending = vec![(surface.clone(), offset)];
-    let mut truncated = false;
-    while let Some((surface, offset)) = pending.pop() {
-        if tree.len() >= MAX_SURFACE_TREE_NODES {
-            truncated = true;
-            break;
-        }
-        tree.push((surface.clone(), offset));
-        let children = get_children(&surface);
-        for child in children.into_iter().rev() {
-            if tree.len().saturating_add(pending.len()) >= MAX_SURFACE_TREE_NODES {
-                truncated = true;
-                break;
+    let mut ordered = Vec::new();
+    let seen = std::cell::Cell::new(0usize);
+    let truncated = std::cell::Cell::new(false);
+    with_surface_tree_upward(
+        surface,
+        (),
+        |_surface, _states, _| {
+            if seen.get() >= MAX_SURFACE_TREE_NODES {
+                truncated.set(true);
+                TraversalAction::Break
+            } else {
+                TraversalAction::DoChildren(())
             }
-            let location = with_states(&child, |states| {
+        },
+        |surface, _states, _| {
+            if seen.get() < MAX_SURFACE_TREE_NODES {
+                ordered.push(surface.clone());
+                seen.set(seen.get() + 1);
+            } else {
+                truncated.set(true);
+            }
+        },
+        |_surface, _states, _| true,
+    );
+    let mut offsets = HashMap::with_capacity(ordered.len());
+    for surface in ordered {
+        let at = get_parent(&surface).map_or(offset, |parent| {
+            let parent_at = offsets.get(&parent.id()).copied().unwrap_or(offset);
+            let location = with_states(&surface, |states| {
                 states
                     .cached_state
                     .get::<SubsurfaceCachedState>()
                     .current()
                     .location
             });
-            pending.push((
-                child,
-                (
-                    offset.0.saturating_add(location.x),
-                    offset.1.saturating_add(location.y),
-                ),
-            ));
-        }
+            (
+                parent_at.0.saturating_add(location.x),
+                parent_at.1.saturating_add(location.y),
+            )
+        });
+        offsets.insert(surface.id(), at);
+        tree.push((surface, at));
     }
-    if truncated {
+    if truncated.get() {
         tracing::warn!(
             limit = MAX_SURFACE_TREE_NODES,
             "floor: surface tree snapshot truncated"
@@ -2116,6 +2130,11 @@ impl ServerState {
             return;
         }
         let mut parts = Vec::with_capacity(tree.len());
+        let order: HashMap<SurfacePartId, usize> = tree
+            .iter()
+            .enumerate()
+            .map(|(index, (surface, _))| (self.surface_part_id(surface), index))
+            .collect();
         let root_offset = self.windows[index].content.offset;
         let root_keep = {
             let content = &self.windows[index].content;
@@ -2180,7 +2199,10 @@ impl ServerState {
             });
         }
 
-        for (surface, surface_offset) in tree.into_iter().skip(1) {
+        for (surface, surface_offset) in tree
+            .into_iter()
+            .filter(|(surface, _)| surface.id() != root.id())
+        {
             let part = self.surface_part_id(&surface);
             let content_offset = self.windows[index]
                 .child_content
@@ -2261,6 +2283,7 @@ impl ServerState {
                 });
             }
         }
+        parts.sort_by_key(|part| order.get(&part.id).copied().unwrap_or(usize::MAX));
         self.next_surface_frame = self.next_surface_frame.saturating_add(1).max(1);
         self.out.send(FromFloor::Frame {
             window,
@@ -2278,6 +2301,9 @@ impl ServerState {
     /// pending rather than producing a partially-owned snapshot.
     fn surface_frame_has_capacity(&self, index: usize, tree: &[(WlSurface, (i32, i32))]) -> bool {
         let mut needed = HashMap::<u64, usize>::new();
+        let Some(root) = self.windows[index].surface.as_ref() else {
+            return false;
+        };
         let root_keep = {
             let content = &self.windows[index].content;
             content.presented && !content.dirty
@@ -2288,7 +2314,7 @@ impl ServerState {
             };
             *needed.entry(id).or_default() += 1;
         }
-        for (surface, _) in tree.iter().skip(1) {
+        for (surface, _) in tree.iter().filter(|(surface, _)| surface.id() != root.id()) {
             let Some(part) = self.surface_parts.get(&surface.id()).copied() else {
                 continue;
             };
