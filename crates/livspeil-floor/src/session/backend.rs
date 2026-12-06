@@ -225,6 +225,13 @@ struct Cursor {
     at: Option<(i32, i32)>,
 }
 
+fn cursor_position(at: (i32, i32), hotspot: (i32, i32)) -> (i32, i32) {
+    (
+        at.0.saturating_sub(hotspot.0),
+        at.1.saturating_sub(hotspot.1),
+    )
+}
+
 impl Cursor {
     /// The cursor plane of `surface`, if it takes ARGB8888 and the driver
     /// is atomic, with its two buffers.
@@ -307,7 +314,7 @@ impl Cursor {
                 Some(PlaneConfig {
                     src: Rectangle::from_size(Size::from((f64::from(w), f64::from(h)))),
                     dst: Rectangle::<i32, Physical>::new(
-                        (x - self.hotspot.0, y - self.hotspot.1).into(),
+                        cursor_position((x, y), self.hotspot).into(),
                         (wi, hi).into(),
                     ),
                     transform: Transform::Normal,
@@ -1236,12 +1243,20 @@ fn vblank_of(vblank: Option<&DrmEventMetadata>) -> (u32, Option<std::time::Durat
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SCANOUT_BUFFERS, scanout_count};
+    use super::{MAX_SCANOUT_BUFFERS, cursor_position, scanout_count};
 
     #[test]
     fn scanout_buffer_count_is_bounded() {
         assert_eq!(scanout_count(0), 2);
         assert_eq!(scanout_count(3), 3);
         assert_eq!(scanout_count(usize::MAX), MAX_SCANOUT_BUFFERS);
+    }
+
+    #[test]
+    fn cursor_hotspots_cannot_overflow_position_arithmetic() {
+        assert_eq!(
+            cursor_position((i32::MAX, i32::MIN), (i32::MIN, i32::MAX)),
+            (i32::MAX, i32::MIN)
+        );
     }
 }
