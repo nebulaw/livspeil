@@ -642,8 +642,9 @@ impl XdgShellHandler for FloorState {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
-        if let Err(e) = self.popups.track_popup(PopupKind::Xdg(surface)) {
+        if let Err(e) = self.popups.track_popup(PopupKind::Xdg(surface.clone())) {
             tracing::warn!("cannot track popup: {e}");
+            surface.send_popup_done();
         }
     }
 
