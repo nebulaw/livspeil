@@ -344,9 +344,10 @@ struct Scanouts {
 /// buffers before the device, the seat last.
 struct Output {
     screen: Option<Scanouts>,
-    /// The screen before, kept until the new one is shown: removing a
-    /// framebuffer that is on the screen would turn the CRTC off.
-    retired: Option<Scanouts>,
+    /// Screens before the current one, kept until the newest one is shown:
+    /// removing a framebuffer that is on the screen would turn the CRTC off.
+    /// There can be more than one while Live renegotiates before a vblank.
+    retired: Vec<Scanouts>,
     drm: DrmDevice,
     drm_fd: DrmDeviceFd,
     gbm: GbmDevice<DrmDeviceFd>,
@@ -570,7 +571,7 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
     }
     let output = Output {
         screen: None,
-        retired: None,
+        retired: Vec::new(),
         drm,
         drm_fd,
         gbm,
@@ -801,9 +802,9 @@ impl Output {
     /// (removing it would turn the CRTC off).
     fn prune(&mut self) {
         let used = |id: u64| {
-            [self.screen.as_ref(), self.retired.as_ref()]
-                .into_iter()
-                .flatten()
+            self.screen
+                .iter()
+                .chain(self.retired.iter())
                 .any(|s| s.flips.uses_client(id))
         };
         let mut keep = Vec::with_capacity(self.clients.len());
@@ -973,7 +974,7 @@ impl Output {
             flips,
         });
         if let Some(old) = old {
-            self.retired = Some(old);
+            self.retired.push(old);
         }
         self.outbox.send(FromSession::Screen(Screen {
             serial: self.serial,
@@ -1043,7 +1044,7 @@ impl Output {
                     self.prune();
                 }
                 Step::ShownClient(id) => {
-                    self.retired = None;
+                    self.retired.clear();
                     let (sequence, time) = vblank_of(vblank);
                     self.outbox.send(FromSession::Shown {
                         screen: serial,
@@ -1079,7 +1080,7 @@ impl Output {
                     }
                 }
                 Step::Shown(buffer) => {
-                    self.retired = None;
+                    self.retired.clear();
                     let (sequence, time) = vblank_of(vblank);
                     self.outbox.send(FromSession::Shown {
                         screen: serial,
@@ -1094,6 +1095,14 @@ impl Output {
                     damage,
                 } => {
                     let Some(scanout) = screen.buffers.get(buffer) else {
+                        tracing::error!(
+                            screen = serial,
+                            buffer,
+                            "session: invalid scanout flip step"
+                        );
+                        if let Some(s) = self.screen.as_mut() {
+                            queue.extend(s.flips.failed(buffer, modeset));
+                        }
                         continue;
                     };
                     let damage_clips = (!modeset).then_some(damage).flatten().and_then(|rects| {
