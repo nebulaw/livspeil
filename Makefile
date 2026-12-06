@@ -16,8 +16,8 @@ ROOM ?= examples/sun-and-lamp.room
 CRATE ?=
 # Where `make session` keeps the session's output (Live and the Floor).
 # Match the runtime's XDG rule: a relative XDG_STATE_HOME is invalid.
-SESSION_STATE_HOME ?= $(if $(filter /%,$(XDG_STATE_HOME)),$(XDG_STATE_HOME),$(HOME)/.local/state)
-SESSION_LOG ?= $(SESSION_STATE_HOME)/livspeil/session.log
+SESSION_STATE_HOME ?= $(if $(filter /%,$(XDG_STATE_HOME)),$(XDG_STATE_HOME),$(if $(HOME),$(HOME)/.local/state,))
+SESSION_LOG ?= $(if $(SESSION_STATE_HOME),$(SESSION_STATE_HOME)/livspeil/session.log,)
 
 # Checks and tests save disk: no debug info, no incremental cache.
 check api test-gpu probe goldens: export CARGO_PROFILE_DEV_DEBUG := 0
@@ -49,6 +49,7 @@ nested: build ## (owner) Nested Live with real apps: SPAWN="foot alacritty", ARG
 # pipefail: the session's exit status, not tee's.
 session: SHELL := bash
 session: build ## (owner, from a console) Live on the seat with real apps: SPAWN=..., Super+Shift+Q leaves; log in ~/.local/state/livspeil
+	@test -n "$(SESSION_LOG)" || { echo "session: set HOME, absolute XDG_STATE_HOME, or SESSION_LOG" >&2; exit 2; }
 	@mkdir -p $(dir $(SESSION_LOG))
 	@echo "session log: $(SESSION_LOG)"
 	set -o pipefail; target/release/livspeil wake --session $(foreach app,$(SPAWN),--spawn $(app)) $(ARGS) 2>&1 | tee $(SESSION_LOG)
