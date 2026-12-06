@@ -42,6 +42,8 @@ pub struct Manifest {
     pub id: String,
     /// The full git commit it was built from.
     pub commit: String,
+    /// The exact Git tag at which it was released, when recorded.
+    pub tag: Option<String>,
     /// When it was built: local time with its offset (`2026-12-05T21:40:12+04:00`).
     pub date: String,
     /// The release that was newest when this one was made, if any.
@@ -52,7 +54,7 @@ pub struct Manifest {
     pub changes: Vec<String>,
 }
 impl Manifest {
-    /// Read a manifest from its text, checking that its id, commit and date are well formed.
+    /// Read a manifest from its text, checking that its id, commit, tag and date are well formed.
     pub fn parse(text: &str) -> Result<Manifest, String>;
     /// Read `path` (at most [`MAX_MANIFEST`] bytes).
     pub fn read(path: &Path) -> Result<Manifest, ReleaseError>;

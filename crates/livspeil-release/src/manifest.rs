@@ -22,6 +22,7 @@ pub const MAX_CHANGES: usize = 1000;
 /// ```toml
 /// id = "20261205-2140-6472ce2"
 /// commit = "6472ce2..."
+/// tag = "v0.1.0"
 /// date = "2026-12-05T21:40:12+04:00"
 /// previous = "20261204-1810-f1965f6"
 /// dirty = false
@@ -33,6 +34,10 @@ pub struct Manifest {
     pub id: String,
     /// The full git commit it was built from.
     pub commit: String,
+    /// The exact Git tag at which it was released, when recorded. Older
+    /// manifests may omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     /// When it was built: local time with its offset
     /// (`2026-12-05T21:40:12+04:00`).
     pub date: String,
@@ -48,7 +53,7 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// Read a manifest from its text, checking that its id, commit and
+    /// Read a manifest from its text, checking that its id, commit, tag and
     /// date are well formed.
     ///
     /// # Errors
@@ -62,6 +67,9 @@ impl Manifest {
         }
         if !is_commit(&m.commit) {
             return Err(format!("commit {:?} is not a git commit", m.commit));
+        }
+        if m.tag.as_deref().is_some_and(|tag| !is_valid_tag(tag)) {
+            return Err("tag is not a valid Git tag name".to_owned());
         }
         if date_seconds(&m.date).is_none() {
             return Err(format!("date {:?} is not a date", m.date));
@@ -117,6 +125,10 @@ fn is_commit(s: &str) -> bool {
     (4..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+fn is_valid_tag(s: &str) -> bool {
+    (1..=256).contains(&s.len()) && s.chars().all(|c| !c.is_control() && !c.is_whitespace())
+}
+
 /// Whether `id` can name a release: 1 to 80 of `A-Z a-z 0-9 . _ -`, not
 /// starting with a dot or a dash (so it is never a hidden file, a path or
 /// an option).
@@ -155,6 +167,7 @@ mod tests {
         Manifest {
             id: "20261205-2140-6472ce2".into(),
             commit: "6472ce2a2b3c4d5e6f708192a3b4c5d6e7f80912".into(),
+            tag: Some("v0.1.0".into()),
             date: "2026-12-05T21:40:12+04:00".into(),
             previous: Some("20261204-1810-f1965f6".into()),
             dirty: false,
@@ -219,6 +232,7 @@ mod tests {
                 "date",
             ),
             (&good.replace("20261204-1810-f1965f6", "a/b"), "previous"),
+            (&good.replace("v0.1.0", "bad tag"), "tag"),
         ] {
             assert!(Manifest::parse(bad).is_err(), "{why}: {bad}");
         }

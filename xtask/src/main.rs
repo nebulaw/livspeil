@@ -169,6 +169,7 @@ fn release(args: Vec<String>) -> bool {
     let manifest = Manifest {
         id,
         commit,
+        tag: Some(tag.clone()),
         date,
         previous: previous.map(|release| release.id().to_owned()),
         dirty,

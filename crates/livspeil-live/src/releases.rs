@@ -182,6 +182,7 @@ mod tests {
             Manifest {
                 id: id.into(),
                 commit: commit.into(),
+                tag: None,
                 date: date.into(),
                 previous: None,
                 dirty: false,
