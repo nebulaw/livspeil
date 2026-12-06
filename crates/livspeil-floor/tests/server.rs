@@ -19,7 +19,7 @@ use std::{
 use livspeil_floor::{
     server::{
         Area, Constraint, Edges, FromFloor, MAX_SIDE, Mods, Picture, Server, ServerOptions,
-        ToFloor, WindowId,
+        SurfaceContent, SurfaceFrame, ToFloor, WindowId,
     },
     testclient::{ClientConfig, TestClient},
 };
@@ -144,6 +144,23 @@ impl Fx {
         picture
     }
 
+    /// Remove and return the next complete surface frame for `window`.
+    fn take_frame(&mut self, window: WindowId) -> SurfaceFrame {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(position) = self.log.iter().position(
+                |message| matches!(message, FromFloor::Frame { window: w, .. } if *w == window),
+            ) {
+                let FromFloor::Frame { frame, .. } = self.log.remove(position) else {
+                    unreachable!();
+                };
+                return frame;
+            }
+            assert!(Instant::now() < deadline, "surface frame never came");
+            self.step();
+        }
+    }
+
     /// The client's window, once it is open.
     fn opened(&mut self) -> WindowId {
         self.expect(|m| match m {
@@ -201,6 +218,29 @@ fn n01_a_toplevel_opens_with_its_title_size_and_picture() {
         fx.client.decoration_mode,
         Some(smithay_client_toolkit::shell::xdg::window::DecorationMode::Server)
     );
+}
+
+#[test]
+fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+    fx.client.draw_now(&qh);
+
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.generation, 1);
+    assert_eq!(frame.parts.len(), 2);
+    assert_eq!(frame.parts[0].offset, (0, 0));
+    assert_eq!(frame.parts[1].offset, (24, 18));
+    assert!(matches!(frame.parts[0].content, SurfaceContent::Picture(_)));
+    assert!(matches!(frame.parts[1].content, SurfaceContent::Picture(_)));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 }
 
 #[test]

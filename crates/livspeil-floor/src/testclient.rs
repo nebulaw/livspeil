@@ -49,7 +49,8 @@ use wayland_client::{
     globals::registry_queue_init,
     protocol::{
         wl_buffer, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
-        wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+        wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_shm_pool, wl_subcompositor,
+        wl_subsurface, wl_surface,
     },
 };
 
@@ -81,6 +82,7 @@ impl Default for ClientConfig {
 pub struct TestClient {
     registry_state: RegistryState,
     compositor: CompositorState,
+    subcompositor: Option<wl_subcompositor::WlSubcompositor>,
     output_state: OutputState,
     shm: Shm,
     pool: SlotPool,
@@ -155,6 +157,7 @@ pub struct TestClient {
     /// Selections of this client that another one replaced.
     pub cancelled: u32,
     pointer: Option<wl_pointer::WlPointer>,
+    subsurface: Option<wl_subsurface::WlSubsurface>,
     constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
     relative_manager: Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
     relative: Option<zwp_relative_pointer_v1::ZwpRelativePointerV1>,
@@ -233,6 +236,9 @@ impl TestClient {
         let (globals, event_queue) = registry_queue_init(conn).map_err(err)?;
         let qh = event_queue.handle();
         let compositor = CompositorState::bind(&globals, &qh).map_err(err)?;
+        let subcompositor = globals
+            .bind::<wl_subcompositor::WlSubcompositor, _, _>(&qh, 1..=1, ())
+            .ok();
         let xdg_shell = XdgShell::bind(&globals, &qh).map_err(err)?;
         let shm = Shm::bind(&globals, &qh).map_err(err)?;
         let surface = compositor.create_surface(&qh);
@@ -299,6 +305,7 @@ impl TestClient {
         let client = TestClient {
             registry_state: RegistryState::new(&globals),
             compositor,
+            subcompositor,
             output_state: OutputState::new(&globals, &qh),
             shm,
             pool,
@@ -343,6 +350,7 @@ impl TestClient {
             primary: None,
             cancelled: 0,
             pointer: None,
+            subsurface: None,
             constraints,
             relative_manager,
             relative: None,
@@ -613,6 +621,48 @@ impl TestClient {
     /// Another surface, with no role (its pictures are not shown).
     pub fn create_surface(&self, qh: &QueueHandle<TestClient>) -> wl_surface::WlSurface {
         self.compositor.create_surface(qh)
+    }
+
+    /// Create one desynchronized SHM subsurface below the test window.
+    pub fn create_subsurface(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        offset: (i32, i32),
+    ) -> Option<wl_surface::WlSurface> {
+        let manager = self.subcompositor.as_ref()?;
+        let child = self.compositor.create_surface(qh);
+        let subsurface = manager.get_subsurface(&child, self.window.wl_surface(), qh, ());
+        subsurface.set_position(offset.0, offset.1);
+        subsurface.set_desync();
+        self.subsurface = Some(subsurface);
+        Some(child)
+    }
+
+    /// Attach a small SHM buffer to the fixture's subsurface and commit it.
+    pub fn draw_subsurface(
+        &mut self,
+        child: &wl_surface::WlSurface,
+        qh: &QueueHandle<TestClient>,
+        size: (u32, u32),
+        grey: u8,
+    ) {
+        let (width, height) = size;
+        let Ok((buffer, canvas)) = self.pool.create_buffer(
+            width as i32,
+            height as i32,
+            width as i32 * 4,
+            wl_shm::Format::Argb8888,
+        ) else {
+            return;
+        };
+        for px in canvas.as_chunks_mut::<4>().0 {
+            *px = [grey, grey, grey, 255];
+        }
+        child.damage_buffer(0, 0, width as i32, height as i32);
+        child.frame(qh, child.clone());
+        if buffer.attach_to(child).is_ok() {
+            child.commit();
+        }
     }
 
     /// Unmap the window: attach no buffer and commit.
@@ -1285,6 +1335,30 @@ impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for TestClient 
         {
             state.relative_moves.push((dx, dy, dx_unaccel, dy_unaccel));
         }
+    }
+}
+
+impl Dispatch<wl_subcompositor::WlSubcompositor, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_subcompositor::WlSubcompositor,
+        _: wl_subcompositor::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_subsurface::WlSubsurface, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_subsurface::WlSubsurface,
+        _: wl_subsurface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
     }
 }
 
