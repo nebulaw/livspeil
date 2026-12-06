@@ -239,6 +239,7 @@ pub(crate) struct ClientState {
 
 /// Clients that disconnected, waiting to be told.
 type Gone = Arc<std::sync::Mutex<Vec<ClientKey>>>;
+type SurfaceTreeSignature = Vec<(SurfacePartId, (i32, i32))>;
 
 impl ClientData for ClientState {
     fn initialized(&self, _client: ClientId) {}
@@ -487,7 +488,7 @@ pub(crate) struct ServerState {
     pending_surface_frames: HashSet<WindowId>,
     /// Last visible tree shape. This catches subsurface position and sibling
     /// order requests, which change tree layout without a surface commit.
-    surface_tree_signatures: HashMap<WindowId, Vec<(SurfacePartId, (i32, i32))>>,
+    surface_tree_signatures: HashMap<WindowId, SurfaceTreeSignature>,
 }
 
 impl std::fmt::Debug for ServerState {
@@ -1562,7 +1563,7 @@ impl ServerState {
     /// Return the currently visible part order and offsets without touching
     /// content ownership. Called only after dispatch has released Smithay's
     /// surface-tree locks.
-    fn surface_tree_signature(&self, index: usize) -> Vec<(SurfacePartId, (i32, i32))> {
+    fn surface_tree_signature(&self, index: usize) -> SurfaceTreeSignature {
         let Some(root) = self.windows[index].surface.as_ref() else {
             return Vec::new();
         };
