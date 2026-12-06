@@ -508,6 +508,18 @@ impl TestClient {
         format: u32,
         modifier: u64,
     ) -> Option<wl_buffer::WlBuffer>;
+    /// Make and commit a `linux-dmabuf-v1` buffer on `surface`.
+    pub fn attach_dmabuf_to(
+        &self,
+        qh: &QueueHandle<TestClient>,
+        surface: &wl_surface::WlSurface,
+        fd: std::os::fd::BorrowedFd<'_>,
+        width: i32,
+        height: i32,
+        stride: u32,
+        format: u32,
+        modifier: u64,
+    ) -> Option<wl_buffer::WlBuffer>;
     /// Make a `linux-dmabuf-v1` buffer as [`TestClient::attach_dmabuf`] does, without attaching it.
     pub fn dmabuf_buffer(
         &self,
