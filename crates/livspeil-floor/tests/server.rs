@@ -244,6 +244,13 @@ fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
     assert!(matches!(frame.parts[0].content, SurfaceContent::Picture(_)));
     assert!(matches!(frame.parts[1].content, SurfaceContent::Picture(_)));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+
+    fx.client.unmap_subsurface(&child);
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 1);
+    assert_eq!(frame.parts[0].offset, (0, 0));
+    assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 }
 
 #[test]
