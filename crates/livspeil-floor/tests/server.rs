@@ -325,6 +325,45 @@ fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
 }
 
 #[test]
+fn n02b_p_surface_frame_callbacks_follow_their_generation() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+
+    // Return the root's initial legacy picture so the first complete tree
+    // snapshot can be emitted.
+    fx.show(window, 1);
+    let first = fx.take_frame(window);
+    let callbacks_before = fx.client.frames_done;
+
+    // This callback belongs to a commit made while `first` is still held.
+    // The server must not answer it when the older generation is returned.
+    fx.client.paint(&qh, (0, 0, 1, 1), |_, _| 80);
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(fx.client.frames_done, callbacks_before);
+
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: first,
+    });
+    let second = fx.take_frame(window);
+    assert_eq!(fx.client.frames_done, callbacks_before);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: second,
+    });
+    fx.until(|client| client.frames_done > callbacks_before);
+}
+
+#[test]
 fn n02b_l_xdg_popup_is_configured_and_emitted_with_its_parent_frame() {
     let mut fx = fx();
     let window = fx.opened();
