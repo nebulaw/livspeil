@@ -3464,6 +3464,8 @@ impl XdgShellHandler for ServerState {
             .track_popup(PopupKind::Xdg(surface.clone()))
         {
             tracing::warn!(error = %error, "floor server: popup manager rejected popup");
+            surface.send_popup_done();
+            return;
         }
         let Some(parent) = surface.get_parent_surface() else {
             tracing::warn!("floor server: popup without a parent was dismissed");
