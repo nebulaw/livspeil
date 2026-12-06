@@ -201,6 +201,10 @@ pub struct DamageRect {
     pub height: u32,
 }
 
+/// Maximum number of damage rectangles accepted for one presentation.
+/// More rectangles are cheaper and safer as a full-frame update.
+pub const MAX_DAMAGE_RECTS: usize = 64;
+
 /// What Live tells the Floor about the screen.
 #[derive(Debug)]
 pub enum ToSession {
@@ -548,6 +552,18 @@ fn free_pending(frame: PendingFrame) -> Step {
     free(frame.frame)
 }
 
+fn sanitize_damage(damage: Option<Vec<DamageRect>>) -> Option<Vec<DamageRect>> {
+    let rects = damage?;
+    if rects.len() > MAX_DAMAGE_RECTS
+        || rects
+            .iter()
+            .any(|r| r.x < 0 || r.y < 0 || r.width == 0 || r.height == 0)
+    {
+        return None;
+    }
+    (!rects.is_empty()).then_some(rects)
+}
+
 fn shown(frame: Frame) -> Step {
     match frame {
         Frame::Buffer(b) => Step::Shown(b),
@@ -697,7 +713,7 @@ impl Flips {
         if self.held(buffer) != Some(Held::Live) {
             return Err(NotLive(buffer));
         }
-        Ok(self.present_frame(Frame::Buffer(buffer), damage))
+        Ok(self.present_frame(Frame::Buffer(buffer), sanitize_damage(damage)))
     }
 
     /// Live presents client buffer `id` to be shown as it is: as
@@ -1012,6 +1028,45 @@ mod tests {
                     damage: Some(newest),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn malformed_or_unbounded_damage_falls_back_to_full_frame() {
+        let mut f = Flips::new(2);
+        assert_eq!(
+            f.present_with_damage(
+                0,
+                Some(vec![DamageRect {
+                    x: -1,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                }]),
+            ),
+            Ok(vec![Step::Flip {
+                buffer: 0,
+                modeset: true,
+                damage: None,
+            }])
+        );
+        f.flipped();
+        let too_many = vec![
+            DamageRect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            };
+            MAX_DAMAGE_RECTS + 1
+        ];
+        assert_eq!(
+            f.present_with_damage(1, Some(too_many)),
+            Ok(vec![Step::Flip {
+                buffer: 1,
+                modeset: false,
+                damage: None,
+            }])
         );
     }
 
