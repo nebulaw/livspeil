@@ -268,11 +268,15 @@ struct PartState {
     whole: bool,
     /// The last DMA-BUF commit for this surface.
     gpu: Option<(WlBuffer, u64)>,
+    /// Release point belonging to the current GPU commit until it is put in
+    /// a complete frame's global hold ledger.
+    gpu_release: Option<DrmSyncPoint>,
 }
 
 impl PartState {
     /// Drop content that cannot remain visible after unmapping.
     fn unmap(&mut self) -> bool {
+        signal(self.gpu_release.take());
         self.gpu = None;
         if let Some((buffer, _)) = self.held.take() {
             buffer.release();
@@ -1556,20 +1560,46 @@ impl ServerState {
 
         for (surface, offset) in tree.into_iter().skip(1) {
             let part = self.surface_part_id(&surface);
-            let Some(content) = self.windows[index].child_content.get_mut(&part) else {
-                continue;
+            let (picture, gpu) = {
+                let Some(content) = self.windows[index].child_content.get_mut(&part) else {
+                    continue;
+                };
+                let picture = content.picture.take();
+                let gpu = content
+                    .gpu
+                    .clone()
+                    .map(|(buffer, commit)| (buffer, commit, content.gpu_release.take()));
+                (picture, gpu)
             };
-            let Some(mut picture) = content.picture.take() else {
-                continue;
-            };
-            self.next_lend = self.next_lend.saturating_add(1).max(1);
-            picture.lend = self.next_lend;
-            content.lent = Some(picture.lend);
-            parts.push(SurfacePart {
-                id: part,
-                offset,
-                content: SurfaceContent::Picture(picture),
-            });
+            if let Some(mut picture) = picture {
+                self.next_lend = self.next_lend.saturating_add(1).max(1);
+                picture.lend = self.next_lend;
+                if let Some(content) = self.windows[index].child_content.get_mut(&part) {
+                    content.lent = Some(picture.lend);
+                }
+                parts.push(SurfacePart {
+                    id: part,
+                    offset,
+                    content: SurfaceContent::Picture(picture),
+                });
+            } else if let Some((buffer, commit, release)) = gpu {
+                let id = self.gpu_ids.get(&buffer.id()).copied();
+                let Some(id) = id else {
+                    signal(release);
+                    continue;
+                };
+                let Some((gpu, _)) = self.gpu_buffer(&surface, &buffer, id, commit) else {
+                    self.release_gpu(id, commit);
+                    signal(release);
+                    continue;
+                };
+                self.hold(id, commit, window, release);
+                parts.push(SurfacePart {
+                    id: part,
+                    offset,
+                    content: SurfaceContent::Buffer(gpu),
+                });
+            }
         }
         self.next_surface_frame = self.next_surface_frame.saturating_add(1).max(1);
         self.out.send(FromFloor::Frame {
@@ -1713,15 +1743,35 @@ impl ServerState {
         id: u64,
         commit: u64,
     ) -> bool {
-        let Ok(dmabuf) = get_dmabuf(buffer) else {
+        let Some((gpu, offset)) = self.gpu_buffer(surface, buffer, id, commit) else {
             return false;
+        };
+        if let Some(w) = self.windows.iter_mut().find(|w| w.id == window) {
+            w.offset = offset;
+        }
+        self.out.send(FromFloor::Buffer {
+            window,
+            buffer: gpu,
+        });
+        true
+    }
+
+    /// Describe a DMA-BUF commit for a surface-tree frame. Plane transfer is
+    /// centralized here so root and child parts share the same import ledger.
+    fn gpu_buffer(
+        &mut self,
+        surface: &WlSurface,
+        buffer: &WlBuffer,
+        id: u64,
+        commit: u64,
+    ) -> Option<(GpuBuffer, (i32, i32))> {
+        let Ok(dmabuf) = get_dmabuf(buffer) else {
+            return None;
         };
         let size = dmabuf.size();
         let format = dmabuf.format();
         let opaque = matches!(format.code, Fourcc::Xrgb8888 | Fourcc::Xbgr8888);
-        let Some(view) = view_at(surface, (size.w, size.h), opaque) else {
-            return false;
-        };
+        let view = view_at(surface, (size.w, size.h), opaque)?;
         let plane = if self.gpu_sent.contains(&id) {
             None
         } else {
@@ -1732,7 +1782,7 @@ impl ServerState {
             let (Some(fd), Some(offset), Some(stride)) =
                 (fd, dmabuf.offsets().next(), dmabuf.strides().next())
             else {
-                return false;
+                return None;
             };
             self.gpu_sent.insert(id);
             Some(DmabufPlane {
@@ -1744,12 +1794,8 @@ impl ServerState {
             })
         };
         let crop = view.crop;
-        if let Some(w) = self.windows.iter_mut().find(|w| w.id == window) {
-            w.offset = view.offset;
-        }
-        self.out.send(FromFloor::Buffer {
-            window,
-            buffer: GpuBuffer {
+        Some((
+            GpuBuffer {
                 id,
                 commit,
                 plane,
@@ -1763,8 +1809,8 @@ impl ServerState {
                 logical: view.logical,
                 opaque,
             },
-        });
-        true
+            view.offset,
+        ))
     }
 
     /// The render node opening now (0 without explicit sync).
@@ -2102,8 +2148,16 @@ impl ServerState {
         let release = with_states(surface, release_of);
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
-                buffer.release();
-                signal(release);
+                let (_id, commit) = self.next_commit(&buffer);
+                let content = self.windows[index]
+                    .child_content
+                    .get_mut(&part)
+                    .expect("child ledger was provisioned from the same tree");
+                if let Some(release) = release {
+                    signal(content.gpu_release.replace(release));
+                }
+                content.picture = None;
+                content.gpu = Some((buffer, commit));
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 let waiting = self.windows[index]
@@ -2455,7 +2509,6 @@ impl CompositorHandler for ServerState {
             .cloned()
             .collect();
         if !children.is_empty() {
-            eprintln!("root commit with {} children", children.len());
             self.pending_surface_frames.insert(self.windows[index].id);
         }
         for child in children {
