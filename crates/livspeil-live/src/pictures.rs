@@ -673,6 +673,25 @@ struct Imported {
     scan: Option<(DmabufPlane, (u32, u32))>,
 }
 
+/// Metadata retained for a surface part whose content may be selected by a
+/// later frame with [`SurfaceContent::Keep`]. The texture itself lives in
+/// `part_textures` for SHM or `imported` for DMA-BUF content.
+#[derive(Clone, Copy, Debug)]
+enum CachedPart {
+    Shm {
+        size: (u32, u32),
+        logical: (u32, u32),
+        opaque: bool,
+    },
+    Dmabuf {
+        id: u64,
+        crop: Area,
+        size: (u32, u32),
+        logical: (u32, u32),
+        opaque: bool,
+    },
+}
+
 /// The GPU buffers the screen holds (shown as they are, or about to
 /// be), and the commits of them a window is done with, given back only
 /// once the screen lets go.
@@ -750,6 +769,8 @@ pub struct Pictures {
     composer: Option<FrameComposer>,
     textures: HashMap<WindowId, Texture>,
     part_textures: HashMap<(WindowId, SurfacePartId), Texture>,
+    /// The last successfully composed source for each stable surface part.
+    cached_parts: HashMap<(WindowId, SurfacePartId), CachedPart>,
     /// GPU buffers imported, by number.
     imported: HashMap<u64, Imported>,
     /// GPU buffers destroyed by their clients but still shown.
@@ -792,6 +813,7 @@ impl Pictures {
             composer: None,
             textures: HashMap::new(),
             part_textures: HashMap::new(),
+            cached_parts: HashMap::new(),
             imported: HashMap::new(),
             forgotten: HashSet::new(),
             refused: HashSet::new(),
@@ -884,6 +906,7 @@ impl Pictures {
         for w in gone {
             self.textures.remove(&w);
             self.part_textures.retain(|(window, _), _| *window != w);
+            self.cached_parts.retain(|(window, _), _| *window != w);
             let shown = self.store.borrow_mut().showing.remove(&w);
             if let Some((id, commit)) = shown {
                 self.release_after_gpu(id, commit);
@@ -895,7 +918,8 @@ impl Pictures {
                 self.screen.refused.remove(&id);
             }
             let shown = self.store.borrow().showing.values().any(|&(s, _)| s == id);
-            if shown {
+            let cached = self.cached_gpu_part(id);
+            if shown || cached {
                 self.forgotten.insert(id);
             } else {
                 self.imported.remove(&id);
@@ -1081,46 +1105,55 @@ impl Pictures {
     fn compose_gpu_frame(&mut self, window: WindowId, frame: &SurfaceFrame) -> Option<()> {
         let (device, queue) = self.gpu.clone()?;
         let root = frame.parts.first().filter(|part| part.id == frame.root)?;
-        let (target_size, logical, root_opaque) = match &root.content {
-            SurfaceContent::Picture(picture) => (
-                (picture.width, picture.height),
-                picture.logical,
-                picture.opaque,
-            ),
-            SurfaceContent::Buffer(buffer) => (
-                (buffer.crop.width, buffer.crop.height),
-                buffer.logical,
-                buffer.opaque,
-            ),
-            SurfaceContent::Keep => return None,
+        let previous = self.cached_parts.clone();
+        let mut next = HashMap::with_capacity(frame.parts.len());
+        let root_cached = match &root.content {
+            SurfaceContent::Picture(picture) => CachedPart::Shm {
+                size: (picture.width, picture.height),
+                logical: picture.logical,
+                opaque: picture.opaque,
+            },
+            SurfaceContent::Buffer(buffer) => {
+                let id = self.ensure_imported(window, buffer)?;
+                CachedPart::Dmabuf {
+                    id,
+                    crop: buffer.crop,
+                    size: buffer.size,
+                    logical: buffer.logical,
+                    opaque: buffer.opaque,
+                }
+            }
+            SurfaceContent::Keep => *previous.get(&(window, root.id))?,
         };
+        let (target_size, logical, root_opaque) = cached_part_geometry(root_cached);
         if target_size.0 == 0 || target_size.1 == 0 || logical.0 == 0 || logical.1 == 0 {
             return None;
         }
         let mut layers = Vec::with_capacity(frame.parts.len());
         for part in &frame.parts {
-            let (view, size, uv) = match &part.content {
-                SurfaceContent::Picture(picture) => (
-                    self.upload_part(window, part.id, picture)?,
-                    (picture.width, picture.height),
-                    [0.0, 0.0, 1.0, 1.0],
-                ),
+            let cached = match &part.content {
+                SurfaceContent::Picture(picture) => {
+                    let _ = self.upload_part(window, part.id, picture)?;
+                    CachedPart::Shm {
+                        size: (picture.width, picture.height),
+                        logical: picture.logical,
+                        opaque: picture.opaque,
+                    }
+                }
                 SurfaceContent::Buffer(buffer) => {
                     let id = self.ensure_imported(window, buffer)?;
-                    let imported = self.imported.get(&id)?;
-                    (
-                        imported.view.clone(),
-                        (buffer.crop.width, buffer.crop.height),
-                        [
-                            buffer.crop.x as f32 / buffer.size.0 as f32,
-                            buffer.crop.y as f32 / buffer.size.1 as f32,
-                            buffer.crop.width as f32 / buffer.size.0 as f32,
-                            buffer.crop.height as f32 / buffer.size.1 as f32,
-                        ],
-                    )
+                    CachedPart::Dmabuf {
+                        id,
+                        crop: buffer.crop,
+                        size: buffer.size,
+                        logical: buffer.logical,
+                        opaque: buffer.opaque,
+                    }
                 }
-                SurfaceContent::Keep => return None,
+                SurfaceContent::Keep => *previous.get(&(window, part.id))?,
             };
+            let (view, size, uv) = cached_part_source(self, window, part.id, cached)?;
+            next.insert((window, part.id), cached);
             let x = f64::from(part.offset.0) * f64::from(target_size.0) / f64::from(logical.0);
             let y = f64::from(part.offset.1) * f64::from(target_size.1) / f64::from(logical.1);
             layers.push(GpuLayer {
@@ -1142,7 +1175,82 @@ impl Pictures {
         };
         let composer = self.composer.as_ref()?;
         composer.render(&device, &queue, &target_texture, &layers);
+        self.cached_parts
+            .retain(|(cached_window, _), _| *cached_window != window);
+        self.cached_parts.extend(next);
+        self.prune_forgotten_imports();
         Some(())
+    }
+
+    fn cached_gpu_part(&self, id: u64) -> bool {
+        self.cached_parts.values().any(
+            |part| matches!(part, CachedPart::Dmabuf { id: cached_id, .. } if *cached_id == id),
+        )
+    }
+
+    fn prune_forgotten_imports(&mut self) {
+        let showing: HashSet<_> = self
+            .store
+            .borrow()
+            .showing
+            .values()
+            .map(|&(id, _)| id)
+            .collect();
+        let held: HashSet<_> = self.screen.held().into_iter().collect();
+        let forgotten: Vec<_> = self.forgotten.drain().collect();
+        for id in forgotten {
+            if !showing.contains(&id) && !held.contains(&id) && !self.cached_gpu_part(id) {
+                self.imported.remove(&id);
+            } else {
+                self.forgotten.insert(id);
+            }
+        }
+    }
+}
+
+fn cached_part_geometry(part: CachedPart) -> ((u32, u32), (u32, u32), bool) {
+    match part {
+        CachedPart::Shm {
+            size,
+            logical,
+            opaque,
+        } => (size, logical, opaque),
+        CachedPart::Dmabuf {
+            crop,
+            logical,
+            opaque,
+            ..
+        } => ((crop.width, crop.height), logical, opaque),
+    }
+}
+
+fn cached_part_source(
+    pictures: &Pictures,
+    window: WindowId,
+    part: SurfacePartId,
+    cached: CachedPart,
+) -> Option<(wgpu::TextureView, (u32, u32), [f32; 4])> {
+    match cached {
+        CachedPart::Shm { size, .. } => Some((
+            pictures.part_textures.get(&(window, part))?.view.clone(),
+            size,
+            [0.0, 0.0, 1.0, 1.0],
+        )),
+        CachedPart::Dmabuf { id, crop, size, .. } => {
+            if size.0 == 0 || size.1 == 0 {
+                return None;
+            }
+            Some((
+                pictures.imported.get(&id)?.view.clone(),
+                (crop.width, crop.height),
+                [
+                    crop.x as f32 / size.0 as f32,
+                    crop.y as f32 / size.1 as f32,
+                    crop.width as f32 / size.0 as f32,
+                    crop.height as f32 / size.1 as f32,
+                ],
+            ))
+        }
     }
 }
 
@@ -1252,7 +1360,8 @@ impl Pictures {
             return;
         }
         self.store.borrow().release(id, upto);
-        if self.forgotten.remove(&id) {
+        if self.forgotten.contains(&id) && !self.cached_gpu_part(id) {
+            self.forgotten.remove(&id);
             self.imported.remove(&id);
         }
     }
