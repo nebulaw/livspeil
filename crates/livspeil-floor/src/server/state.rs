@@ -137,11 +137,9 @@ const MAX_CALLBACKS: usize = 16;
 /// last configure (ack it and commit) before it is sent anyway.
 const ANSWER_WAIT: Duration = Duration::from_millis(100);
 
-/// Commits of one GPU buffer Live was sent and has not given back. Past
-/// this many the oldest is let go (its release point signalled): the
-/// newer commits still hold the buffer, so the client may not reuse it
-/// yet (`set_release_point`), and a client that commits one buffer over
-/// and over cannot grow the list.
+/// Maximum number of commits of one GPU buffer admitted to Live at once.
+/// New commits wait in the Floor ledger when this limit is reached; an older
+/// commit is never released merely to make room for a newer one.
 const MAX_HELD: usize = 16;
 
 /// Commits of one client waiting on an acquire point. Each costs an
@@ -2046,6 +2044,10 @@ impl ServerState {
         collect_popups(&self.windows[index], &mut tree);
 
         let root_id = self.surface_part_id(&root);
+        if !self.surface_frame_has_capacity(index, &tree) {
+            self.pending_surface_frames.insert(window);
+            return;
+        }
         let mut parts = Vec::with_capacity(tree.len());
         let root_keep = {
             let content = &self.windows[index].content;
@@ -2186,6 +2188,52 @@ impl ServerState {
                 parts,
             },
         });
+    }
+
+    /// Check admission for every GPU commit that a complete frame would
+    /// transfer to Live. The check is done before taking any picture or
+    /// signaling any release, so a saturated buffer leaves the whole frame
+    /// pending rather than producing a partially-owned snapshot.
+    fn surface_frame_has_capacity(&self, index: usize, tree: &[(WlSurface, (i32, i32))]) -> bool {
+        let mut needed = HashMap::<u64, usize>::new();
+        let root_keep = {
+            let content = &self.windows[index].content;
+            content.presented && !content.dirty
+        };
+        if !root_keep && let Some((buffer, _)) = self.windows[index].content.gpu.as_ref() {
+            let Some(id) = self.gpu_ids.get(&buffer.id()).copied() else {
+                return false;
+            };
+            *needed.entry(id).or_default() += 1;
+        }
+        for (surface, _) in tree.iter().skip(1) {
+            let Some(part) = self.surface_parts.get(&surface.id()).copied() else {
+                continue;
+            };
+            let keep = self.windows[index]
+                .child_content
+                .get(&part)
+                .is_some_and(|content| content.presented && !content.dirty);
+            if keep {
+                continue;
+            }
+            let Some((buffer, _)) = self.windows[index]
+                .child_content
+                .get(&part)
+                .and_then(|content| content.gpu.as_ref())
+            else {
+                continue;
+            };
+            let Some(id) = self.gpu_ids.get(&buffer.id()).copied() else {
+                return false;
+            };
+            *needed.entry(id).or_default() += 1;
+        }
+        needed.into_iter().all(|(id, count)| {
+            self.gpu
+                .get(&id)
+                .is_some_and(|gpu| gpu.held.len().saturating_add(count) <= MAX_HELD)
+        })
     }
 
     /// Return a complete surface-tree frame. Each picture is accepted only
@@ -2467,7 +2515,12 @@ impl ServerState {
             generation,
         });
         if g.held.len() > MAX_HELD {
-            signal(g.held.remove(0).release);
+            tracing::error!(
+                id,
+                commit,
+                held = g.held.len(),
+                "floor: GPU hold admission invariant violated"
+            );
         }
     }
 
@@ -2483,18 +2536,18 @@ impl ServerState {
     /// whose frame carried the buffer, so a stale or malformed frame cannot
     /// release another window's in-flight commit.
     fn release_gpu_for(&mut self, id: u64, upto: u64, window: Option<WindowId>) {
-        let Some(g) = self.gpu.get_mut(&id) else {
-            return;
-        };
-        let Some(target_window) = g
-            .held
-            .iter()
-            .find(|h| h.commit == upto && window.is_none_or(|window| h.window == window))
-            .map(|h| h.window)
-        else {
-            return;
-        };
-        {
+        let target_window = {
+            let Some(g) = self.gpu.get_mut(&id) else {
+                return;
+            };
+            let Some(target_window) = g
+                .held
+                .iter()
+                .find(|h| h.commit == upto && window.is_none_or(|window| h.window == window))
+                .map(|h| h.window)
+            else {
+                return;
+            };
             let (done, held): (Vec<Held>, Vec<Held>) = std::mem::take(&mut g.held)
                 .into_iter()
                 .partition(|h| h.window == target_window && h.commit <= upto);
@@ -2502,11 +2555,36 @@ impl ServerState {
             for h in done {
                 signal(h.release);
             }
+            if g.held.is_empty() && !g.released {
+                g.released = true;
+                g.buffer.release();
+            }
+            target_window
+        };
+        if self.window_needs_gpu_retry(target_window) {
+            self.pending_surface_frames.insert(target_window);
         }
-        if g.held.is_empty() && !g.released {
-            g.released = true;
-            g.buffer.release();
-        }
+    }
+
+    /// Whether a window has content deferred because its GPU hold budget was
+    /// full. Releases wake the normal frame flush path instead of bypassing
+    /// the complete-frame ownership protocol.
+    fn window_needs_gpu_retry(&self, window: WindowId) -> bool {
+        let Some(index) = self.windows.iter().position(|w| w.id == window) else {
+            return false;
+        };
+        let root = &self.windows[index].content;
+        (root.dirty && root.gpu.is_some())
+            || self.windows[index]
+                .child_content
+                .values()
+                .any(|content| content.dirty && content.gpu.is_some())
+    }
+
+    fn can_hold(&self, id: u64, additional: usize) -> bool {
+        self.gpu
+            .get(&id)
+            .is_some_and(|gpu| gpu.held.len().saturating_add(additional) <= MAX_HELD)
     }
 
     /// Drop the waits `which` picks: their sources go and their release
@@ -3380,7 +3458,19 @@ impl ServerState {
                     return;
                 }
                 let id = self.windows[index].id;
+                if let Some(old_release) = self.windows[index].content.gpu_release.take() {
+                    signal(Some(old_release));
+                    if let Some((old, _)) = self.windows[index].content.gpu.take() {
+                        old.release();
+                    }
+                }
                 self.windows[index].content.gpu = Some((buffer.clone(), commit));
+                if !self.can_hold(number, 1) {
+                    self.windows[index].content.gpu_release = release;
+                    self.windows[index].content.dirty = true;
+                    self.pending_surface_frames.insert(window);
+                    return;
+                }
                 if self.show_gpu(root, id, &buffer, number, commit) {
                     self.hold(number, commit, id, release);
                 } else {
