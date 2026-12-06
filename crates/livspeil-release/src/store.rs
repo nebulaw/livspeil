@@ -432,13 +432,44 @@ impl Store {
         fs::read_dir(self.releases_dir())
             .map(|entries| {
                 entries.filter_map(Result::ok).any(|entry| {
-                    entry
-                        .file_name()
-                        .to_str()
-                        .is_some_and(|name| name.starts_with(&prefix))
+                    let name = entry.file_name();
+                    let Some(name) = name.to_str() else {
+                        return false;
+                    };
+                    if !name.starts_with(&prefix) {
+                        return false;
+                    }
+                    staging_pid(name).is_none_or(process_alive)
                 })
             })
             .unwrap_or(false)
+    }
+
+    /// Remove staging directories left by an installer whose process died.
+    /// A live PID, an unparseable name, or a non-directory is retained: the
+    /// recovery path must never guess that another process's object is ours.
+    fn clean_stale_installs(&self, releases: &Path) -> Result<(), ReleaseError> {
+        for entry in fs::read_dir(releases)
+            .map_err(io(releases))?
+            .filter_map(Result::ok)
+        {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let Some(pid) = staging_pid(name) else {
+                continue;
+            };
+            if process_alive(pid) {
+                continue;
+            }
+            let path = entry.path();
+            let metadata = fs::symlink_metadata(&path).map_err(io(&path))?;
+            if metadata.is_dir() {
+                fs::remove_dir_all(&path).map_err(io(&path))?;
+            }
+        }
+        Ok(())
     }
 
     /// What is at `link`: nothing, or a link into the store.
@@ -524,6 +555,7 @@ impl Store {
         };
         let releases = self.releases_dir();
         fs::create_dir_all(&releases).map_err(io(&releases))?;
+        self.clean_stale_installs(&releases)?;
         validate_atomic_target(&self.newest_file())?;
         validate_current_target(&self.root.join(CURRENT_LINK))?;
         let dir = releases.join(&id);
@@ -696,6 +728,28 @@ fn remove_our_link(path: &Path) -> Result<(), ReleaseError> {
 
 fn temporary_nonce() -> u64 {
     TEMP_NONCE.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The process id in `.install-<id>-<pid>-<nonce>`.
+fn staging_pid(name: &str) -> Option<u32> {
+    let mut parts = name.rsplitn(3, '-');
+    let _nonce = parts.next()?;
+    let pid = parts.next()?.parse().ok()?;
+    parts.next()?.strip_prefix(".install-")?;
+    Some(pid)
+}
+
+/// Whether the process that owns a staging directory is still present. On
+/// platforms without `/proc`, recovery stays conservative and retains the
+/// staging object rather than guessing that it is orphaned.
+#[cfg(target_os = "linux")]
+fn process_alive(pid: u32) -> bool {
+    fs::metadata(format!("/proc/{pid}")).is_ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_alive(_: u32) -> bool {
+    true
 }
 
 /// Write `text` to `path` through a file beside it, renamed over it.
@@ -1063,6 +1117,39 @@ mod tests {
         assert!(matches!(result, Err(ReleaseError::Manifest { .. })));
         assert!(f.store.release(id).is_none());
         assert!(!f.store.root().join(RELEASES_DIR).exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn r06d_dead_install_staging_is_recovered_without_crossing_a_live_owner() {
+        let f = Fx::new("r06d");
+        let id = "20261206-0004-abcdef0";
+        let releases = f.store.releases_dir();
+        fs::create_dir_all(&releases).unwrap();
+        let stale = releases.join(format!(".install-{id}-{}-0", u32::MAX));
+        fs::create_dir(&stale).unwrap();
+        assert_eq!(f.store.free_id(id), id);
+
+        let live = releases.join(format!(".install-{id}-{}-1", std::process::id()));
+        fs::create_dir(&live).unwrap();
+        assert_eq!(f.store.free_id(id), format!("{id}-2"));
+
+        let installed = f.store.install(Install {
+            manifest: Manifest {
+                id: id.into(),
+                commit: "abcdef01".into(),
+                tag: None,
+                date: "2026-12-06T00:04:00+04:00".into(),
+                previous: None,
+                dirty: false,
+                changes: Vec::new(),
+            },
+            binaries: f.bins.clone(),
+            command_link: None,
+        });
+        assert!(installed.is_ok(), "{installed:?}");
+        assert!(!stale.exists(), "dead staging was not reclaimed");
+        assert!(live.exists(), "live staging was reclaimed");
     }
 
     #[test]
