@@ -108,6 +108,8 @@ pub struct TestClient {
     pub frames_done: u32,
     /// The popup's initial configure was received and its content committed.
     pub popup_configured: bool,
+    /// A serial to use for an xdg_popup grab before the popup is mapped.
+    popup_grab_on_configure: Option<u32>,
     /// The compositor dismissed the popup.
     pub popup_done: bool,
     /// The popup configure's logical position and size.
@@ -337,6 +339,7 @@ impl TestClient {
             history: Vec::new(),
             frames_done: 0,
             popup_configured: false,
+            popup_grab_on_configure: None,
             popup_done: false,
             popup_geometry: None,
             keyboard_focus: false,
@@ -702,6 +705,17 @@ impl TestClient {
             return false;
         };
         popup.xdg_popup().grab(seat, serial);
+        true
+    }
+
+    /// Request an explicit grab from the popup's configure callback, before
+    /// its first buffer commit maps it. This models the protocol ordering
+    /// required by xdg-shell while retaining the initiating press serial.
+    pub fn grab_popup_on_configure(&mut self, serial: u32) -> bool {
+        if self.popup.is_none() {
+            return false;
+        }
+        self.popup_grab_on_configure = Some(serial);
         true
     }
 
@@ -1603,6 +1617,11 @@ impl PopupHandler for TestClient {
             *px = [180, 120, 40, 255];
         }
         let surface = popup.wl_surface();
+        if let Some(serial) = self.popup_grab_on_configure.take()
+            && let Some(seat) = self.seat.as_ref()
+        {
+            popup.xdg_popup().grab(seat, serial);
+        }
         surface.damage_buffer(0, 0, width as i32, height as i32);
         if buffer.attach_to(surface).is_ok() {
             surface.frame(qh, surface.clone());

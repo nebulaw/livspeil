@@ -388,7 +388,7 @@ fn n02b_m_xdg_popup_grab_routes_pointer_and_dismisses_on_leave() {
         .client
         .create_popup(&qh, (80, 40), (30, 20))
         .expect("xdg popup");
-    assert!(fx.client.grab_popup(grab_serial));
+    assert!(fx.client.grab_popup_on_configure(grab_serial));
     fx.until(|client| client.popup_configured);
     assert!(!fx.client.popup_done);
 

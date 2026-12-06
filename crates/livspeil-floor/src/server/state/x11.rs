@@ -11,6 +11,7 @@ use std::os::unix::net::UnixStream;
 use std::process::Stdio;
 
 use smithay::{
+    desktop::PopupKind,
     input::{
         Seat,
         keyboard::{KeyboardTarget, KeysymHandle, ModifiersState},
@@ -66,6 +67,23 @@ impl WaylandFocus for Focus {
             Focus::Surface(s) => Some(std::borrow::Cow::Borrowed(s)),
             Focus::X11(x) => WaylandFocus::wl_surface(x),
         }
+    }
+}
+
+impl From<Focus> for WlSurface {
+    fn from(focus: Focus) -> Self {
+        match focus {
+            Focus::Surface(surface) => surface,
+            Focus::X11(surface) => WaylandFocus::wl_surface(&surface)
+                .expect("XWayland focus always has a Wayland surface")
+                .into_owned(),
+        }
+    }
+}
+
+impl From<PopupKind> for Focus {
+    fn from(popup: PopupKind) -> Self {
+        Focus::Surface(popup.wl_surface().clone())
     }
 }
 

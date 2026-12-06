@@ -24,12 +24,16 @@ use smithay::{
     delegate_output, delegate_pointer_constraints, delegate_primary_selection,
     delegate_relative_pointer, delegate_seat, delegate_viewporter, delegate_xdg_activation,
     delegate_xdg_decoration, delegate_xdg_shell, delegate_xwayland_shell,
+    desktop::{
+        PopupGrab, PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab,
+        PopupUngrabStrategy,
+    },
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::{KeyboardTarget, Keycode, XkbConfig},
         pointer::{
-            AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent, PointerHandle,
-            RelativeMotionEvent,
+            AxisFrame, ButtonEvent, CursorImageStatus, Focus as PointerGrabFocus, MotionEvent,
+            PointerHandle, RelativeMotionEvent,
         },
     },
     output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel},
@@ -527,7 +531,8 @@ pub(crate) struct ServerState {
     /// The popup currently owning an `xdg_popup.grab`, if any. Popup grabs
     /// are resolved at this server boundary because Live supplies pointer
     /// coordinates in the parent window's coordinate space.
-    popup_grab: Option<WlSurface>,
+    popup_manager: PopupManager,
+    popup_grab: Option<PopupGrab<ServerState>>,
     /// The serial and client of the last pointer press, for validating an
     /// `xdg_popup.grab` request without trusting an arbitrary client serial.
     last_pointer_press: Option<(Serial, ClientKey)>,
@@ -692,6 +697,7 @@ fn serve(
             if let Err(e) = data.display.flush_clients() {
                 tracing::debug!("floor server: flush: {e}");
             }
+            data.state.popup_manager.cleanup();
             data.state.flush_surface_frames();
             data.state.tell_gone();
             // A client may have destroyed its constraint.
@@ -986,6 +992,7 @@ impl ServerState {
             _constraints: PointerConstraintsState::new::<ServerState>(dh),
             _relative: RelativePointerManagerState::new::<ServerState>(dh),
             constraint: None,
+            popup_manager: PopupManager::default(),
             popup_grab: None,
             last_pointer_press: None,
             scratch: Vec::new(),
@@ -1491,25 +1498,15 @@ impl ServerState {
         Some((root, (0, 0)))
     }
 
-    /// Whether `surface` belongs to the client that owns the active popup
-    /// grab. A popup grab may continue receiving owner-events from its
-    /// parent client, but never leaks input to another client.
-    fn popup_grab_allows(&self, surface: Option<&WlSurface>) -> bool {
-        let Some(grab) = &self.popup_grab else {
-            return true;
-        };
-        surface.is_some_and(|surface| surface.same_client_as(&grab.id()))
-    }
-
     fn dismiss_popup_grab(&mut self) {
-        if let Some(surface) = self.popup_grab.take()
-            && let Some(window) = self
-                .windows
-                .iter()
-                .flat_map(|window| window.popups.iter())
-                .find(|popup| popup.surface.wl_surface() == &surface)
+        let Some(mut grab) = self.popup_grab.take() else {
+            return;
+        };
+        grab.ungrab(PopupUngrabStrategy::All);
+        if let Some(pointer) = self.seat.get_pointer()
+            && pointer.is_grabbed()
         {
-            window.surface.send_popup_done();
+            pointer.unset_grab(self, SERIALS.next_serial(), self.time());
         }
     }
 
@@ -1526,20 +1523,6 @@ impl ServerState {
         // A locked pointer stays where it is: its client hears only
         // relative motion.
         if matches!(self.constraint, Some((_, Constraint::Locked))) {
-            return;
-        }
-        if !self.popup_grab_allows(Some(&surface)) {
-            self.dismiss_popup_grab();
-            pointer.motion(
-                self,
-                None,
-                &MotionEvent {
-                    location: (x, y).into(),
-                    serial: SERIALS.next_serial(),
-                    time: self.time(),
-                },
-            );
-            pointer.frame(self);
             return;
         }
         // Smithay subtracts the surface origin from the global event
@@ -1689,15 +1672,11 @@ impl ServerState {
             return;
         };
         let serial = SERIALS.next_serial();
-        if pressed {
-            if let Some(surface) = pointer.current_focus()
-                && let Some(client) = self.client_key(&surface)
-            {
-                self.last_pointer_press = Some((serial, client));
-            }
-            if !self.popup_grab_allows(pointer.current_focus().as_ref()) {
-                self.dismiss_popup_grab();
-            }
+        if pressed
+            && let Some(surface) = pointer.current_focus()
+            && let Some(client) = self.client_key(&surface)
+        {
+            self.last_pointer_press = Some((serial, client));
         }
         let event = ButtonEvent {
             button,
@@ -3022,11 +3001,7 @@ impl CompositorHandler for ServerState {
                 }
             }
             let id = surface.id();
-            if state
-                .popup_grab
-                .as_ref()
-                .is_some_and(|grab| grab.id() == id)
-            {
+            if state.popup_grab.as_ref().is_some_and(PopupGrab::has_ended) {
                 state.popup_grab = None;
             }
             state.drop_waits(|w| w.surface == id);
@@ -3100,6 +3075,7 @@ impl CompositorHandler for ServerState {
             // same): nothing of it is shown.
             return;
         }
+        self.popup_manager.commit(surface);
         // XDG popups are shell children, not compositor-tree children. Use
         // the server-owned popup registry to associate their commits with
         // the parent toplevel before falling back to Smithay's subsurface
@@ -3340,6 +3316,12 @@ impl XdgShellHandler for ServerState {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
+        if let Err(error) = self
+            .popup_manager
+            .track_popup(PopupKind::Xdg(surface.clone()))
+        {
+            tracing::warn!(error = %error, "floor server: popup manager rejected popup");
+        }
         let Some(parent) = surface.get_parent_surface() else {
             tracing::warn!("floor server: popup without a parent was dismissed");
             surface.send_popup_done();
@@ -3396,20 +3378,52 @@ impl XdgShellHandler for ServerState {
         let valid_serial = self
             .last_pointer_press
             .is_some_and(|(last, owner)| last == serial && Some(owner) == client);
-        let mapped = self
-            .surface_parts
-            .get(&popup_surface.id())
-            .and_then(|part| {
-                self.windows.iter().find_map(|window| {
-                    window
-                        .child_content
-                        .get(part)
-                        .map(|content| content.presented)
-                })
+        let mapped = self.windows.iter().any(|window| {
+            window
+                .popups
+                .iter()
+                .any(|popup| popup.surface == surface && popup.mapped)
+        });
+        let root = root_of(&popup_surface);
+        let root_focus = self
+            .windows
+            .iter()
+            .find(|window| window.surface.as_ref().is_some_and(|s| s == &root))
+            .map(|window| match &window.shell {
+                Shell::Xdg(toplevel) => Focus::Surface(toplevel.wl_surface().clone()),
+                Shell::X11(x11) => Focus::X11(x11.clone()),
+            });
+        let grab = if tracked && valid_serial && !mapped {
+            root_focus.and_then(|root_focus| {
+                match self.popup_manager.grab_popup::<ServerState>(
+                    root_focus,
+                    PopupKind::Xdg(surface.clone()),
+                    &self.seat,
+                    serial,
+                ) {
+                    Ok(grab) => Some(grab),
+                    Err(error) => {
+                        tracing::warn!(error = ?error, "floor server: popup manager rejected grab");
+                        None
+                    }
+                }
             })
-            .unwrap_or(false);
-        if tracked && valid_serial && !mapped {
-            self.popup_grab = Some(popup_surface);
+        } else {
+            None
+        };
+        if let Some(grab) = grab {
+            if let Some(pointer) = self.seat.get_pointer() {
+                pointer.set_grab(
+                    self,
+                    PopupPointerGrab::new(&grab),
+                    serial,
+                    PointerGrabFocus::Keep,
+                );
+            }
+            if let Some(keyboard) = self.seat.get_keyboard() {
+                keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
+            }
+            self.popup_grab = Some(grab);
         } else {
             tracing::warn!(
                 serial = ?serial,
@@ -3479,12 +3493,23 @@ impl XdgShellHandler for ServerState {
             .iter()
             .position(|w| w.toplevel() == Some(&surface))
         {
-            if self.windows[i].popups.iter().any(|popup| {
-                self.popup_grab
+            let window = &self.windows[i];
+            let grabbed_surface = self
+                .popup_grab
+                .as_ref()
+                .and_then(|grab| grab.current_grab())
+                .and_then(|focus| focus.wl_surface().map(|surface| surface.into_owned()));
+            if grabbed_surface.as_ref().is_some_and(|grabbed| {
+                window
+                    .surface
                     .as_ref()
-                    .is_some_and(|grab| grab == popup.surface.wl_surface())
+                    .is_some_and(|surface| surface == grabbed)
+                    || window
+                        .popups
+                        .iter()
+                        .any(|popup| popup.surface.wl_surface() == grabbed)
             }) {
-                self.popup_grab = None;
+                self.dismiss_popup_grab();
             }
             let w = self.windows.remove(i);
             if w.mapped {
