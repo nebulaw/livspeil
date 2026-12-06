@@ -311,6 +311,38 @@ fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
 }
 
 #[test]
+fn n02b_l_xdg_popup_is_configured_and_emitted_with_its_parent_frame() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let popup = fx
+        .client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    fx.until(|client| client.popup_configured);
+    assert_eq!(fx.client.popup_geometry, Some(((30, 20), (80, 40))));
+
+    // The root's legacy lending must be returned before the complete tree
+    // frame can be emitted. The popup then shares that frame's ownership
+    // boundary instead of being a separately released surface.
+    fx.show(window, 1);
+    let first = fx.take_frame(window);
+    assert_eq!(first.parts.len(), 1);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: first,
+    });
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 2);
+    assert_eq!(frame.parts[1].offset, (30, 20));
+    assert!(matches!(frame.parts[1].content, SurfaceContent::Picture(_)));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    assert!(!fx.client.popup_done);
+    drop(popup);
+}
+
+#[test]
 fn n02b_f_synchronized_children_publish_with_the_parent_commit() {
     let mut fx = fx();
     let window = fx.opened();

@@ -2993,7 +2993,21 @@ impl CompositorHandler for ServerState {
             // same): nothing of it is shown.
             return;
         }
-        let root = root_of(surface);
+        // XDG popups are shell children, not compositor-tree children. Use
+        // the server-owned popup registry to associate their commits with
+        // the parent toplevel before falling back to Smithay's subsurface
+        // root traversal.
+        let root = self
+            .windows
+            .iter()
+            .find(|window| {
+                window
+                    .popups
+                    .iter()
+                    .any(|popup| popup.surface.wl_surface() == surface)
+            })
+            .and_then(|window| window.surface.clone())
+            .unwrap_or_else(|| root_of(surface));
         let Some(index) = self.index_of(&root) else {
             Self::release_children(&root);
             // An X11 window's surface not associated yet keeps its buffer.

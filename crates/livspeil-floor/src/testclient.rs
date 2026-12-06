@@ -28,17 +28,19 @@ use smithay_client_toolkit::reexports::protocols::wp::{
     relative_pointer::zv1::client::{zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1},
     viewporter::client::{wp_viewport, wp_viewporter},
 };
+use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
-    delegate_compositor, delegate_output, delegate_registry, delegate_shm, delegate_xdg_shell,
-    delegate_xdg_window,
+    delegate_compositor, delegate_output, delegate_registry, delegate_shm, delegate_xdg_popup,
+    delegate_xdg_shell, delegate_xdg_window,
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     shell::{
         WaylandSurface,
         xdg::{
-            XdgShell,
+            XdgPositioner, XdgShell, XdgSurface,
+            popup::{Popup, PopupConfigure, PopupHandler},
             window::{DecorationMode, Window, WindowConfigure, WindowDecorations, WindowHandler},
         },
     },
@@ -87,6 +89,7 @@ pub struct TestClient {
     shm: Shm,
     pool: SlotPool,
     window: Window,
+    xdg_shell: XdgShell,
     cfg: ClientConfig,
     pub size: (u32, u32),
     pub configured: bool,
@@ -103,6 +106,12 @@ pub struct TestClient {
     pub history: Vec<(Option<u32>, Option<u32>, bool)>,
     /// Frame callbacks the server answered.
     pub frames_done: u32,
+    /// The popup's initial configure was received and its content committed.
+    pub popup_configured: bool,
+    /// The compositor dismissed the popup.
+    pub popup_done: bool,
+    /// The popup configure's logical position and size.
+    pub popup_geometry: Option<((i32, i32), (i32, i32))>,
     /// The keyboard: whether it is focused here, keys (evdev code,
     /// pressed), the depressed modifier mask each key came with, and the
     /// mask now.
@@ -157,6 +166,7 @@ pub struct TestClient {
     /// Selections of this client that another one replaced.
     pub cancelled: u32,
     pointer: Option<wl_pointer::WlPointer>,
+    popup: Option<Popup>,
     subsurfaces: Vec<(wl_surface::WlSurface, wl_subsurface::WlSubsurface)>,
     constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
     relative_manager: Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
@@ -310,6 +320,7 @@ impl TestClient {
             shm,
             pool,
             window,
+            xdg_shell,
             size: cfg.size,
             cfg,
             configured: false,
@@ -321,6 +332,9 @@ impl TestClient {
             asked: (None, None),
             history: Vec::new(),
             frames_done: 0,
+            popup_configured: false,
+            popup_done: false,
+            popup_geometry: None,
             keyboard_focus: false,
             keys: Vec::new(),
             key_mods: Vec::new(),
@@ -350,6 +364,7 @@ impl TestClient {
             primary: None,
             cancelled: 0,
             pointer: None,
+            popup: None,
             subsurfaces: Vec::new(),
             constraints,
             relative_manager,
@@ -640,6 +655,33 @@ impl TestClient {
     /// Another surface, with no role (its pictures are not shown).
     pub fn create_surface(&self, qh: &QueueHandle<TestClient>) -> wl_surface::WlSurface {
         self.compositor.create_surface(qh)
+    }
+
+    /// Create an XDG popup anchored to the window and draw a small SHM menu
+    /// when its initial configure arrives.
+    pub fn create_popup(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        size: (u32, u32),
+        offset: (i32, i32),
+    ) -> Option<wl_surface::WlSurface> {
+        let positioner = XdgPositioner::new(&self.xdg_shell).ok()?;
+        positioner.set_size(size.0 as i32, size.1 as i32);
+        positioner.set_anchor_rect(0, 0, 1, 1);
+        positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+        positioner.set_offset(offset.0, offset.1);
+        let popup = Popup::new(
+            self.window.xdg_surface(),
+            &positioner,
+            qh,
+            &self.compositor,
+            &self.xdg_shell,
+        )
+        .ok()?;
+        let surface = popup.wl_surface().clone();
+        self.popup = Some(popup);
+        Some(surface)
     }
 
     /// Create one desynchronized SHM subsurface below the test window.
@@ -1481,10 +1523,50 @@ impl Dispatch<wl_subsurface::WlSubsurface, ()> for TestClient {
     }
 }
 
+impl PopupHandler for TestClient {
+    fn configure(
+        &mut self,
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+        popup: &Popup,
+        config: PopupConfigure,
+    ) {
+        self.popup_geometry = Some((config.position, (config.width, config.height)));
+        if config.width <= 0 || config.height <= 0 {
+            return;
+        }
+        let width = config.width as u32;
+        let height = config.height as u32;
+        let Ok((buffer, canvas)) = self.pool.create_buffer(
+            config.width,
+            config.height,
+            config.width * 4,
+            wl_shm::Format::Argb8888,
+        ) else {
+            return;
+        };
+        for px in canvas.as_chunks_mut::<4>().0 {
+            *px = [180, 120, 40, 255];
+        }
+        let surface = popup.wl_surface();
+        surface.damage_buffer(0, 0, width as i32, height as i32);
+        if buffer.attach_to(surface).is_ok() {
+            surface.frame(qh, surface.clone());
+            surface.commit();
+            self.popup_configured = true;
+        }
+    }
+
+    fn done(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _popup: &Popup) {
+        self.popup_done = true;
+    }
+}
+
 delegate_compositor!(TestClient);
 delegate_output!(TestClient);
 delegate_shm!(TestClient);
 delegate_xdg_shell!(TestClient);
+delegate_xdg_popup!(TestClient);
 delegate_xdg_window!(TestClient);
 delegate_registry!(TestClient);
 
