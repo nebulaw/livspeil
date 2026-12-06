@@ -534,7 +534,11 @@ impl Store {
     /// Compose a SHM-only frame into the existing one-texture renderer
     /// boundary. DMA-BUF parts are handled by the GPU compositor, so a mixed
     /// frame returns `None` without changing the SHM cache.
-    fn compose_shm_frame(&mut self, window: WindowId, frame: &SurfaceFrame) -> Option<Picture> {
+    fn compose_shm_frame(
+        &mut self,
+        window: WindowId,
+        frame: &SurfaceFrame,
+    ) -> Result<Picture, CompositionError> {
         let mut parts = self.frame_parts.get(&window).cloned().unwrap_or_default();
         let previous_layouts = self.frame_layouts.get(&window).cloned().unwrap_or_default();
         for part in &frame.parts {
@@ -544,13 +548,15 @@ impl Store {
                 }
                 SurfaceContent::Keep => {
                     if !parts.contains_key(&part.id) {
-                        return None;
+                        return Err(CompositionError::MissingPart);
                     }
                 }
-                SurfaceContent::Buffer(_) => return None,
+                SurfaceContent::Buffer(_) => return Err(CompositionError::GpuContentInShmPath),
             }
         }
-        let root = parts.get(&frame.root)?;
+        let root = parts
+            .get(&frame.root)
+            .ok_or(CompositionError::MissingPart)?;
         let mut composed = Picture::new(root.width, root.height);
         composed.logical = root.logical;
         composed.opaque = root.opaque;
@@ -567,7 +573,7 @@ impl Store {
         let mut layouts = HashMap::with_capacity(frame.parts.len());
         let mut changed = Area::EMPTY;
         for part in &frame.parts {
-            let picture = parts.get(&part.id)?;
+            let picture = parts.get(&part.id).ok_or(CompositionError::MissingPart)?;
             let x = (f64::from(part.offset.0) * scale_x).round() as i64;
             let y = (f64::from(part.offset.1) * scale_y).round() as i64;
             let (width, height) =
@@ -599,7 +605,7 @@ impl Store {
         composed.changed = changed;
         self.frame_parts.insert(window, parts);
         self.frame_layouts.insert(window, layouts);
-        Some(composed)
+        Ok(composed)
     }
 
     pub(crate) fn link(&mut self, window: WindowId, surface: SurfaceId) {
@@ -797,6 +803,20 @@ enum CachedPart {
         logical: (u32, u32),
         opaque: bool,
     },
+}
+
+#[derive(Clone, Copy, Debug)]
+enum CompositionError {
+    MissingGpu,
+    InvalidFrame,
+    MissingPart,
+    ImportUnavailable,
+    SnapshotUnavailable,
+    UploadUnavailable,
+    TargetUnavailable,
+    ComposerUnavailable,
+    GpuContentInShmPath,
+    InvalidDimensions,
 }
 
 /// The GPU buffers the screen holds (shown as they are, or about to
@@ -1305,9 +1325,17 @@ impl Pictures {
     }
 
     #[allow(clippy::cast_precision_loss)]
-    fn compose_gpu_frame(&mut self, window: WindowId, frame: &SurfaceFrame) -> Option<()> {
-        let (device, queue) = self.gpu.clone()?;
-        let root = frame.parts.first().filter(|part| part.id == frame.root)?;
+    fn compose_gpu_frame(
+        &mut self,
+        window: WindowId,
+        frame: &SurfaceFrame,
+    ) -> Result<(), CompositionError> {
+        let (device, queue) = self.gpu.clone().ok_or(CompositionError::MissingGpu)?;
+        let root = frame
+            .parts
+            .first()
+            .filter(|part| part.id == frame.root)
+            .ok_or(CompositionError::InvalidFrame)?;
         let previous = self.cached_parts.clone();
         let mut next = HashMap::with_capacity(frame.parts.len());
         let root_cached = match &root.content {
@@ -1317,7 +1345,9 @@ impl Pictures {
                 opaque: picture.opaque,
             },
             SurfaceContent::Buffer(buffer) => {
-                let id = self.ensure_imported(window, buffer)?;
+                let id = self
+                    .ensure_imported(window, buffer)
+                    .ok_or(CompositionError::ImportUnavailable)?;
                 CachedPart::Dmabuf {
                     id,
                     crop: buffer.crop,
@@ -1326,11 +1356,13 @@ impl Pictures {
                     opaque: buffer.opaque,
                 }
             }
-            SurfaceContent::Keep => *previous.get(&(window, root.id))?,
+            SurfaceContent::Keep => *previous
+                .get(&(window, root.id))
+                .ok_or(CompositionError::MissingPart)?,
         };
         let (target_size, logical, root_opaque) = cached_part_geometry(root_cached);
         if target_size.0 == 0 || target_size.1 == 0 || logical.0 == 0 || logical.1 == 0 {
-            return None;
+            return Err(CompositionError::InvalidDimensions);
         }
         let mut layers = Vec::with_capacity(frame.parts.len());
         let mut shm_parts = self
@@ -1344,7 +1376,9 @@ impl Pictures {
         for part in &frame.parts {
             let cached = match &part.content {
                 SurfaceContent::Picture(picture) => {
-                    let _ = self.upload_part(window, part.id, picture)?;
+                    let _ = self
+                        .upload_part(window, part.id, picture)
+                        .ok_or(CompositionError::UploadUnavailable)?;
                     shm_parts.insert(part.id, picture.clone());
                     CachedPart::Shm {
                         size: (picture.width, picture.height),
@@ -1354,9 +1388,14 @@ impl Pictures {
                 }
                 SurfaceContent::Buffer(buffer) => {
                     shm_parts.remove(&part.id);
-                    let id = self.ensure_imported(window, buffer)?;
+                    let id = self
+                        .ensure_imported(window, buffer)
+                        .ok_or(CompositionError::ImportUnavailable)?;
                     let (source, format, opaque) = {
-                        let imported = self.imported.get(&id)?;
+                        let imported = self
+                            .imported
+                            .get(&id)
+                            .ok_or(CompositionError::ImportUnavailable)?;
                         (
                             imported.texture.clone(),
                             imported.texture.format(),
@@ -1371,11 +1410,15 @@ impl Pictures {
                         buffer.crop,
                         buffer.logical,
                         opaque,
-                    )?
+                    )
+                    .ok_or(CompositionError::SnapshotUnavailable)?
                 }
-                SurfaceContent::Keep => *previous.get(&(window, part.id))?,
+                SurfaceContent::Keep => *previous
+                    .get(&(window, part.id))
+                    .ok_or(CompositionError::MissingPart)?,
             };
-            let (view, _, uv) = cached_part_source(self, window, part.id, cached)?;
+            let (view, _, uv) = cached_part_source(self, window, part.id, cached)
+                .ok_or(CompositionError::MissingPart)?;
             next.insert((window, part.id), cached);
             let x = f64::from(part.offset.0) * f64::from(target_size.0) / f64::from(logical.0);
             let y = f64::from(part.offset.1) * f64::from(target_size.1) / f64::from(logical.1);
@@ -1406,12 +1449,16 @@ impl Pictures {
             });
         }
         let target_texture = {
-            let (target, _) =
-                self.window_texture(window, target_size, wgpu::TextureFormat::Bgra8Unorm)?;
+            let (target, _) = self
+                .window_texture(window, target_size, wgpu::TextureFormat::Bgra8Unorm)
+                .ok_or(CompositionError::TargetUnavailable)?;
             target.opaque = root_opaque;
             target.texture.clone()
         };
-        let composer = self.composer.as_mut()?;
+        let composer = self
+            .composer
+            .as_mut()
+            .ok_or(CompositionError::ComposerUnavailable)?;
         composer.render(&device, &queue, &target_texture, &layers);
         shm_parts.retain(|id, _| matches!(next.get(&(window, *id)), Some(CachedPart::Shm { .. })));
         shm_layouts
@@ -1428,7 +1475,7 @@ impl Pictures {
             *cached_window != window || self.cached_parts.contains_key(&(*cached_window, *part))
         });
         self.prune_forgotten_imports();
-        Some(())
+        Ok(())
     }
 
     /// Whether a complete frame needs the GPU compositor, including parts
@@ -1899,24 +1946,29 @@ impl SurfaceSource for Pictures {
         let composed = if let Some(frame) = frame {
             frame_returned = true;
             if self.frame_requires_gpu(window, &frame) {
-                if self.compose_gpu_frame(window, &frame).is_none() {
+                if let Err(error) = self.compose_gpu_frame(window, &frame) {
                     tracing::warn!(
                         window = window.0,
                         generation = frame.generation,
-                        "surface frame GPU composition was unavailable"
+                        error = ?error,
+                        "surface frame GPU composition failed"
                     );
                 }
                 self.store.borrow().shown_frame_after_gpu(window, frame);
                 None
             } else {
-                let composed = self.store.borrow_mut().compose_shm_frame(window, &frame);
-                if composed.is_none() {
-                    tracing::warn!(
-                        window = window.0,
-                        generation = frame.generation,
-                        "surface frame SHM composition was unavailable"
-                    );
-                }
+                let composed = match self.store.borrow_mut().compose_shm_frame(window, &frame) {
+                    Ok(picture) => Some(picture),
+                    Err(error) => {
+                        tracing::warn!(
+                            window = window.0,
+                            generation = frame.generation,
+                            error = ?error,
+                            "surface frame SHM composition failed"
+                        );
+                        None
+                    }
+                };
                 self.store.borrow().shown_frame(window, frame);
                 composed
             }
