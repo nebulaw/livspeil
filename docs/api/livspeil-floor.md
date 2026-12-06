@@ -546,6 +546,8 @@ impl TestClient {
         size: (u32, u32),
         offset: (i32, i32),
     ) -> Option<wl_surface::WlSurface>;
+    /// Destroy the fixture's popup role and surface.
+    pub fn destroy_popup(&mut self);
     /// Create one desynchronized SHM subsurface below the test window.
     pub fn create_subsurface(
         &mut self,

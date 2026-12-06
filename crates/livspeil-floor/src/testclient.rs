@@ -684,6 +684,11 @@ impl TestClient {
         Some(surface)
     }
 
+    /// Destroy the fixture's popup role and surface.
+    pub fn destroy_popup(&mut self) {
+        self.popup.take();
+    }
+
     /// Create one desynchronized SHM subsurface below the test window.
     pub fn create_subsurface(
         &mut self,
