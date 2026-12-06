@@ -49,8 +49,8 @@ OPTIONS:
 
 EXAMPLES:
     livspeil wake
-    livspeil wake --nested --spawn foot
-    livspeil wake --session --scale 1.5 --spawn foot
+    livspeil wake --nested --spawn alacritty
+    livspeil wake --session --scale 1.5 --spawn alacritty
 
 ENVIRONMENT:
     LIVSPEIL_HUD=1  Start with the frame HUD shown (F3 toggles, F4 logs)

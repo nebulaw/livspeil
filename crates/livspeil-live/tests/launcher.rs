@@ -312,12 +312,12 @@ fn k03_arrows_and_enter_launch_the_selected_app() {
     // The app launched last comes first next time.
     f.chord("space");
     assert_eq!(f.rows()[0], "Firefox");
-    // A terminal app runs in foot.
+    // A terminal app runs in Alacritty.
     f.type_text("htop");
     f.key("enter");
     assert_eq!(
         f.launched.borrow()[1],
-        ["foot", "-e", "htop"].map(str::to_owned)
+        ["alacritty", "-e", "htop"].map(str::to_owned)
     );
     assert_eq!(
         f.m.launcher.recents(&f.h.app),
@@ -476,7 +476,7 @@ fn k09_keys_do_not_wait_for_the_opening() {
     f.h.key("enter");
     assert_eq!(
         *f.launched.borrow(),
-        [["foot", "-e", "htop"].map(str::to_owned).to_vec()]
+        [["alacritty", "-e", "htop"].map(str::to_owned).to_vec()]
     );
 }
 
