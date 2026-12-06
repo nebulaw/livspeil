@@ -252,10 +252,33 @@ fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
     assert!(matches!(frame.parts[1].content, SurfaceContent::Keep));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 
+    let second = fx
+        .client
+        .create_subsurface(&qh, (8, 10))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&second, &qh, (16, 12), 140);
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 3);
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+
+    fx.client.place_subsurface_above(&child, &second);
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 3);
+    assert_eq!(frame.parts[1].offset, (8, 10));
+    assert_eq!(frame.parts[2].offset, (48, 30));
+    assert!(
+        frame
+            .parts
+            .iter()
+            .all(|part| matches!(part.content, SurfaceContent::Keep))
+    );
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+
     fx.client.unmap_subsurface(&child);
     let frame = fx.take_frame(window);
-    assert_eq!(frame.parts.len(), 1);
+    assert_eq!(frame.parts.len(), 2);
     assert_eq!(frame.parts[0].offset, (0, 0));
+    assert_eq!(frame.parts[1].offset, (8, 10));
     assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 
@@ -270,7 +293,9 @@ fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
     fx.client.destroy_subsurface(&child);
     let frame = fx.take_frame(window);
-    assert_eq!(frame.parts.len(), 1);
+    assert_eq!(frame.parts.len(), 2);
+    assert_eq!(frame.parts[0].offset, (0, 0));
+    assert_eq!(frame.parts[1].offset, (8, 10));
     assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 }
