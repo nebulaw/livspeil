@@ -469,34 +469,43 @@ impl State {
                     return Ok(());
                 }
                 let selected = gpu.as_ref().ok_or("Floor sent a screen before its GPU")?;
+                let size_px = screen_info.size;
+                let size_mm = screen_info.size_mm;
+                let connector = screen_info.connector.clone();
+                let buffer_count = screen_info.buffers.len();
+                let cursor_plane = screen_info.cursor;
+                let refresh_mhz = screen_info.refresh_mhz;
+                let callback_sender = sender.clone();
+                let imported =
+                    SessionScreen::new(&selected.context.device, screen_info, move |message| {
+                        callback_sender.send(message);
+                    })
+                    .map_err(|e| format!("cannot import session scanout buffers: {e}"))?;
                 // The desktop is laid out in logical pixels: the screen's
                 // over its scale. The apps hear of the scale through the
                 // server.
-                *scale = seat.scale_for(screen_info.size, screen_info.size_mm);
+                *scale = seat.scale_for(size_px, size_mm);
                 tracing::info!(
-                    connector = %screen_info.connector,
-                    width = screen_info.size.0,
-                    height = screen_info.size.1,
-                    size_mm = ?screen_info.size_mm,
+                    connector = %connector,
+                    width = size_px.0,
+                    height = size_px.1,
+                    size_mm = ?size_mm,
                     scale,
                     "session screen connected",
                 );
                 app.set_scale_factor(*scale);
                 #[allow(clippy::cast_precision_loss)]
-                let size = Size::new(
-                    screen_info.size.0 as f32 / *scale,
-                    screen_info.size.1 as f32 / *scale,
-                );
+                let size = Size::new(size_px.0 as f32 / *scale, size_px.1 as f32 / *scale);
                 app.set_viewport(size);
                 input.set_viewport(size);
                 // New buffers: each is drawn whole first.
                 damage.reset();
                 history.clear();
-                *drawn_at = vec![None; screen_info.buffers.len()];
+                *drawn_at = vec![None; buffer_count];
                 // The pointer on the cursor plane, when there is one and
                 // the arrow fits it: moves then draw nothing.
                 let colors = *app.theme().colors();
-                let image = screen_info.cursor.and_then(|plane| {
+                let image = cursor_plane.and_then(|plane| {
                     pointer::cursor_image(*scale, colors.surface[0], colors.text_primary, plane)
                         .map(|(pixels, hotspot)| (pixels, plane, hotspot))
                 });
@@ -513,18 +522,12 @@ impl State {
                 if let Some(view) = pointer_view {
                     app.notify(view);
                 }
-                if screen_info.refresh_mhz > 0 {
-                    let micros = 1_000_000_000 / u64::from(screen_info.refresh_mhz);
+                if refresh_mhz > 0 {
+                    let micros = 1_000_000_000 / u64::from(refresh_mhz);
                     scheduler.set_interval(Duration::from_micros(micros));
                 }
                 app.request_frame();
-                let sender = sender.clone();
-                *screen = Some(
-                    SessionScreen::new(&selected.context.device, screen_info, move |message| {
-                        sender.send(message);
-                    })
-                    .map_err(|e| format!("cannot import session scanout buffers: {e}"))?,
-                );
+                *screen = Some(imported);
             }
             FromSession::Key(_) | FromSession::Pointer(_) => {
                 // A game may have taken or let go of the pointer since.
