@@ -392,6 +392,29 @@ fn n02b_b_nested_subsurface_offsets_accumulate_in_painter_order() {
 }
 
 #[test]
+fn n02b_i_large_negative_subsurface_geometry_is_preserved() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (-120, -80))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (640, 400), 170);
+
+    fx.show(window, 1);
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 2);
+    assert_eq!(frame.parts[1].offset, (-120, -80));
+    let SurfaceContent::Picture(picture) = &frame.parts[1].content else {
+        panic!("large negative subsurface was not a picture");
+    };
+    assert_eq!((picture.width, picture.height), (640, 400));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+#[test]
 fn n02b_g_deep_subsurface_trees_do_not_use_the_call_stack() {
     const DEPTH: i32 = 128;
 
