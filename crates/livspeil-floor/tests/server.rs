@@ -350,6 +350,31 @@ fn n02b_b_nested_subsurface_offsets_accumulate_in_painter_order() {
 }
 
 #[test]
+fn n02b_c_mixed_shm_and_dmabuf_parts_share_one_frame_lifetime() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    let plane = file(480 * 300 * 4);
+    let buffer = fx
+        .client
+        .attach_dmabuf_to(&qh, &child, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    fx.show(window, 1);
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 2);
+    assert!(matches!(frame.parts[0].content, SurfaceContent::Picture(_)));
+    assert!(matches!(frame.parts[1].content, SurfaceContent::Buffer(_)));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    let buffer_id = wayland_client::Proxy::id(&buffer);
+    fx.until(|client| client.released.contains(&buffer_id));
+}
+
+#[test]
 fn n02_a_new_title_is_told() {
     let mut fx = fx();
     let window = fx.opened();
