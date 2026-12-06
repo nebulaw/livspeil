@@ -436,7 +436,7 @@ to shared memory).
 From a text console (Ctrl+Alt+F3; inside tmux is fine):
 
 ```sh
-make session                 # foot opens; SPAWN="foot alacritty" for more
+make session                 # starts with no app; SPAWN="alacritty" to open one
 ```
 
 Live takes the screen and the input devices; no other desktop runs. Super
@@ -475,7 +475,7 @@ mod+Space, or a click outside) to close. With nothing typed the apps you
 opened last come first; they are kept in
 `~/.local/state/livspeil/launcher.toml`. Apps start only in nested Live
 (`make nested`, Linux), on the shown workspace; terminal apps (htop) open in
-foot. In augmented Live the launcher lists your apps but starts none: they
+Alacritty. In augmented Live the launcher lists your apps but starts none: they
 would open on the desktop Live runs in.
 
 ## Try the gallery

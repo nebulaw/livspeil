@@ -30,7 +30,7 @@ use crate::live::{Live, Notice, Topic};
 
 /// The terminal a `Terminal=true` app runs in, with its argument before
 /// the app's command.
-pub const TERMINAL: [&str; 2] = ["foot", "-e"];
+pub const TERMINAL: [&str; 2] = ["alacritty", "-e"];
 
 /// Rows shown at once; more scroll.
 const ROWS: usize = 8;
@@ -525,12 +525,12 @@ mod tests {
     }
 
     #[test]
-    fn terminal_apps_run_in_foot() {
+    fn terminal_apps_run_in_alacritty() {
         let mut htop = app("htop.desktop", "htop", "Process Viewer", &[]);
         assert_eq!(command(&htop), ["htop"]);
         htop.terminal = true;
         htop.exec = vec!["htop".into(), "-d".into(), "10".into()];
-        assert_eq!(command(&htop), ["foot", "-e", "htop", "-d", "10"]);
+        assert_eq!(command(&htop), ["alacritty", "-e", "htop", "-d", "10"]);
     }
 
     #[test]

@@ -8,9 +8,10 @@
 .DEFAULT_GOAL := help
 .PHONY: help check api build release wake nested session dream gallery test-gpu probe goldens
 
-# Apps for `make nested`, one word each (foot, alacritty). For a command
+# Apps for `make nested`, one word each (alacritty, foot). For a command
 # with arguments use ARGS: make nested ARGS='--spawn "vkcube --wsi wayland"'
-SPAWN ?= foot
+# No application is started implicitly; choose one explicitly with SPAWN.
+SPAWN ?=
 ARGS ?=
 ROOM ?= examples/sun-and-lamp.room
 CRATE ?=
@@ -43,7 +44,7 @@ release: ## (owner) Build and install the clean Git-tagged commit
 wake: build ## (owner) Live with sample windows
 	target/release/livspeil wake
 
-nested: build ## (owner) Nested Live with real apps: SPAWN="foot alacritty", ARGS=...
+nested: build ## (owner) Nested Live with real apps: SPAWN="alacritty", ARGS=...
 	target/release/livspeil wake --nested $(foreach app,$(SPAWN),--spawn $(app)) $(ARGS)
 
 # pipefail: the session's exit status, not tee's.

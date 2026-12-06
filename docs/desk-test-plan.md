@@ -294,7 +294,7 @@ and htop (`Terminal=true`).
 | --- | --------- | -------- |
 | K01 | mod+Space, with htop and Foot launched last | Open, the keyboard in its query field; htop, Foot, then the others by name; centred, a fifth of the way down; no title, no note; the desktop's focus unchanged |
 | K02 | Type "term", then "inal", erase it, type "fx", then "zz", then Enter | Alacritty and Foot at once; still; all four; Firefox; "No app matches", and Enter keeps it open and starts nothing |
-| K03 | Down, Down, Up, Enter; then mod+Space, type "htop", Enter | The hook is given `firefox --new-window` (field code gone) and it closes; Firefox is first next time; htop is given as `foot -e htop`; the recents are htop, Firefox |
+| K03 | Down, Down, Up, Enter; then mod+Space, type "htop", Enter | The hook is given `firefox --new-window` (field code gone) and it closes; Firefox is first next time; htop is given as `alacritty -e htop`; the recents are htop, Firefox |
 | K04 | Type, Down, Escape; then a key | It closes, nothing starts, the keyboard is back where it was, the same window focused; the window got none of the launcher's keys and gets the next one; opening again starts with an empty query |
 | K05 | mod+Space twice; then open and press on another window | Toggles closed; the press closes it and does not reach the window (the focus stays); desktop keys work again |
 | K06 | No hook (augmented Live): open, Enter | Lists the apps with the note "Apps start only in nested Live"; Enter closes, starts nothing, remembers nothing, and a notice says "Apps start only in nested Live (make nested)" |
@@ -479,7 +479,7 @@ text console.
 | T32 | (owner) Watch the bar | Smooth, no tearing, flicker, garbage or black frames |
 | T33 | (owner) The report | About 1650 frames in 10 s, mean near 6.06 ms, few or no vblanks missed |
 | T34 | (owner) When it ends | The text console comes back |
-| T50 | (owner) `make session` from a text console (tmux is fine) | Live on the screen at the monitor's refresh, foot open; the log at `~/.local/state/livspeil/session.log` |
+| T50 | (owner) `make session SPAWN=alacritty` from a text console (tmux is fine) | Live on the screen at the monitor's refresh, Alacritty open; the log at `~/.local/state/livspeil/session.log` |
 | T51 | (owner) Move the pointer, click and type in foot; hold a key; Super+Space and type an app's name | The arrow follows with no lag; foot types and repeats; the launcher types, repeats Backspace and starts the app |
 | T52 | (owner) An X11 app, a GPU app (vkcube), a game | They open and draw smoothly; a game locking the pointer hides the arrow |
 | T53 | (owner) Ctrl+Alt+F2 and back | The console shows; coming back, Live draws again and no key is stuck |

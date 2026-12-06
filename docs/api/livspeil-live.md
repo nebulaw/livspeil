@@ -223,7 +223,7 @@ impl Blank {
 
 ```rust
 /// The terminal a `Terminal=true` app runs in, with its argument before the app's command.
-pub const TERMINAL: [&str; 2] = ["foot", "-e"];
+pub const TERMINAL: [&str; 2] = ["alacritty", "-e"];
 
 /// Starts a command: given the program and its arguments.
 pub type LaunchHook = Rc<dyn Fn(&[String]) -> std::io::Result<()>>;
@@ -416,7 +416,7 @@ impl Store {
 pub struct Children(_);
 // (and private fields)
 impl Children {
-    /// Start `cmd` through `sh -c` as a client of the socket `socket`: `WAYLAND_DISPLAY` is set to it, and the parent's display (`WAYLAND_SOCKET`, `DISPLAY` for X11) is removed so the program cannot open on the desktop Live runs in.
+    /// Start `cmd` through `sh -c` as a client of the socket `socket`: `WAYLAND_DISPLAY` is set to it, and the parent's display (`WAYLAND_SOCKET`, the outer `DISPLAY` for X11) is removed so the program cannot open on the desktop Live runs in.
     pub fn spawn(&mut self, cmd: &str, socket: &str) -> std::io::Result<()>;
     /// Start `cmd` with an optional display owned by this nested compositor.
     pub fn spawn_with_display(
