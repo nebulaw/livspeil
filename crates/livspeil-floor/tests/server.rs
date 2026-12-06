@@ -311,6 +311,48 @@ fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
 }
 
 #[test]
+fn n02b_f_synchronized_children_publish_with_the_parent_commit() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.show(window, 1);
+
+    let first = fx
+        .client
+        .create_synchronized_subsurface(&qh, (12, 14))
+        .expect("wl_subcompositor");
+    let second = fx
+        .client
+        .create_synchronized_subsurface(&qh, (48, 20))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&first, &qh, (20, 16), 180);
+    fx.client.draw_subsurface(&second, &qh, (16, 12), 140);
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert!(
+        !fx.log.iter().any(|message| {
+            matches!(message, FromFloor::Frame { window: w, .. } if *w == window)
+        })
+    );
+
+    fx.client.paint(&qh, (0, 0, 1, 1), |_, _| 60);
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 3);
+    assert_eq!(frame.parts[0].offset, (0, 0));
+    assert_eq!(frame.parts[1].offset, (12, 14));
+    assert_eq!(frame.parts[2].offset, (48, 20));
+    assert!(
+        frame
+            .parts
+            .iter()
+            .all(|part| matches!(part.content, SurfaceContent::Picture(_)))
+    );
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+#[test]
 fn n02b_b_nested_subsurface_offsets_accumulate_in_painter_order() {
     let mut fx = fx();
     let window = fx.opened();
