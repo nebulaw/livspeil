@@ -689,6 +689,27 @@ impl TestClient {
         self.popup.take();
     }
 
+    /// Request a reactive popup reposition.
+    pub fn reposition_popup(&mut self, offset: (i32, i32), token: u32) -> bool {
+        let Some(popup) = self.popup.as_ref() else {
+            return false;
+        };
+        let Some(((_, _), (width, height))) = self.popup_geometry else {
+            return false;
+        };
+        let Ok(positioner) = XdgPositioner::new(&self.xdg_shell) else {
+            return false;
+        };
+        positioner.set_size(width, height);
+        positioner.set_anchor_rect(0, 0, 1, 1);
+        positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+        positioner.set_offset(offset.0, offset.1);
+        positioner.set_reactive();
+        popup.reposition(&positioner, token);
+        true
+    }
+
     /// Create one desynchronized SHM subsurface below the test window.
     pub fn create_subsurface(
         &mut self,
