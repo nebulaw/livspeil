@@ -1556,8 +1556,27 @@ impl ServerState {
         }
         let pending = std::mem::take(&mut self.pending_surface_frames);
         for window in pending {
+            if self.surface_frame_waits_on_child(window) {
+                self.pending_surface_frames.insert(window);
+                continue;
+            }
             self.emit_surface_frame(window);
         }
+    }
+
+    /// A child has a newer SHM commit waiting for the frame that still owns
+    /// its previous picture. Do not publish a duplicate snapshot until the
+    /// older lending is returned and the replacement can be included.
+    fn surface_frame_waits_on_child(&self, window: WindowId) -> bool {
+        self.windows
+            .iter()
+            .find(|candidate| candidate.id == window)
+            .is_some_and(|candidate| {
+                candidate
+                    .child_content
+                    .values()
+                    .any(|content| content.held.is_some())
+            })
     }
 
     /// Return the currently visible part order and offsets without touching

@@ -375,6 +375,43 @@ fn n02b_c_mixed_shm_and_dmabuf_parts_share_one_frame_lifetime() {
 }
 
 #[test]
+fn n02b_d_child_recommit_waits_for_the_previous_frame() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+    fx.show(window, 1);
+    let previous = fx.take_frame(window);
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 140);
+    fx.step();
+    assert!(
+        !fx.log.iter().any(|message| {
+            matches!(message, FromFloor::Frame { window: w, .. } if *w == window)
+        })
+    );
+
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: previous,
+    });
+    let replacement = fx.take_frame(window);
+    assert_eq!(replacement.parts.len(), 2);
+    let SurfaceContent::Picture(picture) = &replacement.parts[1].content else {
+        panic!("replacement child content was not SHM");
+    };
+    assert_eq!(picture.pixels[0], 140);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: replacement,
+    });
+}
+
+#[test]
 fn n02_a_new_title_is_told() {
     let mut fx = fx();
     let window = fx.opened();
