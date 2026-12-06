@@ -516,6 +516,8 @@ impl TestClient {
     pub fn set_buffer_scale(&self, scale: i32);
     /// Change a surface's buffer scale without attaching a new buffer.
     pub fn set_surface_buffer_scale(&self, surface: &wl_surface::WlSurface, scale: i32);
+    /// Change the root surface's buffer transform for the next commit.
+    pub fn set_buffer_transform(&self, transform: wl_output::Transform);
     /// Change an already-created viewport destination without attaching a new buffer.
     pub fn set_viewport_destination(&self, width: i32, height: i32) -> bool;
     /// Make a `linux-dmabuf-v1` buffer of one plane (`fd`, `stride`) of `width` by `height`, DRM `format` and `modifier`, attach it whole and commit.
