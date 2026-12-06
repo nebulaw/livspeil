@@ -5,6 +5,11 @@ each Live Mode. It distinguishes implemented protocol paths from behavior
 that has been validated on this machine and coverage that still needs broader
 real-client or cross-driver testing.
 
+The [December 5–6 stabilization board](stabilization-board.md) tracks
+confirmed rendering/ownership defects and the remaining validation work.
+Browser scaling, video and frame-rate failures are still open; basic seat
+startup and lifecycle tests do not establish general application correctness.
+
 ## Mode matrix
 
 | Mode | Command | Outer display protocol | Client protocol | Pixel destination |
@@ -110,8 +115,8 @@ draws, not seen here yet):
 
 | Feature | State | What breaks | Apps |
 | --- | --- | --- | --- |
-| Subsurface pictures (`wl_subsurface`) | Implemented in Floor and Live's surface-frame path; headless lifecycle coverage is complete | Automated real-client acceptance passes for Foot, Alacritty, and vkcube; Firefox, video-player hardware paths, and GTK 4 graphics offload remain broader coverage | Firefox, video players' hardware paths, GTK 4 graphics offload |
-| Popups (`xdg_popup`) | Configured, tracked under the parent toplevel, emitted in the returned surface frame, and given serial/client-validated press-time compositor grabs with pointer/keyboard lifecycle cleanup; constraint-aware placement remains | Menus, drop-downs, context menus and tooltips render as part of the parent's frame | Popup input and edge-of-output placement still need real GTK/Qt/browser acceptance. X11 menus work (override-redirect) |
+| Subsurface pictures (`wl_subsurface`) | Partial: Floor/Live surface frames exist with headless lifecycle tests; GPU-root, retained-buffer and composition defects remain (board R01–R12) | Foot, Alacritty and vkcube startup/cleanup probes pass; they do not establish correct browser pixels, video or frame rate | Firefox, video players' hardware paths, GTK 4 graphics offload |
+| Popups (`xdg_popup`) | Configured, tracked under the parent toplevel, emitted in surface frames, and given serial/client-validated compositor grabs; placement and rendering bounds remain partial | Root-sized composition can clip menus outside the parent; popup-tree callbacks and nested ancestry need review (board S05/T02) | Popup input and edge-of-output placement need real GTK/Qt/browser acceptance. X11 menus use override-redirect overlays |
 | Input methods (`zwp_text_input_v3`) | Not advertised | No IME: Chinese, Japanese, Korean input | GTK, Qt, Firefox |
 | Drag and drop between apps | Not served | Dropping files or text from one app on another | All |
 | Presentation timing (`wp_presentation`) | Not advertised | Apps time frames by their own clock (optional) | Video players, games |

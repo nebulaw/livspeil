@@ -5,6 +5,14 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Wayland surface trees
 
+Implementation status (December 6): this is a design contract, not an
+acceptance report. The [stabilization board](stabilization-board.md) records
+where the implementation diverges, particularly retained DMA-BUF lifetime,
+unconsumed snapshot replacement, GPU-root trees and scanout eligibility.
+The root-first ordering described below also needs revision for subsurfaces
+placed below their parent (R08). Popup support has since been partially
+implemented and shares this composition path; its remaining gaps are S05.
+
 This is the design for rendering a mapped Wayland toplevel and its
 `wl_subsurface` tree in Live. It covers the boundary between the Floor's
 protocol thread and Live's UI thread. Popups are a separate problem: they
