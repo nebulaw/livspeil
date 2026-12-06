@@ -893,23 +893,34 @@ fn collect_surface_tree(
         },
         |_surface, _states, _| true,
     );
-    let mut offsets = HashMap::with_capacity(ordered.len());
+    let root_id = surface.id();
     for surface in ordered {
-        let at = get_parent(&surface).map_or(offset, |parent| {
-            let parent_at = offsets.get(&parent.id()).copied().unwrap_or(offset);
-            let location = with_states(&surface, |states| {
+        // Painter order is not topology order: a child placed below its
+        // parent may be visited first. Resolve coordinates from the parent
+        // chain instead of relying on an earlier traversal callback having
+        // populated a cache entry for the parent.
+        let mut chain = Vec::new();
+        let mut current = surface.clone();
+        while current.id() != root_id {
+            let Some(parent) = get_parent(&current) else {
+                break;
+            };
+            let location = with_states(&current, |states| {
                 states
                     .cached_state
                     .get::<SubsurfaceCachedState>()
                     .current()
                     .location
             });
+            chain.push(location);
+            current = parent;
+        }
+        let at = chain.iter().rev().fold(offset, |at, location| {
             (
-                parent_at.0.saturating_add(location.x),
-                parent_at.1.saturating_add(location.y),
+                at.0.saturating_add(location.x),
+                at.1.saturating_add(location.y),
             )
         });
-        offsets.insert(surface.id(), at);
         tree.push((surface, at));
     }
     if truncated.get() {
