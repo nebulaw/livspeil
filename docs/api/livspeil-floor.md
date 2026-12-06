@@ -537,6 +537,8 @@ impl TestClient {
     );
     /// Unmap a subsurface without replacing its buffer.
     pub fn unmap_subsurface(&self, child: &wl_surface::WlSurface);
+    /// Move a mapped subsurface without changing its buffer.
+    pub fn move_subsurface(&self, child: &wl_surface::WlSurface, offset: (i32, i32));
     /// Destroy the subsurface role and its surface while it is mapped.
     pub fn destroy_subsurface(&mut self, child: &wl_surface::WlSurface);
     /// Unmap the window: attach no buffer and commit.
