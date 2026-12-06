@@ -7,9 +7,11 @@
 //! by the Floor: only its changed part is uploaded into the window's
 //! texture, and it goes back with "frame done". A GPU buffer
 //! ([`GpuBuffer`], a DMA-BUF) is imported once per buffer through
-//! `livspeil-gpu-interop` and shown with no copy; when the window geometry
-//! cuts it (a client drawing its own shadows), the part shown is copied on
-//! the GPU. Each commit of a GPU buffer goes back to its client
+//! `livspeil-gpu-interop` and shown with no copy; when a complete surface
+//! frame retains it, the part is snapshotted into compositor-owned storage
+//! before the client may reuse the buffer. When the window geometry cuts it
+//! (a client drawing its own shadows), the part shown is copied on the GPU.
+//! Each commit of a GPU buffer goes back to its client
 //! ([`ToFloor::Release`], with the last commit of it the window is done
 //! with) once nothing shows it and the GPU work submitted so far is done.
 //!
@@ -731,6 +733,16 @@ enum CachedPart {
         logical: (u32, u32),
         opaque: bool,
     },
+    /// A DMA-BUF part copied into compositor-owned texture storage.
+    ///
+    /// The imported texture remains available for the current submission and
+    /// direct scanout, but a later `Keep` frame samples this snapshot after
+    /// the client is allowed to reuse its original buffer.
+    Snapshot {
+        size: (u32, u32),
+        logical: (u32, u32),
+        opaque: bool,
+    },
 }
 
 /// The GPU buffers the screen holds (shown as they are, or about to
@@ -1142,6 +1154,95 @@ impl Pictures {
             .map(|texture| texture.view.clone())
     }
 
+    /// Copy a DMA-BUF part into storage owned by the compositor.
+    ///
+    /// The copy is submitted before the frame composition submission. Queue
+    /// ordering therefore guarantees that the snapshot is complete before it
+    /// is sampled, while the frame's GPU completion callback still covers
+    /// both operations before the Floor releases the client buffer.
+    fn snapshot_part(
+        &mut self,
+        window: WindowId,
+        part: SurfacePartId,
+        source: wgpu::Texture,
+        format: wgpu::TextureFormat,
+        crop: Area,
+        logical: (u32, u32),
+        opaque: bool,
+    ) -> Option<CachedPart> {
+        let (device, queue) = self.gpu.clone()?;
+        if crop.width == 0 || crop.height == 0 {
+            return None;
+        }
+        let key = (window, part);
+        let size = (crop.width, crop.height);
+        let max = device.limits().max_texture_dimension_2d;
+        if size.0 > max || size.1 > max {
+            self.part_textures.remove(&key);
+            return None;
+        }
+        let reuse = self
+            .part_textures
+            .get(&key)
+            .is_some_and(|texture| texture.size == size && texture.texture.format() == format);
+        if !reuse {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("surface DMA-BUF snapshot"),
+                size: wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            self.part_textures.insert(
+                key,
+                Texture {
+                    view,
+                    size,
+                    opaque,
+                    texture,
+                },
+            );
+        } else if let Some(texture) = self.part_textures.get_mut(&key) {
+            texture.opaque = opaque;
+        }
+        let destination = &self.part_textures.get(&key)?.texture;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("surface DMA-BUF snapshot"),
+        });
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &source,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: crop.x,
+                    y: crop.y,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            destination.as_image_copy(),
+            wgpu::Extent3d {
+                width: crop.width,
+                height: crop.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([encoder.finish()]);
+        Some(CachedPart::Snapshot {
+            size,
+            logical,
+            opaque,
+        })
+    }
+
     #[allow(clippy::cast_precision_loss)]
     fn compose_gpu_frame(&mut self, window: WindowId, frame: &SurfaceFrame) -> Option<()> {
         let (device, queue) = self.gpu.clone()?;
@@ -1193,13 +1294,23 @@ impl Pictures {
                 SurfaceContent::Buffer(buffer) => {
                     shm_parts.remove(&part.id);
                     let id = self.ensure_imported(window, buffer)?;
-                    CachedPart::Dmabuf {
-                        id,
-                        crop: buffer.crop,
-                        size: buffer.size,
-                        logical: buffer.logical,
-                        opaque: buffer.opaque,
-                    }
+                    let (source, format, opaque) = {
+                        let imported = self.imported.get(&id)?;
+                        (
+                            imported.texture.clone(),
+                            imported.texture.format(),
+                            imported.opaque,
+                        )
+                    };
+                    self.snapshot_part(
+                        window,
+                        part.id,
+                        source,
+                        format,
+                        buffer.crop,
+                        buffer.logical,
+                        opaque,
+                    )?
                 }
                 SurfaceContent::Keep => *previous.get(&(window, part.id))?,
             };
@@ -1263,7 +1374,7 @@ impl Pictures {
             SurfaceContent::Buffer(_) => true,
             SurfaceContent::Keep => matches!(
                 self.cached_parts.get(&(window, part.id)),
-                Some(CachedPart::Dmabuf { .. })
+                Some(CachedPart::Dmabuf { .. } | CachedPart::Snapshot { .. })
             ),
             SurfaceContent::Picture(_) => false,
         })
@@ -1308,6 +1419,11 @@ fn cached_part_geometry(part: CachedPart) -> ((u32, u32), (u32, u32), bool) {
             opaque,
             ..
         } => ((crop.width, crop.height), logical, opaque),
+        CachedPart::Snapshot {
+            size,
+            logical,
+            opaque,
+        } => (size, logical, opaque),
     }
 }
 
@@ -1338,6 +1454,11 @@ fn cached_part_source(
                 ],
             ))
         }
+        CachedPart::Snapshot { size, .. } => Some((
+            pictures.part_textures.get(&(window, part))?.view.clone(),
+            size,
+            [0.0, 0.0, 1.0, 1.0],
+        )),
     }
 }
 
