@@ -953,6 +953,45 @@ fn n02b_c_gpu_root_and_gpu_child_release_as_one_frame() {
 }
 
 #[test]
+fn n02b_c_one_dmabuf_shared_by_root_and_child_is_released_once() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    fx.show(window, 1);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    let plane = file(480 * 300 * 4);
+    let buffer = fx
+        .client
+        .dmabuf_buffer(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("shared dmabuf buffer");
+    let buffer_id = wayland_client::Proxy::id(&buffer);
+
+    // Both surfaces reference the same client buffer before Floor publishes
+    // the complete tree. Its two frame parts must share one lifetime.
+    fx.client.attach_to(&child, &buffer, 480, 300);
+    fx.client.attach(&buffer, 480, 300);
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 2);
+    let gpu_parts: Vec<_> = frame
+        .parts
+        .iter()
+        .filter_map(|part| match &part.content {
+            SurfaceContent::Buffer(buffer) => Some((buffer.id, buffer.commit)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(gpu_parts.len(), 2);
+    assert_eq!(gpu_parts[0].0, gpu_parts[1].0);
+    assert_ne!(gpu_parts[0].1, gpu_parts[1].1);
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    fx.until(|client| client.released.contains(&buffer_id));
+}
+
+#[test]
 fn n02b_c_child_only_animation_keeps_the_root_content() {
     let mut fx = fx();
     let window = fx.opened();
