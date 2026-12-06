@@ -513,11 +513,15 @@ impl Store {
                 return Err(ReleaseError::MissingBinary(bin.clone()));
             }
         }
+        let _lock = self.lock()?;
+        // Resolve the command-link slot while holding the same lock as the
+        // release publication. Sampling it before the lock lets concurrent
+        // installs both observe `Missing`; the loser would then publish a
+        // release and fail afterwards when creating the link.
         let link_state = match &plan.command_link {
             Some(link) => Some(self.link_state(link)?),
             None => None,
         };
-        let _lock = self.lock()?;
         let releases = self.releases_dir();
         fs::create_dir_all(&releases).map_err(io(&releases))?;
         validate_atomic_target(&self.newest_file())?;
@@ -1202,6 +1206,87 @@ mod tests {
         assert_eq!(
             fs::read_to_string(publishing.store.newest_file()).unwrap(),
             "20261206-0021-bbbbbbb\n"
+        );
+
+        // The command-link decision is part of the publication critical
+        // section. Both installers may request the same link, but the
+        // second must observe the first install's store-owned link and keep
+        // it instead of failing after its release was renamed into place.
+        let linked = Fx::new("r06c-link");
+        let link = linked.link();
+        let plan = |id: &str, date: &str, commit: &str| Install {
+            manifest: Manifest {
+                id: id.into(),
+                commit: commit.into(),
+                tag: None,
+                date: date.into(),
+                previous: None,
+                dirty: false,
+                changes: vec![commit.into()],
+            },
+            binaries: linked.bins.clone(),
+            command_link: Some(link.clone()),
+        };
+        let start = Arc::new(Barrier::new(3));
+        let a_store = linked.store.clone();
+        let b_store = linked.store.clone();
+        let a_start = Arc::clone(&start);
+        let b_start = Arc::clone(&start);
+        let (a, b) = thread::scope(|scope| {
+            let a = scope.spawn(|| {
+                a_start.wait();
+                a_store.install(plan(
+                    "20261206-0030-aaaaaaa",
+                    "2026-12-06T00:30:00+04:00",
+                    "aaaaaaa1",
+                ))
+            });
+            let b = scope.spawn(|| {
+                b_start.wait();
+                b_store.install(plan(
+                    "20261206-0031-bbbbbbb",
+                    "2026-12-06T00:31:00+04:00",
+                    "bbbbbbb1",
+                ))
+            });
+            start.wait();
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert!(a.is_ok(), "{a:?}");
+        assert!(b.is_ok(), "{b:?}");
+        assert!(
+            matches!(
+                a,
+                Ok(Installed {
+                    link: LinkOutcome::Made(_),
+                    ..
+                })
+            ) || matches!(
+                b,
+                Ok(Installed {
+                    link: LinkOutcome::Made(_),
+                    ..
+                })
+            )
+        );
+        assert!(
+            matches!(
+                a,
+                Ok(Installed {
+                    link: LinkOutcome::Kept(_),
+                    ..
+                })
+            ) || matches!(
+                b,
+                Ok(Installed {
+                    link: LinkOutcome::Kept(_),
+                    ..
+                })
+            )
+        );
+        assert_eq!(
+            fs::read_to_string(link).unwrap(),
+            "#!/bin/sh\necho livspeil\n"
         );
     }
 
