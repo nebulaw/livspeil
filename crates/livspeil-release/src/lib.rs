@@ -28,6 +28,8 @@
 //!   confirms, with `livspeil update` or the prompt in Live).
 //! - [`Store::make_current`], [`Store::update`] and [`Store::rollback`]
 //!   switch `current` atomically: a new link, renamed over the old.
+//! - Mutating operations take an advisory lock on `.lock` in the store, so
+//!   concurrent installers and switchers cannot publish stale shared metadata.
 //! - [`Store::releases`] lists them oldest first, by the moment they were
 //!   built; a folder whose manifest is missing or broken is not a
 //!   release.

@@ -9,6 +9,8 @@ use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use fs2::FileExt;
+
 use crate::manifest::{Manifest, is_valid_id};
 use crate::{ReleaseError, io, read_limited};
 
@@ -22,6 +24,8 @@ pub const NEWEST_FILE: &str = "newest";
 /// The file listing the releases `rollback` went back from, one id a
 /// line: Live does not offer them.
 pub const SKIPPED_FILE: &str = "skipped";
+/// The advisory lock held while mutating the store.
+const LOCK_FILE: &str = ".lock";
 /// A release's manifest, in its folder.
 pub const MANIFEST_FILE: &str = "manifest.toml";
 /// The command line program, and the name of the command link.
@@ -139,6 +143,17 @@ pub struct Store {
     root: PathBuf,
 }
 
+/// An advisory store lock. The file is intentionally retained as an empty
+/// inode; only the OS lock has ownership semantics, so a crashed process does
+/// not leave a stale lock that blocks future releases.
+struct StoreLock(fs::File);
+
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Where data goes: `$XDG_DATA_HOME`, else `$HOME/.local/share`; a
 /// relative path is ignored, as the XDG spec says. `env` reads a variable.
 pub fn data_home(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
@@ -193,6 +208,21 @@ impl Store {
 
     fn releases_dir(&self) -> PathBuf {
         self.root.join(RELEASES_DIR)
+    }
+
+    /// Serialize mutations that publish shared store state.
+    fn lock(&self) -> Result<StoreLock, ReleaseError> {
+        fs::create_dir_all(&self.root).map_err(io(&self.root))?;
+        let path = self.root.join(LOCK_FILE);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(io(&path))?;
+        file.lock_exclusive().map_err(io(&path))?;
+        Ok(StoreLock(file))
     }
 
     /// The installed release `id`, if its folder holds a manifest that
@@ -289,6 +319,11 @@ impl Store {
     /// `id` is not installed, `current` is something other than a link,
     /// or the store cannot be written.
     pub fn make_current(&self, id: &str) -> Result<Switch, ReleaseError> {
+        let _lock = self.lock()?;
+        self.make_current_unlocked(id)
+    }
+
+    fn make_current_unlocked(&self, id: &str) -> Result<Switch, ReleaseError> {
         let switch = self.set_current(id)?;
         let mut skipped = self.skipped();
         if skipped.iter().any(|s| s == id) {
@@ -342,8 +377,9 @@ impl Store {
     ///
     /// None is installed, or [`Store::make_current`] fails.
     pub fn update(&self) -> Result<Switch, ReleaseError> {
+        let _lock = self.lock()?;
         let newest = self.newest().ok_or(ReleaseError::NoReleases)?;
-        self.make_current(newest.id())
+        self.make_current_unlocked(newest.id())
     }
 
     /// Make the release before the current one current (`livspeil
@@ -355,6 +391,7 @@ impl Store {
     /// None is current, the current one is the oldest, or the store
     /// cannot be written.
     pub fn rollback(&self) -> Result<Switch, ReleaseError> {
+        let _lock = self.lock()?;
         let current = self.current().ok_or(ReleaseError::NoCurrent)?;
         let list = self.releases();
         let at = list
@@ -489,6 +526,7 @@ impl Store {
             Some(link) => Some(self.link_state(link)?),
             None => None,
         };
+        let _lock = self.lock()?;
         let releases = self.releases_dir();
         fs::create_dir_all(&releases).map_err(io(&releases))?;
         let dir = releases.join(&id);
@@ -1087,6 +1125,59 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().starts_with(".current-"))
             .collect::<Vec<_>>();
         assert!(current_tmp.is_empty(), "{current_tmp:?}");
+
+        let publishing = Fx::new("r06c-publish");
+        let plan = |id: &str, date: &str, commit: &str| Install {
+            manifest: Manifest {
+                id: id.into(),
+                commit: commit.into(),
+                tag: None,
+                date: date.into(),
+                previous: None,
+                dirty: false,
+                changes: vec![commit.into()],
+            },
+            binaries: publishing.bins.clone(),
+            command_link: None,
+        };
+        let start = Arc::new(Barrier::new(3));
+        let a_store = publishing.store.clone();
+        let b_store = publishing.store.clone();
+        let a_start = Arc::clone(&start);
+        let b_start = Arc::clone(&start);
+        let (a, b) = thread::scope(|scope| {
+            let a = scope.spawn(|| {
+                a_start.wait();
+                a_store.install(plan(
+                    "20261206-0020-aaaaaaa",
+                    "2026-12-06T00:20:00+04:00",
+                    "aaaaaaa1",
+                ))
+            });
+            let b = scope.spawn(|| {
+                b_start.wait();
+                b_store.install(plan(
+                    "20261206-0021-bbbbbbb",
+                    "2026-12-06T00:21:00+04:00",
+                    "bbbbbbb1",
+                ))
+            });
+            start.wait();
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert!(a.is_ok(), "{a:?}");
+        assert!(b.is_ok(), "{b:?}");
+        assert_eq!(
+            publishing
+                .store
+                .newest()
+                .map(|release| release.id().to_owned()),
+            Some("20261206-0021-bbbbbbb".to_owned())
+        );
+        assert_eq!(
+            fs::read_to_string(publishing.store.newest_file()).unwrap(),
+            "20261206-0021-bbbbbbb\n"
+        );
     }
 
     #[test]
