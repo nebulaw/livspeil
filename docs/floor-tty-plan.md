@@ -6,15 +6,17 @@ SPDX-License-Identifier: CC-BY-4.0
 # Live on bare metal: the session's screen
 
 Step 2.3 of the hub's desktop plan, desk spec slice T1, test plan section
-T. Live runs from a text console (`livspeil wake --session`, Wave 3): the
+T. Live runs from a text console (`livspeil wake --session`): the
 Floor drives the monitor, Live draws every frame into the Floor's scanout
 buffers with wgpu. This replaces the older plan, where the Floor drew with
 Smithay's GLES renderer (`floor-tty` without options still runs that
 skeleton; it has never run and stays as research, D89).
 
-Status (2026-12-05): built and tested headless. **No modeset has been
-done and nothing has been shown on a real screen.** The owner's first
-run is `floor-tty --try-screen` (below).
+Status (2026-12-06): the session output, session host and `livspeil
+wake --session` command path are implemented and tested headless. Real
+seat acquisition, modesetting, vblank behavior and application acceptance
+remain owner-run validation. The low-level first run is
+`floor-tty --try-screen` (below).
 
 ## Who does what
 
@@ -28,10 +30,10 @@ run is `floor-tty --try-screen` (below).
 | Frames | Live, `session::SessionScreen` | Imports the buffers, draws a frame into one Live holds through a closure that gets the same `RenderTarget` a window's surface gives (so the UI's `SceneRenderer` is unchanged), and sends "present" from `on_submitted_work_done`, so the display never reads a buffer the GPU is still drawing. |
 
 The messages between the Floor and Live are their own (`FromSession`,
-`ToSession`), not the protocol server's, so the Wayland side (`server`)
-was not touched. The session host that drives `SessionScreen` from the
-vblanks, reads input (libinput on the same seat) and draws Live's pointer
-is Wave 2 (step 3.2); `livspeil wake --session` is Wave 3.
+`ToSession`), not the protocol server's, so the Wayland server boundary
+remains independent. The session host drives `SessionScreen` from vblanks,
+reads input through libinput on the same seat, draws Live's pointer and
+serves real apps through the same Wayland server as nested Live.
 
 ## What this machine said (read only)
 
@@ -100,15 +102,12 @@ seat). The way back is the time limit (at most 120 s). If it hangs:
    the keyboard back to the console, then Ctrl+Alt+F2 switches; Alt+SysRq+K
    kills the programs on the current console.
 
-Once the session host reads input (Wave 2), Ctrl+Alt+F1 to F12 switch
-consoles (the session pauses: the Floor drops master, every buffer goes
-back to Live and nothing is drawn; on return the next present sets the
-mode again) and a key returns to the text console.
+Ctrl+Alt+F1 to F12 switch consoles (the session pauses: the Floor drops
+master, every buffer goes back to Live and nothing is drawn; on return the
+next present sets the mode again) and a key returns to the text console.
 
 ## Not done
 
-- Input, VT switching by key, Live's pointer (Wave 2, step 3.2).
-- `livspeil wake --session`, its log and `make session` (Wave 3).
 - Hotplug, a second monitor, a mode chosen by the person.
 - Output damage, direct scanout of a client's buffer, overlay and cursor
   planes, VRR, tearing control, gamma (hub, "Later").

@@ -1,8 +1,8 @@
 # Livspeil desktop protocols
 
 This document describes which platform and client protocols are involved in
-each Live Mode. It distinguishes protocols that are already wired from the
-session path that is still being assembled.
+each Live Mode. It distinguishes implemented protocol paths from behavior
+that still needs validation on a real seat or with real client applications.
 
 ## Mode matrix
 
@@ -12,9 +12,11 @@ session path that is still being assembled.
 | Nested | `livspeil wake --nested` | winit over the existing compositor | Livspeil's Wayland server socket | A winit window |
 | Session | `livspeil wake --session` | None; direct Linux seat and display | Wayland clients through the Floor | DRM/KMS scanout buffers |
 
-`livspeil-live --session` (`make session`) runs Live on the seat (spec slice T2): the same Wayland server as nested Live serves apps there, on the screen's GPU.
-The session message layer, scanout backend, input mapping and headless tests
-exist, but real seat acquisition and modesetting remain owner-run steps.
+`livspeil-live --session` (`make session`) runs Live on the seat (spec slice
+T2): the same Wayland server as nested Live serves apps there, on the
+screen's GPU. The session message layer, scanout backend, input mapping,
+session host and headless tests are implemented. Real-seat modesetting,
+vblank behavior and application acceptance remain owner-run validation.
 
 ## Augmented mode
 
@@ -99,13 +101,13 @@ wp_linux_drm_syncobj_manager_v1 gpu
 xwayland_shell_v1 xwayland
 ```
 
-Advertised is not served. What is missing or partial, and what it breaks
+What remains missing or partial, and what it breaks
 (Seen: observed on the owner's seat; Expected: from how the toolkit
 draws, not seen here yet):
 
 | Feature | State | What breaks | Apps |
 | --- | --- | --- | --- |
-| Subsurface pictures (`wl_subsurface`) | Advertised, only the main surface is drawn | Content drawn in a subsurface is missing | Seen: Firefox (an empty window: it draws the page in a subsurface). Expected: video players' hardware paths, GTK 4 graphics offload |
+| Subsurface pictures (`wl_subsurface`) | Implemented in Floor and Live's surface-frame path; headless lifecycle coverage is complete | Real-client acceptance remains to be rerun | Firefox, video players' hardware paths, GTK 4 graphics offload |
 | Popups (`xdg_popup`) | Dismissed at once with `popup_done` | Menus, drop-downs, context menus and tooltips close as they open | Expected: every GTK, Qt, Firefox and Electron app. X11 menus work (override-redirect) |
 | Input methods (`zwp_text_input_v3`) | Not advertised | No IME: Chinese, Japanese, Korean input | GTK, Qt, Firefox |
 | Drag and drop between apps | Not served | Dropping files or text from one app on another | All |
