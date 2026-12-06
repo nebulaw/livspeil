@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use super::{GpuBuffer, Picture};
+use super::{Area, GpuBuffer, Picture};
 
 /// A stable identity for one surface in a toplevel's surface tree.
 ///
@@ -19,13 +19,31 @@ use super::{GpuBuffer, Picture};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SurfacePartId(pub u64);
 
+/// The source and destination metadata for one surface part.
+///
+/// This is carried even when the content is retained. Wayland viewport and
+/// buffer-scale state is double-buffered independently of buffer attachment,
+/// so a state-only commit may change how an already-owned buffer is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SurfaceLayout {
+    /// The source rectangle in the client's buffer, in buffer pixels.
+    /// Shared-memory pictures are already cropped by Floor; Live uses this
+    /// field for retained DMA-BUF imports and ignores it for pictures.
+    pub crop: Area,
+    /// The visible size on the desktop, in logical pixels.
+    pub logical: (u32, u32),
+    /// Whether the source is known to be opaque.
+    pub opaque: bool,
+}
+
 /// The content of one mapped surface in a [`SurfaceFrame`].
 #[derive(Debug)]
 pub enum SurfaceContent {
     /// Keep the previously rendered content for this stable surface part.
     ///
     /// The part remains in the complete tree snapshot, but no new client
-    /// buffer crosses the boundary and no additional release is owed.
+    /// buffer crosses the boundary and no additional release is owed. The
+    /// part's current layout is carried by [`SurfacePart::layout`].
     Keep,
     /// A shared-memory picture, lent until the frame is returned.
     Picture(Picture),
@@ -41,6 +59,9 @@ pub struct SurfacePart {
     /// Top-left of this surface relative to the visible root geometry,
     /// in logical pixels. The root part is always at `(0, 0)`.
     pub offset: (i32, i32),
+    /// Current source and destination metadata, including when `content` is
+    /// `Keep` and only the surface state changed.
+    pub layout: SurfaceLayout,
     /// The newest content selected for this frame.
     pub content: SurfaceContent,
 }
@@ -114,13 +135,21 @@ impl SurfaceFrame {
 
 #[cfg(test)]
 mod tests {
-    use super::{InvalidSurfaceFrame, SurfaceContent, SurfaceFrame, SurfacePart, SurfacePartId};
+    use super::{
+        InvalidSurfaceFrame, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
+        SurfacePartId,
+    };
     use crate::server::{Area, GpuBuffer, Picture};
 
     fn part(id: u64, offset: (i32, i32)) -> SurfacePart {
         SurfacePart {
             id: SurfacePartId(id),
             offset,
+            layout: SurfaceLayout {
+                crop: Area::whole(4, 4),
+                logical: (4, 4),
+                opaque: false,
+            },
             content: SurfaceContent::Picture(Picture::new(4, 4)),
         }
     }
@@ -168,6 +197,11 @@ mod tests {
                 SurfacePart {
                     id: SurfacePartId(2),
                     offset: (8, 12),
+                    layout: SurfaceLayout {
+                        crop: Area::whole(4, 4),
+                        logical: (4, 4),
+                        opaque: false,
+                    },
                     content: SurfaceContent::Keep,
                 },
             ],
@@ -185,6 +219,11 @@ mod tests {
                 SurfacePart {
                     id: SurfacePartId(2),
                     offset: (16, -4),
+                    layout: SurfaceLayout {
+                        crop: Area::whole(32, 32),
+                        logical: (32, 32),
+                        opaque: true,
+                    },
                     content: SurfaceContent::Buffer(GpuBuffer {
                         id: 8,
                         commit: 2,
@@ -203,6 +242,11 @@ mod tests {
                 SurfacePart {
                     id: SurfacePartId(3),
                     offset: (0, 40),
+                    layout: SurfaceLayout {
+                        crop: Area::whole(4, 4),
+                        logical: (4, 4),
+                        opaque: false,
+                    },
                     content: SurfaceContent::Keep,
                 },
             ],

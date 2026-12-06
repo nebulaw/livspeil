@@ -12,9 +12,12 @@ unconsumed snapshot replacement, GPU-root trees and scanout eligibility.
 Stacking order for subsurfaces placed below their parent is now preserved
 through the ordered Smithay traversal (R08), and protocol tests cover both
 sibling placement directions; focused visual acceptance still remains. A
-state-only geometry commit now refreshes normalized part origins without
-changing content ownership (R12). Popup support has since been partially
-implemented and shares this composition path; its remaining gaps are S05.
+state-only geometry, viewport or buffer-scale commit now refreshes normalized
+part origins and explicit source/destination layout metadata without changing
+content ownership (R12). Retained DMA-BUF snapshots keep the full imported
+source so a later crop-only `Keep` frame does not re-import or release the
+client buffer. Popup support has since been partially implemented and shares
+this composition path; its remaining gaps are S05.
 
 This is the design for rendering a mapped Wayland toplevel and its
 `wl_subsurface` tree in Live. It covers the boundary between the Floor's
@@ -37,7 +40,7 @@ WindowFrame {
     window,
     generation,
     parts: [
-        SurfacePart { surface, offset, content, damage, lifetime },
+        SurfacePart { surface, offset, layout, content, lifetime },
         ...
     ]
 }
@@ -49,6 +52,10 @@ top-left relative to the visible root geometry, in logical pixels. The root
 part has offset `(0, 0)`; Floor folds each part's own geometry origin into
 this normalized coordinate. A part may contain either a shared-memory picture or a DMA-BUF
 commit; the frame must not assume that all parts use the same buffer path.
+`layout` is the current source crop, logical destination size and opacity. It
+is present even for `Keep`: Wayland allows viewport and scale state to change
+without attaching a new buffer, and Live must update retained composition
+metadata without taking a second ownership lease.
 
 The existing single-picture message is the compatibility form of a frame
 with one root part. It remains valid for clients that do not use
@@ -73,6 +80,8 @@ The Floor uses Smithay's current surface-tree state only after Smithay has
 applied the commit. It reads each part's current buffer assignment,
 viewport, scale, geometry and `SubsurfaceCachedState::location` into the
 snapshot. Pending state and protocol objects never leave the Floor.
+For a state-only commit, Floor recomputes the view from the last attached
+buffer dimensions and emits a complete snapshot whose parts remain `Keep`.
 
 ## Buffer lifetime
 
@@ -109,6 +118,10 @@ the order supplied by the Floor, applying each normalized logical offset before 
 window's existing frame transform. Damage is the union of changed content
 and the old and new bounds of parts whose offset, size, opacity or mapping
 changed.
+For a retained part, `layout` updates the cached logical size and crop. A
+DMA-BUF that has already crossed the boundary is represented by compositor-owned
+full-source snapshot storage before the client's release is acknowledged, so
+crop changes remain safe after the client reuses its buffer.
 
 The renderer remains unaware of Wayland synchronization. It receives normal
 surface records and a frame lifetime token; the `Pictures` source owns the

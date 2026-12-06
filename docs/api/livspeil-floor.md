@@ -510,6 +510,10 @@ impl TestClient {
     pub fn set_geometry(&self, x: u32, y: u32, width: u32, height: u32);
     /// Commit pending surface state without attaching a new buffer.
     pub fn commit_surface_state(&self);
+    /// Change the root surface's buffer scale and commit it without a new buffer.
+    pub fn set_buffer_scale(&self, scale: i32);
+    /// Change an already-created viewport destination without attaching a new buffer.
+    pub fn set_viewport_destination(&self, width: i32, height: i32) -> bool;
     /// Make a `linux-dmabuf-v1` buffer of one plane (`fd`, `stride`) of `width` by `height`, DRM `format` and `modifier`, attach it whole and commit.
     pub fn attach_dmabuf(
         &mut self,
@@ -800,6 +804,17 @@ impl SurfaceFrame {
     pub fn is_root_only(&self) -> bool;
 }
 
+/// The source and destination metadata for one surface part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SurfaceLayout {
+    /// The source rectangle in the client's buffer, in buffer pixels.
+    pub crop: Area,
+    /// The visible size on the desktop, in logical pixels.
+    pub logical: (u32, u32),
+    /// Whether the source is known to be opaque.
+    pub opaque: bool,
+}
+
 /// One mapped surface and its position relative to the toplevel root.
 #[derive(Debug)]
 pub struct SurfacePart {
@@ -807,6 +822,8 @@ pub struct SurfacePart {
     pub id: SurfacePartId,
     /// Top-left of this surface relative to the visible root geometry, in logical pixels.
     pub offset: (i32, i32),
+    /// Current source and destination metadata, including when `content` is `Keep` and only the surface state changed.
+    pub layout: SurfaceLayout,
     /// The newest content selected for this frame.
     pub content: SurfaceContent,
 }

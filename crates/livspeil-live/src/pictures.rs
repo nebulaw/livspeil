@@ -34,7 +34,7 @@ use std::time::Instant;
 use livspeil_desk::SurfaceId;
 use livspeil_floor::server::{
     Area, DmabufPlane, FloorSender, GpuBuffer, Picture, SurfaceContent, SurfaceFrame,
-    SurfacePartId, ToFloor, WindowId,
+    SurfaceLayout, SurfacePartId, ToFloor, WindowId,
 };
 use livspeil_gpu_interop::{Dmabuf, dmabuf_support, import};
 use livspeil_ui_core::App;
@@ -512,7 +512,9 @@ impl Store {
                     SurfaceContent::Buffer(buffer) => {
                         self.sizes.insert(window, buffer.logical) != Some(buffer.logical)
                     }
-                    SurfaceContent::Keep => false,
+                    SurfaceContent::Keep => {
+                        self.sizes.insert(window, part.layout.logical) != Some(part.layout.logical)
+                    }
                 },
                 None => false,
             };
@@ -569,9 +571,11 @@ impl Store {
                     parts.insert(part.id, picture.clone());
                 }
                 SurfaceContent::Keep => {
-                    if !parts.contains_key(&part.id) {
+                    let Some(previous) = parts.get_mut(&part.id) else {
                         return Err(CompositionError::MissingPart);
-                    }
+                    };
+                    previous.logical = part.layout.logical;
+                    previous.opaque = part.layout.opaque;
                 }
                 SurfaceContent::Buffer(_) => return Err(CompositionError::GpuContentInShmPath),
             }
@@ -812,6 +816,7 @@ struct SnapshotRequest {
     part: SurfacePartId,
     source: wgpu::Texture,
     format: wgpu::TextureFormat,
+    source_size: (u32, u32),
     crop: Area,
     logical: (u32, u32),
     opaque: bool,
@@ -840,7 +845,8 @@ enum CachedPart {
     /// direct scanout, but a later `Keep` frame samples this snapshot after
     /// the client is allowed to reuse its original buffer.
     Snapshot {
-        size: (u32, u32),
+        source_size: (u32, u32),
+        crop: Area,
         logical: (u32, u32),
         opaque: bool,
     },
@@ -1288,16 +1294,29 @@ impl Pictures {
             part,
             source,
             format,
+            source_size,
             crop,
             logical,
             opaque,
         } = request;
         let (device, queue) = self.gpu.clone()?;
-        if crop.width == 0 || crop.height == 0 {
+        if source_size.0 == 0
+            || source_size.1 == 0
+            || crop.width == 0
+            || crop.height == 0
+            || crop
+                .x
+                .checked_add(crop.width)
+                .is_none_or(|right| right > source_size.0)
+            || crop
+                .y
+                .checked_add(crop.height)
+                .is_none_or(|bottom| bottom > source_size.1)
+        {
             return None;
         }
         let key = (window, part);
-        let size = (crop.width, crop.height);
+        let size = source_size;
         let max = device.limits().max_texture_dimension_2d;
         if size.0 > max || size.1 > max {
             self.part_textures.remove(&key);
@@ -1343,23 +1362,20 @@ impl Pictures {
             wgpu::TexelCopyTextureInfo {
                 texture: &source,
                 mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: crop.x,
-                    y: crop.y,
-                    z: 0,
-                },
+                origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
             destination.as_image_copy(),
             wgpu::Extent3d {
-                width: crop.width,
-                height: crop.height,
+                width: source_size.0,
+                height: source_size.1,
                 depth_or_array_layers: 1,
             },
         );
         queue.submit([encoder.finish()]);
         Some(CachedPart::Snapshot {
-            size,
+            source_size,
+            crop,
             logical,
             opaque,
         })
@@ -1397,9 +1413,12 @@ impl Pictures {
                     opaque: buffer.opaque,
                 }
             }
-            SurfaceContent::Keep => *previous
-                .get(&(window, root.id))
-                .ok_or(CompositionError::MissingPart)?,
+            SurfaceContent::Keep => apply_layout(
+                *previous
+                    .get(&(window, root.id))
+                    .ok_or(CompositionError::MissingPart)?,
+                root.layout,
+            ),
         };
         let (target_size, logical, root_opaque) = cached_part_geometry(root_cached);
         if target_size.0 == 0 || target_size.1 == 0 || logical.0 == 0 || logical.1 == 0 {
@@ -1448,15 +1467,19 @@ impl Pictures {
                         part: part.id,
                         source,
                         format,
+                        source_size: buffer.size,
                         crop: buffer.crop,
                         logical: buffer.logical,
                         opaque,
                     })
                     .ok_or(CompositionError::SnapshotUnavailable)?
                 }
-                SurfaceContent::Keep => *previous
-                    .get(&(window, part.id))
-                    .ok_or(CompositionError::MissingPart)?,
+                SurfaceContent::Keep => apply_layout(
+                    *previous
+                        .get(&(window, part.id))
+                        .ok_or(CompositionError::MissingPart)?,
+                    part.layout,
+                ),
             };
             let (view, _, uv) = cached_part_source(self, window, part.id, cached)
                 .ok_or(CompositionError::MissingPart)?;
@@ -1573,10 +1596,11 @@ fn cached_part_geometry(part: CachedPart) -> ((u32, u32), (u32, u32), bool) {
             ..
         } => ((crop.width, crop.height), logical, opaque),
         CachedPart::Snapshot {
-            size,
+            crop,
             logical,
             opaque,
-        } => (size, logical, opaque),
+            ..
+        } => ((crop.width, crop.height), logical, opaque),
     }
 }
 
@@ -1607,11 +1631,41 @@ fn cached_part_source(
                 ],
             ))
         }
-        CachedPart::Snapshot { size, .. } => Some((
+        CachedPart::Snapshot {
+            source_size, crop, ..
+        } => Some((
             pictures.part_textures.get(&(window, part))?.view.clone(),
-            size,
-            [0.0, 0.0, 1.0, 1.0],
+            (crop.width, crop.height),
+            [
+                crop.x as f32 / source_size.0 as f32,
+                crop.y as f32 / source_size.1 as f32,
+                crop.width as f32 / source_size.0 as f32,
+                crop.height as f32 / source_size.1 as f32,
+            ],
         )),
+    }
+}
+
+fn apply_layout(cached: CachedPart, layout: SurfaceLayout) -> CachedPart {
+    match cached {
+        CachedPart::Shm { size, .. } => CachedPart::Shm {
+            size,
+            logical: layout.logical,
+            opaque: layout.opaque,
+        },
+        CachedPart::Dmabuf { id, size, .. } => CachedPart::Dmabuf {
+            id,
+            crop: layout.crop,
+            size,
+            logical: layout.logical,
+            opaque: layout.opaque,
+        },
+        CachedPart::Snapshot { source_size, .. } => CachedPart::Snapshot {
+            source_size,
+            crop: layout.crop,
+            logical: layout.logical,
+            opaque: layout.opaque,
+        },
     }
 }
 
@@ -2086,9 +2140,41 @@ impl SurfaceSource for Pictures {
 #[cfg(test)]
 mod tests {
     use super::{
-        PartLayout, ScreenHolds, Upload, blend_picture_scaled, composed_size, layout_area,
+        CachedPart, PartLayout, ScreenHolds, Upload, apply_layout, blend_picture_scaled,
+        cached_part_geometry, composed_size, layout_area,
     };
-    use livspeil_floor::server::{Area, Picture};
+    use livspeil_floor::server::{Area, Picture, SurfaceLayout};
+
+    #[test]
+    fn retained_gpu_layout_updates_without_changing_its_lease() {
+        let layout = SurfaceLayout {
+            crop: Area {
+                x: 12,
+                y: 8,
+                width: 320,
+                height: 180,
+            },
+            logical: (640, 360),
+            opaque: true,
+        };
+        let cached = apply_layout(
+            CachedPart::Snapshot {
+                source_size: (1920, 1080),
+                crop: Area::whole(1920, 1080),
+                logical: (1920, 1080),
+                opaque: false,
+            },
+            layout,
+        );
+        assert_eq!(cached_part_geometry(cached), ((320, 180), (640, 360), true));
+        assert!(matches!(
+            cached,
+            CachedPart::Snapshot {
+                source_size: (1920, 1080),
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn a_buffer_on_the_screen_goes_back_only_once_the_screen_lets_go() {
