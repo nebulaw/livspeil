@@ -7,6 +7,7 @@ use std::fs;
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::manifest::{Manifest, is_valid_id};
 use crate::{ReleaseError, io, read_limited};
@@ -30,6 +31,14 @@ pub const LIVE: &str = "livspeil-live";
 
 /// The largest `skipped` file read.
 const MAX_SKIPPED: u64 = 64 * 1024;
+
+/// A process-local component of temporary names.
+///
+/// The process id separates independent processes and this counter separates
+/// concurrent operations in one process.  Temporary names are never reused by
+/// a live process, so one operation cannot remove or overwrite another one's
+/// staging object merely because both target the same release or metadata.
+static TEMP_NONCE: AtomicU64 = AtomicU64::new(0);
 
 /// An installed release.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -309,9 +318,11 @@ impl Store {
             _ => {}
         }
         let from = self.current();
-        let tmp = self
-            .root
-            .join(format!(".{CURRENT_LINK}.{}.tmp", std::process::id()));
+        let tmp = self.root.join(format!(
+            ".{CURRENT_LINK}.{}-{}.tmp",
+            std::process::id(),
+            temporary_nonce()
+        ));
         remove_our_link(&tmp)?;
         symlink(&Path::new(RELEASES_DIR).join(id), &tmp).map_err(io(&tmp))?;
         if let Err(e) = fs::rename(&tmp, &link) {
@@ -368,7 +379,7 @@ impl Store {
     pub fn free_id(&self, base: &str) -> String {
         let taken = |id: &str| {
             fs::symlink_metadata(self.releases_dir().join(id)).is_ok()
-                || fs::symlink_metadata(self.install_dir(id)).is_ok()
+                || self.install_in_progress(id)
         };
         if !taken(base) {
             return base.to_owned();
@@ -380,8 +391,26 @@ impl Store {
     }
 
     fn install_dir(&self, id: &str) -> PathBuf {
-        self.releases_dir()
-            .join(format!(".install-{id}-{}", std::process::id()))
+        self.releases_dir().join(format!(
+            ".install-{id}-{}-{}",
+            std::process::id(),
+            temporary_nonce()
+        ))
+    }
+
+    /// Whether a hidden staging directory already reserves `id`.
+    fn install_in_progress(&self, id: &str) -> bool {
+        let prefix = format!(".install-{id}-");
+        fs::read_dir(self.releases_dir())
+            .map(|entries| {
+                entries.filter_map(Result::ok).any(|entry| {
+                    entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| name.starts_with(&prefix))
+                })
+            })
+            .unwrap_or(false)
     }
 
     /// What is at `link`: nothing, or a link into the store.
@@ -467,15 +496,22 @@ impl Store {
             return Err(ReleaseError::Exists(id));
         }
         let tmp = self.install_dir(&id);
-        if fs::symlink_metadata(&tmp).is_ok() {
-            fs::remove_dir_all(&tmp).map_err(io(&tmp))?;
-        }
+        // The unique staging path is created before any copy.  Apart from
+        // making ownership explicit, this means a stale or substituted path
+        // is rejected instead of being followed by `fill`.
+        fs::create_dir(&tmp).map_err(io(&tmp))?;
         if let Err(e) = self.fill(&tmp, &plan) {
             let _ = fs::remove_dir_all(&tmp);
             return Err(e);
         }
         if let Err(e) = fs::rename(&tmp, &dir) {
             let _ = fs::remove_dir_all(&tmp);
+            if matches!(
+                e.kind(),
+                ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty
+            ) {
+                return Err(ReleaseError::Exists(id));
+            }
             return Err(io(&dir)(e));
         }
         // The rename makes the release name visible atomically; persist the
@@ -622,28 +658,44 @@ fn remove_our_link(path: &Path) -> Result<(), ReleaseError> {
     }
 }
 
+fn temporary_nonce() -> u64 {
+    TEMP_NONCE.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Write `text` to `path` through a file beside it, renamed over it.
 fn write_atomic(path: &Path, text: &str) -> Result<(), ReleaseError> {
+    let tmp = atomic_temp_path(path);
+    write_atomic_at(path, text, &tmp)
+}
+
+fn atomic_temp_path(path: &Path) -> PathBuf {
     let name = path
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    path.with_file_name(format!(
+        ".{name}.{}-{}.tmp",
+        std::process::id(),
+        temporary_nonce()
+    ))
+}
+
+fn write_atomic_at(path: &Path, text: &str, tmp: &Path) -> Result<(), ReleaseError> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&tmp)
-        .map_err(io(&tmp))?;
+        .open(tmp)
+        .map_err(io(tmp))?;
     if let Err(error) = file.write_all(text.as_bytes()) {
-        let _ = fs::remove_file(&tmp);
-        return Err(io(&tmp)(error));
+        let _ = fs::remove_file(tmp);
+        return Err(io(tmp)(error));
     }
     if let Err(error) = file.sync_all() {
-        let _ = fs::remove_file(&tmp);
-        return Err(io(&tmp)(error));
+        let _ = fs::remove_file(tmp);
+        return Err(io(tmp)(error));
     }
     drop(file);
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
+    fs::rename(tmp, path).map_err(|e| {
+        let _ = fs::remove_file(tmp);
         io(path)(e)
     })?;
     sync_parent(path)
@@ -688,6 +740,8 @@ fn make_executable(_: &Path) -> Result<(), ReleaseError> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Barrier};
+    use std::thread;
 
     /// A fresh folder for one test, removed when dropped.
     struct Temp(PathBuf);
@@ -945,6 +999,97 @@ mod tests {
     }
 
     #[test]
+    fn r06c_concurrent_same_id_installs_have_independent_staging() {
+        let f = Fx::new("r06c");
+        let id = "20261206-0010-abcdef0";
+        let start = Arc::new(Barrier::new(3));
+        let plan = |commit: &str| Install {
+            manifest: Manifest {
+                id: id.into(),
+                commit: commit.into(),
+                tag: None,
+                date: "2026-12-06T00:10:00+04:00".into(),
+                previous: None,
+                dirty: false,
+                changes: vec![commit.into()],
+            },
+            binaries: f.bins.clone(),
+            command_link: None,
+        };
+        let a_store = f.store.clone();
+        let b_store = f.store.clone();
+        let a_start = Arc::clone(&start);
+        let b_start = Arc::clone(&start);
+        let (a, b) = thread::scope(|scope| {
+            let a = scope.spawn(|| {
+                a_start.wait();
+                a_store.install(plan("aaaaaaa1"))
+            });
+            let b = scope.spawn(|| {
+                b_start.wait();
+                b_store.install(plan("bbbbbbb1"))
+            });
+            start.wait();
+            (a.join().unwrap(), b.join().unwrap())
+        });
+
+        assert_eq!(
+            usize::from(a.is_ok()) + usize::from(b.is_ok()),
+            1,
+            "a={a:?}, b={b:?}"
+        );
+        assert_eq!(
+            usize::from(matches!(a, Err(ReleaseError::Exists(_))))
+                + usize::from(matches!(b, Err(ReleaseError::Exists(_)))),
+            1,
+            "a={a:?}, b={b:?}"
+        );
+        assert!(f.store.release(id).is_some());
+        assert_eq!(f.store.current().as_deref(), Some(id));
+        let leftovers: Vec<_> = fs::read_dir(f.store.releases_dir())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".install-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+
+        let switching = Fx::new("r06c-switch");
+        let first = switching.install("00:11", "aaaaaaa1").unwrap().release;
+        let second = switching.install("00:12", "bbbbbbb1").unwrap().release;
+        let start = Arc::new(Barrier::new(3));
+        let a_store = switching.store.clone();
+        let b_store = switching.store.clone();
+        let a_start = Arc::clone(&start);
+        let b_start = Arc::clone(&start);
+        thread::scope(|scope| {
+            let a = scope.spawn(|| {
+                a_start.wait();
+                a_store.make_current(first.id())
+            });
+            let b = scope.spawn(|| {
+                b_start.wait();
+                b_store.make_current(second.id())
+            });
+            start.wait();
+            assert!(a.join().unwrap().is_ok());
+            assert!(b.join().unwrap().is_ok());
+        });
+        assert!(matches!(
+            switching.store.current().as_deref(),
+            Some(id) if id == first.id() || id == second.id()
+        ));
+        let current_tmp = switching
+            .store
+            .root()
+            .read_dir()
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".current-"))
+            .collect::<Vec<_>>();
+        assert!(current_tmp.is_empty(), "{current_tmp:?}");
+    }
+
+    #[test]
     fn r07_the_command_link_never_replaces_a_file() {
         let f = Fx::new("r07");
         let link = f.link();
@@ -1119,12 +1264,10 @@ mod tests {
         let target = root.0.join(NEWEST_FILE);
         let outside = root.0.join("outside");
         fs::write(&outside, "keep").unwrap();
-        let temp = root
-            .0
-            .join(format!(".{NEWEST_FILE}.{}.tmp", std::process::id()));
+        let temp = atomic_temp_path(&target);
         symlink(Path::new("outside"), &temp).unwrap();
 
-        assert!(write_atomic(&target, "replace").is_err());
+        assert!(write_atomic_at(&target, "replace", &temp).is_err());
         assert_eq!(fs::read_to_string(outside).unwrap(), "keep");
         assert!(!target.exists());
         assert!(fs::symlink_metadata(temp).unwrap().file_type().is_symlink());
