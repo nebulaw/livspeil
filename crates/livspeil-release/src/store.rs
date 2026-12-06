@@ -703,6 +703,7 @@ mod tests {
                 manifest: Manifest {
                     id,
                     commit: commit.into(),
+                    tag: None,
                     date,
                     previous: self.store.newest().map(|r| r.id().to_owned()),
                     dirty: false,

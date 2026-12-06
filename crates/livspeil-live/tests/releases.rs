@@ -55,6 +55,7 @@ fn release(root: &Path, id: &str, date: &str, changes: &[&str]) {
     let manifest = Manifest {
         id: id.into(),
         commit: id.rsplit('-').next().unwrap().into(),
+        tag: None,
         date: date.into(),
         previous: None,
         dirty: false,
