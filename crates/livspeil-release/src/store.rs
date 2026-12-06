@@ -318,6 +318,7 @@ impl Store {
             let _ = fs::remove_file(&tmp);
             return Err(io(&link)(e));
         }
+        sync_parent(&link)?;
         Ok(Switch {
             from,
             to: id.to_owned(),
@@ -619,11 +620,27 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), ReleaseError> {
         let _ = fs::remove_file(&tmp);
         return Err(io(&tmp)(error));
     }
+    if let Err(error) = file.sync_all() {
+        let _ = fs::remove_file(&tmp);
+        return Err(io(&tmp)(error));
+    }
     drop(file);
     fs::rename(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         io(path)(e)
-    })
+    })?;
+    sync_parent(path)
+}
+
+/// Persist a directory entry after an atomic rename. Linux and the other
+/// Unix targets supported by the release store allow a directory to be
+/// opened and synced like this; it closes the rename's crash-consistency
+/// window without changing the store's public API.
+fn sync_parent(path: &Path) -> Result<(), ReleaseError> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::File::open(parent)
+        .and_then(|directory| directory.sync_all())
+        .map_err(io(parent))
 }
 
 #[cfg(unix)]
