@@ -940,6 +940,75 @@ impl Pictures {
         }
     }
 
+    /// Import a DMA-BUF once and retain its sampled texture by stable buffer
+    /// identity. Plane transfer, refusal accounting, and device-loss resend
+    /// behavior are shared by root and future surface-part paths.
+    fn ensure_imported(&mut self, window: WindowId, buffer: &GpuBuffer) -> Option<u64> {
+        let Some((device, _)) = self.gpu.clone() else {
+            self.release_now(buffer.id, buffer.commit);
+            return None;
+        };
+        let id = buffer.id;
+        if self.imported.contains_key(&id) {
+            return Some(id);
+        }
+        let plane = self.store.borrow_mut().take_plane(id);
+        let Some(plane) = plane else {
+            // Its plane went with a device made again: ask again.
+            self.release_now(id, buffer.commit);
+            self.store.borrow().send(ToFloor::Resend(window));
+            return None;
+        };
+        // Keep a copy for direct scanout while the imported texture owns the
+        // descriptor used by the compositor.
+        let scan = plane.fd.try_clone().ok().map(|fd| {
+            (
+                DmabufPlane {
+                    fd,
+                    format: plane.format,
+                    modifier: plane.modifier,
+                    offset: plane.offset,
+                    stride: plane.stride,
+                },
+                buffer.size,
+            )
+        });
+        let dmabuf = Dmabuf {
+            fd: plane.fd,
+            format: plane.format,
+            modifier: plane.modifier,
+            width: buffer.size.0,
+            height: buffer.size.1,
+            offset: plane.offset,
+            stride: plane.stride,
+        };
+        match import(&device, dmabuf) {
+            Ok(imported) => {
+                let view = imported
+                    .texture
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                self.imported.insert(
+                    id,
+                    Imported {
+                        texture: imported.texture,
+                        view,
+                        opaque: imported.opaque,
+                        scan,
+                    },
+                );
+                Some(id)
+            }
+            Err(e) => {
+                self.store.borrow_mut().counts.refused += 1;
+                if self.refused.insert(id) {
+                    eprintln!("livspeil-live: a GPU buffer of window {}: {e}", window.0);
+                }
+                self.release_now(id, buffer.commit);
+                None
+            }
+        }
+    }
+
     /// Show GPU `buffer` in `window`: import it the first time, then draw
     /// it as it is, or copy the window's part when its geometry cuts it.
     /// What the window showed before goes back to its client.
@@ -949,60 +1018,8 @@ impl Pictures {
             return;
         };
         let (id, commit) = (buffer.id, buffer.commit);
-        if !self.imported.contains_key(&id) {
-            let plane = self.store.borrow_mut().take_plane(id);
-            let Some(plane) = plane else {
-                // Its plane went with a device made again: ask again.
-                self.release_now(id, commit);
-                self.store.borrow().send(ToFloor::Resend(window));
-                return;
-            };
-            // A copy of the plane, to show it on the screen as it is.
-            let scan = plane.fd.try_clone().ok().map(|fd| {
-                (
-                    DmabufPlane {
-                        fd,
-                        format: plane.format,
-                        modifier: plane.modifier,
-                        offset: plane.offset,
-                        stride: plane.stride,
-                    },
-                    buffer.size,
-                )
-            });
-            let dmabuf = Dmabuf {
-                fd: plane.fd,
-                format: plane.format,
-                modifier: plane.modifier,
-                width: buffer.size.0,
-                height: buffer.size.1,
-                offset: plane.offset,
-                stride: plane.stride,
-            };
-            match import(&device, dmabuf) {
-                Ok(imported) => {
-                    let view = imported
-                        .texture
-                        .create_view(&wgpu::TextureViewDescriptor::default());
-                    self.imported.insert(
-                        id,
-                        Imported {
-                            texture: imported.texture,
-                            view,
-                            opaque: imported.opaque,
-                            scan,
-                        },
-                    );
-                }
-                Err(e) => {
-                    self.store.borrow_mut().counts.refused += 1;
-                    if self.refused.insert(id) {
-                        eprintln!("livspeil-live: a GPU buffer of window {}: {e}", window.0);
-                    }
-                    self.release_now(id, commit);
-                    return;
-                }
-            }
+        if self.ensure_imported(window, buffer).is_none() {
+            return;
         }
         let before = self.store.borrow_mut().showing.remove(&window);
         let whole = buffer.crop == Area::whole(buffer.size.0, buffer.size.1);
