@@ -1171,10 +1171,19 @@ impl Pictures {
             return None;
         }
         let mut layers = Vec::with_capacity(frame.parts.len());
+        let mut shm_parts = self
+            .store
+            .borrow()
+            .frame_parts
+            .get(&window)
+            .cloned()
+            .unwrap_or_default();
+        let mut shm_layouts = HashMap::new();
         for part in &frame.parts {
             let cached = match &part.content {
                 SurfaceContent::Picture(picture) => {
                     let _ = self.upload_part(window, part.id, picture)?;
+                    shm_parts.insert(part.id, picture.clone());
                     CachedPart::Shm {
                         size: (picture.width, picture.height),
                         logical: picture.logical,
@@ -1182,6 +1191,7 @@ impl Pictures {
                     }
                 }
                 SurfaceContent::Buffer(buffer) => {
+                    shm_parts.remove(&part.id);
                     let id = self.ensure_imported(window, buffer)?;
                     CachedPart::Dmabuf {
                         id,
@@ -1199,6 +1209,18 @@ impl Pictures {
             let y = f64::from(part.offset.1) * f64::from(target_size.1) / f64::from(logical.1);
             let part_logical = cached_part_geometry(cached).1;
             let (width, height) = composed_size(part_logical, target_size, logical);
+            if matches!(cached, CachedPart::Shm { .. }) {
+                shm_layouts.insert(
+                    part.id,
+                    PartLayout {
+                        x: x.round() as i64,
+                        y: y.round() as i64,
+                        width,
+                        height,
+                        opaque: cached_part_geometry(cached).2,
+                    },
+                );
+            }
             layers.push(GpuLayer {
                 view,
                 rect: [
@@ -1218,11 +1240,33 @@ impl Pictures {
         };
         let composer = self.composer.as_mut()?;
         composer.render(&device, &queue, &target_texture, &layers);
+        shm_parts.retain(|id, _| matches!(next.get(&(window, *id)), Some(CachedPart::Shm { .. })));
+        shm_layouts
+            .retain(|id, _| matches!(next.get(&(window, *id)), Some(CachedPart::Shm { .. })));
+        {
+            let mut store = self.store.borrow_mut();
+            store.frame_parts.insert(window, shm_parts);
+            store.frame_layouts.insert(window, shm_layouts);
+        }
         self.cached_parts
             .retain(|(cached_window, _), _| *cached_window != window);
         self.cached_parts.extend(next);
         self.prune_forgotten_imports();
         Some(())
+    }
+
+    /// Whether a complete frame needs the GPU compositor, including parts
+    /// carried forward with `Keep`. A frame can contain no new DMA-BUF while
+    /// still depending on one imported by an earlier frame.
+    fn frame_requires_gpu(&self, window: WindowId, frame: &SurfaceFrame) -> bool {
+        frame.parts.iter().any(|part| match &part.content {
+            SurfaceContent::Buffer(_) => true,
+            SurfaceContent::Keep => matches!(
+                self.cached_parts.get(&(window, part.id)),
+                Some(CachedPart::Dmabuf { .. })
+            ),
+            SurfaceContent::Picture(_) => false,
+        })
     }
 
     fn cached_gpu_part(&self, id: u64) -> bool {
@@ -1641,17 +1685,28 @@ impl SurfaceSource for Pictures {
             }
             store.take_frame(window)
         };
+        let mut frame_returned = false;
         let composed = if let Some(frame) = frame {
-            let has_gpu = frame
-                .parts
-                .iter()
-                .any(|part| matches!(&part.content, SurfaceContent::Buffer(_)));
-            if has_gpu {
-                let _ = self.compose_gpu_frame(window, &frame);
+            frame_returned = true;
+            if self.frame_requires_gpu(window, &frame) {
+                if self.compose_gpu_frame(window, &frame).is_none() {
+                    tracing::warn!(
+                        window = window.0,
+                        generation = frame.generation,
+                        "surface frame GPU composition was unavailable"
+                    );
+                }
                 self.store.borrow().shown_frame_after_gpu(window, frame);
                 None
             } else {
                 let composed = self.store.borrow_mut().compose_shm_frame(window, &frame);
+                if composed.is_none() {
+                    tracing::warn!(
+                        window = window.0,
+                        generation = frame.generation,
+                        "surface frame SHM composition was unavailable"
+                    );
+                }
                 self.store.borrow().shown_frame(window, frame);
                 composed
             }
@@ -1674,7 +1729,7 @@ impl SurfaceSource for Pictures {
             }
         }
 
-        if composed.is_none() {
+        if composed.is_none() && !frame_returned {
             self.store.borrow().shown(window, fresh);
         }
         let shown = self.store.borrow().shows_gpu(window);
