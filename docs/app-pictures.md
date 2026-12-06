@@ -16,6 +16,11 @@ in the newer multi-part path, including stale layout sizes, GPU root/child
 composition, retained buffer ownership and frame timing. The comparisons
 below do not establish correct rendering or performance for arbitrary apps.
 
+`Store::counts()` exposes composition totals and saturating CPU-side elapsed
+nanoseconds for SHM composition and GPU composition submission. These counters
+are diagnostics, not GPU execution timings; the board tracks the remaining
+resident-storage and end-to-end frame-timing measurements.
+
 ## The path
 
 1. The app draws into shared memory (`wl_shm`) and commits, saying which

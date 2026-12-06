@@ -29,6 +29,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use livspeil_desk::SurfaceId;
 use livspeil_floor::server::{
@@ -262,6 +263,11 @@ pub struct Counts {
     pub shm_compositions: u64,
     /// Complete surface frames whose composition failed.
     pub composition_failures: u64,
+    /// Nanoseconds spent submitting GPU compositions to the compositor
+    /// queue. This measures CPU submission time, not GPU execution time.
+    pub gpu_composition_cpu_ns: u64,
+    /// Nanoseconds spent composing SHM frames on the CPU.
+    pub shm_composition_cpu_ns: u64,
 }
 
 /// The pictures of Wayland windows lent by the Floor, until the host
@@ -764,6 +770,12 @@ fn preserve_frame_dependencies(previous: &mut SurfaceFrame, next: &mut SurfaceFr
         }
         next_part.content = std::mem::replace(&mut previous_part.content, SurfaceContent::Keep);
     }
+}
+
+/// Return elapsed nanoseconds without allowing a platform-sized duration to
+/// wrap the public diagnostic counter.
+fn elapsed_nanos(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
 /// A window's texture.
@@ -1975,8 +1987,16 @@ impl SurfaceSource for Pictures {
         let composed = if let Some(frame) = frame {
             frame_returned = true;
             if self.frame_requires_gpu(window, &frame) {
+                let started = Instant::now();
                 match self.compose_gpu_frame(window, &frame) {
-                    Ok(()) => self.store.borrow_mut().counts.gpu_compositions += 1,
+                    Ok(()) => {
+                        let mut store = self.store.borrow_mut();
+                        store.counts.gpu_compositions += 1;
+                        store.counts.gpu_composition_cpu_ns = store
+                            .counts
+                            .gpu_composition_cpu_ns
+                            .saturating_add(elapsed_nanos(started));
+                    }
                     Err(error) => {
                         self.store.borrow_mut().counts.composition_failures += 1;
                         tracing::warn!(
@@ -1990,13 +2010,19 @@ impl SurfaceSource for Pictures {
                 self.store.borrow().shown_frame_after_gpu(window, frame);
                 None
             } else {
+                let started = Instant::now();
                 let composition = {
                     let mut store = self.store.borrow_mut();
                     store.compose_shm_frame(window, &frame)
                 };
                 let composed = match composition {
                     Ok(picture) => {
-                        self.store.borrow_mut().counts.shm_compositions += 1;
+                        let mut store = self.store.borrow_mut();
+                        store.counts.shm_compositions += 1;
+                        store.counts.shm_composition_cpu_ns = store
+                            .counts
+                            .shm_composition_cpu_ns
+                            .saturating_add(elapsed_nanos(started));
                         Some(picture)
                     }
                     Err(error) => {
