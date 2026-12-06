@@ -38,6 +38,12 @@ impl Server {
     /// Start a compositor and connect one client stream to it.
     fn start() -> (Server, UnixStream) {
         let (server_end, client_end) = UnixStream::pair().expect("socketpair");
+        // `dispatch_clients` is called from the compositor's polling loop;
+        // a blocking test socket would stop the loop after its first pass and
+        // leave the client waiting forever for the next flush.
+        server_end
+            .set_nonblocking(true)
+            .expect("nonblocking socket");
         let (jobs, rx) = mpsc::channel::<Job>();
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
