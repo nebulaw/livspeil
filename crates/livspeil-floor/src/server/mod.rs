@@ -85,10 +85,11 @@
 //! one, even when nothing changed. A request made before the window is
 //! mapped is told just after it opens.
 //!
-//! Not served yet: multi-plane buffers, popups (dismissed at once with
-//! `popup_done`), drag and drop between clients, layer-shell, buffer
+//! Not served yet: multi-plane buffers, popup grabs and constraint-aware
+//! popup placement, drag and drop between clients, layer-shell, buffer
 //! transforms, the cursor position hint of a lock, and text-input/IME
-//! protocols.
+//! protocols. XDG popup surfaces are configured, tracked under their parent
+//! toplevel, and included in the same returned surface frame as its content.
 
 mod picture;
 mod shm;
