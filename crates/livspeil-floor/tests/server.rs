@@ -444,6 +444,43 @@ fn n02b_c_mixed_shm_and_dmabuf_parts_share_one_frame_lifetime() {
 }
 
 #[test]
+fn n02b_h_subsurface_dmabuf_commits_release_in_order() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    let plane = file(480 * 300 * 4);
+    let buffer = fx
+        .client
+        .attach_dmabuf_to(&qh, &child, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    let buffer_id = wayland_client::Proxy::id(&buffer);
+    fx.show(window, 1);
+    let first = fx.take_frame(window);
+
+    fx.client.attach_to(&child, &buffer, 480, 300);
+    let second = fx.take_frame(window);
+    assert_eq!(second.parts.len(), 2);
+    assert!(matches!(second.parts[1].content, SurfaceContent::Buffer(_)));
+
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: first,
+    });
+    fx.step();
+    assert!(!fx.client.released.contains(&buffer_id));
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: second,
+    });
+    fx.until(|client| client.released.contains(&buffer_id));
+}
+
+#[test]
 fn n02b_d_child_recommit_waits_for_the_previous_frame() {
     let mut fx = fx();
     let window = fx.opened();
