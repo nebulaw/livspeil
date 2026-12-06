@@ -713,7 +713,7 @@ impl Pacing {
     pub fn may_draw(&self, needs_frame: bool, buffer_free: bool) -> bool;
     /// A frame was presented.
     pub fn presented(&mut self);
-    /// The Floor showed a frame, gave a buffer back, or the seat paused or came back: the next frame may go.
+    /// The Floor showed a frame, replaced the screen, refused a submission, or the seat paused or came back: the next frame may go.
     pub fn message(&mut self, message: &FromSession);
 }
 
