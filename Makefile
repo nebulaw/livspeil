@@ -15,7 +15,9 @@ ARGS ?=
 ROOM ?= examples/sun-and-lamp.room
 CRATE ?=
 # Where `make session` keeps the session's output (Live and the Floor).
-SESSION_LOG ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/livspeil/session.log
+# Match the runtime's XDG rule: a relative XDG_STATE_HOME is invalid.
+SESSION_STATE_HOME ?= $(if $(filter /%,$(XDG_STATE_HOME)),$(XDG_STATE_HOME),$(HOME)/.local/state)
+SESSION_LOG ?= $(SESSION_STATE_HOME)/livspeil/session.log
 
 # Checks and tests save disk: no debug info, no incremental cache.
 check api test-gpu probe goldens: export CARGO_PROFILE_DEV_DEBUG := 0
