@@ -62,7 +62,8 @@ use smithay::{
             Client, DataInit, Dispatch, Display, DisplayHandle, Resource,
             backend::{ClientData, ClientId, DisconnectReason, ObjectId, protocol::ProtocolError},
             protocol::{
-                wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface,
+                wl_buffer::WlBuffer, wl_callback::WlCallback, wl_output::WlOutput, wl_seat::WlSeat,
+                wl_surface::WlSurface,
             },
         },
     },
@@ -132,6 +133,11 @@ use super::{
 /// Frame callbacks a surface may keep waiting; older ones are answered at
 /// once, so a client that asks every commit cannot grow the list forever.
 const MAX_CALLBACKS: usize = 16;
+
+/// Maximum callbacks retained for one complete surface snapshot. Remaining
+/// callbacks stay on their surface for the next snapshot, keeping deferred
+/// callback ownership bounded even for a wide tree.
+const MAX_SURFACE_FRAME_CALLBACKS: usize = 256;
 
 /// How long a window's newer state waits for its client to answer the
 /// last configure (ack it and commit) before it is sent anyway.
@@ -741,6 +747,10 @@ pub(crate) struct ServerState {
     /// Last visible tree shape. This catches subsurface position and sibling
     /// order requests, which change tree layout without a surface commit.
     surface_tree_signatures: HashMap<WindowId, SurfaceTreeSignature>,
+    /// Frame callbacks captured when a complete tree snapshot is emitted.
+    /// They are answered with that snapshot, not with callbacks added while
+    /// Live is still consuming it.
+    surface_frame_callbacks: HashMap<(WindowId, u64), Vec<WlCallback>>,
 }
 
 impl std::fmt::Debug for ServerState {
@@ -1254,6 +1264,7 @@ impl ServerState {
             next_surface_frame: 1,
             pending_surface_frames: HashSet::new(),
             surface_tree_signatures: HashMap::new(),
+            surface_frame_callbacks: HashMap::new(),
         };
         // Our own wl_shm (see `shm`), version 1.
         dh.create_global::<ServerState, smithay::reexports::wayland_server::protocol::wl_shm::WlShm, ()>(1, ());
@@ -1445,6 +1456,8 @@ impl ServerState {
     fn forget_surface_frame_state(&mut self, window: WindowId) {
         self.pending_surface_frames.remove(&window);
         self.surface_tree_signatures.remove(&window);
+        self.surface_frame_callbacks
+            .retain(|(callback_window, _), _| *callback_window != window);
     }
 
     fn client_key(&self, surface: &WlSurface) -> Option<ClientKey> {
@@ -2005,6 +2018,17 @@ impl ServerState {
     /// picture of an older lending (the window was unmapped since) is
     /// dropped.
     fn frame_done(&mut self, window: WindowId, picture: Option<Picture>) {
+        self.frame_done_with_callbacks(window, picture, None);
+    }
+
+    /// Complete a frame and answer either its captured callback generation or
+    /// the legacy callback set for a root-only picture.
+    fn frame_done_with_callbacks(
+        &mut self,
+        window: WindowId,
+        picture: Option<Picture>,
+        callbacks: Option<Vec<WlCallback>>,
+    ) {
         let Some(index) = self.windows.iter().position(|w| w.id == window) else {
             return;
         };
@@ -2037,6 +2061,12 @@ impl ServerState {
             return;
         };
         let time = self.time();
+        if let Some(callbacks) = callbacks {
+            for callback in callbacks {
+                callback.done(time);
+            }
+            return;
+        }
         with_surface_tree_downward(
             &surface,
             (),
@@ -2094,6 +2124,34 @@ impl ServerState {
                     .values()
                     .any(|content| content.held.is_some())
             })
+    }
+
+    /// Move callbacks that existed when a tree snapshot is built into that
+    /// snapshot's generation. Callbacks added after this point remain on the
+    /// surface and cannot be answered by an earlier frame.
+    fn take_surface_frame_callbacks(
+        &mut self,
+        tree: &[(WlSurface, (i32, i32))],
+    ) -> Vec<WlCallback> {
+        let mut callbacks = Vec::new();
+        for (surface, _) in tree {
+            let remaining = MAX_SURFACE_FRAME_CALLBACKS.saturating_sub(callbacks.len());
+            if remaining == 0 {
+                break;
+            }
+            with_states(surface, |states| {
+                let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+                let count = attributes.current().frame_callbacks.len().min(remaining);
+                callbacks.extend(attributes.current().frame_callbacks.drain(..count));
+            });
+        }
+        if callbacks.len() == MAX_SURFACE_FRAME_CALLBACKS {
+            tracing::warn!(
+                limit = MAX_SURFACE_FRAME_CALLBACKS,
+                "floor: surface frame callback snapshot truncated"
+            );
+        }
+        callbacks
     }
 
     /// Return the currently visible part order and offsets without touching
@@ -2161,6 +2219,7 @@ impl ServerState {
         let mut tree = Vec::new();
         collect_surface_tree(&root, (0, 0), &mut tree);
         collect_popups(&self.windows[index], &mut tree);
+        let callback_tree = tree.clone();
 
         let root_id = self.surface_part_id(&root);
         if !self.surface_frame_has_capacity(index, &tree) {
@@ -2323,10 +2382,14 @@ impl ServerState {
         }
         parts.sort_by_key(|part| order.get(&part.id).copied().unwrap_or(usize::MAX));
         self.next_surface_frame = self.next_surface_frame.saturating_add(1).max(1);
+        let generation = self.next_surface_frame - 1;
+        let callbacks = self.take_surface_frame_callbacks(&callback_tree);
+        self.surface_frame_callbacks
+            .insert((window, generation), callbacks);
         self.out.send(FromFloor::Frame {
             window,
             frame: SurfaceFrame {
-                generation: self.next_surface_frame - 1,
+                generation,
                 root: root_id,
                 parts,
             },
@@ -2388,6 +2451,9 @@ impl ServerState {
     /// advisory here: even a malformed frame must still return any content
     /// it carries, or a client-side bug could strand server-owned buffers.
     fn frame_done_surface(&mut self, window: WindowId, frame: SurfaceFrame) {
+        let callbacks = self
+            .surface_frame_callbacks
+            .remove(&(window, frame.generation));
         if frame.validate().is_err() {
             tracing::warn!(window = ?window, "floor: ignoring invalid returned surface frame");
         }
@@ -2426,7 +2492,7 @@ impl ServerState {
                 SurfaceContent::Keep => {}
             }
         }
-        self.frame_done(window, root_picture);
+        self.frame_done_with_callbacks(window, root_picture, callbacks);
     }
 
     /// Find the actual surface part that owns a returned SHM picture. The
