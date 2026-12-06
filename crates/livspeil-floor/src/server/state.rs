@@ -443,6 +443,10 @@ struct Popup {
     surface: PopupSurface,
     /// Popup origin in the toplevel surface's logical coordinates.
     offset: (i32, i32),
+    /// Configured popup extent in logical coordinates, used for hit-testing.
+    size: (i32, i32),
+    /// Whether the popup has committed a buffer and is currently mapped.
+    mapped: bool,
 }
 
 #[derive(Debug, Default)]
@@ -520,6 +524,13 @@ pub(crate) struct ServerState {
     _relative: RelativePointerManagerState,
     /// The pointer constraint active now, as Live was told.
     constraint: Option<(WindowId, Constraint)>,
+    /// The popup currently owning an `xdg_popup.grab`, if any. Popup grabs
+    /// are resolved at this server boundary because Live supplies pointer
+    /// coordinates in the parent window's coordinate space.
+    popup_grab: Option<WlSurface>,
+    /// The serial and client of the last pointer press, for validating an
+    /// `xdg_popup.grab` request without trusting an arbitrary client serial.
+    last_pointer_press: Option<(Serial, ClientKey)>,
     /// Room for reading rows that are not packed, kept between reads.
     scratch: Vec<u8>,
     /// The last lending's number.
@@ -733,7 +744,7 @@ fn collect_popups(window: &Window, tree: &mut Vec<(WlSurface, (i32, i32))>) {
         window
             .popups
             .iter()
-            .filter(|popup| popup.surface.alive())
+            .filter(|popup| popup.surface.alive() && popup.mapped)
             .map(|popup| (popup.surface.wl_surface().clone(), popup.offset)),
     );
 }
@@ -975,6 +986,8 @@ impl ServerState {
             _constraints: PointerConstraintsState::new::<ServerState>(dh),
             _relative: RelativePointerManagerState::new::<ServerState>(dh),
             constraint: None,
+            popup_grab: None,
+            last_pointer_press: None,
             scratch: Vec::new(),
             next_lend: 0,
             shm: ShmBudget::default(),
@@ -1241,6 +1254,19 @@ impl ServerState {
         part
     }
 
+    fn set_popup_mapped(&mut self, surface: &WlSurface, mapped: bool) {
+        for window in &mut self.windows {
+            if let Some(popup) = window
+                .popups
+                .iter_mut()
+                .find(|popup| popup.surface.wl_surface() == surface)
+            {
+                popup.mapped = mapped;
+                return;
+            }
+        }
+    }
+
     fn window(&self, id: WindowId) -> Option<&Window> {
         self.windows.iter().find(|w| w.id == id)
     }
@@ -1440,12 +1466,55 @@ impl ServerState {
         focus.wl_surface().map(std::borrow::Cow::into_owned)
     }
 
+    /// Pick the topmost mapped popup under a parent-window-local point, or
+    /// the toplevel surface when no popup contains it. The returned offset is
+    /// in the parent surface's logical coordinates.
+    fn pointer_target(&self, window: WindowId, x: f64, y: f64) -> Option<(WlSurface, (i32, i32))> {
+        let window = self.window(window).filter(|w| w.mapped)?;
+        let root = window.surface.clone()?;
+        for popup in window
+            .popups
+            .iter()
+            .rev()
+            .filter(|popup| popup.surface.alive() && popup.mapped)
+        {
+            let local_x = x - f64::from(popup.offset.0);
+            let local_y = y - f64::from(popup.offset.1);
+            if local_x >= 0.0
+                && local_y >= 0.0
+                && local_x < f64::from(popup.size.0)
+                && local_y < f64::from(popup.size.1)
+            {
+                return Some((popup.surface.wl_surface().clone(), popup.offset));
+            }
+        }
+        Some((root, (0, 0)))
+    }
+
+    /// Whether `surface` belongs to the client that owns the active popup
+    /// grab. A popup grab may continue receiving owner-events from its
+    /// parent client, but never leaks input to another client.
+    fn popup_grab_allows(&self, surface: Option<&WlSurface>) -> bool {
+        let Some(grab) = &self.popup_grab else {
+            return true;
+        };
+        surface.is_some_and(|surface| surface.same_client_as(&grab.id()))
+    }
+
+    fn dismiss_popup_grab(&mut self) {
+        if let Some(surface) = self.popup_grab.take()
+            && let Some(window) = self
+                .windows
+                .iter()
+                .flat_map(|window| window.popups.iter())
+                .find(|popup| popup.surface.wl_surface() == &surface)
+        {
+            window.surface.send_popup_done();
+        }
+    }
+
     fn pointer_motion(&mut self, window: WindowId, x: f64, y: f64) {
-        let Some((surface, offset)) = self
-            .window(window)
-            .filter(|w| w.mapped)
-            .and_then(|w| Some((w.surface.clone()?, w.offset)))
-        else {
+        let Some((surface, popup_offset)) = self.pointer_target(window, x, y) else {
             return;
         };
         let Some(pointer) = self.seat.get_pointer() else {
@@ -1459,8 +1528,24 @@ impl ServerState {
         if matches!(self.constraint, Some((_, Constraint::Locked))) {
             return;
         }
-        // The surface's origin, in the window's content coordinates.
-        let origin = (f64::from(-offset.0), f64::from(-offset.1));
+        if !self.popup_grab_allows(Some(&surface)) {
+            self.dismiss_popup_grab();
+            pointer.motion(
+                self,
+                None,
+                &MotionEvent {
+                    location: (x, y).into(),
+                    serial: SERIALS.next_serial(),
+                    time: self.time(),
+                },
+            );
+            pointer.frame(self);
+            return;
+        }
+        // Smithay subtracts the surface origin from the global event
+        // location. Floor's input coordinates are parent-window local, so a
+        // popup's origin is positive in that coordinate space.
+        let origin = (f64::from(popup_offset.0), f64::from(popup_offset.1));
         let event = MotionEvent {
             location: (x, y).into(),
             serial: SERIALS.next_serial(),
@@ -1585,6 +1670,7 @@ impl ServerState {
     }
 
     fn pointer_leave(&mut self) {
+        self.dismiss_popup_grab();
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
@@ -1602,6 +1688,17 @@ impl ServerState {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
+        let serial = SERIALS.next_serial();
+        if pressed {
+            if let Some(surface) = pointer.current_focus()
+                && let Some(client) = self.client_key(&surface)
+            {
+                self.last_pointer_press = Some((serial, client));
+            }
+            if !self.popup_grab_allows(pointer.current_focus().as_ref()) {
+                self.dismiss_popup_grab();
+            }
+        }
         let event = ButtonEvent {
             button,
             state: if pressed {
@@ -1609,7 +1706,7 @@ impl ServerState {
             } else {
                 ButtonState::Released
             },
-            serial: SERIALS.next_serial(),
+            serial,
             time: self.time(),
         };
         pointer.button(self, &event);
@@ -2582,6 +2679,7 @@ impl ServerState {
         let release = with_states(surface, release_of);
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
+                self.set_popup_mapped(surface, true);
                 let (_id, commit) = self.next_commit(&buffer);
                 let client = self.windows[index].client;
                 let bytes = self.windows[index]
@@ -2603,6 +2701,7 @@ impl ServerState {
                 content.dirty = true;
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
+                self.set_popup_mapped(surface, true);
                 let waiting = self.windows[index]
                     .child_content
                     .get(&part)
@@ -2625,6 +2724,7 @@ impl ServerState {
                 signal(release);
             }
             Some(BufferAssignment::Removed) => {
+                self.set_popup_mapped(surface, false);
                 signal(release);
                 let client = self.windows[index].client;
                 let bytes = self.windows[index]
@@ -2922,6 +3022,13 @@ impl CompositorHandler for ServerState {
                 }
             }
             let id = surface.id();
+            if state
+                .popup_grab
+                .as_ref()
+                .is_some_and(|grab| grab.id() == id)
+            {
+                state.popup_grab = None;
+            }
             state.drop_waits(|w| w.surface == id);
             if let Some(kept) = state.unpaired.remove(&id) {
                 kept.drop_now();
@@ -3025,6 +3132,7 @@ impl CompositorHandler for ServerState {
             if is_sync_subsurface(surface) {
                 return;
             }
+            self.set_popup_mapped(surface, true);
             self.collect_child(index, surface);
             // A desynchronized subsurface becomes visible on its own
             // commit. Publish a complete tree snapshot even when the root
@@ -3263,6 +3371,8 @@ impl XdgShellHandler for ServerState {
                 parent_offset.0.saturating_add(geometry.loc.x),
                 parent_offset.1.saturating_add(geometry.loc.y),
             ),
+            size: (geometry.size.w, geometry.size.h),
+            mapped: false,
         });
         if let Err(error) = surface.send_configure() {
             tracing::warn!(error = %error, "floor server: popup configure failed");
@@ -3276,7 +3386,41 @@ impl XdgShellHandler for ServerState {
         tracing::debug!(window = ?self.windows[index].id, "floor server: popup tracked");
     }
 
-    fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
+    fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, serial: Serial) {
+        let popup_surface = surface.wl_surface().clone();
+        let tracked = self
+            .windows
+            .iter()
+            .any(|window| window.popups.iter().any(|popup| popup.surface == surface));
+        let client = self.client_key(&popup_surface);
+        let valid_serial = self
+            .last_pointer_press
+            .is_some_and(|(last, owner)| last == serial && Some(owner) == client);
+        let mapped = self
+            .surface_parts
+            .get(&popup_surface.id())
+            .and_then(|part| {
+                self.windows.iter().find_map(|window| {
+                    window
+                        .child_content
+                        .get(part)
+                        .map(|content| content.presented)
+                })
+            })
+            .unwrap_or(false);
+        if tracked && valid_serial && !mapped {
+            self.popup_grab = Some(popup_surface);
+        } else {
+            tracing::warn!(
+                serial = ?serial,
+                tracked,
+                valid_serial,
+                mapped,
+                "floor server: rejected invalid popup grab"
+            );
+            surface.send_popup_done();
+        }
+    }
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
         self.ask_fullscreen(&Shell::Xdg(surface), true);
@@ -3320,6 +3464,7 @@ impl XdgShellHandler for ServerState {
                     parent_offset.0.saturating_add(geometry.loc.x),
                     parent_offset.1.saturating_add(geometry.loc.y),
                 );
+                popup.size = (geometry.size.w, geometry.size.h);
                 popup.surface.send_repositioned(token);
             }
             self.pending_surface_frames.insert(window.id);
@@ -3334,6 +3479,13 @@ impl XdgShellHandler for ServerState {
             .iter()
             .position(|w| w.toplevel() == Some(&surface))
         {
+            if self.windows[i].popups.iter().any(|popup| {
+                self.popup_grab
+                    .as_ref()
+                    .is_some_and(|grab| grab == popup.surface.wl_surface())
+            }) {
+                self.popup_grab = None;
+            }
             let w = self.windows.remove(i);
             if w.mapped {
                 self.out.send(FromFloor::Closed(w.id));

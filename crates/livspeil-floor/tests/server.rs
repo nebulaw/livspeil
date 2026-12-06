@@ -24,6 +24,7 @@ use livspeil_floor::{
     testclient::{ClientConfig, TestClient},
 };
 use smithay_client_toolkit::reexports::csd_frame::WindowState;
+use wayland_client::Proxy;
 use wayland_client::{
     Connection, DispatchError, EventQueue, backend::WaylandError, protocol::wl_buffer::WlBuffer,
 };
@@ -354,6 +355,59 @@ fn n02b_l_xdg_popup_is_configured_and_emitted_with_its_parent_frame() {
     assert_eq!(frame.parts.len(), 1);
     assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+#[test]
+fn n02b_m_xdg_popup_grab_routes_pointer_and_dismisses_on_leave() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(TestClient::has_seat);
+
+    // The grab serial must come from a real pointer press delivered to this
+    // client. A popup cannot manufacture authority to capture input.
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 10.0,
+        y: 10.0,
+    });
+    fx.until(|client| client.pointer_focus);
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: true,
+    });
+    fx.until(|client| client.buttons == [(0x110, true)]);
+    let grab_serial = fx.client.pointer_serial;
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: false,
+    });
+    fx.until(|client| client.buttons == [(0x110, true), (0x110, false)]);
+
+    let qh = fx.queue.handle();
+    let popup = fx
+        .client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    assert!(fx.client.grab_popup(grab_serial));
+    fx.until(|client| client.popup_configured);
+    assert!(!fx.client.popup_done);
+
+    // The popup is the hit target and receives coordinates in its own
+    // surface-local space, not in the parent window's coordinates.
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 35.0,
+        y: 25.0,
+    });
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(fx.client.pointer_surface, Some(popup.id()));
+    assert_eq!(fx.client.pointer_at, (5.0, 5.0));
+
+    // Leaving the window dismisses the explicit grab and sends popup_done.
+    fx.server.send(ToFloor::PointerLeave);
+    fx.until(|client| client.popup_done);
 }
 
 #[test]
