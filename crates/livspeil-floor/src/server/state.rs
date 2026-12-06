@@ -343,6 +343,9 @@ struct Window {
     /// Content lifetime state for mapped child surfaces, keyed by their
     /// stable server-owned identity.
     child_content: HashMap<SurfacePartId, PartState>,
+    /// XDG popups belonging to this toplevel, in creation order. Popups are
+    /// not subsurfaces, so they must be added explicitly to the frame tree.
+    popups: Vec<Popup>,
     /// The configure sent and not answered yet, and when.
     configured: Option<(Serial, Instant)>,
     /// The size last sent.
@@ -378,6 +381,7 @@ impl Window {
             offset: (0, 0),
             content: PartState::default(),
             child_content: HashMap::new(),
+            popups: Vec::new(),
             configured: None,
             sent_size: None,
             acked: None,
@@ -432,6 +436,13 @@ impl Window {
                     .sum(),
             )
     }
+}
+
+#[derive(Debug, Clone)]
+struct Popup {
+    surface: PopupSurface,
+    /// Popup origin in the toplevel surface's logical coordinates.
+    offset: (i32, i32),
 }
 
 #[derive(Debug, Default)]
@@ -712,6 +723,19 @@ fn collect_surface_tree(
             pending.push((child, (offset.0 + location.x, offset.1 + location.y)));
         }
     }
+}
+
+/// Add the XDG popups owned by a toplevel to its frame snapshot. Popups are
+/// separate shell roles rather than subsurfaces, so Smithay's surface-tree
+/// traversal intentionally does not visit them.
+fn collect_popups(window: &Window, tree: &mut Vec<(WlSurface, (i32, i32))>) {
+    tree.extend(
+        window
+            .popups
+            .iter()
+            .filter(|popup| popup.surface.alive())
+            .map(|popup| (popup.surface.wl_surface().clone(), popup.offset)),
+    );
 }
 
 /// The buffer a surface's last commit attached, taken so it is handled
@@ -1779,6 +1803,7 @@ impl ServerState {
         };
         let mut tree = Vec::new();
         collect_surface_tree(root, (0, 0), &mut tree);
+        collect_popups(&self.windows[index], &mut tree);
         tree.into_iter()
             .filter_map(|(surface, offset)| {
                 let part = self.surface_parts.get(&surface.id()).copied()?;
@@ -1807,6 +1832,7 @@ impl ServerState {
         let client = self.windows[index].client;
         let mut tree = Vec::new();
         collect_surface_tree(&root, (0, 0), &mut tree);
+        collect_popups(&self.windows[index], &mut tree);
 
         let root_id = self.surface_part_id(&root);
         let mut parts = Vec::with_capacity(tree.len());
@@ -2874,6 +2900,16 @@ impl CompositorHandler for ServerState {
                         }
                         changed_window = Some(window.id);
                     }
+                    if window
+                        .popups
+                        .iter()
+                        .any(|popup| popup.surface.wl_surface().id() == object)
+                    {
+                        window
+                            .popups
+                            .retain(|popup| popup.surface.wl_surface().id() != object);
+                        changed_window = Some(window.id);
+                    }
                 }
                 if let Some((client, bytes)) = released {
                     state.release_picture(client, bytes);
@@ -3181,10 +3217,49 @@ impl XdgShellHandler for ServerState {
         }
     }
 
-    fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
-        // Popups are not shown yet: dismissed at once, so a menu closes
-        // instead of waiting for a configure.
-        surface.send_popup_done();
+    fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
+        let Some(parent) = surface.get_parent_surface() else {
+            tracing::warn!("floor server: popup without a parent was dismissed");
+            surface.send_popup_done();
+            return;
+        };
+        let root = root_of(&parent);
+        let Some(index) = self.windows.iter().position(|window| window.is(&root)) else {
+            tracing::warn!("floor server: popup parent is not a managed window");
+            surface.send_popup_done();
+            return;
+        };
+        let geometry = positioner.get_geometry();
+        surface.with_pending_state(|state| {
+            state.geometry = geometry;
+            state.positioner = positioner;
+        });
+        let parent_offset = self.windows[index]
+            .popups
+            .iter()
+            .find(|popup| {
+                surface
+                    .get_parent_surface()
+                    .is_some_and(|parent| popup.surface.wl_surface() == &parent)
+            })
+            .map_or((0, 0), |popup| popup.offset);
+        self.windows[index].popups.push(Popup {
+            surface: surface.clone(),
+            offset: (
+                parent_offset.0.saturating_add(geometry.loc.x),
+                parent_offset.1.saturating_add(geometry.loc.y),
+            ),
+        });
+        if let Err(error) = surface.send_configure() {
+            tracing::warn!(error = %error, "floor server: popup configure failed");
+            self.windows[index]
+                .popups
+                .retain(|popup| popup.surface != surface);
+            surface.send_popup_done();
+            return;
+        }
+        self.pending_surface_frames.insert(self.windows[index].id);
+        tracing::debug!(window = ?self.windows[index].id, "floor server: popup tracked");
     }
 
     fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
@@ -3200,9 +3275,42 @@ impl XdgShellHandler for ServerState {
     fn reposition_request(
         &mut self,
         surface: PopupSurface,
-        _positioner: PositionerState,
-        _token: u32,
+        positioner: PositionerState,
+        token: u32,
     ) {
+        let geometry = positioner.get_geometry();
+        surface.with_pending_state(|state| {
+            state.geometry = geometry;
+            state.positioner = positioner;
+        });
+        for window in &mut self.windows {
+            let Some(popup_index) = window
+                .popups
+                .iter()
+                .position(|popup| popup.surface == surface)
+            else {
+                continue;
+            };
+            let parent_offset = surface
+                .get_parent_surface()
+                .and_then(|parent| {
+                    window
+                        .popups
+                        .iter()
+                        .find(|candidate| candidate.surface.wl_surface() == &parent)
+                        .map(|parent| parent.offset)
+                })
+                .unwrap_or((0, 0));
+            if let Some(popup) = window.popups.get_mut(popup_index) {
+                popup.offset = (
+                    parent_offset.0.saturating_add(geometry.loc.x),
+                    parent_offset.1.saturating_add(geometry.loc.y),
+                );
+                popup.surface.send_repositioned(token);
+            }
+            self.pending_surface_frames.insert(window.id);
+            return;
+        }
         surface.send_popup_done();
     }
 
