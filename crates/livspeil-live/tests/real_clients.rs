@@ -14,7 +14,8 @@
 //! that imports DMA-BUFs, given to Live's picture source before the app
 //! starts (so `linux-dmabuf-v1` is offered). Then it starts one app with a
 //! cleared environment that names only that socket (never the desktop's
-//! display), draws host frames at about 60 Hz for four seconds, and kills
+//! display), or the private `DISPLAY` published by XWayland, draws host
+//! frames at about 60 Hz for four seconds, and kills
 //! the app (at most six seconds, also when the test fails). It prints:
 //! the window and its size; the shared-memory pictures and GPU buffers that
 //! reached Live, how many GPU buffers, whether they were shown as they are
@@ -90,6 +91,26 @@ fn firefox_wayland() {
         "about:blank".to_owned(),
     ];
     probe_owned("firefox", "firefox", args, &[("MOZ_ENABLE_WAYLAND", "1")]);
+}
+
+#[test]
+#[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn firefox_xwayland() {
+    let profile = tempfile::tempdir().expect("temporary Firefox profile");
+    let args = vec![
+        "--no-remote".to_owned(),
+        "--new-instance".to_owned(),
+        "--profile".to_owned(),
+        profile.path().display().to_string(),
+        "about:blank".to_owned(),
+    ];
+    probe_owned_with_display(
+        "firefox-xwayland",
+        "firefox",
+        args,
+        &[("MOZ_ENABLE_WAYLAND", "0"), ("GDK_BACKEND", "x11")],
+        true,
+    );
 }
 
 /// Live headless with the Floor listening, and a GPU device given to its
@@ -261,6 +282,7 @@ impl Spawned {
         args: &[&str],
         socket: &str,
         extra: &[(&str, &str)],
+        display: Option<u32>,
         log: &Path,
     ) -> std::io::Result<Spawned> {
         let stderr = std::fs::File::create(log)?;
@@ -283,6 +305,13 @@ impl Spawned {
             .stderr(stderr)
             // Its own process group, so that its children go with it.
             .process_group(0);
+        if let Some(display) = display {
+            // This probe explicitly validates Firefox's X11 backend. Do not
+            // leave a Wayland socket available for backend auto-detection to
+            // turn the case back into the native-Wayland probe.
+            cmd.env("DISPLAY", format!(":{display}"))
+                .env_remove("WAYLAND_DISPLAY");
+        }
         let child = cmd.spawn()?;
         let pid = child.id();
         let done = Arc::new(Mutex::new(false));
@@ -418,6 +447,20 @@ fn probe(name: &str, program: &str, args: &[&str], extra: &[(&str, &str)]) {
 /// The owned-argument form is used for probes that need an isolated
 /// temporary profile or another per-run path.
 fn probe_owned(name: &str, program: &str, args: Vec<String>, extra: &[(&str, &str)]) {
+    probe_owned_with_display(name, program, args, extra, false);
+}
+
+/// Start a real client, optionally through the private XWayland display that
+/// this nested compositor owns. The readiness wait is bounded: a missing or
+/// broken XWayland installation is reported as a probe skip rather than
+/// hanging the test process.
+fn probe_owned_with_display(
+    name: &str,
+    program: &str,
+    args: Vec<String>,
+    extra: &[(&str, &str)],
+    xwayland: bool,
+) {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let Some(path) = find(program) else {
         eprintln!("SKIPPING {name}: {program} is not installed");
@@ -431,6 +474,22 @@ fn probe_owned(name: &str, program: &str, args: Vec<String>, extra: &[(&str, &st
     let Some(mut fx) = Fx::new() else {
         eprintln!("SKIPPING {name}: no GPU that imports DMA-BUFs");
         return;
+    };
+    let display = if xwayland {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(display) = fx.nested.xdisplay().get() {
+                break Some(display);
+            }
+            if Instant::now() >= deadline {
+                eprintln!("SKIPPING {name}: XWayland did not become ready");
+                return;
+            }
+            fx.step();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    } else {
+        None
     };
     let socket = fx.nested.socket_name().expect("listening").to_owned();
     // The app may only ever see this server's socket.
@@ -448,7 +507,8 @@ fn probe_owned(name: &str, program: &str, args: Vec<String>, extra: &[(&str, &st
     );
     let log = std::env::temp_dir().join(format!("livspeil-real-{name}-{}.log", std::process::id()));
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-    let mut app = Spawned::start(&path, &argv, &socket, extra, &log).expect("start the app");
+    let mut app =
+        Spawned::start(&path, &argv, &socket, extra, display, &log).expect("start the app");
     let mut run = Run::default();
     let start = Instant::now();
     let mut next = start;
