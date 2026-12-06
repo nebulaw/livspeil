@@ -665,6 +665,12 @@ impl TestClient {
         }
     }
 
+    /// Unmap a subsurface without replacing its buffer.
+    pub fn unmap_subsurface(&self, child: &wl_surface::WlSurface) {
+        child.attach(None, 0, 0);
+        child.commit();
+    }
+
     /// Unmap the window: attach no buffer and commit.
     pub fn unmap(&mut self) {
         let surface = self.window.wl_surface();
