@@ -67,9 +67,9 @@ use smithay::{
         buffer::BufferHandler,
         compositor::{
             BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, Damage,
-            SurfaceAttributes, SurfaceData, TraversalAction, add_blocker, add_destruction_hook,
-            add_pre_commit_hook, get_parent, is_sync_subsurface, send_surface_state, with_states,
-            with_surface_tree_downward,
+            SubsurfaceCachedState, SurfaceAttributes, SurfaceData, TraversalAction, add_blocker,
+            add_destruction_hook, add_pre_commit_hook, get_children, get_parent,
+            is_sync_subsurface, send_surface_state, with_states, with_surface_tree_downward,
         },
         dmabuf::{
             DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
@@ -121,7 +121,7 @@ use super::picture::{Area, Crop, Picture, crop_of};
 use super::shm::{self, ReadError};
 use super::{
     ClientKey, Constraint, DmabufPlane, Edges, FromFloor, GpuBuffer, Mods, Outbox, ServerError,
-    ServerOptions, SurfaceContent, SurfaceFrame, SurfacePartId, ToFloor, WindowId,
+    ServerOptions, SurfaceContent, SurfaceFrame, SurfacePart, SurfacePartId, ToFloor, WindowId,
 };
 
 /// Frame callbacks a surface may keep waiting; older ones are answered at
@@ -471,6 +471,10 @@ pub(crate) struct ServerState {
     /// is intentionally avoided from the compositor commit callback.
     surfaces: HashMap<ObjectId, WlSurface>,
     next_surface_part: u64,
+    next_surface_frame: u64,
+    /// Windows whose SHM root commit will be emitted as a complete tree frame
+    /// after the compositor dispatch releases Smithay's surface locks.
+    pending_surface_frames: HashSet<WindowId>,
 }
 
 impl std::fmt::Debug for ServerState {
@@ -570,6 +574,7 @@ fn serve(
             if let Err(e) = data.display.flush_clients() {
                 tracing::debug!("floor server: flush: {e}");
             }
+            data.state.flush_surface_frames();
             data.state.tell_gone();
             // A client may have destroyed its constraint.
             data.state.update_constraint();
@@ -585,6 +590,27 @@ fn root_of(surface: &WlSurface) -> WlSurface {
         root = parent;
     }
     root
+}
+
+/// Snapshot the current painter-order tree and accumulate each surface's
+/// location in root-surface logical coordinates. Called only outside commit
+/// callbacks, after dispatch has released Smithay's tree locks.
+fn collect_surface_tree(
+    surface: &WlSurface,
+    offset: (i32, i32),
+    tree: &mut Vec<(WlSurface, (i32, i32))>,
+) {
+    tree.push((surface.clone(), offset));
+    for child in get_children(surface) {
+        let location = with_states(&child, |states| {
+            states
+                .cached_state
+                .get::<SubsurfaceCachedState>()
+                .current()
+                .location
+        });
+        collect_surface_tree(&child, (offset.0 + location.x, offset.1 + location.y), tree);
+    }
 }
 
 /// The buffer a surface's last commit attached, taken so it is handled
@@ -852,6 +878,8 @@ impl ServerState {
             surface_parts: HashMap::new(),
             surfaces: HashMap::new(),
             next_surface_part: 1,
+            next_surface_frame: 1,
+            pending_surface_frames: HashSet::new(),
         };
         // Our own wl_shm (see `shm`), version 1.
         dh.create_global::<ServerState, smithay::reexports::wayland_server::protocol::wl_shm::WlShm, ()>(1, ());
@@ -1491,6 +1519,69 @@ impl ServerState {
         );
     }
 
+    /// Emit tree snapshots after client dispatch has released Smithay's
+    /// surface-tree locks. The commit callback only records content and
+    /// schedules this work; it must not traverse the tree itself.
+    fn flush_surface_frames(&mut self) {
+        let pending = std::mem::take(&mut self.pending_surface_frames);
+        for window in pending {
+            self.emit_surface_frame(window);
+        }
+    }
+
+    fn emit_surface_frame(&mut self, window: WindowId) {
+        let Some(index) = self.windows.iter().position(|w| w.id == window) else {
+            return;
+        };
+        let Some(root) = self.windows[index].surface.clone() else {
+            return;
+        };
+        let mut tree = Vec::new();
+        collect_surface_tree(&root, (0, 0), &mut tree);
+
+        let root_id = self.surface_part_id(&root);
+        let Some(root_picture) = self.windows[index].content.picture.take() else {
+            return;
+        };
+        let mut parts = Vec::with_capacity(tree.len());
+        let mut root_picture = root_picture;
+        self.next_lend = self.next_lend.saturating_add(1).max(1);
+        root_picture.lend = self.next_lend;
+        self.windows[index].content.lent = Some(root_picture.lend);
+        parts.push(SurfacePart {
+            id: root_id,
+            offset: (0, 0),
+            content: SurfaceContent::Picture(root_picture),
+        });
+
+        for (surface, offset) in tree.into_iter().skip(1) {
+            let part = self.surface_part_id(&surface);
+            let Some(content) = self.windows[index].child_content.get_mut(&part) else {
+                continue;
+            };
+            let Some(mut picture) = content.picture.take() else {
+                continue;
+            };
+            self.next_lend = self.next_lend.saturating_add(1).max(1);
+            picture.lend = self.next_lend;
+            content.lent = Some(picture.lend);
+            parts.push(SurfacePart {
+                id: part,
+                offset,
+                content: SurfaceContent::Picture(picture),
+            });
+        }
+        self.next_surface_frame = self.next_surface_frame.saturating_add(1).max(1);
+        self.out.send(FromFloor::Frame {
+            window,
+            frame: SurfaceFrame {
+                generation: self.next_surface_frame - 1,
+                root: root_id,
+                parts,
+            },
+        });
+    }
+
     /// Return a complete surface-tree frame. Each picture is accepted only
     /// by the part whose lending number produced it; DMA-BUF ownership goes
     /// through the existing commit-number release ledger.
@@ -1991,10 +2082,15 @@ impl ServerState {
         self.next_lend += 1;
         picture.lend = self.next_lend;
         self.windows[index].content.lent = Some(picture.lend);
-        self.out.send(FromFloor::Picture {
-            window: id,
-            picture,
-        });
+        if self.pending_surface_frames.contains(&id) {
+            self.windows[index].content.picture = Some(picture);
+            self.windows[index].content.lent = None;
+        } else {
+            self.out.send(FromFloor::Picture {
+                window: id,
+                picture,
+            });
+        }
     }
 
     /// Apply one child commit to its persistent part ledger. This is called
@@ -2358,6 +2454,10 @@ impl CompositorHandler for ServerState {
             .filter(|candidate| candidate.id() != root.id() && root_of(candidate).id() == root.id())
             .cloned()
             .collect();
+        if !children.is_empty() {
+            eprintln!("root commit with {} children", children.len());
+            self.pending_surface_frames.insert(self.windows[index].id);
+        }
         for child in children {
             self.collect_child(index, &child);
         }
@@ -2401,6 +2501,7 @@ impl ServerState {
     ) {
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
+                self.pending_surface_frames.remove(&self.windows[index].id);
                 let (number, commit) = self.next_commit(&buffer);
                 let w = &mut self.windows[index];
                 w.content.gpu = Some((buffer.clone(), commit));
