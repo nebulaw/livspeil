@@ -781,6 +781,12 @@ pub struct SurfacePart {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SurfacePartId(pub u64);
 
+/// Maximum shared-memory picture storage across all clients of one Floor.
+pub const MAX_SHM_BYTES: usize = 1 << 30;
+
+/// Maximum shared-memory picture storage charged to one client.
+pub const MAX_SHM_BYTES_PER_CLIENT: usize = 512 << 20;
+
 /// A toplevel window of a client, numbered by the server from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowId(pub u64);
