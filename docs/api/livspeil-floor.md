@@ -1611,6 +1611,9 @@ pub struct DamageRect {
 /// Maximum number of damage rectangles accepted for one presentation.
 pub const MAX_DAMAGE_RECTS: usize = 64;
 
+/// Maximum number of render-target layout offers considered in one session handshake.
+pub const MAX_TARGET_LAYOUTS: usize = 4096;
+
 /// What Live tells the Floor about the screen.
 #[derive(Debug)]
 pub enum ToSession {
