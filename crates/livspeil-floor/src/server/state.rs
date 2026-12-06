@@ -998,10 +998,22 @@ impl ServerState {
                 .collect();
             self.windows.retain(|w| w.client != key);
             for id in ids {
+                self.forget_surface_frame_state(id);
                 self.out.send(FromFloor::Closed(id));
             }
             self.out.send(FromFloor::Disconnected(key));
         }
+    }
+
+    /// Forget deferred surface-frame bookkeeping after a window is gone.
+    ///
+    /// Surface destruction normally removes the corresponding compositor
+    /// objects first, but the frame ledgers are server-owned and keyed by
+    /// `WindowId`. Clearing both sets here keeps client churn from retaining
+    /// one signature or pending id per historical window.
+    fn forget_surface_frame_state(&mut self, window: WindowId) {
+        self.pending_surface_frames.remove(&window);
+        self.surface_tree_signatures.remove(&window);
     }
 
     fn client_key(&self, surface: &WlSurface) -> Option<ClientKey> {
@@ -2525,12 +2537,14 @@ impl CompositorHandler for ServerState {
             state.surfaces.remove(&object);
             if let Some(part_id) = state.surface_parts.remove(&object) {
                 let mut changed_window = None;
+                let mut destroyed_window = None;
                 for window in &mut state.windows {
                     if window
                         .surface
                         .as_ref()
                         .is_some_and(|root| root.id() == object)
                     {
+                        destroyed_window = Some(window.id);
                         window.content.unmap();
                         for (_, mut part) in window.child_content.drain() {
                             part.unmap();
@@ -2539,6 +2553,9 @@ impl CompositorHandler for ServerState {
                         part.unmap();
                         changed_window = Some(window.id);
                     }
+                }
+                if let Some(window) = destroyed_window {
+                    state.forget_surface_frame_state(window);
                 }
                 if let Some(window) = changed_window {
                     state.pending_surface_frames.insert(window);
@@ -2739,9 +2756,10 @@ impl ServerState {
             }
             Some(BufferAssignment::Removed) => {
                 signal(release);
-                let w = &mut self.windows[index];
-                if w.unmap() {
-                    self.out.send(FromFloor::Closed(w.id));
+                let window = self.windows[index].id;
+                if self.windows[index].unmap() {
+                    self.forget_surface_frame_state(window);
+                    self.out.send(FromFloor::Closed(window));
                 }
             }
             None => signal(release),
