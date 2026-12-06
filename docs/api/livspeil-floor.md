@@ -604,6 +604,14 @@ impl TestClient {
     );
     /// Attach `buffer` to the window and commit.
     pub fn attach(&mut self, buffer: &wl_buffer::WlBuffer, width: i32, height: i32);
+    /// Attach `buffer` to `surface` and commit it.
+    pub fn attach_to(
+        &self,
+        surface: &wl_surface::WlSurface,
+        buffer: &wl_buffer::WlBuffer,
+        width: i32,
+        height: i32,
+    );
 }
 // impl Debug, CompositorHandler, OutputHandler, ShmHandler, WindowHandler, Dispatch, ProvidesRegistryState
 
