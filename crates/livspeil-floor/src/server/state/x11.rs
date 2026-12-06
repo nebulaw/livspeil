@@ -440,6 +440,7 @@ impl ServerState {
         let w = &mut self.windows[index];
         let id = w.id;
         let told = w.unmap();
+        self.forget_surface_frame_state(id);
         if destroyed {
             self.windows.remove(index);
         }
