@@ -15,6 +15,11 @@ Status: living doc. Rev 21 (2026-12-04). This repository copy is the source of t
 - `claude-code-playbook.md` (how the project is built with Claude Code: roles, rounds, briefs, skills; mirrors `docs/claude-code-playbook.md` in the repo)
 - In the repo: `docs/benchmarks.md`, `docs/nodes.md` (generated node reference), `docs/widgets.md`, `docs/ui-host.md`, `docs/ui-config.md`, `docs/accessibility.md`, `docs/known-issues.md` (upstream bugs and workarounds), `README.md` (CLI and gallery), `CONTRIBUTING.md`, `.claude/` (shared Claude Code setup).
 
+Current stabilization work and acceptance gaps from the December 5–6 changes
+are tracked in the [stabilization board](stabilization-board.md). Basic seat
+validation does not close the reported browser scaling, video and frame-rate
+failures or the confirmed surface ownership defects.
+
 ## Thesis
 Livspeil is an Arch-based OS with a creative platform built in. The desktop is whatever the user authors: from a plain, polished, macOS-like setup out of the box up to a procedural 2D/3D world. Two modes: **Live** (use) and **Dream** (edit, in place).
 The product is the substrate (kernel), the editor (Dream Mode) and the UI system (Livspeil UI). Scenes are demos built with them, and scenes can be published together with their own Charms and widgets (D33).

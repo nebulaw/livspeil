@@ -1,0 +1,179 @@
+<!--
+SPDX-FileCopyrightText: 2026 Livspeil contributors
+SPDX-License-Identifier: CC-BY-4.0
+-->
+
+# December 5–6 stabilization board
+
+Assessment baseline: `930fa91` on `main`, compared with `f1965f6` (before
+December 5's work). This range contains 156 commits and changes 156 files,
+with approximately 26,700 added lines. There is one worktree. This is a
+cross-component triage of that work, with deeper source inspection of the
+surface pipeline; it is not a claim that every changed line has been audited.
+
+The owner reports undersized client content, low frame rate, missing video,
+and earlier session termination. These are desktop compatibility failures,
+not Firefox-specific requirements. The available session log records a
+2560×1440 output at scale 1.0: fractional output scaling alone does not
+explain the symptoms. No frame-time measurement or video trace is available
+yet. A code defect below is not automatically the cause of every symptom.
+
+## Status and priorities
+
+- **Open / confirmed**: the source establishes a defect or missing capability.
+- **Open / investigate**: plausible risk or missing evidence, not a proven bug.
+- **In progress**: implementation or a reproducer is being worked on.
+- **Verified locally**: a fix has focused regression coverage; seat acceptance
+  can still be outstanding.
+- **Accepted on seat**: the specified application/device matrix was tested
+  with the exact revision recorded. A general "it launches" does not qualify.
+
+P0 means crash, ownership violation, or an unusable render path. P1 means
+visible correctness, responsiveness, or missing regression coverage. P2
+means broader compatibility or production readiness. No item is closed solely
+because it compiles or because another application starts successfully.
+
+## Rendering and surface ownership
+
+Source anchors: [Live pictures](../crates/livspeil-live/src/pictures.rs),
+[Floor state](../crates/livspeil-floor/src/server/state.rs),
+[frame contract](../crates/livspeil-floor/src/server/surface_frame.rs),
+[composition shader](../crates/livspeil-live/src/surface_compose.wgsl).
+
+| ID | Priority / state | Evidence and impact | Deliverable / acceptance |
+|---|---|---|---|
+| R01 | P1 · Verified locally | At the baseline, `Store::set_frame` returned false for every multi-part frame and never updated `sizes`; `nested::content` used that stale size to lay out the texture. Root logical size now triggers the same invalidation as a single-buffer update. | Real Wayland regression N34b failed before the fix, then passed; integer and fractional-viewport resize cases are included. GPU-root/Keep lifecycle acceptance remains under R02–R05; owner browser retest is still required. |
+| R02 | P0 · Open / confirmed | `ServerState::apply` removes pending tree work for a GPU root and sends a standalone buffer. `emit_surface_frame` only obtains new root content from a SHM picture. GPU-root trees cannot reliably include children. | One root/child content-selection path for SHM and DMA-BUF; preserve acquire/release ownership, synchronized commits and root-only optimization. Test GPU-root + SHM child, GPU-root + GPU child, child-only animation and buffer-type changes. |
+| R03 | P0 · Open / confirmed | `Pictures::picture` chooses GPU composition only when the current message has a `Buffer`. A `Keep` referring to a cached DMA-BUF, or an SHM-only update to a previously mixed tree, instead enters `compose_shm_frame` and lacks its cached sources. Failed composition is silently ignored. | A retained renderer that resolves every part before choosing the render path; explicit recoverable failure reporting. Read back pixels after Keep-only moves, sibling changes, SHM/GPU transitions and removal of the last child. |
+| R04 | P0 · Open / confirmed | `cached_parts` retains imported DMA-BUF textures after `shown_frame_after_gpu` returns the frame and releases its buffers. Later `Keep` frames can sample storage the client is allowed to reuse. | Keep a commit lease until its final use, or snapshot into compositor-owned storage before release. Separate render completion, buffer reuse and presentation. Test rewriting a released buffer, delayed GPU completion, disconnect and two surfaces sharing one buffer. |
+| R05 | P0 · Open / confirmed | `Store::set_frame` replaces an unconsumed frame and returns it. The newer frame may say `Keep` for content that Live never cached. | Preserve the dependency when coalescing frames, or use bounded per-window backpressure with acknowledged generations. Test several child commits before one host draw, root-only/tree transitions and malformed/stale acknowledgements. |
+| R06 | P0 · Open / confirmed | `Pictures::scanout` checks standalone SHM/GPU state but does not reject a pending/retained multi-part tree. `showing` may also retain the old standalone root after GPU tree composition. | Derive scanout eligibility from the complete active scene and retire standalone state on tree transitions. Test a fullscreen opaque root gaining a video child, popup, alpha or crop while scanout is active. |
+| R07 | P1 · Open / confirmed | `view_at` crops the root to XDG geometry; child offsets remain root-relative. Composition allocates only the cropped root's pixel extent. Window geometry, root buffer and full-tree bounds are conflated. | Define a logical scene extent and geometry origin independently of buffer size; apply one documented transform for rendering and hit testing. Test nonzero CSD geometry, tiny roots with large children, negative offsets, viewports, popup overflow and output scales 1/1.25/1.5/2. |
+| R08 | P1 · Open / confirmed | `collect_surface_tree` always pushes the parent first. Smithay's `get_children` filters the parent out of its ordered list, losing the position of children placed below it. `SurfaceFrame::validate` requires root-first. | Represent actual Wayland stacking, including below-parent children; revise the root-first contract. Verify ordering with overlapping opaque/translucent colors and both `place_above` and `place_below`. |
+| R09 | P1 · Open / confirmed | GPU layers always use premultiplied alpha, but per-part opacity is not passed to the shader. XRGB's unused byte is treated as alpha during composition. | Force alpha to 1 for opaque source formats before blending. Pixel tests for XRGB with a zero unused byte, mixed opaque/alpha parts and RGBA/BGRA imports. |
+| R10 | P1 · Open / confirmed | SHM tree composition clones retained full images, allocates a new root-sized picture and blends all parts on the CPU each frame. Cached removed SHM parts and GPU part textures are not pruned on each new tree. | Reuse per-part GPU textures, upload damaged regions and compose on the GPU; retain a bounded fallback if needed. Prune absent parts. Measure CPU time, uploaded bytes and resident storage during scrolling/video and repeated child creation/removal. |
+| R11 | P1 · Open / confirmed | Offset accumulation uses plain `i32` addition; the explicit traversal stack prevents recursion overflow but does not bound node count or total work. Floor SHM budgets exclude Live's duplicate images and textures. | Checked coordinate arithmetic and per-client/tree/render memory limits with defined recovery. Test deep extreme offsets, wide trees, repeated replacement, oversized viewports and disconnect reclamation. |
+| R12 | P1 · Open / investigate | Geometry/viewport/scale-only commits reach `apply(None)` or `collect_child(None)` without rebuilding content metadata; unsupported buffer transforms are documented. | Recompute presentation metadata on state-only commits without importing or releasing a buffer twice. Verify viewport source/destination, scale, transform and geometry changes with the same attached buffer. |
+| R13 | P1 · Open / confirmed | `emit_surface_frame` takes a child's returned SHM picture before checking `presented && !dirty`. The Keep branch drops that picture without releasing its budget charge, preventing reuse and accumulating phantom reservations. | Decide Keep before taking ownership; balance reservations on every transition. Test repeated move-only snapshots followed by partial damage and assert allocation accounting returns to baseline after teardown. |
+
+Dependencies: R02–R05 form one ownership boundary and should be designed
+together, then landed in reviewable slices. R06 depends on that boundary.
+R07–R09 need shared geometry/pixel fixtures. R10 must preserve R04's lease
+rules; an optimization must not reintroduce early release.
+
+## Frame timing, GPU portability and diagnostics
+
+| ID | Priority / state | Evidence and impact | Deliverable / acceptance |
+|---|---|---|---|
+| T01 | P1 · Open / confirmed | `session_host::run` calls `device.poll(wait_indefinitely())` on the UI/input thread after each submitted frame. A slow GPU can stall input and serializes CPU/GPU progress. This is a risk, not a measured explanation of the reported FPS. | Move completion handling to a bounded, event-driven mechanism; wake the host when work completes, retain VT epochs and shutdown safety. Measure p50/p95/p99 input/frame latency and missed vblanks under GPU load. No periodic busy polling. |
+| T02 | P1 · Open / confirmed | `Pictures::picture` acknowledges frames while resolving textures, before host presentation; mixed frames may additionally send `FrameDone`. `frame_done` drains current callbacks rather than a displayed generation, and traverses subsurfaces but not separately registered popup trees. | Separate content consumption, GPU completion and display presentation; associate callbacks with submitted generations and complete each once. Cover callback-only commits, hidden windows, popups, superseded frames and scanout. |
+| T03 | P1 · Open / confirmed | `wp_presentation`, `fifo-v1` and `commit-timing-v1` are absent. The supplied SDL log explicitly chose XWayland because FIFO was absent. Their absence alone does not prove the video failure's cause. | Implement against actual display/host timing and surface commit scheduling, then advertise. Test monotonic timestamps, discard, FIFO barriers, hidden surfaces and teardown. Do not advertise empty protocol stubs. |
+| T04 | P1 · Open / investigate | GPU interop documents missing foreign queue-family ownership/layout transitions. Current headless NVIDIA success is insufficient evidence for AMD/Intel portability. | Review `livspeil-gpu-interop`'s unsafe boundary against Vulkan external-memory synchronization requirements; add explicit transitions where required and driver coverage. Keep unsafe code isolated. |
+| T05 | P2 · Open / confirmed | DMA-BUF feedback deliberately offers single-plane RGB formats only; multi-plane video/YUV and buffer transforms are absent. | First validate software-decoded RGB video on R02–R05. Then add format-aware multi-plane import/conversion, color metadata and rotation, with capability-derived feedback and fallback tests. |
+| T06 | P1 · Open / confirmed | Multi-part composition failures return `None` without a useful diagnostic; counters mostly cover the legacy standalone path. `flush_surface_frames` recomputes every mapped tree's signature on each event-loop iteration. | Structured reason codes and opt-in per-stage timing/counters keyed by window/part/generation. Track changed windows, avoiding full-tree scans on unrelated events. Benchmark many idle windows plus one animating child; bound diagnostic volume. |
+| T07 | P0 · Open / confirmed | `ServerState::hold` signals the oldest explicit release point when `MAX_HELD` is exceeded, before Live has acknowledged GPU completion. Retaining later commits does not make early explicit timeline signaling safe. | Enforce limits by bounded backpressure or disconnect with outstanding GPU leases preserved until safe completion. Test more than 16 commits with delayed consumption and verify no release timeline advances early. Audit destruction/reopen paths against the same invariant. |
+
+## Session, applications, releases and broader audit
+
+These areas were included in the change inventory and representative source
+review. Items marked investigate require further audit; their presence here
+does not assert a newly discovered defect.
+
+| ID | Priority / state | Evidence / scope | Deliverable / acceptance |
+|---|---|---|---|
+| S01 | P1 · Open / investigate | Recent scanout ownership, retired screen generations, pause epochs, FB_DAMAGE_CLIPS and pacing fixes span Floor and Live. | State-machine review plus fault injection for VT switches, hotplug, failed modeset/page flip, old completions and GPU loss. Verify buffers are never reused while scanned out and one output failure leaves recoverable diagnostics. |
+| S02 | P1 · Open / investigate | The supplied Minecraft log has OpenGL initialization failure after XWayland selection; Iris subsequently calls GL without a context. Notification/Discord errors are separate. | Test native Wayland and XWayland GL/Vulkan with small clients before Minecraft; record DISPLAY, backend, renderer and driver. Separate compositor import/sync failures from launcher/mod/driver errors. |
+| S03 | P1 · Open / investigate | XWayland readiness gating, stale display-lock recovery and child environment setup changed recently. | Audit lock ownership/PID reuse, failed startup and restart, process teardown, inherited environment and display isolation. Verify terminals and desktop-entry launches use Livspeil's own Wayland/X display. |
+| S04 | P2 · Open / investigate | `client_environment` sets desktop identity, but environment variables alone do not provide session D-Bus services, portals or notifications. | Define session-owned activation environment and portal/service integration without overwriting an outer nested session. Verify file pickers, notifications, screen sharing and service exit behavior. |
+| S05 | P1 · Open / investigate | Popup tracking/grabs were added, but popups are flattened into the root-sized frame; nested popup ancestry, popup subsurfaces, clipping and hit testing need end-to-end evidence. | Test GTK/Qt/browser menus extending beyond the parent, nested menus, grabs, keyboard dismissal and edge constraints. Align popup rendering bounds with input. Coordinate with R07/T02. |
+| S06 | P1 · Open / investigate | Seat scaling, cursor-plane positioning, relative motion, keyboard layouts, shortcuts, wheel normalization and repeat changed. | Input matrix across scales, non-US layouts, HiDPI, pointer lock, acceleration, VT changes and popup grabs. Compare rendered landmarks with client-reported pointer coordinates. |
+| S07 | P2 · Open / confirmed | IME/text input, cross-client drag/drop, layer-shell and several desktop services remain unimplemented; the protocol inventory lists these gaps. | Track each as a separate feature with toolkit acceptance cases; prioritize IME/accessibility and drag/drop before claiming general daily-driver readiness. |
+| S08 | P1 · Open / investigate | Release code now requires clean tagged HEAD, validates manifests and durably publishes artifacts/current links. | Retain those guarantees; test concurrent installs/switches, interrupted writes, symlink substitution, rollback and errors after rename. Verify the running revision in diagnostics. No automatic tagging/publishing as part of this audit. |
+| S09 | P2 · Open / investigate | Launcher desktop-file parsing, subprocess ownership, defaults, release notifications and desk placement/fullscreen rules changed. | Audit malformed desktop entries/arguments, failed spawns, process cleanup, modal focus, fullscreen policy and user configuration. Preserve no implicit terminal startup and Alacritty preference. |
+| S10 | P2 · Open / investigate | Rounded rendering/clips, paint/damage code, picker/dialog/toast behavior, icons and wasmtime also changed. | Review their existing test changes and run the workspace gate; retain CPU/GPU image comparisons, clipping at fractional scales, keyboard/a11y behavior and dependency advisory checks. Investigate any failure before merging further rendering changes. |
+
+## Validation and documentation
+
+| ID | Priority / state | Evidence / scope | Deliverable / acceptance |
+|---|---|---|---|
+| V01 | P1 · Open / investigate | A new regression stalled in the sandbox's initial registry handshake. Outside the sandbox it reached the expected stale-size assertion in 5 seconds, then passed after the fix. This is not evidence of a reproduced product deadlock. Fixture roundtrips themselves are unbounded. | Add time-bounded protocol setup/roundtrips and preserve explicit environment diagnostics. Run socket tests in an environment that supports their event delivery; never count a stalled test as a pass. |
+| V02 | P1 · Open / confirmed | Existing `real_clients` probes exercise Foot, Alacritty and vkcube and assert opening, commits, releases and absence of protocol errors. They do not compare rendered content, exercise browser video or establish FPS. | Add browser/GTK/Qt/video cases with temporary profiles and deterministic local content. Pixel readback for scaled multi-part trees; frame-progress assertions for video. Report hardware skips explicitly; do not count skipped GPU tests as acceptance. |
+| V03 | P1 · Verified locally | At the baseline, `desktop-protocols.md` called headless lifecycle coverage complete and `app-pictures.md` said no real display had been tested. Both now distinguish partial implementation, automated coverage and the owner's remaining failures; vision and surface-tree docs link this board. | Keep as-built status and acceptance evidence updated as each item lands. Do not restore broad completion claims based only on startup/cleanup probes. |
+| V04 | P1 · Open / investigate | Local checks are the stated gate while CI is disabled by project policy. The workflow YAML exists; that alone does not establish its remote enabled state. | Run `cargo xtask check`, Floor tty clippy and host feature check for each coherent fix; preserve bounded logs and failure evidence. Re-enable CI only under the agreed project policy. |
+| V05 | P1 · Open / investigate | Browser scaling/video/FPS are still failing in the owner's report. Earlier generic seat acceptance did not cover these cases. | Record revision, driver, mode, output scale, client backend and scenario. Validate native/XWayland resize, scrolling, 30/60-fps local video, fullscreen, popup menus and VT resume. Repeat on NVIDIA and eventually Intel/AMD. |
+
+## Architecture direction and implementation order
+
+Keep Floor as the owner of Wayland state and protocol lifetimes, Live as the
+owner of scene policy and retained rendering, and GPU interop as the only
+unsafe platform boundary. Consolidate the existing parallel paths behind a
+small set of explicit invariants rather than introducing client-name fixes.
+
+Use separate modules for surface geometry/snapshot construction, buffer lease
+accounting, generation delivery and presentation scheduling. Their transitions
+should be testable without a display; protocol objects stay inside Floor.
+Extract these boundaries as the relevant fixes land, keeping behavior changes
+and mechanical moves distinguishable in review. Coordinate-space types and
+lease/generation identities should make invalid combinations difficult to
+represent. Add abstractions to enforce those invariants, not merely to wrap
+existing branching.
+
+1. Establish bounded reproducible tests (V01), fix stale layout metadata
+   (R01), and remove inaccurate completion claims (V03).
+2. Design and repair the complete-tree ownership boundary (R02–R06, T07), with
+   generation-aware acknowledgement and exact buffer leases. Pixel tests
+   must include retained content, not just the first frame.
+3. Unify logical geometry, stacking and opacity (R07–R09, R12, S05), then
+   validate input against the same coordinates (S06).
+4. Bound storage/work, correct SHM accounting and remove full-image CPU
+   composition (R10–R11, R13).
+   Instrument the pipeline before attributing performance to a driver (T06).
+5. Repair event-driven completion and frame timing (T01–T03), then measure
+   GPU portability and format support (T04–T05).
+6. Complete session/XWayland/service/release audits (S01–S04, S08–S10),
+   toolkit acceptance (V02/V05), and the remaining desktop features (S07).
+
+Each slice gets a Conventional Commit, focused negative tests, the required
+local gates, and updated evidence here. Tests should target ownership and
+observable pixels/events, not merely reproduce the implementation's helper
+formulas. Do not mark the browser/video issues fixed until their acceptance
+cases pass.
+
+## Validation recorded during this review
+
+- N34b reproduced the stale layout size before the change. The regression
+  now covers a 640×400 buffer at scale 2 (320×200 logical), and a 1000×625
+  buffer with an 800×500 viewport (1.25 buffer pixels per logical pixel).
+  Fix: `f6d1827` (`fix(live): update layout size for surface tree frames`).
+- `cargo xtask check` passed: formatting, API-index validation, workspace
+  clippy, serialized tests and cargo-deny. Cargo-deny reported warnings,
+  including advisory exceptions that no longer match; review those during
+  S10. REUSE was skipped because its executable is not installed.
+- Floor clippy with `--features tty --all-targets -- -D warnings` and the
+  host check with `--no-default-features --features widgets` both passed.
+- Socket tests were run outside the sandbox after a sandbox-only handshake
+  stall. No product handshake fix was inferred from that stall (V01).
+- No new Firefox/video test, real-seat visual check, frame-rate measurement,
+  multi-driver run or release installation was performed. These checks do
+  not establish that the owner's browser issues are resolved.
+
+## Hyprland comparison used in this assessment
+
+Source inspected at `v0.57.2` for a stable reference:
+
+- [SurfacePassElement.cpp](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/render/pass/SurfacePassElement.cpp)
+  derives destination boxes from logical surface/window state and applies
+  monitor scale at the rendering boundary. It does not equate a child's
+  source texture dimensions with its destination rectangle.
+- [SurfaceState.cpp](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/protocols/types/SurfaceState.cpp)
+  keeps buffer size, scale, transform and viewport separate, maps damage
+  between coordinate spaces, and distinguishes synchronous texture updates
+  from retained GPU buffers.
+- [Renderer.cpp](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/render/Renderer.cpp)
+  gates drawing on output commit readiness/damage, schedules frames and
+  delivers surface feedback through its rendering/output lifecycle.
+
+The useful patterns are explicit coordinate spaces, retained per-surface
+state, buffer lifetime tied to actual consumers, and event-driven output
+scheduling. Hyprland's GL/Aquamarine implementation cannot simply be pasted
+into Livspeil's wgpu/Smithay architecture.

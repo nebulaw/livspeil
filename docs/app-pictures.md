@@ -10,6 +10,12 @@ How a Wayland app's picture gets from its memory to Live's screen
 from it, and what comes next. Decisions D90 to D92; spec slices N1b, N2
 and N2b.
 
+This page describes the original single-surface path and its design history.
+The [December 5–6 stabilization board](stabilization-board.md) records defects
+in the newer multi-part path, including stale layout sizes, GPU root/child
+composition, retained buffer ownership and frame timing. The comparisons
+below do not establish correct rendering or performance for arbitrary apps.
+
 ## The path
 
 1. The app draws into shared memory (`wl_shm`) and commits, saying which
@@ -118,13 +124,16 @@ commit holds the buffer.
 
 ## Not verified
 
-None of this has run on a real display: the tests drive real Wayland
-clients over socket pairs (plan, section N), and the opaque pipeline was
-checked on a headless GPU. Scales other than 1 have not been seen on a
-real monitor. The GPU path was checked headless on the RTX 5070 Ti: a
+The owner has run the basic session on the RTX 5070 Ti / DP-1, but reports
+undersized browser content, low frame rate and missing video. These remain
+open acceptance failures. The automated tests drive real Wayland clients
+over socket pairs (plan, section N), and the opaque pipeline was checked on
+a headless GPU. Scales other than 1 have not been validated on a real
+monitor. The GPU path was checked headless on the RTX 5070 Ti: a
 linear DMA-BUF imported reads back its pixels, a tiled one imports, and
 GBM buffers go from a client through the Floor into Live's picture
 source and back (N36). Explicit sync was checked with timelines made
 on the render node by the tests (N55 to N59), not with a real driver's.
-Not checked: real GPU apps, with explicit sync (NVIDIA's EGL) or
-without it (whether implicit sync is enough there).
+Real-client probes cover startup, commits and cleanup for Foot, Alacritty
+and vkcube. They do not check browser/video pixels, smooth presentation, or
+general implicit/explicit synchronization correctness across drivers.
