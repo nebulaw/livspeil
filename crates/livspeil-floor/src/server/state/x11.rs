@@ -121,6 +121,36 @@ fn display_taken(number: u32) -> bool {
     false
 }
 
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::{lock_owner_alive, x11_socket_active};
+
+    #[test]
+    fn lock_ownership_is_based_on_pid_liveness_not_process_name() {
+        assert!(lock_owner_alive(std::process::id()));
+        assert!(!lock_owner_alive(u32::MAX));
+    }
+
+    #[test]
+    fn socket_probe_only_calls_a_listener_active() {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "livspeil-x11-socket-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        assert!(!x11_socket_active(&path));
+        let listener = UnixListener::bind(&path).expect("test socket");
+        assert!(x11_socket_active(&path));
+        drop(listener);
+        assert!(!x11_socket_active(&path));
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// The keyboard focus: a Wayland surface, or an X11 window (which is
 /// given the X11 input focus as well as its surface's keyboard).
 #[derive(Debug, Clone, PartialEq)]
