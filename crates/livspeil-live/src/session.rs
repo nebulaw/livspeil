@@ -60,8 +60,45 @@ pub struct Shown {
 struct Target {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    /// Live holds it: it may draw into it.
-    held: bool,
+    state: TargetState,
+}
+
+/// Ownership state of one scanout target.
+///
+/// The Floor's `Free` and `Shown` messages are ordered in the normal path,
+/// but they cross an asynchronous thread boundary. Keeping the display state
+/// explicitly prevents a duplicate or reordered message from making the
+/// currently displayed target writable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TargetState {
+    /// Live may render into the target.
+    Held,
+    /// Live submitted work and is waiting for the Floor to accept it.
+    InFlight,
+    /// The target is currently scanned out; it must not be rendered into.
+    Shown,
+}
+
+impl TargetState {
+    fn render(&mut self) -> bool {
+        if *self != Self::Held {
+            return false;
+        }
+        *self = Self::InFlight;
+        true
+    }
+
+    fn shown(&mut self) -> bool {
+        if *self != Self::InFlight {
+            return false;
+        }
+        *self = Self::Shown;
+        true
+    }
+
+    fn free(&mut self) {
+        *self = Self::Held;
+    }
 }
 
 /// The screen's buffers, imported, and which Live holds.
@@ -128,7 +165,7 @@ impl SessionScreen {
             targets.push(Target {
                 texture,
                 view,
-                held: true,
+                state: TargetState::Held,
             });
         }
         Ok(SessionScreen {
@@ -166,7 +203,9 @@ impl SessionScreen {
         if self.paused {
             return None;
         }
-        self.targets.iter().position(|t| t.held)
+        self.targets
+            .iter()
+            .position(|t| t.state == TargetState::Held)
     }
 
     /// Take in a message of the Floor's. Those of another screen are
@@ -184,7 +223,15 @@ impl SessionScreen {
                 sequence,
                 time,
             } if *screen == self.serial => Some(Shown {
-                frame: *frame,
+                frame: if let Frame::Buffer(buffer) = frame {
+                    let target = self.targets.get_mut(*buffer)?;
+                    if !target.state.shown() {
+                        return None;
+                    }
+                    *frame
+                } else {
+                    *frame
+                },
                 sequence: *sequence,
                 time: *time,
             }),
@@ -193,14 +240,14 @@ impl SessionScreen {
                 frame: Frame::Buffer(buffer),
             } if *screen == self.serial => {
                 if let Some(t) = self.targets.get_mut(*buffer) {
-                    t.held = true;
+                    t.state.free();
                 }
                 None
             }
             FromSession::Paused => {
                 self.paused = true;
                 for t in &mut self.targets {
-                    t.held = true;
+                    t.state.free();
                 }
                 None
             }
@@ -277,7 +324,9 @@ impl SessionScreen {
             size_px: self.size,
             scale,
         })?;
-        self.targets[buffer].held = false;
+        if !self.targets[buffer].state.render() {
+            return Ok(None);
+        }
         let (send, screen) = (self.send.clone(), self.serial);
         queue.on_submitted_work_done(move || {
             send(ToSession::Present {
@@ -287,5 +336,34 @@ impl SessionScreen {
             })
         });
         Ok(Some(buffer))
+    }
+}
+
+#[cfg(test)]
+mod target_state_tests {
+    use super::TargetState;
+
+    #[test]
+    fn target_ownership_rejects_duplicate_or_reordered_shown_messages() {
+        let mut state = TargetState::Held;
+        assert!(!state.shown());
+        assert!(state.render());
+        assert!(state.shown());
+        assert!(!state.shown(), "a shown target cannot be shown twice");
+        assert!(!state.render(), "a shown target cannot be rendered into");
+
+        state.free();
+        assert!(state.render());
+        assert!(state.shown());
+    }
+
+    #[test]
+    fn free_is_idempotent_and_returns_every_state_to_live() {
+        for initial in [TargetState::Held, TargetState::InFlight, TargetState::Shown] {
+            let mut state = initial;
+            state.free();
+            state.free();
+            assert_eq!(state, TargetState::Held);
+        }
     }
 }
