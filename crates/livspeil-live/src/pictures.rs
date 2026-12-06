@@ -501,6 +501,31 @@ impl Store {
             self.send(ToFloor::SurfaceFrameDone { window, frame });
             return false;
         }
+        let keep_only = frame.is_root_only()
+            && matches!(
+                frame.parts.first().map(|part| &part.content),
+                Some(SurfaceContent::Keep)
+            );
+        if keep_only {
+            let layout = frame.parts[0].layout;
+            self.tree_windows.remove(&window);
+            self.frame_parts.remove(&window);
+            self.frame_layouts.remove(&window);
+            self.return_pending_frame(window);
+            self.known.insert(window);
+            let resized = self.sizes.insert(window, layout.logical) != Some(layout.logical);
+            if let Some(picture) = self.fresh.get_mut(&window) {
+                picture.logical = layout.logical;
+                picture.opaque = layout.opaque;
+            }
+            if let Some(buffer) = self.gpu.get_mut(&window) {
+                buffer.crop = layout.crop;
+                buffer.logical = layout.logical;
+                buffer.opaque = layout.opaque;
+            }
+            self.frames.insert(window, frame);
+            return resized;
+        }
         if !frame.is_root_only() {
             self.known.insert(window);
             self.tree_windows.insert(window);
@@ -2034,13 +2059,24 @@ impl SurfaceSource for Pictures {
             }
             store.take_frame(window)
         };
+        let keep_only = frame.as_ref().is_some_and(|frame| {
+            frame.is_root_only()
+                && matches!(
+                    frame.parts.first().map(|part| &part.content),
+                    Some(SurfaceContent::Keep)
+                )
+        });
         let mut frame_returned = false;
-        if frame.is_some() {
+        if frame.is_some() && !keep_only {
             self.retire_standalone(window);
         }
+        let mut control_frame = None;
         let composed = if let Some(frame) = frame {
             frame_returned = true;
-            if self.frame_requires_gpu(window, &frame) {
+            if keep_only {
+                control_frame = Some(frame);
+                None
+            } else if self.frame_requires_gpu(window, &frame) {
                 let started = Instant::now();
                 match self.compose_gpu_frame(window, &frame) {
                     Ok(()) => {
@@ -2114,6 +2150,10 @@ impl SurfaceSource for Pictures {
             if let Some((id, commit)) = shown {
                 self.release_after_gpu(id, commit);
             }
+        }
+
+        if let Some(frame) = control_frame {
+            self.store.borrow().shown_frame(window, frame);
         }
 
         if composed.is_none() && !frame_returned {

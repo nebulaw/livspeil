@@ -75,6 +75,11 @@ subsurfaces.
   state from a stream of partial mutations.
 - A child commit must not cause an unrelated root commit to be sent twice.
   The Floor coalesces dirty parts until it can produce the next frame.
+- A mapped root may commit only a `wl_surface.frame` request and no buffer.
+  The Floor emits a root-only `Keep` control frame for that callback rather
+  than relending unchanged pixels. Live returns the control frame through the
+  same generation ledger, so callback completion remains tied to a render
+  turn without changing content ownership.
 
 The Floor uses Smithay's current surface-tree state only after Smithay has
 applied the commit. It reads each part's current buffer assignment,
