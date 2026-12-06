@@ -779,6 +779,19 @@ struct Imported {
     scan: Option<(DmabufPlane, (u32, u32))>,
 }
 
+/// The source and presentation metadata needed to retain one DMA-BUF part.
+/// Keeping this as a value object makes the snapshot boundary explicit and
+/// prevents format/ownership parameters from being reordered at call sites.
+struct SnapshotRequest {
+    window: WindowId,
+    part: SurfacePartId,
+    source: wgpu::Texture,
+    format: wgpu::TextureFormat,
+    crop: Area,
+    logical: (u32, u32),
+    opaque: bool,
+}
+
 /// Metadata retained for a surface part whose content may be selected by a
 /// later frame with [`SurfaceContent::Keep`]. The texture itself lives in
 /// `part_textures` for SHM or `imported` for DMA-BUF content.
@@ -1244,16 +1257,16 @@ impl Pictures {
     /// ordering therefore guarantees that the snapshot is complete before it
     /// is sampled, while the frame's GPU completion callback still covers
     /// both operations before the Floor releases the client buffer.
-    fn snapshot_part(
-        &mut self,
-        window: WindowId,
-        part: SurfacePartId,
-        source: wgpu::Texture,
-        format: wgpu::TextureFormat,
-        crop: Area,
-        logical: (u32, u32),
-        opaque: bool,
-    ) -> Option<CachedPart> {
+    fn snapshot_part(&mut self, request: SnapshotRequest) -> Option<CachedPart> {
+        let SnapshotRequest {
+            window,
+            part,
+            source,
+            format,
+            crop,
+            logical,
+            opaque,
+        } = request;
         let (device, queue) = self.gpu.clone()?;
         if crop.width == 0 || crop.height == 0 {
             return None;
@@ -1405,15 +1418,15 @@ impl Pictures {
                             imported.opaque,
                         )
                     };
-                    self.snapshot_part(
+                    self.snapshot_part(SnapshotRequest {
                         window,
-                        part.id,
+                        part: part.id,
                         source,
                         format,
-                        buffer.crop,
-                        buffer.logical,
+                        crop: buffer.crop,
+                        logical: buffer.logical,
                         opaque,
-                    )
+                    })
                     .ok_or(CompositionError::SnapshotUnavailable)?
                 }
                 SurfaceContent::Keep => *previous
