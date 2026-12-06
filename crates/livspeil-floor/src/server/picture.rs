@@ -125,16 +125,27 @@ impl Picture {
     /// A black `width` by `height` picture, all of it changed.
     #[must_use]
     pub fn new(width: u32, height: u32) -> Picture {
+        Self::try_new(width, height).expect("picture allocation failed")
+    }
+
+    /// A black picture, fallibly allocated for untrusted client dimensions.
+    pub(crate) fn try_new(
+        width: u32,
+        height: u32,
+    ) -> Result<Picture, std::collections::TryReserveError> {
         let len = width as usize * height as usize * 4;
-        Picture {
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(len)?;
+        pixels.resize(len, 0);
+        Ok(Picture {
             width,
             height,
             logical: (width, height),
             opaque: false,
-            pixels: vec![0; len],
+            pixels,
             changed: Area::whole(width, height),
             lend: 0,
-        }
+        })
     }
 
     /// All of it.

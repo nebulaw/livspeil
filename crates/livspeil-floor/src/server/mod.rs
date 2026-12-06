@@ -106,6 +106,16 @@ pub use surface_frame::{
     InvalidSurfaceFrame, SurfaceContent, SurfaceFrame, SurfacePart, SurfacePartId,
 };
 
+/// Maximum shared-memory picture storage across all clients of one Floor.
+///
+/// A picture is at most `MAX_SIDE` squared pixels and four bytes per pixel;
+/// this budget keeps several large windows possible without allowing an
+/// untrusted client to exhaust the compositor's address space.
+pub const MAX_SHM_BYTES: usize = 1 << 30;
+
+/// Maximum shared-memory picture storage charged to one client.
+pub const MAX_SHM_BYTES_PER_CLIENT: usize = 512 << 20;
+
 /// A toplevel window of a client, numbered by the server from 1. A window
 /// that is unmapped and mapped again keeps its number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

@@ -120,8 +120,9 @@ use x11::{Focus, Unpaired, Xwayland, opened_x11};
 use super::picture::{Area, Crop, Picture, crop_of};
 use super::shm::{self, ReadError};
 use super::{
-    ClientKey, Constraint, DmabufPlane, Edges, FromFloor, GpuBuffer, Mods, Outbox, ServerError,
-    ServerOptions, SurfaceContent, SurfaceFrame, SurfacePart, SurfacePartId, ToFloor, WindowId,
+    ClientKey, Constraint, DmabufPlane, Edges, FromFloor, GpuBuffer, MAX_SHM_BYTES,
+    MAX_SHM_BYTES_PER_CLIENT, Mods, Outbox, ServerError, ServerOptions, SurfaceContent,
+    SurfaceFrame, SurfacePart, SurfacePartId, ToFloor, WindowId,
 };
 
 /// Frame callbacks a surface may keep waiting; older ones are answered at
@@ -241,6 +242,14 @@ pub(crate) struct ClientState {
 type Gone = Arc<std::sync::Mutex<Vec<ClientKey>>>;
 type SurfaceTreeSignature = Vec<(SurfacePartId, (i32, i32))>;
 
+#[derive(Clone, Copy, Debug)]
+struct LentPicture {
+    client: ClientKey,
+    window: WindowId,
+    part: SurfacePartId,
+    bytes: usize,
+}
+
 impl ClientData for ClientState {
     fn initialized(&self, _client: ClientId) {}
 
@@ -280,18 +289,21 @@ struct PartState {
 
 impl PartState {
     /// Drop content that cannot remain visible after unmapping.
-    fn unmap(&mut self) -> bool {
+    fn unmap(&mut self) -> usize {
         signal(self.gpu_release.take());
         self.gpu = None;
         if let Some((buffer, _)) = self.held.take() {
             buffer.release();
         }
-        self.picture = None;
+        let bytes = self
+            .picture
+            .take()
+            .map_or(0, |picture| picture.pixels.len());
         self.lent = None;
         self.whole = true;
         self.dirty = false;
         self.presented = false;
-        true
+        bytes
     }
 }
 
@@ -399,12 +411,78 @@ impl Window {
 
     /// Forget its picture and buffers (it was unmapped): the next picture
     /// is read whole. Returns whether Live was told it is open.
-    fn unmap(&mut self) -> bool {
-        self.content.unmap();
+    fn unmap(&mut self) -> (bool, usize) {
+        let mut bytes = self.content.unmap();
         for (_, mut part) in self.child_content.drain() {
-            part.unmap();
+            bytes = bytes.saturating_add(part.unmap());
         }
-        std::mem::take(&mut self.mapped)
+        (std::mem::take(&mut self.mapped), bytes)
+    }
+
+    fn retained_picture_bytes(&self) -> usize {
+        self.content
+            .picture
+            .as_ref()
+            .map_or(0, |picture| picture.pixels.len())
+            .saturating_add(
+                self.child_content
+                    .values()
+                    .filter_map(|part| part.picture.as_ref())
+                    .map(|picture| picture.pixels.len())
+                    .sum(),
+            )
+    }
+}
+
+#[derive(Debug, Default)]
+struct ShmBudget {
+    total: usize,
+    by_client: HashMap<ClientKey, usize>,
+}
+
+impl ShmBudget {
+    fn reserve(&mut self, client: ClientKey, bytes: usize) -> bool {
+        let client_total = self.by_client.get(&client).copied().unwrap_or(0);
+        let fits = bytes <= MAX_SHM_BYTES.saturating_sub(self.total)
+            && bytes <= MAX_SHM_BYTES_PER_CLIENT.saturating_sub(client_total);
+        if !fits {
+            return false;
+        }
+        self.total += bytes;
+        self.by_client.insert(client, client_total + bytes);
+        true
+    }
+
+    fn release(&mut self, client: ClientKey, bytes: usize) {
+        self.total = self.total.saturating_sub(bytes);
+        let Some(client_total) = self.by_client.get_mut(&client) else {
+            return;
+        };
+        *client_total = client_total.saturating_sub(bytes);
+        if *client_total == 0 {
+            self.by_client.remove(&client);
+        }
+    }
+}
+
+#[cfg(test)]
+mod shm_budget_tests {
+    use super::{ClientKey, MAX_SHM_BYTES_PER_CLIENT, ShmBudget};
+
+    #[test]
+    fn storage_is_bounded_fairly_and_reusable() {
+        let first = ClientKey(1);
+        let second = ClientKey(2);
+        let mut budget = ShmBudget::default();
+
+        assert!(budget.reserve(first, MAX_SHM_BYTES_PER_CLIENT));
+        assert!(!budget.reserve(first, 1), "one client cannot monopolize it");
+        assert!(budget.reserve(second, MAX_SHM_BYTES_PER_CLIENT));
+        assert!(!budget.reserve(ClientKey(3), 1), "global cap is enforced");
+
+        budget.release(first, MAX_SHM_BYTES_PER_CLIENT);
+        assert!(budget.reserve(ClientKey(3), 1));
+        assert_eq!(budget.total, MAX_SHM_BYTES_PER_CLIENT + 1);
     }
 }
 
@@ -435,6 +513,10 @@ pub(crate) struct ServerState {
     scratch: Vec<u8>,
     /// The last lending's number.
     next_lend: u64,
+    /// SHM picture storage retained by Floor or lent to Live.
+    shm: ShmBudget,
+    /// SHM pictures currently owned by Live, keyed by server-issued lend.
+    lent_pictures: HashMap<u64, LentPicture>,
     dmabuf: DmabufState,
     /// The `linux-dmabuf-v1` global, once Live said what it imports.
     dmabuf_global: Option<DmabufGlobal>,
@@ -871,6 +953,8 @@ impl ServerState {
             constraint: None,
             scratch: Vec::new(),
             next_lend: 0,
+            shm: ShmBudget::default(),
+            lent_pictures: HashMap::new(),
             dmabuf: DmabufState::new(),
             dmabuf_global: None,
             layouts: HashSet::new(),
@@ -909,6 +993,76 @@ impl ServerState {
 
     fn time(&self) -> u32 {
         u32::try_from(self.start.elapsed().as_millis() % u128::from(u32::MAX)).unwrap_or(0)
+    }
+
+    fn allocate_picture(&mut self, client: ClientKey, width: u32, height: u32) -> Option<Picture> {
+        let bytes = (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(4)?;
+        if !self.shm.reserve(client, bytes) {
+            return None;
+        }
+        match Picture::try_new(width, height) {
+            Ok(picture) => Some(picture),
+            Err(_) => {
+                self.shm.release(client, bytes);
+                None
+            }
+        }
+    }
+
+    fn release_picture(&mut self, client: ClientKey, bytes: usize) {
+        self.shm.release(client, bytes);
+    }
+
+    fn remember_lent_picture(
+        &mut self,
+        lend: u64,
+        client: ClientKey,
+        window: WindowId,
+        part: SurfacePartId,
+        bytes: usize,
+    ) {
+        self.lent_pictures.insert(
+            lend,
+            LentPicture {
+                client,
+                window,
+                part,
+                bytes,
+            },
+        );
+    }
+
+    fn accept_lent_picture(&mut self, lend: u64, window: WindowId, part: SurfacePartId) -> bool {
+        self.lent_pictures
+            .get(&lend)
+            .is_some_and(|lent| lent.window == window && lent.part == part)
+            && self.lent_pictures.remove(&lend).is_some()
+    }
+
+    fn release_lent_picture(&mut self, lend: u64, window: WindowId, part: SurfacePartId) {
+        let Some(lent) = self.lent_pictures.get(&lend).copied() else {
+            return;
+        };
+        if lent.window == window && lent.part == part {
+            self.lent_pictures.remove(&lend);
+            self.release_picture(lent.client, lent.bytes);
+        }
+    }
+
+    fn release_lent_picture_for_window(&mut self, lend: u64, window: WindowId) {
+        let Some(lent) = self.lent_pictures.get(&lend).copied() else {
+            return;
+        };
+        if lent.window == window {
+            self.lent_pictures.remove(&lend);
+            self.release_picture(lent.client, lent.bytes);
+        }
+    }
+
+    fn release_retained_pictures(&mut self, client: ClientKey, bytes: usize) {
+        self.release_picture(client, bytes);
     }
 
     /// The output is `width` by `height` logical pixels at `scale`.
@@ -996,6 +1150,13 @@ impl ServerState {
                 .filter(|w| w.client == key)
                 .map(|w| w.id)
                 .collect();
+            let retained = self
+                .windows
+                .iter()
+                .filter(|w| w.client == key)
+                .map(Window::retained_picture_bytes)
+                .sum();
+            self.release_retained_pictures(key, retained);
             self.windows.retain(|w| w.client != key);
             for id in ids {
                 self.forget_surface_frame_state(id);
@@ -1521,17 +1682,30 @@ impl ServerState {
         let Some(index) = self.windows.iter().position(|w| w.id == window) else {
             return;
         };
-        let w = &mut self.windows[index];
-        if let Some(mut picture) = picture
-            && w.content.lent == Some(picture.lend)
-        {
-            w.content.lent = None;
-            picture.changed = Area::EMPTY;
-            w.content.picture = Some(picture);
-            if let Some((buffer, damage)) = w.content.held.take() {
-                self.show(index, &buffer, damage);
-                buffer.release();
+        let root_part = self.windows[index]
+            .surface
+            .as_ref()
+            .and_then(|surface| self.surface_parts.get(&surface.id()).copied());
+        let mut held = None;
+        if let Some(mut picture) = picture {
+            if let Some(part) =
+                root_part.filter(|_| self.windows[index].content.lent == Some(picture.lend))
+            {
+                self.accept_lent_picture(picture.lend, window, part);
+                picture.changed = Area::EMPTY;
+                let content = &mut self.windows[index].content;
+                content.lent = None;
+                content.picture = Some(picture);
+                held = content.held.take();
+            } else if let Some(part) = root_part {
+                self.release_lent_picture(picture.lend, window, part);
+            } else {
+                self.release_lent_picture_for_window(picture.lend, window);
             }
+        }
+        if let Some((buffer, damage)) = held {
+            self.show(index, &buffer, damage);
+            buffer.release();
         }
         let Some(surface) = self.windows[index].surface.clone() else {
             return;
@@ -1630,6 +1804,7 @@ impl ServerState {
         let Some(root) = self.windows[index].surface.clone() else {
             return;
         };
+        let client = self.windows[index].client;
         let mut tree = Vec::new();
         collect_surface_tree(&root, (0, 0), &mut tree);
 
@@ -1659,6 +1834,13 @@ impl ServerState {
             self.windows[index].content.lent = Some(root_picture.lend);
             self.windows[index].content.dirty = false;
             self.windows[index].content.presented = true;
+            self.remember_lent_picture(
+                root_picture.lend,
+                client,
+                window,
+                root_id,
+                root_picture.pixels.len(),
+            );
             parts.push(SurfacePart {
                 id: root_id,
                 offset: (0, 0),
@@ -1692,6 +1874,13 @@ impl ServerState {
                     content.dirty = false;
                     content.presented = true;
                 }
+                self.remember_lent_picture(
+                    picture.lend,
+                    client,
+                    window,
+                    part,
+                    picture.pixels.len(),
+                );
                 parts.push(SurfacePart {
                     id: part,
                     offset,
@@ -1746,8 +1935,14 @@ impl ServerState {
         }
         let Some(index) = self.windows.iter().position(|w| w.id == window) else {
             for part in frame.parts {
-                if let SurfaceContent::Buffer(buffer) = part.content {
-                    self.release_gpu_for(buffer.id, buffer.commit, Some(window));
+                match part.content {
+                    SurfaceContent::Picture(picture) => {
+                        self.release_lent_picture_for_window(picture.lend, window);
+                    }
+                    SurfaceContent::Buffer(buffer) => {
+                        self.release_gpu_for(buffer.id, buffer.commit, Some(window));
+                    }
+                    SurfaceContent::Keep => {}
                 }
             }
             return;
@@ -1795,18 +1990,26 @@ impl ServerState {
     }
 
     fn return_child_picture(&mut self, index: usize, part: SurfacePartId, mut picture: Picture) {
+        let window = self.windows[index].id;
         let Some(surface) = self.surfaces.iter().find_map(|(object, surface)| {
             (self.surface_parts.get(object) == Some(&part)).then(|| surface.clone())
         }) else {
+            self.release_lent_picture(picture.lend, window, part);
             return;
         };
+        let matches = self.windows[index]
+            .child_content
+            .get(&part)
+            .is_some_and(|content| content.lent == Some(picture.lend));
+        if !matches {
+            self.release_lent_picture(picture.lend, window, part);
+            return;
+        }
+        self.accept_lent_picture(picture.lend, window, part);
         let held = {
             let Some(content) = self.windows[index].child_content.get_mut(&part) else {
                 return;
             };
-            if content.lent != Some(picture.lend) {
-                return;
-            }
             content.lent = None;
             picture.changed = Area::EMPTY;
             content.picture = Some(picture);
@@ -1850,7 +2053,21 @@ impl ServerState {
             self.next_lend += 1;
             picture.lend = self.next_lend;
             w.content.lent = Some(picture.lend);
-            self.out.send(FromFloor::Picture { window, picture });
+            let client = w.client;
+            let part = w
+                .surface
+                .as_ref()
+                .and_then(|surface| self.surface_parts.get(&surface.id()).copied());
+            if let Some(part) = part {
+                self.remember_lent_picture(
+                    picture.lend,
+                    client,
+                    window,
+                    part,
+                    picture.pixels.len(),
+                );
+                self.out.send(FromFloor::Picture { window, picture });
+            }
         }
     }
 
@@ -2258,26 +2475,47 @@ impl ServerState {
         let Some(view) = view_of(&surface, buffer) else {
             return;
         };
+        let client = self.windows[index].client;
+        let window = self.windows[index].id;
+        let part = self.surface_part_id(&surface);
         let w = &mut self.windows[index];
         let (width, height) = (view.crop.width, view.crop.height);
         let whole = std::mem::take(&mut w.content.whole);
-        let kept = w
-            .content
-            .picture
-            .take()
-            .filter(|p| p.width == width && p.height == height && !whole);
+        let (kept, discarded) = match w.content.picture.take() {
+            Some(picture) if picture.width == width && picture.height == height && !whole => {
+                (Some(picture), 0)
+            }
+            Some(picture) => (None, picture.pixels.len()),
+            None => (None, 0),
+        };
+        if discarded != 0 {
+            self.release_picture(client, discarded);
+        }
         let (mut picture, area) = match kept {
             Some(p) => (p, view.crop.damage(damage)),
             None => {
-                let p = Picture::new(width, height);
+                let Some(p) = self.allocate_picture(client, width, height) else {
+                    tracing::warn!(
+                        ?client,
+                        width,
+                        height,
+                        "floor: shared-memory picture budget exhausted"
+                    );
+                    buffer.post_error(2u32, "shared-memory picture budget exhausted");
+                    return;
+                };
                 let all = p.whole();
                 (p, all)
             }
         };
         match shm::read_into(buffer, view.crop, area, &mut picture, &mut self.scratch) {
             Ok(()) => {}
-            Err(ReadError::Foreign) => return,
+            Err(ReadError::Foreign) => {
+                self.release_picture(client, picture.pixels.len());
+                return;
+            }
             Err(ReadError::Io(e)) => {
+                self.release_picture(client, picture.pixels.len());
                 tracing::info!("floor server: unreadable buffer ({e}): client disconnected");
                 buffer.post_error(2u32, format!("the buffer cannot be read: {e}"));
                 return;
@@ -2301,6 +2539,7 @@ impl ServerState {
             self.windows[index].content.picture = Some(picture);
             self.windows[index].content.lent = None;
         } else {
+            self.remember_lent_picture(picture.lend, client, window, part, picture.pixels.len());
             self.out.send(FromFloor::Picture {
                 window: id,
                 picture,
@@ -2318,6 +2557,15 @@ impl ServerState {
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
                 let (_id, commit) = self.next_commit(&buffer);
+                let client = self.windows[index].client;
+                let bytes = self.windows[index]
+                    .child_content
+                    .get_mut(&part)
+                    .and_then(|content| content.picture.take())
+                    .map_or(0, |picture| picture.pixels.len());
+                if bytes != 0 {
+                    self.release_picture(client, bytes);
+                }
                 let content = self.windows[index]
                     .child_content
                     .get_mut(&part)
@@ -2325,7 +2573,6 @@ impl ServerState {
                 if let Some(release) = release {
                     signal(content.gpu_release.replace(release));
                 }
-                content.picture = None;
                 content.gpu = Some((buffer, commit));
                 content.dirty = true;
             }
@@ -2353,8 +2600,13 @@ impl ServerState {
             }
             Some(BufferAssignment::Removed) => {
                 signal(release);
-                if let Some(content) = self.windows[index].child_content.get_mut(&part) {
-                    content.unmap();
+                let client = self.windows[index].client;
+                let bytes = self.windows[index]
+                    .child_content
+                    .get_mut(&part)
+                    .map_or(0, PartState::unmap);
+                if bytes != 0 {
+                    self.release_picture(client, bytes);
                 }
             }
             None => signal(release),
@@ -2375,26 +2627,55 @@ impl ServerState {
         let Some(view) = view_of(surface, buffer) else {
             return;
         };
-        let content = self.windows[index]
-            .child_content
-            .get_mut(&part)
-            .expect("child ledger was provisioned from the same tree");
-        let whole = std::mem::take(&mut content.whole);
-        let kept = content.picture.take().filter(|picture| {
-            picture.width == view.crop.width && picture.height == view.crop.height && !whole
-        });
+        let client = self.windows[index].client;
+        let (kept, discarded) = {
+            let content = self.windows[index]
+                .child_content
+                .get_mut(&part)
+                .expect("child ledger was provisioned from the same tree");
+            let whole = std::mem::take(&mut content.whole);
+            match content.picture.take() {
+                Some(picture)
+                    if picture.width == view.crop.width
+                        && picture.height == view.crop.height
+                        && !whole =>
+                {
+                    (Some(picture), 0)
+                }
+                Some(picture) => (None, picture.pixels.len()),
+                None => (None, 0),
+            }
+        };
+        if discarded != 0 {
+            self.release_picture(client, discarded);
+        }
         let (mut picture, area) = match kept {
             Some(picture) => (picture, view.crop.damage(damage)),
             None => {
-                let picture = Picture::new(view.crop.width, view.crop.height);
+                let Some(picture) =
+                    self.allocate_picture(client, view.crop.width, view.crop.height)
+                else {
+                    tracing::warn!(
+                        ?client,
+                        width = view.crop.width,
+                        height = view.crop.height,
+                        "floor: shared-memory picture budget exhausted"
+                    );
+                    buffer.post_error(2u32, "shared-memory picture budget exhausted");
+                    return;
+                };
                 let all = picture.whole();
                 (picture, all)
             }
         };
         match shm::read_into(buffer, view.crop, area, &mut picture, &mut self.scratch) {
             Ok(()) => {}
-            Err(ReadError::Foreign) => return,
+            Err(ReadError::Foreign) => {
+                self.release_picture(client, picture.pixels.len());
+                return;
+            }
             Err(ReadError::Io(e)) => {
+                self.release_picture(client, picture.pixels.len());
                 tracing::info!("floor server: unreadable child buffer ({e}); client disconnected");
                 buffer.post_error(2u32, format!("the buffer cannot be read: {e}"));
                 return;
@@ -2403,6 +2684,10 @@ impl ServerState {
         picture.opaque = view.opaque;
         picture.logical = view.logical;
         picture.changed = picture.changed.union(area);
+        let content = self.windows[index]
+            .child_content
+            .get_mut(&part)
+            .expect("child ledger was provisioned from the same tree");
         content.picture = Some(picture);
         content.dirty = true;
     }
@@ -2567,6 +2852,7 @@ impl CompositorHandler for ServerState {
             if let Some(part_id) = state.surface_parts.remove(&object) {
                 let mut changed_window = None;
                 let mut destroyed_window = None;
+                let mut released = None;
                 for window in &mut state.windows {
                     if window
                         .surface
@@ -2574,14 +2860,23 @@ impl CompositorHandler for ServerState {
                         .is_some_and(|root| root.id() == object)
                     {
                         destroyed_window = Some(window.id);
-                        window.content.unmap();
+                        let mut bytes = window.content.unmap();
                         for (_, mut part) in window.child_content.drain() {
-                            part.unmap();
+                            bytes = bytes.saturating_add(part.unmap());
+                        }
+                        if bytes != 0 {
+                            released = Some((window.client, bytes));
                         }
                     } else if let Some(mut part) = window.child_content.remove(&part_id) {
-                        part.unmap();
+                        let bytes = part.unmap();
+                        if bytes != 0 {
+                            released = Some((window.client, bytes));
+                        }
                         changed_window = Some(window.id);
                     }
+                }
+                if let Some((client, bytes)) = released {
+                    state.release_picture(client, bytes);
                 }
                 if let Some(window) = destroyed_window {
                     state.forget_surface_frame_state(window);
@@ -2742,6 +3037,15 @@ impl ServerState {
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
                 self.pending_surface_frames.remove(&self.windows[index].id);
                 let (number, commit) = self.next_commit(&buffer);
+                let client = self.windows[index].client;
+                let bytes = self.windows[index]
+                    .content
+                    .picture
+                    .take()
+                    .map_or(0, |picture| picture.pixels.len());
+                if bytes != 0 {
+                    self.release_picture(client, bytes);
+                }
                 let w = &mut self.windows[index];
                 w.content.gpu = Some((buffer.clone(), commit));
                 let id = w.id;
@@ -2786,7 +3090,12 @@ impl ServerState {
             Some(BufferAssignment::Removed) => {
                 signal(release);
                 let window = self.windows[index].id;
-                if self.windows[index].unmap() {
+                let client = self.windows[index].client;
+                let (told, bytes) = self.windows[index].unmap();
+                if bytes != 0 {
+                    self.release_picture(client, bytes);
+                }
+                if told {
                     self.forget_surface_frame_state(window);
                     self.out.send(FromFloor::Closed(window));
                 }

@@ -79,6 +79,12 @@ every content item belonging only to the discarded snapshot. A buffer is
 never released merely because its surface disappeared from a later snapshot:
 the old snapshot may still be in a submitted GPU frame.
 
+The Floor treats the returned part ids and frame shape as untrusted. It
+validates them for diagnostics, but reclaims SHM ownership by the server-issued
+picture lending number and DMA-BUF ownership by the window-scoped commit
+number. A malformed return therefore cannot strand a buffer or release a
+different window's buffer.
+
 For direct scanout, a window is eligible only when its complete visible
 surface tree is exactly one opaque root part covering the output. Any child,
 alpha, transform, crop or rounded clip forces normal composition.
