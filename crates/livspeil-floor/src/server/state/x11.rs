@@ -43,24 +43,15 @@ use smithay::wayland::drm_syncobj::DrmSyncPoint;
 /// a desktop's own X server.
 const DISPLAYS: std::ops::RangeInclusive<u32> = 1..=32;
 
-/// Return whether a display's lock owner is still an XWayland process.
+/// Return whether a process named by an X11 lock file still exists.
 ///
 /// X servers normally remove both the lock and socket on exit, but a killed
 /// compositor can leave them behind. Treating their mere existence as an
 /// active server eventually exhausts the small display range. A PID reused
-/// by an unrelated process is kept occupied; only a missing owner, or an
-/// owner whose command line is no longer XWayland, is considered stale.
-fn xwayland_owner_alive(pid: u32) -> bool {
-    let command = Path::new("/proc").join(pid.to_string()).join("cmdline");
-    let Ok(command) = std::fs::read(command) else {
-        return false;
-    };
-    command.split(|byte| *byte == 0).any(|part| {
-        Path::new(std::str::from_utf8(part).unwrap_or(""))
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name == "Xwayland" || name.starts_with("Xwayland-"))
-    })
+/// by an unrelated process is kept occupied too: the lock is authoritative
+/// while its PID exists, regardless of that process's command line.
+fn lock_owner_alive(pid: u32) -> bool {
+    Path::new("/proc").join(pid.to_string()).exists()
 }
 
 fn display_paths(number: u32) -> (PathBuf, PathBuf) {
@@ -70,13 +61,38 @@ fn display_paths(number: u32) -> (PathBuf, PathBuf) {
     )
 }
 
+/// Whether the X11 socket still accepts a connection. A socket without a
+/// listener is a stale filesystem entry; other errors are treated as active
+/// because removing an entry whose state is uncertain is unsafe.
+fn x11_socket_active(socket: &Path) -> bool {
+    match UnixStream::connect(socket) {
+        Ok(_) => true,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            ) =>
+        {
+            false
+        }
+        Err(_) => true,
+    }
+}
+
 /// Check a display and reclaim artifacts left by a dead XWayland owner.
 fn display_taken(number: u32) -> bool {
     let (lock, socket) = display_paths(number);
     let lock_contents = match std::fs::read(&lock) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return socket.exists();
+            if x11_socket_active(&socket) {
+                return true;
+            }
+            if socket.exists() {
+                let _ = std::fs::remove_file(&socket);
+                tracing::info!(x_display = number, "reclaimed stale X11 socket");
+            }
+            return false;
         }
         Err(_) => return true,
     };
@@ -86,13 +102,13 @@ fn display_taken(number: u32) -> bool {
     else {
         return true;
     };
-    if xwayland_owner_alive(pid) {
+    if lock_owner_alive(pid) || x11_socket_active(&socket) {
         return true;
     }
 
-    // Only remove the socket after proving the lock owner is dead. If an
-    // unrelated process reused the PID, xwayland_owner_alive keeps the
-    // display occupied and we never touch its files.
+    // Only remove the socket after proving both the lock owner and listener
+    // are gone. If the PID was reused by an unrelated process, or an active
+    // server has a stale lock, the display remains occupied and untouched.
     if std::fs::remove_file(&lock).is_err() {
         return true;
     }
