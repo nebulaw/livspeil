@@ -50,6 +50,10 @@ pub trait SurfaceSource {
     /// A device was made. Whatever was made on an earlier one is gone.
     fn attach(&mut self, gpu: &SurfaceGpu<'_>);
 
+    /// Reclaim resources for surfaces that disappeared even when no visible
+    /// surface is rendered in this frame. Hosts call this once per frame.
+    fn maintain(&mut self) {}
+
     /// The picture of `request`, rendered now if it is out of date, or
     /// `None` to leave the placeholder. Submit its work on the queue before
     /// returning. The view is as

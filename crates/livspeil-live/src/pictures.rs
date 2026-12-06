@@ -1628,6 +1628,7 @@ impl SurfaceSource for Pictures {
                 self.release_after_gpu(id, commit);
             }
         }
+
         if composed.is_none() {
             self.store.borrow().shown(window, fresh);
         }
@@ -1642,6 +1643,10 @@ impl SurfaceSource for Pictures {
             view: t.view.clone(),
             opaque: t.opaque,
         })
+    }
+
+    fn maintain(&mut self) {
+        self.tidy();
     }
 }
 
