@@ -608,22 +608,27 @@ fn root_of(surface: &WlSurface) -> WlSurface {
 
 /// Snapshot the current painter-order tree and accumulate each surface's
 /// location in root-surface logical coordinates. Called only outside commit
-/// callbacks, after dispatch has released Smithay's tree locks.
+/// callbacks, after dispatch has released Smithay's tree locks. The explicit
+/// work stack keeps client-controlled tree depth off the Rust call stack.
 fn collect_surface_tree(
     surface: &WlSurface,
     offset: (i32, i32),
     tree: &mut Vec<(WlSurface, (i32, i32))>,
 ) {
-    tree.push((surface.clone(), offset));
-    for child in get_children(surface) {
-        let location = with_states(&child, |states| {
-            states
-                .cached_state
-                .get::<SubsurfaceCachedState>()
-                .current()
-                .location
-        });
-        collect_surface_tree(&child, (offset.0 + location.x, offset.1 + location.y), tree);
+    let mut pending = vec![(surface.clone(), offset)];
+    while let Some((surface, offset)) = pending.pop() {
+        tree.push((surface.clone(), offset));
+        let children = get_children(&surface);
+        for child in children.into_iter().rev() {
+            let location = with_states(&child, |states| {
+                states
+                    .cached_state
+                    .get::<SubsurfaceCachedState>()
+                    .current()
+                    .location
+            });
+            pending.push((child, (offset.0 + location.x, offset.1 + location.y)));
+        }
     }
 }
 

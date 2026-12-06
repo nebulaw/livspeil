@@ -392,6 +392,33 @@ fn n02b_b_nested_subsurface_offsets_accumulate_in_painter_order() {
 }
 
 #[test]
+fn n02b_g_deep_subsurface_trees_do_not_use_the_call_stack() {
+    const DEPTH: i32 = 128;
+
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.show(window, 1);
+
+    let mut parent = fx
+        .client
+        .create_subsurface(&qh, (1, 2))
+        .expect("wl_subcompositor");
+    for _ in 1..DEPTH {
+        parent = fx
+            .client
+            .create_subsurface_of(&qh, &parent, (1, 2))
+            .expect("wl_subcompositor");
+    }
+    fx.client.draw_subsurface(&parent, &qh, (8, 8), 180);
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 2);
+    assert_eq!(frame.parts[1].offset, (1, 2));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+#[test]
 fn n02b_c_mixed_shm_and_dmabuf_parts_share_one_frame_lifetime() {
     let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
     let window = fx.opened();
