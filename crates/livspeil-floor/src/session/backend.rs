@@ -14,6 +14,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use smithay::backend::allocator::dmabuf::{Dmabuf, DmabufFlags};
 use smithay::backend::allocator::format::get_opaque;
@@ -101,6 +102,13 @@ pub struct SessionOutput {
     thread: Option<JoinHandle<()>>,
 }
 
+/// Maximum time the session worker may take to publish its startup result.
+///
+/// Seat acquisition and DRM discovery happen before the worker enters its
+/// event loop. A failed or wedged backend must not leave Live blocked forever
+/// waiting for readiness.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Sends messages to the session's screen. Cheap to clone, usable from
 /// any thread (a GPU callback); a message after it stopped is dropped.
 #[derive(Clone, Debug)]
@@ -139,7 +147,7 @@ impl SessionOutput {
             .name("livspeil-session".to_owned())
             .spawn(move || run(&options, outbox, channel, &ready_tx))
             .map_err(|e| ctx("session thread", e))?;
-        match ready_rx.recv() {
+        match ready_rx.recv_timeout(STARTUP_TIMEOUT) {
             Ok(Ok(())) => Ok((
                 SessionOutput {
                     sender: SessionSender(sender),
@@ -151,7 +159,13 @@ impl SessionOutput {
                 let _ = thread.join();
                 Err(e)
             }
-            Err(_) => {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let _ = sender.send(ToSession::Shutdown);
+                Err(SessionError(format!(
+                    "the session did not start within {STARTUP_TIMEOUT:?}"
+                )))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
                 let _ = thread.join();
                 Err(SessionError("the session stopped while starting".into()))
             }

@@ -102,6 +102,7 @@ mod surface_frame;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use smithay::reexports::calloop;
 
@@ -119,6 +120,13 @@ pub const MAX_SHM_BYTES: usize = 1 << 30;
 
 /// Maximum shared-memory picture storage charged to one client.
 pub const MAX_SHM_BYTES_PER_CLIENT: usize = 512 << 20;
+
+/// Maximum time a server worker may take to publish its startup result.
+///
+/// Startup includes creating the calloop/display state and, when listening,
+/// creating the Wayland socket. A backend that cannot complete that work must
+/// return an error to its caller instead of leaving the caller blocked forever.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A toplevel window of a client, numbered by the server from 1. A window
 /// that is unmapped and mapped again keeps its number.
@@ -615,13 +623,19 @@ impl Server {
             .name("livspeil-floor".to_owned())
             .spawn(move || state::run(options, outbox, channel, &ready_tx))
             .map_err(|e| ServerError(format!("server thread: {e}")))?;
-        let socket = match ready_rx.recv() {
+        let socket = match ready_rx.recv_timeout(STARTUP_TIMEOUT) {
             Ok(Ok(socket)) => socket,
             Ok(Err(e)) => {
                 let _ = thread.join();
                 return Err(e);
             }
-            Err(_) => {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let _ = sender.send(ToFloor::Shutdown);
+                return Err(ServerError(format!(
+                    "the server did not start within {STARTUP_TIMEOUT:?}"
+                )));
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
                 let _ = thread.join();
                 return Err(ServerError("the server stopped while starting".to_owned()));
             }
