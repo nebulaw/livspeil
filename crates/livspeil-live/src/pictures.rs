@@ -256,6 +256,12 @@ pub struct Counts {
     pub released: u64,
     /// GPU buffers that could not be imported.
     pub refused: u64,
+    /// Complete surface frames successfully composed through the GPU path.
+    pub gpu_compositions: u64,
+    /// Complete surface frames successfully composed through the SHM path.
+    pub shm_compositions: u64,
+    /// Complete surface frames whose composition failed.
+    pub composition_failures: u64,
 }
 
 /// The pictures of Wayland windows lent by the Floor, until the host
@@ -1962,20 +1968,32 @@ impl SurfaceSource for Pictures {
         let composed = if let Some(frame) = frame {
             frame_returned = true;
             if self.frame_requires_gpu(window, &frame) {
-                if let Err(error) = self.compose_gpu_frame(window, &frame) {
-                    tracing::warn!(
-                        window = window.0,
-                        generation = frame.generation,
-                        error = ?error,
-                        "surface frame GPU composition failed"
-                    );
+                match self.compose_gpu_frame(window, &frame) {
+                    Ok(()) => self.store.borrow_mut().counts.gpu_compositions += 1,
+                    Err(error) => {
+                        self.store.borrow_mut().counts.composition_failures += 1;
+                        tracing::warn!(
+                            window = window.0,
+                            generation = frame.generation,
+                            error = ?error,
+                            "surface frame GPU composition failed"
+                        );
+                    }
                 }
                 self.store.borrow().shown_frame_after_gpu(window, frame);
                 None
             } else {
-                let composed = match self.store.borrow_mut().compose_shm_frame(window, &frame) {
-                    Ok(picture) => Some(picture),
+                let composition = {
+                    let mut store = self.store.borrow_mut();
+                    store.compose_shm_frame(window, &frame)
+                };
+                let composed = match composition {
+                    Ok(picture) => {
+                        self.store.borrow_mut().counts.shm_compositions += 1;
+                        Some(picture)
+                    }
                     Err(error) => {
+                        self.store.borrow_mut().counts.composition_failures += 1;
                         tracing::warn!(
                             window = window.0,
                             generation = frame.generation,

@@ -367,6 +367,12 @@ pub struct Counts {
     pub released: u64,
     /// GPU buffers that could not be imported.
     pub refused: u64,
+    /// Complete surface frames successfully composed through the GPU path.
+    pub gpu_compositions: u64,
+    /// Complete surface frames successfully composed through the SHM path.
+    pub shm_compositions: u64,
+    /// Complete surface frames whose composition failed.
+    pub composition_failures: u64,
 }
 
 /// Draws the pictures of Wayland windows for the host.
