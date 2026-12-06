@@ -82,8 +82,9 @@ Source read at tag `v0.57.2` (the version installed here).
 3. **Live's GPU fence in the release point**: export the fence of the GPU
    work that read a buffer into its release point, instead of signalling
    it from the CPU once that work is done (D92).
-4. In `--session`: output damage, direct scanout of a full-screen window,
-   VRR, tearing control.
+4. In `--session`: tearing control and further output features. Output
+   damage, direct scanout of a full-screen window and VRR are implemented;
+   real-seat acceptance remains owner validation.
 
 Done: **explicit sync (N2b, D92)**, `linux-drm-syncobj-v1` in the Floor
 (Smithay's `drm_syncobj`): a commit waits on its acquire point, and its

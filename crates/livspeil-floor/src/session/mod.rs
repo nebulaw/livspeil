@@ -81,8 +81,9 @@
 //! Live wants it after a console switch.
 //!
 //! Not done (later, the hub's desktop plan): hotplug and a second
-//! monitor, the driver told the damage, gamma; touch screens, tablets'
-//! pens and gestures.
+//! monitor, tearing control and gamma; touch screens, tablets' pens and
+//! gestures. Output damage, direct scanout and fullscreen VRR are implemented;
+//! real-seat acceptance remains owner validation.
 
 #[cfg(feature = "session")]
 mod backend;
