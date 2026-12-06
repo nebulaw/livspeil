@@ -258,6 +258,9 @@ impl Spawned {
             }
         }
         cmd.env("WAYLAND_DISPLAY", socket)
+            .env("XDG_SESSION_TYPE", "wayland")
+            .env("XDG_CURRENT_DESKTOP", "Livspeil")
+            .env("XDG_SESSION_DESKTOP", "livspeil")
             .env("WAYLAND_DEBUG", "client")
             .envs(extra.iter().copied())
             .stdin(Stdio::null())
@@ -394,20 +397,25 @@ fn probe(name: &str, program: &str, args: &[&str], extra: &[(&str, &str)]) {
         eprintln!("SKIPPING {name}: {program} is not installed");
         return;
     };
+    let parent = std::env::var("WAYLAND_DISPLAY").ok();
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR");
+    let parent_active = parent.as_ref().is_some_and(|display| {
+        std::os::unix::net::UnixStream::connect(Path::new(&runtime).join(display)).is_ok()
+    });
     let Some(mut fx) = Fx::new() else {
         eprintln!("SKIPPING {name}: no GPU that imports DMA-BUFs");
         return;
     };
     let socket = fx.nested.socket_name().expect("listening").to_owned();
     // The app may only ever see this server's socket.
-    let parent = std::env::var("WAYLAND_DISPLAY").ok();
-    assert_ne!(
-        parent.as_deref(),
-        Some(socket.as_str()),
-        "not the desktop's"
-    );
+    if parent_active {
+        assert_ne!(
+            parent.as_deref(),
+            Some(socket.as_str()),
+            "not the desktop's"
+        );
+    }
     assert!(socket.starts_with("wayland-") && !socket.contains('/'));
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR");
     assert!(
         Path::new(&runtime).join(&socket).exists(),
         "the server's socket is there"
