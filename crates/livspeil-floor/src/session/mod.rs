@@ -212,6 +212,11 @@ pub const MAX_DAMAGE_RECTS: usize = 64;
 /// unbounded search.
 pub const MAX_TARGET_LAYOUTS: usize = 4096;
 
+/// Maximum number of formats or modifier records accepted from one DRM
+/// `IN_FORMATS` description. Kernel metadata is trusted by the driver, but a
+/// malformed blob must still have a bounded parsing cost at this boundary.
+const MAX_LAYOUT_RECORDS: usize = 4096;
+
 /// What Live tells the Floor about the screen.
 #[derive(Debug)]
 pub enum ToSession {
@@ -388,6 +393,7 @@ pub const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 /// they share nothing.
 #[must_use]
 pub fn choose_layouts(plane: &[(u32, u64)], targets: &[(u32, u64)]) -> Vec<Candidate> {
+    let plane = &plane[..plane.len().min(MAX_LAYOUT_RECORDS)];
     let targets = &targets[..targets.len().min(MAX_TARGET_LAYOUTS)];
     FORMATS
         .iter()
@@ -429,6 +435,14 @@ pub fn parse_in_formats(blob: &[u8]) -> Option<Vec<(u32, u64)>> {
     let formats_offset = usize::try_from(u32_at(12)?).ok()?;
     let count_modifiers = usize::try_from(u32_at(16)?).ok()?;
     let modifiers_offset = usize::try_from(u32_at(20)?).ok()?;
+    if count_formats > MAX_LAYOUT_RECORDS || count_modifiers > MAX_LAYOUT_RECORDS {
+        return None;
+    }
+    let formats_end = formats_offset.checked_add(count_formats.checked_mul(4)?)?;
+    let modifiers_end = modifiers_offset.checked_add(count_modifiers.checked_mul(24)?)?;
+    if formats_end > blob.len() || modifiers_end > blob.len() {
+        return None;
+    }
     let mut formats = Vec::with_capacity(count_formats.min(256));
     for i in 0..count_formats {
         formats.push(u32_at(formats_offset.checked_add(i.checked_mul(4)?)?)?);
@@ -439,8 +453,8 @@ pub fn parse_in_formats(blob: &[u8]) -> Option<Vec<(u32, u64)>> {
         // `offset`), u32 offset, u32 pad, u64 modifier.
         let at = modifiers_offset.checked_add(i.checked_mul(24)?)?;
         let bits = u64_at(at)?;
-        let offset = usize::try_from(u32_at(at + 8)?).ok()?;
-        let modifier = u64_at(at + 16)?;
+        let offset = usize::try_from(u32_at(at.checked_add(8)?)?).ok()?;
+        let modifier = u64_at(at.checked_add(16)?)?;
         for bit in 0..64 {
             if bits & (1 << bit) != 0 {
                 let format = *formats.get(offset.checked_add(bit)?)?;
@@ -898,6 +912,31 @@ mod tests {
         let mut targets = vec![(ARGB8888, NV); MAX_TARGET_LAYOUTS];
         targets.push((XRGB8888, NV));
         assert!(choose_layouts(&plane, &targets).is_empty());
+    }
+
+    #[test]
+    fn drm_layout_metadata_counts_are_bounded_before_parsing() {
+        let mut blob = vec![0u8; 24];
+        blob[..4].copy_from_slice(&1u32.to_ne_bytes());
+        blob[8..12].copy_from_slice(&((MAX_LAYOUT_RECORDS + 1) as u32).to_ne_bytes());
+        blob[12..16].copy_from_slice(&24u32.to_ne_bytes());
+        blob[16..20].copy_from_slice(&0u32.to_ne_bytes());
+        assert_eq!(parse_in_formats(&blob), None);
+
+        let mut blob = vec![0u8; 24];
+        blob[..4].copy_from_slice(&1u32.to_ne_bytes());
+        blob[8..12].copy_from_slice(&0u32.to_ne_bytes());
+        blob[16..20].copy_from_slice(&((MAX_LAYOUT_RECORDS + 1) as u32).to_ne_bytes());
+        blob[20..24].copy_from_slice(&24u32.to_ne_bytes());
+        assert_eq!(parse_in_formats(&blob), None);
+    }
+
+    #[test]
+    fn plane_layout_matching_is_bounded_before_searching() {
+        const NV: u64 = 0x0300_0000_0060_6015;
+        let mut plane = vec![(ARGB8888, NV); MAX_LAYOUT_RECORDS];
+        plane.push((XRGB8888, NV));
+        assert!(choose_layouts(&plane, &[(XRGB8888, NV)]).is_empty());
     }
 
     /// An `IN_FORMATS` blob: a header, the formats, the modifiers.
