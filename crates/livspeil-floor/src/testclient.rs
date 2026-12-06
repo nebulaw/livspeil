@@ -652,6 +652,16 @@ impl TestClient {
         self.create_subsurface_of(qh, &parent, offset)
     }
 
+    /// Create one synchronized SHM subsurface below the test window.
+    pub fn create_synchronized_subsurface(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        offset: (i32, i32),
+    ) -> Option<wl_surface::WlSurface> {
+        let parent = self.window.wl_surface().clone();
+        self.create_synchronized_subsurface_of(qh, &parent, offset)
+    }
+
     /// Create one desynchronized SHM subsurface below `parent`.
     pub fn create_subsurface_of(
         &mut self,
@@ -659,11 +669,33 @@ impl TestClient {
         parent: &wl_surface::WlSurface,
         offset: (i32, i32),
     ) -> Option<wl_surface::WlSurface> {
+        self.create_subsurface_of_mode(qh, parent, offset, true)
+    }
+
+    /// Create one synchronized SHM subsurface below `parent`.
+    pub fn create_synchronized_subsurface_of(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        parent: &wl_surface::WlSurface,
+        offset: (i32, i32),
+    ) -> Option<wl_surface::WlSurface> {
+        self.create_subsurface_of_mode(qh, parent, offset, false)
+    }
+
+    fn create_subsurface_of_mode(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        parent: &wl_surface::WlSurface,
+        offset: (i32, i32),
+        desynchronized: bool,
+    ) -> Option<wl_surface::WlSurface> {
         let manager = self.subcompositor.as_ref()?;
         let child = self.compositor.create_surface(qh);
         let subsurface = manager.get_subsurface(&child, parent, qh, ());
         subsurface.set_position(offset.0, offset.1);
-        subsurface.set_desync();
+        if desynchronized {
+            subsurface.set_desync();
+        }
         self.subsurfaces.push((child.clone(), subsurface));
         Some(child)
     }
