@@ -1759,6 +1759,36 @@ fn n46_a_viewport_gives_the_logical_size_at_a_fractional_scale() {
 }
 
 #[test]
+fn n46_b_fractional_output_scale_preserves_tree_geometry_in_logical_pixels() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    fx.show(window, 1);
+
+    fx.server.send(ToFloor::Output {
+        width: 1280,
+        height: 800,
+        scale: 1.5,
+    });
+    fx.until(|client| client.fraction_told == Some(180) && client.scale_told == 2);
+
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (120, 80), 220);
+    let frame = fx.take_frame(window);
+
+    assert_eq!(frame.parts.len(), 2);
+    assert_eq!(frame.parts[0].offset, (0, 0));
+    assert_eq!(frame.parts[0].layout.logical, (480, 300));
+    assert_eq!(frame.parts[1].offset, (24, 18));
+    assert_eq!(frame.parts[1].layout.logical, (120, 80));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+#[test]
 fn n47_only_the_picture_lent_last_ends_the_lending() {
     let mut fx = fx();
     let window = fx.opened();
