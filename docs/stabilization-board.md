@@ -139,6 +139,23 @@ observable pixels/events, not merely reproduce the implementation's helper
 formulas. Do not mark the browser/video issues fixed until their acceptance
 cases pass.
 
+## Architecture audit
+
+- Keep Floor as owner of protocol, DRM and buffer lifetimes; Live owns scene
+  composition; Desk owns typed desktop policy. Keep VT restoration explicit
+  and validate against the connector actually reacquired, following the
+  lifecycle illustrated by [Aquamarine's `DRM.cpp`](https://github.com/hyprwm/aquamarine/blob/main/src/backend/drm/DRM.cpp).
+- If hardware cursor setup fails, safely disable or retire that cursor plane
+  before software composition uses the cursor image; never let hardware and
+  software cursors race. Associate presentation feedback with the exact
+  submitted generation, as Floor's `Shown` path now does. The event/message
+  separation in [bspwm `events.c`](https://github.com/baskerville/bspwm/blob/master/src/events.c)
+  and [`messages.c`](https://github.com/baskerville/bspwm/blob/master/src/messages.c)
+  is a useful reference for keeping event handling and typed commands distinct.
+- Measure one linear scene-ownership path before optimizing parallel paths.
+  Record p95/p99 latency and workload/hardware context; no hardware performance
+  claim is supported until comparable measurements exist.
+
 ## Validation recorded during this review
 
 - N34b reproduced the stale layout size before the change. The regression
