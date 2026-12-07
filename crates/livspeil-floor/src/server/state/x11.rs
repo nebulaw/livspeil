@@ -128,8 +128,9 @@ fn display_taken_at(root: &Path, number: u32) -> bool {
 }
 
 /// Return the PID recorded for a private XWayland display, if it is a valid
-/// positive process identifier.
-fn display_pid(number: u32) -> Option<Pid> {
+/// positive process identifier. Smithay writes the compositor PID here; the
+/// actual XWayland child is located from that owner below.
+fn display_owner_pid(number: u32) -> Option<Pid> {
     let (lock, _) = display_paths_at(Path::new("/tmp"), number);
     let raw = std::fs::read_to_string(lock)
         .ok()?
@@ -137,6 +138,45 @@ fn display_pid(number: u32) -> Option<Pid> {
         .parse::<i32>()
         .ok()?;
     Pid::from_raw(raw)
+}
+
+/// Read a process's direct parent from procfs.
+fn process_parent(pid: Pid) -> Option<Pid> {
+    let status = std::fs::read_to_string(format!("/proc/{}/status", pid.as_raw_pid())).ok()?;
+    let raw = status
+        .lines()
+        .find_map(|line| line.strip_prefix("PPid:"))?
+        .trim()
+        .parse::<i32>()
+        .ok()?;
+    Pid::from_raw(raw)
+}
+
+/// Whether `pid` is the exact XWayland process for `number`.
+fn is_xwayland(pid: Pid, number: u32) -> bool {
+    let cmdline = std::fs::read(format!("/proc/{}/cmdline", pid.as_raw_pid())).unwrap_or_default();
+    let expected_display = format!(":{number}").into_bytes();
+    cmdline
+        .split(|byte| *byte == 0)
+        .any(|arg| arg == b"Xwayland" || arg.ends_with(b"/Xwayland"))
+        && cmdline
+            .split(|byte| *byte == 0)
+            .any(|arg| arg == expected_display.as_slice())
+}
+
+/// Locate the XWayland child Smithay started for `owner`.
+fn private_xwayland_pid(owner: Pid, number: u32) -> Option<Pid> {
+    if is_xwayland(owner, number) {
+        return Some(owner);
+    }
+    let owner_number = owner.as_raw_pid();
+    let entries = std::fs::read_dir("/proc").ok()?;
+    entries.flatten().find_map(|entry| {
+        let pid = Pid::from_raw(entry.file_name().to_str()?.parse::<i32>().ok()?)?;
+        (process_parent(pid).is_some_and(|parent| parent.as_raw_pid() == owner_number)
+            && is_xwayland(pid, number))
+        .then_some(pid)
+    })
 }
 
 /// Stop the XWayland process owned by a private display.
@@ -149,7 +189,10 @@ fn display_pid(number: u32) -> Option<Pid> {
 /// process. This is intentionally best-effort: the server is already
 /// shutting down, and an unavailable pidfd leaves the unknown process alone.
 pub(super) fn stop_private_xwayland(number: u32) {
-    let Some(pid) = display_pid(number) else {
+    let Some(owner) = display_owner_pid(number) else {
+        return;
+    };
+    let Some(pid) = private_xwayland_pid(owner, number) else {
         return;
     };
     let Ok(pidfd) = pidfd_open(pid, PidfdFlags::empty()) else {
@@ -157,18 +200,6 @@ pub(super) fn stop_private_xwayland(number: u32) {
         return;
     };
     let pid_number = pid.as_raw_pid();
-    let cmdline = std::fs::read(format!("/proc/{pid_number}/cmdline")).unwrap_or_default();
-    let expected_display = format!(":{number}").into_bytes();
-    let owned = cmdline
-        .split(|byte| *byte == 0)
-        .any(|arg| arg == b"Xwayland" || arg.ends_with(b"/Xwayland"))
-        && cmdline
-            .split(|byte| *byte == 0)
-            .any(|arg| arg == expected_display.as_slice());
-    if !owned {
-        return;
-    }
-
     if pidfd_send_signal(&pidfd, Signal::TERM).is_err() {
         return;
     }
