@@ -1213,6 +1213,12 @@ impl Output {
                 if let Some(input) = &mut self.input {
                     input.suspend();
                 }
+                // Drop the remembered position so a later resume must
+                // receive a fresh CursorAt before showing the plane.
+                if let Some(cursor) = self.cursor.as_mut() {
+                    cursor.at = None;
+                    self.cursor_changed();
+                }
                 self.drm.pause();
                 let steps = self
                     .screen
