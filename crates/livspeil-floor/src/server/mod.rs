@@ -572,9 +572,10 @@ pub struct ServerOptions {
     pub listen: bool,
     /// Start a private XWayland server when Live requests it.
     pub xwayland: bool,
-    /// Advertise `wp_presentation` and accept physical vblank reports from
-    /// the session host. Nested mode leaves this disabled because a winit
-    /// draw completion is not a display-present timestamp.
+    /// Enable the experimental `wp_presentation` path and accept physical
+    /// vblank reports from the session host. Production hosts currently keep
+    /// this disabled until retained-content and pause/resume paths carry
+    /// exact output identity.
     pub presentation: bool,
 }
 
