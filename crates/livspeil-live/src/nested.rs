@@ -163,8 +163,7 @@ impl Children {
         socket: &str,
         display: Option<u32>,
     ) -> std::io::Result<()> {
-        let mut command = std::process::Command::new("sh");
-        command.arg("-c").arg(cmd);
+        let mut command = shell_command(cmd);
         client_environment(&mut command, socket, display);
         let child = command.spawn()?;
         self.0.borrow_mut().0.push(child);
@@ -204,6 +203,14 @@ impl Children {
         running.push(child);
         Ok(())
     }
+}
+
+/// Build a shell command without allowing a command beginning with `-` to be
+/// parsed as another shell option. The argument after `-c` supplies `$0`.
+fn shell_command(cmd: &str) -> std::process::Command {
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", "--", cmd]);
+    command
 }
 
 impl Drop for Running {
@@ -1087,7 +1094,7 @@ mod tests {
     use std::ffi::OsStr;
     use std::process::Command;
 
-    use super::client_environment;
+    use super::{client_environment, shell_command};
 
     fn env(command: &Command, name: &str) -> Option<String> {
         command
@@ -1128,5 +1135,19 @@ mod tests {
 
         client_environment(&mut command, "wayland-42", Some(7));
         assert_eq!(env(&command, "DISPLAY").as_deref(), Some(":7"));
+    }
+
+    #[test]
+    fn shell_command_keeps_a_leading_dash_in_the_script() {
+        let command = shell_command("--not-a-shell-option");
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(
+            args,
+            [
+                OsStr::new("-c"),
+                OsStr::new("--"),
+                OsStr::new("--not-a-shell-option")
+            ]
+        );
     }
 }
