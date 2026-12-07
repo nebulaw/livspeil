@@ -151,14 +151,21 @@ impl Children {
     /// Start `cmd` through `sh -c` with `WAYLAND_DISPLAY` set (and `DISPLAY`
     /// removed so X11 apps do not leak into the host).
     pub fn spawn(&mut self, cmd: &str, socket_name: &str) {
-        let mut command = Command::new("sh");
-        command.arg("-c").arg(cmd);
+        let mut command = shell_command(cmd);
         client_environment(&mut command, socket_name);
         match command.spawn() {
             Ok(c) => self.0.push(c),
             Err(err) => tracing::warn!("cannot start {cmd:?}: {err}"),
         }
     }
+}
+
+/// Build a shell command without allowing a command beginning with `-` to be
+/// parsed as another shell option. The argument after `-c` supplies `$0`.
+fn shell_command(cmd: &str) -> Command {
+    let mut command = Command::new("sh");
+    command.args(["-c", "--", cmd]);
+    command
 }
 
 impl Drop for Children {
@@ -175,7 +182,7 @@ mod tests {
     use std::ffi::{OsStr, OsString};
     use std::process::Command;
 
-    use super::client_environment;
+    use super::{client_environment, shell_command};
 
     fn value(command: &Command, name: &str) -> Option<OsString> {
         command
@@ -204,5 +211,19 @@ mod tests {
         );
         assert_eq!(value(&command, "WAYLAND_SOCKET"), None);
         assert_eq!(value(&command, "DISPLAY"), None);
+    }
+
+    #[test]
+    fn shell_command_keeps_a_leading_dash_in_the_script() {
+        let command = shell_command("--not-a-shell-option");
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(
+            args,
+            [
+                OsStr::new("-c"),
+                OsStr::new("--"),
+                OsStr::new("--not-a-shell-option")
+            ]
+        );
     }
 }
