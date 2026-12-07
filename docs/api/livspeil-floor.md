@@ -1188,6 +1188,8 @@ pub struct ServerOptions {
     pub scale: f64,
     /// Listen on a socket in `XDG_RUNTIME_DIR` (`wayland-N`).
     pub listen: bool,
+    /// Start a private XWayland server when Live requests it.
+    pub xwayland: bool,
 }
 // impl Default
 

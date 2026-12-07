@@ -49,6 +49,7 @@ fn server() -> (Server, Receiver<FromFloor>) {
             output: (1280, 800),
             scale: 1.0,
             listen: false,
+            xwayland: true,
         },
         || {},
     )

@@ -311,10 +311,15 @@ impl KeyboardTarget<ServerState> for Focus {
 pub(super) struct Xwayland {
     /// Its client key: every X11 window is its.
     pub(super) key: ClientKey,
-    /// Its Wayland client.
-    client: Client,
     /// The window manager, once XWayland is ready.
+    ///
+    /// This field deliberately precedes `client`: Rust drops fields in
+    /// declaration order, and the WM must release its X11 connection before
+    /// the Wayland client is disconnected. Reversing this order can leave
+    /// XWayland alive while the Floor server is shutting down.
     wm: Option<X11Wm>,
+    /// Its Wayland client. Dropped after the WM above.
+    client: Client,
 }
 
 /// A buffer an XWayland surface committed before it was associated with

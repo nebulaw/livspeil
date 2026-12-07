@@ -141,6 +141,11 @@ linear DMA-BUF imported reads back its pixels, a tiled one imports, and
 GBM buffers go from a client through the Floor into Live's picture
 source and back (N36). Explicit sync was checked with timelines made
 on the render node by the tests (N55 to N59), not with a real driver's.
-Real-client probes cover startup, commits and cleanup for Foot, Alacritty
-and vkcube. They do not check browser/video pixels, smooth presentation, or
-general implicit/explicit synchronization correctness across drivers.
+Real-client probes cover startup, commits and cleanup for Foot, Alacritty,
+vkcube and native Firefox on the NVIDIA test device. Native probes can
+explicitly disable the private XWayland capability so their teardown does
+not share an unrelated X11 server lifetime; production startup keeps the
+capability enabled. The dedicated Firefox XWayland probe still has a client
+startup failure before the first surface commit. These probes do not check
+browser/video pixels, smooth presentation, or general implicit/explicit
+synchronization correctness across drivers.

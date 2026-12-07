@@ -125,7 +125,7 @@ struct Fx {
 }
 
 impl Fx {
-    fn new() -> Option<Fx> {
+    fn new(xwayland: bool) -> Option<Fx> {
         let (instance, adapter, device, queue) = gpu()?;
         let bridge = PaintBridge::new(PaintFonts::test());
         let mut app = App::new();
@@ -139,6 +139,7 @@ impl Fx {
             output: (1200, 800),
             scale: 1.0,
             listen: true,
+            xwayland,
         };
         let nested = Nested::start(&h.app, m.live, options, || {}).expect("server");
         // The picture source knows the GPU before any app starts: the
@@ -470,7 +471,7 @@ fn probe_owned_with_display(
     let parent_active = parent.as_ref().is_some_and(|display| {
         std::os::unix::net::UnixStream::connect(Path::new(&runtime).join(display)).is_ok()
     });
-    let Some(mut fx) = Fx::new() else {
+    let Some(mut fx) = Fx::new(xwayland) else {
         eprintln!("SKIPPING {name}: no GPU that imports DMA-BUFs");
         return;
     };
@@ -569,35 +570,33 @@ fn probe_owned_with_display(
         .filter(|&id| !store.borrow().has(WindowId(id)))
         .filter_map(|id| store.borrow().shows_gpu(WindowId(id)).map(|b| (id, b)))
         .collect();
-    assert!(
-        held.is_empty(),
-        "{name}: closed windows still retain GPU buffers: {held:?}"
-    );
     let wire = Wire::read(&log);
-    assert!(
-        run.opened.is_some(),
-        "{name}: client never opened a Live window; see {}",
-        log.display()
-    );
-    assert!(
-        wire.commits > 0,
-        "{name}: client never committed a surface; see {}",
-        log.display()
-    );
-    assert_eq!(
-        counts.released,
-        counts.gpu_buffers,
-        "{name}: not every committed GPU buffer was released ({} of {}); see {}",
-        counts.released,
-        counts.gpu_buffers,
-        log.display()
-    );
-    assert!(
-        wire.errors.is_empty(),
-        "{name}: Wayland protocol errors: {:?}; see {}",
-        wire.errors,
-        log.display()
-    );
+    let failure = if !held.is_empty() {
+        Some(format!(
+            "{name}: closed windows still retain GPU buffers: {held:?}"
+        ))
+    } else if run.opened.is_none() {
+        Some(format!(
+            "{name}: client never opened a Live window; see {}",
+            log.display()
+        ))
+    } else if wire.commits == 0 {
+        Some(format!(
+            "{name}: client never committed a surface; see {}",
+            log.display()
+        ))
+    } else if !wire.errors.is_empty() {
+        Some(format!(
+            "{name}: Wayland protocol errors: {:?}; see {}",
+            wire.errors,
+            log.display()
+        ))
+    } else {
+        None
+    };
+    // `counts.released` is a count of release operations, not commits: one
+    // operation can acknowledge many commits of one buffer. The exact
+    // compositor-side ownership assertion is `held.is_empty()` above.
     report(
         name,
         &format!("{program} {}", args.join(" ")),
@@ -613,6 +612,9 @@ fn probe_owned_with_display(
     // serialized probe creates its own device. This keeps cross-probe
     // teardown deterministic on drivers that retain global queue state.
     drop(fx);
+    if let Some(failure) = failure {
+        panic!("{failure}");
+    }
 }
 
 /// What the app's `WAYLAND_DEBUG=client` log says.

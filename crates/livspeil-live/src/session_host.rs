@@ -427,6 +427,7 @@ pub fn run<R: SceneRenderer>(
         output: (size.0 as i32, size.1 as i32),
         scale: 1.0,
         listen: true,
+        xwayland: true,
     };
     let app_wake = wake_tx.clone();
     let (mut nested, _children) = serve(&app, mounted, server, spawn, move || {

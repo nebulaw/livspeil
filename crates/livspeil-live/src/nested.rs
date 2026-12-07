@@ -65,7 +65,7 @@ pub struct Children(Rc<RefCell<Running>>);
 pub type XDisplay = Rc<Cell<Option<u32>>>;
 
 #[derive(Clone, Debug)]
-struct LaunchGate(Rc<RefCell<LaunchGateState>>);
+pub(crate) struct LaunchGate(Rc<RefCell<LaunchGateState>>);
 
 #[derive(Debug)]
 struct LaunchGateState {
@@ -100,7 +100,7 @@ impl LaunchGate {
             .spawn_args_with_display(argv, &socket, display)
     }
 
-    fn resolve(&self, display: Option<u32>) {
+    pub(crate) fn resolve(&self, display: Option<u32>) {
         let (socket, children, pending) = {
             let mut state = self.0.borrow_mut();
             state.resolved = true;
@@ -241,7 +241,6 @@ pub struct Nested {
     store: Rc<RefCell<Store>>,
     pointer: Rc<PointerState>,
     xdisplay: XDisplay,
-    launch_gate: Option<LaunchGate>,
     output: (i32, i32),
     scale: f32,
     stopped: bool,
@@ -314,10 +313,12 @@ impl Nested {
             routes: HashMap::new(),
             owners: HashMap::new(),
             overlays: HashMap::new(),
-            store: Rc::new(RefCell::new(Store::new(floor.clone()))),
+            store: Rc::new(RefCell::new(Store::with_xwayland(
+                floor.clone(),
+                options.xwayland,
+            ))),
             pointer: Rc::new(PointerState::new(floor)),
             xdisplay: Rc::new(Cell::new(None)),
-            launch_gate: None,
             output: options.output,
             scale: options.scale as f32,
             stopped: false,
@@ -338,7 +339,7 @@ impl Nested {
     }
 
     fn set_launch_gate(&mut self, gate: LaunchGate) {
-        self.launch_gate = Some(gate);
+        self.store.borrow_mut().set_ready_gate(gate);
     }
 
     /// The display number of the XWayland instance owned by this nested
@@ -499,9 +500,6 @@ impl Nested {
                 let display = result.ok();
                 self.xdisplay.set(display);
                 self.store.borrow_mut().xwayland_ready(display);
-                if let Some(gate) = &self.launch_gate {
-                    gate.resolve(display);
-                }
             }
             FromFloor::Closed(window) => {
                 self.store.borrow_mut().remove(window);
