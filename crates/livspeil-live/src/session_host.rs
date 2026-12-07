@@ -41,6 +41,7 @@
 //! buffers with no copy, explicit sync) are drawn into each frame.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -69,6 +70,13 @@ use crate::session_input::SessionInput;
 /// How many frames of damage are kept: more than buffers, so a buffer
 /// left out for a frame or two is still drawn in part.
 const DAMAGE_FRAMES: usize = 8;
+
+static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_session_id() -> u64 {
+    (u64::from(std::process::id()) << 32)
+        | (NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed) & u64::from(u32::MAX))
+}
 
 /// How long the host sleeps at most when nothing needs drawing.
 const IDLE: Duration = Duration::from_millis(500);
@@ -174,11 +182,12 @@ impl InputLatency {
         }
     }
 
-    fn log(&self) {
+    fn log(&self, session_id: u64) {
         let Some((p50, p95, p99, max)) = self.summary() else {
             return;
         };
         tracing::info!(
+            session_id,
             samples = self.samples.len(),
             events = self.total,
             ring_replacements = self.dropped,
@@ -233,8 +242,9 @@ impl VblankStats {
         self.shown = self.shown.saturating_add(1);
     }
 
-    fn log(&self) {
+    fn log(&self, session_id: u64) {
         tracing::info!(
+            session_id,
             screen = self.screen,
             shown = self.shown,
             missed_vblanks = self.missed,
@@ -414,6 +424,13 @@ pub fn run<R: SceneRenderer>(
     spawn: &[String],
     seat: SeatOptions,
 ) -> Result<(), String> {
+    let session_id = next_session_id();
+    tracing::info!(
+        session_id,
+        width = size.0,
+        height = size.1,
+        "session host starting"
+    );
     // One channel wakes the loop: the session's messages and the apps'.
     let (wake_tx, wake_rx) = mpsc::channel::<()>();
     let session_wake = wake_tx.clone();
@@ -463,6 +480,7 @@ pub fn run<R: SceneRenderer>(
         pending_inputs: VecDeque::new(),
         input_latency: InputLatency::default(),
         vblank: VblankStats::default(),
+        session_id,
     };
 
     loop {
@@ -500,7 +518,11 @@ pub fn run<R: SceneRenderer>(
                     pictures.off_screen(*id, false);
                 }
                 FromSession::Refused { id, .. } => {
-                    tracing::info!(buffer = id, "direct scanout refused; drawing buffer");
+                    tracing::info!(
+                        session_id = st.session_id,
+                        buffer = id,
+                        "direct scanout refused; drawing buffer"
+                    );
                     pictures.off_screen(*id, true);
                     app.request_frame();
                 }
@@ -578,7 +600,12 @@ pub fn run<R: SceneRenderer>(
         let direct = covering.and_then(|s| pictures.scanout(s, screen.size()));
         if direct.is_some() != st.direct {
             st.direct = direct.is_some();
-            tracing::info!(direct = st.direct, "direct scanout state changed");
+            tracing::info!(
+                session_id = st.session_id,
+                frame_id = st.frames,
+                direct = st.direct,
+                "direct scanout state changed"
+            );
         }
         match direct {
             Some(Direct::Showing) => continue,
@@ -707,12 +734,14 @@ struct State {
     input_latency: InputLatency,
     /// Output vblank sequence diagnostics.
     vblank: VblankStats,
+    /// Stable identifier shared by all records from this host run.
+    session_id: u64,
 }
 
 impl Drop for State {
     fn drop(&mut self) {
-        self.input_latency.log();
-        self.vblank.log();
+        self.input_latency.log(self.session_id);
+        self.vblank.log(self.session_id);
     }
 }
 
@@ -746,6 +775,7 @@ impl State {
         now: Duration,
         (live, pointer_view): (Model<Live>, Option<EntityId>),
     ) -> Result<(), String> {
+        let session_id = self.session_id;
         let input_at = input_time(&message);
         let shown_at = shown_time(&message);
         let State {
@@ -788,6 +818,7 @@ impl State {
                 let current_serial = screen.as_ref().map(SessionScreen::serial);
                 if current_serial.is_some_and(|current| screen_info.serial <= current) {
                     tracing::debug!(
+                        session_id,
                         screen = screen_info.serial,
                         current = current_serial,
                         "ignoring stale session screen"
@@ -812,6 +843,7 @@ impl State {
                 // server.
                 *scale = seat.scale_for(size_px, size_mm);
                 tracing::info!(
+                    session_id,
                     connector = %connector,
                     width = size_px.0,
                     height = size_px.1,
@@ -890,8 +922,11 @@ impl State {
                     screen.message(&message);
                 }
                 if matches!(&message, FromSession::Paused) {
+                    tracing::info!(session_id, "session host paused");
                     pending_inputs.clear();
                     *cursor = None;
+                } else if matches!(&message, FromSession::Resumed) {
+                    tracing::info!(session_id, "session host resumed");
                 }
                 if let Some(presented_at) = shown_at {
                     input_latency.record_until(pending_inputs, presented_at);
