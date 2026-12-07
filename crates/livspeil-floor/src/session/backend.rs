@@ -64,6 +64,12 @@ pub struct OutputOptions {
 /// unbounded GBM allocation.
 pub const MAX_SCANOUT_BUFFERS: usize = 8;
 
+/// Maximum number of old screen generations retained while a newer
+/// generation waits for its first vblank. A normal output replacement has at
+/// most one such generation; the bound protects the session from repeated
+/// renegotiation while the CRTC is wedged.
+pub const MAX_RETIRED_SCREENS: usize = 4;
+
 fn scanout_count(requested: usize) -> usize {
     requested.clamp(2, MAX_SCANOUT_BUFFERS)
 }
@@ -992,6 +998,13 @@ impl Output {
         if let Some(old) = old {
             self.retired.push(old);
         }
+        if retired_over_budget(self.retired.len()) {
+            self.give_up(format!(
+                "too many retired screen generations (limit {})",
+                MAX_RETIRED_SCREENS
+            ));
+            return;
+        }
         self.outbox.send(FromSession::Screen(Screen {
             serial: self.serial,
             connector: self.name.clone(),
@@ -1329,6 +1342,10 @@ fn freed_frames(serial: u64, steps: Vec<Step>) -> Vec<(u64, Frame)> {
         .collect()
 }
 
+fn retired_over_budget(count: usize) -> bool {
+    count > MAX_RETIRED_SCREENS
+}
+
 /// The vblank's number and time (monotonic), when there was one.
 fn vblank_of(vblank: Option<&DrmEventMetadata>) -> (u32, Option<std::time::Duration>) {
     vblank.map_or((0, None), |m| {
@@ -1342,7 +1359,10 @@ fn vblank_of(vblank: Option<&DrmEventMetadata>) -> (u32, Option<std::time::Durat
 
 #[cfg(test)]
 mod tests {
-    use super::{Frame, MAX_SCANOUT_BUFFERS, Step, cursor_position, freed_frames, scanout_count};
+    use super::{
+        Frame, MAX_RETIRED_SCREENS, MAX_SCANOUT_BUFFERS, Step, cursor_position, freed_frames,
+        retired_over_budget, scanout_count,
+    };
 
     #[test]
     fn scanout_buffer_count_is_bounded() {
@@ -1374,5 +1394,12 @@ mod tests {
             returned,
             vec![(42, Frame::Buffer(1)), (42, Frame::Client(99))]
         );
+    }
+
+    #[test]
+    fn retired_screen_generations_have_a_finite_admission_bound() {
+        assert!(!retired_over_budget(MAX_RETIRED_SCREENS));
+        assert!(retired_over_budget(MAX_RETIRED_SCREENS + 1));
+        assert!(retired_over_budget(usize::MAX));
     }
 }
