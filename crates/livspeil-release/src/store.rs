@@ -24,6 +24,9 @@ pub const NEWEST_FILE: &str = "newest";
 /// The file listing the releases `rollback` went back from, one id a
 /// line: Live does not offer them.
 pub const SKIPPED_FILE: &str = "skipped";
+/// The durable rollback transaction, retained until current and skipped
+/// agree after a switch.
+const ROLLBACK_INTENT_FILE: &str = ".rollback.pending";
 /// The advisory lock held while mutating the store.
 const LOCK_FILE: &str = ".lock";
 /// A release's manifest, in its folder.
@@ -35,6 +38,8 @@ pub const LIVE: &str = "livspeil-live";
 
 /// The largest `skipped` file read.
 const MAX_SKIPPED: u64 = 64 * 1024;
+/// The two release ids in a rollback intent, plus newlines.
+const MAX_ROLLBACK_INTENT: u64 = 256;
 
 /// A process-local component of temporary names.
 ///
@@ -300,6 +305,95 @@ impl Store {
         write_atomic(&self.root.join(SKIPPED_FILE), &text)
     }
 
+    fn rollback_intent_path(&self) -> PathBuf {
+        self.root.join(ROLLBACK_INTENT_FILE)
+    }
+
+    /// Record a rollback before changing current. The record makes a rename
+    /// followed by a crash or post-rename sync error recoverable without
+    /// interpreting the retry as another rollback.
+    fn set_rollback_intent(&self, from: &str, to: &str) -> Result<(), ReleaseError> {
+        write_atomic(&self.rollback_intent_path(), &format!("{from}\n{to}\n"))
+    }
+
+    fn rollback_intent(&self) -> Result<Option<(String, String)>, ReleaseError> {
+        let path = self.rollback_intent_path();
+        let text = match read_limited(&path, MAX_ROLLBACK_INTENT) {
+            Ok(text) => text,
+            Err(ReleaseError::Io { source, .. }) if source.kind() == ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let mut lines = text.lines();
+        let Some(from) = lines.next().filter(|id| is_valid_id(id)) else {
+            return Err(ReleaseError::Refused {
+                path,
+                why: "rollback intent is malformed; move it away".into(),
+            });
+        };
+        let Some(to) = lines.next().filter(|id| is_valid_id(id)) else {
+            return Err(ReleaseError::Refused {
+                path,
+                why: "rollback intent is malformed; move it away".into(),
+            });
+        };
+        if lines.next().is_some() {
+            return Err(ReleaseError::Refused {
+                path,
+                why: "rollback intent has extra data; move it away".into(),
+            });
+        }
+        Ok(Some((from.to_owned(), to.to_owned())))
+    }
+
+    fn clear_rollback_intent(&self) -> Result<(), ReleaseError> {
+        let path = self.rollback_intent_path();
+        match fs::remove_file(&path) {
+            Ok(()) => sync_parent(&path),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(io(&path)(error)),
+        }
+    }
+
+    /// Finish a rollback left in progress by a crash or a post-rename
+    /// failure. Some means the caller should report this recovered switch;
+    /// None means there was no pending transaction.
+    fn recover_rollback_unlocked(&self) -> Result<Option<Switch>, ReleaseError> {
+        let Some((from, to)) = self.rollback_intent()? else {
+            return Ok(None);
+        };
+        if self.release(&from).is_none()
+            || self.release(&to).is_none()
+            || !self.skipped().iter().any(|id| id == &from)
+        {
+            return Err(ReleaseError::Refused {
+                path: self.rollback_intent_path(),
+                why: "rollback intent does not name installed, skipped releases".into(),
+            });
+        }
+        let current = self.current().ok_or_else(|| ReleaseError::Refused {
+            path: self.root.join(CURRENT_LINK),
+            why: "rollback intent exists but current is not a valid store link".into(),
+        })?;
+        if current == to {
+            self.clear_rollback_intent()?;
+            return Ok(Some(Switch {
+                from: Some(from),
+                to,
+            }));
+        }
+        if current != from {
+            return Err(ReleaseError::Refused {
+                path: self.rollback_intent_path(),
+                why: format!("rollback intent starts at {from}, but current is {current}"),
+            });
+        }
+        let switch = self.set_current(&to)?;
+        self.clear_rollback_intent()?;
+        Ok(Some(switch))
+    }
+
     /// The release to offer a program of release `running`: the newest
     /// installed one built after it that `rollback` did not go back from.
     #[must_use]
@@ -324,6 +418,7 @@ impl Store {
     }
 
     fn make_current_unlocked(&self, id: &str) -> Result<Switch, ReleaseError> {
+        self.recover_rollback_unlocked()?;
         let switch = self.set_current(id)?;
         let mut skipped = self.skipped();
         if skipped.iter().any(|s| s == id) {
@@ -383,6 +478,9 @@ impl Store {
     /// cannot be written.
     pub fn rollback(&self) -> Result<Switch, ReleaseError> {
         let _lock = self.lock()?;
+        if let Some(switch) = self.recover_rollback_unlocked()? {
+            return Ok(switch);
+        }
         let current = self.current().ok_or(ReleaseError::NoCurrent)?;
         let list = self.releases();
         let at = list
@@ -394,7 +492,7 @@ impl Store {
         };
         let mut skipped = self.skipped();
         if !skipped.contains(&current) {
-            skipped.push(current);
+            skipped.push(current.clone());
             self.set_skipped(&skipped)?;
         }
         // Persist the rollback intent before replacing `current`. If the
@@ -402,7 +500,10 @@ impl Store {
         // and can complete the operation without losing the intent. The
         // reverse order could leave a successful switch with no durable
         // record that the newer release must stay out of offers.
-        self.set_current(before.id())
+        self.set_rollback_intent(&current, before.id())?;
+        let switch = self.set_current(before.id())?;
+        self.clear_rollback_intent()?;
+        Ok(switch)
     }
 
     /// `base`, or `base-2`, `base-3`... if a release (or an install in
@@ -585,6 +686,7 @@ impl Store {
             }
         }
         let _lock = self.lock()?;
+        self.recover_rollback_unlocked()?;
         // Resolve the command-link slot while holding the same lock as the
         // release publication. Sampling it before the lock lets concurrent
         // installs both observe `Missing`; the loser would then publish a
@@ -1653,6 +1755,32 @@ mod tests {
         assert_eq!(switched.from.as_deref(), Some(second.id()));
         assert_eq!(switched.to, first.id());
         assert_eq!(f.store.skipped(), [second.id()]);
+    }
+
+    #[test]
+    fn r08d_rollback_reconciles_a_committed_intent_on_retry() {
+        let f = Fx::new("r08d");
+        let first = f.install("10:00", "aaaaaaa1").unwrap().release;
+        let second = f.install("11:00", "bbbbbbb1").unwrap().release;
+        f.store.make_current(second.id()).unwrap();
+
+        // This is the durable state after the current-link rename succeeded
+        // but before the process could clear its rollback intent.
+        f.store.set_skipped(&[second.id().to_owned()]).unwrap();
+        f.store
+            .set_rollback_intent(second.id(), first.id())
+            .unwrap();
+        f.store.set_current(first.id()).unwrap();
+
+        let recovered = f.store.rollback().unwrap();
+        assert_eq!(recovered.from.as_deref(), Some(second.id()));
+        assert_eq!(recovered.to, first.id());
+        assert_eq!(f.store.current().as_deref(), Some(first.id()));
+        assert!(!f.store.rollback_intent_path().exists());
+        assert!(matches!(
+            f.store.rollback(),
+            Err(ReleaseError::Oldest(id)) if id == first.id()
+        ));
     }
 
     #[test]
