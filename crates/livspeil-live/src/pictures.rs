@@ -37,7 +37,7 @@ use livspeil_floor::server::{
     SurfaceLayout, SurfacePartId, ToFloor, WindowId,
 };
 use livspeil_gpu_interop::{Dmabuf, dmabuf_support, import};
-use livspeil_ui_core::{App, PaintCmd, Scene, SurfaceId as UiSurfaceId};
+use livspeil_ui_core::App;
 use livspeil_ui_host_winit::wgpu;
 use livspeil_ui_host_winit::{
     DeviceNeeds, SurfaceGpu, SurfaceRequest, SurfaceSource, SurfaceTexture,
@@ -725,61 +725,6 @@ impl Store {
         self.surfaces.get(&window).copied()
     }
 
-    /// Resolve a rendered desktop surface back to its Floor window.
-    pub(crate) fn window_for_surface(&self, surface: UiSurfaceId) -> Option<WindowId> {
-        let window = WindowId(surface.0);
-        self.known.contains(&window).then_some(window)
-    }
-
-    /// Return the Floor windows whose external surfaces occur in `scene`.
-    /// The scene is the host's actual paint list, so this excludes hidden
-    /// workspaces and windows covered by the desktop. The result is bounded
-    /// by the number of unique windows in the scene and keeps stable paint
-    /// order for diagnostics and presentation feedback.
-    pub(crate) fn windows_in_scene(&self, scene: &Scene) -> Vec<WindowId> {
-        if scene.commands.len() <= 512 {
-            let mut windows = Vec::new();
-            for command in &scene.commands {
-                let PaintCmd::Surface(surface) = command else {
-                    continue;
-                };
-                let window = WindowId(surface.surface.0);
-                if self.known.contains(&window) && !windows.contains(&window) {
-                    windows.push(window);
-                }
-            }
-            return windows;
-        }
-
-        let mut windows = Vec::new();
-        // Large scenes can contain hundreds of distinct surfaces. Switch to
-        // set membership at that scale, preserving first paint order below.
-        let mut seen = None::<HashSet<WindowId>>;
-        for command in &scene.commands {
-            let PaintCmd::Surface(surface) = command else {
-                continue;
-            };
-            let window = WindowId(surface.surface.0);
-            if !self.known.contains(&window) {
-                continue;
-            }
-            if windows.len() < 128 {
-                if windows.contains(&window) {
-                    continue;
-                }
-            } else {
-                let membership = seen.get_or_insert_with(|| windows.iter().copied().collect());
-                if !membership.insert(window) {
-                    continue;
-                }
-            }
-            if windows.len() < 128 || seen.as_ref().is_some_and(|set| set.contains(&window)) {
-                windows.push(window);
-            }
-        }
-        windows
-    }
-
     /// The size of the latest picture of `window` in logical pixels, if
     /// it has had one.
     #[must_use]
@@ -1162,16 +1107,6 @@ impl Pictures {
             gone_scanouts: Vec::new(),
             composition_warning_counts: HashMap::new(),
         }
-    }
-
-    /// Windows represented by the external surfaces in a host scene.
-    pub(crate) fn windows_in_scene(&self, scene: &Scene) -> Vec<WindowId> {
-        self.store.borrow().windows_in_scene(scene)
-    }
-
-    /// Resolve one host surface to its Floor window.
-    pub(crate) fn window_for_surface(&self, surface: UiSurfaceId) -> Option<WindowId> {
-        self.store.borrow().window_for_surface(surface)
     }
 
     /// Show `surface`'s GPU buffer on the screen as it is, if it can be:
@@ -2420,94 +2355,9 @@ mod tests {
         preserve_frame_dependencies, should_log_composition_failure,
     };
     use livspeil_floor::server::{
-        Area, GpuBuffer, Picture, Server, ServerOptions, SurfaceContent, SurfaceFrame,
-        SurfaceLayout, SurfacePart, SurfacePartId, WindowId,
+        Area, GpuBuffer, Picture, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
+        SurfacePartId,
     };
-    use livspeil_ui_core::{ElementId, PaintCmd, Scene, SurfaceId as UiSurfaceId, SurfaceRun};
-    use livspeil_ui_layout::{Corners, Rect};
-    use std::hint::black_box;
-    use std::time::Instant;
-
-    fn baseline_windows_in_scene(
-        known: &std::collections::HashSet<WindowId>,
-        scene: &Scene,
-    ) -> Vec<WindowId> {
-        let mut windows = Vec::new();
-        for command in &scene.commands {
-            let PaintCmd::Surface(surface) = command else {
-                continue;
-            };
-            let window = WindowId(surface.surface.0);
-            if known.contains(&window) && !windows.contains(&window) {
-                windows.push(window);
-            }
-        }
-        windows
-    }
-
-    fn scene_with_repeated_surfaces(windows: usize, repetitions: usize) -> Scene {
-        Scene {
-            commands: (0..windows * repetitions)
-                .map(|index| {
-                    let id = index % windows + 1;
-                    PaintCmd::Surface(SurfaceRun {
-                        element: ElementId(id as u64),
-                        rect: Rect::default(),
-                        radii: Corners::default(),
-                        surface: UiSurfaceId(id as u64),
-                        placeholder: livspeil_ui_theme::Color::TRANSPARENT,
-                    })
-                })
-                .collect(),
-        }
-    }
-
-    #[test]
-    #[ignore = "release performance benchmark; run with --release --ignored --nocapture"]
-    fn benchmark_windows_in_scene_baseline() {
-        let server = Server::start(
-            ServerOptions {
-                listen: false,
-                xwayland: false,
-                ..ServerOptions::default()
-            },
-            || {},
-        )
-        .expect("start Floor fixture");
-        let mut store = super::Store::with_xwayland(server.0.sender(), false);
-        for id in 1..=256 {
-            store.known.insert(WindowId(id));
-        }
-        let known = store.known.clone();
-
-        for unique in [1, 16, 64, 256] {
-            let scene = scene_with_repeated_surfaces(unique, 4);
-            let expected = baseline_windows_in_scene(&known, &scene);
-            assert_eq!(
-                expected,
-                (1..=unique)
-                    .map(|id| WindowId(id as u64))
-                    .collect::<Vec<_>>()
-            );
-            assert_eq!(store.windows_in_scene(&scene), expected);
-            let iterations = if unique < 64 { 20_000 } else { 2_000 };
-            for (label, run) in [("baseline", 0u8), ("production", 1u8)] {
-                let start = Instant::now();
-                for _ in 0..iterations {
-                    let output = if run == 0 {
-                        baseline_windows_in_scene(black_box(&known), black_box(&scene))
-                    } else {
-                        store.windows_in_scene(black_box(&scene))
-                    };
-                    black_box(output);
-                }
-                eprintln!(
-                    "{unique} windows x4 duplicates {label}: {:?}/iter",
-                    start.elapsed() / iterations
-                );
-            }
-        }
-    }
 
     #[test]
     fn retained_gpu_layout_updates_without_changing_its_lease() {
