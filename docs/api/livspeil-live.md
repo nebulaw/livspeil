@@ -373,6 +373,10 @@ pub struct Counts {
     pub shm_compositions: u64,
     /// Complete surface frames whose composition failed.
     pub composition_failures: u64,
+    /// Complete surface frames submitted for composition with at least one newly supplied surface part.
+    pub changed_surface_frames: u64,
+    /// Newly supplied parts carried by frames submitted for composition.
+    pub changed_surface_parts: u64,
     /// Nanoseconds spent submitting GPU compositions to the compositor queue.
     pub gpu_composition_cpu_ns: u64,
     /// Nanoseconds spent executing GPU composition command buffers, when optional timestamp queries are supported by the device.

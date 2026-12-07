@@ -288,6 +288,12 @@ pub struct Counts {
     pub shm_compositions: u64,
     /// Complete surface frames whose composition failed.
     pub composition_failures: u64,
+    /// Complete surface frames submitted for composition with at least one
+    /// newly supplied surface part. Keep-only control frames are excluded.
+    pub changed_surface_frames: u64,
+    /// Newly supplied parts carried by frames submitted for composition.
+    /// This counts work opportunities, not unique surface identities.
+    pub changed_surface_parts: u64,
     /// Nanoseconds spent submitting GPU compositions to the compositor
     /// queue. This measures CPU submission time, not GPU execution time.
     pub gpu_composition_cpu_ns: u64,
@@ -855,6 +861,19 @@ fn duration_nanos(duration: Duration) -> u64 {
 /// a client that can submit unbounded bad frames.
 fn should_log_composition_failure(count: u32) -> bool {
     count <= 4 || count.is_power_of_two()
+}
+
+/// Count the content-bearing parts in a frame before it enters either
+/// composition path. A `Keep` part is retained compositor state and does not
+/// represent new client content; pictures and DMA-BUF commits do.
+fn changed_surface_parts(frame: &SurfaceFrame) -> u64 {
+    frame
+        .parts
+        .iter()
+        .filter(|part| !matches!(part.content, SurfaceContent::Keep))
+        .count()
+        .try_into()
+        .unwrap_or(u64::MAX)
 }
 
 /// A window's texture.
@@ -2193,6 +2212,18 @@ impl SurfaceSource for Pictures {
                     Some(SurfaceContent::Keep)
                 )
         });
+        if let Some(frame) = frame.as_ref() {
+            let changed_parts = changed_surface_parts(frame);
+            if changed_parts != 0 {
+                let mut store = self.store.borrow_mut();
+                store.counts.changed_surface_frames =
+                    store.counts.changed_surface_frames.saturating_add(1);
+                store.counts.changed_surface_parts = store
+                    .counts
+                    .changed_surface_parts
+                    .saturating_add(changed_parts);
+            }
+        }
         let mut frame_returned = false;
         if frame.is_some() && !keep_only {
             self.retire_standalone(window);
@@ -2299,9 +2330,12 @@ impl SurfaceSource for Pictures {
 mod tests {
     use super::{
         CachedPart, PartLayout, ScreenHolds, Upload, apply_layout, blend_picture_scaled,
-        cached_part_geometry, composed_size, layout_area, should_log_composition_failure,
+        cached_part_geometry, changed_surface_parts, composed_size, layout_area,
+        should_log_composition_failure,
     };
-    use livspeil_floor::server::{Area, Picture, SurfaceLayout};
+    use livspeil_floor::server::{
+        Area, Picture, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId,
+    };
 
     #[test]
     fn retained_gpu_layout_updates_without_changing_its_lease() {
@@ -2457,5 +2491,33 @@ mod tests {
         assert_eq!(logged, [1, 2, 3, 4, 8, 16, 32]);
         assert!(!should_log_composition_failure(5));
         assert!(!should_log_composition_failure(31));
+    }
+
+    #[test]
+    fn changed_surface_parts_excludes_retained_content() {
+        let layout = SurfaceLayout {
+            crop: Area::whole(4, 4),
+            logical: (4, 4),
+            opaque: false,
+        };
+        let frame = SurfaceFrame {
+            generation: 1,
+            root: SurfacePartId(1),
+            parts: vec![
+                SurfacePart {
+                    id: SurfacePartId(1),
+                    offset: (0, 0),
+                    layout,
+                    content: SurfaceContent::Picture(Picture::new(4, 4)),
+                },
+                SurfacePart {
+                    id: SurfacePartId(2),
+                    offset: (4, 0),
+                    layout,
+                    content: SurfaceContent::Keep,
+                },
+            ],
+        };
+        assert_eq!(changed_surface_parts(&frame), 1);
     }
 }
