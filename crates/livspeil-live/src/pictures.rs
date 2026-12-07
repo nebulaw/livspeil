@@ -2352,10 +2352,11 @@ mod tests {
     use super::{
         CachedPart, PartLayout, ScreenHolds, Upload, apply_layout, blend_picture_scaled,
         cached_part_geometry, changed_surface_parts, composed_size, layout_area,
-        should_log_composition_failure,
+        preserve_frame_dependencies, should_log_composition_failure,
     };
     use livspeil_floor::server::{
-        Area, Picture, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId,
+        Area, GpuBuffer, Picture, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
+        SurfacePartId,
     };
 
     #[test]
@@ -2548,5 +2549,74 @@ mod tests {
             ],
         };
         assert_eq!(changed_surface_parts(&frame), 1);
+    }
+
+    #[test]
+    fn pending_frame_replacement_transfers_shm_and_gpu_dependencies_once() {
+        let layout = SurfaceLayout {
+            crop: Area::whole(4, 4),
+            logical: (4, 4),
+            opaque: true,
+        };
+        let gpu = GpuBuffer {
+            id: 9,
+            commit: 3,
+            plane: None,
+            size: (4, 4),
+            crop: layout.crop,
+            logical: layout.logical,
+            opaque: layout.opaque,
+        };
+        let mut previous = SurfaceFrame {
+            generation: 1,
+            root: SurfacePartId(1),
+            parts: vec![
+                SurfacePart {
+                    id: SurfacePartId(1),
+                    offset: (0, 0),
+                    layout,
+                    content: SurfaceContent::Picture(Picture::new(4, 4)),
+                },
+                SurfacePart {
+                    id: SurfacePartId(2),
+                    offset: (4, 0),
+                    layout,
+                    content: SurfaceContent::Buffer(gpu),
+                },
+            ],
+        };
+        let mut next = SurfaceFrame {
+            generation: 2,
+            root: SurfacePartId(1),
+            parts: vec![
+                SurfacePart {
+                    id: SurfacePartId(1),
+                    offset: (0, 0),
+                    layout,
+                    content: SurfaceContent::Keep,
+                },
+                SurfacePart {
+                    id: SurfacePartId(2),
+                    offset: (4, 0),
+                    layout,
+                    content: SurfaceContent::Keep,
+                },
+            ],
+        };
+
+        preserve_frame_dependencies(&mut previous, &mut next);
+
+        assert!(
+            previous
+                .parts
+                .iter()
+                .all(|part| matches!(part.content, SurfaceContent::Keep)),
+            "the returned frame must not retain release ownership"
+        );
+        assert!(matches!(next.parts[0].content, SurfaceContent::Picture(_)));
+        let SurfaceContent::Buffer(buffer) = &next.parts[1].content else {
+            panic!("the replacement dropped the DMA-BUF dependency");
+        };
+        assert_eq!((buffer.id, buffer.commit), (9, 3));
     }
 }
