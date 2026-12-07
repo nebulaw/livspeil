@@ -16,7 +16,7 @@ floor-nested: the Livspeil Floor in a window (spike)
 USAGE: floor-nested [OPTIONS]
 
   --size WxH           window size (default 1280x800)
-  --spawn CMD          start CMD as a client (repeatable), e.g. --spawn foot
+  --spawn CMD          start CMD as a client (repeatable), e.g. --spawn alacritty
   --panel X,Y          place the Frost panel (default 120,150)
   --no-panel           no Frost panel
   --no-blur            panel without backdrop blur (plain tint)

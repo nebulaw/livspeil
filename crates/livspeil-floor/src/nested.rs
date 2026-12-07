@@ -146,7 +146,7 @@ pub fn run(opts: Options) -> Result<(), NestedError> {
 
     println!("WAYLAND_DISPLAY={socket_name}");
     println!(
-        "run clients with:  WAYLAND_DISPLAY={socket_name} foot   (Ctrl+Alt+Q or closing the window quits)"
+        "run clients with:  WAYLAND_DISPLAY={socket_name} alacritty   (Ctrl+Alt+Q or closing the window quits)"
     );
 
     let mut children = Children::default();

@@ -413,8 +413,8 @@ workspace = 2                        # opens on workspace 2, made if needed
 
 ```sh
 cargo build --release -p livspeil-cli -p livspeil-live
-target/release/livspeil wake --nested --spawn foot
-# more than one: --spawn foot --spawn foot --spawn gtk4-demo
+target/release/livspeil wake --nested --spawn alacritty
+# more than one: --spawn alacritty --spawn alacritty --spawn gtk4-demo
 ```
 
 Live serves a Wayland socket of its own (the Floor, on a thread of its
