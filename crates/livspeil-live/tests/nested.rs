@@ -46,6 +46,14 @@ struct Fx {
 }
 
 fn fx() -> Fx {
+    fx_with_xwayland(true)
+}
+
+fn fx_without_xwayland() -> Fx {
+    fx_with_xwayland(false)
+}
+
+fn fx_with_xwayland(xwayland: bool) -> Fx {
     let bridge = PaintBridge::new(PaintFonts::test());
     let mut app = App::new();
     app.set_text_measurer(bridge.text.measurer());
@@ -58,7 +66,7 @@ fn fx() -> Fx {
         output: (1200, 800),
         scale: 1.0,
         listen: false,
-        xwayland: true,
+        xwayland,
     };
     let nested = Nested::start(&h.app, m.live, options, || {}).expect("server");
     Fx {
@@ -792,6 +800,130 @@ fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced(
         "a copy, not the buffer"
     );
     assert_eq!(store.borrow().size(window), Some((460, 280)));
+}
+
+#[test]
+fn n38_a_gpu_root_kept_with_a_gpu_child_is_snapshotted_before_release() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    use std::os::fd::AsFd;
+    const ARGB: u32 = 0x3432_5241;
+    const ROOT: (u32, u32) = (480, 300);
+    const CHILD: (u32, u32) = (120, 80);
+    let Some((instance, adapter, device, queue)) = gpu() else {
+        return;
+    };
+    let Ok(node) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/dri/renderD128")
+    else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx_without_xwayland();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("root-with-child");
+    let window = WindowId(1);
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown.is_some()
+    };
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let buffer = |size: (u32, u32)| {
+        gbm.create_buffer_object::<()>(
+            size.0,
+            size.1,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer")
+    };
+    let root = buffer(ROOT);
+    let child = buffer(CHILD);
+    let root_fd = root.fd().expect("root fd");
+    let qh = fx.clients[i].queue.handle();
+    let root_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf(
+            &qh,
+            root_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            root.stride(),
+            ARGB,
+            u64::from(root.modifier()),
+        )
+        .expect("root dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.nested.store().borrow().shows_gpu(window).is_none() {
+        assert!(Instant::now() < deadline, "root was never shown");
+        frame(&mut fx, &mut pictures);
+    }
+    let child_surface = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("subsurface");
+    let child_fd = child.fd().expect("child fd");
+    let child_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &child_surface,
+            child_fd.as_fd(),
+            CHILD.0 as i32,
+            CHILD.1 as i32,
+            child.stride(),
+            ARGB,
+            u64::from(child.modifier()),
+        )
+        .expect("child dmabuf");
+    let before = fx.nested.store().borrow().counts().gpu_snapshot_bytes;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.nested.store().borrow().counts().gpu_compositions == 0
+        || fx.nested.store().borrow().counts().gpu_snapshot_bytes == before
+    {
+        assert!(
+            Instant::now() < deadline,
+            "root and child were not composed"
+        );
+        frame(&mut fx, &mut pictures);
+    }
+    let snapshots = fx.nested.store().borrow().counts().gpu_snapshot_bytes - before;
+    assert_eq!(
+        snapshots,
+        u64::from(ROOT.0 * ROOT.1 + CHILD.0 * CHILD.1) * 4
+    );
+    let root_id = wayland_client::Proxy::id(&root_buffer);
+    let child_id = wayland_client::Proxy::id(&child_buffer);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(fx.client(i).released.contains(&root_id) && fx.client(i).released.contains(&child_id)) {
+        assert!(
+            Instant::now() < deadline,
+            "GPU tree buffers were not released"
+        );
+        frame(&mut fx, &mut pictures);
+    }
 }
 
 #[test]
