@@ -850,6 +850,13 @@ fn duration_nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
+/// Keep the first few failures visible, then sample at powers of two. This
+/// gives fast feedback for a new failure while bounding diagnostic volume for
+/// a client that can submit unbounded bad frames.
+fn should_log_composition_failure(count: u32) -> bool {
+    count <= 4 || count.is_power_of_two()
+}
+
 /// A window's texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PartLayout {
@@ -1026,6 +1033,9 @@ pub struct Pictures {
     /// Of those, the ones their clients destroyed, for the screen to let
     /// go of ([`Pictures::take_gone_scanouts`]).
     gone_scanouts: Vec<u64>,
+    /// Per-window composition warning counts. Warnings use exponential
+    /// backoff so a broken client cannot turn one bad frame into a log flood.
+    composition_warning_counts: HashMap<WindowId, u32>,
 }
 
 impl std::fmt::Debug for Pictures {
@@ -1062,6 +1072,7 @@ impl Pictures {
             screen: ScreenHolds::default(),
             offered: HashSet::new(),
             gone_scanouts: Vec::new(),
+            composition_warning_counts: HashMap::new(),
         }
     }
 
@@ -1156,6 +1167,7 @@ impl Pictures {
             self.textures.remove(&w);
             self.part_textures.retain(|(window, _), _| *window != w);
             self.cached_parts.retain(|(window, _), _| *window != w);
+            self.composition_warning_counts.remove(&w);
             let shown = self.store.borrow_mut().showing.remove(&w);
             if let Some((id, commit)) = shown {
                 self.release_after_gpu(id, commit);
@@ -1175,6 +1187,30 @@ impl Pictures {
             }
         }
         self.refresh_resident_storage();
+    }
+
+    /// Log one composition failure at a bounded rate for this window. The
+    /// store's counter remains exact; only the diagnostic emission is
+    /// sampled (1, 2, 3, 4, 8, 16, ...).
+    fn log_composition_failure(
+        &mut self,
+        window: WindowId,
+        generation: u64,
+        path: &'static str,
+        error: CompositionError,
+    ) {
+        let count = self.composition_warning_counts.entry(window).or_default();
+        *count = count.saturating_add(1);
+        if should_log_composition_failure(*count) {
+            tracing::warn!(
+                window = window.0,
+                generation,
+                path,
+                failures = *count,
+                error = ?error,
+                "surface frame composition failed"
+            );
+        }
     }
 
     /// The texture of `window`, made anew unless it already has this
@@ -2180,12 +2216,7 @@ impl SurfaceSource for Pictures {
                     }
                     Err(error) => {
                         self.store.borrow_mut().counts.composition_failures += 1;
-                        tracing::warn!(
-                            window = window.0,
-                            generation = frame.generation,
-                            error = ?error,
-                            "surface frame GPU composition failed"
-                        );
+                        self.log_composition_failure(window, frame.generation, "gpu", error);
                     }
                 }
                 self.store.borrow().shown_frame_after_gpu(window, frame);
@@ -2208,12 +2239,7 @@ impl SurfaceSource for Pictures {
                     }
                     Err(error) => {
                         self.store.borrow_mut().counts.composition_failures += 1;
-                        tracing::warn!(
-                            window = window.0,
-                            generation = frame.generation,
-                            error = ?error,
-                            "surface frame SHM composition failed"
-                        );
+                        self.log_composition_failure(window, frame.generation, "shm", error);
                         None
                     }
                 };
@@ -2273,7 +2299,7 @@ impl SurfaceSource for Pictures {
 mod tests {
     use super::{
         CachedPart, PartLayout, ScreenHolds, Upload, apply_layout, blend_picture_scaled,
-        cached_part_geometry, composed_size, layout_area,
+        cached_part_geometry, composed_size, layout_area, should_log_composition_failure,
     };
     use livspeil_floor::server::{Area, Picture, SurfaceLayout};
 
@@ -2421,5 +2447,15 @@ mod tests {
                 height: 2,
             }
         );
+    }
+
+    #[test]
+    fn composition_failure_logging_uses_exponential_backoff() {
+        let logged: Vec<_> = (1..=32)
+            .filter(|count| should_log_composition_failure(*count))
+            .collect();
+        assert_eq!(logged, [1, 2, 3, 4, 8, 16, 32]);
+        assert!(!should_log_composition_failure(5));
+        assert!(!should_log_composition_failure(31));
     }
 }
