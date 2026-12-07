@@ -16,6 +16,7 @@
 //! current -> releases/<id>                        the release in use
 //! newest                                          the newest id (Live watches it)
 //! skipped                                         ids `rollback` left
+//! .rollback.pending                               an interrupted rollback
 //! ```
 //!
 //! and `~/.local/bin/livspeil` is a link to `current/bin/livspeil`
