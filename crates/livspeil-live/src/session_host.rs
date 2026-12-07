@@ -149,6 +149,22 @@ impl InputLatency {
         ))
     }
 
+    /// Attribute every queued input at or before `presented_at` to the first
+    /// vblank that could show its result. Future-dated events remain queued;
+    /// they can occur when the input and DRM event queues are dispatched in
+    /// different batches.
+    fn record_until(&mut self, pending: &mut VecDeque<Duration>, presented_at: Duration) {
+        while pending
+            .front()
+            .is_some_and(|input_at| *input_at <= presented_at)
+        {
+            let Some(input_at) = pending.pop_front() else {
+                break;
+            };
+            self.record(presented_at.saturating_sub(input_at));
+        }
+    }
+
     fn log(&self) {
         let Some((p50, p95, p99, max)) = self.summary() else {
             return;
@@ -763,15 +779,7 @@ impl State {
                     pending_inputs.clear();
                 }
                 if let Some(presented_at) = shown_at {
-                    while pending_inputs
-                        .front()
-                        .is_some_and(|input_at| *input_at <= presented_at)
-                    {
-                        let Some(input_at) = pending_inputs.pop_front() else {
-                            break;
-                        };
-                        input_latency.record(presented_at.saturating_sub(input_at));
-                    }
+                    input_latency.record_until(pending_inputs, presented_at);
                 }
                 if matches!(&message, FromSession::Resumed) {
                     // Back from another console: draw every buffer whole.
@@ -902,5 +910,23 @@ mod tests {
         assert_eq!(p95, Duration::from_millis(974));
         assert_eq!(p99, Duration::from_millis(1015));
         assert_eq!(max, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn input_latency_keeps_future_events_for_the_next_vblank() {
+        let mut latency = InputLatency::default();
+        let mut pending = VecDeque::from([
+            Duration::from_millis(10),
+            Duration::from_millis(30),
+            Duration::from_millis(50),
+        ]);
+        latency.record_until(&mut pending, Duration::from_millis(40));
+        assert_eq!(pending, VecDeque::from([Duration::from_millis(50)]));
+        assert_eq!(latency.total, 2);
+        let (p50, p95, p99, max) = latency.summary().expect("samples");
+        assert_eq!(p50, Duration::from_millis(10));
+        assert_eq!(p95, Duration::from_millis(30));
+        assert_eq!(p99, Duration::from_millis(30));
+        assert_eq!(max, Duration::from_millis(30));
     }
 }
