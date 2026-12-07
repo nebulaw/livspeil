@@ -345,6 +345,7 @@ fn nested(
         scale: f64::from(app.scale_factor()),
         listen: true,
         xwayland: true,
+        presentation: false,
     };
     let (mut nested, children) =
         livspeil_live::nested::serve(app, mounted, server, spawn, move || wake.wake())?;

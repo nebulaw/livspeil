@@ -37,7 +37,7 @@ use livspeil_floor::server::{
     SurfaceLayout, SurfacePartId, ToFloor, WindowId,
 };
 use livspeil_gpu_interop::{Dmabuf, dmabuf_support, import};
-use livspeil_ui_core::App;
+use livspeil_ui_core::{App, PaintCmd, Scene, SurfaceId as UiSurfaceId};
 use livspeil_ui_host_winit::wgpu;
 use livspeil_ui_host_winit::{
     DeviceNeeds, SurfaceGpu, SurfaceRequest, SurfaceSource, SurfaceTexture,
@@ -725,6 +725,34 @@ impl Store {
         self.surfaces.get(&window).copied()
     }
 
+    /// Resolve a rendered desktop surface back to its Floor window.
+    pub(crate) fn window_for_surface(&self, surface: UiSurfaceId) -> Option<WindowId> {
+        let window = WindowId(surface.0);
+        self.known.contains(&window).then_some(window)
+    }
+
+    /// Return the Floor windows whose external surfaces occur in `scene`.
+    /// The scene is the host's actual paint list, so this excludes hidden
+    /// workspaces and windows covered by the desktop. The result is bounded
+    /// by the number of unique windows in the scene and keeps stable paint
+    /// order for diagnostics and presentation feedback.
+    pub(crate) fn windows_in_scene(&self, scene: &Scene) -> Vec<WindowId> {
+        let mut windows = Vec::new();
+        for command in &scene.commands {
+            let PaintCmd::Surface(surface) = command else {
+                continue;
+            };
+            let window = WindowId(surface.surface.0);
+            if !self.known.contains(&window) {
+                continue;
+            }
+            if !windows.contains(&window) {
+                windows.push(window);
+            }
+        }
+        windows
+    }
+
     /// The size of the latest picture of `window` in logical pixels, if
     /// it has had one.
     #[must_use]
@@ -1107,6 +1135,16 @@ impl Pictures {
             gone_scanouts: Vec::new(),
             composition_warning_counts: HashMap::new(),
         }
+    }
+
+    /// Windows represented by the external surfaces in a host scene.
+    pub(crate) fn windows_in_scene(&self, scene: &Scene) -> Vec<WindowId> {
+        self.store.borrow().windows_in_scene(scene)
+    }
+
+    /// Resolve one host surface to its Floor window.
+    pub(crate) fn window_for_surface(&self, surface: UiSurfaceId) -> Option<WindowId> {
+        self.store.borrow().window_for_surface(surface)
     }
 
     /// Show `surface`'s GPU buffer on the screen as it is, if it can be:

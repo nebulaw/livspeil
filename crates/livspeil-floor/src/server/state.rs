@@ -22,8 +22,9 @@ use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fifo,
     delegate_fractional_scale, delegate_output, delegate_pointer_constraints,
-    delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_viewporter,
-    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell, delegate_xwayland_shell,
+    delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat,
+    delegate_viewporter, delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_xwayland_shell,
     desktop::{
         PopupGrab, PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab,
         PopupUngrabStrategy,
@@ -97,6 +98,10 @@ use smithay::{
             PointerConstraint, PointerConstraintsHandler, PointerConstraintsState,
             with_pointer_constraint,
         },
+        presentation::{
+            PresentationFeedbackCachedState, PresentationFeedbackCallback, PresentationState,
+            Refresh,
+        },
         relative_pointer::RelativePointerManagerState,
         seat::WaylandFocus,
         selection::{
@@ -131,8 +136,8 @@ use super::shm::{self, ReadError};
 use super::{
     ClientKey, Constraint, DmabufPlane, Edges, FromFloor, GpuBuffer, MAX_DMABUF_BYTES,
     MAX_DMABUF_BYTES_PER_CLIENT, MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT, Mods, Outbox,
-    ServerError, ServerOptions, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
-    SurfacePartId, ToFloor, WindowId,
+    PresentedWindow, ServerError, ServerOptions, SurfaceContent, SurfaceFrame, SurfaceLayout,
+    SurfacePart, SurfacePartId, ToFloor, WindowId,
 };
 
 /// Frame callbacks a surface may keep waiting; older ones are answered at
@@ -143,6 +148,10 @@ const MAX_CALLBACKS: usize = 16;
 /// callbacks stay on their surface for the next snapshot, keeping deferred
 /// callback ownership bounded even for a wide tree.
 const MAX_SURFACE_FRAME_CALLBACKS: usize = 256;
+
+/// Keep physical-presentation feedback bounded if a client queues feedback
+/// faster than the output can display its frames.
+const MAX_PRESENTATION_BATCHES: usize = 64;
 
 /// How long a window's newer state waits for its client to answer the
 /// last configure (ack it and commit) before it is sent anyway.
@@ -749,6 +758,7 @@ pub(crate) struct ServerState {
     _fractional: FractionalScaleManagerState,
     _viewporter: ViewporterState,
     _fifo: FifoManagerState,
+    _presentation: Option<PresentationState>,
     _constraints: PointerConstraintsState,
     _relative: RelativePointerManagerState,
     /// The pointer constraint active now, as Live was told.
@@ -829,6 +839,9 @@ pub(crate) struct ServerState {
     /// They are answered with that snapshot, not with callbacks added while
     /// Live is still consuming it.
     surface_frame_callbacks: HashMap<(WindowId, u64), Vec<WlCallback>>,
+    /// Physical presentation callbacks captured with emitted content. A
+    /// later output frame supersedes older batches for the same window.
+    presentation_callbacks: HashMap<WindowId, Vec<Vec<PresentationFeedbackCallback>>>,
 }
 
 impl std::fmt::Debug for ServerState {
@@ -1432,6 +1445,9 @@ impl ServerState {
             _fractional: FractionalScaleManagerState::new::<ServerState>(dh),
             _viewporter: ViewporterState::new::<ServerState>(dh),
             _fifo: FifoManagerState::new::<ServerState>(dh),
+            _presentation: options
+                .presentation
+                .then(|| PresentationState::new::<ServerState>(dh, 1)),
             _constraints: PointerConstraintsState::new::<ServerState>(dh),
             _relative: RelativePointerManagerState::new::<ServerState>(dh),
             constraint: None,
@@ -1473,6 +1489,7 @@ impl ServerState {
             pending_surface_frames: HashSet::new(),
             surface_tree_signatures: HashMap::new(),
             surface_frame_callbacks: HashMap::new(),
+            presentation_callbacks: HashMap::new(),
         };
         // Our own wl_shm (see `shm`), version 1.
         dh.create_global::<ServerState, smithay::reexports::wayland_server::protocol::wl_shm::WlShm, ()>(1, ());
@@ -1697,6 +1714,13 @@ impl ServerState {
         self.surface_tree_signatures.remove(&window);
         self.surface_frame_callbacks
             .retain(|(callback_window, _), _| *callback_window != window);
+        if let Some(batches) = self.presentation_callbacks.remove(&window) {
+            for batch in batches {
+                for callback in batch {
+                    callback.discarded();
+                }
+            }
+        }
     }
 
     fn client_key(&self, surface: &WlSurface) -> Option<ClientKey> {
@@ -1809,6 +1833,12 @@ impl ServerState {
             ToFloor::Modifiers(mods) => self.modifiers(mods),
             ToFloor::FrameDone { window, picture } => self.frame_done(window, picture),
             ToFloor::SurfaceFrameDone { window, frame } => self.frame_done_surface(window, frame),
+            ToFloor::Presented {
+                windows,
+                time,
+                sequence,
+                refresh_mhz,
+            } => self.presented(windows, time, sequence, refresh_mhz),
             ToFloor::Output {
                 width,
                 height,
@@ -2722,8 +2752,10 @@ impl ServerState {
         self.next_surface_frame = self.next_surface_frame.saturating_add(1).max(1);
         let generation = self.next_surface_frame - 1;
         let callbacks = self.take_surface_frame_callbacks(&callback_tree);
+        let presentation = self.take_presentation_callbacks(&callback_tree);
         self.surface_frame_callbacks
             .insert((window, generation), callbacks);
+        self.queue_presentation_callbacks(window, presentation);
         self.out.send(FromFloor::Frame {
             window,
             frame: SurfaceFrame {
@@ -2837,6 +2869,119 @@ impl ServerState {
         }
         self.frame_done_with_callbacks(window, root_picture, callbacks);
         self.signal_fifo_tree(index);
+    }
+
+    /// Capture presentation callbacks at the same ownership boundary as the
+    /// content sent to Live. They are completed only after the session host
+    /// reports the corresponding physical vblank.
+    fn take_presentation_callbacks(
+        &self,
+        tree: &[(WlSurface, (i32, i32))],
+    ) -> Vec<PresentationFeedbackCallback> {
+        if self._presentation.is_none() {
+            return Vec::new();
+        }
+        let mut callbacks = Vec::new();
+        for (surface, _) in tree {
+            let remaining = MAX_SURFACE_FRAME_CALLBACKS.saturating_sub(callbacks.len());
+            if remaining == 0 {
+                break;
+            }
+            with_states(surface, |states| {
+                let mut feedback = states.cached_state.get::<PresentationFeedbackCachedState>();
+                let cached = feedback.current();
+                callbacks.extend(cached.callbacks.drain(..remaining));
+                for callback in cached.callbacks.drain(..) {
+                    callback.discarded();
+                }
+            });
+        }
+        if callbacks.len() == MAX_SURFACE_FRAME_CALLBACKS {
+            tracing::warn!(
+                limit = MAX_SURFACE_FRAME_CALLBACKS,
+                "floor: presentation feedback snapshot truncated"
+            );
+        }
+        callbacks
+    }
+
+    fn queue_presentation_callbacks(
+        &mut self,
+        window: WindowId,
+        callbacks: Vec<PresentationFeedbackCallback>,
+    ) {
+        if callbacks.is_empty() {
+            return;
+        }
+        let batches = self.presentation_callbacks.entry(window).or_default();
+        if batches.len() == MAX_PRESENTATION_BATCHES {
+            if let Some(oldest) = batches.first_mut() {
+                for callback in oldest.drain(..) {
+                    callback.discarded();
+                }
+            }
+            batches.remove(0);
+            tracing::warn!(
+                ?window,
+                limit = MAX_PRESENTATION_BATCHES,
+                "floor: presentation feedback queue truncated"
+            );
+        }
+        batches.push(callbacks);
+    }
+
+    /// Complete the latest callback batch for every window in a physically
+    /// presented frame. Older batches were superseded before reaching the
+    /// output and are discarded according to `wp_presentation_time`.
+    fn presented(
+        &mut self,
+        windows: Vec<PresentedWindow>,
+        time: Option<Duration>,
+        sequence: u64,
+        refresh_mhz: u32,
+    ) {
+        let refresh = (refresh_mhz != 0).then(|| {
+            Refresh::fixed(Duration::from_nanos(
+                1_000_000_000_000u64 / u64::from(refresh_mhz),
+            ))
+        });
+        let output = self.output.clone();
+        let can_present = time.is_some() && refresh.is_some();
+        for PresentedWindow { window, zero_copy } in windows {
+            let Some(mut batches) = self.presentation_callbacks.remove(&window) else {
+                continue;
+            };
+            let Some(latest) = batches.pop() else {
+                continue;
+            };
+            for batch in batches {
+                for callback in batch {
+                    callback.discarded();
+                }
+            }
+            if !can_present {
+                for callback in latest {
+                    callback.discarded();
+                }
+                tracing::debug!(
+                    ?window,
+                    sequence,
+                    "floor: discarded presentation feedback without monotonic vblank timing"
+                );
+                continue;
+            }
+            let time = time.expect("checked above");
+            let refresh = refresh.expect("checked above");
+            let flags = if zero_copy {
+                smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind::Vsync
+                    | smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind::ZeroCopy
+            } else {
+                smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind::Vsync
+            };
+            for callback in latest {
+                callback.presented(&output, time, refresh, sequence, flags);
+            }
+        }
     }
 
     /// Release FIFO barriers only after Live has consumed the complete frame
@@ -3062,6 +3207,8 @@ impl ServerState {
             window,
             buffer: gpu,
         });
+        let presentation = self.take_presentation_callbacks(&[(surface.clone(), (0, 0))]);
+        self.queue_presentation_callbacks(window, presentation);
         true
     }
 
@@ -3512,6 +3659,8 @@ impl ServerState {
             self.windows[index].content.lent = None;
         } else {
             self.remember_lent_picture(picture.lend, client, window, part, picture.pixels.len());
+            let presentation = self.take_presentation_callbacks(&[(surface.clone(), (0, 0))]);
+            self.queue_presentation_callbacks(id, presentation);
             self.out.send(FromFloor::Picture {
                 window: id,
                 picture,
@@ -4116,6 +4265,7 @@ impl CompositorHandler for ServerState {
 }
 delegate_compositor!(ServerState);
 delegate_fifo!(ServerState);
+delegate_presentation!(ServerState);
 
 impl ServerState {
     /// Carry out what window `index`'s surface `root` committed: its
