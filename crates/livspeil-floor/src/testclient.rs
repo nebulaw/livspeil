@@ -12,6 +12,7 @@
 //! pointer (recording relative motion), and ask to be fullscreen.
 
 use smithay_client_toolkit::reexports::protocols::wp::{
+    fifo::v1::client::{wp_fifo_manager_v1, wp_fifo_v1},
     fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1},
     linux_dmabuf::zv1::client::{zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1},
     linux_drm_syncobj::v1::client::{
@@ -145,6 +146,8 @@ pub struct TestClient {
     /// `linux-drm-syncobj-v1` (explicit sync), when the server offered it
     /// at connection.
     pub syncobj: Option<wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1>,
+    /// `wp_fifo_v1`, when the server offers managed FIFO constraints.
+    pub fifo: Option<wp_fifo_v1::WpFifoV1>,
     /// The window's explicit sync object, once asked for.
     syncobj_surface: Option<wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1>,
     /// Buffers made with [`TestClient::raw_buffer`] or
@@ -318,6 +321,10 @@ impl TestClient {
             )
             .ok()
             .map(|m| m.get_fractional_scale(window.wl_surface(), &qh, ()));
+        let fifo = globals
+            .bind::<wp_fifo_manager_v1::WpFifoManagerV1, _, _>(&qh, 1..=1, ())
+            .ok()
+            .map(|manager| manager.get_fifo(window.wl_surface(), &qh, ()));
         let client = TestClient {
             registry_state: RegistryState::new(&globals),
             compositor,
@@ -360,6 +367,7 @@ impl TestClient {
             viewporter,
             dmabuf,
             syncobj,
+            fifo,
             syncobj_surface: None,
             released: Vec::new(),
             viewport: None,
@@ -598,6 +606,20 @@ impl TestClient {
     /// Commit pending surface state without attaching a new buffer.
     pub fn commit_surface_state(&self) {
         self.window.wl_surface().commit();
+    }
+
+    /// Request that the next committed update starts a FIFO barrier.
+    pub fn set_fifo_barrier(&self) {
+        if let Some(fifo) = &self.fifo {
+            fifo.set_barrier();
+        }
+    }
+
+    /// Make the next committed update wait for the previous FIFO barrier.
+    pub fn wait_fifo_barrier(&self) {
+        if let Some(fifo) = &self.fifo {
+            fifo.wait_barrier();
+        }
     }
 
     /// Request a frame callback and commit without attaching a new buffer.
@@ -1369,6 +1391,30 @@ impl Dispatch<wp_viewport::WpViewport, ()> for TestClient {
         _: &mut Self,
         _: &wp_viewport::WpViewport,
         _: wp_viewport::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_fifo_manager_v1::WpFifoManagerV1, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_fifo_manager_v1::WpFifoManagerV1,
+        _: wp_fifo_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_fifo_v1::WpFifoV1, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_fifo_v1::WpFifoV1,
+        _: wp_fifo_v1::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,

@@ -700,10 +700,8 @@ fn n02b_b_nested_subsurface_offsets_accumulate_in_painter_order() {
     assert_eq!(frame.parts[0].offset, (0, 0));
     assert_eq!(frame.parts[1].offset, (24, 18));
     assert_eq!(frame.parts[2].offset, (30, 25));
-    assert!(frame.parts.iter().all(|part| matches!(
-        part.content,
-        SurfaceContent::Keep | SurfaceContent::Picture(_)
-    )));
+    assert!(frame.is_root_only());
+    assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 }
 
@@ -3204,4 +3202,71 @@ fn n78_the_globals_are_the_documented_ones() {
     for name in elsewhere {
         assert!(seen.iter().all(|(n, _)| *n != name), "{name} is advertised");
     }
+}
+
+/// N79: a FIFO wait blocks a later commit until the frame that set the
+/// barrier has crossed the Floor-to-Live consumption boundary.
+#[test]
+fn n79_fifo_barrier_waits_for_live_to_consume_the_previous_frame() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    assert!(fx.client.fifo.is_some(), "the FIFO global was not offered");
+    let qh = fx.queue.handle();
+
+    // Return the initial picture, then make the next content commit establish
+    // the barrier. It remains held by Live until the test returns it below.
+    fx.show(window, 1);
+    fx.client.set_fifo_barrier();
+    fx.client.draw_now(&qh);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.pictures().len() < 2 {
+        assert!(Instant::now() < deadline, "second picture never came");
+        fx.step();
+    }
+    let picture = fx.pictures()[1].clone();
+
+    // This callback-only commit waits on the barrier and therefore cannot
+    // produce a new complete frame while the previous picture is held.
+    let before = fx.log.len();
+    fx.client.wait_fifo_barrier();
+    fx.client.request_frame(&qh);
+    for _ in 0..3 {
+        fx.step();
+    }
+    assert!(
+        !fx.log[before..]
+            .iter()
+            .any(|message| matches!(message, FromFloor::Frame { window: w, .. } if *w == window))
+    );
+
+    // Returning the exact frame signals the barrier. The previously blocked
+    // callback-only commit can now be emitted and must still be returned as
+    // a complete surface frame.
+    fx.server.send(ToFloor::FrameDone {
+        window,
+        picture: Some(picture),
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let frame = loop {
+        if let Some(position) = fx.log.iter().position(
+            |message| matches!(message, FromFloor::Frame { window: w, .. } if *w == window),
+        ) {
+            let FromFloor::Frame { frame, .. } = fx.log.remove(position) else {
+                unreachable!();
+            };
+            break frame;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "released FIFO frame never came: {:?}",
+            fx.log
+        );
+        fx.step();
+    };
+    assert!(frame.parts.iter().all(|part| matches!(
+        part.content,
+        SurfaceContent::Keep | SurfaceContent::Picture(_)
+    )));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 }

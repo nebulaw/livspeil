@@ -58,6 +58,10 @@ The Floor currently serves or uses these Wayland protocols:
 - Selection: `wl_data_device_manager` and the primary-selection protocol.
 - Pointer constraints: `zwp_pointer_constraints_v1` and
   `zwp_relative_pointer_manager_v1`.
+- Frame scheduling: managed `wp_fifo_v1`; FIFO barriers are released after
+  the corresponding surface frame has been consumed by Live. This is a
+  client-commit ordering boundary, not a claim that the frame has reached
+  the physical vblank yet.
 - GPU buffers: `zwp_linux_dmabuf_v1`, with compatible single-plane formats
   and modifiers, and `linux-drm-syncobj-v1` when the render node supports
   the required synchronization path.
@@ -106,6 +110,7 @@ zwp_relative_pointer_manager_v1 1
 zxdg_decoration_manager_v1 1
 zwp_linux_dmabuf_v1 gpu
 wp_linux_drm_syncobj_manager_v1 gpu
+wp_fifo_manager_v1 1
 xwayland_shell_v1 xwayland
 ```
 
@@ -120,6 +125,7 @@ draws, not seen here yet):
 | Input methods (`zwp_text_input_v3`) | Not advertised | No IME: Chinese, Japanese, Korean input | GTK, Qt, Firefox |
 | Drag and drop between apps | Not served | Dropping files or text from one app on another | All |
 | Presentation timing (`wp_presentation`) | Not advertised | Apps time frames by their own clock (optional) | Video players, games |
+| FIFO scheduling (`wp_fifo_v1`) | Served through the managed `wp_fifo_manager_v1`; barriers release after Floor/Live frame consumption, before physical presentation | Clients can order commits without assuming display timing; physical presentation feedback is still separate | Video players, games, GTK/Qt render loops |
 | Idle inhibit (`zwp_idle_inhibit_manager_v1`) | Not advertised | Nothing yet (Live never blanks the screen) | Video players |
 | Cursor shapes, apps' own cursors | Not shown (hub: not needed) | Apps cannot change the pointer's shape | All |
 | Multi-plane buffers, buffer transforms | Not served | Some video and camera buffers, rotated buffers | Video players |

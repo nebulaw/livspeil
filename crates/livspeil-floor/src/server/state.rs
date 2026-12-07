@@ -20,10 +20,10 @@ use smithay::{
     backend::allocator::{Buffer as _, Format as DrmFormat, Fourcc, Modifier, dmabuf::Dmabuf},
     backend::drm::DrmDeviceFd,
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
-    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fractional_scale,
-    delegate_output, delegate_pointer_constraints, delegate_primary_selection,
-    delegate_relative_pointer, delegate_seat, delegate_viewporter, delegate_xdg_activation,
-    delegate_xdg_decoration, delegate_xdg_shell, delegate_xwayland_shell,
+    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fifo,
+    delegate_fractional_scale, delegate_output, delegate_pointer_constraints,
+    delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_viewporter,
+    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell, delegate_xwayland_shell,
     desktop::{
         PopupGrab, PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab,
         PopupUngrabStrategy,
@@ -88,6 +88,7 @@ use smithay::{
             DrmSyncobjState, DrmSyncobjSurfaceData, DrmSyncobjTimelineData,
             supports_syncobj_eventfd,
         },
+        fifo::{FifoBarrierCachedState, FifoManagerState},
         fractional_scale::{
             FractionalScaleHandler, FractionalScaleManagerState, with_fractional_scale,
         },
@@ -685,6 +686,7 @@ pub(crate) struct ServerState {
     /// Kept alive: they own their globals.
     _fractional: FractionalScaleManagerState,
     _viewporter: ViewporterState,
+    _fifo: FifoManagerState,
     _constraints: PointerConstraintsState,
     _relative: RelativePointerManagerState,
     /// The pointer constraint active now, as Live was told.
@@ -1268,6 +1270,7 @@ impl ServerState {
             scale: 1.0,
             _fractional: FractionalScaleManagerState::new::<ServerState>(dh),
             _viewporter: ViewporterState::new::<ServerState>(dh),
+            _fifo: FifoManagerState::new::<ServerState>(dh),
             _constraints: PointerConstraintsState::new::<ServerState>(dh),
             _relative: RelativePointerManagerState::new::<ServerState>(dh),
             constraint: None,
@@ -2062,6 +2065,14 @@ impl ServerState {
     /// dropped.
     fn frame_done(&mut self, window: WindowId, picture: Option<Picture>) {
         self.frame_done_with_callbacks(window, picture, None);
+        if let Some(surface) = self
+            .windows
+            .iter()
+            .find(|candidate| candidate.id == window)
+            .and_then(|window| window.surface.clone())
+        {
+            self.signal_fifo(&surface);
+        }
     }
 
     /// Complete a frame and answer either its captured callback generation or
@@ -2566,6 +2577,55 @@ impl ServerState {
             }
         }
         self.frame_done_with_callbacks(window, root_picture, callbacks);
+        self.signal_fifo_tree(index);
+    }
+
+    /// Release FIFO barriers only after Live has consumed the complete frame
+    /// that contains the corresponding surface. A barrier is not a substitute
+    /// for display presentation: the nested/session host owns that later
+    /// output boundary, while Floor owns client commit ordering.
+    fn signal_fifo(&mut self, surface: &WlSurface) {
+        let released = with_states(surface, |states| {
+            let Some(barrier) = states
+                .cached_state
+                .get::<FifoBarrierCachedState>()
+                .current()
+                .barrier
+                .as_ref()
+                .cloned()
+            else {
+                return false;
+            };
+            if barrier.is_signaled() {
+                return false;
+            }
+            barrier.signal();
+            true
+        });
+        if !released {
+            return;
+        }
+        let Some(client) = surface.client() else {
+            return;
+        };
+        let dh = self.dh.clone();
+        self.client_compositor_state(&client)
+            .blocker_cleared(self, &dh);
+    }
+
+    fn signal_fifo_tree(&mut self, index: usize) {
+        let Some(window) = self.windows.get(index) else {
+            return;
+        };
+        let Some(root) = window.surface.as_ref() else {
+            return;
+        };
+        let mut tree = Vec::new();
+        collect_surface_tree(root, (0, 0), &mut tree);
+        collect_popups(window, &mut tree);
+        for (surface, _) in tree {
+            self.signal_fifo(&surface);
+        }
     }
 
     /// Find the actual surface part that owns a returned SHM picture. The
@@ -3733,6 +3793,7 @@ impl CompositorHandler for ServerState {
     }
 }
 delegate_compositor!(ServerState);
+delegate_fifo!(ServerState);
 
 impl ServerState {
     /// Carry out what window `index`'s surface `root` committed: its
