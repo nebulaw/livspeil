@@ -151,20 +151,23 @@ fn ffplay_wayland_video() {
     }
     probe_video(
         "ffplay-video",
-        "ffplay",
-        vec![
-            "-hide_banner".to_owned(),
-            "-loglevel".to_owned(),
-            "error".to_owned(),
-            "-f".to_owned(),
-            "lavfi".to_owned(),
-            "-i".to_owned(),
-            "testsrc2=size=640x360:rate=30".to_owned(),
-            "-t".to_owned(),
-            "4".to_owned(),
-            "-autoexit".to_owned(),
-        ],
+        ffplay_args(),
         &[("SDL_VIDEODRIVER", "wayland")],
+    );
+}
+
+#[test]
+#[ignore = "runs a real fractional-scale video client; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn ffplay_wayland_video_fractional_scale() {
+    if find("ffplay").is_none() {
+        eprintln!("SKIPPING ffplay-video-fractional: ffplay is not installed");
+        return;
+    }
+    probe_video_at_scale(
+        "ffplay-video-fractional",
+        ffplay_args(),
+        &[("SDL_VIDEODRIVER", "wayland")],
+        1.5,
     );
 }
 
@@ -178,20 +181,24 @@ fn ffplay_xwayland_video() {
     probe_video_with_display(
         "ffplay-xwayland-video",
         "ffplay",
-        vec![
-            "-hide_banner".to_owned(),
-            "-loglevel".to_owned(),
-            "error".to_owned(),
-            "-f".to_owned(),
-            "lavfi".to_owned(),
-            "-i".to_owned(),
-            "testsrc2=size=640x360:rate=30".to_owned(),
-            "-t".to_owned(),
-            "4".to_owned(),
-            "-autoexit".to_owned(),
-        ],
+        ffplay_args(),
         &[("SDL_VIDEODRIVER", "x11")],
     );
+}
+
+fn ffplay_args() -> Vec<String> {
+    vec![
+        "-hide_banner".to_owned(),
+        "-loglevel".to_owned(),
+        "error".to_owned(),
+        "-f".to_owned(),
+        "lavfi".to_owned(),
+        "-i".to_owned(),
+        "testsrc2=size=640x360:rate=30".to_owned(),
+        "-t".to_owned(),
+        "4".to_owned(),
+        "-autoexit".to_owned(),
+    ]
 }
 
 /// Live headless with the Floor listening, and a GPU device given to its
@@ -206,7 +213,7 @@ struct Fx {
 }
 
 impl Fx {
-    fn new(xwayland: bool) -> Option<Fx> {
+    fn new_with_scale(xwayland: bool, scale: f64) -> Option<Fx> {
         let (instance, adapter, device, queue) = gpu()?;
         let bridge = PaintBridge::new(PaintFonts::test());
         let mut app = App::new();
@@ -218,7 +225,7 @@ impl Fx {
         h.run_until_idle(1000);
         let options = ServerOptions {
             output: (1200, 800),
-            scale: 1.0,
+            scale,
             listen: true,
             xwayland,
         };
@@ -535,15 +542,20 @@ fn probe_owned(name: &str, program: &str, args: Vec<String>, extra: &[(&str, &st
 /// prove that playback progressed beyond the initial frame. This is separate
 /// from the ordinary client probe because a window opening successfully does
 /// not establish that a video presentation loop is making progress.
-fn probe_video(name: &str, program: &str, args: Vec<String>, extra: &[(&str, &str)]) {
+fn probe_video(name: &str, args: Vec<String>, extra: &[(&str, &str)]) {
+    probe_video_at_scale(name, args, extra, 1.0);
+}
+
+fn probe_video_at_scale(name: &str, args: Vec<String>, extra: &[(&str, &str)], scale: f64) {
     probe_owned_with_checks(
         name,
-        program,
+        "ffplay",
         args,
         extra,
         false,
         ProbeChecks {
             minimum_commits: Some(45),
+            scale,
             ..ProbeChecks::default()
         },
     );
@@ -577,10 +589,21 @@ fn probe_owned_with_display(
     probe_owned_with_checks(name, program, args, extra, xwayland, ProbeChecks::default());
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct ProbeChecks {
     minimum_commits: Option<u32>,
     minimum_host_frames: Option<u64>,
+    scale: f64,
+}
+
+impl Default for ProbeChecks {
+    fn default() -> Self {
+        Self {
+            minimum_commits: None,
+            minimum_host_frames: None,
+            scale: 1.0,
+        }
+    }
 }
 
 fn probe_owned_with_checks(
@@ -601,7 +624,7 @@ fn probe_owned_with_checks(
     let parent_active = parent.as_ref().is_some_and(|display| {
         std::os::unix::net::UnixStream::connect(Path::new(&runtime).join(display)).is_ok()
     });
-    let Some(mut fx) = Fx::new(xwayland) else {
+    let Some(mut fx) = Fx::new_with_scale(xwayland, checks.scale) else {
         eprintln!("SKIPPING {name}: no GPU that imports DMA-BUFs");
         return;
     };
