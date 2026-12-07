@@ -149,6 +149,11 @@ const MAX_CALLBACKS: usize = 16;
 /// callback ownership bounded even for a wide tree.
 const MAX_SURFACE_FRAME_CALLBACKS: usize = 256;
 
+fn drain_up_to<T>(items: &mut Vec<T>, limit: usize) -> std::vec::Drain<'_, T> {
+    let count = limit.min(items.len());
+    items.drain(..count)
+}
+
 /// Keep physical-presentation feedback bounded if a client queues feedback
 /// faster than the output can display its frames.
 const MAX_PRESENTATION_BATCHES: usize = 64;
@@ -2890,7 +2895,7 @@ impl ServerState {
             with_states(surface, |states| {
                 let mut feedback = states.cached_state.get::<PresentationFeedbackCachedState>();
                 let cached = feedback.current();
-                callbacks.extend(cached.callbacks.drain(..remaining));
+                callbacks.extend(drain_up_to(&mut cached.callbacks, remaining));
                 for callback in cached.callbacks.drain(..) {
                     callback.discarded();
                 }
@@ -3968,6 +3973,35 @@ impl ServerState {
         if toplevel.is_initial_configure_sent() {
             toplevel.send_pending_configure();
         }
+    }
+}
+
+#[cfg(test)]
+mod presentation_callback_drain_tests {
+    use super::drain_up_to;
+
+    #[test]
+    fn draining_empty_callbacks_with_full_limit_is_safe() {
+        let mut callbacks: Vec<()> = Vec::new();
+
+        assert!(drain_up_to(&mut callbacks, 256).next().is_none());
+        assert!(callbacks.is_empty());
+    }
+
+    #[test]
+    fn draining_short_list_with_full_limit_drains_only_available_items() {
+        let mut callbacks = vec![1, 2];
+
+        assert_eq!(drain_up_to(&mut callbacks, 256).collect::<Vec<_>>(), [1, 2]);
+        assert!(callbacks.is_empty());
+    }
+
+    #[test]
+    fn draining_up_to_limit_preserves_the_remainder() {
+        let mut callbacks = vec![1, 2, 3, 4];
+
+        assert_eq!(drain_up_to(&mut callbacks, 2).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(callbacks, [3, 4]);
     }
 }
 
