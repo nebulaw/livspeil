@@ -973,12 +973,45 @@ fn validate_current_target(path: &Path) -> Result<(), ReleaseError> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static INJECTED_SYNC_PARENT_FAILURE: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn take_injected_sync_parent_failure(path: &Path) -> bool {
+    INJECTED_SYNC_PARENT_FAILURE.with(|failure| {
+        let mut failure = failure.borrow_mut();
+        if failure.as_deref().is_some_and(|target| target == path) {
+            *failure = None;
+            true
+        } else {
+            false
+        }
+    })
+}
+
+#[cfg(test)]
+fn fail_next_sync_parent(path: &Path) {
+    INJECTED_SYNC_PARENT_FAILURE.with(|failure| {
+        *failure.borrow_mut() = Some(path.to_owned());
+    });
+}
+
 /// Persist a directory entry after an atomic rename. Linux and the other
 /// Unix targets supported by the release store allow a directory to be
 /// opened and synced like this; it closes the rename's crash-consistency
 /// window without changing the store's public API.
 fn sync_parent(path: &Path) -> Result<(), ReleaseError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    #[cfg(test)]
+    if take_injected_sync_parent_failure(path) {
+        return Err(ReleaseError::Io {
+            path: parent.to_owned(),
+            source: std::io::Error::other("injected directory sync failure"),
+        });
+    }
     fs::File::open(parent)
         .and_then(|directory| directory.sync_all())
         .map_err(io(parent))
@@ -1776,6 +1809,37 @@ mod tests {
         assert_eq!(recovered.from.as_deref(), Some(second.id()));
         assert_eq!(recovered.to, first.id());
         assert_eq!(f.store.current().as_deref(), Some(first.id()));
+        assert!(!f.store.rollback_intent_path().exists());
+        assert!(matches!(
+            f.store.rollback(),
+            Err(ReleaseError::Oldest(id)) if id == first.id()
+        ));
+    }
+
+    #[test]
+    fn r08e_directory_sync_failure_after_switch_is_recovered() {
+        let f = Fx::new("r08e");
+        let first = f.install("10:00", "aaaaaaa1").unwrap().release;
+        let second = f.install("11:00", "bbbbbbb1").unwrap().release;
+        f.store.make_current(second.id()).unwrap();
+
+        // `current` has already been renamed when its parent-directory sync
+        // fails. The durable intent and skipped record must let the next
+        // invocation reconcile that committed switch rather than rolling
+        // back a second time.
+        fail_next_sync_parent(&f.store.root().join(CURRENT_LINK));
+        let failed = f.store.rollback();
+        assert!(
+            matches!(&failed, Err(ReleaseError::Io { path, .. }) if path == f.store.root()),
+            "{failed:?}"
+        );
+        assert_eq!(f.store.current().as_deref(), Some(first.id()));
+        assert_eq!(f.store.skipped(), [second.id()]);
+        assert!(f.store.rollback_intent_path().exists());
+
+        let recovered = f.store.rollback().unwrap();
+        assert_eq!(recovered.from.as_deref(), Some(second.id()));
+        assert_eq!(recovered.to, first.id());
         assert!(!f.store.rollback_intent_path().exists());
         assert!(matches!(
             f.store.rollback(),
