@@ -881,12 +881,19 @@ fn serve(
         .map_err(|e| fail("event loop", e))
 }
 
-fn root_of(surface: &WlSurface) -> WlSurface {
+/// Resolve a surface's root without allowing an untrusted parent chain to
+/// turn a single request into unbounded work. The protocol commit path has a
+/// smaller recursion ceiling; this larger bound is for iterative ownership,
+/// popup and activation lookups that remain safe on the heap.
+fn root_of(surface: &WlSurface) -> Option<WlSurface> {
     let mut root = surface.clone();
-    while let Some(parent) = get_parent(&root) {
+    for _ in 0..=MAX_SURFACE_TREE_NODES {
+        let Some(parent) = get_parent(&root) else {
+            return Some(root);
+        };
         root = parent;
     }
-    root
+    None
 }
 
 /// Read the current window-geometry origin without looking at buffer state.
@@ -3870,7 +3877,7 @@ impl CompositorHandler for ServerState {
         // the server-owned popup registry to associate their commits with
         // the parent toplevel before falling back to Smithay's subsurface
         // root traversal.
-        let root = self
+        let root = match self
             .windows
             .iter()
             .find(|window| {
@@ -3880,7 +3887,23 @@ impl CompositorHandler for ServerState {
                     .any(|popup| popup.surface.wl_surface() == surface)
             })
             .and_then(|window| window.surface.clone())
-            .unwrap_or_else(|| root_of(surface));
+        {
+            Some(root) => root,
+            None => match root_of(surface) {
+                Some(root) => root,
+                None => {
+                    tracing::warn!(
+                        limit = MAX_SURFACE_TREE_NODES,
+                        "floor: rejecting surface request with an over-deep parent chain"
+                    );
+                    surface.post_error(
+                        wl_surface::Error::InvalidSize,
+                        "surface tree exceeds the compositor work limit",
+                    );
+                    return;
+                }
+            },
+        };
         let Some(index) = self.index_of(&root) else {
             Self::release_children(&root);
             // An X11 window's surface not associated yet keeps its buffer.
@@ -3925,7 +3948,11 @@ impl CompositorHandler for ServerState {
         let children: Vec<WlSurface> = self
             .surfaces
             .values()
-            .filter(|candidate| candidate.id() != root.id() && root_of(candidate).id() == root.id())
+            .filter(|candidate| {
+                candidate.id() != root.id()
+                    && root_of(candidate)
+                        .is_some_and(|candidate_root| candidate_root.id() == root.id())
+            })
             .cloned()
             .collect();
         if !children.is_empty() {
@@ -4194,7 +4221,14 @@ impl XdgShellHandler for ServerState {
             surface.send_popup_done();
             return;
         };
-        let root = root_of(&parent);
+        let Some(root) = root_of(&parent) else {
+            tracing::warn!(
+                limit = MAX_SURFACE_TREE_NODES,
+                "floor: dismissing popup with an over-deep parent chain"
+            );
+            surface.send_popup_done();
+            return;
+        };
         let Some(index) = self.windows.iter().position(|window| window.is(&root)) else {
             tracing::warn!("floor server: popup parent is not a managed window");
             surface.send_popup_done();
@@ -4255,15 +4289,15 @@ impl XdgShellHandler for ServerState {
                 .iter()
                 .any(|popup| popup.surface == surface && popup.mapped)
         });
-        let root = root_of(&popup_surface);
-        let root_focus = self
-            .windows
-            .iter()
-            .find(|window| window.surface.as_ref().is_some_and(|s| s == &root))
-            .map(|window| match &window.shell {
-                Shell::Xdg(toplevel) => Focus::Surface(toplevel.wl_surface().clone()),
-                Shell::X11(x11) => Focus::X11(x11.clone()),
-            });
+        let root_focus = root_of(&popup_surface).and_then(|root| {
+            self.windows
+                .iter()
+                .find(|window| window.surface.as_ref().is_some_and(|s| s == &root))
+                .map(|window| match &window.shell {
+                    Shell::Xdg(toplevel) => Focus::Surface(toplevel.wl_surface().clone()),
+                    Shell::X11(x11) => Focus::X11(x11.clone()),
+                })
+        });
         let grab = if tracked && valid_serial && !mapped {
             root_focus.and_then(|root_focus| {
                 match self.popup_manager.grab_popup::<ServerState>(
@@ -4572,8 +4606,9 @@ impl XdgActivationHandler for ServerState {
         surface: WlSurface,
     ) {
         // A window never takes the focus by itself: it asks for attention.
-        let root = root_of(&surface);
-        if let Some(w) = self.windows.iter().find(|w| w.is(&root) && w.mapped) {
+        if let Some(root) = root_of(&surface)
+            && let Some(w) = self.windows.iter().find(|w| w.is(&root) && w.mapped)
+        {
             self.out.send(FromFloor::Attention(w.id));
         }
     }
