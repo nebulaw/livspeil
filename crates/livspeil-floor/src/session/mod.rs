@@ -1176,6 +1176,49 @@ mod tests {
     }
 
     #[test]
+    fn terminal_pause_releases_every_held_frame_once_and_ignores_late_events() {
+        use Step::*;
+
+        let mut f = Flips::new(3);
+        f.present(0).expect("live");
+        assert_eq!(f.flipped(), vec![Shown(0)]);
+        assert_eq!(
+            f.present_client(41),
+            vec![FlipClient {
+                id: 41,
+                modeset: false
+            }]
+        );
+        assert_eq!(f.present(1), Ok(vec![]));
+
+        let mut released = f.pause();
+        released.sort_by_key(|step| match step {
+            Free(buffer) => (0, *buffer as u64),
+            FreeClient(id) => (1, *id),
+            _ => (2, 0),
+        });
+        assert_eq!(released, vec![Free(0), Free(1), FreeClient(41)]);
+        assert!(!f.active());
+
+        // A vblank or a failure callback already queued by the dead output
+        // must not revive the frame ledger or release anything twice.
+        assert!(f.flipped().is_empty());
+        assert!(f.failed_client(41, false).is_empty());
+        assert_eq!(f.present(2), Ok(vec![Free(2)]));
+        assert!(f.pause().is_empty());
+
+        f.resume();
+        assert_eq!(
+            f.present(2),
+            Ok(vec![Flip {
+                buffer: 2,
+                modeset: true,
+                damage: None,
+            }])
+        );
+    }
+
+    #[test]
     fn t19_the_cursor_rides_on_flips_or_goes_alone() {
         use Step::*;
         let mut f = Flips::new(3);

@@ -1251,6 +1251,10 @@ impl Output {
     }
 
     fn give_up(&mut self, why: String) {
+        if self.stop {
+            tracing::debug!(reason = %why, "session screen already stopped");
+            return;
+        }
         tracing::error!("session screen: {why}");
         // Return every frame that was waiting for or being shown by the
         // failed output before telling Live that no more progress is
