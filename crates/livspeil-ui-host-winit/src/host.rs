@@ -731,18 +731,18 @@ impl<R: SceneRenderer> Host<R> {
     }
 
     /// Append a summary, the graphics report and the per-frame CSV of the
-    /// last seconds to the frame log (if there is one), and print the
-    /// summary to stderr.
+    /// last seconds to the frame log (if there is one), and publish the
+    /// summary through the host logger.
     pub fn write_frame_log(&mut self, label: &str) {
         let Some(hud) = &self.hud else {
             return;
         };
         let text = dump_text(label, &hud.report, &hud.stats, hud.dump_seconds);
         let summary = hud.stats.summary_all().lines().join("\n  ");
-        eprintln!("livspeil frame stats ({label}):\n  {summary}");
+        log::info!("livspeil frame stats ({label}):\n  {summary}");
         if let Some(log) = &hud.log {
             match log.append(&text) {
-                Ok(()) => eprintln!("livspeil frame log: {}", log.path().display()),
+                Ok(()) => log::info!("livspeil frame log: {}", log.path().display()),
                 Err(e) => log::warn!("frame log {}: {e}", log.path().display()),
             }
         }
