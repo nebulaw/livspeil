@@ -1147,6 +1147,75 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_page_flip_returns_only_the_failed_frame_and_retries_the_waiting_one() {
+        use Step::*;
+
+        let mut f = Flips::new(3);
+        f.present(0).expect("live");
+        assert_eq!(f.flipped(), vec![Shown(0)]);
+        assert_eq!(
+            f.present(1).unwrap(),
+            vec![Flip {
+                buffer: 1,
+                modeset: false,
+                damage: None,
+            }]
+        );
+        assert_eq!(f.present(2), Ok(vec![]), "the newest frame waits");
+
+        // A page-flip error returns only the frame the driver rejected. The
+        // already-shown frame remains on screen, and the waiting frame is
+        // retried without accidentally repeating the old frame or losing the
+        // cursor/modeset state.
+        assert_eq!(
+            f.failed(1, false),
+            vec![
+                Free(1),
+                Flip {
+                    buffer: 2,
+                    modeset: false,
+                    damage: None,
+                },
+            ]
+        );
+        assert_eq!(f.held(0), Some(Held::Shown));
+        assert_eq!(f.held(1), Some(Held::Live));
+        assert_eq!(f.held(2), Some(Held::Flipping));
+
+        // A duplicate late failure for the old frame must be harmless.
+        assert!(f.failed(1, false).is_empty());
+        assert_eq!(f.flipped(), vec![Free(0), Shown(2)]);
+    }
+
+    #[test]
+    fn a_failed_modeset_keeps_the_modeset_requirement_for_the_retry() {
+        use Step::*;
+
+        let mut f = Flips::new(2);
+        assert_eq!(
+            f.present(0).unwrap(),
+            vec![Flip {
+                buffer: 0,
+                modeset: true,
+                damage: None,
+            }]
+        );
+        assert_eq!(f.failed(0, true), vec![Free(0)]);
+        assert_eq!(f.held(0), Some(Held::Live));
+
+        // The next attempt must set the mode again, even after the failed
+        // modeset reported no vblank and no frame became shown.
+        assert_eq!(
+            f.present(1).unwrap(),
+            vec![Flip {
+                buffer: 1,
+                modeset: true,
+                damage: None,
+            }]
+        );
+    }
+
+    #[test]
     fn t17_a_pause_gives_every_buffer_back_and_the_resume_sets_the_mode() {
         let mut f = Flips::new(3);
         f.present(0).expect("live");
