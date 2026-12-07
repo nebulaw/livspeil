@@ -76,8 +76,8 @@ use smithay::{
         compositor::{
             BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, Damage,
             SubsurfaceCachedState, SurfaceAttributes, SurfaceData, TraversalAction, add_blocker,
-            add_destruction_hook, add_pre_commit_hook, get_parent, is_sync_subsurface,
-            send_surface_state, with_states, with_surface_tree_downward, with_surface_tree_upward,
+            add_destruction_hook, add_pre_commit_hook, get_children, get_parent,
+            is_sync_subsurface, send_surface_state, with_states, with_surface_tree_upward,
         },
         dmabuf::{
             DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
@@ -156,6 +156,12 @@ const MAX_HELD: usize = 16;
 /// The protocol state remains owned by Smithay; this bounds work and detached
 /// snapshot memory when an untrusted client creates an unusually wide tree.
 const MAX_SURFACE_TREE_NODES: usize = 4096;
+
+/// Smithay's ordered tree helper is recursive. Keep its call depth well below
+/// the thread stack limit; unusually deep client trees fail closed before the
+/// helper is entered, while ordinary wide trees still use Smithay's stacking
+/// sentinel semantics.
+const MAX_SURFACE_TREE_DEPTH: usize = 256;
 
 /// Commits of one client waiting on an acquire point. Each costs an
 /// eventfd and a source in the loop, so a client that sets points it
@@ -903,11 +909,101 @@ fn geometry_offset(surface: &WlSurface) -> (i32, i32) {
 /// callbacks, after dispatch has released Smithay's tree locks. Smithay's
 /// ordered traversal includes the parent sentinel, so children placed below
 /// the parent remain below it in the detached frame.
+fn tree_exceeds_snapshot_budget(surface: &WlSurface) -> Option<(usize, usize)> {
+    // `with_surface_tree_upward` preserves the parent sentinel's stacking
+    // position, but its implementation recursively descends the client tree.
+    // Walk the public child lists iteratively first so an untrusted client
+    // cannot turn that convenience helper into a stack overflow.
+    let mut pending = vec![(surface.clone(), 0usize)];
+    let mut seen = 0usize;
+    while let Some((surface, depth)) = pending.pop() {
+        if seen >= MAX_SURFACE_TREE_NODES {
+            return Some((seen.saturating_add(1), depth));
+        }
+        if depth > MAX_SURFACE_TREE_DEPTH {
+            return Some((seen, depth));
+        }
+        seen += 1;
+        let children = get_children(&surface);
+        if depth == MAX_SURFACE_TREE_DEPTH && !children.is_empty() {
+            return Some((seen, depth.saturating_add(1)));
+        }
+        if seen
+            .saturating_add(pending.len())
+            .saturating_add(children.len())
+            > MAX_SURFACE_TREE_NODES
+        {
+            return Some((
+                seen.saturating_add(pending.len())
+                    .saturating_add(children.len()),
+                depth,
+            ));
+        }
+        pending.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
+    }
+    None
+}
+
+/// Visit a surface tree without entering Smithay's recursive traversal
+/// helpers. The return value is false when the bounded walk could not visit
+/// the whole tree.
+fn walk_surface_tree_bounded(root: &WlSurface, mut visit: impl FnMut(&WlSurface)) -> bool {
+    let mut pending = vec![root.clone()];
+    let mut seen = 0usize;
+    while let Some(surface) = pending.pop() {
+        if seen >= MAX_SURFACE_TREE_NODES {
+            return false;
+        }
+        seen += 1;
+        visit(&surface);
+        let children = get_children(&surface);
+        if seen
+            .saturating_add(pending.len())
+            .saturating_add(children.len())
+            > MAX_SURFACE_TREE_NODES
+        {
+            return false;
+        }
+        pending.extend(children.into_iter().rev());
+    }
+    true
+}
+
+/// Return whether Smithay's recursive effective-sync lookup would exceed the
+/// safe parent-chain depth. Keep this check separate from the snapshot walk:
+/// commits consult effective sync before a frame can be scheduled.
+fn surface_parent_chain_exceeds_depth(surface: &WlSurface) -> bool {
+    let mut current = surface.clone();
+    let mut depth = 0usize;
+    while let Some(parent) = get_parent(&current) {
+        depth += 1;
+        if depth > MAX_SURFACE_TREE_DEPTH {
+            return true;
+        }
+        current = parent;
+    }
+    false
+}
+
 fn collect_surface_tree(
     surface: &WlSurface,
     offset: (i32, i32),
     tree: &mut Vec<(WlSurface, (i32, i32))>,
 ) {
+    if let Some((nodes, depth)) = tree_exceeds_snapshot_budget(surface) {
+        tracing::warn!(
+            limit = MAX_SURFACE_TREE_NODES,
+            depth_limit = MAX_SURFACE_TREE_DEPTH,
+            observed_nodes = nodes,
+            observed_depth = depth,
+            "floor: surface tree snapshot rejected before recursive traversal"
+        );
+        // Keep the root visible and preserve the root's ownership path. The
+        // oversized descendants remain client-owned and are not lent into an
+        // incomplete frame.
+        tree.push((surface.clone(), offset));
+        return;
+    }
     let mut ordered = Vec::new();
     let seen = std::cell::Cell::new(0usize);
     let truncated = std::cell::Cell::new(false);
@@ -2187,18 +2283,19 @@ impl ServerState {
             }
             return;
         }
-        with_surface_tree_downward(
-            &surface,
-            (),
-            |_, _, ()| TraversalAction::DoChildren(()),
-            |_, states, ()| {
+        if !walk_surface_tree_bounded(&surface, |surface| {
+            with_states(surface, |states| {
                 let mut attributes = states.cached_state.get::<SurfaceAttributes>();
                 for callback in attributes.current().frame_callbacks.drain(..) {
                     callback.done(time);
                 }
-            },
-            |_, _, ()| true,
-        );
+            });
+        }) {
+            tracing::warn!(
+                limit = MAX_SURFACE_TREE_NODES,
+                "floor: frame callback walk truncated"
+            );
+        }
     }
 
     /// Emit tree snapshots after client dispatch has released Smithay's
@@ -3478,21 +3575,22 @@ impl ServerState {
     /// Release every buffer a subsurface or popup of this tree attached:
     /// their pictures are not shown yet.
     fn release_children(root: &WlSurface) {
-        with_surface_tree_downward(
-            root,
-            (),
-            |_, _, ()| TraversalAction::DoChildren(()),
-            |surface, states, ()| {
-                if surface != root {
+        if !walk_surface_tree_bounded(root, |surface| {
+            if surface != root {
+                with_states(surface, |states| {
                     let release = release_of(states);
                     if let (Some(BufferAssignment::NewBuffer(buffer)), _) = commit_of(states) {
                         buffer.release();
                     }
                     signal(release);
-                }
-            },
-            |_, _, ()| true,
-        );
+                });
+            }
+        }) {
+            tracing::warn!(
+                limit = MAX_SURFACE_TREE_NODES,
+                "floor: child release walk truncated"
+            );
+        }
     }
 
     /// Tell Live window `index` is open at `size`, then what it asked
@@ -3797,6 +3895,21 @@ impl CompositorHandler for ServerState {
             return;
         };
         if surface != &root {
+            if surface_parent_chain_exceeds_depth(surface) {
+                tracing::warn!(
+                    limit = MAX_SURFACE_TREE_DEPTH,
+                    "floor: rejecting surface commit with an over-deep parent chain"
+                );
+                // wl_surface has no dedicated tree-depth error. InvalidSize
+                // is the closest standard resource-state error and, more
+                // importantly, terminates the untrusted client before
+                // Smithay's recursive effective-sync helper is entered.
+                surface.post_error(
+                    wl_surface::Error::InvalidSize,
+                    "surface tree exceeds the compositor depth limit",
+                );
+                return;
+            }
             if is_sync_subsurface(surface) {
                 return;
             }
