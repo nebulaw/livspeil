@@ -512,6 +512,12 @@ impl TestClient {
     pub fn commit_surface_state(&self);
     /// Request a frame callback and commit without attaching a new buffer.
     pub fn request_frame(&self, qh: &QueueHandle<TestClient>);
+    /// Request a frame callback on another mapped surface and commit without attaching content.
+    pub fn request_frame_on(
+        &self,
+        surface: &wl_surface::WlSurface,
+        qh: &QueueHandle<TestClient>,
+    );
     /// Change the root surface's buffer scale and commit it without a new buffer.
     pub fn set_buffer_scale(&self, scale: i32);
     /// Change a surface's buffer scale without attaching a new buffer.
