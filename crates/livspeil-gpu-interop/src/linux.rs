@@ -123,6 +123,42 @@ impl std::fmt::Display for ImportError {
 
 impl std::error::Error for ImportError {}
 
+/// Why an external-image ownership barrier could not be recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncError {
+    /// The device or texture is not a Vulkan resource owned by this crate's
+    /// supported external-memory path.
+    Unsupported,
+    /// The command encoder was not available for raw Vulkan recording.
+    EncoderUnavailable,
+}
+
+impl std::fmt::Display for SyncError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SyncError::Unsupported => {
+                f.write_str("Vulkan external-image synchronization is unavailable")
+            }
+            SyncError::EncoderUnavailable => {
+                f.write_str("the Vulkan command encoder could not be opened")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SyncError {}
+
+/// The Vulkan layout state that an external session target has at the
+/// ownership boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExternalTargetState {
+    /// The target's contents may be discarded before its first render.
+    Uninitialized,
+    /// Live has rendered the target and left it in the color-attachment
+    /// layout for the next acquire/release cycle.
+    ColorAttachment,
+}
+
 /// What an imported image is made for: the Vulkan usages wgpu-hal makes
 /// it with, and the format features its layout must have for them.
 #[derive(Clone, Copy)]
@@ -341,6 +377,162 @@ pub fn import(device: &wgpu::Device, buffer: Dmabuf) -> Result<Imported, ImportE
 /// As [`import`].
 pub fn import_target(device: &wgpu::Device, buffer: Dmabuf) -> Result<wgpu::Texture, ImportError> {
     import_as(device, buffer, Kind::Target).map(|(texture, _)| texture)
+}
+
+/// Record acquisition of a scanout image from the foreign queue family.
+///
+/// The returned command buffer must be submitted before any rendering command
+/// that uses `texture`. The image is imported with an undefined initial
+/// contents contract, so acquisition preserves no pixels and leaves wgpu's
+/// initial state tracker at `UNINITIALIZED`.
+pub fn acquire_target(
+    device: &wgpu::Device,
+    texture: &wgpu::Texture,
+    state: ExternalTargetState,
+) -> Result<wgpu::CommandBuffer, SyncError> {
+    ownership_barrier(device, texture, Ownership::Acquire { state })
+}
+
+/// Record release of a rendered scanout image to the foreign queue family.
+///
+/// The returned command buffer must be submitted after all rendering commands
+/// for `texture` and before the buffer is handed to the display. The display
+/// must not read the buffer until that submission has completed; the session
+/// host's completion callback provides that ordering. `state` identifies the
+/// layout at the boundary; `Uninitialized` is used only when a draw callback
+/// failed before it established the color-attachment layout, and intentionally
+/// discards the target contents.
+pub fn release_target(
+    device: &wgpu::Device,
+    texture: &wgpu::Texture,
+    state: ExternalTargetState,
+) -> Result<wgpu::CommandBuffer, SyncError> {
+    ownership_barrier(device, texture, Ownership::Release { state })
+}
+
+#[derive(Clone, Copy)]
+enum Ownership {
+    Acquire { state: ExternalTargetState },
+    Release { state: ExternalTargetState },
+}
+
+/// Build one raw Vulkan queue-family ownership transfer. wgpu 30 exposes the
+/// raw HAL encoder but not its later `QueueFamilyOwnershipTransfer` helper,
+/// so this is intentionally the only place where the external image barrier
+/// is assembled. The command buffer contains no wgpu commands and can be
+/// submitted adjacent to ordinary wgpu command buffers on the same queue.
+fn ownership_barrier(
+    device: &wgpu::Device,
+    texture: &wgpu::Texture,
+    ownership: Ownership,
+) -> Result<wgpu::CommandBuffer, SyncError> {
+    if !device
+        .features()
+        .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF)
+    {
+        return Err(SyncError::Unsupported);
+    }
+    let (image, family, raw_device) = {
+        // SAFETY: the feature check above restricts this path to the Vulkan
+        // external-memory device created by this crate's caller.
+        let hal_device = unsafe { device.as_hal::<Vulkan>() }.ok_or(SyncError::Unsupported)?;
+        // SAFETY: the texture is handed to us by the same wgpu device and is
+        // kept alive through command recording by the caller.
+        let hal_texture = unsafe { texture.as_hal::<Vulkan>() }.ok_or(SyncError::Unsupported)?;
+        // SAFETY: both HAL guards keep their underlying handles alive while
+        // the values are copied. The wgpu Device and Texture borrows below
+        // keep those resources alive after the guards are released.
+        let image = unsafe { hal_texture.raw_handle() };
+        let family = hal_device.queue_family_index();
+        let raw_device = hal_device.raw_device() as *const ash::Device;
+        (image, family, raw_device)
+    };
+    let (src_family, dst_family, src_stage, dst_stage, src_access, dst_access) = match ownership {
+        Ownership::Acquire { .. } => (
+            vk::QUEUE_FAMILY_FOREIGN_EXT,
+            family,
+            vk::PipelineStageFlags::TOP_OF_PIPE,
+            vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            vk::AccessFlags::empty(),
+            vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+        ),
+        Ownership::Release { .. } => (
+            family,
+            vk::QUEUE_FAMILY_FOREIGN_EXT,
+            vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+            vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+            vk::AccessFlags::empty(),
+        ),
+    };
+    let (old_layout, new_layout) = match ownership {
+        Ownership::Acquire {
+            state: ExternalTargetState::ColorAttachment,
+        }
+        | Ownership::Release {
+            state: ExternalTargetState::ColorAttachment,
+        } => (
+            vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+        ),
+        Ownership::Acquire { .. } | Ownership::Release { .. } => {
+            (vk::ImageLayout::UNDEFINED, vk::ImageLayout::UNDEFINED)
+        }
+    };
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("dma-buf foreign ownership"),
+    });
+    let mut recorded = false;
+    let mut record = |hal_encoder: Option<&mut hal::vulkan::CommandEncoder>| {
+        let Some(hal_encoder) = hal_encoder else {
+            return;
+        };
+        let command = {
+            // SAFETY: the raw encoder is active for the duration of this
+            // callback and wgpu retains ownership of the command buffer.
+            unsafe { hal_encoder.raw_handle() }
+        };
+        let barrier = vk::ImageMemoryBarrier::default()
+            .src_access_mask(src_access)
+            .dst_access_mask(dst_access)
+            .old_layout(old_layout)
+            .new_layout(new_layout)
+            .src_queue_family_index(src_family)
+            .dst_queue_family_index(dst_family)
+            .image(image)
+            .subresource_range(vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            });
+        // SAFETY: the barrier references the live imported image and the
+        // active command buffer; the raw device pointer was copied from
+        // the live wgpu device before the command-encoder lock was taken.
+        let raw_device = unsafe { &*raw_device };
+        // SAFETY: all handles belong to this HAL device and the command
+        // buffer is active for the duration of the callback.
+        unsafe {
+            raw_device.cmd_pipeline_barrier(
+                command,
+                src_stage,
+                dst_stage,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                std::slice::from_ref(&barrier),
+            );
+        }
+        recorded = true;
+    };
+    // SAFETY: the encoder is used exclusively through the raw HAL callback;
+    // the callback records one barrier and never ends or destroys it.
+    unsafe { encoder.as_hal_mut::<Vulkan, _, _>(&mut record) };
+    if !recorded {
+        return Err(SyncError::EncoderUnavailable);
+    }
+    Ok(encoder.finish())
 }
 
 /// What a buffer is imported for.

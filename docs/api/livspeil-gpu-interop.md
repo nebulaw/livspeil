@@ -44,6 +44,15 @@ pub struct DmabufSupport {
     pub targets: Vec<Layout>,
 }
 
+/// The Vulkan layout state that an external session target has at the ownership boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExternalTargetState {
+    /// The target's contents may be discarded before its first render.
+    Uninitialized,
+    /// Live has rendered the target and left it in the color-attachment layout for the next acquire/release cycle.
+    ColorAttachment,
+}
+
 /// Why a DMA-BUF was not imported.
 #[derive(Debug)]
 pub enum ImportError {
@@ -80,6 +89,23 @@ pub struct Layout {
     pub max: (u32, u32),
 }
 
+/// Why an external-image ownership barrier could not be recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncError {
+    /// The device or texture is not a Vulkan resource owned by this crate's supported external-memory path.
+    Unsupported,
+    /// The command encoder was not available for raw Vulkan recording.
+    EncoderUnavailable,
+}
+// impl Display, Error
+
+/// Record acquisition of a scanout image from the foreign queue family.
+pub fn acquire_target(
+    device: &wgpu::Device,
+    texture: &wgpu::Texture,
+    state: ExternalTargetState,
+) -> Result<wgpu::CommandBuffer, SyncError>;
+
 /// What `device` (made from `adapter`) can import, or `None` when it cannot import DMA-BUFs at all.
 pub fn dmabuf_support(
     adapter: &wgpu::Adapter,
@@ -94,6 +120,13 @@ pub fn import_target(
     device: &wgpu::Device,
     buffer: Dmabuf,
 ) -> Result<wgpu::Texture, ImportError>;
+
+/// Record release of a rendered scanout image to the foreign queue family.
+pub fn release_target(
+    device: &wgpu::Device,
+    texture: &wgpu::Texture,
+    state: ExternalTargetState,
+) -> Result<wgpu::CommandBuffer, SyncError>;
 
 /// A DRM format code, as `fourcc` makes it.
 pub const fn fourcc(code: &[u8; 4]) -> u32;

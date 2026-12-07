@@ -433,6 +433,8 @@ pub struct TestClient {
     pub dmabuf: Option<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1>,
     /// `linux-drm-syncobj-v1` (explicit sync), when the server offered it at connection.
     pub syncobj: Option<wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1>,
+    /// `wp_fifo_v1`, when the server offers managed FIFO constraints.
+    pub fifo: Option<wp_fifo_v1::WpFifoV1>,
     /// Buffers made with [`TestClient::raw_buffer`] or [`TestClient::attach_dmabuf`] the server released, in order.
     pub released: Vec<wayland_client::backend::ObjectId>,
     /// The clipboard the server offers this client now, with its types.
@@ -510,6 +512,10 @@ impl TestClient {
     pub fn set_geometry(&self, x: u32, y: u32, width: u32, height: u32);
     /// Commit pending surface state without attaching a new buffer.
     pub fn commit_surface_state(&self);
+    /// Request that the next committed update starts a FIFO barrier.
+    pub fn set_fifo_barrier(&self);
+    /// Make the next committed update wait for the previous FIFO barrier.
+    pub fn wait_fifo_barrier(&self);
     /// Request a frame callback and commit without attaching a new buffer.
     pub fn request_frame(&self, qh: &QueueHandle<TestClient>);
     /// Request a frame callback on another mapped surface and commit without attaching content.

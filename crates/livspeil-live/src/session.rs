@@ -29,7 +29,10 @@ use std::time::Duration;
 use livspeil_floor::session::{
     DamageRect, DmabufPlane, Frame, FromSession, MAX_SCANOUT_BUFFERS, Screen, ToSession,
 };
-use livspeil_gpu_interop::{Dmabuf, ImportError, dmabuf_support, import_target};
+use livspeil_gpu_interop::{
+    Dmabuf, ExternalTargetState, ImportError, SyncError, acquire_target, dmabuf_support,
+    import_target, release_target,
+};
 use livspeil_ui_host_winit::{RenderTarget, wgpu};
 
 /// What Live's device can draw into, as the Floor wants it
@@ -64,6 +67,26 @@ struct Target {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     state: TargetState,
+    /// Layout state at the next foreign-family ownership boundary.
+    sync_state: ExternalTargetState,
+}
+
+/// Failure while acquiring/releasing a scanout target or drawing into it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RenderError<E> {
+    /// The renderer callback failed before a frame could be presented.
+    Draw(E),
+    /// The external ownership protocol could not be recorded.
+    Sync(SyncError),
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for RenderError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RenderError::Draw(error) => write!(f, "draw: {error}"),
+            RenderError::Sync(error) => write!(f, "external image sync: {error}"),
+        }
+    }
 }
 
 /// Ownership state of one scanout target.
@@ -106,6 +129,7 @@ impl TargetState {
 
 /// The screen's buffers, imported, and which Live holds.
 pub struct SessionScreen {
+    device: wgpu::Device,
     serial: u64,
     size: (u32, u32),
     refresh_mhz: u32,
@@ -177,9 +201,11 @@ impl SessionScreen {
                 texture,
                 view,
                 state: TargetState::Held,
+                sync_state: ExternalTargetState::Uninitialized,
             });
         }
         Ok(SessionScreen {
+            device: device.clone(),
             serial: screen.serial,
             size: screen.size,
             refresh_mhz: screen.refresh_mhz,
@@ -312,7 +338,7 @@ impl SessionScreen {
         queue: &wgpu::Queue,
         scale: f32,
         draw: impl FnOnce(&RenderTarget<'_>) -> Result<(), E>,
-    ) -> Result<Option<usize>, E> {
+    ) -> Result<Option<usize>, RenderError<E>> {
         self.render_damaged(queue, scale, None, draw)
     }
 
@@ -324,19 +350,41 @@ impl SessionScreen {
         scale: f32,
         damage: Option<Vec<DamageRect>>,
         draw: impl FnOnce(&RenderTarget<'_>) -> Result<(), E>,
-    ) -> Result<Option<usize>, E> {
+    ) -> Result<Option<usize>, RenderError<E>> {
         let Some(buffer) = self.free_buffer() else {
             return Ok(None);
         };
         let target = &self.targets[buffer];
-        draw(&RenderTarget {
+        let sync_state = target.sync_state;
+        let acquire =
+            acquire_target(&self.device, &target.texture, sync_state).map_err(RenderError::Sync)?;
+        queue.submit([acquire]);
+        let draw_result = draw(&RenderTarget {
             texture: &target.texture,
             view: &target.view,
             format: target.texture.format(),
             usage: target.texture.usage(),
             size_px: self.size,
             scale,
-        })?;
+        });
+        if let Err(error) = draw_result {
+            let release = release_target(&self.device, &target.texture, sync_state);
+            match release {
+                Ok(command) => {
+                    queue.submit([command]);
+                }
+                Err(sync) => return Err(RenderError::Sync(sync)),
+            }
+            return Err(RenderError::Draw(error));
+        }
+        let release = release_target(
+            &self.device,
+            &target.texture,
+            ExternalTargetState::ColorAttachment,
+        )
+        .map_err(RenderError::Sync)?;
+        queue.submit([release]);
+        self.targets[buffer].sync_state = ExternalTargetState::ColorAttachment;
         if !self.targets[buffer].state.render() {
             return Ok(None);
         }

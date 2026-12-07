@@ -670,6 +670,16 @@ pub struct Shown {
     pub time: Option<Duration>,
 }
 
+/// Failure while acquiring/releasing a scanout target or drawing into it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RenderError<E> {
+    /// The renderer callback failed before a frame could be presented.
+    Draw(E),
+    /// The external ownership protocol could not be recorded.
+    Sync(SyncError),
+}
+// impl Display
+
 /// The screen's buffers, imported, and which Live holds.
 pub struct SessionScreen { /* private fields */ }
 impl SessionScreen {
@@ -699,7 +709,7 @@ impl SessionScreen {
         queue: &wgpu::Queue,
         scale: f32,
         draw: impl FnOnce(&RenderTarget<'_>) -> Result<(), E>,
-    ) -> Result<Option<usize>, E>;
+    ) -> Result<Option<usize>, RenderError<E>>;
     /// As [`Self::render`], carrying physical-pixel damage to the Floor.
     pub fn render_damaged<E>(
         &mut self,
@@ -707,7 +717,7 @@ impl SessionScreen {
         scale: f32,
         damage: Option<Vec<DamageRect>>,
         draw: impl FnOnce(&RenderTarget<'_>) -> Result<(), E>,
-    ) -> Result<Option<usize>, E>;
+    ) -> Result<Option<usize>, RenderError<E>>;
 }
 // impl Debug
 ```
