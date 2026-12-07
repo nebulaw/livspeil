@@ -722,6 +722,10 @@ impl State {
                     let micros = 1_000_000_000 / u64::from(refresh_mhz);
                     scheduler.set_interval(Duration::from_micros(micros));
                 }
+                // Input timestamps belong to the output epoch that was
+                // active when they were received. A hotplug or modeset must
+                // not attribute them to the first vblank of a new screen.
+                pending_inputs.clear();
                 app.request_frame();
                 *screen = Some(imported);
             }
