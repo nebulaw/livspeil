@@ -416,6 +416,12 @@ pub(super) struct Xwayland {
     client: Client,
 }
 
+impl Xwayland {
+    pub(super) fn client_id(&self) -> smithay::reexports::wayland_server::backend::ClientId {
+        self.client.id()
+    }
+}
+
 /// A buffer an XWayland surface committed before it was associated with
 /// its X11 window, kept (the newest only) until it is.
 #[derive(Debug)]

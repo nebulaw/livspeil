@@ -1661,9 +1661,18 @@ impl ServerState {
         }
 
         let backend = self.dh.backend_handle();
+        // Smithay's XWayland client data owns the child process and consumes
+        // that child on disconnect. Do not also kill this client through the
+        // generic path: the explicit private-process shutdown below is its
+        // single lifetime boundary, avoiding a second disconnect callback
+        // racing the first child take.
+        let xwayland_client = self.xwayland.as_ref().map(Xwayland::client_id);
         let mut clients = Vec::new();
         backend.with_all_clients(|client| clients.push(client));
         for client in clients {
+            if xwayland_client.as_ref() == Some(&client) {
+                continue;
+            }
             backend.kill_client(client, DisconnectReason::ConnectionClosed);
         }
         // X11Surface keeps a reference to the WM's X11 connection. Release
