@@ -54,10 +54,10 @@ fn lock_owner_alive(pid: u32) -> bool {
     Path::new("/proc").join(pid.to_string()).exists()
 }
 
-fn display_paths(number: u32) -> (PathBuf, PathBuf) {
+fn display_paths_at(root: &Path, number: u32) -> (PathBuf, PathBuf) {
     (
-        PathBuf::from(format!("/tmp/.X{number}-lock")),
-        PathBuf::from(format!("/tmp/.X11-unix/X{number}")),
+        root.join(format!(".X{number}-lock")),
+        root.join(".X11-unix").join(format!("X{number}")),
     )
 }
 
@@ -81,7 +81,11 @@ fn x11_socket_active(socket: &Path) -> bool {
 
 /// Check a display and reclaim artifacts left by a dead XWayland owner.
 fn display_taken(number: u32) -> bool {
-    let (lock, socket) = display_paths(number);
+    display_taken_at(Path::new("/tmp"), number)
+}
+
+fn display_taken_at(root: &Path, number: u32) -> bool {
+    let (lock, socket) = display_paths_at(root, number);
     let lock_contents = match std::fs::read(&lock) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -126,7 +130,7 @@ mod tests {
     use std::os::unix::net::UnixListener;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{lock_owner_alive, x11_socket_active};
+    use super::{display_paths_at, display_taken_at, lock_owner_alive, x11_socket_active};
 
     #[test]
     fn lock_ownership_is_based_on_pid_liveness_not_process_name() {
@@ -148,6 +152,62 @@ mod tests {
         drop(listener);
         assert!(!x11_socket_active(&path));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn display_recovery_preserves_active_state_and_reclaims_only_dead_artifacts() {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "livspeil-x11-display-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(root.join(".X11-unix")).expect("test X11 directory");
+
+        // A lock owned by a live process remains occupied even without a
+        // listener: the PID is authoritative while it exists.
+        let (live_lock, live_socket) = display_paths_at(&root, 1);
+        std::fs::write(&live_lock, std::process::id().to_string()).expect("live lock");
+        assert!(display_taken_at(&root, 1));
+        assert!(live_lock.exists());
+        assert!(!live_socket.exists());
+
+        // A live listener remains occupied even when its lock is missing.
+        let (_, active_socket) = display_paths_at(&root, 2);
+        let active_listener = UnixListener::bind(&active_socket).expect("active listener");
+        assert!(display_taken_at(&root, 2));
+        assert!(active_socket.exists());
+        drop(active_listener);
+
+        // A dead owner with an active listener is also preserved: the
+        // socket is stronger evidence than a stale PID record.
+        let (stale_lock, stale_socket) = display_paths_at(&root, 3);
+        std::fs::write(&stale_lock, u32::MAX.to_string()).expect("stale lock");
+        let stale_listener = UnixListener::bind(&stale_socket).expect("stale listener");
+        assert!(display_taken_at(&root, 3));
+        assert!(stale_lock.exists());
+        assert!(stale_socket.exists());
+        drop(stale_listener);
+
+        // Once both the owner and listener are gone, both artifacts are
+        // reclaimed and the display becomes available.
+        assert!(!display_taken_at(&root, 3));
+        assert!(!stale_lock.exists());
+        assert!(!stale_socket.exists());
+
+        // A lockless dead socket is stale and is removed, while malformed
+        // lock contents remain occupied because their owner is unknown.
+        let (_, dead_socket) = display_paths_at(&root, 4);
+        std::fs::write(&dead_socket, []).expect("dead socket marker");
+        assert!(!display_taken_at(&root, 4));
+        assert!(!dead_socket.exists());
+
+        let (bad_lock, _) = display_paths_at(&root, 5);
+        std::fs::write(&bad_lock, b"not-a-pid").expect("malformed lock");
+        assert!(display_taken_at(&root, 5));
+        assert!(bad_lock.exists());
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }
 
