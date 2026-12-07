@@ -1216,7 +1216,10 @@ pub struct ServerOptions {
     pub listen: bool,
     /// Start a private XWayland server when Live requests it.
     pub xwayland: bool,
-    /// Advertise `wp_presentation` and accept physical vblank reports from the session host.
+    /// Enable the experimental `wp_presentation` path and accept physical vblank reports.
+    ///
+    /// Production hosts currently keep this disabled until every retained-content
+    /// and pause/resume path carries exact output identity.
     pub presentation: bool,
 }
 // impl Default
