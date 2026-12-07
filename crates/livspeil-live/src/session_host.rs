@@ -95,6 +95,15 @@ pub struct Pacing {
 struct PollSignal {
     stop: bool,
     submitted: bool,
+    error: Option<String>,
+}
+
+impl PollSignal {
+    fn record_failure(&mut self, error: String) {
+        if self.error.is_none() {
+            self.error = Some(error);
+        }
+    }
 }
 
 /// Drives wgpu completion callbacks away from the session/input thread.
@@ -236,8 +245,17 @@ impl VblankStats {
 }
 
 impl GpuPoller {
-    fn start(device: &wgpu::Device) -> Result<Self, String> {
+    fn start(device: &wgpu::Device, wake_tx: mpsc::Sender<()>) -> Result<Self, String> {
         let signal = Arc::new((Mutex::new(PollSignal::default()), Condvar::new()));
+        let callback_signal = signal.clone();
+        device.set_device_lost_callback(move |reason, message| {
+            let (lock, wake) = &*callback_signal;
+            if let Ok(mut state) = lock.lock() {
+                state.record_failure(format!("GPU device lost ({reason:?}): {message}"));
+                wake.notify_one();
+            }
+            let _ = wake_tx.send(());
+        });
         let worker_signal = signal.clone();
         let worker_device = device.clone();
         let thread = std::thread::Builder::new()
@@ -266,12 +284,23 @@ impl GpuPoller {
                             submission_index: None,
                             timeout: Some(Duration::from_millis(100)),
                         });
-                        if result.is_ok() {
-                            break;
-                        }
-                        let stop = lock.lock().map(|state| state.stop).unwrap_or(true);
-                        if stop {
-                            return;
+                        match result {
+                            Ok(_) => break,
+                            Err(wgpu::PollError::Timeout) => {
+                                let stop = lock.lock().map(|state| state.stop).unwrap_or(true);
+                                if stop {
+                                    return;
+                                }
+                            }
+                            Err(error) => {
+                                if let Ok(mut state) = lock.lock() {
+                                    state.record_failure(format!(
+                                        "GPU completion polling failed: {error}"
+                                    ));
+                                    wake.notify_one();
+                                }
+                                return;
+                            }
                         }
                     }
                 }
@@ -281,6 +310,11 @@ impl GpuPoller {
             signal,
             thread: Some(thread),
         })
+    }
+
+    fn failure(&self) -> Option<String> {
+        let (lock, _) = &*self.signal;
+        lock.lock().ok().and_then(|state| state.error.clone())
     }
 
     fn submitted(&self) {
@@ -394,8 +428,9 @@ pub fn run<R: SceneRenderer>(
         scale: 1.0,
         listen: true,
     };
+    let app_wake = wake_tx.clone();
     let (mut nested, _children) = serve(&app, mounted, server, spawn, move || {
-        let _ = wake_tx.send(());
+        let _ = app_wake.send(());
     })?;
     let mut pictures = nested.pictures();
     let sender = output.sender();
@@ -445,6 +480,9 @@ pub fn run<R: SceneRenderer>(
                 return Err("the session output stopped unexpectedly".into());
             }
         }
+        if let Some(error) = gpu_poller.as_ref().and_then(GpuPoller::failure) {
+            return Err(format!("session GPU stopped: {error}"));
+        }
         // Everything waiting: the session's messages, then the apps'.
         while let Ok(message) = messages.try_recv() {
             pacing.message(&message);
@@ -474,7 +512,7 @@ pub fn run<R: SceneRenderer>(
                 // Apps draw on this GPU: the Floor offers what it imports,
                 // then the programs asked for start.
                 if gpu_poller.is_none() {
-                    gpu_poller = Some(GpuPoller::start(&gpu.context.device)?);
+                    gpu_poller = Some(GpuPoller::start(&gpu.context.device, wake_tx.clone())?);
                 }
                 pictures.attach(&gpu.surface_gpu());
             }
@@ -1021,5 +1059,13 @@ mod tests {
         assert_eq!(stats.screen, Some(8));
         assert_eq!(stats.last_sequence, Some(42));
         assert_eq!(stats.missed, 1);
+    }
+
+    #[test]
+    fn gpu_poll_failure_is_latched_without_replacing_the_first_cause() {
+        let mut signal = PollSignal::default();
+        signal.record_failure("device lost".to_owned());
+        signal.record_failure("poll failed".to_owned());
+        assert_eq!(signal.error.as_deref(), Some("device lost"));
     }
 }
