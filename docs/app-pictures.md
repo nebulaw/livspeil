@@ -146,8 +146,9 @@ Alacritty through XWayland, vkcube and native Firefox on the NVIDIA test
 device. Native probes can
 explicitly disable the private XWayland capability so their teardown does
 not share an unrelated X11 server lifetime; production startup keeps the
-capability enabled. The dedicated Firefox XWayland probe still has a client
-startup failure before the first surface commit, while Alacritty through
-the same path passes. These probes do not check
+capability enabled. The dedicated Firefox XWayland probe opens and renders
+through the X11 path; its Wayland wire log has no surface commits because it
+is not a Wayland client, while Alacritty through the same path also passes.
+These probes do not check
 browser/video pixels, smooth presentation, or general implicit/explicit
 synchronization correctness across drivers.

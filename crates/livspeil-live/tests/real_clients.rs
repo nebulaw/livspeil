@@ -597,7 +597,7 @@ fn probe_owned_with_display(
             "{name}: client never opened a Live window; see {}",
             log.display()
         ))
-    } else if wire.commits == 0 {
+    } else if !xwayland && wire.commits == 0 {
         Some(format!(
             "{name}: client never committed a surface; see {}",
             log.display()
@@ -975,7 +975,7 @@ fn report(
         );
     }
     line("shm buffers made", wire.shm_buffers.to_string());
-    line("surface commits (app)", wire.commits.to_string());
+    line("Wayland surface commits (app)", wire.commits.to_string());
     line(
         "frame callbacks (app)",
         format!("{} asked, {} done", wire.frames_asked, wire.frame_dones),
