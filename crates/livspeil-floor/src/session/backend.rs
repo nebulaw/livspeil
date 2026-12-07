@@ -457,9 +457,11 @@ fn run(
     while !output.stop {
         if let Err(e) = event_loop.dispatch(None, &mut output) {
             tracing::error!("session loop: {e}");
-            output
-                .outbox
-                .send(FromSession::Stopped(format!("loop: {e}")));
+            // A dispatch failure is just as terminal as a DRM error. Use the
+            // same epoch transition so Live gets every frame back before it
+            // observes Stopped; dropping Output alone would strand buffers
+            // that were waiting for, or still shown by, the failed CRTC.
+            output.give_up(format!("session loop: {e}"));
             break;
         }
     }
