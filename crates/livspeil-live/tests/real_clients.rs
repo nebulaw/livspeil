@@ -848,6 +848,13 @@ fn report(
         ),
     );
     line(
+        "surface content driving composition",
+        format!(
+            "{} changed frames, {} changed parts",
+            counts.changed_surface_frames, counts.changed_surface_parts
+        ),
+    );
+    line(
         "composition CPU time",
         format!(
             "{} ns GPU submission, {} ns GPU execution ({}), {} ns SHM",
