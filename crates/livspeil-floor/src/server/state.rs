@@ -129,9 +129,10 @@ use x11::{Focus, Unpaired, Xwayland, opened_x11};
 use super::picture::{Area, Crop, Picture, crop_of};
 use super::shm::{self, ReadError};
 use super::{
-    ClientKey, Constraint, DmabufPlane, Edges, FromFloor, GpuBuffer, MAX_SHM_BYTES,
-    MAX_SHM_BYTES_PER_CLIENT, Mods, Outbox, ServerError, ServerOptions, SurfaceContent,
-    SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
+    ClientKey, Constraint, DmabufPlane, Edges, FromFloor, GpuBuffer, MAX_DMABUF_BYTES,
+    MAX_DMABUF_BYTES_PER_CLIENT, MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT, Mods, Outbox,
+    ServerError, ServerOptions, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
+    SurfacePartId, ToFloor, WindowId,
 };
 
 /// Frame callbacks a surface may keep waiting; older ones are answered at
@@ -226,6 +227,9 @@ struct Held {
 #[derive(Debug)]
 struct GpuState {
     buffer: WlBuffer,
+    client: ClientKey,
+    /// A conservative byte estimate of the imported client allocation.
+    bytes: usize,
     /// The number of its last commit (from 1).
     commits: u64,
     /// Its commits Live has not given back.
@@ -587,6 +591,37 @@ struct ShmBudget {
     by_client: HashMap<ClientKey, usize>,
 }
 
+#[derive(Debug, Default)]
+struct GpuBudget {
+    total: usize,
+    by_client: HashMap<ClientKey, usize>,
+}
+
+impl GpuBudget {
+    fn reserve(&mut self, client: ClientKey, bytes: usize) -> bool {
+        let client_total = self.by_client.get(&client).copied().unwrap_or(0);
+        let fits = bytes <= MAX_DMABUF_BYTES.saturating_sub(self.total)
+            && bytes <= MAX_DMABUF_BYTES_PER_CLIENT.saturating_sub(client_total);
+        if !fits {
+            return false;
+        }
+        self.total += bytes;
+        self.by_client.insert(client, client_total + bytes);
+        true
+    }
+
+    fn release(&mut self, client: ClientKey, bytes: usize) {
+        self.total = self.total.saturating_sub(bytes);
+        let Some(client_total) = self.by_client.get_mut(&client) else {
+            return;
+        };
+        *client_total = client_total.saturating_sub(bytes);
+        if *client_total == 0 {
+            self.by_client.remove(&client);
+        }
+    }
+}
+
 impl ShmBudget {
     fn reserve(&mut self, client: ClientKey, bytes: usize) -> bool {
         let client_total = self.by_client.get(&client).copied().unwrap_or(0);
@@ -630,6 +665,27 @@ mod shm_budget_tests {
         budget.release(first, MAX_SHM_BYTES_PER_CLIENT);
         assert!(budget.reserve(ClientKey(3), 1));
         assert_eq!(budget.total, MAX_SHM_BYTES_PER_CLIENT + 1);
+    }
+}
+
+#[cfg(test)]
+mod gpu_budget_tests {
+    use super::{ClientKey, GpuBudget, MAX_DMABUF_BYTES_PER_CLIENT};
+
+    #[test]
+    fn imported_storage_is_bounded_fairly_and_reusable() {
+        let first = ClientKey(1);
+        let second = ClientKey(2);
+        let mut budget = GpuBudget::default();
+
+        assert!(budget.reserve(first, MAX_DMABUF_BYTES_PER_CLIENT));
+        assert!(!budget.reserve(first, 1), "one client cannot monopolize it");
+        assert!(budget.reserve(second, MAX_DMABUF_BYTES_PER_CLIENT));
+        assert!(!budget.reserve(ClientKey(3), 1), "global cap is enforced");
+
+        budget.release(first, MAX_DMABUF_BYTES_PER_CLIENT);
+        assert!(budget.reserve(ClientKey(3), 1));
+        assert_eq!(budget.total, MAX_DMABUF_BYTES_PER_CLIENT + 1);
     }
 }
 
@@ -711,6 +767,8 @@ pub(crate) struct ServerState {
     next_lend: u64,
     /// SHM picture storage retained by Floor or lent to Live.
     shm: ShmBudget,
+    /// Conservative byte accounting for imported DMA-BUF objects.
+    gpu_budget: GpuBudget,
     /// SHM pictures currently owned by Live, keyed by server-issued lend.
     lent_pictures: HashMap<u64, LentPicture>,
     dmabuf: DmabufState,
@@ -1383,6 +1441,7 @@ impl ServerState {
             scratch: Vec::new(),
             next_lend: 0,
             shm: ShmBudget::default(),
+            gpu_budget: GpuBudget::default(),
             lent_pictures: HashMap::new(),
             dmabuf: DmabufState::new(),
             dmabuf_global: None,
@@ -1587,12 +1646,43 @@ impl ServerState {
                 .map(Window::retained_picture_bytes)
                 .sum();
             self.release_retained_pictures(key, retained);
+            self.release_gpu_client(key);
             self.windows.retain(|w| w.client != key);
             for id in ids {
                 self.forget_surface_frame_state(id);
                 self.out.send(FromFloor::Closed(id));
             }
             self.out.send(FromFloor::Disconnected(key));
+        }
+    }
+
+    /// Drop imported DMA-BUF bookkeeping when a client disappears before its
+    /// buffer-destroy requests are dispatched. The server-owned GPU state is
+    /// not allowed to keep a dead client's byte budget or explicit-sync
+    /// release points alive indefinitely.
+    fn release_gpu_client(&mut self, client: ClientKey) {
+        let ids: Vec<u64> = self
+            .gpu
+            .iter()
+            .filter_map(|(&id, gpu)| (gpu.client == client).then_some(id))
+            .collect();
+        for id in ids {
+            let Some(gpu) = self.gpu.remove(&id) else {
+                continue;
+            };
+            let GpuState {
+                client,
+                bytes,
+                held,
+                ..
+            } = gpu;
+            for held in held {
+                signal(held.release);
+            }
+            self.gpu_budget.release(client, bytes);
+            self.gpu_ids.retain(|_, mapped| *mapped != id);
+            self.gpu_sent.remove(&id);
+            self.out.send(FromFloor::Forget(id));
         }
     }
 
@@ -2898,33 +2988,56 @@ impl ServerState {
         }
     }
 
+    /// A conservative byte estimate of one imported DMA-BUF object. The
+    /// protocol currently admits only single-plane RGB layouts, but summing
+    /// all advertised strides keeps this accounting safe if that boundary is
+    /// widened later.
+    fn dmabuf_bytes(buffer: &WlBuffer) -> Option<usize> {
+        let dmabuf = get_dmabuf(buffer).ok()?;
+        let height = usize::try_from(dmabuf.size().h).ok()?;
+        let mut total = 0usize;
+        for stride in dmabuf.strides() {
+            total = total.checked_add(usize::try_from(stride).ok()?.checked_mul(height)?)?;
+        }
+        (total != 0).then_some(total)
+    }
+
     /// A new commit of GPU `buffer`: its number (given the first time)
-    /// and the commit's.
-    fn next_commit(&mut self, buffer: &WlBuffer) -> (u64, u64) {
-        let id = match self.gpu_ids.get(&buffer.id()) {
-            Some(&id) => id,
-            None => {
-                self.next_gpu += 1;
-                let id = self.next_gpu;
-                self.gpu_ids.insert(buffer.id(), id);
-                self.gpu.insert(
-                    id,
-                    GpuState {
-                        buffer: buffer.clone(),
-                        commits: 0,
-                        held: Vec::new(),
-                        released: false,
-                    },
-                );
-                id
-            }
-        };
-        let commit = self.gpu.get_mut(&id).map_or(0, |g| {
-            g.commits += 1;
-            g.released = false;
-            g.commits
-        });
-        (id, commit)
+    /// and the commit's. A new buffer is admitted only when its conservative
+    /// byte estimate fits both the global and per-client budgets.
+    fn next_commit(&mut self, buffer: &WlBuffer, client: ClientKey) -> Option<(u64, u64)> {
+        if let Some(&id) = self.gpu_ids.get(&buffer.id()) {
+            let gpu = self.gpu.get_mut(&id)?;
+            gpu.commits += 1;
+            gpu.released = false;
+            return Some((id, gpu.commits));
+        }
+
+        let bytes = Self::dmabuf_bytes(buffer)?;
+        if !self.gpu_budget.reserve(client, bytes) {
+            tracing::warn!(
+                ?client,
+                bytes,
+                limit = MAX_DMABUF_BYTES_PER_CLIENT,
+                "floor: DMA-BUF storage budget exhausted"
+            );
+            return None;
+        }
+        self.next_gpu += 1;
+        let id = self.next_gpu;
+        self.gpu_ids.insert(buffer.id(), id);
+        self.gpu.insert(
+            id,
+            GpuState {
+                buffer: buffer.clone(),
+                client,
+                bytes,
+                commits: 1,
+                held: Vec::new(),
+                released: false,
+            },
+        );
+        Some((id, 1))
     }
 
     /// Send Live commit `commit` of GPU `buffer` (number `id`), committed
@@ -3416,8 +3529,12 @@ impl ServerState {
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
                 self.set_popup_mapped(surface, true);
-                let (_id, commit) = self.next_commit(&buffer);
                 let client = self.windows[index].client;
+                let Some((_id, commit)) = self.next_commit(&buffer, client) else {
+                    signal(release);
+                    buffer.release();
+                    return;
+                };
                 let view = get_dmabuf(&buffer)
                     .ok()
                     .and_then(|dmabuf| view_at(surface, (dmabuf.size().w, dmabuf.size().h), false));
@@ -4019,8 +4136,12 @@ impl ServerState {
                 if !tree_frame {
                     self.pending_surface_frames.remove(&window);
                 }
-                let (number, commit) = self.next_commit(&buffer);
                 let client = self.windows[index].client;
+                let Some((number, commit)) = self.next_commit(&buffer, client) else {
+                    signal(release);
+                    buffer.release();
+                    return;
+                };
                 let bytes = self.windows[index]
                     .content
                     .picture
@@ -4473,9 +4594,16 @@ impl BufferHandler for ServerState {
             // No commit will name it again: its client may have its
             // memory back (what Live made of it stays its own).
             if let Some(g) = self.gpu.remove(&id) {
-                for h in g.held {
+                let GpuState {
+                    client,
+                    bytes,
+                    held,
+                    ..
+                } = g;
+                for h in held {
                     signal(h.release);
                 }
+                self.gpu_budget.release(client, bytes);
             }
             self.gpu_sent.remove(&id);
             self.out.send(FromFloor::Forget(id));
