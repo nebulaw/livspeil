@@ -1226,7 +1226,12 @@ impl Output {
     fn session_event(&mut self, event: &SessionEvent) {
         match event {
             SessionEvent::PauseSession => {
-                tracing::info!("session paused (a VT switch away)");
+                tracing::info!(
+                    seat_active = self.session.is_active(),
+                    screen = ?self.screen.as_ref().map(|screen| screen.serial),
+                    cursor_plane = self.cursor.is_some(),
+                    "session paused (a VT switch away)"
+                );
                 // Make the state machine inactive before doing anything that
                 // could schedule a DRM operation. libseat may already have
                 // revoked master before this callback reaches us.
@@ -1246,7 +1251,12 @@ impl Output {
                 self.outbox.send(FromSession::Paused);
             }
             SessionEvent::ActivateSession => {
-                tracing::info!("session active again");
+                tracing::info!(
+                    seat_active = self.session.is_active(),
+                    screen = ?self.screen.as_ref().map(|screen| screen.serial),
+                    cursor_plane = self.cursor.is_some(),
+                    "session active again"
+                );
                 if let Err(e) = self.drm.activate(false) {
                     self.give_up(format!("DRM activate: {e}"));
                     return;
@@ -1333,10 +1343,15 @@ impl Output {
         // PauseSession, so this write must be skipped in that case.
         if let Some(cursor) = self.cursor.as_mut() {
             cursor.at = None;
-            if self.session.is_active()
-                && let Err(e) = self.surface.clear_plane(cursor.plane)
-            {
-                tracing::warn!("clear cursor plane during shutdown: {e}");
+            if self.session.is_active() {
+                match self.surface.clear_plane(cursor.plane) {
+                    Ok(()) => tracing::info!("cleared cursor plane during shutdown"),
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to clear cursor plane during shutdown")
+                    }
+                }
+            } else {
+                tracing::info!("seat inactive; cursor plane cleanup deferred to next DRM owner");
             }
         }
         let steps = self
