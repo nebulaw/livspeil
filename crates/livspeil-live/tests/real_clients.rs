@@ -306,11 +306,10 @@ impl Spawned {
             // Its own process group, so that its children go with it.
             .process_group(0);
         if let Some(display) = display {
-            // This probe explicitly validates Firefox's X11 backend. Do not
-            // leave a Wayland socket available for backend auto-detection to
-            // turn the case back into the native-Wayland probe.
-            cmd.env("DISPLAY", format!(":{display}"))
-                .env_remove("WAYLAND_DISPLAY");
+            // Keep Livspeil's Wayland socket available just as production
+            // launches do; GDK_BACKEND/MOZ_ENABLE_WAYLAND select Firefox's
+            // X11 backend while DISPLAY points at the owned XWayland.
+            cmd.env("DISPLAY", format!(":{display}"));
         }
         let child = cmd.spawn()?;
         let pid = child.id();
