@@ -54,6 +54,25 @@ pub fn ctx(what: &str, err: impl std::fmt::Display) -> BackendError {
     BackendError(format!("{what}: {err}"))
 }
 
+const CURRENT_DESKTOP: &str = "Livspeil";
+const SESSION_DESKTOP: &str = "livspeil";
+
+/// Give a nested client only the compositor-owned session identity.
+///
+/// In particular, remove `WAYLAND_SOCKET` as well as `DISPLAY`: either
+/// inherited value can route a client to the compositor that hosts this
+/// nested instance. Keeping this policy beside the spawn helper makes the
+/// development and TTY-adjacent nested paths agree with Live's launcher.
+fn client_environment(command: &mut Command, socket_name: &str) {
+    command
+        .env("WAYLAND_DISPLAY", socket_name)
+        .env("XDG_SESSION_TYPE", "wayland")
+        .env("XDG_CURRENT_DESKTOP", CURRENT_DESKTOP)
+        .env("XDG_SESSION_DESKTOP", SESSION_DESKTOP)
+        .env_remove("WAYLAND_SOCKET")
+        .env_remove("DISPLAY");
+}
+
 /// Create the listening socket and the display dispatch source. Returns the
 /// socket name (`wayland-N`) for `WAYLAND_DISPLAY`.
 pub fn insert_wayland_sources(
@@ -132,13 +151,10 @@ impl Children {
     /// Start `cmd` through `sh -c` with `WAYLAND_DISPLAY` set (and `DISPLAY`
     /// removed so X11 apps do not leak into the host).
     pub fn spawn(&mut self, cmd: &str, socket_name: &str) {
-        match Command::new("sh")
-            .arg("-c")
-            .arg(cmd)
-            .env("WAYLAND_DISPLAY", socket_name)
-            .env_remove("DISPLAY")
-            .spawn()
-        {
+        let mut command = Command::new("sh");
+        command.arg("-c").arg(cmd);
+        client_environment(&mut command, socket_name);
+        match command.spawn() {
             Ok(c) => self.0.push(c),
             Err(err) => tracing::warn!("cannot start {cmd:?}: {err}"),
         }
@@ -151,5 +167,42 @@ impl Drop for Children {
             let _ = c.kill();
             let _ = c.wait();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::{OsStr, OsString};
+    use std::process::Command;
+
+    use super::client_environment;
+
+    fn value(command: &Command, name: &str) -> Option<OsString> {
+        command
+            .get_envs()
+            .find_map(|(key, value)| (key == OsStr::new(name)).then(|| value.map(OsString::from)))
+            .flatten()
+    }
+
+    #[test]
+    fn nested_client_environment_replaces_outer_display_and_socket() {
+        let mut command = Command::new("true");
+        client_environment(&mut command, "wayland-42");
+
+        assert_eq!(
+            value(&command, "WAYLAND_DISPLAY"),
+            Some("wayland-42".into())
+        );
+        assert_eq!(value(&command, "XDG_SESSION_TYPE"), Some("wayland".into()));
+        assert_eq!(
+            value(&command, "XDG_CURRENT_DESKTOP"),
+            Some("Livspeil".into())
+        );
+        assert_eq!(
+            value(&command, "XDG_SESSION_DESKTOP"),
+            Some("livspeil".into())
+        );
+        assert_eq!(value(&command, "WAYLAND_SOCKET"), None);
+        assert_eq!(value(&command, "DISPLAY"), None);
     }
 }
