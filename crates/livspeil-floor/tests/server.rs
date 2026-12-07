@@ -50,6 +50,7 @@ fn server() -> (Server, Receiver<FromFloor>) {
             scale: 1.0,
             listen: false,
             xwayland: true,
+            presentation: false,
         },
         || {},
     )

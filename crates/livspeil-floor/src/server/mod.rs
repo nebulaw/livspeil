@@ -144,6 +144,16 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowId(pub u64);
 
+/// One window whose content contributed to a physical output frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentedWindow {
+    /// The Floor window.
+    pub window: WindowId,
+    /// Whether the client buffer reached the scanout plane without being
+    /// sampled by Live's compositor.
+    pub zero_copy: bool,
+}
+
 /// A client connection, numbered by the server from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ClientKey(pub u64);
@@ -475,6 +485,21 @@ pub enum ToFloor {
         /// The frame and its returned content.
         frame: SurfaceFrame,
     },
+    /// A physical output frame was shown at a DRM vblank. Live sends only
+    /// windows that contributed to that frame; Floor completes their
+    /// `wp_presentation` feedback with the driver's monotonic timestamp.
+    /// This boundary is deliberately separate from [`ToFloor::FrameDone`],
+    /// which only means that Live consumed the client content.
+    Presented {
+        /// Windows included in the output frame.
+        windows: Vec<PresentedWindow>,
+        /// Monotonic vblank time, when the backend supplied one.
+        time: Option<Duration>,
+        /// The driver's vblank sequence.
+        sequence: u64,
+        /// Refresh rate in millihertz, or zero when unknown.
+        refresh_mhz: u32,
+    },
     /// Live lost the window's picture (its textures were made again): send
     /// it again whole, or its GPU buffer again with its plane.
     Resend(WindowId),
@@ -547,6 +572,10 @@ pub struct ServerOptions {
     pub listen: bool,
     /// Start a private XWayland server when Live requests it.
     pub xwayland: bool,
+    /// Advertise `wp_presentation` and accept physical vblank reports from
+    /// the session host. Nested mode leaves this disabled because a winit
+    /// draw completion is not a display-present timestamp.
+    pub presentation: bool,
 }
 
 impl Default for ServerOptions {
@@ -556,6 +585,7 @@ impl Default for ServerOptions {
             scale: 1.0,
             listen: true,
             xwayland: true,
+            presentation: false,
         }
     }
 }

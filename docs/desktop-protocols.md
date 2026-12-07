@@ -65,6 +65,10 @@ The Floor currently serves or uses these Wayland protocols:
 - GPU buffers: `zwp_linux_dmabuf_v1`, with compatible single-plane formats
   and modifiers, and `linux-drm-syncobj-v1` when the render node supports
   the required synchronization path.
+- Presentation timing: nested mode deliberately does not advertise
+  `wp_presentation`; a winit draw completion is not a physical display
+  timestamp. Session mode advertises `wp_presentation` v2 and completes
+  feedback only from the DRM `Shown` event's monotonic vblank time.
 
 The Floor validates client-owned buffers, reads shared-memory damage safely,
 and sends windows, pictures, input and lifecycle events to Live through the
@@ -119,6 +123,10 @@ wp_fifo_manager_v1 1
 xwayland_shell_v1 xwayland
 ```
 
+`wp_presentation` v2 is an additional session-only global when
+`ServerOptions::presentation` is enabled by `--session`; it is intentionally
+absent from this nested/headless global block.
+
 What remains missing or partial, and what it breaks
 (Seen: observed on the owner's seat; Expected: from how the toolkit
 draws, not seen here yet):
@@ -129,7 +137,7 @@ draws, not seen here yet):
 | Popups (`xdg_popup`) | Configured, tracked under the parent toplevel, emitted in surface frames, and given serial/client-validated compositor grabs; placement and rendering bounds remain partial | Root-sized composition can clip menus outside the parent; popup-tree callbacks and nested ancestry need review (board S05/T02) | Popup input and edge-of-output placement need real GTK/Qt/browser acceptance. X11 menus use override-redirect overlays |
 | Input methods (`zwp_text_input_v3`) | Not advertised | No IME: Chinese, Japanese, Korean input | GTK, Qt, Firefox |
 | Drag and drop between apps | Not served | Dropping files or text from one app on another | All |
-| Presentation timing (`wp_presentation`) | Not advertised | Apps time frames by their own clock (optional) | Video players, games |
+| Presentation timing (`wp_presentation`) | Session-only: v2 is advertised after a real DRM output is active; nested mode does not advertise it | Session clients receive monotonic DRM vblank time, refresh and sequence; nested clients time frames by their own clock | Video players, games |
 | FIFO scheduling (`wp_fifo_v1`) | Served through the managed `wp_fifo_manager_v1`; barriers release after Floor/Live frame consumption, before physical presentation | Clients can order commits without assuming display timing; physical presentation feedback is still separate | Video players, games, GTK/Qt render loops |
 | Idle inhibit (`zwp_idle_inhibit_manager_v1`) | Not advertised | Nothing yet (Live never blanks the screen) | Video players |
 | Cursor shapes, apps' own cursors | Not shown (hub: not needed) | Apps cannot change the pointer's shape | All |
@@ -178,7 +186,12 @@ backend timing assumption.
 
 Apps on the seat go through the same Floor Wayland server as nested Live
 (`nested::serve`): their buffers are imported on the screen's GPU and drawn
-into each frame Live presents.
+into each frame Live presents. For session mode, Live sends the Floor the
+windows included in each submitted output frame; Floor completes their
+presentation callbacks only after the matching DRM `Shown` vblank. A
+missing or non-monotonic backend timestamp discards the feedback rather than
+inventing a presentation time. This is separate from FIFO's earlier
+Floor-to-Live consumption barrier.
 
 ## Protocol boundaries
 
