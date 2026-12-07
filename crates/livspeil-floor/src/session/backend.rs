@@ -1187,7 +1187,7 @@ impl Output {
                 self.steps(steps, meta);
             }
             DrmEvent::VBlank(_) => {}
-            DrmEvent::Error(e) => tracing::error!("DRM: {e}"),
+            DrmEvent::Error(e) => self.give_up(format!("DRM: {e}")),
         }
     }
 
@@ -1210,10 +1210,12 @@ impl Output {
             SessionEvent::ActivateSession => {
                 tracing::info!("session active again");
                 if let Err(e) = self.drm.activate(false) {
-                    tracing::warn!("DRM activate: {e}");
+                    self.give_up(format!("DRM activate: {e}"));
+                    return;
                 }
                 if let Err(e) = self.surface.reset_state() {
-                    tracing::warn!("DRM surface reset: {e}");
+                    self.give_up(format!("DRM surface reset: {e}"));
+                    return;
                 }
                 // Another session may have changed it.
                 self.apply_vrr();
@@ -1248,6 +1250,18 @@ impl Output {
 
     fn give_up(&mut self, why: String) {
         tracing::error!("session screen: {why}");
+        // Return every frame that was waiting for or being shown by the
+        // failed output before telling Live that no more progress is
+        // possible. This is the same epoch transition used for a VT pause;
+        // it prevents a fatal DRM path from leaving client or scanout
+        // ownership stranded behind a dead CRTC.
+        let steps = self
+            .screen
+            .as_mut()
+            .map(|screen| screen.flips.pause())
+            .unwrap_or_default();
+        self.steps(steps, None);
+        self.retired.clear();
         self.outbox.send(FromSession::Stopped(why));
         self.stop = true;
     }
