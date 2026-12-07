@@ -604,6 +604,13 @@ impl TestClient {
     /// This exercises the protocol's callback-only, no-content-change path.
     pub fn request_frame(&self, qh: &QueueHandle<TestClient>) {
         let surface = self.window.wl_surface();
+        self.request_frame_on(surface, qh);
+    }
+
+    /// Request a frame callback on another mapped surface and commit without
+    /// attaching content. This lets protocol tests distinguish callback
+    /// ownership for popup and subsurface generations from the root path.
+    pub fn request_frame_on(&self, surface: &wl_surface::WlSurface, qh: &QueueHandle<TestClient>) {
         surface.frame(qh, surface.clone());
         surface.commit();
     }

@@ -399,6 +399,44 @@ fn n02b_p_surface_frame_callbacks_follow_their_generation() {
 }
 
 #[test]
+fn n02b_r_popup_frame_callback_waits_for_its_tree_generation() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let popup = fx
+        .client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    fx.until(|client| client.popup_configured);
+
+    fx.show(window, 1);
+    let first = fx.take_frame(window);
+    let callbacks_before = fx.client.frames_done;
+
+    // The popup callback is queued while the complete tree represented by
+    // `first` is still held. Returning that older generation must not answer
+    // a callback that belongs to the popup's later commit.
+    fx.client.request_frame_on(&popup, &qh);
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(fx.client.frames_done, callbacks_before);
+
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: first,
+    });
+    let second = fx.take_frame(window);
+    assert_eq!(fx.client.frames_done, callbacks_before);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: second,
+    });
+    fx.until(|client| client.frames_done > callbacks_before);
+}
+
+#[test]
 fn n02b_q_callback_only_commit_is_returned_as_a_keep_frame() {
     let mut fx = fx();
     let window = fx.opened();
