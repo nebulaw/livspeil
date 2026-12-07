@@ -459,6 +459,41 @@ fn n02b_q_callback_only_commit_is_returned_as_a_keep_frame() {
 }
 
 #[test]
+fn n02b_s_hidden_root_callback_is_not_completed_while_unmapped() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+
+    fx.show(window, 1);
+    fx.step();
+    fx.client.request_frame(&qh);
+    let first = fx.take_frame(window);
+    let callbacks_before = fx.client.frames_done;
+
+    // A callback requested by the last mapped commit must not be completed
+    // by the unmap itself: there is no visible generation to present while
+    // the root has no buffer.
+    fx.client.request_frame(&qh);
+    fx.client.unmap();
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(fx.client.frames_done, callbacks_before);
+
+    // Return the held mapped generation so the fixture can release its
+    // ownership cleanly. The later-generation callback rule is covered by
+    // the delayed-root and popup tests above; this case isolates visibility.
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: first,
+    });
+    for _ in 0..5 {
+        fx.step();
+    }
+}
+
+#[test]
 fn n02b_l_xdg_popup_is_configured_and_emitted_with_its_parent_frame() {
     let mut fx = fx();
     let window = fx.opened();
