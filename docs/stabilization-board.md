@@ -75,8 +75,12 @@ rules; an optimization must not reintroduce early release.
 
 ### Observability plan
 
-The following IDs are the review hooks for the remaining evidence. Each event
-must carry only bounded identifiers and counters: `session_epoch`,
+`f85f8a4` adds a per-run numeric `session_id` to the Live host startup,
+screen replacement, pause/resume, direct-scanout transitions and final
+input-latency/vblank summaries. `b07a214` adds seat-active state, output
+serial and cursor-plane presence to Floor's pause/resume records. The
+following IDs are the remaining review hooks. Each event must carry only
+bounded identifiers and counters: `session_epoch`,
 `output_serial`, `window_id`, `commit_id`, `generation`, `submission_id`,
 `shown_sequence` and `reason`. Do not log pixels, buffer contents or unbounded
 client strings.
