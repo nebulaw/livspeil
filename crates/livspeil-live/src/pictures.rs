@@ -2494,6 +2494,14 @@ mod tests {
     }
 
     #[test]
+    fn composition_warning_volume_stays_bounded_for_a_hostile_window() {
+        let logged = (1..=1_000_000)
+            .filter(|count| should_log_composition_failure(*count))
+            .count();
+        assert!(logged <= 24, "warning sample grew to {logged} entries");
+    }
+
+    #[test]
     fn changed_surface_parts_excludes_retained_content() {
         let layout = SurfaceLayout {
             crop: Area::whole(4, 4),
