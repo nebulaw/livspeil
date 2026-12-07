@@ -903,6 +903,12 @@ fn n38_a_gpu_root_kept_with_a_gpu_child_is_snapshotted_before_release() {
             u64::from(child.modifier()),
         )
         .expect("child dmabuf");
+    assert!(
+        pictures
+            .scanout(livspeil_ui_core::SurfaceId(1), ROOT)
+            .is_none(),
+        "an active multi-part tree must never enter direct scanout"
+    );
     let before = fx.nested.store().borrow().counts().gpu_snapshot_bytes;
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut composed = None;
