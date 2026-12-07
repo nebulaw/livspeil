@@ -971,6 +971,41 @@ fn n02b_t_over_deep_surface_trees_are_rejected_before_recursive_traversal() {
 }
 
 #[test]
+fn n02b_u_over_deep_tree_keeps_a_bounded_root_snapshot() {
+    const DEPTH: usize = 300;
+
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.show(window, 1);
+
+    let mut deepest = fx
+        .client
+        .create_subsurface(&qh, (1, 2))
+        .expect("wl_subcompositor");
+    for _ in 1..DEPTH {
+        deepest = fx
+            .client
+            .create_subsurface_of(&qh, &deepest, (1, 2))
+            .expect("wl_subcompositor");
+    }
+
+    // A root-only state commit can expose the deep topology without asking
+    // any descendant to commit. The snapshot must preserve the valid root,
+    // omit the unrenderable deep descendants, and keep the client connected.
+    fx.client.commit_surface_state();
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 1);
+    assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    assert!(
+        !fx.broken,
+        "bounded snapshot must not disconnect the client"
+    );
+}
+
+#[test]
 fn n02b_c_mixed_shm_and_dmabuf_parts_share_one_frame_lifetime() {
     let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
     let window = fx.opened();
