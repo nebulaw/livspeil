@@ -428,9 +428,9 @@ interval.
 - **F3** shows or hides the overlay (bottom right; it covers the last 120
   frames). **F4** appends to the frame log: the graphics report, the
   summary of every stored frame (the last 16,384) and a CSV line per frame
-  of the last 10 s (`HudOptions::dump_seconds`), and prints the summary to
-  stderr. The log is also written once more when the window closes, and
-  the file is replaced at each start. Path:
+  of the last 10 s (`HudOptions::dump_seconds`), and emits the summary and
+  log path through the host logger. The log is also written once more when
+  the window closes, and the file is replaced at each start. Path:
   `$XDG_STATE_HOME/livspeil/gallery-frames.log`, else
   `~/.local/state/livspeil/` (Linux), `~/Library/Logs/livspeil/` (macOS),
   `%LOCALAPPDATA%\livspeil\` (Windows); the gallery prints it at startup.

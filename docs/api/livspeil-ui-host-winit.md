@@ -144,7 +144,7 @@ impl<R: SceneRenderer> Host<R> {
     pub fn app(&mut self) -> &mut App;
     /// Frame time counters.
     pub fn frame_times(&self) -> FrameTimes;
-    /// Append a summary, the graphics report and the per-frame CSV of the last seconds to the frame log (if there is one), and print the summary to stderr.
+    /// Append a summary, the graphics report and the per-frame CSV of the last seconds to the frame log (if there is one), and publish the summary through the host logger.
     pub fn write_frame_log(&mut self, label: &str);
 }
 // impl Debug, ApplicationHandler
