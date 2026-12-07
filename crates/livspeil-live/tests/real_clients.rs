@@ -142,6 +142,32 @@ fn firefox_xwayland() {
     );
 }
 
+#[test]
+#[ignore = "runs a real local video client; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn ffplay_wayland_video() {
+    if find("ffplay").is_none() {
+        eprintln!("SKIPPING ffplay-video: ffplay is not installed");
+        return;
+    }
+    probe_video(
+        "ffplay-video",
+        "ffplay",
+        vec![
+            "-hide_banner".to_owned(),
+            "-loglevel".to_owned(),
+            "error".to_owned(),
+            "-f".to_owned(),
+            "lavfi".to_owned(),
+            "-i".to_owned(),
+            "testsrc2=size=640x360:rate=30".to_owned(),
+            "-t".to_owned(),
+            "4".to_owned(),
+            "-autoexit".to_owned(),
+        ],
+        &[("SDL_VIDEODRIVER", "wayland")],
+    );
+}
+
 /// Live headless with the Floor listening, and a GPU device given to its
 /// picture source.
 struct Fx {
@@ -479,6 +505,23 @@ fn probe_owned(name: &str, program: &str, args: Vec<String>, extra: &[(&str, &st
     probe_owned_with_display(name, program, args, extra, false);
 }
 
+/// Start a deterministic local video and require enough surface commits to
+/// prove that playback progressed beyond the initial frame. This is separate
+/// from the ordinary client probe because a window opening successfully does
+/// not establish that a video presentation loop is making progress.
+fn probe_video(name: &str, program: &str, args: Vec<String>, extra: &[(&str, &str)]) {
+    probe_owned_with_checks(
+        name,
+        program,
+        args,
+        extra,
+        false,
+        ProbeChecks {
+            minimum_commits: Some(45),
+        },
+    );
+}
+
 /// Start a real client, optionally through the private XWayland display that
 /// this nested compositor owns. The readiness wait is bounded: a missing or
 /// broken XWayland installation is reported as a probe skip rather than
@@ -489,6 +532,22 @@ fn probe_owned_with_display(
     args: Vec<String>,
     extra: &[(&str, &str)],
     xwayland: bool,
+) {
+    probe_owned_with_checks(name, program, args, extra, xwayland, ProbeChecks::default());
+}
+
+#[derive(Clone, Copy, Default)]
+struct ProbeChecks {
+    minimum_commits: Option<u32>,
+}
+
+fn probe_owned_with_checks(
+    name: &str,
+    program: &str,
+    args: Vec<String>,
+    extra: &[(&str, &str)],
+    xwayland: bool,
+    checks: ProbeChecks,
 ) {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let Some(path) = find(program) else {
@@ -612,6 +671,16 @@ fn probe_owned_with_display(
     } else if !xwayland && wire.commits == 0 {
         Some(format!(
             "{name}: client never committed a surface; see {}",
+            log.display()
+        ))
+    } else if checks
+        .minimum_commits
+        .is_some_and(|minimum| wire.commits < minimum)
+    {
+        Some(format!(
+            "{name}: video made only {} surface commits; expected at least {}; see {}",
+            wire.commits,
+            checks.minimum_commits.expect("checked above"),
             log.display()
         ))
     } else if !wire.errors.is_empty() {
