@@ -147,12 +147,13 @@ cases pass.
   lifecycle illustrated by [Aquamarine's `DRM.cpp`](https://github.com/hyprwm/aquamarine/blob/main/src/backend/drm/DRM.cpp).
 - If hardware cursor setup fails, safely disable or retire that cursor plane
   before software composition uses the cursor image; never let hardware and
-  software cursors race. Associate presentation feedback with the exact
-  submitted generation, as Floor's `Shown` path now does. The event/message
+  software cursors race. Presentation feedback must identify the exact
+  submitted surface commit: the current `Shown` path identifies a window only,
+  so output generation alone is insufficient. The event/message
   separation in [bspwm `events.c`](https://github.com/baskerville/bspwm/blob/master/src/events.c)
   and [`messages.c`](https://github.com/baskerville/bspwm/blob/master/src/messages.c)
   is a useful reference for keeping event handling and typed commands distinct.
-- Measure one linear scene-ownership path before optimizing parallel paths.
+- Baseline the current command × unique-window scan before optimizing it.
   Record p95/p99 latency and workload/hardware context; no hardware performance
   claim is supported until comparable measurements exist.
 
