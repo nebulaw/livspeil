@@ -168,6 +168,32 @@ fn ffplay_wayland_video() {
     );
 }
 
+#[test]
+#[ignore = "runs a real XWayland video client; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn ffplay_xwayland_video() {
+    if find("ffplay").is_none() {
+        eprintln!("SKIPPING ffplay-xwayland-video: ffplay is not installed");
+        return;
+    }
+    probe_video_with_display(
+        "ffplay-xwayland-video",
+        "ffplay",
+        vec![
+            "-hide_banner".to_owned(),
+            "-loglevel".to_owned(),
+            "error".to_owned(),
+            "-f".to_owned(),
+            "lavfi".to_owned(),
+            "-i".to_owned(),
+            "testsrc2=size=640x360:rate=30".to_owned(),
+            "-t".to_owned(),
+            "4".to_owned(),
+            "-autoexit".to_owned(),
+        ],
+        &[("SDL_VIDEODRIVER", "x11")],
+    );
+}
+
 /// Live headless with the Floor listening, and a GPU device given to its
 /// picture source.
 struct Fx {
@@ -518,6 +544,21 @@ fn probe_video(name: &str, program: &str, args: Vec<String>, extra: &[(&str, &st
         false,
         ProbeChecks {
             minimum_commits: Some(45),
+            ..ProbeChecks::default()
+        },
+    );
+}
+
+fn probe_video_with_display(name: &str, program: &str, args: Vec<String>, extra: &[(&str, &str)]) {
+    probe_owned_with_checks(
+        name,
+        program,
+        args,
+        extra,
+        true,
+        ProbeChecks {
+            minimum_host_frames: Some(45),
+            ..ProbeChecks::default()
         },
     );
 }
@@ -539,6 +580,7 @@ fn probe_owned_with_display(
 #[derive(Clone, Copy, Default)]
 struct ProbeChecks {
     minimum_commits: Option<u32>,
+    minimum_host_frames: Option<u64>,
 }
 
 fn probe_owned_with_checks(
@@ -681,6 +723,16 @@ fn probe_owned_with_checks(
             "{name}: video made only {} surface commits; expected at least {}; see {}",
             wire.commits,
             checks.minimum_commits.expect("checked above"),
+            log.display()
+        ))
+    } else if checks
+        .minimum_host_frames
+        .is_some_and(|minimum| run.frames < minimum)
+    {
+        Some(format!(
+            "{name}: video produced only {} host frames; expected at least {}; see {}",
+            run.frames,
+            checks.minimum_host_frames.expect("checked above"),
             log.display()
         ))
     } else if !wire.errors.is_empty() {
