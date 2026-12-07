@@ -46,7 +46,6 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use livspeil_floor::server::PresentedWindow;
 use livspeil_floor::session::{
     DamageRect, Frame, FromSession, PointerInput, SessionOutput, ToSession,
 };
@@ -429,7 +428,10 @@ pub fn run<R: SceneRenderer>(
         scale: 1.0,
         listen: true,
         xwayland: true,
-        presentation: true,
+        // Frame generations are not yet safe to report across all cached
+        // scanout and pause paths. Keep wp_presentation unadvertised until
+        // those paths can provide exact output identity.
+        presentation: false,
     };
     let app_wake = wake_tx.clone();
     let (mut nested, _children) = serve(&app, mounted, server, spawn, move || {
@@ -461,7 +463,6 @@ pub fn run<R: SceneRenderer>(
         pending_inputs: VecDeque::new(),
         input_latency: InputLatency::default(),
         vblank: VblankStats::default(),
-        pending_presented_windows: Vec::new(),
     };
 
     loop {
@@ -495,7 +496,9 @@ pub fn run<R: SceneRenderer>(
                 FromSession::Free {
                     frame: Frame::Client(id),
                     ..
-                } => pictures.off_screen(*id, false),
+                } => {
+                    pictures.off_screen(*id, false);
+                }
                 FromSession::Refused { id, .. } => {
                     tracing::info!(buffer = id, "direct scanout refused; drawing buffer");
                     pictures.off_screen(*id, true);
@@ -545,7 +548,6 @@ pub fn run<R: SceneRenderer>(
         let dt = st.scheduler.begin(start.elapsed());
         let frame = app.draw_frame(dt);
         st.scheduler.end(frame.needs_next_frame);
-        let scene_windows = pictures.windows_in_scene(&frame.scene);
         // Damage: what this frame changed, then what the buffer it goes
         // into missed since it was last drawn.
         let viewport = app.viewport();
@@ -582,14 +584,6 @@ pub fn run<R: SceneRenderer>(
             Some(Direct::Showing) => continue,
             Some(Direct::Present { id, plane, size }) => {
                 if screen.scanout(id, plane, size) {
-                    st.pending_presented_windows = covering
-                        .and_then(|surface| pictures.window_for_surface(surface))
-                        .into_iter()
-                        .map(|window| PresentedWindow {
-                            window,
-                            zero_copy: true,
-                        })
-                        .collect();
                     pacing.presented();
                 } else {
                     pictures.off_screen(id, false);
@@ -625,13 +619,6 @@ pub fn run<R: SceneRenderer>(
             *slot = Some(now);
         }
         if drawn.is_some() {
-            st.pending_presented_windows = scene_windows
-                .into_iter()
-                .map(|window| PresentedWindow {
-                    window,
-                    zero_copy: false,
-                })
-                .collect();
             pacing.presented();
             // "Present" and buffer releases go out from completion callbacks.
             // The dedicated poller waits for them without blocking input.
@@ -720,8 +707,6 @@ struct State {
     input_latency: InputLatency,
     /// Output vblank sequence diagnostics.
     vblank: VblankStats,
-    /// Windows included in the submitted frame awaiting its physical vblank.
-    pending_presented_windows: Vec<PresentedWindow>,
 }
 
 impl Drop for State {
@@ -778,26 +763,15 @@ impl State {
             pending_inputs,
             input_latency,
             vblank,
-            pending_presented_windows,
             ..
         } = self;
         if let FromSession::Shown {
             screen: screen_serial,
             sequence,
-            time,
             ..
         } = &message
         {
             vblank.record(*screen_serial, *sequence);
-            if !pending_presented_windows.is_empty() {
-                let refresh_mhz = screen.as_ref().map_or(0, SessionScreen::refresh_mhz);
-                floor.send(ToFloor::Presented {
-                    windows: std::mem::take(pending_presented_windows),
-                    time: *time,
-                    sequence: u64::from(*sequence),
-                    refresh_mhz,
-                });
-            }
         }
         match message {
             FromSession::Gpu { render_node } => {
@@ -882,7 +856,6 @@ impl State {
                 // active when they were received. A hotplug or modeset must
                 // not attribute them to the first vblank of a new screen.
                 pending_inputs.clear();
-                pending_presented_windows.clear();
                 app.request_frame();
                 *screen = Some(imported);
             }
@@ -918,7 +891,6 @@ impl State {
                 }
                 if matches!(&message, FromSession::Paused) {
                     pending_inputs.clear();
-                    pending_presented_windows.clear();
                     *cursor = None;
                 }
                 if let Some(presented_at) = shown_at {
