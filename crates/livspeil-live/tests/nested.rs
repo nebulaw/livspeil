@@ -862,7 +862,10 @@ fn n38_a_gpu_root_kept_with_a_gpu_child_is_snapshotted_before_release() {
     let mut root = buffer(ROOT);
     let mut child = buffer(CHILD);
     fill_dmabuf(&mut root, ROOT, [0, 0, 255, 255]);
-    fill_dmabuf(&mut child, CHILD, [0, 255, 0, 255]);
+    // Premultiplied half-alpha green over the opaque red root. This catches
+    // treating an ARGB8888 alpha byte as opaque or blending straight-alpha
+    // color values through the GPU layer contract.
+    fill_dmabuf(&mut child, CHILD, [0, 128, 0, 128]);
     let root_fd = root.fd().expect("root fd");
     let qh = fx.clients[i].queue.handle();
     let root_buffer = fx.clients[i]
@@ -926,7 +929,7 @@ fn n38_a_gpu_root_kept_with_a_gpu_child_is_snapshotted_before_release() {
             24 + CHILD.0 / 2,
             18 + CHILD.1 / 2
         ),
-        [0, 255, 0, 255]
+        [0, 128, 127, 255]
     );
     let snapshots = fx.nested.store().borrow().counts().gpu_snapshot_bytes - before;
     assert_eq!(
