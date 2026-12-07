@@ -555,6 +555,7 @@ fn probe_video_at_scale(name: &str, args: Vec<String>, extra: &[(&str, &str)], s
         false,
         ProbeChecks {
             minimum_commits: Some(45),
+            minimum_frame_dones: Some(30),
             scale,
             ..ProbeChecks::default()
         },
@@ -592,6 +593,7 @@ fn probe_owned_with_display(
 #[derive(Clone, Copy)]
 struct ProbeChecks {
     minimum_commits: Option<u32>,
+    minimum_frame_dones: Option<u32>,
     minimum_host_frames: Option<u64>,
     scale: f64,
 }
@@ -600,6 +602,7 @@ impl Default for ProbeChecks {
     fn default() -> Self {
         Self {
             minimum_commits: None,
+            minimum_frame_dones: None,
             minimum_host_frames: None,
             scale: 1.0,
         }
@@ -746,6 +749,16 @@ fn probe_owned_with_checks(
             "{name}: video made only {} surface commits; expected at least {}; see {}",
             wire.commits,
             checks.minimum_commits.expect("checked above"),
+            log.display()
+        ))
+    } else if checks
+        .minimum_frame_dones
+        .is_some_and(|minimum| wire.frame_dones < minimum)
+    {
+        Some(format!(
+            "{name}: client completed only {} frame callbacks; expected at least {}; see {}",
+            wire.frame_dones,
+            checks.minimum_frame_dones.expect("checked above"),
             log.display()
         ))
     } else if checks
