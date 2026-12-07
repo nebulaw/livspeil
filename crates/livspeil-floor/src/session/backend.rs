@@ -852,7 +852,10 @@ impl Output {
     /// Set VRR as Live wants it, where it switches without a modeset: the
     /// next flip carries it.
     fn apply_vrr(&mut self) {
-        if !self.vrr || self.surface.vrr_enabled() == self.vrr_wanted {
+        // libseat can revoke the DRM master before calloop delivers
+        // PauseSession. The seat state, rather than the DRM device's cached
+        // active bit, is the authority for all writes.
+        if !self.session.is_active() || !self.vrr || self.surface.vrr_enabled() == self.vrr_wanted {
             return;
         }
         match self.surface.use_vrr(self.vrr_wanted) {
@@ -871,6 +874,11 @@ impl Output {
     /// The cursor moved or changed: commit it now, or with the next
     /// commit.
     fn cursor_changed(&mut self) {
+        // A message can race libseat's pause notification. Preserve the new
+        // logical cursor state, but never submit it after seat revocation.
+        if !self.session.is_active() {
+            return;
+        }
         let steps = self
             .screen
             .as_mut()
@@ -1083,6 +1091,9 @@ impl Output {
                     });
                 }
                 Step::FlipClient { id, modeset } => {
+                    if !self.session.is_active() {
+                        return;
+                    }
                     let Some(fb) = self
                         .clients
                         .iter()
@@ -1123,6 +1134,9 @@ impl Output {
                     modeset,
                     damage,
                 } => {
+                    if !self.session.is_active() {
+                        return;
+                    }
                     let Some(scanout) = screen.buffers.get(buffer) else {
                         tracing::error!(
                             screen = serial,
@@ -1177,6 +1191,9 @@ impl Output {
                     }
                 }
                 Step::Cursor => {
+                    if !self.session.is_active() {
+                        return;
+                    }
                     let Some(cursor) = self.cursor.as_ref() else {
                         continue;
                     };
@@ -1210,21 +1227,21 @@ impl Output {
         match event {
             SessionEvent::PauseSession => {
                 tracing::info!("session paused (a VT switch away)");
-                if let Some(input) = &mut self.input {
-                    input.suspend();
-                }
-                // Drop the remembered position so a later resume must
-                // receive a fresh CursorAt before showing the plane.
-                if let Some(cursor) = self.cursor.as_mut() {
-                    cursor.at = None;
-                    self.cursor_changed();
-                }
-                self.drm.pause();
+                // Make the state machine inactive before doing anything that
+                // could schedule a DRM operation. libseat may already have
+                // revoked master before this callback reaches us.
                 let steps = self
                     .screen
                     .as_mut()
                     .map(|s| s.flips.pause())
                     .unwrap_or_default();
+                if let Some(cursor) = self.cursor.as_mut() {
+                    cursor.at = None;
+                }
+                if let Some(input) = &mut self.input {
+                    input.suspend();
+                }
+                self.drm.pause();
                 self.steps(steps, None);
                 self.outbox.send(FromSession::Paused);
             }
@@ -1242,6 +1259,12 @@ impl Output {
                 self.apply_vrr();
                 if let Some(s) = self.screen.as_mut() {
                     s.flips.resume();
+                }
+                // reset_state clears the kernel's remembered plane state.
+                // Keep our cursor logically hidden until Live supplies a
+                // fresh position; its next update is committed while active.
+                if let Some(cursor) = self.cursor.as_mut() {
+                    cursor.at = None;
                 }
                 if let Some(input) = &mut self.input {
                     input.resume();
@@ -1304,6 +1327,17 @@ impl Output {
     fn shutdown(&mut self) {
         if self.stop {
             return;
+        }
+        // Disable the cursor plane on ordinary teardown while the seat still
+        // grants DRM access. libseat may already have revoked master before
+        // PauseSession, so this write must be skipped in that case.
+        if let Some(cursor) = self.cursor.as_mut() {
+            cursor.at = None;
+            if self.session.is_active()
+                && let Err(e) = self.surface.clear_plane(cursor.plane)
+            {
+                tracing::warn!("clear cursor plane during shutdown: {e}");
+            }
         }
         let steps = self
             .screen

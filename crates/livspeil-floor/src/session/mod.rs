@@ -1356,6 +1356,41 @@ mod tests {
     }
 
     #[test]
+    fn cursor_updates_queued_around_pause_never_schedule_a_commit_until_resume() {
+        use Step::*;
+
+        let mut f = Flips::new(2);
+        assert_eq!(
+            f.present(0),
+            Ok(vec![Flip {
+                buffer: 0,
+                modeset: true,
+                damage: None,
+            }])
+        );
+
+        // The seat may have revoked DRM before PauseSession is delivered.
+        // Pause first invalidates the in-flight commit and gives ownership
+        // back; cursor messages arriving before or after that transition are
+        // remembered without requesting a DRM commit.
+        assert_eq!(f.pause(), vec![Free(0)]);
+        assert!(f.cursor_changed().is_empty());
+        assert_eq!(f.present(1), Ok(vec![Free(1)]));
+        assert!(f.flipped().is_empty());
+
+        f.resume();
+        assert!(f.cursor_changed().is_empty());
+        assert_eq!(
+            f.present(1),
+            Ok(vec![Flip {
+                buffer: 1,
+                modeset: true,
+                damage: None,
+            }])
+        );
+    }
+
+    #[test]
     fn t61_a_clients_buffer_flips_like_the_screens() {
         use Step::*;
         let mut f = Flips::new(2);
