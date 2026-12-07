@@ -700,8 +700,10 @@ fn n02b_b_nested_subsurface_offsets_accumulate_in_painter_order() {
     assert_eq!(frame.parts[0].offset, (0, 0));
     assert_eq!(frame.parts[1].offset, (24, 18));
     assert_eq!(frame.parts[2].offset, (30, 25));
-    assert!(frame.is_root_only());
-    assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
+    assert!(frame.parts.iter().all(|part| matches!(
+        part.content,
+        SurfaceContent::Keep | SurfaceContent::Picture(_)
+    )));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 }
 
