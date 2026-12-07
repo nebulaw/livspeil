@@ -328,6 +328,46 @@ fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
 }
 
 #[test]
+fn n02b_c_root_only_and_tree_frames_transfer_the_root_once() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+
+    // Establish the legacy root-only presentation first. The root picture is
+    // now Floor-owned and must be transferred into the first complete tree
+    // frame when a child appears, rather than being duplicated or released
+    // before Live can compose it.
+    fx.show(window, 1);
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+    let tree = fx.take_frame(window);
+    assert_eq!(tree.parts.len(), 2);
+    assert!(matches!(tree.parts[0].content, SurfaceContent::Picture(_)));
+    assert!(matches!(tree.parts[1].content, SurfaceContent::Picture(_)));
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: tree,
+    });
+
+    // Removing the child must publish a root-only control frame. Its Keep is
+    // a state transition, not a second ownership transfer of the root
+    // picture; the client remains connected and the root can be shown again.
+    fx.client.destroy_subsurface(&child);
+    let root = fx.take_frame(window);
+    assert_eq!(root.parts.len(), 1);
+    assert!(matches!(root.parts[0].content, SurfaceContent::Keep));
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: root,
+    });
+    assert!(!fx.broken, "root/tree transition disconnected the client");
+}
+
+#[test]
 fn n02b_q_repeated_move_only_frames_retain_content_without_new_pictures() {
     let mut fx = fx();
     let window = fx.opened();
