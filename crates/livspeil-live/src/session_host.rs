@@ -40,12 +40,15 @@
 //! its clients once the session's GPU is known, and their pictures (GPU
 //! buffers with no copy, explicit sync) are drawn into each frame.
 
+use std::collections::VecDeque;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use livspeil_floor::session::{DamageRect, Frame, FromSession, SessionOutput, ToSession};
+use livspeil_floor::session::{
+    DamageRect, Frame, FromSession, PointerInput, SessionOutput, ToSession,
+};
 use livspeil_ui_core::{
     App, Damage, DamageHistory, DamageTracker, EntityId, FrameScheduler, Model, PointerGrab,
     covering_surface,
@@ -69,6 +72,14 @@ const DAMAGE_FRAMES: usize = 8;
 
 /// How long the host sleeps at most when nothing needs drawing.
 const IDLE: Duration = Duration::from_millis(500);
+
+/// Input events that can wait for a later vblank before their latency is
+/// observed. A malicious or malfunctioning seat must not grow this queue
+/// without bound while the output is paused.
+const MAX_PENDING_INPUTS: usize = 256;
+/// Input-to-present samples retained for percentile diagnostics. This is a
+/// ring, not a growing history: long-lived sessions keep bounded memory.
+const MAX_INPUT_LATENCY_SAMPLES: usize = 1024;
 
 /// Whether a frame may be drawn now: one frame on its way to the screen
 /// at most.
@@ -96,6 +107,63 @@ struct PollSignal {
 struct GpuPoller {
     signal: Arc<(Mutex<PollSignal>, Condvar)>,
     thread: Option<JoinHandle<()>>,
+}
+
+#[derive(Debug, Default)]
+struct InputLatency {
+    samples: Vec<Duration>,
+    next: usize,
+    total: u64,
+    dropped: u64,
+}
+
+impl InputLatency {
+    fn record(&mut self, latency: Duration) {
+        self.total = self.total.saturating_add(1);
+        if self.samples.len() < MAX_INPUT_LATENCY_SAMPLES {
+            self.samples.push(latency);
+            return;
+        }
+        self.samples[self.next] = latency;
+        self.next = (self.next + 1) % MAX_INPUT_LATENCY_SAMPLES;
+        self.dropped = self.dropped.saturating_add(1);
+    }
+
+    fn summary(&self) -> Option<(Duration, Duration, Duration, Duration)> {
+        if self.samples.is_empty() {
+            return None;
+        }
+        let mut samples = self.samples.clone();
+        samples.sort_unstable();
+        let percentile = |numerator: usize| {
+            let rank = (samples.len() * numerator)
+                .div_ceil(100)
+                .clamp(1, samples.len());
+            samples[rank - 1]
+        };
+        Some((
+            percentile(50),
+            percentile(95),
+            percentile(99),
+            samples[samples.len() - 1],
+        ))
+    }
+
+    fn log(&self) {
+        let Some((p50, p95, p99, max)) = self.summary() else {
+            return;
+        };
+        tracing::info!(
+            samples = self.samples.len(),
+            events = self.total,
+            ring_replacements = self.dropped,
+            p50_ns = p50.as_nanos(),
+            p95_ns = p95.as_nanos(),
+            p99_ns = p99.as_nanos(),
+            max_ns = max.as_nanos(),
+            "session input-to-present latency"
+        );
+    }
 }
 
 impl GpuPoller {
@@ -283,6 +351,8 @@ pub fn run<R: SceneRenderer>(
         frames: 0,
         direct: false,
         vrr: false,
+        pending_inputs: VecDeque::new(),
+        input_latency: InputLatency::default(),
     };
 
     loop {
@@ -468,6 +538,26 @@ fn physical_damage(damage: &Damage, scale: f32, size: (u32, u32)) -> Option<Vec<
     Some(output)
 }
 
+fn input_time(message: &FromSession) -> Option<Duration> {
+    match message {
+        FromSession::Key(input) => Some(input.time),
+        FromSession::Pointer(input) => Some(match input {
+            PointerInput::Motion { time, .. }
+            | PointerInput::Absolute { time, .. }
+            | PointerInput::Button { time, .. }
+            | PointerInput::Axis { time, .. } => *time,
+        }),
+        _ => None,
+    }
+}
+
+fn shown_time(message: &FromSession) -> Option<Duration> {
+    match message {
+        FromSession::Shown { time, .. } => *time,
+        _ => None,
+    }
+}
+
 /// What the loop keeps between frames.
 struct State {
     /// The Wayland server, for the apps' relative motion.
@@ -493,6 +583,16 @@ struct State {
     direct: bool,
     /// VRR was asked for.
     vrr: bool,
+    /// Input timestamps waiting for the first subsequent vblank.
+    pending_inputs: VecDeque<Duration>,
+    /// Bounded input-to-present diagnostics.
+    input_latency: InputLatency,
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        self.input_latency.log();
+    }
 }
 
 impl State {
@@ -525,6 +625,8 @@ impl State {
         now: Duration,
         (live, pointer_view): (Model<Live>, Option<EntityId>),
     ) -> Result<(), String> {
+        let input_at = input_time(&message);
+        let shown_at = shown_time(&message);
         let State {
             floor,
             scheduler,
@@ -537,6 +639,8 @@ impl State {
             damage,
             history,
             drawn_at,
+            pending_inputs,
+            input_latency,
             ..
         } = self;
         match message {
@@ -622,6 +726,12 @@ impl State {
                 *screen = Some(imported);
             }
             FromSession::Key(_) | FromSession::Pointer(_) => {
+                if let Some(at) = input_at {
+                    if pending_inputs.len() == MAX_PENDING_INPUTS {
+                        pending_inputs.pop_front();
+                    }
+                    pending_inputs.push_back(at);
+                }
                 // A game may have taken or let go of the pointer since.
                 input.set_grab(app.pointer_grab());
                 let relative = input.relative(&message);
@@ -645,7 +755,21 @@ impl State {
                 if let Some(screen) = screen.as_mut() {
                     screen.message(&message);
                 }
-                if matches!(message, FromSession::Resumed) {
+                if matches!(&message, FromSession::Paused) {
+                    pending_inputs.clear();
+                }
+                if let Some(presented_at) = shown_at {
+                    while pending_inputs
+                        .front()
+                        .is_some_and(|input_at| *input_at <= presented_at)
+                    {
+                        let Some(input_at) = pending_inputs.pop_front() else {
+                            break;
+                        };
+                        input_latency.record(presented_at.saturating_sub(input_at));
+                    }
+                }
+                if matches!(&message, FromSession::Resumed) {
                     // Back from another console: draw every buffer whole.
                     history.clear();
                     drawn_at.iter_mut().for_each(|d| *d = None);
@@ -757,5 +881,22 @@ mod tests {
             }])
         );
         assert_eq!(physical_damage(&Damage::Full, 2.0, (4, 5)), None);
+    }
+
+    #[test]
+    fn input_latency_percentiles_use_a_bounded_ring() {
+        let mut latency = InputLatency::default();
+        for milliseconds in 1..=MAX_INPUT_LATENCY_SAMPLES {
+            latency.record(Duration::from_millis(milliseconds as u64));
+        }
+        latency.record(Duration::from_secs(10));
+        assert_eq!(latency.samples.len(), MAX_INPUT_LATENCY_SAMPLES);
+        assert_eq!(latency.total, (MAX_INPUT_LATENCY_SAMPLES + 1) as u64);
+        assert_eq!(latency.dropped, 1);
+        let (p50, p95, p99, max) = latency.summary().expect("samples");
+        assert_eq!(p50, Duration::from_millis(513));
+        assert_eq!(p95, Duration::from_millis(974));
+        assert_eq!(p99, Duration::from_millis(1015));
+        assert_eq!(max, Duration::from_secs(10));
     }
 }
