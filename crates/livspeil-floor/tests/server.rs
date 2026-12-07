@@ -926,6 +926,51 @@ fn n02b_g_deep_subsurface_trees_do_not_use_the_call_stack() {
 }
 
 #[test]
+fn n02b_t_over_deep_surface_trees_are_rejected_before_recursive_traversal() {
+    const DEPTH: usize = 300;
+
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let mut deepest = fx
+        .client
+        .create_subsurface(&qh, (1, 2))
+        .expect("wl_subcompositor");
+    for _ in 1..DEPTH {
+        deepest = fx
+            .client
+            .create_subsurface_of(&qh, &deepest, (1, 2))
+            .expect("wl_subcompositor");
+    }
+
+    // The root picture is initially lent through the compatibility path. The
+    // deepest commit must fail closed before Smithay's recursive effective-sync
+    // lookup can consume the server stack.
+    fx.show(window, 1);
+    fx.step();
+    fx.client.draw_subsurface(&deepest, &qh, (8, 8), 180);
+    for _ in 0..32 {
+        fx.step();
+        if fx.broken {
+            break;
+        }
+    }
+    assert!(
+        fx.broken,
+        "over-deep surface tree must be rejected; error={:?}, log={:?}",
+        fx.error, fx.log
+    );
+    assert_eq!(
+        fx.error.as_ref().map(|(_, interface)| interface.as_str()),
+        Some("wl_surface"),
+        "unexpected client termination; error={:?}, log={:?}",
+        fx.error,
+        fx.log
+    );
+}
+
+#[test]
 fn n02b_c_mixed_shm_and_dmabuf_parts_share_one_frame_lifetime() {
     let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
     let window = fx.opened();
