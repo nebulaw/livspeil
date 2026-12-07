@@ -79,7 +79,7 @@ Source read at tag `v0.57.2` (the version installed here).
 | Upload | Texture kept while the size stays, only damaged rectangles uploaded (`protocols/types/SurfaceState.cpp:59`, `render/gl/GLTexture.cpp:144`) | The same, with one bounding rectangle per frame |
 | Byte order | GL formats take B, G, R, A as it is; XRGB marked opaque | `Bgra8Unorm`; XRGB through an opaque pipeline |
 | Frame callbacks | Sent after a monitor's frame, to visible windows (`render/Renderer.cpp:2799`) | Sent when a frame showed the window; hidden windows get none |
-| GPU apps | DMA-BUF imported with no copy (`protocols/LinuxDMABUF.cpp`), explicit sync (`protocols/DRMSyncobj.cpp`) | DMA-BUF imported with no copy into the UI's Vulkan device (D91), a cut window copied on the GPU; explicit sync when the render node supports syncobj eventfd (D92: acquire points block commits, release points signalled by the CPU when Live gives a buffer back), implicit sync otherwise |
+| GPU apps | DMA-BUF imported with no copy (`protocols/LinuxDMABUF.cpp`), explicit sync (`protocols/DRMSyncobj.cpp`) | DMA-BUF imported with no copy into the UI's Vulkan device (D91), a cut window copied on the GPU; session scanout targets use explicit foreign-family acquire/release barriers, while sampled client buffers still use the implicit-sync lifecycle pending a matching ownership boundary |
 | Scale | `wp_fractional_scale_v1` (`protocols/FractionalScale.cpp:80`), `preferred_buffer_scale` rounded up (`desktop/view/WLSurface.cpp:218`), viewporter | The same |
 | Closing windows | Animated from a snapshot of the last frame | Wayland windows animate out empty |
 | Screen | Output damage tracking, direct scanout, VRR, tearing control | Not relevant nested; they belong to `--session` |

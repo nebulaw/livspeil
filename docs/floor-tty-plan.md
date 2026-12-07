@@ -118,10 +118,10 @@ next present sets the mode again) and a key returns to the text console.
   `FB_DAMAGE_CLIPS` property; broader real-driver acceptance remains.
 - Live's GPU work is waited for on the CPU (`on_submitted_work_done`);
   giving the flip a fence (`IN_FENCE_FD`) instead is later.
-- Queue family ownership: a render target is not released to
-  `VK_QUEUE_FAMILY_FOREIGN_EXT` and is left in the color-attachment
-  layout when the display reads it (`livspeil-gpu-interop` crate docs).
-  Single-plane layouts only; the owner's run is the first proof on
-  NVIDIA.
+- Session render targets now acquire from and release to
+  `VK_QUEUE_FAMILY_FOREIGN_EXT` around each Live render before the display
+  reads them. Sampled client DMA-BUFs and direct scanout still need their own
+  matching ownership lifecycle. Single-plane layouts only; the owner's run is
+  the first proof on NVIDIA.
 - After a pause the screen keeps its buffers and mode; a monitor changed
   while away is not noticed.

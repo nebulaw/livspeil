@@ -19,6 +19,9 @@
 //!   the Vulkan image and its memory.
 //! - [`import_target`] does the same for a buffer Live draws a frame into
 //!   (`RENDER_ATTACHMENT | COPY_DST`), taken as holding nothing yet.
+//! - [`acquire_target`] and [`release_target`] record the Vulkan ownership
+//!   transfers needed around a session render target. The session submits
+//!   acquire before rendering and release before the display reads the buffer.
 //!
 //! The device must have been made with
 //! [`wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF`]; without it, or on
@@ -28,16 +31,12 @@
 //! refused before Vulkan sees it, and the driver refuses a file that is no
 //! DMA-BUF. A render target gets the same checks.
 //!
-//! Not done: queue family ownership (the image is used as if the UI's
-//! queue owned it, without acquiring it from `VK_QUEUE_FAMILY_FOREIGN_EXT`,
-//! and a render target is not released to it for the display to read)
-//! and layouts (a client's buffer is taken as already in the sampled
-//! layout; a render target is left in the color-attachment layout when
-//! the display reads it). Only
-//! single-plane layouts are offered, which leaves out the compressed ones
-//! (AMD's DCC, Intel's CCS have extra planes), where these matter most;
-//! the NVIDIA driver needs neither. Multi-plane formats (video) are not
-//! offered.
+//! The sampled client-buffer path still requires an ownership lifecycle around
+//! every GPU use; it currently relies on the existing implicit-sync path and
+//! is tracked separately from the session target path. Only single-plane
+//! layouts are offered, which leaves out multi-plane/compressed formats (such
+//! as YUV video and driver-specific auxiliary planes). Cross-driver sampled
+//! import and format conversion remain open work.
 //!
 //! On other systems the crate is empty.
 
@@ -48,7 +47,8 @@ mod linux;
 
 #[cfg(target_os = "linux")]
 pub use linux::{
-    Dmabuf, DmabufSupport, ImportError, Imported, Layout, dmabuf_support, import, import_target,
+    Dmabuf, DmabufSupport, ExternalTargetState, ImportError, Imported, Layout, SyncError,
+    acquire_target, dmabuf_support, import, import_target, release_target,
 };
 
 /// A DRM format code, as `fourcc` makes it.

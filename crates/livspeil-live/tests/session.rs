@@ -368,7 +368,10 @@ fn t22_a_failed_draw_keeps_the_buffer_and_a_pause_gives_all_back() {
         let _ = tx.send(m);
     })
     .expect("import");
-    assert_eq!(screen.render(&fx.queue, 1.0, |_| Err("lost")), Err("lost"));
+    assert_eq!(
+        screen.render(&fx.queue, 1.0, |_| Err("lost")),
+        Err(livspeil_live::session::RenderError::Draw("lost"))
+    );
     assert_eq!(screen.free_buffer(), Some(0));
     fx.wait();
     assert!(rx.try_recv().is_err(), "nothing presented");
