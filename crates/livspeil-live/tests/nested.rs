@@ -937,15 +937,22 @@ fn n38_a_gpu_root_kept_with_a_gpu_child_is_snapshotted_before_release() {
         ),
         [0, 128, 127, 255]
     );
+    assert_eq!(
+        fx.nested.store().borrow().shows_gpu(window),
+        None,
+        "tree composition retires the standalone scanout source"
+    );
     let snapshots = fx.nested.store().borrow().counts().gpu_snapshot_bytes - before;
     assert_eq!(
         snapshots,
         u64::from(ROOT.0 * ROOT.1 + CHILD.0 * CHILD.1) * 4
     );
-    let root_id = wayland_client::Proxy::id(&root_buffer);
+    let root_buffer_id = wayland_client::Proxy::id(&root_buffer);
     let child_id = wayland_client::Proxy::id(&child_buffer);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !(fx.client(i).released.contains(&root_id) && fx.client(i).released.contains(&child_id)) {
+    while !(fx.client(i).released.contains(&root_buffer_id)
+        && fx.client(i).released.contains(&child_id))
+    {
         assert!(
             Instant::now() < deadline,
             "GPU tree buffers were not released"
