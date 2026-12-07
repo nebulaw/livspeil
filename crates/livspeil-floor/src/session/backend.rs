@@ -418,7 +418,7 @@ fn run(
     let inserted = handle
         .insert_source(channel, |event, (), output: &mut Output| match event {
             calloop::channel::Event::Msg(message) => output.message(message),
-            calloop::channel::Event::Closed => output.stop = true,
+            calloop::channel::Event::Closed => output.shutdown(),
         })
         .map_err(|e| ctx("message source", e.error))
         .and_then(|_| {
@@ -738,7 +738,7 @@ impl Output {
                 cursor.at = at;
                 self.cursor_changed();
             }
-            ToSession::Shutdown => self.stop = true,
+            ToSession::Shutdown => self.shutdown(),
         }
     }
 
@@ -1267,10 +1267,66 @@ impl Output {
             .map(|screen| screen.flips.pause())
             .unwrap_or_default();
         self.steps(steps, None);
-        self.retired.clear();
+        // A new screen can be lent before its first modeset/vblank. In that
+        // interval the old screen remains in `retired` because its
+        // framebuffer may still be scanned out. A fatal event can happen in
+        // exactly that interval; dropping the generations would strand the
+        // old screen's ownership on the Live side. Return every held frame
+        // with its own serial before publishing the terminal boundary.
+        self.release_retired();
         self.outbox.send(FromSession::Stopped(why));
         self.stop = true;
     }
+
+    /// Return all output-owned frames during an ordinary shutdown. This is
+    /// intentionally distinct from [`Self::give_up`]: a caller that drops
+    /// the session has requested a normal stop and does not need a terminal
+    /// error, but it still must not strand a buffer in an old flip ledger.
+    fn shutdown(&mut self) {
+        if self.stop {
+            return;
+        }
+        let steps = self
+            .screen
+            .as_mut()
+            .map(|screen| screen.flips.pause())
+            .unwrap_or_default();
+        self.steps(steps, None);
+        self.release_retired();
+        self.stop = true;
+    }
+
+    /// Return frames held by screen generations that are waiting for a newer
+    /// generation to become visible.
+    ///
+    /// `steps` normally goes through [`Output::steps`], which deliberately
+    /// uses the current screen serial. Retired generations need their own
+    /// serial, otherwise Live would discard the release as stale and a
+    /// client or render target could remain owned by a dead output.
+    fn release_retired(&mut self) {
+        let mut returned = Vec::new();
+        for screen in &mut self.retired {
+            returned.extend(freed_frames(screen.serial, screen.flips.pause()));
+        }
+        self.retired.clear();
+        for (screen, frame) in returned {
+            self.outbox.send(FromSession::Free { screen, frame });
+        }
+        self.prune();
+    }
+}
+
+/// Turn a terminal pause into ownership-return messages without losing the
+/// output generation that owns each frame.
+fn freed_frames(serial: u64, steps: Vec<Step>) -> Vec<(u64, Frame)> {
+    steps
+        .into_iter()
+        .filter_map(|step| match step {
+            Step::Free(buffer) => Some((serial, Frame::Buffer(buffer))),
+            Step::FreeClient(id) => Some((serial, Frame::Client(id))),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The vblank's number and time (monotonic), when there was one.
@@ -1286,7 +1342,7 @@ fn vblank_of(vblank: Option<&DrmEventMetadata>) -> (u32, Option<std::time::Durat
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SCANOUT_BUFFERS, cursor_position, scanout_count};
+    use super::{Frame, MAX_SCANOUT_BUFFERS, Step, cursor_position, freed_frames, scanout_count};
 
     #[test]
     fn scanout_buffer_count_is_bounded() {
@@ -1300,6 +1356,23 @@ mod tests {
         assert_eq!(
             cursor_position((i32::MAX, i32::MIN), (i32::MIN, i32::MAX)),
             (i32::MAX, i32::MIN)
+        );
+    }
+
+    #[test]
+    fn retired_pause_returns_frames_with_their_own_screen_serial() {
+        let returned = freed_frames(
+            42,
+            vec![
+                Step::Free(1),
+                Step::FreeClient(99),
+                Step::Shown(2),
+                Step::Cursor,
+            ],
+        );
+        assert_eq!(
+            returned,
+            vec![(42, Frame::Buffer(1)), (42, Frame::Client(99))]
         );
     }
 }
