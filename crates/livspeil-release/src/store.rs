@@ -1245,6 +1245,47 @@ mod tests {
         assert_eq!(f.store.current().as_deref(), Some(newest.id()));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn r06g_command_link_failure_after_publication_is_resumed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let f = Fx::new("r06g");
+        let link = f.t.0.join("command-bin").join(COMMAND);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        fs::set_permissions(link.parent().unwrap(), fs::Permissions::from_mode(0o555)).unwrap();
+        let plan = Install {
+            manifest: Manifest {
+                id: "20261206-0007-abcdef0".into(),
+                commit: "abcdef01".into(),
+                tag: None,
+                date: "2026-12-06T00:07:00+04:00".into(),
+                previous: None,
+                dirty: false,
+                changes: vec!["publication recovery".into()],
+            },
+            binaries: f.bins.clone(),
+            command_link: Some(link.clone()),
+        };
+        let failed = f.store.install(plan.clone());
+        assert!(failed.is_err(), "link publication unexpectedly succeeded");
+        assert!(f.store.release(&plan.manifest.id).is_some());
+        assert_eq!(
+            f.store.current().as_deref(),
+            Some(plan.manifest.id.as_str())
+        );
+        assert_eq!(
+            f.store.newest().map(|release| release.id().to_owned()),
+            Some(plan.manifest.id.clone())
+        );
+
+        fs::set_permissions(link.parent().unwrap(), fs::Permissions::from_mode(0o755)).unwrap();
+        let resumed = f.store.install(plan).expect("publication should resume");
+        assert_eq!(resumed.release.id(), "20261206-0007-abcdef0");
+        assert!(matches!(resumed.link, LinkOutcome::Made(path) if path == link));
+        assert!(link.is_symlink());
+    }
+
     #[test]
     fn r06c_concurrent_same_id_installs_have_independent_staging() {
         let f = Fx::new("r06c");
