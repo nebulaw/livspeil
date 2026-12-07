@@ -74,6 +74,23 @@ fn alacritty_opengl() {
 }
 
 #[test]
+#[ignore = "runs a real XWayland app; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn alacritty_xwayland() {
+    probe_owned_with_display(
+        "alacritty-xwayland",
+        "alacritty",
+        vec![
+            "-e".to_owned(),
+            "sh".to_owned(),
+            "-c".to_owned(),
+            "seq 1 2000; sleep 2".to_owned(),
+        ],
+        &[("WINIT_UNIX_BACKEND", "x11")],
+        true,
+    );
+}
+
+#[test]
 #[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
 fn foot_shared_memory() {
     probe("foot", "foot", &["sh", "-c", "seq 1 2000; sleep 2"], &[]);
