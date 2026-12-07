@@ -1311,6 +1311,54 @@ fn n02b_d_child_recommit_waits_for_the_previous_frame() {
 }
 
 #[test]
+fn n02b_e_multiple_child_recommits_coalesce_behind_one_held_frame() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+    fx.show(window, 1);
+    let previous = fx.take_frame(window);
+    let pictures = fx.pictures().len();
+
+    // A client may render several times while Live is still consuming the
+    // previous complete-tree frame. Only the newest child buffer belongs in
+    // the replacement; superseded buffers must be released at the protocol
+    // boundary and must not allocate another SHM picture.
+    for value in [140, 160, 180] {
+        fx.client.draw_subsurface(&child, &qh, (32, 20), value);
+        fx.step();
+        assert!(
+            !fx.log.iter().any(|message| {
+                matches!(message, FromFloor::Frame { window: w, .. } if *w == window)
+            }),
+            "a held tree frame must block intermediate child snapshots"
+        );
+    }
+    assert_eq!(fx.pictures().len(), pictures);
+
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: previous,
+    });
+    let replacement = fx.take_frame(window);
+    assert_eq!(replacement.parts.len(), 2);
+    let SurfaceContent::Picture(picture) = &replacement.parts[1].content else {
+        panic!("coalesced child replacement was not shared memory");
+    };
+    assert_eq!(picture.pixels[0], 180);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: replacement,
+    });
+}
+
+#[test]
 fn n02b_e_returned_frame_cannot_release_another_windows_dmabuf() {
     let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
     let window = fx.opened();
