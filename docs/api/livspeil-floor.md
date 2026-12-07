@@ -856,6 +856,12 @@ pub const MAX_SHM_BYTES: usize = 1 << 30;
 /// Maximum shared-memory picture storage charged to one client.
 pub const MAX_SHM_BYTES_PER_CLIENT: usize = 512 << 20;
 
+/// Maximum DMA-BUF storage tracked by one Floor across all clients.
+pub const MAX_DMABUF_BYTES: usize = 1 << 30;
+
+/// Maximum DMA-BUF storage tracked for one client.
+pub const MAX_DMABUF_BYTES_PER_CLIENT: usize = 512 << 20;
+
 /// A toplevel window of a client, numbered by the server from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowId(pub u64);

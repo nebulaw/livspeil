@@ -121,6 +121,17 @@ pub const MAX_SHM_BYTES: usize = 1 << 30;
 /// Maximum shared-memory picture storage charged to one client.
 pub const MAX_SHM_BYTES_PER_CLIENT: usize = 512 << 20;
 
+/// Maximum DMA-BUF storage tracked by one Floor across all clients.
+///
+/// This is a conservative accounting bound for imported client buffers. It
+/// does not assume that the compositor owns or can measure the driver's
+/// physical allocation; it bounds the metadata and retained import surface
+/// that an untrusted client can keep live at the protocol boundary.
+pub const MAX_DMABUF_BYTES: usize = 1 << 30;
+
+/// Maximum DMA-BUF storage tracked for one client.
+pub const MAX_DMABUF_BYTES_PER_CLIENT: usize = 512 << 20;
+
 /// Maximum time a server worker may take to publish its startup result.
 ///
 /// Startup includes creating the calloop/display state and, when listening,
