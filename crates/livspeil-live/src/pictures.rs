@@ -44,7 +44,7 @@ use livspeil_ui_host_winit::{
 };
 use livspeil_ui_render::GpuTimer;
 
-use crate::nested::Children;
+use crate::nested::{Children, LaunchGate};
 
 struct FrameComposer {
     pipeline: wgpu::RenderPipeline,
@@ -277,8 +277,9 @@ pub struct Counts {
     /// GPU buffers that came with their plane: each buffer the first time
     /// it is sent, and again after a resend.
     pub gpu_planes: u64,
-    /// Releases sent ([`ToFloor::Release`]): each gives back one commit
-    /// of a GPU buffer and the earlier ones of the same window.
+    /// Release operations sent ([`ToFloor::Release`]). One operation gives
+    /// back the requested commit and all earlier commits of that buffer for
+    /// the window, so this is intentionally not a per-commit counter.
     pub released: u64,
     /// GPU buffers that could not be imported.
     pub refused: u64,
@@ -319,6 +320,10 @@ pub struct Counts {
 #[derive(Debug)]
 pub struct Store {
     floor: FloorSender,
+    /// Whether this host owns an XWayland capability.
+    xwayland: bool,
+    /// Releases queued native launches after the picture source is ready.
+    ready_gate: Option<LaunchGate>,
     /// What went through, to read ([`Store::counts`]); the releases are
     /// shared with GPU callbacks.
     counts: Counts,
@@ -361,9 +366,11 @@ pub struct Store {
 }
 
 impl Store {
-    pub(crate) fn new(floor: FloorSender) -> Self {
+    pub(crate) fn with_xwayland(floor: FloorSender, xwayland: bool) -> Self {
         Store {
             floor,
+            xwayland,
+            ready_gate: None,
             counts: Counts::default(),
             released: Arc::new(AtomicU64::new(0)),
             fresh: HashMap::new(),
@@ -476,6 +483,13 @@ impl Store {
                 }
             }
         }
+        if let Some(gate) = &self.ready_gate {
+            gate.resolve(display);
+        }
+    }
+
+    pub(crate) fn set_ready_gate(&mut self, gate: LaunchGate) {
+        self.ready_gate = Some(gate);
     }
 
     /// Send `message` to the Floor.
@@ -2184,7 +2198,14 @@ impl SurfaceSource for Pictures {
         // never observe a compositor that is not ready to import their GPU
         // buffers. Store::xwayland_ready starts the queued clients after the
         // asynchronous result arrives.
-        store.send(ToFloor::StartXwayland);
+        if store.xwayland {
+            store.send(ToFloor::StartXwayland);
+        } else {
+            // Native-only hosts have no XWayland result to release the
+            // startup queue. Keep the same readiness boundary as the
+            // XWayland path, but resolve it with no DISPLAY.
+            store.xwayland_ready(None);
+        }
         // Every window's picture comes again whole: those waiting when they
         // are drawn, the others when the Floor sends them.
         store.resend_all();

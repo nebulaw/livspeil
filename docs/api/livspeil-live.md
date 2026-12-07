@@ -363,7 +363,7 @@ pub struct Counts {
     pub gpu_buffers: u64,
     /// GPU buffers that came with their plane: each buffer the first time it is sent, and again after a resend.
     pub gpu_planes: u64,
-    /// Releases sent ([`ToFloor::Release`]): each gives back one commit of a GPU buffer and the earlier ones of the same window.
+    /// Release operations sent ([`ToFloor::Release`]).
     pub released: u64,
     /// GPU buffers that could not be imported.
     pub refused: u64,

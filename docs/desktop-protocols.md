@@ -76,6 +76,11 @@ XWayland (spec slice X1): nested Live starts its own Xwayland through
 the Floor and gives its display to the programs it starts; X11 toplevels
 become Live windows, their menus and tooltips (override-redirect windows)
 are Live overlays at their place, and their size requests go to the desk.
+`ServerOptions::xwayland` is the explicit capability boundary: production
+hosts leave it enabled, while native-only probe hosts disable it so their
+launch and teardown lifecycle cannot depend on a private X server. Native
+launches still wait for the picture source's GPU-ready boundary; they simply
+receive no `DISPLAY`.
 It never uses the outer desktop's X server.
 
 Not yet served is constraint-aware popup placement,

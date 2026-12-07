@@ -534,6 +534,8 @@ pub struct ServerOptions {
     /// Listen on a socket in `XDG_RUNTIME_DIR` (`wayland-N`). Without it
     /// clients come only through [`ToFloor::AddClient`].
     pub listen: bool,
+    /// Start a private XWayland server when Live requests it.
+    pub xwayland: bool,
 }
 
 impl Default for ServerOptions {
@@ -542,6 +544,7 @@ impl Default for ServerOptions {
             output: (1280, 800),
             scale: 1.0,
             listen: true,
+            xwayland: true,
         }
     }
 }

@@ -58,6 +58,7 @@ fn fx() -> Fx {
         output: (1200, 800),
         scale: 1.0,
         listen: false,
+        xwayland: true,
     };
     let nested = Nested::start(&h.app, m.live, options, || {}).expect("server");
     Fx {
