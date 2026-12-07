@@ -63,6 +63,18 @@ fn vkcube_vulkan() {
 }
 
 #[test]
+#[ignore = "runs a real XWayland app; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn vkcube_xwayland() {
+    probe_owned_with_display(
+        "vkcube-xwayland",
+        "vkcube",
+        vec!["--wsi".to_owned(), "xcb".to_owned()],
+        &[],
+        true,
+    );
+}
+
+#[test]
 #[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
 fn alacritty_opengl() {
     probe(

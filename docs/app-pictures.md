@@ -142,8 +142,8 @@ GBM buffers go from a client through the Floor into Live's picture
 source and back (N36). Explicit sync was checked with timelines made
 on the render node by the tests (N55 to N59), not with a real driver's.
 Real-client probes cover startup, commits and cleanup for Foot, Alacritty,
-Alacritty through XWayland, vkcube and native Firefox on the NVIDIA test
-device. Native probes can
+Alacritty through XWayland, vkcube through native Wayland and XWayland, and
+native Firefox on the NVIDIA test device. Native probes can
 explicitly disable the private XWayland capability so their teardown does
 not share an unrelated X11 server lifetime; production startup keeps the
 capability enabled. The dedicated Firefox XWayland probe opens and renders
