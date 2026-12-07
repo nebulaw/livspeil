@@ -1622,7 +1622,63 @@ impl ServerState {
                 scale,
             } => self.set_output(width, height, scale),
             ToFloor::AddClient(stream) => self.add_client(stream),
-            ToFloor::Shutdown => self.signal.stop(),
+            ToFloor::Shutdown => {
+                self.shutdown_clients();
+                self.signal.stop();
+            }
+        }
+    }
+
+    /// Disconnect protocol clients before stopping the event loop.
+    ///
+    /// A client can retain protocol objects after its socket is no longer
+    /// readable. XWayland is especially sensitive to that distinction: its
+    /// X11 WM connection and Wayland client must both be released before the
+    /// X server process can honor `-terminate`. The server owns this
+    /// boundary, so shutdown must not rely on Rust field-drop order alone.
+    fn shutdown_clients(&mut self) {
+        // Input grabs retain cloned surface handles independently of the
+        // window list. Clear them before releasing X11 resources so a
+        // focused or grabbed X11 window cannot keep its connection alive.
+        self.dismiss_popup_grab();
+        let serial = SERIALS.next_serial();
+        if let Some(keyboard) = self.seat.get_keyboard()
+            && keyboard.current_focus().is_some()
+        {
+            keyboard.set_focus(self, None, serial);
+        }
+        if let Some(pointer) = self.seat.get_pointer()
+            && pointer.current_focus().is_some()
+        {
+            pointer.unset_grab(self, serial, self.time());
+            let event = MotionEvent {
+                location: pointer.current_location(),
+                serial,
+                time: self.time(),
+            };
+            pointer.motion(self, None, &event);
+            pointer.frame(self);
+        }
+
+        let backend = self.dh.backend_handle();
+        let mut clients = Vec::new();
+        backend.with_all_clients(|client| clients.push(client));
+        for client in clients {
+            backend.kill_client(client, DisconnectReason::ConnectionClosed);
+        }
+        // X11Surface keeps a reference to the WM's X11 connection. Release
+        // those windows before dropping XWayland itself, otherwise its
+        // `-terminate` child can remain alive after the Wayland server has
+        // already joined.
+        self.windows.clear();
+        self.unpaired.clear();
+        // Drop the WM connection and XWayland's client handle while the
+        // event loop is still alive. This makes private XWayland teardown
+        // deterministic for repeated nested sessions and test probes.
+        let display = self.xwayland.as_ref().map(|x| x.display);
+        self.xwayland.take();
+        if let Some(display) = display {
+            x11::stop_private_xwayland(display);
         }
     }
 

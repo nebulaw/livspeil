@@ -2202,6 +2202,7 @@ dependencies = [
  "livspeil-gpu-interop",
  "png",
  "pollster",
+ "rustix 1.1.6",
  "smithay",
  "smithay-client-toolkit",
  "tracing",

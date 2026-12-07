@@ -10,7 +10,9 @@
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::{Duration, Instant};
 
+use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use smithay::{
     desktop::PopupKind,
     input::{
@@ -123,6 +125,65 @@ fn display_taken_at(root: &Path, number: u32) -> bool {
         "reclaimed stale X11 display"
     );
     false
+}
+
+/// Return the PID recorded for a private XWayland display, if it is a valid
+/// positive process identifier.
+fn display_pid(number: u32) -> Option<Pid> {
+    let (lock, _) = display_paths_at(Path::new("/tmp"), number);
+    let raw = std::fs::read_to_string(lock)
+        .ok()?
+        .trim()
+        .parse::<i32>()
+        .ok()?;
+    Pid::from_raw(raw)
+}
+
+/// Stop the XWayland process owned by a private display.
+///
+/// Smithay's X11 event source owns an extra connection reference, so closing
+/// the compositor-side WM value is not by itself a sufficient process
+/// lifetime boundary. The X11 lock identifies the candidate; a pidfd makes
+/// the signal race-resistant; and `/proc/<pid>/cmdline` is checked before any
+/// signal is sent so a stale or reused lock can never target an unrelated
+/// process. This is intentionally best-effort: the server is already
+/// shutting down, and an unavailable pidfd leaves the unknown process alone.
+pub(super) fn stop_private_xwayland(number: u32) {
+    let Some(pid) = display_pid(number) else {
+        return;
+    };
+    let Ok(pidfd) = pidfd_open(pid, PidfdFlags::empty()) else {
+        tracing::debug!(x_display = number, "private XWayland pidfd unavailable");
+        return;
+    };
+    let pid_number = pid.as_raw_pid();
+    let cmdline = std::fs::read(format!("/proc/{pid_number}/cmdline")).unwrap_or_default();
+    let expected_display = format!(":{number}").into_bytes();
+    let owned = cmdline
+        .split(|byte| *byte == 0)
+        .any(|arg| arg == b"Xwayland" || arg.ends_with(b"/Xwayland"))
+        && cmdline
+            .split(|byte| *byte == 0)
+            .any(|arg| arg == expected_display.as_slice());
+    if !owned {
+        return;
+    }
+
+    if pidfd_send_signal(&pidfd, Signal::TERM).is_err() {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_millis(250);
+    while Instant::now() < deadline && Path::new("/proc").join(pid_number.to_string()).exists() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if Path::new("/proc").join(pid_number.to_string()).exists() {
+        let _ = pidfd_send_signal(&pidfd, Signal::KILL);
+        tracing::warn!(
+            x_display = number,
+            pid = pid_number,
+            "private XWayland required forced termination"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -309,6 +370,8 @@ impl KeyboardTarget<ServerState> for Focus {
 /// XWayland, once started.
 #[derive(Debug)]
 pub(super) struct Xwayland {
+    /// The private X display and its lock-owned process.
+    pub(super) display: u32,
     /// Its client key: every X11 window is its.
     pub(super) key: ClientKey,
     /// The window manager, once XWayland is ready.
@@ -421,6 +484,7 @@ impl ServerState {
                 return;
             }
         };
+        let display = xwayland.display_number();
         let inserted =
             self.handle
                 .insert_source(xwayland, |event, (), data: &mut Data| match event {
@@ -435,9 +499,11 @@ impl ServerState {
         if let Err(e) = inserted {
             self.out
                 .send(FromFloor::Xwayland(Err(format!("Xwayland source: {e}"))));
+            stop_private_xwayland(display);
             return;
         }
         self.xwayland = Some(Xwayland {
+            display,
             key,
             client,
             wm: None,
@@ -464,6 +530,7 @@ impl ServerState {
     fn xwayland_failed(&mut self, why: String) {
         tracing::warn!("floor server: no X11 ({why})");
         if let Some(x) = self.xwayland.take() {
+            let display = x.display;
             x.client.kill(
                 &self.dh,
                 smithay::reexports::wayland_server::backend::protocol::ProtocolError {
@@ -473,6 +540,7 @@ impl ServerState {
                     message: why.clone(),
                 },
             );
+            stop_private_xwayland(display);
         }
         self.out.send(FromFloor::Xwayland(Err(why)));
     }
