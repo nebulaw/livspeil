@@ -532,6 +532,9 @@ pub fn run<R: SceneRenderer>(
             // returns.
             return Ok(());
         }
+        if nested.is_stopped() {
+            return Err("nested Floor server stopped; see the preceding server error".into());
+        }
         let (Some(gpu), Some(screen)) = (st.gpu.as_ref(), st.screen.as_mut()) else {
             continue;
         };
@@ -916,6 +919,7 @@ impl State {
                 if matches!(&message, FromSession::Paused) {
                     pending_inputs.clear();
                     pending_presented_windows.clear();
+                    *cursor = None;
                 }
                 if let Some(presented_at) = shown_at {
                     input_latency.record_until(pending_inputs, presented_at);
