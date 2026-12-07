@@ -389,6 +389,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N76 | A window without the focus asks for fullscreen                    | Refused; the client is still answered with a configure, not fullscreen                    |
 | N77 | A client locks the pointer and the pointer is on its content; raw motion from the host; Alt+F; the host lets the pointer go; locked again, then another window takes the focus | Live asks its host to hold the pointer (locked); the client gets the motion as relative motion; Alt+F fills and the client gets no F; letting go frees the grab and unlocks the client; a focus change releases both |
 | N78 | The globals a client sees (`n78_the_globals_are_the_documented_ones`) against the `globals` block of `docs/desktop-protocols.md` ("What apps need") | The same interfaces and versions; those marked `gpu` or `xwayland` are not given to a plain client without a GPU |
+| N79 | Set a FIFO barrier on one content commit, submit a later commit with `wait_barrier`, and return the first frame only after the wait is observed | The later commit remains blocked while the first frame is held by Live, then is emitted after the exact first frame is consumed and Smithay's transaction queue is awakened |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

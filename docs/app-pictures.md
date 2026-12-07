@@ -88,8 +88,10 @@ Source read at tag `v0.57.2` (the version installed here).
 
 1. **A snapshot for closing**: keep a closing window's last texture for its
    close animation.
-2. **`wp_presentation`, `fifo-v1`, `commit-timing-v1`**, for video and
-   games.
+2. **`wp_presentation` and `commit-timing-v1`**, for physical presentation
+   timestamps and deadline scheduling. Managed **`fifo-v1`** is now served for
+   client commit ordering; it releases barriers after Floor/Live consumes the
+   frame, before the physical output boundary.
 3. **Live's GPU fence in the release point**: export the fence of the GPU
    work that read a buffer into its release point, instead of signalling
    it from the CPU once that work is done (D92).
