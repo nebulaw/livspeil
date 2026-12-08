@@ -46,6 +46,10 @@ pub const REPEAT_INTERVAL: Duration = Duration::from_millis(40);
 pub struct SessionInput {
     viewport: Size,
     pointer: Point,
+    /// Whether the UI has received a pointer event in the current focus
+    /// epoch. The position is initialized for cursor placement, but that
+    /// must not make a pre-focus `PointerLeft` observable.
+    pointer_active: bool,
     modifiers: Modifiers,
     /// The key held that repeats, and when it repeats next (host time).
     held: Option<(KeyInput, Duration)>,
@@ -60,6 +64,7 @@ impl SessionInput {
         Self {
             viewport,
             pointer: Point::new(viewport.width / 2.0, viewport.height / 2.0),
+            pointer_active: false,
             modifiers: Modifiers::NONE,
             held: None,
             grab: PointerGrab::Free,
@@ -70,6 +75,29 @@ impl SessionInput {
     /// held, motion goes raw too; locked, the pointer does not move.
     pub fn set_grab(&mut self, grab: PointerGrab) {
         self.grab = grab;
+    }
+
+    /// End host-owned pointer state when the physical seat is paused.
+    ///
+    /// A VT switch can happen without a final pointer release or motion
+    /// event. The UI must still observe the same focus-loss boundary as a
+    /// window host would provide: an active grab ends first, then the
+    /// pointer leaves the host. Clearing the adapter's grab state makes the
+    /// transition idempotent and prevents raw motion from leaking after a
+    /// pause.
+    pub fn focus_lost(&mut self) -> Vec<InputEvent> {
+        let mut events = Vec::with_capacity(2);
+        if self.grab != PointerGrab::Free {
+            self.grab = PointerGrab::Free;
+            events.push(InputEvent::Grab(GrabEvent::Ended));
+        }
+        self.held = None;
+        self.modifiers = Modifiers::NONE;
+        if self.pointer_active {
+            self.pointer_active = false;
+            events.push(InputEvent::PointerLeft);
+        }
+        events
     }
 
     /// Change the desktop coordinate space, retaining the pointer in bounds.
@@ -100,7 +128,10 @@ impl SessionInput {
                 key_events(key, false)
             }
             FromSession::Pointer(pointer) => self.pointer_events(pointer),
-            // The seat went to another console: nothing is held any more.
+            // The seat went to another console. Keep the pure adapter
+            // behavior for callers that feed the message directly; the
+            // session host additionally calls [`Self::focus_lost`] so the
+            // UI receives the focus boundary too.
             FromSession::Paused => {
                 self.held = None;
                 self.modifiers = Modifiers::NONE;
@@ -148,6 +179,7 @@ impl SessionInput {
     }
 
     fn pointer_events(&mut self, input: &PointerInput) -> Vec<InputEvent> {
+        self.pointer_active = true;
         let mut out = Vec::new();
         if let PointerInput::Motion {
             unaccelerated: (x, y),
@@ -389,6 +421,27 @@ mod tests {
         });
         assert_eq!(input.event(&absolute, T).len(), 1);
         assert_eq!(input.pointer(), Point::new(25.0, 40.0));
+    }
+
+    #[test]
+    fn focus_loss_ends_a_grab_before_leaving_the_pointer() {
+        let mut input = SessionInput::new(Size::new(100.0, 80.0));
+        input.set_grab(PointerGrab::Locked);
+        input.event(
+            &FromSession::Pointer(PointerInput::Absolute {
+                x: 0.5,
+                y: 0.5,
+                time: T,
+            }),
+            T,
+        );
+
+        assert_eq!(
+            input.focus_lost(),
+            vec![InputEvent::Grab(GrabEvent::Ended), InputEvent::PointerLeft,]
+        );
+        assert_eq!(input.grab, PointerGrab::Free);
+        assert!(input.focus_lost().is_empty());
     }
 
     #[test]
