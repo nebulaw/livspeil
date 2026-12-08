@@ -70,7 +70,9 @@ The Floor currently serves or uses these Wayland protocols:
   generation from the Floor commit snapshot through Live's retained content
   and output submission to the session driver's `Shown` event. Advertisement
   remains gated until the delayed-submission, failure, pause/resume,
-  direct-scanout and real-client acceptance matrix is complete.
+  direct-scanout and real-client acceptance matrix is complete. Session logs
+  retain a bounded, sampled identity trace and exact ledger totals for
+  queued, submitted, shown, discarded and replaced output records.
 
 The Floor validates client-owned buffers, reads shared-memory damage safely,
 and sends windows, pictures, input and lifecycle events to Live through the
