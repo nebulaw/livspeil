@@ -149,6 +149,10 @@ not share an unrelated X11 server lifetime; production startup keeps the
 capability enabled. The dedicated Firefox XWayland probe opens and renders
 through the X11 path; its Wayland wire log has no surface commits because it
 is not a Wayland client, while Alacritty through the same path also passes.
+The current managed FIFO global is also visible to SDL 3.4.20 at runtime: a
+small native Wayland OpenGL probe selects the Wayland backend and creates its
+GL context. The owner's older Minecraft log predates that protocol support;
+the actual Minecraft launcher/game path still needs a fresh probe.
 These probes do not check
 browser/video pixels, smooth presentation, or general implicit/explicit
 synchronization correctness across drivers.
