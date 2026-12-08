@@ -316,3 +316,9 @@ The useful patterns are explicit coordinate spaces, retained per-surface
 state, buffer lifetime tied to actual consumers, and event-driven output
 scheduling. Hyprland's GL/Aquamarine implementation cannot simply be pasted
 into Livspeil's wgpu/Smithay architecture.
+
+- The host-permission `cargo xtask check --offline` gate passed after
+  `ca2c7cf`: workspace formatting and strict clippy, the serialized workspace
+  tests, Floor/Live protocol and nested suites, GPU/UI goldens, doctests, and
+  cargo-deny all completed successfully. Real-client tests remain explicitly
+  ignored unless run against an available seat and installed client stack.
