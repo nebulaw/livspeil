@@ -166,15 +166,17 @@ The platform boundary is Linux rather than a display-server protocol:
 - `xkbcommon` applies `XKB_DEFAULT_*` layouts, modifiers, text generation
   and Ctrl+Alt+F1 through F12 VT detection.
 
-For `--session`, Live also publishes its owned activation identity to the
-user D-Bus/systemd environment: `WAYLAND_DISPLAY`, `DISPLAY` (empty until
-Livspeil's private XWayland is ready), `XDG_SESSION_TYPE=wayland`,
+For `--session`, Live publishes its owned activation identity to the user
+D-Bus/systemd environment only after the first physical screen has been
+accepted: `WAYLAND_DISPLAY`, `DISPLAY` (empty until Livspeil's private
+XWayland is ready), `XDG_SESSION_TYPE=wayland`,
 `XDG_CURRENT_DESKTOP=Livspeil` and `XDG_SESSION_DESKTOP=livspeil`. The update
-is best effort and is restored when the session exits. Nested mode does not
-perform this update, so it cannot overwrite the outer compositor's service
-environment. This makes D-Bus-activated applications discover the session;
-it does not implement an xdg-desktop-portal backend or screen-sharing
-protocol.
+is best effort and the owned keys are cleared or restored on session exit;
+the implementation deliberately does not claim ownership before DRM/KMS
+startup succeeds. Nested mode does not perform this update, so it cannot
+overwrite the outer compositor's service environment. This makes
+D-Bus-activated applications discover a live physical session; it does not
+implement an xdg-desktop-portal backend or screen-sharing protocol.
 
 The Floor and Live do not share DRM objects or UI state directly. They use
 the internal `FromSession`/`ToSession` messages:

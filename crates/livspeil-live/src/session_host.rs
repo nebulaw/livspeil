@@ -624,7 +624,13 @@ pub fn run<R: SceneRenderer>(
         .socket_name()
         .ok_or("the session Wayland server has no socket")?
         .to_owned();
-    let mut session_environment = SessionEnvironment::start(&socket);
+    // Do not publish a display identity merely because the protocol socket
+    // exists. A session can still fail to acquire DRM, choose a connector,
+    // or enter its first modeset after `serve` succeeds. The activation
+    // environment becomes ours only after the first usable physical screen
+    // has crossed the Floor boundary; failed startup must not advertise a
+    // dead Wayland display to D-Bus-activated applications.
+    let mut session_environment = None;
     let mut pictures = nested.pictures();
     let sender = output.sender();
     // How the mice and touchpads behave (`seat.toml`).
@@ -681,6 +687,7 @@ pub fn run<R: SceneRenderer>(
         // Everything waiting: the session's messages, then the apps'.
         while let Ok(message) = messages.try_recv() {
             pacing.message(&message);
+            let accepted_screen = matches!(&message, FromSession::Screen(_));
             // Apps' buffers the screen showed as they are.
             match &message {
                 FromSession::Free {
@@ -709,6 +716,9 @@ pub fn run<R: SceneRenderer>(
                 start.elapsed(),
                 (live, pointer_view),
             )?;
+            if accepted_screen && session_environment.is_none() {
+                session_environment = Some(SessionEnvironment::start(&socket));
+            }
             if attach && let Some(gpu) = &st.gpu {
                 // Apps draw on this GPU: the Floor offers what it imports,
                 // then the programs asked for start.
@@ -723,7 +733,9 @@ pub fn run<R: SceneRenderer>(
         }
         st.move_cursor(&app, &sender);
         nested.pump(&mut app);
-        session_environment.set_xwayland_display(nested.xdisplay().get());
+        if let Some(session_environment) = &mut session_environment {
+            session_environment.set_xwayland_display(nested.xdisplay().get());
+        }
         pictures.maintain();
         if live.read(&app).quit_requested() {
             // Back to the console: the seat and the apps go as this
