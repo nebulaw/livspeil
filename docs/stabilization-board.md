@@ -257,6 +257,10 @@ cases pass.
   coverage to the 16-generation GPU hold budget: the seventeenth complete
   tree remains deferred as one unit, and releasing the oldest generation
   resumes it without an early client-buffer release.
+- `n05_d_disconnect_reclaims_a_held_gpu_tree_and_keeps_server_alive` closes a
+  client while a complete root+child GPU frame is held, then opens a second
+  client to prove both leases were reclaimed without poisoning the server's
+  global hold ledger.
 - `n46_b_fractional_output_scale_preserves_tree_geometry_in_logical_pixels`
   proves a two-part tree keeps its logical offsets and part sizes at output
   scale 1.5; strict Floor server-test clippy passes.
