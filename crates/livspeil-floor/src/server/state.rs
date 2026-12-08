@@ -1657,6 +1657,9 @@ fn insert_presentation_batch<T>(
     callbacks: Vec<T>,
     limit: usize,
 ) -> Option<Vec<T>> {
+    if limit == 0 {
+        return Some(callbacks);
+    }
     if let Some(existing) = batches.get_mut(&generation) {
         existing.extend(callbacks);
         return None;
@@ -4417,6 +4420,16 @@ mod presentation_callback_drain_tests {
             Some(vec![7])
         );
         assert_eq!(batches.keys().copied().collect::<Vec<_>>(), [9, 11]);
+    }
+
+    #[test]
+    fn zero_limit_discards_without_growing_the_ledger() {
+        let mut batches = BTreeMap::new();
+        assert_eq!(
+            insert_presentation_batch(&mut batches, 7, vec![1, 2], 0),
+            Some(vec![1, 2])
+        );
+        assert!(batches.is_empty());
     }
 }
 
