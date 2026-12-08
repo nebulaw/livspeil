@@ -499,12 +499,66 @@ impl Window {
 #[derive(Debug, Clone)]
 struct Popup {
     surface: PopupSurface,
+    /// Popup origin in its parent's logical coordinates.
+    relative: (i32, i32),
     /// Popup origin in the toplevel surface's logical coordinates.
     offset: (i32, i32),
     /// Configured popup extent in logical coordinates, used for hit-testing.
     size: (i32, i32),
     /// Whether the popup has committed a buffer and is currently mapped.
     mapped: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PopupParent {
+    Root,
+    Popup(usize),
+    Missing,
+}
+
+/// Resolve popup origins from parent-relative positioners without trusting a
+/// client-controlled popup graph to be acyclic or shallow. A malformed graph
+/// is rejected as a whole so a child can never be rendered at an origin that
+/// depends on an unresolved or stale parent.
+fn resolve_popup_offsets(
+    parents: &[PopupParent],
+    relative: &[(i32, i32)],
+) -> Option<Vec<(i32, i32)>> {
+    if parents.len() != relative.len() {
+        return None;
+    }
+    let mut offsets = vec![(0, 0); parents.len()];
+    let mut resolved = vec![false; parents.len()];
+    for (index, parent) in parents.iter().enumerate() {
+        if matches!(parent, PopupParent::Root) {
+            offsets[index] = relative[index];
+            resolved[index] = true;
+        }
+    }
+    for _ in 0..parents.len() {
+        let mut progress = false;
+        for (index, parent) in parents.iter().enumerate() {
+            if resolved[index] {
+                continue;
+            }
+            let PopupParent::Popup(parent_index) = parent else {
+                continue;
+            };
+            if !resolved.get(*parent_index).copied().unwrap_or(false) {
+                continue;
+            }
+            offsets[index] = (
+                offsets[*parent_index].0.saturating_add(relative[index].0),
+                offsets[*parent_index].1.saturating_add(relative[index].1),
+            );
+            resolved[index] = true;
+            progress = true;
+        }
+        if !progress {
+            break;
+        }
+    }
+    resolved.into_iter().all(|done| done).then_some(offsets)
 }
 
 /// Calculate popup geometry without allowing client-controlled positioner
@@ -708,7 +762,7 @@ mod gpu_budget_tests {
 
 #[cfg(test)]
 mod popup_geometry_tests {
-    use super::{PositionerState, checked_popup_geometry};
+    use super::{PopupParent, PositionerState, checked_popup_geometry, resolve_popup_offsets};
     use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_positioner;
 
     #[test]
@@ -742,6 +796,40 @@ mod popup_geometry_tests {
         assert_eq!(
             checked_popup_geometry(&positioner),
             Some(positioner.get_geometry())
+        );
+    }
+
+    #[test]
+    fn nested_popup_offsets_follow_parent_repositioning() {
+        let parents = [
+            PopupParent::Root,
+            PopupParent::Popup(0),
+            PopupParent::Popup(1),
+        ];
+        let relative = [(100, 40), (12, 8), (-3, 5)];
+
+        assert_eq!(
+            resolve_popup_offsets(&parents, &relative),
+            Some(vec![(100, 40), (112, 48), (109, 53)])
+        );
+    }
+
+    #[test]
+    fn malformed_popup_parent_graph_fails_closed() {
+        let cycle = [PopupParent::Popup(1), PopupParent::Popup(0)];
+        assert!(resolve_popup_offsets(&cycle, &[(1, 2), (3, 4)]).is_none());
+
+        let missing = [PopupParent::Missing];
+        assert!(resolve_popup_offsets(&missing, &[(1, 2)]).is_none());
+    }
+
+    #[test]
+    fn popup_offset_arithmetic_saturates_at_coordinate_limits() {
+        let parents = [PopupParent::Root, PopupParent::Popup(0)];
+        let relative = [(i32::MAX, i32::MIN), (1, -1)];
+        assert_eq!(
+            resolve_popup_offsets(&parents, &relative),
+            Some(vec![(i32::MAX, i32::MIN), (i32::MAX, i32::MIN)])
         );
     }
 }
@@ -2064,6 +2152,46 @@ impl ServerState {
     fn keyboard_surface(&self) -> Option<WlSurface> {
         let focus = self.seat.get_keyboard()?.current_focus()?;
         focus.wl_surface().map(std::borrow::Cow::into_owned)
+    }
+
+    /// Recompute every popup's absolute origin from its positioner's
+    /// parent-relative origin. Popup reposition requests can move an
+    /// ancestor after descendants have already been configured; retaining
+    /// absolute offsets would leave those descendants rendered and hit-tested
+    /// at their old location.
+    fn recompute_popup_offsets(&mut self, index: usize) {
+        let Some(root) = self.windows[index].surface.clone() else {
+            return;
+        };
+        let (parents, relative): (Vec<_>, Vec<_>) = {
+            let popups = &self.windows[index].popups;
+            popups
+                .iter()
+                .map(|popup| {
+                    let parent = popup.surface.get_parent_surface();
+                    let kind = match parent {
+                        Some(parent) if parent == root => PopupParent::Root,
+                        Some(parent) => popups
+                            .iter()
+                            .position(|candidate| candidate.surface.wl_surface() == &parent)
+                            .map_or(PopupParent::Missing, PopupParent::Popup),
+                        None => PopupParent::Missing,
+                    };
+                    (kind, popup.relative)
+                })
+                .unzip()
+        };
+        let Some(offsets) = resolve_popup_offsets(&parents, &relative) else {
+            tracing::warn!(
+                window = ?self.windows[index].id,
+                popup_count = parents.len(),
+                "floor: popup position graph could not be resolved"
+            );
+            return;
+        };
+        for (popup, offset) in self.windows[index].popups.iter_mut().zip(offsets) {
+            popup.offset = offset;
+        }
     }
 
     /// Pick the topmost mapped popup under a parent-window-local point, or
@@ -4604,14 +4732,6 @@ impl XdgShellHandler for ServerState {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
-        if let Err(error) = self
-            .popup_manager
-            .track_popup(PopupKind::Xdg(surface.clone()))
-        {
-            tracing::warn!(error = %error, "floor server: popup manager rejected popup");
-            surface.send_popup_done();
-            return;
-        }
         let Some(parent) = surface.get_parent_surface() else {
             tracing::warn!("floor server: popup without a parent was dismissed");
             surface.send_popup_done();
@@ -4630,33 +4750,50 @@ impl XdgShellHandler for ServerState {
             surface.send_popup_done();
             return;
         };
+        let parent_is_known = parent == root
+            || self.windows[index]
+                .popups
+                .iter()
+                .any(|popup| popup.surface.wl_surface() == &parent);
+        if !parent_is_known {
+            tracing::warn!("floor: popup parent is not a tracked popup");
+            surface.send_popup_done();
+            return;
+        }
+        if self.windows[index].popups.len() >= MAX_SURFACE_TREE_NODES {
+            tracing::warn!(
+                window = ?self.windows[index].id,
+                limit = MAX_SURFACE_TREE_NODES,
+                "floor: popup admission limit reached"
+            );
+            surface.send_popup_done();
+            return;
+        }
         let Some(geometry) = checked_popup_geometry(&positioner) else {
             tracing::warn!("floor server: rejected overflowing popup positioner");
             surface.send_popup_done();
             return;
         };
+        if let Err(error) = self
+            .popup_manager
+            .track_popup(PopupKind::Xdg(surface.clone()))
+        {
+            tracing::warn!(error = %error, "floor server: popup manager rejected popup");
+            surface.send_popup_done();
+            return;
+        }
         surface.with_pending_state(|state| {
             state.geometry = geometry;
             state.positioner = positioner;
         });
-        let parent_offset = self.windows[index]
-            .popups
-            .iter()
-            .find(|popup| {
-                surface
-                    .get_parent_surface()
-                    .is_some_and(|parent| popup.surface.wl_surface() == &parent)
-            })
-            .map_or((0, 0), |popup| popup.offset);
         self.windows[index].popups.push(Popup {
             surface: surface.clone(),
-            offset: (
-                parent_offset.0.saturating_add(geometry.loc.x),
-                parent_offset.1.saturating_add(geometry.loc.y),
-            ),
+            relative: (geometry.loc.x, geometry.loc.y),
+            offset: (0, 0),
             size: (geometry.size.w, geometry.size.h),
             mapped: false,
         });
+        self.recompute_popup_offsets(index);
         if let Err(error) = surface.send_configure() {
             tracing::warn!(error = %error, "floor server: popup configure failed");
             self.windows[index]
@@ -4759,33 +4896,22 @@ impl XdgShellHandler for ServerState {
             state.geometry = geometry;
             state.positioner = positioner;
         });
-        for window in &mut self.windows {
-            let Some(popup_index) = window
+        for window_index in 0..self.windows.len() {
+            let Some(popup_index) = self.windows[window_index]
                 .popups
                 .iter()
                 .position(|popup| popup.surface == surface)
             else {
                 continue;
             };
-            let parent_offset = surface
-                .get_parent_surface()
-                .and_then(|parent| {
-                    window
-                        .popups
-                        .iter()
-                        .find(|candidate| candidate.surface.wl_surface() == &parent)
-                        .map(|parent| parent.offset)
-                })
-                .unwrap_or((0, 0));
-            if let Some(popup) = window.popups.get_mut(popup_index) {
-                popup.offset = (
-                    parent_offset.0.saturating_add(geometry.loc.x),
-                    parent_offset.1.saturating_add(geometry.loc.y),
-                );
+            let window_id = self.windows[window_index].id;
+            if let Some(popup) = self.windows[window_index].popups.get_mut(popup_index) {
+                popup.relative = (geometry.loc.x, geometry.loc.y);
                 popup.size = (geometry.size.w, geometry.size.h);
                 popup.surface.send_repositioned(token);
             }
-            self.pending_surface_frames.insert(window.id);
+            self.recompute_popup_offsets(window_index);
+            self.pending_surface_frames.insert(window_id);
             return;
         }
         surface.send_popup_done();
