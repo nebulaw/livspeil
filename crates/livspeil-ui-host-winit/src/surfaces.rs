@@ -50,6 +50,14 @@ pub trait SurfaceSource {
     /// A device was made. Whatever was made on an earlier one is gone.
     fn attach(&mut self, gpu: &SurfaceGpu<'_>);
 
+    /// Begin the host GPU frame. Sources use this to acquire external images
+    /// before their views are handed to the scene renderer.
+    fn begin_frame(&mut self) {}
+
+    /// Finish the host GPU frame. Sources use this to release external images
+    /// after the scene renderer has submitted all reads from their views.
+    fn end_frame(&mut self) {}
+
     /// Reclaim resources for surfaces that disappeared even when no visible
     /// surface is rendered in this frame. Hosts call this once per frame.
     fn maintain(&mut self) {}

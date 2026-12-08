@@ -674,15 +674,21 @@ impl<R: SceneRenderer> Host<R> {
         };
         self.renderer.set_gpu_timing(measuring);
         if let Some(surfaces) = &mut self.surfaces {
+            surfaces.0.begin_frame();
             surfaces.0.maintain();
         }
-        let (app, surfaces) = (&mut self.app, &mut self.surfaces);
-        let mut pictures = |request| surfaces.as_mut()?.0.picture(app, request);
-        if let Err(e) = self
-            .renderer
-            .render_with_surfaces(&gfx.gpu, &target, scene, &mut pictures)
         {
-            log::error!("{e}");
+            let (app, surfaces) = (&mut self.app, &mut self.surfaces);
+            let mut pictures = |request| surfaces.as_mut()?.0.picture(app, request);
+            if let Err(e) =
+                self.renderer
+                    .render_with_surfaces(&gfx.gpu, &target, scene, &mut pictures)
+            {
+                log::error!("{e}");
+            }
+        }
+        if let Some(surfaces) = &mut self.surfaces {
+            surfaces.0.end_frame();
         }
         let timings = self.renderer.take_timings();
         let present_started = Instant::now();

@@ -159,6 +159,17 @@ pub enum ExternalTargetState {
     ColorAttachment,
 }
 
+/// The GPU operation that consumes an imported client image before it is
+/// returned to the foreign queue family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExternalSampledUse {
+    /// A fragment shader reads the image while composing the desktop.
+    Fragment,
+    /// A transfer command reads the image while taking a compositor-owned
+    /// snapshot or cropped copy.
+    Transfer,
+}
+
 /// What an imported image is made for: the Vulkan usages wgpu-hal makes
 /// it with, and the format features its layout must have for them.
 #[derive(Clone, Copy)]
@@ -410,10 +421,33 @@ pub fn release_target(
     ownership_barrier(device, texture, Ownership::Release { state })
 }
 
+/// Record acquisition of a client image from the foreign queue family.
+pub fn acquire_sampled(
+    device: &wgpu::Device,
+    texture: &wgpu::Texture,
+    usage: ExternalSampledUse,
+) -> Result<wgpu::CommandBuffer, SyncError> {
+    ownership_barrier(device, texture, Ownership::AcquireSampled { usage })
+}
+
+/// Record release of a client image to the foreign queue family.
+///
+/// The image is left in the stable sampled layout at the boundary so a later
+/// acquire can choose either fragment sampling or a transfer read.
+pub fn release_sampled(
+    device: &wgpu::Device,
+    texture: &wgpu::Texture,
+    usage: ExternalSampledUse,
+) -> Result<wgpu::CommandBuffer, SyncError> {
+    ownership_barrier(device, texture, Ownership::ReleaseSampled { usage })
+}
+
 #[derive(Clone, Copy)]
 enum Ownership {
     Acquire { state: ExternalTargetState },
     Release { state: ExternalTargetState },
+    AcquireSampled { usage: ExternalSampledUse },
+    ReleaseSampled { usage: ExternalSampledUse },
 }
 
 /// Build one raw Vulkan queue-family ownership transfer. wgpu 30 exposes the
@@ -464,6 +498,22 @@ fn ownership_barrier(
             vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
             vk::AccessFlags::empty(),
         ),
+        Ownership::AcquireSampled { usage } => (
+            vk::QUEUE_FAMILY_FOREIGN_EXT,
+            family,
+            vk::PipelineStageFlags::TOP_OF_PIPE,
+            sampled_stage(usage),
+            vk::AccessFlags::empty(),
+            sampled_access(usage),
+        ),
+        Ownership::ReleaseSampled { usage } => (
+            family,
+            vk::QUEUE_FAMILY_FOREIGN_EXT,
+            sampled_stage(usage),
+            vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+            sampled_access(usage),
+            vk::AccessFlags::empty(),
+        ),
     };
     let (old_layout, new_layout) = match ownership {
         Ownership::Acquire {
@@ -478,6 +528,14 @@ fn ownership_barrier(
         Ownership::Acquire { .. } | Ownership::Release { .. } => {
             (vk::ImageLayout::UNDEFINED, vk::ImageLayout::UNDEFINED)
         }
+        Ownership::AcquireSampled { usage } => (
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            sampled_layout(usage),
+        ),
+        Ownership::ReleaseSampled { usage } => (
+            sampled_layout(usage),
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        ),
     };
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("dma-buf foreign ownership"),
@@ -533,6 +591,60 @@ fn ownership_barrier(
         return Err(SyncError::EncoderUnavailable);
     }
     Ok(encoder.finish())
+}
+
+fn sampled_stage(usage: ExternalSampledUse) -> vk::PipelineStageFlags {
+    match usage {
+        ExternalSampledUse::Fragment => vk::PipelineStageFlags::FRAGMENT_SHADER,
+        ExternalSampledUse::Transfer => vk::PipelineStageFlags::TRANSFER,
+    }
+}
+
+fn sampled_access(usage: ExternalSampledUse) -> vk::AccessFlags {
+    match usage {
+        ExternalSampledUse::Fragment => vk::AccessFlags::SHADER_READ,
+        ExternalSampledUse::Transfer => vk::AccessFlags::TRANSFER_READ,
+    }
+}
+
+fn sampled_layout(usage: ExternalSampledUse) -> vk::ImageLayout {
+    match usage {
+        ExternalSampledUse::Fragment => vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        ExternalSampledUse::Transfer => vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sampled_external_states_match_the_gpu_operations() {
+        assert_eq!(
+            sampled_stage(ExternalSampledUse::Fragment),
+            vk::PipelineStageFlags::FRAGMENT_SHADER
+        );
+        assert_eq!(
+            sampled_access(ExternalSampledUse::Fragment),
+            vk::AccessFlags::SHADER_READ
+        );
+        assert_eq!(
+            sampled_layout(ExternalSampledUse::Fragment),
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
+        );
+        assert_eq!(
+            sampled_stage(ExternalSampledUse::Transfer),
+            vk::PipelineStageFlags::TRANSFER
+        );
+        assert_eq!(
+            sampled_access(ExternalSampledUse::Transfer),
+            vk::AccessFlags::TRANSFER_READ
+        );
+        assert_eq!(
+            sampled_layout(ExternalSampledUse::Transfer),
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL
+        );
+    }
 }
 
 /// What a buffer is imported for.

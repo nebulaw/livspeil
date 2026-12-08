@@ -31,12 +31,11 @@
 //! refused before Vulkan sees it, and the driver refuses a file that is no
 //! DMA-BUF. A render target gets the same checks.
 //!
-//! The sampled client-buffer path still requires an ownership lifecycle around
-//! every GPU use; it currently relies on the existing implicit-sync path and
-//! is tracked separately from the session target path. Only single-plane
-//! layouts are offered, which leaves out multi-plane/compressed formats (such
-//! as YUV video and driver-specific auxiliary planes). Cross-driver sampled
-//! import and format conversion remain open work.
+//! Sampled client buffers use an explicit foreign-queue ownership lifecycle
+//! around every GPU use. Only single-plane layouts are offered, which leaves
+//! out multi-plane/compressed formats (such as YUV video and driver-specific
+//! auxiliary planes). Cross-driver sampled import and format conversion remain
+//! open work.
 //!
 //! On other systems the crate is empty.
 
@@ -47,8 +46,9 @@ mod linux;
 
 #[cfg(target_os = "linux")]
 pub use linux::{
-    Dmabuf, DmabufSupport, ExternalTargetState, ImportError, Imported, Layout, SyncError,
-    acquire_target, dmabuf_support, import, import_target, release_target,
+    Dmabuf, DmabufSupport, ExternalSampledUse, ExternalTargetState, ImportError, Imported, Layout,
+    SyncError, acquire_sampled, acquire_target, dmabuf_support, import, import_target,
+    release_sampled, release_target,
 };
 
 /// A DRM format code, as `fourcc` makes it.
