@@ -97,6 +97,8 @@ pub enum InvalidSurfaceFrame {
     RootNotAtOrigin,
     /// Two entries claimed the same surface identity.
     DuplicatePart,
+    /// A part's content or source metadata cannot be represented safely.
+    InvalidPartContent,
 }
 
 impl SurfaceFrame {
@@ -116,6 +118,9 @@ impl SurfaceFrame {
             if !ids.insert(part.id) {
                 return Err(InvalidSurfaceFrame::DuplicatePart);
             }
+            if !valid_part(part) {
+                return Err(InvalidSurfaceFrame::InvalidPartContent);
+            }
         }
         let Some(root) = self.parts.iter().find(|part| part.id == self.root) else {
             return Err(InvalidSurfaceFrame::MissingRoot);
@@ -131,6 +136,49 @@ impl SurfaceFrame {
     pub fn is_root_only(&self) -> bool {
         self.parts.len() == 1 && self.parts[0].id == self.root && self.parts[0].offset == (0, 0)
     }
+}
+
+/// Validate detached content before it reaches a renderer. Floor normally
+/// constructs these values, but keeping this boundary fail-closed protects
+/// Live from an ownership or metadata bug becoming an indexing panic.
+fn valid_part(part: &SurfacePart) -> bool {
+    match &part.content {
+        SurfaceContent::Keep => true,
+        SurfaceContent::Picture(picture) => {
+            let Some(bytes) = picture
+                .width
+                .checked_mul(picture.height)
+                .and_then(|pixels| pixels.checked_mul(4))
+                .and_then(|bytes| usize::try_from(bytes).ok())
+            else {
+                return false;
+            };
+            bytes == picture.pixels.len()
+                && valid_area(picture.changed, (picture.width, picture.height))
+                && picture.logical.0 != 0
+                && picture.logical.1 != 0
+        }
+        SurfaceContent::Buffer(buffer) => {
+            buffer.id != 0
+                && buffer.commit != 0
+                && buffer.size.0 != 0
+                && buffer.size.1 != 0
+                && buffer.logical.0 != 0
+                && buffer.logical.1 != 0
+                && valid_area(buffer.crop, buffer.size)
+                && valid_area(part.layout.crop, buffer.size)
+        }
+    }
+}
+
+/// Empty damage is valid; a non-empty rectangle must be wholly inside its
+/// source image. Subtraction avoids overflow in the untrusted arithmetic.
+fn valid_area(area: Area, size: (u32, u32)) -> bool {
+    area.is_empty()
+        || (area.x <= size.0
+            && area.y <= size.1
+            && area.width <= size.0.saturating_sub(area.x)
+            && area.height <= size.1.saturating_sub(area.y))
 }
 
 #[cfg(test)]
@@ -311,5 +359,86 @@ mod tests {
         for (frame, expected) in cases {
             assert_eq!(frame.validate(), Err(expected));
         }
+    }
+
+    #[test]
+    fn malformed_picture_metadata_is_rejected_before_composition() {
+        let mut malformed = part(1, (0, 0));
+        malformed.layout.crop = Area {
+            x: 80,
+            y: 40,
+            width: 4,
+            height: 4,
+        };
+        assert!(
+            SurfaceFrame {
+                generation: 1,
+                root: SurfacePartId(1),
+                parts: vec![malformed],
+            }
+            .validate()
+            .is_ok()
+        );
+
+        let mut malformed = part(1, (0, 0));
+        if let SurfaceContent::Picture(picture) = &mut malformed.content {
+            picture.pixels.pop();
+        }
+        let frame = SurfaceFrame {
+            generation: 1,
+            root: SurfacePartId(1),
+            parts: vec![malformed],
+        };
+        assert_eq!(
+            frame.validate(),
+            Err(InvalidSurfaceFrame::InvalidPartContent)
+        );
+
+        let mut malformed = part(1, (0, 0));
+        if let SurfaceContent::Picture(picture) = &mut malformed.content {
+            picture.changed = Area {
+                x: picture.width,
+                y: 0,
+                width: 1,
+                height: 1,
+            };
+        }
+        let frame = SurfaceFrame {
+            generation: 1,
+            root: SurfacePartId(1),
+            parts: vec![malformed],
+        };
+        assert_eq!(
+            frame.validate(),
+            Err(InvalidSurfaceFrame::InvalidPartContent)
+        );
+    }
+
+    #[test]
+    fn malformed_gpu_crop_and_identity_are_rejected_before_composition() {
+        let mut malformed = part(1, (0, 0));
+        malformed.content = SurfaceContent::Buffer(GpuBuffer {
+            id: 0,
+            commit: 1,
+            plane: None,
+            size: (4, 4),
+            crop: Area {
+                x: 3,
+                y: 3,
+                width: 2,
+                height: 1,
+            },
+            logical: (4, 4),
+            opaque: false,
+        });
+        let frame = SurfaceFrame {
+            generation: 1,
+            root: SurfacePartId(1),
+            parts: vec![malformed],
+        };
+        assert_eq!(
+            frame.validate(),
+            Err(InvalidSurfaceFrame::InvalidPartContent)
+        );
     }
 }
