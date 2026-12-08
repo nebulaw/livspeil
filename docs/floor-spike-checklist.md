@@ -14,7 +14,7 @@ report them.
 ## 0. Prepare
 
 ```sh
-sudo pacman -S --needed base-devel libxkbcommon seatd libinput libdrm mesa foot
+sudo pacman -S --needed base-devel libxkbcommon seatd libinput libdrm mesa alacritty
 # NVIDIA: nvidia-open or nvidia-dkms plus nvidia-utils, then check:
 cat /sys/module/nvidia_drm/parameters/modeset      # want: Y
 git checkout feat/floor-spike
@@ -32,25 +32,25 @@ device first, and note your Hyprland session's VT:
 ## 1. Nested build (inside Hyprland)
 
 ```sh
-RUST_LOG=info cargo run -p livspeil-floor --bin floor-nested -- --spawn foot 2>&1 | tee /tmp/floor-nested.log
+RUST_LOG=info cargo run -p livspeil-floor --bin floor-nested -- --spawn alacritty 2>&1 | tee /tmp/floor-nested.log
 ```
 
 Expect: a window "Livspeil Floor (nested)" (Hyprland may tile it; make it
 floating with `hyprctl dispatch togglefloating`), and a line
 `WAYLAND_DISPLAY=wayland-N` with N of 2 or more. Inside it: a dark grey
-gradient, a foot window with a neutral titlebar and three grey buttons,
+gradient, an Alacritty window with a neutral titlebar and three grey buttons,
 rounded corners, a soft shadow, and a translucent panel at (120,150)
-whose backdrop (foot's text) is blurred.
+whose backdrop (Alacritty's text) is blurred.
 
 Try: drag a titlebar; click the right-most button (closes the window);
-hover buttons (they lighten); type in foot; scroll; Ctrl+Alt+Q quits.
+hover buttons (they lighten); type in Alacritty; scroll; Ctrl+Alt+Q quits.
 Other clients: `WAYLAND_DISPLAY=wayland-N kitty` or any app.
 
 Send back: the log (look for `GL Renderer`, `linux-dmabuf: N formats`),
 what looked wrong, and screenshots:
 
 ```sh
-cargo run -p livspeil-floor --bin floor-nested -- --spawn foot --screenshot /tmp/floor-foot.png
+cargo run -p livspeil-floor --bin floor-nested -- --spawn alacritty --screenshot /tmp/floor-alacritty.png
 ```
 
 ### Frame times
@@ -95,10 +95,10 @@ Do this only after section 1 works. Save your work first.
    `docs/floor-tty-plan.md`. The run below is the older GLES skeleton.
 3. The real run, with a short safety timeout:
    ```sh
-   target/debug/floor-tty --timeout 30 --spawn foot
+   target/debug/floor-tty --timeout 30 --spawn alacritty
    ```
    Expect: the screen goes dark grey, a white dot is the pointer (move
-   the mouse), a foot window appears with titlebar, shadow and the blurred
+   the mouse), an Alacritty window appears with titlebar, shadow and the blurred
    panel; typing works. Try dragging, then Ctrl+Alt+F2 (or your Hyprland
    VT) to switch away and back: the picture should return. Exit with
    Ctrl+Alt+Q or wait 30 s; you land back on the text login.
