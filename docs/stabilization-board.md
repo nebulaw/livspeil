@@ -322,3 +322,6 @@ into Livspeil's wgpu/Smithay architecture.
   tests, Floor/Live protocol and nested suites, GPU/UI goldens, doctests, and
   cargo-deny all completed successfully. Real-client tests remain explicitly
   ignored unless run against an available seat and installed client stack.
+- The authoritative case counts from that gate are 93 Floor server tests and
+  66 Live unit tests; older table entries mentioning 90 and 65 are historical
+  counts and must not be used as current validation evidence.
