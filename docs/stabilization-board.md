@@ -330,3 +330,5 @@ into Livspeil's wgpu/Smithay architecture.
   instead of having its `JoinHandle` silently detached. The caller still gets
   the bounded startup error, while eventual cleanup and worker panics remain
   visible through structured logging.
+- `startup_reaper_joins_the_worker_without_blocking_the_caller` exercises that
+  helper directly; the focused Floor test and strict clippy pass.
