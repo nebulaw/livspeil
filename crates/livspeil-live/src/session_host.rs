@@ -1179,7 +1179,7 @@ impl State {
                     // be made by a frame without a following input event.
                     input.set_grab(app.pointer_grab());
                     live.update(app, |l, _| l.pointer_left());
-                    for event in input.focus_lost() {
+                    for event in input.focus_lost(now) {
                         app.dispatch(event);
                     }
                 } else {

@@ -40,6 +40,11 @@ pub const REPEAT_DELAY: Duration = Duration::from_millis(600);
 /// The time between repeats (25 a second).
 pub const REPEAT_INTERVAL: Duration = Duration::from_millis(40);
 
+/// Physical keyboards expose far fewer keys than this. The bound keeps a
+/// malformed or synthetic input source from turning focus-loss cleanup into
+/// an unbounded allocation.
+const MAX_PRESSED_KEYS: usize = 512;
+
 /// The session input adapter: the pointer's position, the modifiers held
 /// and the key repeating.
 #[derive(Clone, Debug)]
@@ -51,6 +56,9 @@ pub struct SessionInput {
     /// must not make a pre-focus `PointerLeft` observable.
     pointer_active: bool,
     modifiers: Modifiers,
+    /// Keys whose press has reached the UI and may need a synthetic release
+    /// when the physical seat disappears.
+    pressed: Vec<KeyInput>,
     /// The key held that repeats, and when it repeats next (host time).
     held: Option<(KeyInput, Duration)>,
     /// How the app holds the pointer.
@@ -66,6 +74,7 @@ impl SessionInput {
             pointer: Point::new(viewport.width / 2.0, viewport.height / 2.0),
             pointer_active: false,
             modifiers: Modifiers::NONE,
+            pressed: Vec::new(),
             held: None,
             grab: PointerGrab::Free,
         }
@@ -85,11 +94,21 @@ impl SessionInput {
     /// pointer leaves the host. Clearing the adapter's grab state makes the
     /// transition idempotent and prevents raw motion from leaking after a
     /// pause.
-    pub fn focus_lost(&mut self) -> Vec<InputEvent> {
-        let mut events = Vec::with_capacity(2);
+    pub fn focus_lost(&mut self, now: Duration) -> Vec<InputEvent> {
+        let mut events = Vec::with_capacity(self.pressed.len() + 2);
         if self.grab != PointerGrab::Free {
             self.grab = PointerGrab::Free;
             events.push(InputEvent::Grab(GrabEvent::Ended));
+        }
+        // Release newest first, as a real focus-loss boundary does. Use no
+        // modifiers on synthetic releases: every modifier is released in
+        // this same batch and clients must not retain a stale modifier mask.
+        for mut key in self.pressed.drain(..).rev() {
+            key.pressed = false;
+            key.mods = Mods::default();
+            key.text.clear();
+            key.time = now;
+            events.extend(key_events(&key, false));
         }
         self.held = None;
         self.modifiers = Modifiers::NONE;
@@ -125,6 +144,14 @@ impl SessionInput {
                 {
                     self.held = None;
                 }
+                if key.pressed {
+                    self.pressed.retain(|held| held.code != key.code);
+                    if self.pressed.len() < MAX_PRESSED_KEYS {
+                        self.pressed.push(key.clone());
+                    }
+                } else {
+                    self.pressed.retain(|held| held.code != key.code);
+                }
                 key_events(key, false)
             }
             FromSession::Pointer(pointer) => self.pointer_events(pointer),
@@ -135,6 +162,7 @@ impl SessionInput {
             FromSession::Paused => {
                 self.held = None;
                 self.modifiers = Modifiers::NONE;
+                self.pressed.clear();
                 Vec::new()
             }
             _ => Vec::new(),
@@ -437,11 +465,47 @@ mod tests {
         );
 
         assert_eq!(
-            input.focus_lost(),
+            input.focus_lost(T),
             vec![InputEvent::Grab(GrabEvent::Ended), InputEvent::PointerLeft,]
         );
         assert_eq!(input.grab, PointerGrab::Free);
-        assert!(input.focus_lost().is_empty());
+        assert!(input.focus_lost(T).is_empty());
+    }
+
+    #[test]
+    fn focus_loss_releases_pressed_keys_newest_first_without_modifiers() {
+        let mut input = SessionInput::new(Size::new(100.0, 80.0));
+        input.event(&letter(true, true), T);
+        input.event(
+            &FromSession::Key(KeyInput {
+                code: 48,
+                pressed: true,
+                mods: Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+                keysym: "b".into(),
+                character: Some('b'),
+                plain: Some('b'),
+                text: "b".into(),
+                repeats: true,
+                time: T,
+            }),
+            T,
+        );
+
+        let releases = input.focus_lost(Duration::from_millis(9));
+        assert_eq!(
+            releases
+                .iter()
+                .filter_map(|event| match event {
+                    InputEvent::Key(key) if !key.pressed => Some((key.scancode, key.modifiers)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            vec![(Some(48), Modifiers::NONE), (Some(30), Modifiers::NONE)]
+        );
+        assert!(input.focus_lost(T).is_empty());
     }
 
     #[test]
