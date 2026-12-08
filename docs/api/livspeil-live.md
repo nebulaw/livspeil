@@ -794,7 +794,7 @@ impl SessionInput {
     /// How the app holds the pointer now ([`App::pointer_grab`](livspeil_ui_core::App::pointer_grab)): held, motion goes raw too; locked, the pointer does not move.
     pub fn set_grab(&mut self, grab: PointerGrab);
     /// End host-owned pointer state when the physical seat is paused.
-    pub fn focus_lost(&mut self) -> Vec<InputEvent>;
+    pub fn focus_lost(&mut self, now: Duration) -> Vec<InputEvent>;
     /// Change the desktop coordinate space, retaining the pointer in bounds.
     pub fn set_viewport(&mut self, viewport: Size);
     /// The current pointer position in logical pixels.
