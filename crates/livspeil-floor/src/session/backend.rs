@@ -1503,7 +1503,7 @@ fn vblank_of(vblank: Option<&DrmEventMetadata>) -> (u32, Option<std::time::Durat
 mod tests {
     use super::{
         Flips, Frame, MAX_RETIRED_SCREENS, MAX_SCANOUT_BUFFERS, SeatEpoch, Step, cursor_position,
-        freed_frames, retired_over_budget, scanout_count,
+        freed_frames, reap_startup_worker, retired_over_budget, scanout_count,
     };
 
     #[test]
@@ -1615,5 +1615,24 @@ mod tests {
         assert_eq!(seat.duplicate_callbacks, 2);
         assert!(seat.transition(true));
         assert_eq!(seat.epoch, 2);
+    }
+
+    #[test]
+    fn startup_reaper_joins_the_worker_without_blocking_the_caller() {
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel(0);
+        let worker = std::thread::spawn(move || {
+            struct Done(std::sync::mpsc::SyncSender<()>);
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    let _ = self.0.send(());
+                }
+            }
+            let _done = Done(done_tx);
+        });
+
+        reap_startup_worker(worker);
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .expect("startup reaper did not finish the worker");
     }
 }
