@@ -561,6 +561,54 @@ fn resolve_popup_offsets(
     resolved.into_iter().all(|done| done).then_some(offsets)
 }
 
+/// Return whether `popup` is below `ancestor` in a bounded popup-parent
+/// graph. `None` means the graph is malformed (a missing parent or cycle),
+/// so callers can fail closed instead of deleting unrelated popups.
+fn popup_descends_from(parents: &[PopupParent], popup: usize, ancestor: usize) -> Option<bool> {
+    if popup >= parents.len() || ancestor >= parents.len() {
+        return None;
+    }
+    let mut visited = vec![false; parents.len()];
+    let mut current = popup;
+    loop {
+        if current == ancestor {
+            return Some(true);
+        }
+        if visited[current] {
+            return None;
+        }
+        visited[current] = true;
+        let PopupParent::Popup(parent) = parents[current] else {
+            return Some(false);
+        };
+        current = parent;
+        if current >= parents.len() {
+            return None;
+        }
+    }
+}
+
+/// Derive popup-parent indexes from the current surface objects. Parent
+/// indexes are intentionally resolved from the live Smithay relationships at
+/// each boundary: popup reparenting is not a valid xdg-shell operation, and
+/// stale/malformed state is rejected by the bounded resolver.
+fn popup_parents(root: Option<&WlSurface>, popups: &[Popup]) -> Vec<PopupParent> {
+    popups
+        .iter()
+        .map(|popup| {
+            let parent = popup.surface.get_parent_surface();
+            match parent {
+                Some(parent) if root.is_some_and(|surface| surface == &parent) => PopupParent::Root,
+                Some(parent) => popups
+                    .iter()
+                    .position(|candidate| candidate.surface.wl_surface() == &parent)
+                    .map_or(PopupParent::Missing, PopupParent::Popup),
+                None => PopupParent::Missing,
+            }
+        })
+        .collect()
+}
+
 /// Calculate popup geometry without allowing client-controlled positioner
 /// values to overflow signed coordinates. Smithay's geometry helper follows
 /// the protocol rules but intentionally assumes its inputs are safe; this
@@ -762,7 +810,10 @@ mod gpu_budget_tests {
 
 #[cfg(test)]
 mod popup_geometry_tests {
-    use super::{PopupParent, PositionerState, checked_popup_geometry, resolve_popup_offsets};
+    use super::{
+        PopupParent, PositionerState, checked_popup_geometry, popup_descends_from,
+        resolve_popup_offsets,
+    };
     use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_positioner;
 
     #[test]
@@ -831,6 +882,26 @@ mod popup_geometry_tests {
             resolve_popup_offsets(&parents, &relative),
             Some(vec![(i32::MAX, i32::MIN), (i32::MAX, i32::MIN)])
         );
+    }
+
+    #[test]
+    fn popup_subtree_lookup_fails_closed_for_malformed_graphs() {
+        let parents = [
+            PopupParent::Root,
+            PopupParent::Popup(0),
+            PopupParent::Popup(1),
+        ];
+        assert_eq!(popup_descends_from(&parents, 2, 0), Some(true));
+        assert_eq!(popup_descends_from(&parents, 0, 2), Some(false));
+
+        let cycle = [
+            PopupParent::Popup(1),
+            PopupParent::Popup(0),
+            PopupParent::Root,
+        ];
+        assert_eq!(popup_descends_from(&cycle, 0, 1), Some(true));
+        assert_eq!(popup_descends_from(&cycle, 0, 0), Some(true));
+        assert_eq!(popup_descends_from(&cycle, 0, 2), None);
     }
 }
 
@@ -2165,20 +2236,9 @@ impl ServerState {
         };
         let (parents, relative): (Vec<_>, Vec<_>) = {
             let popups = &self.windows[index].popups;
-            popups
-                .iter()
-                .map(|popup| {
-                    let parent = popup.surface.get_parent_surface();
-                    let kind = match parent {
-                        Some(parent) if parent == root => PopupParent::Root,
-                        Some(parent) => popups
-                            .iter()
-                            .position(|candidate| candidate.surface.wl_surface() == &parent)
-                            .map_or(PopupParent::Missing, PopupParent::Popup),
-                        None => PopupParent::Missing,
-                    };
-                    (kind, popup.relative)
-                })
+            popup_parents(Some(&root), popups)
+                .into_iter()
+                .zip(popups.iter().map(|popup| popup.relative))
                 .unzip()
         };
         let Some(offsets) = resolve_popup_offsets(&parents, &relative) else {
@@ -4279,15 +4339,34 @@ impl CompositorHandler for ServerState {
                         }
                         changed_window = Some(window.id);
                     }
-                    if window
+                    if let Some(popup_index) = window
                         .popups
                         .iter()
-                        .any(|popup| popup.surface.wl_surface().id() == object)
+                        .position(|popup| popup.surface.wl_surface().id() == object)
                     {
-                        window
-                            .popups
-                            .retain(|popup| popup.surface.wl_surface().id() != object);
+                        let parents = popup_parents(window.surface.as_ref(), &window.popups);
+                        let old = std::mem::take(&mut window.popups);
+                        let mut retained = Vec::with_capacity(old.len());
+                        let mut removed = 0usize;
+                        for (index, popup) in old.into_iter().enumerate() {
+                            let in_subtree = index == popup_index
+                                || popup_descends_from(&parents, index, popup_index)
+                                    .is_some_and(|descendant| descendant);
+                            if in_subtree {
+                                removed += 1;
+                            } else {
+                                retained.push(popup);
+                            }
+                        }
+                        window.popups = retained;
                         changed_window = Some(window.id);
+                        if removed > 1 {
+                            tracing::debug!(
+                                window = ?window.id,
+                                removed,
+                                "floor: removed popup subtree after parent destruction"
+                            );
+                        }
                     }
                 }
                 if let Some((client, bytes)) = released {
