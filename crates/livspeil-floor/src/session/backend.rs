@@ -167,6 +167,7 @@ impl SessionOutput {
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let _ = sender.send(ToSession::Shutdown);
+                reap_startup_worker(thread);
                 Err(SessionError(format!(
                     "the session did not start within {STARTUP_TIMEOUT:?}"
                 )))
@@ -187,6 +188,26 @@ impl SessionOutput {
     /// Send `message`.
     pub fn send(&self, message: ToSession) {
         self.sender.send(message);
+    }
+}
+
+/// Finish a worker that outlived the bounded startup handshake.
+///
+/// Seat and DRM discovery happen before the calloop channel can observe the
+/// shutdown message. Joining here would turn the startup timeout back into an
+/// unbounded wait, while dropping the handle would detach a worker that may
+/// still own the seat. A small named reaper preserves the caller's timeout and
+/// keeps the worker's eventual cleanup and panic visible to structured logs.
+fn reap_startup_worker(thread: JoinHandle<()>) {
+    let spawn = std::thread::Builder::new()
+        .name("livspeil-session-reaper".to_owned())
+        .spawn(move || {
+            if thread.join().is_err() {
+                tracing::error!("session worker panicked while stopping after startup timeout");
+            }
+        });
+    if let Err(error) = spawn {
+        tracing::error!(%error, "cannot spawn session startup reaper; worker detached");
     }
 }
 
