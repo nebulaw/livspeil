@@ -32,9 +32,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use livspeil_desk::SurfaceId;
-use livspeil_floor::server::{
-    Area, DmabufPlane, FloorSender, GpuBuffer, Picture, SurfaceContent, SurfaceFrame,
-    SurfaceLayout, SurfacePartId, ToFloor, WindowId,
+use livspeil_floor::{
+    DmabufLayout,
+    server::{
+        Area, DmabufPlane, FloorSender, GpuBuffer, Picture, SurfaceContent, SurfaceFrame,
+        SurfaceLayout, SurfacePartId, ToFloor, WindowId,
+    },
 };
 use livspeil_gpu_interop::{
     Dmabuf, ExternalSampledUse, SyncError, acquire_sampled, dmabuf_support, import, release_sampled,
@@ -2392,7 +2395,12 @@ impl SurfaceSource for Pictures {
                 layouts: support
                     .layouts
                     .iter()
-                    .map(|l| (l.format, l.modifier))
+                    .map(|l| DmabufLayout {
+                        format: l.format,
+                        modifier: l.modifier,
+                        max_width: l.max.0,
+                        max_height: l.max.1,
+                    })
                     .collect(),
             }),
             None => tracing::warn!("GPU cannot import DMA-BUFs; clients use shared memory"),

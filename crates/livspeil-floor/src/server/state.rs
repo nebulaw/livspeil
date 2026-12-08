@@ -129,6 +129,8 @@ use smithay::{
     xwayland::X11Surface,
 };
 
+use crate::DmabufLayout;
+
 use x11::{Focus, Unpaired, Xwayland, opened_x11};
 
 use super::picture::{Area, Crop, Picture, crop_of};
@@ -614,7 +616,7 @@ fn popup_parents(root: Option<&WlSurface>, popups: &[Popup]) -> Vec<PopupParent>
 /// untrusted boundary easy to exercise with malformed plane counts, layouts
 /// and dimensions.
 fn dmabuf_layout_admitted(
-    layouts: &HashSet<(u32, u64)>,
+    layouts: &HashMap<(u32, u64), (u32, u32)>,
     planes: usize,
     format: u32,
     modifier: u64,
@@ -622,7 +624,17 @@ fn dmabuf_layout_admitted(
     height: i32,
 ) -> bool {
     planes == 1
-        && layouts.contains(&(format, modifier))
+        && layouts
+            .get(&(format, modifier))
+            .is_some_and(|&(max_width, max_height)| {
+                DmabufLayout {
+                    format,
+                    modifier,
+                    max_width,
+                    max_height,
+                }
+                .supports_size(width, height)
+            })
         && (1..=super::MAX_SIDE).contains(&width)
         && (1..=super::MAX_SIDE).contains(&height)
 }
@@ -811,7 +823,7 @@ mod gpu_budget_tests {
         ClientKey, Fourcc, GpuBudget, MAX_DMABUF_BYTES_PER_CLIENT, dmabuf_layout_admitted,
     };
     use crate::server::MAX_SIDE;
-    use std::collections::HashSet;
+    use std::collections::HashMap;
 
     #[test]
     fn imported_storage_is_bounded_fairly_and_reusable() {
@@ -831,7 +843,7 @@ mod gpu_budget_tests {
 
     #[test]
     fn admission_rejects_unadvertised_planes_layouts_and_dimensions() {
-        let layouts = HashSet::from([(Fourcc::Xrgb8888 as u32, 0)]);
+        let layouts = HashMap::from([((Fourcc::Xrgb8888 as u32, 0), (1920, 1080))]);
         assert!(dmabuf_layout_admitted(
             &layouts,
             1,
@@ -863,6 +875,30 @@ mod gpu_budget_tests {
             0,
             0,
             480
+        ));
+        assert!(!dmabuf_layout_admitted(
+            &layouts,
+            1,
+            Fourcc::Xrgb8888 as u32,
+            0,
+            -1,
+            480
+        ));
+        assert!(!dmabuf_layout_admitted(
+            &layouts,
+            1,
+            Fourcc::Xrgb8888 as u32,
+            0,
+            1921,
+            1080
+        ));
+        assert!(!dmabuf_layout_admitted(
+            &layouts,
+            1,
+            Fourcc::Xrgb8888 as u32,
+            0,
+            1920,
+            1081
         ));
         assert!(!dmabuf_layout_admitted(
             &layouts,
@@ -1018,8 +1054,8 @@ pub(crate) struct ServerState {
     dmabuf: DmabufState,
     /// The `linux-dmabuf-v1` global, once Live said what it imports.
     dmabuf_global: Option<DmabufGlobal>,
-    /// The layouts Live imports.
-    layouts: HashSet<(u32, u64)>,
+    /// The layouts Live imports and their per-layout size limits.
+    layouts: HashMap<(u32, u64), (u32, u32)>,
     /// GPU buffers by number, while they live, and their numbers.
     gpu: HashMap<u64, GpuState>,
     gpu_ids: HashMap<ObjectId, u64>,
@@ -1730,7 +1766,7 @@ impl ServerState {
             lent_pictures: HashMap::new(),
             dmabuf: DmabufState::new(),
             dmabuf_global: None,
-            layouts: HashSet::new(),
+            layouts: HashMap::new(),
             gpu: HashMap::new(),
             gpu_ids: HashMap::new(),
             gpu_sent: HashSet::new(),
@@ -3931,17 +3967,21 @@ impl ServerState {
     /// Offer `linux-dmabuf-v1` with `layouts` on `render_node` (the
     /// first time; later only the planes are sent again, Live's device
     /// having been made again).
-    fn offer_dmabuf(&mut self, render_node: u64, layouts: Vec<(u32, u64)>) {
+    fn offer_dmabuf(&mut self, render_node: u64, layouts: Vec<DmabufLayout>) {
         self.gpu_sent.clear();
         if self.dmabuf_global.is_some() {
             return;
         }
+        let layouts: Vec<DmabufLayout> = layouts
+            .into_iter()
+            .filter(|layout| layout.max_width != 0 && layout.max_height != 0)
+            .collect();
         let formats: Vec<DrmFormat> = layouts
             .iter()
-            .filter_map(|&(code, modifier)| {
+            .filter_map(|layout| {
                 Some(DrmFormat {
-                    code: Fourcc::try_from(code).ok()?,
-                    modifier: Modifier::from(modifier),
+                    code: Fourcc::try_from(layout.format).ok()?,
+                    modifier: Modifier::from(layout.modifier),
                 })
             })
             .collect();
@@ -3951,7 +3991,15 @@ impl ServerState {
                     .dmabuf
                     .create_global_with_default_feedback::<ServerState>(&self.dh, &feedback);
                 self.dmabuf_global = Some(global);
-                self.layouts = layouts.into_iter().collect();
+                self.layouts = layouts
+                    .into_iter()
+                    .map(|layout| {
+                        (
+                            (layout.format, layout.modifier),
+                            (layout.max_width, layout.max_height),
+                        )
+                    })
+                    .collect();
                 self.offer_syncobj(render_node);
             }
             Err(e) => tracing::warn!("floor server: no dmabuf feedback: {e}"),

@@ -34,7 +34,8 @@
 //!    makes its device on it and says which layouts it can draw into
 //!    ([`ToSession::Targets`], from `livspeil-gpu-interop`).
 //! 2. The Floor picks a connector and mode, chooses a layout both the
-//!    primary plane and Live take, allocates the scanout buffers with GBM
+//!    primary plane and Live take at the selected mode's dimensions, and
+//!    allocates the scanout buffers with GBM
 //!    (three), adds a DRM framebuffer for each, checks the first can be
 //!    shown (an atomic test with the modeset), and lends them to Live
 //!    ([`FromSession::Screen`]): DMA-BUF planes, the size and refresh.
@@ -93,6 +94,8 @@ mod probe;
 mod seat;
 
 use std::time::Duration;
+
+use crate::DmabufLayout;
 
 #[cfg(feature = "session")]
 pub use backend::{MAX_SCANOUT_BUFFERS, OutputOptions, SessionError, SessionOutput, SessionSender};
@@ -221,13 +224,14 @@ const MAX_LAYOUT_RECORDS: usize = 4096;
 #[derive(Debug)]
 pub enum ToSession {
     /// Live draws on the GPU with render node `render_node` (`dev_t`)
-    /// and can draw into these layouts (DRM format and modifier). The
-    /// Floor makes the screen with one of them.
+    /// and can draw into these layouts (DRM format, modifier and maximum
+    /// dimensions). The Floor makes the screen with one of them only when
+    /// the selected mode fits the reported limit.
     Targets {
         /// Live's render node.
         render_node: u64,
         /// The layouts.
-        layouts: Vec<(u32, u64)>,
+        layouts: Vec<DmabufLayout>,
     },
     /// Show buffer `buffer` of screen `screen`: Live's GPU finished
     /// drawing it.
@@ -357,7 +361,7 @@ pub fn pick_mode(modes: &[ModeInfo]) -> Option<usize> {
 }
 
 /// A layout to try for the scanout buffers: a format and the modifiers
-/// GBM may pick from.
+/// GBM may pick from. The size is already known to fit Live's importer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     /// DRM format.
@@ -389,10 +393,15 @@ pub const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 
 /// The layouts to try, best first: for each of [`FORMATS`] that the
 /// plane (`plane`, its format and modifier pairs) and Live (`targets`)
-/// both take, one candidate with every modifier they share. Empty when
-/// they share nothing.
+/// both take at `size`, one candidate with every modifier they share.
+/// Empty when they share nothing or the importing device cannot handle the
+/// selected mode dimensions.
 #[must_use]
-pub fn choose_layouts(plane: &[(u32, u64)], targets: &[(u32, u64)]) -> Vec<Candidate> {
+pub fn choose_layouts(
+    plane: &[(u32, u64)],
+    targets: &[DmabufLayout],
+    size: (u32, u32),
+) -> Vec<Candidate> {
     let plane = &plane[..plane.len().min(MAX_LAYOUT_RECORDS)];
     let targets = &targets[..targets.len().min(MAX_TARGET_LAYOUTS)];
     FORMATS
@@ -402,7 +411,12 @@ pub fn choose_layouts(plane: &[(u32, u64)], targets: &[(u32, u64)]) -> Vec<Candi
             for &(f, m) in plane {
                 if f == format
                     && m != MOD_INVALID
-                    && targets.contains(&(f, m))
+                    && targets.iter().any(|target| {
+                        target.format == f
+                            && target.modifier == m
+                            && target.max_width >= size.0
+                            && target.max_height >= size.1
+                    })
                     && !modifiers.contains(&m)
                 {
                     modifiers.push(m);
@@ -839,6 +853,15 @@ mod tests {
         }
     }
 
+    fn target(format: u32, modifier: u64) -> DmabufLayout {
+        DmabufLayout {
+            format,
+            modifier,
+            max_width: 8192,
+            max_height: 8192,
+        }
+    }
+
     #[test]
     fn t10_refresh_is_computed_as_the_kernel_does() {
         // CEA 1920x1080@60: 148.5 MHz, 2200 by 1125.
@@ -888,9 +911,13 @@ mod tests {
             (XRGB8888, MOD_INVALID),
             (fourcc(b"NV12"), MOD_LINEAR),
         ];
-        let targets = [(ARGB8888, NV), (XRGB8888, NV), (ABGR8888, NV)];
+        let targets = [
+            target(ARGB8888, NV),
+            target(XRGB8888, NV),
+            target(ABGR8888, NV),
+        ];
         assert_eq!(
-            choose_layouts(&plane, &targets),
+            choose_layouts(&plane, &targets, (2560, 1440)),
             vec![
                 Candidate {
                     format: XRGB8888,
@@ -902,16 +929,28 @@ mod tests {
                 },
             ]
         );
-        assert!(choose_layouts(&plane, &[(XRGB8888, 7)]).is_empty());
+        assert!(choose_layouts(&plane, &[target(XRGB8888, 7)], (2560, 1440)).is_empty());
+        assert!(
+            choose_layouts(
+                &plane,
+                &[DmabufLayout {
+                    max_width: 1920,
+                    max_height: 1080,
+                    ..target(XRGB8888, NV)
+                }],
+                (2560, 1440)
+            )
+            .is_empty()
+        );
     }
 
     #[test]
     fn target_layout_metadata_is_bounded_before_matching() {
         const NV: u64 = 0x0300_0000_0060_6015;
         let plane = [(XRGB8888, NV)];
-        let mut targets = vec![(ARGB8888, NV); MAX_TARGET_LAYOUTS];
-        targets.push((XRGB8888, NV));
-        assert!(choose_layouts(&plane, &targets).is_empty());
+        let mut targets = vec![target(ARGB8888, NV); MAX_TARGET_LAYOUTS];
+        targets.push(target(XRGB8888, NV));
+        assert!(choose_layouts(&plane, &targets, (1, 1)).is_empty());
     }
 
     #[test]
@@ -936,7 +975,7 @@ mod tests {
         const NV: u64 = 0x0300_0000_0060_6015;
         let mut plane = vec![(ARGB8888, NV); MAX_LAYOUT_RECORDS];
         plane.push((XRGB8888, NV));
-        assert!(choose_layouts(&plane, &[(XRGB8888, NV)]).is_empty());
+        assert!(choose_layouts(&plane, &[target(XRGB8888, NV)], (1, 1)).is_empty());
     }
 
     /// An `IN_FORMATS` blob: a header, the formats, the modifiers.

@@ -17,6 +17,7 @@ use std::{
 };
 
 use livspeil_floor::{
+    DmabufLayout,
     server::{
         Area, Constraint, Edges, FromFloor, GpuBuffer, MAX_SIDE, Mods, Picture, Server,
         ServerOptions, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId,
@@ -2358,7 +2359,15 @@ fn fx_offering(layouts: Vec<(u32, u64)>) -> Fx {
     let (server, rx) = server();
     server.send(ToFloor::Dmabuf {
         render_node: RENDER_DEV,
-        layouts,
+        layouts: layouts
+            .into_iter()
+            .map(|(format, modifier)| DmabufLayout {
+                format,
+                modifier,
+                max_width: MAX_SIDE as u32,
+                max_height: MAX_SIDE as u32,
+            })
+            .collect(),
     });
     let (client, queue) = client_of(&server, ClientConfig::default());
     Fx {
@@ -2691,7 +2700,12 @@ fn n54_after_lives_device_is_made_again_planes_are_sent_again() {
     // Live made its device again: it offers again and asks for the window.
     fx.server.send(ToFloor::Dmabuf {
         render_node: RENDER_DEV,
-        layouts: vec![(ARGB, LINEAR)],
+        layouts: vec![DmabufLayout {
+            format: ARGB,
+            modifier: LINEAR,
+            max_width: MAX_SIDE as u32,
+            max_height: MAX_SIDE as u32,
+        }],
     });
     fx.server.send(ToFloor::Resend(window));
     while gpu_sent(&fx).len() < 2 {

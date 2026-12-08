@@ -42,6 +42,35 @@
 pub mod geometry;
 pub mod stats;
 
+/// A DMA-BUF format/modifier pair together with the largest image size the
+/// importing device reported for that layout.
+///
+/// This is an internal Floor↔Live capability, not a promise that every
+/// client buffer with the pair is valid. The protocol boundary still checks
+/// plane count, dimensions and the advertised pair before it takes ownership.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DmabufLayout {
+    /// DRM fourcc format.
+    pub format: u32,
+    /// DRM modifier.
+    pub modifier: u64,
+    /// Largest importable width.
+    pub max_width: u32,
+    /// Largest importable height.
+    pub max_height: u32,
+}
+
+impl DmabufLayout {
+    /// Whether the importing device reported support for this image size.
+    #[must_use]
+    pub const fn supports_size(self, width: i32, height: i32) -> bool {
+        width > 0
+            && height > 0
+            && (width as u32) <= self.max_width
+            && (height as u32) <= self.max_height
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub mod common;
 
