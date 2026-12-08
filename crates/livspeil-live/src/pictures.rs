@@ -1946,6 +1946,17 @@ fn layout_area(layout: PartLayout, width: u32, height: u32) -> Area {
     }
 }
 
+/// A root-only frame is the explicit ownership boundary back to the
+/// compatibility path. Drop per-part renderer state before composing it so a
+/// later direct-scanout decision cannot observe a retired child cache.
+fn should_clear_surface_cache(
+    root_only_frame: bool,
+    frame_returned: bool,
+    tree_active: bool,
+) -> bool {
+    root_only_frame || (!frame_returned && !tree_active)
+}
+
 fn composed_size(
     logical: (u32, u32),
     target_size: (u32, u32),
@@ -2273,6 +2284,7 @@ impl SurfaceSource for Pictures {
             }
             store.take_frame(window)
         };
+        let root_only_frame = frame.as_ref().is_some_and(SurfaceFrame::is_root_only);
         let keep_only = frame.as_ref().is_some_and(|frame| {
             frame.is_root_only()
                 && matches!(
@@ -2349,7 +2361,7 @@ impl SurfaceSource for Pictures {
             None
         };
         let tree_active = self.store.borrow().surface_tree_active(window);
-        if !frame_returned && !tree_active {
+        if should_clear_surface_cache(root_only_frame, frame_returned, tree_active) {
             self.clear_surface_cache(window);
         }
         let (fresh, gpu) = {
@@ -2399,7 +2411,7 @@ mod tests {
     use super::{
         CachedPart, PartLayout, ScreenHolds, Upload, apply_layout, blend_picture_scaled,
         cached_part_geometry, changed_surface_parts, composed_size, layout_area,
-        preserve_frame_dependencies, should_log_composition_failure,
+        preserve_frame_dependencies, should_clear_surface_cache, should_log_composition_failure,
     };
     use livspeil_floor::server::{
         Area, GpuBuffer, Picture, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
@@ -2435,6 +2447,15 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn root_only_frame_prunes_tree_cache_before_the_next_draw() {
+        assert!(should_clear_surface_cache(true, true, false));
+        assert!(should_clear_surface_cache(true, true, true));
+        assert!(!should_clear_surface_cache(false, true, true));
+        assert!(should_clear_surface_cache(false, false, false));
+        assert!(!should_clear_surface_cache(false, false, true));
     }
 
     #[test]
