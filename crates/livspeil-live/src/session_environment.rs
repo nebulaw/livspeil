@@ -6,10 +6,10 @@
 //! Explicitly spawned clients receive their environment from the Floor
 //! launcher. D-Bus-activated services do not: the user bus and systemd user
 //! manager keep their own activation environment. This module synchronizes
-//! only the variables that describe the Livspeil session, and restores the
-//! values visible to this process when the session ends. Nested mode never
-//! constructs this type, so an outer compositor's activation environment is
-//! not modified.
+//! only the variables that describe the Livspeil session, and best-effort
+//! restores the values inherited by this process when the session ends.
+//! Nested mode never constructs this type, so an outer compositor's
+//! activation environment is not modified by nested Live.
 
 use std::ffi::OsString;
 use std::process::Command;
