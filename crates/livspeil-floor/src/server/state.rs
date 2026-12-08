@@ -609,6 +609,24 @@ fn popup_parents(root: Option<&WlSurface>, popups: &[Popup]) -> Vec<PopupParent>
         .collect()
 }
 
+/// Apply the capability and resource part of the DMA-BUF admission policy
+/// without needing a protocol object. Keeping this predicate pure makes the
+/// untrusted boundary easy to exercise with malformed plane counts, layouts
+/// and dimensions.
+fn dmabuf_layout_admitted(
+    layouts: &HashSet<(u32, u64)>,
+    planes: usize,
+    format: u32,
+    modifier: u64,
+    width: i32,
+    height: i32,
+) -> bool {
+    planes == 1
+        && layouts.contains(&(format, modifier))
+        && (1..=super::MAX_SIDE).contains(&width)
+        && (1..=super::MAX_SIDE).contains(&height)
+}
+
 /// Calculate popup geometry without allowing client-controlled positioner
 /// values to overflow signed coordinates. Smithay's geometry helper follows
 /// the protocol rules but intentionally assumes its inputs are safe; this
@@ -789,7 +807,11 @@ mod shm_budget_tests {
 
 #[cfg(test)]
 mod gpu_budget_tests {
-    use super::{ClientKey, GpuBudget, MAX_DMABUF_BYTES_PER_CLIENT};
+    use super::{
+        ClientKey, Fourcc, GpuBudget, MAX_DMABUF_BYTES_PER_CLIENT, dmabuf_layout_admitted,
+    };
+    use crate::server::MAX_SIDE;
+    use std::collections::HashSet;
 
     #[test]
     fn imported_storage_is_bounded_fairly_and_reusable() {
@@ -805,6 +827,51 @@ mod gpu_budget_tests {
         budget.release(first, MAX_DMABUF_BYTES_PER_CLIENT);
         assert!(budget.reserve(ClientKey(3), 1));
         assert_eq!(budget.total, MAX_DMABUF_BYTES_PER_CLIENT + 1);
+    }
+
+    #[test]
+    fn admission_rejects_unadvertised_planes_layouts_and_dimensions() {
+        let layouts = HashSet::from([(Fourcc::Xrgb8888 as u32, 0)]);
+        assert!(dmabuf_layout_admitted(
+            &layouts,
+            1,
+            Fourcc::Xrgb8888 as u32,
+            0,
+            640,
+            480
+        ));
+        assert!(!dmabuf_layout_admitted(
+            &layouts,
+            2,
+            Fourcc::Xrgb8888 as u32,
+            0,
+            640,
+            480
+        ));
+        assert!(!dmabuf_layout_admitted(
+            &layouts,
+            1,
+            Fourcc::Argb8888 as u32,
+            0,
+            640,
+            480
+        ));
+        assert!(!dmabuf_layout_admitted(
+            &layouts,
+            1,
+            Fourcc::Xrgb8888 as u32,
+            0,
+            0,
+            480
+        ));
+        assert!(!dmabuf_layout_admitted(
+            &layouts,
+            1,
+            Fourcc::Xrgb8888 as u32,
+            0,
+            MAX_SIDE.saturating_add(1),
+            480
+        ));
     }
 }
 
@@ -3397,6 +3464,30 @@ impl ServerState {
         }
     }
 
+    /// Whether an imported DMA-BUF matches the layouts Live advertised and
+    /// the resource limits enforced by the protocol boundary.
+    fn accepts_dmabuf(&self, dmabuf: &Dmabuf) -> bool {
+        let format = dmabuf.format();
+        let size = dmabuf.size();
+        dmabuf_layout_admitted(
+            &self.layouts,
+            dmabuf.num_planes(),
+            format.code as u32,
+            u64::from(format.modifier),
+            size.w,
+            size.h,
+        )
+    }
+
+    /// Return a DMA-BUF only after applying the same capability boundary used
+    /// by the `linux-dmabuf-v1` importer. Commit paths must not infer support
+    /// from the presence of a Smithay DMA-BUF object: an object can still be
+    /// observed after a client sent an unsupported layout or plane count.
+    fn admitted_dmabuf(&self, buffer: &WlBuffer) -> Option<Dmabuf> {
+        let dmabuf = get_dmabuf(buffer).ok()?.clone();
+        self.accepts_dmabuf(&dmabuf).then_some(dmabuf)
+    }
+
     /// A conservative byte estimate of one imported DMA-BUF object. The
     /// protocol currently admits only single-plane RGB layouts, but summing
     /// all advertised strides keeps this accounting safe if that boundary is
@@ -3415,6 +3506,7 @@ impl ServerState {
     /// and the commit's. A new buffer is admitted only when its conservative
     /// byte estimate fits both the global and per-client budgets.
     fn next_commit(&mut self, buffer: &WlBuffer, client: ClientKey) -> Option<(u64, u64)> {
+        self.admitted_dmabuf(buffer)?;
         if let Some(&id) = self.gpu_ids.get(&buffer.id()) {
             let gpu = self.gpu.get_mut(&id)?;
             gpu.commits += 1;
@@ -3487,9 +3579,7 @@ impl ServerState {
         id: u64,
         commit: u64,
     ) -> Option<(GpuBuffer, (i32, i32))> {
-        let Ok(dmabuf) = get_dmabuf(buffer) else {
-            return None;
-        };
+        let dmabuf = self.admitted_dmabuf(buffer)?;
         let size = dmabuf.size();
         let format = dmabuf.format();
         let opaque = matches!(format.code, Fourcc::Xrgb8888 | Fourcc::Xbgr8888);
@@ -3945,7 +4035,9 @@ impl ServerState {
         let (assignment, damage) = take_commit(surface);
         let release = with_states(surface, release_of);
         match assignment {
-            Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
+            Some(BufferAssignment::NewBuffer(buffer))
+                if self.admitted_dmabuf(&buffer).is_some() =>
+            {
                 self.set_popup_mapped(surface, true);
                 let client = self.windows[index].client;
                 let Some((_id, commit)) = self.next_commit(&buffer, client) else {
@@ -3953,8 +4045,8 @@ impl ServerState {
                     buffer.release();
                     return;
                 };
-                let view = get_dmabuf(&buffer)
-                    .ok()
+                let view = self
+                    .admitted_dmabuf(&buffer)
                     .and_then(|dmabuf| view_at(surface, (dmabuf.size().w, dmabuf.size().h), false));
                 let offset = view.map_or((0, 0), |view| view.offset);
                 let bytes = self.windows[index]
@@ -4610,7 +4702,9 @@ impl ServerState {
         release: Option<DrmSyncPoint>,
     ) {
         match assignment {
-            Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
+            Some(BufferAssignment::NewBuffer(buffer))
+                if self.admitted_dmabuf(&buffer).is_some() =>
+            {
                 let window = self.windows[index].id;
                 let tree_frame = self.surface_tree_signature(index).len() > 1;
                 if !tree_frame {
@@ -4630,8 +4724,8 @@ impl ServerState {
                 if bytes != 0 {
                     self.release_picture(client, bytes);
                 }
-                let view = get_dmabuf(&buffer)
-                    .ok()
+                let view = self
+                    .admitted_dmabuf(&buffer)
                     .map(|d| d.size())
                     .and_then(|size| view_at(root, (size.w, size.h), false));
                 let Some(view) = view else {
@@ -5104,16 +5198,9 @@ impl DmabufHandler for ServerState {
     ) {
         // One plane, in a layout Live said it imports, within the size
         // limit: anything else is refused here, before the client draws
-        // into it.
-        let format = dmabuf.format();
-        let size = dmabuf.size();
-        let ok = dmabuf.num_planes() == 1
-            && self
-                .layouts
-                .contains(&(format.code as u32, u64::from(format.modifier)))
-            && (1..=super::MAX_SIDE).contains(&size.w)
-            && (1..=super::MAX_SIDE).contains(&size.h);
-        if ok {
+        // into it. Commit paths use the same predicate so a rejected object
+        // cannot enter the GPU ownership ledger through a later callback.
+        if self.accepts_dmabuf(&dmabuf) {
             let _ = notifier.successful::<ServerState>();
         } else {
             notifier.failed();
