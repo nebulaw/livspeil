@@ -219,31 +219,164 @@ struct VblankStats {
 /// confirms the exact frame with `Shown`.
 #[derive(Debug, Default)]
 struct PresentationLedger {
-    pending: HashMap<Frame, Vec<PresentedWindow>>,
+    pending: HashMap<Frame, PendingPresentation>,
+    next_submission_id: u64,
+    session_id: u64,
+    queued: u64,
+    submitted: u64,
+    shown: u64,
+    discarded: u64,
+    replaced: u64,
+    trace_counts: HashMap<WindowId, u64>,
+    trace_suppressed: u64,
+}
+
+/// A bounded trace must not let a client create unbounded diagnostic state by
+/// opening windows forever. The first few events and powers of two retain
+/// useful evidence without making logs proportional to frame rate.
+const MAX_PRESENTATION_TRACE_WINDOWS: usize = 4096;
+
+#[derive(Debug)]
+struct PendingPresentation {
+    submission_id: u64,
+    windows: Vec<PresentedWindow>,
 }
 
 impl PresentationLedger {
+    fn new(session_id: u64) -> Self {
+        Self {
+            session_id,
+            ..Self::default()
+        }
+    }
+
+    fn next_submission_id(&mut self) -> u64 {
+        let id = self.next_submission_id.max(1);
+        self.next_submission_id = id.saturating_add(1).max(1);
+        id
+    }
+
+    fn trace(
+        &mut self,
+        frame: Frame,
+        submission_id: u64,
+        window: PresentedWindow,
+        outcome: &'static str,
+    ) {
+        let count = if let Some(count) = self.trace_counts.get_mut(&window.window) {
+            *count = count.saturating_add(1);
+            *count
+        } else if self.trace_counts.len() < MAX_PRESENTATION_TRACE_WINDOWS {
+            self.trace_counts.insert(window.window, 1);
+            1
+        } else {
+            self.trace_suppressed = self.trace_suppressed.saturating_add(1);
+            return;
+        };
+        if count <= 4 || count.is_power_of_two() {
+            tracing::debug!(
+                session_id = self.session_id,
+                ?frame,
+                submission_id,
+                window = window.window.0,
+                generation = window.generation,
+                zero_copy = window.zero_copy,
+                event = outcome,
+                sample = count,
+                "presentation identity"
+            );
+        }
+    }
+
+    fn discard(&mut self, frame: Frame, record: PendingPresentation, outcome: &'static str) {
+        self.discarded = self.discarded.saturating_add(record.windows.len() as u64);
+        for window in record.windows.iter().copied() {
+            self.trace(frame, record.submission_id, window, outcome);
+        }
+    }
+
     fn queue(&mut self, frame: Frame, window: PresentedWindow) {
-        let windows = self.pending.entry(frame).or_default();
-        if !windows.contains(&window) {
-            windows.push(window);
+        let is_new = if let Some(record) = self.pending.get_mut(&frame) {
+            if record.windows.contains(&window) {
+                false
+            } else {
+                record.windows.push(window);
+                true
+            }
+        } else {
+            let record = PendingPresentation {
+                submission_id: self.next_submission_id(),
+                windows: vec![window],
+            };
+            self.pending.insert(frame, record);
+            true
+        };
+        if is_new {
+            self.queued = self.queued.saturating_add(1);
+            if let Some(submission_id) = self.pending.get(&frame).map(|record| record.submission_id)
+            {
+                self.trace(frame, submission_id, window, "queued");
+            }
         }
     }
 
     fn take(&mut self, frame: Frame) -> Option<Vec<PresentedWindow>> {
-        self.pending.remove(&frame)
+        let record = self.pending.remove(&frame)?;
+        self.shown = self.shown.saturating_add(record.windows.len() as u64);
+        for window in record.windows.iter().copied() {
+            self.trace(frame, record.submission_id, window, "shown");
+        }
+        Some(record.windows)
     }
 
     fn submit(&mut self, frame: Frame, windows: Vec<PresentedWindow>) {
-        self.pending.insert(frame, windows);
+        let record = PendingPresentation {
+            submission_id: self.next_submission_id(),
+            windows,
+        };
+        if let Some(previous) = self.pending.insert(frame, record) {
+            self.replaced = self.replaced.saturating_add(1);
+            self.discard(frame, previous, "replaced-before-release");
+        }
+        self.submitted = self.submitted.saturating_add(1);
+        if let Some(record) = self.pending.get(&frame) {
+            let submission_id = record.submission_id;
+            let windows = record.windows.clone();
+            for window in windows {
+                self.trace(frame, submission_id, window, "submitted");
+            }
+        }
     }
 
     fn remove(&mut self, frame: Frame) {
-        self.pending.remove(&frame);
+        if let Some(record) = self.pending.remove(&frame) {
+            self.discard(frame, record, "released-before-shown");
+        }
     }
 
     fn clear(&mut self) {
-        self.pending.clear();
+        let pending = std::mem::take(&mut self.pending);
+        for (frame, record) in pending {
+            self.discard(frame, record, "screen-epoch-reset");
+        }
+    }
+
+    fn log(&self) {
+        if self.queued == 0 && self.submitted == 0 && self.discarded == 0 {
+            return;
+        }
+        tracing::info!(
+            session_id = self.session_id,
+            queued = self.queued,
+            submitted = self.submitted,
+            shown = self.shown,
+            discarded = self.discarded,
+            replaced = self.replaced,
+            trace_windows = self.trace_counts.len(),
+            trace_suppressed = self.trace_suppressed,
+            pending = self.pending.len(),
+            "session presentation ledger"
+        );
     }
 }
 
@@ -510,7 +643,7 @@ pub fn run<R: SceneRenderer>(
         direct: false,
         vrr: false,
         pending_inputs: VecDeque::new(),
-        pending_presentations: PresentationLedger::default(),
+        pending_presentations: PresentationLedger::new(session_id),
         input_latency: InputLatency::default(),
         vblank: VblankStats::default(),
         session_id,
@@ -811,6 +944,7 @@ impl Drop for State {
     fn drop(&mut self) {
         self.input_latency.log(self.session_id);
         self.vblank.log(self.session_id);
+        self.pending_presentations.log();
     }
 }
 
@@ -1091,6 +1225,51 @@ mod tests {
         assert_eq!(ledger.take(Frame::Buffer(1)), Some(vec![second]));
         assert_eq!(ledger.take(Frame::Buffer(0)), Some(vec![first]));
         assert_eq!(ledger.take(Frame::Buffer(1)), None);
+    }
+
+    #[test]
+    fn presentation_ledger_discards_only_the_replaced_or_reset_submission() {
+        let first = PresentedWindow {
+            window: WindowId(7),
+            generation: 20,
+            zero_copy: false,
+        };
+        let second = PresentedWindow {
+            window: WindowId(7),
+            generation: 21,
+            zero_copy: true,
+        };
+        let mut ledger = PresentationLedger::new(42);
+
+        ledger.submit(Frame::Buffer(0), vec![first]);
+        ledger.submit(Frame::Buffer(0), vec![second]);
+        assert_eq!(ledger.discarded, 1);
+        assert_eq!(ledger.replaced, 1);
+        assert_eq!(ledger.take(Frame::Buffer(0)), Some(vec![second]));
+        assert_eq!(ledger.shown, 1);
+
+        ledger.submit(Frame::Buffer(1), vec![first]);
+        ledger.clear();
+        assert_eq!(ledger.discarded, 2);
+        assert_eq!(ledger.take(Frame::Buffer(1)), None);
+    }
+
+    #[test]
+    fn presentation_trace_state_is_bounded_by_window_count() {
+        let mut ledger = PresentationLedger::default();
+        for id in 0..(MAX_PRESENTATION_TRACE_WINDOWS + 64) {
+            ledger.queue(
+                Frame::Buffer(id),
+                PresentedWindow {
+                    window: WindowId(u64::try_from(id).expect("test id fits in u64")),
+                    generation: 1,
+                    zero_copy: false,
+                },
+            );
+        }
+
+        assert_eq!(ledger.trace_counts.len(), MAX_PRESENTATION_TRACE_WINDOWS);
+        assert_eq!(ledger.trace_suppressed, 64);
     }
 
     #[test]
