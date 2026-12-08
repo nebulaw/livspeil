@@ -1648,6 +1648,26 @@ fn superseded_presentation_generations<T>(batches: &BTreeMap<u64, T>, shown: u64
         .collect()
 }
 
+/// Add callbacks to a content generation without losing callbacks already
+/// captured for a resend of that generation. Returns the batch evicted by the
+/// bounded ledger, if any.
+fn insert_presentation_batch<T>(
+    batches: &mut BTreeMap<u64, Vec<T>>,
+    generation: u64,
+    callbacks: Vec<T>,
+    limit: usize,
+) -> Option<Vec<T>> {
+    if let Some(existing) = batches.get_mut(&generation) {
+        existing.extend(callbacks);
+        return None;
+    }
+    let evicted = (batches.len() >= limit)
+        .then(|| batches.pop_first().map(|(_, callbacks)| callbacks))
+        .flatten();
+    batches.insert(generation, callbacks);
+    evicted
+}
+
 impl ServerState {
     fn new(
         dh: &DisplayHandle,
@@ -3218,12 +3238,11 @@ impl ServerState {
             return;
         }
         let batches = self.presentation_callbacks.entry(window).or_default();
-        if batches.len() == MAX_PRESENTATION_BATCHES {
-            if let Some(oldest) = batches.first_entry() {
-                let (_, callbacks) = oldest.remove_entry();
-                for callback in callbacks {
-                    callback.discarded();
-                }
+        if let Some(discarded) =
+            insert_presentation_batch(batches, generation, callbacks, MAX_PRESENTATION_BATCHES)
+        {
+            for callback in discarded {
+                callback.discarded();
             }
             tracing::warn!(
                 ?window,
@@ -3232,7 +3251,6 @@ impl ServerState {
                 "floor: presentation feedback queue truncated"
             );
         }
-        batches.insert(generation, callbacks);
     }
 
     /// Complete the exact callback batch for every window in a physically
@@ -4341,7 +4359,7 @@ impl ServerState {
 mod presentation_callback_drain_tests {
     use std::collections::BTreeMap;
 
-    use super::{drain_up_to, superseded_presentation_generations};
+    use super::{drain_up_to, insert_presentation_batch, superseded_presentation_generations};
 
     #[test]
     fn draining_empty_callbacks_with_full_limit_is_safe() {
@@ -4376,6 +4394,29 @@ mod presentation_callback_drain_tests {
         assert_eq!(superseded_presentation_generations(&batches, 10), [10]);
         assert_eq!(superseded_presentation_generations(&batches, 11), [10, 11]);
         assert_eq!(superseded_presentation_generations(&batches, 9), []);
+    }
+
+    #[test]
+    fn same_generation_callbacks_are_merged_for_a_resend() {
+        let mut batches = BTreeMap::new();
+        assert_eq!(
+            insert_presentation_batch(&mut batches, 7, vec![1, 2], 2),
+            None
+        );
+        assert_eq!(insert_presentation_batch(&mut batches, 7, vec![3], 2), None);
+        assert_eq!(batches.get(&7), Some(&vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn new_generations_evict_only_the_oldest_bounded_batch() {
+        let mut batches = BTreeMap::new();
+        insert_presentation_batch(&mut batches, 7, vec![7], 2);
+        insert_presentation_batch(&mut batches, 9, vec![9], 2);
+        assert_eq!(
+            insert_presentation_batch(&mut batches, 11, vec![11], 2),
+            Some(vec![7])
+        );
+        assert_eq!(batches.keys().copied().collect::<Vec<_>>(), [9, 11]);
     }
 }
 
