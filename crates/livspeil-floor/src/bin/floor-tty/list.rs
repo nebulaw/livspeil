@@ -8,7 +8,7 @@
 use livspeil_floor::session::{
     FORMATS, Gpu, MOD_INVALID, MOD_LINEAR, Plane, PlaneKind, choose_layouts, gpus, probe,
 };
-use livspeil_gpu_interop::{DmabufSupport, dmabuf_support};
+use livspeil_gpu_interop::{DmabufSupport, dev_major, dev_minor, dmabuf_support};
 
 /// A Vulkan device made as Live makes it (with DMA-BUF import), on the
 /// GPU whose render node is `render_node`, with what it imports.
@@ -68,9 +68,7 @@ pub fn modifier_name(modifier: u64) -> String {
 
 /// `major:minor` of a `dev_t` (glibc's encoding).
 fn dev_name(dev: u64) -> String {
-    let major = ((dev >> 8) & 0xfff) | ((dev >> 32) & !0xfff);
-    let minor = (dev & 0xff) | ((dev >> 12) & !0xff);
-    format!("{major}:{minor}")
+    format!("{}:{}", dev_major(dev), dev_minor(dev))
 }
 
 /// Layouts grouped by format: `XR24: linear, 0x...`.
