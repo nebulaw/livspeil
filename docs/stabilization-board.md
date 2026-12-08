@@ -253,6 +253,10 @@ cases pass.
   complete GPU-tree generations using the same root and child buffers: both
   generations are pipelined, returning the first does not release buffers
   still owned by the second, and final release occurs once after both returns.
+- `n02b_c_gpu_tree_hold_budget_defers_the_seventeenth_generation` extends that
+  coverage to the 16-generation GPU hold budget: the seventeenth complete
+  tree remains deferred as one unit, and releasing the oldest generation
+  resumes it without an early client-buffer release.
 - `n46_b_fractional_output_scale_preserves_tree_geometry_in_logical_pixels`
   proves a two-part tree keeps its logical offsets and part sizes at output
   scale 1.5; strict Floor server-test clippy passes.

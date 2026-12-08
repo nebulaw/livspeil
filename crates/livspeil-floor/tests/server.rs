@@ -1306,6 +1306,90 @@ fn n02b_c_gpu_tree_recommit_keeps_each_commit_held_until_consumed() {
 }
 
 #[test]
+fn n02b_c_gpu_tree_hold_budget_defers_the_seventeenth_generation() {
+    const MAX_HELD: usize = 16;
+
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.show(window, 1);
+
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    let child_plane = file(480 * 300 * 4);
+    let child_buffer = fx
+        .client
+        .dmabuf_buffer(&qh, child_plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("child dmabuf buffer");
+    let root_plane = file(480 * 300 * 4);
+    let root_buffer = fx
+        .client
+        .dmabuf_buffer(&qh, root_plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("root dmabuf buffer");
+    let child_id = wayland_client::Proxy::id(&child_buffer);
+    let root_id = wayland_client::Proxy::id(&root_buffer);
+
+    let mut held = Vec::with_capacity(MAX_HELD);
+    for _ in 0..MAX_HELD {
+        fx.client.attach_to(&child, &child_buffer, 480, 300);
+        fx.client.attach(&root_buffer, 480, 300);
+        let frame = fx.take_frame(window);
+        assert_eq!(frame.parts.len(), 2);
+        assert!(
+            frame
+                .parts
+                .iter()
+                .all(|part| matches!(part.content, SurfaceContent::Buffer(_)))
+        );
+        held.push(frame);
+    }
+
+    // The seventeenth complete frame needs one new hold for each part. It
+    // must remain deferred as a whole; neither buffer may be released to
+    // make room for it.
+    fx.client.attach_to(&child, &child_buffer, 480, 300);
+    fx.client.attach(&root_buffer, 480, 300);
+    for _ in 0..10 {
+        fx.step();
+    }
+    assert!(
+        !fx.log.iter().any(|message| {
+            matches!(message, FromFloor::Frame { window: w, .. } if *w == window)
+        })
+    );
+    assert!(fx.client.released.is_empty());
+
+    let first = held.remove(0);
+    let first_commit = first.parts.iter().filter_map(|part| match &part.content {
+        SurfaceContent::Buffer(buffer) => Some(buffer.commit),
+        _ => None,
+    });
+    assert_eq!(first_commit.count(), 2);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: first,
+    });
+    let deferred = fx.take_frame(window);
+    assert_eq!(deferred.parts.len(), 2);
+    assert!(deferred.parts.iter().all(|part| {
+        matches!(part.content, SurfaceContent::Buffer(ref buffer) if buffer.commit > 16)
+    }));
+    assert!(fx.client.released.is_empty());
+
+    for frame in held {
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    }
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: deferred,
+    });
+    fx.until(|client| client.released.contains(&child_id) && client.released.contains(&root_id));
+}
+
+#[test]
 fn n02b_c_one_dmabuf_shared_by_root_and_child_is_released_once() {
     let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
     let window = fx.opened();
