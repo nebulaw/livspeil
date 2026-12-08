@@ -151,8 +151,12 @@ through the X11 path; its Wayland wire log has no surface commits because it
 is not a Wayland client, while Alacritty through the same path also passes.
 The current managed FIFO global is also visible to SDL 3.4.20 at runtime: a
 small native Wayland OpenGL probe selects the Wayland backend and creates its
-GL context. The owner's older Minecraft log predates that protocol support;
-the actual Minecraft launcher/game path still needs a fresh probe.
+GL context. A bounded replay of the recorded Fabric/LWJGL/Minecraft client
+now selects native Wayland, initializes NVIDIA OpenGL, creates its window and
+reaches a rendered world. The owner's older log predates that protocol
+support. A forced X11 replay is a separate client-stack issue: Minecraft's
+bundled OpenGL loader fails there while a minimal system SDL3 X11/GL probe
+passes through the same XWayland server.
 These probes do not check
 browser/video pixels, smooth presentation, or general implicit/explicit
 synchronization correctness across drivers.
