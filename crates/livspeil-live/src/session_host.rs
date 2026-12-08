@@ -746,6 +746,14 @@ impl Drop for State {
 }
 
 impl State {
+    /// Re-arm the hardware cursor after the Floor has reset the DRM plane
+    /// during a VT/seat resume. The Floor deliberately hides its cursor
+    /// until it receives a fresh position; returning `Some(None)` makes the
+    /// next `move_cursor` call send the current logical pointer position.
+    fn cursor_state_after_resume(hardware_pointer: bool) -> Option<Option<(i32, i32)>> {
+        hardware_pointer.then_some(None)
+    }
+
     /// Tell the Floor where the pointer is, when the cursor plane shows
     /// it and it moved (hidden while an app locks it).
     fn move_cursor(&mut self, app: &App, sender: &livspeil_floor::session::SessionSender) {
@@ -927,6 +935,10 @@ impl State {
                     *cursor = None;
                 } else if matches!(&message, FromSession::Resumed) {
                     tracing::info!(session_id, "session host resumed");
+                    // Floor reset the kernel cursor plane while the seat was
+                    // inactive. Re-arm the host-side state so the pointer
+                    // is sent again before the first resumed frame.
+                    *cursor = Self::cursor_state_after_resume(live.read(app).hardware_pointer());
                 }
                 if let Some(presented_at) = shown_at {
                     input_latency.record_until(pending_inputs, presented_at);
@@ -1113,5 +1125,22 @@ mod tests {
         signal.record_failure("device lost".to_owned());
         signal.record_failure("poll failed".to_owned());
         assert_eq!(signal.error.as_deref(), Some("device lost"));
+    }
+
+    #[test]
+    fn resume_rearms_only_a_real_hardware_cursor() {
+        // Keep this invariant at the host/Floor boundary: software cursors
+        // must not send CursorAt messages, while hardware cursors must send
+        // one fresh position after the kernel plane was reset.
+        assert_eq!(
+            State::cursor_state_after_resume(true),
+            Some(None),
+            "hardware cursor must be sent again after resume"
+        );
+        assert_eq!(
+            State::cursor_state_after_resume(false),
+            None,
+            "software cursor must remain host-rendered"
+        );
     }
 }
