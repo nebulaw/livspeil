@@ -8,7 +8,7 @@
 
 use std::fs::{File, OpenOptions};
 
-use livspeil_gpu_interop::{ARGB8888, Dmabuf, MOD_LINEAR, dmabuf_support, import};
+use livspeil_gpu_interop::{ARGB8888, Dmabuf, MOD_LINEAR, dev_minor, dmabuf_support, import};
 
 /// A Vulkan adapter and a device made with the DMA-BUF feature, or `None`.
 fn device() -> Option<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
@@ -41,7 +41,7 @@ fn device() -> Option<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
 
 /// The render node `dev` as a file GBM can open.
 fn render_node(dev: u64) -> Option<File> {
-    let minor = (dev & 0xff) | ((dev >> 12) & 0xffff_ff00);
+    let minor = dev_minor(dev);
     OpenOptions::new()
         .read(true)
         .write(true)

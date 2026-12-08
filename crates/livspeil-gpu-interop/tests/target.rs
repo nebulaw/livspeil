@@ -12,7 +12,7 @@
 use std::fs::{File, OpenOptions};
 
 use livspeil_gpu_interop::{
-    ARGB8888, Dmabuf, ImportError, Layout, MOD_LINEAR, XRGB8888, dmabuf_support, import,
+    ARGB8888, Dmabuf, ImportError, Layout, MOD_LINEAR, XRGB8888, dev_minor, dmabuf_support, import,
     import_target,
 };
 
@@ -47,7 +47,7 @@ fn device() -> Option<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
 
 /// GBM on the render node `dev`, or `None` (said).
 fn gbm_on(dev: u64) -> Option<gbm::Device<File>> {
-    let minor = (dev & 0xff) | ((dev >> 12) & 0xffff_ff00);
+    let minor = dev_minor(dev);
     let Ok(node) = OpenOptions::new()
         .read(true)
         .write(true)

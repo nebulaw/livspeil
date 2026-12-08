@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use livspeil_floor::server::DmabufPlane;
 use livspeil_floor::session::{Frame, FromSession, Screen, ToSession};
-use livspeil_gpu_interop::{Dmabuf, dmabuf_support, import};
+use livspeil_gpu_interop::{Dmabuf, dev_minor, dmabuf_support, import};
 use livspeil_live::session::{SessionScreen, Shown, targets};
 use livspeil_ui_core::Scene;
 use livspeil_ui_host_winit::{PaintRenderer, SceneRenderer, wgpu};
@@ -69,7 +69,7 @@ impl Fx {
         .ok()?;
         let support = dmabuf_support(&adapter, &device)?;
         let dev = support.render_node;
-        let minor = (dev & 0xff) | ((dev >> 12) & 0xffff_ff00);
+        let minor = dev_minor(dev);
         let Ok(node) = OpenOptions::new()
             .read(true)
             .write(true)
@@ -260,7 +260,7 @@ fn t20_live_says_what_it_draws_into() {
     };
     let _ = &fx.gbm;
     // Render nodes have minors from 128.
-    let minor = (render_node & 0xff) | ((render_node >> 12) & 0xffff_ff00);
+    let minor = dev_minor(render_node);
     assert!(minor >= 128, "a render node, got minor {minor}");
     assert!(layouts.contains(&(fx.format, fx.modifier)));
 }

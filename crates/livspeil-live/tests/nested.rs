@@ -15,6 +15,7 @@ use std::{
 
 use livspeil_desk::{Command, Desktop, Launch, Rect, Surface, SurfaceId};
 use livspeil_floor::testclient::{ClientConfig, TestClient};
+use livspeil_gpu_interop::dev_minor;
 use livspeil_live::nested::Nested;
 use livspeil_live::nested::server::{ServerOptions, ToFloor, WindowId};
 use livspeil_live::{Blank, Live, Mounted, TITLE_BAR, mount};
@@ -686,7 +687,7 @@ fn gpu() -> Option<(
 /// Open the render node reported by Vulkan. Render-node minors are assigned
 /// dynamically; `renderD128` is only the common first-node case.
 fn render_node(dev: u64) -> Option<File> {
-    let minor = (dev & 0xff) | ((dev >> 12) & 0xffff_ff00);
+    let minor = dev_minor(dev);
     OpenOptions::new()
         .read(true)
         .write(true)

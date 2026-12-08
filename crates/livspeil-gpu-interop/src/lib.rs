@@ -78,6 +78,16 @@ pub const fn makedev(major: u64, minor: u64) -> u64 {
         | (minor & 0x0000_00ff)
 }
 
+/// Return the Linux minor component from a `dev_t` made with [`makedev`].
+///
+/// DRM render nodes use this component in their path (`renderD128`,
+/// `renderD129`, ...). The kernel may assign a different minor on each boot,
+/// so callers must not assume that `renderD128` is the active node.
+#[must_use]
+pub const fn dev_minor(dev: u64) -> u64 {
+    (dev & 0xff) | ((dev >> 12) & 0xffff_ff00)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,6 +103,8 @@ mod tests {
         assert_eq!(makedev(226, 128), (226 << 8) | 128);
         // High bits of each go above: 0x12_000 << 32, 0x345 << 8,
         // 0x678_00 << 12, 0x90.
-        assert_eq!(makedev(0x1_2345, 0x6_7890), 0x0001_2000_6783_4590);
+        let dev = makedev(0x1_2345, 0x6_7890);
+        assert_eq!(dev, 0x0001_2000_6783_4590);
+        assert_eq!(dev_minor(dev), 0x6_7890);
     }
 }
