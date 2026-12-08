@@ -218,8 +218,14 @@ pub fn recents_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
 fn read_recents(path: &Path) -> Option<Vec<String>> {
     use std::io::Read;
     let file = std::fs::File::open(path).ok()?;
-    let mut text = String::new();
-    file.take(MAX_RECENTS_FILE).read_to_string(&mut text).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_RECENTS_FILE + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_RECENTS_FILE {
+        return None;
+    }
+    let text = String::from_utf8(bytes).ok()?;
     let table: toml::Table = text.parse().ok()?;
     let list = table.get("recent")?.as_array()?;
     let mut ids: Vec<String> = Vec::new();
@@ -604,6 +610,12 @@ mod tests {
             r.note("b.desktop");
             assert_eq!(Recents::load(path.clone()).ids()[0], "b.desktop");
         }
+        let oversized = format!(
+            "recent = [\"x.desktop\"]\n{}",
+            " ".repeat(MAX_RECENTS_FILE as usize)
+        );
+        std::fs::write(&path, oversized).unwrap();
+        assert!(Recents::load(path.clone()).ids().is_empty());
         // A stale legacy staging file must not be reused or overwritten.
         let legacy_tmp = path.with_extension("toml.tmp");
         std::fs::write(&legacy_tmp, "stale").unwrap();
