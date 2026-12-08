@@ -64,6 +64,7 @@ use crate::pictures::Direct;
 use crate::pointer;
 use crate::seat::{Acceleration, Pointer, SeatOptions, Vrr};
 use crate::session::{SessionScreen, targets};
+use crate::session_environment::SessionEnvironment;
 use crate::session_gpu::SessionGpu;
 use crate::session_input::SessionInput;
 
@@ -619,6 +620,11 @@ pub fn run<R: SceneRenderer>(
     let (mut nested, _children) = serve(&app, mounted, server, spawn, move || {
         let _ = app_wake.send(());
     })?;
+    let socket = nested
+        .socket_name()
+        .ok_or("the session Wayland server has no socket")?
+        .to_owned();
+    let mut session_environment = SessionEnvironment::start(&socket);
     let mut pictures = nested.pictures();
     let sender = output.sender();
     // How the mice and touchpads behave (`seat.toml`).
@@ -717,6 +723,7 @@ pub fn run<R: SceneRenderer>(
         }
         st.move_cursor(&app, &sender);
         nested.pump(&mut app);
+        session_environment.set_xwayland_display(nested.xdisplay().get());
         pictures.maintain();
         if live.read(&app).quit_requested() {
             // Back to the console: the seat and the apps go as this

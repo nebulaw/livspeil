@@ -65,6 +65,8 @@ pub mod seat;
 #[cfg(target_os = "linux")]
 pub mod session;
 #[cfg(target_os = "linux")]
+mod session_environment;
+#[cfg(target_os = "linux")]
 pub mod session_gpu;
 #[cfg(target_os = "linux")]
 pub mod session_host;
