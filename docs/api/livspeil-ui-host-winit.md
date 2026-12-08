@@ -534,6 +534,10 @@ pub trait SurfaceSource {
     fn needs(&self) -> DeviceNeeds;
     /// A device was made.
     fn attach(&mut self, gpu: &SurfaceGpu<'_>);
+    /// Begin the host GPU frame.
+    fn begin_frame(&mut self);
+    /// Finish the host GPU frame.
+    fn end_frame(&mut self);
     /// Reclaim resources for surfaces that disappeared even when no visible surface is rendered in this frame.
     fn maintain(&mut self);
     /// The picture of `request`, rendered now if it is out of date, or `None` to leave the placeholder.

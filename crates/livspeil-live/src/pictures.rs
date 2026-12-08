@@ -36,7 +36,9 @@ use livspeil_floor::server::{
     Area, DmabufPlane, FloorSender, GpuBuffer, Picture, SurfaceContent, SurfaceFrame,
     SurfaceLayout, SurfacePartId, ToFloor, WindowId,
 };
-use livspeil_gpu_interop::{Dmabuf, dmabuf_support, import};
+use livspeil_gpu_interop::{
+    Dmabuf, ExternalSampledUse, SyncError, acquire_sampled, dmabuf_support, import, release_sampled,
+};
 use livspeil_ui_core::App;
 use livspeil_ui_host_winit::wgpu;
 use livspeil_ui_host_winit::{
@@ -944,6 +946,7 @@ struct Imported {
 struct SnapshotRequest {
     window: WindowId,
     part: SurfacePartId,
+    id: u64,
     source: wgpu::Texture,
     format: wgpu::TextureFormat,
     source_size: (u32, u32),
@@ -994,6 +997,7 @@ enum CompositionError {
     ComposerUnavailable,
     GpuContentInShmPath,
     InvalidDimensions,
+    ExternalSync,
 }
 
 /// The GPU buffers the screen holds (shown as they are, or about to
@@ -1081,8 +1085,13 @@ pub struct Pictures {
     imported: HashMap<u64, Imported>,
     /// GPU buffers destroyed by their clients but still shown.
     forgotten: HashSet<u64>,
+    /// Buffers whose external ownership handoff failed. They remain retained
+    /// until the device is rebuilt rather than being returned unsafely.
+    sync_blocked: HashSet<u64>,
     /// GPU buffers that failed to import (said once).
     refused: HashSet<u64>,
+    /// Imported client images acquired for the current host GPU frame.
+    sampled: HashSet<u64>,
     /// GPU buffers the screen holds, and those it would not show.
     screen: ScreenHolds,
     /// GPU buffers ever offered to the screen.
@@ -1132,7 +1141,9 @@ impl Pictures {
             cached_parts: HashMap::new(),
             imported: HashMap::new(),
             forgotten: HashSet::new(),
+            sync_blocked: HashSet::new(),
             refused: HashSet::new(),
+            sampled: HashSet::new(),
             screen: ScreenHolds::default(),
             offered: HashSet::new(),
             gone_scanouts: Vec::new(),
@@ -1473,6 +1484,7 @@ impl Pictures {
         let SnapshotRequest {
             window,
             part,
+            id,
             source,
             format,
             source_size,
@@ -1536,6 +1548,15 @@ impl Pictures {
             texture.opaque = opaque;
         }
         let destination = &self.part_textures.get(&key)?.texture;
+        let acquire = match acquire_sampled(&device, &source, ExternalSampledUse::Transfer) {
+            Ok(command) => command,
+            Err(error) => {
+                self.sync_blocked.insert(id);
+                tracing::error!(id, %error, "cannot acquire imported DMA-BUF for snapshot");
+                return None;
+            }
+        };
+        queue.submit([acquire]);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("surface DMA-BUF snapshot"),
         });
@@ -1554,6 +1575,15 @@ impl Pictures {
             },
         );
         queue.submit([encoder.finish()]);
+        let release = match release_sampled(&device, &source, ExternalSampledUse::Transfer) {
+            Ok(command) => command,
+            Err(error) => {
+                self.sync_blocked.insert(id);
+                tracing::error!(id, %error, "cannot release imported DMA-BUF after snapshot");
+                return None;
+            }
+        };
+        queue.submit([release]);
         self.add_gpu_snapshot_bytes(rgba_bytes(source_size));
         Some(CachedPart::Snapshot {
             source_size,
@@ -1607,6 +1637,7 @@ impl Pictures {
             return Err(CompositionError::InvalidDimensions);
         }
         let mut layers = Vec::with_capacity(frame.parts.len());
+        let mut sampled = HashSet::new();
         let mut shm_parts = self
             .store
             .borrow()
@@ -1647,6 +1678,7 @@ impl Pictures {
                     self.snapshot_part(SnapshotRequest {
                         window,
                         part: part.id,
+                        id,
                         source,
                         format,
                         source_size: buffer.size,
@@ -1665,6 +1697,9 @@ impl Pictures {
             };
             let (view, _, uv) = cached_part_source(self, window, part.id, cached)
                 .ok_or(CompositionError::MissingPart)?;
+            if let CachedPart::Dmabuf { id, .. } = cached {
+                sampled.insert(id);
+            }
             next.insert((window, part.id), cached);
             let x = f64::from(part.offset.0) * f64::from(target_size.0) / f64::from(logical.0);
             let y = f64::from(part.offset.1) * f64::from(target_size.1) / f64::from(logical.1);
@@ -1693,6 +1728,11 @@ impl Pictures {
                 uv,
                 opaque: cached_part_geometry(cached).2,
             });
+        }
+        for id in sampled {
+            if !self.prepare_sampled(id) {
+                return Err(CompositionError::ExternalSync);
+            }
         }
         let target_texture = {
             let (target, _) = self
@@ -1794,6 +1834,59 @@ impl Pictures {
         store.counts.resident_texture_bytes = bytes;
         store.counts.peak_resident_texture_bytes =
             store.counts.peak_resident_texture_bytes.max(bytes);
+    }
+
+    /// Acquire an imported image before a host render or compositor pass
+    /// samples it. The image remains acquired until [`Self::end_frame`].
+    fn prepare_sampled(&mut self, id: u64) -> bool {
+        if self.sampled.contains(&id) {
+            return true;
+        }
+        let Some((device, queue)) = self.gpu.clone() else {
+            return false;
+        };
+        let Some(imported) = self.imported.get(&id) else {
+            return false;
+        };
+        let Ok(command) = acquire_sampled(&device, &imported.texture, ExternalSampledUse::Fragment)
+        else {
+            self.sync_blocked.insert(id);
+            tracing::error!(id, "cannot acquire imported DMA-BUF for sampling");
+            return false;
+        };
+        queue.submit([command]);
+        self.sampled.insert(id);
+        true
+    }
+
+    /// Release every image acquired for the host frame after the renderer has
+    /// submitted its reads. Queue ordering keeps the foreign handoff after
+    /// all scene commands, while the next client release callback is ordered
+    /// after this submission.
+    fn release_sampled_frame(&mut self) {
+        let Some((device, queue)) = self.gpu.clone() else {
+            self.sampled.clear();
+            return;
+        };
+        let mut ids: Vec<_> = self.sampled.drain().collect();
+        ids.sort_unstable();
+        let commands: Vec<_> = ids
+            .into_iter()
+            .filter_map(|id| {
+                let imported = self.imported.get(&id)?;
+                match release_sampled(&device, &imported.texture, ExternalSampledUse::Fragment) {
+                    Ok(command) => Some(command),
+                    Err(error) => {
+                        self.sync_blocked.insert(id);
+                        tracing::error!(id, %error, "cannot release imported DMA-BUF after sampling");
+                        None
+                    }
+                }
+            })
+            .collect();
+        if !commands.is_empty() {
+            queue.submit(commands);
+        }
     }
 }
 
@@ -2058,6 +2151,9 @@ impl Pictures {
     /// drew it, a copy from it) is done; let go of its texture if its
     /// client destroyed it.
     fn release_after_gpu(&mut self, id: u64, upto: u64) {
+        if self.sync_blocked.contains(&id) {
+            return;
+        }
         if self.screen.keep(id, upto) {
             // The screen shows it as it is: once it lets go.
             return;
@@ -2078,6 +2174,9 @@ impl Pictures {
             return None;
         };
         let id = buffer.id;
+        if self.sync_blocked.contains(&id) {
+            return None;
+        }
         if self.imported.contains_key(&id) {
             return Some(id);
         }
@@ -2158,8 +2257,14 @@ impl Pictures {
             self.store.borrow_mut().showing.insert(window, (id, commit));
             self.textures.remove(&window);
         } else {
-            self.copy(window, id, buffer.crop, &device, &queue);
-            self.release_after_gpu(id, commit);
+            match self.copy(window, id, buffer.crop, &device, &queue) {
+                Ok(()) => self.release_after_gpu(id, commit),
+                Err(error) => {
+                    self.sync_blocked.insert(id);
+                    self.store.borrow_mut().showing.insert(window, (id, commit));
+                    tracing::error!(id, %error, "cannot synchronize cropped imported DMA-BUF");
+                }
+            }
         }
         if let Some((old, old_commit)) = before
             && old != id
@@ -2176,9 +2281,9 @@ impl Pictures {
         crop: Area,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-    ) {
+    ) -> Result<(), SyncError> {
         let Some(source) = self.imported.get(&id) else {
-            return;
+            return Ok(());
         };
         let (texture, format, opaque) = (
             source.texture.clone(),
@@ -2186,9 +2291,11 @@ impl Pictures {
             source.opaque,
         );
         let Some((t, _)) = self.window_texture(window, (crop.width, crop.height), format) else {
-            return;
+            return Ok(());
         };
         t.opaque = opaque;
+        let acquire = acquire_sampled(device, &texture, ExternalSampledUse::Transfer)?;
+        queue.submit([acquire]);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("window part"),
         });
@@ -2211,6 +2318,9 @@ impl Pictures {
             },
         );
         queue.submit([encoder.finish()]);
+        let release = release_sampled(device, &texture, ExternalSampledUse::Transfer)?;
+        queue.submit([release]);
+        Ok(())
     }
 }
 
@@ -2231,6 +2341,8 @@ impl SurfaceSource for Pictures {
         self.part_textures.clear();
         self.imported.clear();
         self.forgotten.clear();
+        self.sampled.clear();
+        self.sync_blocked.clear();
         let mut store = self.store.borrow_mut();
         store.counts.gpu_timing_supported = gpu_timing_supported;
         store.queue = Some(gpu.queue.clone());
@@ -2269,6 +2381,16 @@ impl SurfaceSource for Pictures {
         store.resend_all();
         drop(store);
         self.refresh_resident_storage();
+    }
+
+    fn begin_frame(&mut self) {
+        if !self.sampled.is_empty() {
+            tracing::warn!(
+                count = self.sampled.len(),
+                "discarding stale sampled DMA-BUF leases"
+            );
+            self.release_sampled_frame();
+        }
     }
 
     fn picture(&mut self, _app: &mut App, request: SurfaceRequest) -> Option<SurfaceTexture> {
@@ -2389,16 +2511,25 @@ impl SurfaceSource for Pictures {
         }
         self.refresh_resident_storage();
         let shown = self.store.borrow().shows_gpu(window);
-        if let Some(i) = shown.and_then(|id| self.imported.get(&id)) {
-            return Some(SurfaceTexture {
-                view: i.view.clone(),
-                opaque: i.opaque,
-            });
+        if let Some(id) = shown {
+            if !self.prepare_sampled(id) {
+                return None;
+            }
+            if let Some(i) = self.imported.get(&id) {
+                return Some(SurfaceTexture {
+                    view: i.view.clone(),
+                    opaque: i.opaque,
+                });
+            }
         }
         self.textures.get(&window).map(|t| SurfaceTexture {
             view: t.view.clone(),
             opaque: t.opaque,
         })
+    }
+
+    fn end_frame(&mut self) {
+        self.release_sampled_frame();
     }
 
     fn maintain(&mut self) {

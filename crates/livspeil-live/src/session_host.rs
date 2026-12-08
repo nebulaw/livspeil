@@ -815,8 +815,9 @@ pub fn run<R: SceneRenderer>(
         }
         let output_damage = physical_damage(&damage, st.scale, screen.size());
         let mut presented_windows = Vec::new();
-        let drawn = screen
-            .render_damaged(&gpu.context.queue, st.scale, output_damage, |target| {
+        pictures.begin_frame();
+        let drawn_result =
+            screen.render_damaged(&gpu.context.queue, st.scale, output_damage, |target| {
                 let mut source = |request| {
                     let picture = pictures.picture(&mut app, request);
                     let window = WindowId(request.id);
@@ -835,8 +836,9 @@ pub fn run<R: SceneRenderer>(
                 renderer
                     .render_damaged(&gpu.context, target, &frame.scene, &mut source, &damage)
                     .map_err(|e| e.to_string())
-            })
-            .map_err(|e| format!("session frame failed: {e}"))?;
+            });
+        pictures.end_frame();
+        let drawn = drawn_result.map_err(|e| format!("session frame failed: {e}"))?;
         if let Some(slot) = drawn.and_then(|b| st.drawn_at.get_mut(b)) {
             *slot = Some(now);
         }

@@ -44,6 +44,15 @@ pub struct DmabufSupport {
     pub targets: Vec<Layout>,
 }
 
+/// The GPU operation that consumes an imported client image before it is returned to the foreign queue family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExternalSampledUse {
+    /// A fragment shader reads the image while composing the desktop.
+    Fragment,
+    /// A transfer command reads the image while taking a compositor-owned snapshot or cropped copy.
+    Transfer,
+}
+
 /// The Vulkan layout state that an external session target has at the ownership boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExternalTargetState {
@@ -99,6 +108,13 @@ pub enum SyncError {
 }
 // impl Display, Error
 
+/// Record acquisition of a client image from the foreign queue family.
+pub fn acquire_sampled(
+    device: &wgpu::Device,
+    texture: &wgpu::Texture,
+    usage: ExternalSampledUse,
+) -> Result<wgpu::CommandBuffer, SyncError>;
+
 /// Record acquisition of a scanout image from the foreign queue family.
 pub fn acquire_target(
     device: &wgpu::Device,
@@ -120,6 +136,13 @@ pub fn import_target(
     device: &wgpu::Device,
     buffer: Dmabuf,
 ) -> Result<wgpu::Texture, ImportError>;
+
+/// Record release of a client image to the foreign queue family.
+pub fn release_sampled(
+    device: &wgpu::Device,
+    texture: &wgpu::Texture,
+    usage: ExternalSampledUse,
+) -> Result<wgpu::CommandBuffer, SyncError>;
 
 /// Record release of a rendered scanout image to the foreign queue family.
 pub fn release_target(
