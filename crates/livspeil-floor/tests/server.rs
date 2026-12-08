@@ -1911,6 +1911,91 @@ fn n05_c_disconnect_reclaims_a_held_dmabuf_subsurface_frame() {
 }
 
 #[test]
+fn n05_d_disconnect_reclaims_a_held_gpu_tree_and_keeps_server_alive() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.show(window, 1);
+
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    let child_plane = file(480 * 300 * 4);
+    let child_buffer = fx
+        .client
+        .dmabuf_buffer(&qh, child_plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("child dmabuf buffer");
+    let root_plane = file(480 * 300 * 4);
+    let root_buffer = fx
+        .client
+        .dmabuf_buffer(&qh, root_plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("root dmabuf buffer");
+    fx.client.attach_to(&child, &child_buffer, 480, 300);
+    fx.client.attach(&root_buffer, 480, 300);
+    let held = fx.take_frame(window);
+    assert_eq!(held.parts.len(), 2);
+    assert!(
+        held.parts
+            .iter()
+            .all(|part| matches!(part.content, SurfaceContent::Buffer(_)))
+    );
+
+    let Fx {
+        client,
+        queue,
+        mut log,
+        rx,
+        server,
+        ..
+    } = fx;
+    drop(queue);
+    drop(client);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline
+        && !log
+            .iter()
+            .any(|message| matches!(message, FromFloor::Disconnected(_)))
+    {
+        if let Ok(message) = rx.recv_timeout(Duration::from_millis(50)) {
+            log.push(message);
+        }
+    }
+    assert!(
+        log.iter()
+            .any(|message| matches!(message, FromFloor::Closed(id) if *id == window)),
+        "the held GPU tree window did not close: {log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|message| matches!(message, FromFloor::Disconnected(_))),
+        "the held GPU tree client did not disconnect: {log:?}"
+    );
+
+    // Reclaiming both complete-frame GPU leases must not terminate the
+    // protocol server or poison its global hold ledger.
+    let (mut next, mut next_queue) = client_of(&server, ClientConfig::default());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut opened = false;
+    while Instant::now() < deadline && !opened {
+        next_queue
+            .roundtrip(&mut next)
+            .expect("next client roundtrip");
+        while let Ok(message) = rx.try_recv() {
+            opened |= matches!(message, FromFloor::Opened { .. });
+        }
+    }
+    assert!(
+        opened,
+        "server did not accept a client after GPU-tree disconnect"
+    );
+    drop(next_queue);
+    drop(next);
+    drop(server);
+}
+
+#[test]
 fn n06_a_frame_done_answers_the_frame_callback() {
     let mut fx = fx();
     let window = fx.opened();
