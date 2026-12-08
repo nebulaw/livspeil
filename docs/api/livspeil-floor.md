@@ -187,6 +187,13 @@ pub struct BackendError(pub String);
 /// Wrap an error with what was being attempted.
 pub fn ctx(what: &str, err: impl std::fmt::Display) -> BackendError;
 
+/// Give a nested client only the compositor-owned session identity.
+pub fn configure_client_environment(
+    command: &mut Command,
+    socket_name: &str,
+    x11_display: Option<u32>,
+);
+
 /// Create the listening socket and the display dispatch source.
 pub fn insert_wayland_sources(
     handle: &LoopHandle<'_, Data>,
