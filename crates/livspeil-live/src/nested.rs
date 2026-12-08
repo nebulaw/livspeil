@@ -39,9 +39,12 @@ use std::rc::Rc;
 use std::sync::mpsc::Receiver;
 
 use livspeil_desk::{ClientId, Launch, Refused, Reply, Request, Size, SurfaceId, limits};
-use livspeil_floor::server::{
-    ClientKey, Constraint, Edges, FloorSender, FromFloor, Mods, Server, ServerError, ServerOptions,
-    ToFloor, WindowId,
+use livspeil_floor::{
+    common::configure_client_environment,
+    server::{
+        ClientKey, Constraint, Edges, FloorSender, FromFloor, Mods, Server, ServerError,
+        ServerOptions, ToFloor, WindowId,
+    },
 };
 use livspeil_ui_core::{
     App, Element, EventCx, GrabEvent, KeyEvent, Model, Modifiers, MouseButton, PointerEvent,
@@ -124,25 +127,6 @@ impl LaunchGate {
 #[derive(Debug, Default)]
 struct Running(Vec<std::process::Child>);
 
-const CURRENT_DESKTOP: &str = "Livspeil";
-const SESSION_DESKTOP: &str = "livspeil";
-
-/// Give a child the client-side desktop environment without leaking the
-/// compositor that hosts Livspeil. Keeping this policy in one place makes
-/// shell and argv launches behave identically.
-fn client_environment(command: &mut std::process::Command, socket: &str, display: Option<u32>) {
-    command
-        .env("WAYLAND_DISPLAY", socket)
-        .env("XDG_SESSION_TYPE", "wayland")
-        .env("XDG_CURRENT_DESKTOP", CURRENT_DESKTOP)
-        .env("XDG_SESSION_DESKTOP", SESSION_DESKTOP)
-        .env_remove("WAYLAND_SOCKET")
-        .env_remove("DISPLAY");
-    if let Some(display) = display {
-        command.env("DISPLAY", format!(":{display}"));
-    }
-}
-
 impl Children {
     /// Start `cmd` through `sh -c` as a client of the socket `socket`:
     /// `WAYLAND_DISPLAY` is set to it, and the parent's display
@@ -164,7 +148,7 @@ impl Children {
         display: Option<u32>,
     ) -> std::io::Result<()> {
         let mut command = shell_command(cmd);
-        client_environment(&mut command, socket, display);
+        configure_client_environment(&mut command, socket, display);
         let child = command.spawn()?;
         self.0.borrow_mut().0.push(child);
         Ok(())
@@ -198,7 +182,7 @@ impl Children {
         running.retain_mut(|c| !matches!(c.try_wait(), Ok(Some(_))));
         let mut command = std::process::Command::new(program);
         command.args(args).stdin(std::process::Stdio::null());
-        client_environment(&mut command, socket, display);
+        configure_client_environment(&mut command, socket, display);
         let child = command.spawn()?;
         running.push(child);
         Ok(())
@@ -1094,7 +1078,8 @@ mod tests {
     use std::ffi::OsStr;
     use std::process::Command;
 
-    use super::{client_environment, shell_command};
+    use super::shell_command;
+    use livspeil_floor::common::configure_client_environment;
 
     fn env(command: &Command, name: &str) -> Option<String> {
         command
@@ -1112,7 +1097,7 @@ mod tests {
             .env("WAYLAND_SOCKET", "outer.sock")
             .env("XDG_SESSION_TYPE", "x11");
 
-        client_environment(&mut command, "wayland-42", None);
+        configure_client_environment(&mut command, "wayland-42", None);
 
         assert_eq!(
             env(&command, "WAYLAND_DISPLAY").as_deref(),
@@ -1133,7 +1118,7 @@ mod tests {
         assert_eq!(env(&command, "WAYLAND_SOCKET"), None);
         assert_eq!(env(&command, "DISPLAY"), None);
 
-        client_environment(&mut command, "wayland-42", Some(7));
+        configure_client_environment(&mut command, "wayland-42", Some(7));
         assert_eq!(env(&command, "DISPLAY").as_deref(), Some(":7"));
     }
 
