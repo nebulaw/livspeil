@@ -149,6 +149,12 @@ pub struct WindowId(pub u64);
 pub struct PresentedWindow {
     /// The Floor window.
     pub window: WindowId,
+    /// The server-issued content generation shown for this window.
+    ///
+    /// This is the identity captured at the client commit boundary. It is
+    /// not a best-effort "latest window" marker: the session host must echo
+    /// the generation that was included in the physical output submission.
+    pub generation: u64,
     /// Whether the client buffer reached the scanout plane without being
     /// sampled by Live's compositor.
     pub zero_copy: bool,
@@ -201,6 +207,8 @@ pub enum FromFloor {
     Picture {
         /// The window.
         window: WindowId,
+        /// The server-issued content generation.
+        generation: u64,
         /// The picture.
         picture: Picture,
     },
@@ -220,6 +228,8 @@ pub enum FromFloor {
     Buffer {
         /// The window.
         window: WindowId,
+        /// The server-issued content generation for this commit.
+        generation: u64,
         /// The buffer.
         buffer: GpuBuffer,
     },

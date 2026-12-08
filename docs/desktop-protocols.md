@@ -66,9 +66,11 @@ The Floor currently serves or uses these Wayland protocols:
   and modifiers, and `linux-drm-syncobj-v1` when the render node supports
   the required synchronization path.
 - Presentation timing: neither nested nor session mode currently advertises
-  `wp_presentation`. The session implementation is gated until feedback can
-  identify the exact client content in each physical output frame, including
-  retained content, pause/resume and direct scanout.
+  `wp_presentation`. The internal path now carries one server-issued content
+  generation from the Floor commit snapshot through Live's retained content
+  and output submission to the session driver's `Shown` event. Advertisement
+  remains gated until the delayed-submission, failure, pause/resume,
+  direct-scanout and real-client acceptance matrix is complete.
 
 The Floor validates client-owned buffers, reads shared-memory damage safely,
 and sends windows, pictures, input and lifecycle events to Live through the
@@ -124,8 +126,10 @@ xwayland_shell_v1 xwayland
 ```
 
 `wp_presentation` v2 is implemented behind `ServerOptions::presentation`,
-which the current session and nested hosts leave disabled. It is absent from
-this nested/headless global block and from the current session globals.
+which the current session and nested hosts leave disabled. Content generations
+are now explicit in the Floor/Live boundary and output reports, but the global
+is absent from this nested/headless block and from the current session globals
+until the physical acceptance gate is complete.
 
 What remains missing or partial, and what it breaks
 (Seen: observed on the owner's seat; Expected: from how the toolkit
@@ -137,7 +141,7 @@ draws, not seen here yet):
 | Popups (`xdg_popup`) | Configured, tracked under the parent toplevel, emitted in surface frames, and given serial/client-validated compositor grabs; placement and rendering bounds remain partial | Root-sized composition can clip menus outside the parent; popup-tree callbacks and nested ancestry need review (board S05/T02) | Popup input and edge-of-output placement need real GTK/Qt/browser acceptance. X11 menus use override-redirect overlays |
 | Input methods (`zwp_text_input_v3`) | Not advertised | No IME: Chinese, Japanese, Korean input | GTK, Qt, Firefox |
 | Drag and drop between apps | Not served | Dropping files or text from one app on another | All |
-| Presentation timing (`wp_presentation`) | Not advertised in either mode while exact frame attribution is incomplete | Clients use their own frame timing; session DRM vblank statistics remain available to Livspeil | Video players, games |
+| Presentation timing (`wp_presentation`) | Not advertised in either mode; internal content-generation attribution is implemented and gated on adversarial/physical acceptance | Clients use their own frame timing; session DRM vblank statistics remain available to Livspeil | Video players, games |
 | FIFO scheduling (`wp_fifo_v1`) | Served through the managed `wp_fifo_manager_v1`; barriers release after Floor/Live frame consumption, before physical presentation | Clients can order commits without assuming display timing; physical presentation feedback is still separate | Video players, games, GTK/Qt render loops |
 | Idle inhibit (`zwp_idle_inhibit_manager_v1`) | Not advertised | Nothing yet (Live never blanks the screen) | Video players |
 | Cursor shapes, apps' own cursors | Not shown (hub: not needed) | Apps cannot change the pointer's shape | All |
