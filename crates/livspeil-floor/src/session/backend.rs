@@ -1481,7 +1481,7 @@ fn vblank_of(vblank: Option<&DrmEventMetadata>) -> (u32, Option<std::time::Durat
 #[cfg(test)]
 mod tests {
     use super::{
-        Frame, MAX_RETIRED_SCREENS, MAX_SCANOUT_BUFFERS, SeatEpoch, Step, cursor_position,
+        Flips, Frame, MAX_RETIRED_SCREENS, MAX_SCANOUT_BUFFERS, SeatEpoch, Step, cursor_position,
         freed_frames, retired_over_budget, scanout_count,
     };
 
@@ -1515,6 +1515,64 @@ mod tests {
             returned,
             vec![(42, Frame::Buffer(1)), (42, Frame::Client(99))]
         );
+    }
+
+    #[test]
+    fn terminal_recovery_returns_current_and_retired_frames_once() {
+        // A fatal DRM, session or hotplug callback uses the same pause
+        // transition as a terminal output failure. Exercise both the live
+        // screen and a generation waiting for replacement so the backend
+        // cannot strand ownership behind either serial.
+        let mut current = Flips::new(3);
+        current.present(0).expect("current buffer is live");
+        assert_eq!(current.flipped(), vec![Step::Shown(0)]);
+        assert_eq!(
+            current.present_client(7),
+            vec![Step::FlipClient {
+                id: 7,
+                modeset: false,
+            }]
+        );
+        assert_eq!(current.present(1), Ok(Vec::new()));
+
+        let mut retired = Flips::new(2);
+        retired.present(0).expect("retired buffer is live");
+        assert_eq!(retired.flipped(), vec![Step::Shown(0)]);
+        assert_eq!(
+            retired.present(1),
+            Ok(vec![Step::Flip {
+                buffer: 1,
+                modeset: false,
+                damage: None,
+            }])
+        );
+
+        let mut returned = freed_frames(11, current.pause());
+        returned.extend(freed_frames(10, retired.pause()));
+        returned.sort_by_key(|(serial, frame)| {
+            (
+                *serial,
+                match frame {
+                    Frame::Buffer(buffer) => (0, *buffer),
+                    Frame::Client(id) => (1, usize::try_from(*id).unwrap_or(usize::MAX)),
+                },
+            )
+        });
+        assert_eq!(
+            returned,
+            vec![
+                (10, Frame::Buffer(0)),
+                (10, Frame::Buffer(1)),
+                (11, Frame::Buffer(0)),
+                (11, Frame::Buffer(1)),
+                (11, Frame::Client(7)),
+            ]
+        );
+
+        // Late vblank/error callbacks from either dead output are harmless;
+        // no frame can be returned a second time.
+        assert!(retired.flipped().is_empty());
+        assert!(current.flipped().is_empty());
     }
 
     #[test]

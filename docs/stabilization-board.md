@@ -264,6 +264,10 @@ cases pass.
   covers the session's terminal flip-ledger transition: shown, in-flight,
   queued and client-scanout frames are returned once; late vblank/failure
   callbacks are ignored; a resumed session requires a fresh modeset.
+- `terminal_recovery_returns_current_and_retired_frames_once` combines a
+  current output failure with a retired generation and verifies that every
+  frame is returned under its owning serial exactly once, including after
+  late callbacks from both dead generations.
 - The full 25-case nested suite now passes without the earlier Smithay
   XWayland teardown panic after the owned client was removed from generic
   shutdown; the malformed-buffer case still reports its intentional protocol
