@@ -649,6 +649,14 @@ impl PointerState {
             self.floor.send(ToFloor::PointerLeave);
         }
     }
+
+    /// Force the protocol-side pointer focus to end without a motion event.
+    fn left(&self) {
+        self.claimed.set(false);
+        if self.inside.take().is_some() {
+            self.floor.send(ToFloor::PointerLeave);
+        }
+    }
 }
 
 /// The Floor's modifiers for the host's (Super is `cmd`).
@@ -942,6 +950,10 @@ impl Client for Wayland {
 
     fn pointer_moved(&mut self, before: bool) {
         self.pointer.moved(before);
+    }
+
+    fn pointer_left(&mut self) {
+        self.pointer.left();
     }
 
     fn grab(&mut self, _surface: SurfaceId, event: &GrabEvent) {
