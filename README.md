@@ -43,7 +43,7 @@ Status: **Phase 0 (kernel) and Phase 1 (UI toolkit)**. This repository holds the
 ## Everyday commands
 
 `make` lists shortcuts for the commands used day to day: `make check` (the
-full local gate), `make api`, `make build`, `make nested SPAWN="foot
+full local gate), `make api`, `make build`, `make nested SPAWN="alacritty
 alacritty"`, `make session`, `make test-gpu`, `make probe`, `make goldens CRATE=...`, and
 others. Targets marked (owner) open windows; agents use only the headless
 ones.
