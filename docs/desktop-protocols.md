@@ -186,7 +186,9 @@ Floor:  Gpu -> Screen -> Shown/Free, input, pause/resume
 Live:   Targets -> Present(damage) -> Shutdown
 ```
 
-`Targets` tells the Floor which render-target layouts Live can import.
+`Targets` tells the Floor which render-target layouts Live can import and the
+maximum dimensions reported for each format/modifier pair. The Floor does not
+choose a scanout mode whose dimensions exceed that capability.
 `Screen` lends GBM/DMA-BUF buffers. Live renders into one held buffer and
 sends `Present` only after its GPU work completes, including conservative
 physical-pixel damage when only part of the desktop changed. The Floor turns
