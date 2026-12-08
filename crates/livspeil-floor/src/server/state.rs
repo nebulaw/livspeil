@@ -2831,9 +2831,26 @@ impl ServerState {
     /// advisory here: even a malformed frame must still return any content
     /// it carries, or a client-side bug could strand server-owned buffers.
     fn frame_done_surface(&mut self, window: WindowId, frame: SurfaceFrame) {
-        let callbacks = self
+        // A complete frame is an acknowledgement capability: its generation
+        // is issued exactly once by `emit_surface_frame`. A duplicate or
+        // stale return may still carry an ownership token that the normal
+        // content path can safely reconcile, but it must never fall through
+        // to the legacy callback walk. Otherwise it could complete callbacks
+        // captured by a newer frame.
+        let callbacks = match self
             .surface_frame_callbacks
-            .remove(&(window, frame.generation));
+            .remove(&(window, frame.generation))
+        {
+            Some(callbacks) => Some(callbacks),
+            None => {
+                tracing::warn!(
+                    ?window,
+                    generation = frame.generation,
+                    "floor: stale or duplicate surface frame return"
+                );
+                Some(Vec::new())
+            }
+        };
         if frame.validate().is_err() {
             tracing::warn!(window = ?window, "floor: ignoring invalid returned surface frame");
         }
