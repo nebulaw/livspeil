@@ -441,6 +441,80 @@ fn n02b_p_surface_frame_callbacks_follow_their_generation() {
 }
 
 #[test]
+fn n02b_t_stale_surface_frame_return_cannot_complete_a_newer_callback() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+
+    fx.show(window, 1);
+    let first = fx.take_frame(window);
+    let old_generation = first.generation;
+
+    // Complete the first generation before creating the callback that must
+    // belong to the next one. The explicit synchronization matters here:
+    // `Server::send` is asynchronous and a stale return must be ordered after
+    // the legitimate return it duplicates.
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: first,
+    });
+    for _ in 0..5 {
+        fx.step();
+    }
+    let callbacks_after_first = fx.client.frames_done;
+
+    // The newer callback is captured by the next tree generation while the
+    // first generation is already returned. A stale acknowledgement for the
+    // old generation must not use the compatibility callback walk, which
+    // would otherwise drain the callback that belongs to `second`.
+    fx.client.paint(&qh, (0, 0, 1, 1), |_, _| 80);
+    for _ in 0..5 {
+        fx.step();
+    }
+    let second = fx.take_frame(window);
+    assert_eq!(fx.client.frames_done, callbacks_after_first);
+    assert_ne!(old_generation, second.generation);
+
+    let stale = SurfaceFrame {
+        generation: old_generation,
+        root: second.root,
+        parts: second
+            .parts
+            .iter()
+            .map(|part| SurfacePart {
+                id: part.id,
+                offset: part.offset,
+                layout: part.layout,
+                content: SurfaceContent::Keep,
+            })
+            .collect(),
+    };
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: stale,
+    });
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(
+        fx.client.frames_done, callbacks_after_first,
+        "stale generation completed a newer callback"
+    );
+
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: second,
+    });
+    fx.until(|client| client.frames_done > callbacks_after_first);
+}
+
+#[test]
 fn n02b_r_popup_frame_callback_waits_for_its_tree_generation() {
     let mut fx = fx();
     let window = fx.opened();
