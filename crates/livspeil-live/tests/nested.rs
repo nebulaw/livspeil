@@ -7,8 +7,11 @@
 //! views in a test host (no window, no GPU). Case ids are those of
 //! `docs/desk-test-plan.md`, section N.
 
-use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
+use std::{
+    fs::{File, OpenOptions},
+    os::unix::net::UnixStream,
+};
 
 use livspeil_desk::{Command, Desktop, Launch, Rect, Surface, SurfaceId};
 use livspeil_floor::testclient::{ClientConfig, TestClient};
@@ -645,7 +648,13 @@ fn n35_a_gpu_buffer_replaced_before_any_frame_drew_it_goes_back_at_once() {
 
 /// A Vulkan adapter and device that import DMA-BUFs, with their instance,
 /// or `None` (the GPU test is skipped).
-fn gpu() -> Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
+fn gpu() -> Option<(
+    wgpu::Instance,
+    wgpu::Adapter,
+    wgpu::Device,
+    wgpu::Queue,
+    u64,
+)> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::VULKAN,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -670,7 +679,19 @@ fn gpu() -> Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
         ..wgpu::DeviceDescriptor::default()
     }))
     .ok()?;
-    Some((instance, adapter, device, queue))
+    let render_node = livspeil_gpu_interop::dmabuf_support(&adapter, &device)?.render_node;
+    Some((instance, adapter, device, queue, render_node))
+}
+
+/// Open the render node reported by Vulkan. Render-node minors are assigned
+/// dynamically; `renderD128` is only the common first-node case.
+fn render_node(dev: u64) -> Option<File> {
+    let minor = (dev & 0xff) | ((dev >> 12) & 0xffff_ff00);
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(format!("/dev/dri/renderD{minor}"))
+        .ok()
 }
 
 #[test]
@@ -678,14 +699,10 @@ fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced(
     use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
     use std::os::fd::AsFd;
     const ARGB: u32 = 0x3432_5241;
-    let Some((instance, adapter, device, queue)) = gpu() else {
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
         return;
     };
-    let Ok(node) = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/dri/renderD128")
-    else {
+    let Some(node) = render_node(render_node_dev) else {
         eprintln!("SKIPPING: no render node");
         return;
     };
@@ -828,14 +845,10 @@ fn n38_a_gpu_root_kept_with_a_gpu_child_is_snapshotted_before_release() {
     const ARGB: u32 = 0x3432_5241;
     const ROOT: (u32, u32) = (480, 300);
     const CHILD: (u32, u32) = (120, 80);
-    let Some((instance, adapter, device, queue)) = gpu() else {
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
         return;
     };
-    let Ok(node) = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/dri/renderD128")
-    else {
+    let Some(node) = render_node(render_node_dev) else {
         eprintln!("SKIPPING: no render node");
         return;
     };
@@ -1187,14 +1200,10 @@ fn n37_on_the_gpu_the_last_window_closed_gives_its_buffer_back() {
     use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
     use std::os::fd::AsFd;
     const ARGB: u32 = 0x3432_5241;
-    let Some((instance, adapter, device, queue)) = gpu() else {
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
         return;
     };
-    let Ok(node) = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/dri/renderD128")
-    else {
+    let Some(node) = render_node(render_node_dev) else {
         eprintln!("SKIPPING: no render node");
         return;
     };
