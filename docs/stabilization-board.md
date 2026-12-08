@@ -272,6 +272,10 @@ cases pass.
 - The n38 fixture also rejects direct scanout while its GPU root/child tree is
   active, before either client buffer is returned, and asserts that composing
   the tree retires the previous standalone GPU presentation state.
+- Direct-scanout admission now also preflights the imported image and its
+  display plane before taking a pending GPU buffer; missing or incompatible
+  import state therefore remains available to normal composition. The focused
+  Live unit test covers exact-size, whole, opaque geometry admission.
 - `terminal_pause_releases_every_held_frame_once_and_ignores_late_events`
   covers the session's terminal flip-ledger transition: shown, in-flight,
   queued and client-scanout frames are returned once; late vblank/failure

@@ -914,6 +914,12 @@ fn changed_surface_parts(frame: &SurfaceFrame) -> u64 {
         .unwrap_or(u64::MAX)
 }
 
+fn scanout_geometry_eligible(candidate: &GpuBuffer, size: (u32, u32)) -> bool {
+    candidate.size == size
+        && candidate.crop == Area::whole(candidate.size.0, candidate.size.1)
+        && candidate.opaque
+}
+
 /// A window's texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PartLayout {
@@ -1177,10 +1183,15 @@ impl Pictures {
             // this check happened after `take_gpu`, a failed fallback copy
             // could consume the only client frame that can still be drawn.
             let candidate = store.gpu.get(&window)?;
-            if candidate.size != size
-                || candidate.crop != Area::whole(candidate.size.0, candidate.size.1)
-                || !candidate.opaque
-            {
+            if !scanout_geometry_eligible(candidate, size) {
+                return None;
+            }
+            // Do not consume the pending source until the imported image has
+            // a plane that can actually cross the display boundary. A
+            // failed or incomplete import must remain available to the
+            // normal compositor path instead of becoming an unrenderable
+            // `showing` entry.
+            if !self.screen.holds(candidate.id) && !self.scanout_source_ready(candidate.id, size) {
                 return None;
             }
             // A root-only control frame ends the tree protocol state before
@@ -1228,6 +1239,16 @@ impl Pictures {
             },
             size,
         })
+    }
+
+    fn scanout_source_ready(&self, id: u64, size: (u32, u32)) -> bool {
+        let Some(imported) = self.imported.get(&id) else {
+            return false;
+        };
+        let Some((plane, at)) = imported.scan.as_ref() else {
+            return false;
+        };
+        imported.opaque && *at == size && plane.fd.try_clone().is_ok()
     }
 
     /// The screen let go of buffer `id` (another frame replaced it, or
@@ -2554,7 +2575,8 @@ mod tests {
     use super::{
         CachedPart, PartLayout, ScreenHolds, Upload, apply_layout, blend_picture_scaled,
         cached_part_geometry, changed_surface_parts, composed_size, layout_area,
-        preserve_frame_dependencies, should_clear_surface_cache, should_log_composition_failure,
+        preserve_frame_dependencies, scanout_geometry_eligible, should_clear_surface_cache,
+        should_log_composition_failure,
     };
     use livspeil_floor::server::{
         Area, GpuBuffer, Picture, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
@@ -2694,6 +2716,33 @@ mod tests {
         source.pixels = vec![10, 20, 30, 0];
         blend_picture_scaled(&mut destination, &source, 0, 0, 1, 1);
         assert_eq!(destination.pixels, vec![10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn direct_scanout_requires_an_opaque_whole_buffer_at_output_size() {
+        let mut buffer = GpuBuffer {
+            id: 1,
+            commit: 1,
+            plane: None,
+            size: (4, 4),
+            crop: Area::whole(4, 4),
+            logical: (4, 4),
+            opaque: true,
+        };
+        assert!(scanout_geometry_eligible(&buffer, (4, 4)));
+
+        buffer.crop = Area {
+            x: 1,
+            y: 0,
+            width: 3,
+            height: 4,
+        };
+        assert!(!scanout_geometry_eligible(&buffer, (4, 4)));
+        buffer.crop = Area::whole(4, 4);
+        buffer.opaque = false;
+        assert!(!scanout_geometry_eligible(&buffer, (4, 4)));
+        buffer.opaque = true;
+        assert!(!scanout_geometry_eligible(&buffer, (5, 4)));
     }
 
     #[test]
