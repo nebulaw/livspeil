@@ -332,3 +332,8 @@ into Livspeil's wgpu/Smithay architecture.
   visible through structured logging.
 - `startup_reaper_joins_the_worker_without_blocking_the_caller` exercises that
   helper directly; the focused Floor test and strict clippy pass.
+- The complete host-permission `cargo xtask check --offline` gate passed after
+  `c182e15`: formatting, strict workspace clippy, serialized workspace tests,
+  93 Floor server tests, 66 Live unit tests, the 25-case nested suite, GPU/UI
+  goldens, doctests, and cargo-deny all passed. The 10 real-client probes remain
+  intentionally ignored without a physical seat and installed client stack.
