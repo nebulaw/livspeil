@@ -1224,6 +1224,88 @@ fn n02b_c_gpu_root_and_gpu_child_release_as_one_frame() {
 }
 
 #[test]
+fn n02b_c_gpu_tree_recommit_keeps_each_commit_held_until_consumed() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.show(window, 1);
+
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    let child_plane = file(480 * 300 * 4);
+    let child_buffer = fx
+        .client
+        .dmabuf_buffer(&qh, child_plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("child dmabuf buffer");
+    let root_plane = file(480 * 300 * 4);
+    let root_buffer = fx
+        .client
+        .dmabuf_buffer(&qh, root_plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("root dmabuf buffer");
+    let child_id = wayland_client::Proxy::id(&child_buffer);
+    let root_id = wayland_client::Proxy::id(&root_buffer);
+
+    // The complete GPU tree is held by Live. Reusing both client buffers is
+    // legal protocol traffic; each complete generation gets its own bounded
+    // hold and must be acknowledged independently.
+    fx.client.attach_to(&child, &child_buffer, 480, 300);
+    fx.client.attach(&root_buffer, 480, 300);
+    let first = fx.take_frame(window);
+    assert_eq!(first.parts.len(), 2);
+    let first_commits: Vec<_> = first
+        .parts
+        .iter()
+        .map(|part| match &part.content {
+            SurfaceContent::Buffer(buffer) => buffer.commit,
+            _ => panic!("initial GPU tree part was not a buffer"),
+        })
+        .collect();
+
+    // Both commits happen while the first complete tree is still held. GPU
+    // trees may be pipelined up to the global hold budget, unlike SHM parts
+    // whose pictures cannot be duplicated without another allocation.
+    fx.client.attach_to(&child, &child_buffer, 480, 300);
+    fx.client.attach(&root_buffer, 480, 300);
+    let second = fx.take_frame(window);
+
+    assert_eq!(second.parts.len(), 2);
+    let second_commits: Vec<_> = second
+        .parts
+        .iter()
+        .map(|part| match &part.content {
+            SurfaceContent::Buffer(buffer) => buffer.commit,
+            _ => panic!("rewritten GPU tree part was not a buffer"),
+        })
+        .collect();
+    assert!(
+        second_commits
+            .iter()
+            .zip(first_commits)
+            .all(|(second, first)| second > &first)
+    );
+
+    // Returning A alone must not release either reused wl_buffer: B still
+    // owns the newer commit of each one.
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: first,
+    });
+    for _ in 0..10 {
+        fx.step();
+    }
+    assert!(fx.client.released.is_empty());
+
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: second,
+    });
+    fx.until(|client| client.released.contains(&child_id) && client.released.contains(&root_id));
+}
+
+#[test]
 fn n02b_c_one_dmabuf_shared_by_root_and_child_is_released_once() {
     let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
     let window = fx.opened();

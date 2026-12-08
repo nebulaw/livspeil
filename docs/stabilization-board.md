@@ -249,6 +249,10 @@ cases pass.
   GBM content is read back at the expected child offset, both source sizes are
   counted in compositor-owned snapshot storage before both client buffers are
   released, and the complete nested suite plus strict nested clippy pass.
+- `n02b_c_gpu_tree_recommit_keeps_each_commit_held_until_consumed` covers two
+  complete GPU-tree generations using the same root and child buffers: both
+  generations are pipelined, returning the first does not release buffers
+  still owned by the second, and final release occurs once after both returns.
 - `n46_b_fractional_output_scale_preserves_tree_geometry_in_logical_pixels`
   proves a two-part tree keeps its logical offsets and part sizes at output
   scale 1.5; strict Floor server-test clippy passes.
