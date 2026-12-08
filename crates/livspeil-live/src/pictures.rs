@@ -1171,6 +1171,18 @@ impl Pictures {
             if store.has_surface_frame_state(window) {
                 return None;
             }
+            // Direct scanout is an ownership transfer, not a fallback
+            // renderer. Reject anything that needs cropping, blending or a
+            // size conversion before taking it out of the pending slot. If
+            // this check happened after `take_gpu`, a failed fallback copy
+            // could consume the only client frame that can still be drawn.
+            let candidate = store.gpu.get(&window)?;
+            if candidate.size != size
+                || candidate.crop != Area::whole(candidate.size.0, candidate.size.1)
+                || !candidate.opaque
+            {
+                return None;
+            }
             // A root-only control frame ends the tree protocol state before
             // this method is called on the next output tick. Reconcile the
             // renderer's retained part cache here as well, so stale child
