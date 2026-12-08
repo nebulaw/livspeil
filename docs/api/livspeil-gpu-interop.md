@@ -171,4 +171,10 @@ pub const MOD_LINEAR: u64 = 0;
 
 /// A device number from its major and minor (glibc's `makedev`).
 pub const fn makedev(major: u64, minor: u64) -> u64;
+
+/// Return the Linux major component from a `dev_t` made with [`makedev`].
+pub const fn dev_major(dev: u64) -> u64;
+
+/// Return the Linux minor component from a `dev_t` made with [`makedev`].
+pub const fn dev_minor(dev: u64) -> u64;
 ```
