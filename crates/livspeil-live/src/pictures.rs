@@ -1123,15 +1123,23 @@ impl Pictures {
         let window = WindowId(surface.0);
         let gpu = {
             let mut store = self.store.borrow_mut();
-            if !store.has(window)
-                || store.waiting(window).is_some()
-                || store.has_surface_frame_state(window)
-                || self
-                    .cached_parts
-                    .keys()
-                    .any(|(cached_window, _)| *cached_window == window)
-            {
+            if !store.has(window) || store.waiting(window).is_some() {
                 return None;
+            }
+            if store.has_surface_frame_state(window) {
+                return None;
+            }
+            // A root-only control frame ends the tree protocol state before
+            // this method is called on the next output tick. Reconcile the
+            // renderer's retained part cache here as well, so stale child
+            // textures cannot block direct scanout for one extra frame.
+            if self.has_cached_parts(window) {
+                drop(store);
+                self.clear_surface_cache(window);
+                store = self.store.borrow_mut();
+                if store.has_surface_frame_state(window) {
+                    return None;
+                }
             }
             store.take_gpu(window)
         };
@@ -1988,6 +1996,12 @@ impl Pictures {
         self.part_textures
             .retain(|(cached_window, _), _| *cached_window != window);
         self.prune_forgotten_imports();
+    }
+
+    fn has_cached_parts(&self, window: WindowId) -> bool {
+        self.cached_parts
+            .keys()
+            .any(|(cached_window, _)| *cached_window == window)
     }
 
     /// Give commit `upto` of GPU buffer `id` back: nothing read it.
