@@ -1169,7 +1169,18 @@ impl State {
             }
             FromSession::Stopped(reason) => return Err(format!("session stopped: {reason}")),
             message => {
-                input.event(&message, now);
+                let paused = matches!(&message, FromSession::Paused);
+                if paused {
+                    // A VT switch is a focus loss, not merely a rendering
+                    // pause. End pointer grabs and clear hover state before
+                    // the seat is handed back to the kernel; otherwise a
+                    // resumed session can retain a stale lock or drag.
+                    for event in input.focus_lost() {
+                        app.dispatch(event);
+                    }
+                } else {
+                    input.event(&message, now);
+                }
                 match &message {
                     FromSession::Free { .. } | FromSession::Refused { .. } => {
                         let frame = match &message {
