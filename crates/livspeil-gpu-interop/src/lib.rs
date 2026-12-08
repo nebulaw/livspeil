@@ -78,6 +78,12 @@ pub const fn makedev(major: u64, minor: u64) -> u64 {
         | (minor & 0x0000_00ff)
 }
 
+/// Return the Linux major component from a `dev_t` made with [`makedev`].
+#[must_use]
+pub const fn dev_major(dev: u64) -> u64 {
+    ((dev >> 8) & 0xfff) | ((dev >> 32) & !0xfff)
+}
+
 /// Return the Linux minor component from a `dev_t` made with [`makedev`].
 ///
 /// DRM render nodes use this component in their path (`renderD128`,
@@ -105,6 +111,7 @@ mod tests {
         // 0x678_00 << 12, 0x90.
         let dev = makedev(0x1_2345, 0x6_7890);
         assert_eq!(dev, 0x0001_2000_6783_4590);
+        assert_eq!(dev_major(dev), 0x1_2345);
         assert_eq!(dev_minor(dev), 0x6_7890);
     }
 }
