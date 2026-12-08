@@ -790,6 +790,24 @@ fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced(
         wayland_client::Proxy::id(&second),
         wayland_client::Proxy::id(&third),
     );
+    // A cropped buffer is not eligible for direct scanout. The admission
+    // check must happen before the pending GPU commit is consumed, so the
+    // normal compositor path still owns the source and can copy its crop.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while store.borrow().gpu_waiting(window).is_none() {
+        assert!(Instant::now() < deadline, "the cropped buffer never waited");
+        frame(&mut fx, &mut pictures);
+    }
+    assert!(
+        pictures
+            .scanout(livspeil_ui_core::SurfaceId(1), (480, 300))
+            .is_none(),
+        "a cropped buffer must not enter direct scanout"
+    );
+    assert!(
+        store.borrow().gpu_waiting(window).is_some(),
+        "a rejected scanout must preserve the pending GPU source"
+    );
     let deadline = Instant::now() + Duration::from_secs(5);
     while !(fx.client(i).released.contains(&second) && fx.client(i).released.contains(&third)) {
         assert!(Instant::now() < deadline, "the second and third never back");
