@@ -97,6 +97,10 @@ pub trait Client {
     /// under it sees the move (`before`), and once after.
     fn pointer_moved(&mut self, _before: bool) {}
 
+    /// The host lost the pointer without another motion event (for example,
+    /// because the physical seat paused for a VT switch).
+    fn pointer_left(&mut self) {}
+
     /// While the host holds the pointer (a client of the focused window
     /// `surface` locked or confined it): raw motion, or the end of the
     /// hold.

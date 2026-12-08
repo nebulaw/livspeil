@@ -483,6 +483,21 @@ impl Live {
         }
     }
 
+    /// The host lost the pointer without a final motion event. Forward the
+    /// boundary to every client so protocol-backed clients can send their
+    /// `wl_pointer.leave` through the Floor.
+    pub fn pointer_left(&mut self) {
+        for slot in self.clients.values_mut() {
+            if slot.failed.is_some() {
+                continue;
+            }
+            let client = slot.client.as_mut();
+            if catch_unwind(AssertUnwindSafe(|| client.pointer_left())).is_err() {
+                slot.failed = Some("it stopped while following the pointer".to_owned());
+            }
+        }
+    }
+
     /// While `surface` is resized by hand, tell its client the size the
     /// pointer gives it (`rect`, its frame included, in whole pixels), so
     /// it draws at that size before the desktop places it there.
