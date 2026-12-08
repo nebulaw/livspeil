@@ -2837,18 +2837,18 @@ impl ServerState {
         // content path can safely reconcile, but it must never fall through
         // to the legacy callback walk. Otherwise it could complete callbacks
         // captured by a newer frame.
-        let callbacks = match self
+        let (callbacks, acknowledged) = match self
             .surface_frame_callbacks
             .remove(&(window, frame.generation))
         {
-            Some(callbacks) => Some(callbacks),
+            Some(callbacks) => (Some(callbacks), true),
             None => {
                 tracing::warn!(
                     ?window,
                     generation = frame.generation,
                     "floor: stale or duplicate surface frame return"
                 );
-                Some(Vec::new())
+                (Some(Vec::new()), false)
             }
         };
         if frame.validate().is_err() {
@@ -2890,7 +2890,9 @@ impl ServerState {
             }
         }
         self.frame_done_with_callbacks(window, root_picture, callbacks);
-        self.signal_fifo_tree(index);
+        if acknowledged {
+            self.signal_fifo_tree(index);
+        }
     }
 
     /// Capture presentation callbacks at the same ownership boundary as the
