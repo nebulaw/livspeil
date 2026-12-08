@@ -325,3 +325,8 @@ into Livspeil's wgpu/Smithay architecture.
 - The authoritative case counts from that gate are 93 Floor server tests and
   66 Live unit tests; older table entries mentioning 90 and 65 are historical
   counts and must not be used as current validation evidence.
+- `8edc829` closes the startup-timeout lifecycle gap: a worker that has not
+  completed seat/DRM startup is sent `Shutdown` and reaped by a named helper
+  instead of having its `JoinHandle` silently detached. The caller still gets
+  the bounded startup error, while eventual cleanup and worker panics remain
+  visible through structured logging.
