@@ -34,7 +34,9 @@ pub(crate) struct SessionEnvironment {
     socket: String,
     xwayland_display: Option<u32>,
     previous: Vec<(&'static str, Option<OsString>)>,
-    attempted: bool,
+    /// Whether at least one publication succeeded and this instance owns the
+    /// activation keys it may later restore.
+    owned: bool,
 }
 
 impl SessionEnvironment {
@@ -48,7 +50,7 @@ impl SessionEnvironment {
             socket: socket.to_owned(),
             xwayland_display: None,
             previous,
-            attempted: false,
+            owned: false,
         };
         environment.publish("start");
         environment
@@ -80,7 +82,6 @@ impl SessionEnvironment {
     }
 
     fn publish(&mut self, operation: &'static str) {
-        self.attempted = true;
         let assignments = self.assignments();
         match Command::new("dbus-update-activation-environment")
             .arg("--systemd")
@@ -88,6 +89,7 @@ impl SessionEnvironment {
             .status()
         {
             Ok(status) if status.success() => {
+                self.owned = true;
                 tracing::debug!(operation, "session activation environment updated");
             }
             Ok(status) => {
@@ -135,7 +137,7 @@ impl SessionEnvironment {
 
 impl Drop for SessionEnvironment {
     fn drop(&mut self) {
-        if self.attempted {
+        if self.owned {
             self.restore();
         }
     }
@@ -151,7 +153,7 @@ mod tests {
             socket: "wayland-17".to_owned(),
             xwayland_display: None,
             previous: Vec::new(),
-            attempted: false,
+            owned: false,
         };
         assert_eq!(
             environment.assignments(),
