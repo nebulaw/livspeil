@@ -799,6 +799,8 @@ pub enum InvalidSurfaceFrame {
     RootNotAtOrigin,
     /// Two entries claimed the same surface identity.
     DuplicatePart,
+    /// A part's content or source metadata cannot be represented safely.
+    InvalidPartContent,
 }
 
 /// The content of one mapped surface in a [`SurfaceFrame`].
