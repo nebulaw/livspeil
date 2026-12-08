@@ -205,6 +205,8 @@ pub trait Client {
     fn key(&mut self, _surface: SurfaceId, _key: &KeyEvent) -> bool;
     /// The pointer moved on the desktop: called once before the content under it sees the move (`before`), and once after.
     fn pointer_moved(&mut self, _before: bool);
+    /// The host lost the pointer without another motion event (for example, because the physical seat paused for a VT switch).
+    fn pointer_left(&mut self);
     /// While the host holds the pointer (a client of the focused window `surface` locked or confined it): raw motion, or the end of the hold.
     fn grab(&mut self, _surface: SurfaceId, _event: &GrabEvent);
 }
@@ -326,6 +328,8 @@ impl Live {
     pub fn grab(&mut self, event: &GrabEvent);
     /// The pointer moved on the desktop: every client hears of it before (`before`) and after the content under it saw the move.
     pub fn pointer_moved(&mut self, before: bool);
+    /// The host lost the pointer without a final motion event.
+    pub fn pointer_left(&mut self);
     /// While `surface` is resized by hand, tell its client the size the pointer gives it (`rect`, its frame included, in whole pixels), so it draws at that size before the desktop places it there.
     pub fn resizing(&mut self, surface: SurfaceId, rect: Rect);
     /// The content of `surface` changed shape (a client's picture of another size): its window builds it again on the next frame.
@@ -789,6 +793,8 @@ impl SessionInput {
     pub fn new(viewport: Size) -> Self;
     /// How the app holds the pointer now ([`App::pointer_grab`](livspeil_ui_core::App::pointer_grab)): held, motion goes raw too; locked, the pointer does not move.
     pub fn set_grab(&mut self, grab: PointerGrab);
+    /// End host-owned pointer state when the physical seat is paused.
+    pub fn focus_lost(&mut self) -> Vec<InputEvent>;
     /// Change the desktop coordinate space, retaining the pointer in bounds.
     pub fn set_viewport(&mut self, viewport: Size);
     /// The current pointer position in logical pixels.
