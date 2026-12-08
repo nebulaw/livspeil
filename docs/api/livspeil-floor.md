@@ -11,6 +11,27 @@ Livspeil Floor: Wayland compositor spike (Linux only)
 
 What the crate is for, its main types and the rules it keeps are in its crate docs (`crates/livspeil-floor/src/lib.rs`). Below: every public item with its signature and the first sentence of its docs. Methods are listed under their type.
 
+## Crate root
+
+```rust
+/// A DMA-BUF format/modifier pair together with the largest image size the importing device reported for that layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DmabufLayout {
+    /// DRM fourcc format.
+    pub format: u32,
+    /// DRM modifier.
+    pub modifier: u64,
+    /// Largest importable width.
+    pub max_width: u32,
+    /// Largest importable height.
+    pub max_height: u32,
+}
+impl DmabufLayout {
+    /// Whether the importing device reported support for this image size.
+    pub const fn supports_size(self, width: i32, height: i32) -> bool;
+}
+```
+
 ## `geometry`
 
 ```rust
@@ -1184,8 +1205,8 @@ pub enum ToFloor {
     Dmabuf {
         /// The render node.
         render_node: u64,
-        /// The layouts.
-        layouts: Vec<(u32, u64)>,
+        /// The layouts and the importing device's maximum dimensions.
+        layouts: Vec<DmabufLayout>,
     },
     /// Live is done with commit `upto` of GPU buffer `id`, and with every earlier commit of it to the same window (nothing shows them and the GPU work that read them finished).
     Release {
@@ -1708,12 +1729,12 @@ pub const MAX_TARGET_LAYOUTS: usize = 4096;
 /// What Live tells the Floor about the screen.
 #[derive(Debug)]
 pub enum ToSession {
-    /// Live draws on the GPU with render node `render_node` (`dev_t`) and can draw into these layouts (DRM format and modifier).
+    /// Live draws on the GPU with render node `render_node` (`dev_t`) and can draw into these layouts (DRM format, modifier and maximum dimensions).
     Targets {
         /// Live's render node.
         render_node: u64,
         /// The layouts.
-        layouts: Vec<(u32, u64)>,
+        layouts: Vec<DmabufLayout>,
     },
     /// Show buffer `buffer` of screen `screen`: Live's GPU finished drawing it.
     Present {
@@ -1805,8 +1826,12 @@ pub const MOD_LINEAR: u64 = 0;
 /// `DRM_FORMAT_MOD_INVALID`: no explicit modifier.
 pub const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 
-/// The layouts to try, best first: for each of [`FORMATS`] that the plane (`plane`, its format and modifier pairs) and Live (`targets`) both take, one candidate with every modifier they share.
-pub fn choose_layouts(plane: &[(u32, u64)], targets: &[(u32, u64)]) -> Vec<Candidate>;
+/// The layouts to try, best first: for each of [`FORMATS`] that the plane (`plane`, its format and modifier pairs) and Live (`targets`) both take at `size`, one candidate with every modifier they share.
+pub fn choose_layouts(
+    plane: &[(u32, u64)],
+    targets: &[DmabufLayout],
+    size: (u32, u32),
+) -> Vec<Candidate>;
 
 /// The format and modifier pairs of a plane's `IN_FORMATS` blob (`struct drm_format_modifier_blob`), or `None` when it is not one.
 pub fn parse_in_formats(blob: &[u8]) -> Option<Vec<(u32, u64)>>;
