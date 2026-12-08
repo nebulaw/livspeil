@@ -396,8 +396,12 @@ impl Nested {
 
     fn handle(&mut self, app: &mut App, message: FromFloor) {
         match message {
-            FromFloor::Picture { window, picture } => {
-                let resized = self.store.borrow_mut().set(window, picture);
+            FromFloor::Picture {
+                window,
+                generation,
+                picture,
+            } => {
+                let resized = self.store.borrow_mut().set(window, generation, picture);
                 // A picture of another size is laid out again at its size.
                 let surface = self.store.borrow().surface(window);
                 if let (true, Some(surface)) = (resized, surface) {
@@ -448,8 +452,12 @@ impl Nested {
                 });
                 app.request_frame();
             }
-            FromFloor::Buffer { window, buffer } => {
-                let resized = self.store.borrow_mut().set_gpu(window, buffer);
+            FromFloor::Buffer {
+                window,
+                generation,
+                buffer,
+            } => {
+                let resized = self.store.borrow_mut().set_gpu(window, generation, buffer);
                 let surface = self.store.borrow().surface(window);
                 if let (true, Some(surface)) = (resized, surface) {
                     self.live.update(app, |l, cx| {

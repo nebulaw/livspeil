@@ -6,7 +6,7 @@
 mod x11;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
@@ -317,6 +317,8 @@ struct PartState {
     held: Option<(WlBuffer, Area)>,
     /// The next picture must be read from the buffer in full.
     whole: bool,
+    /// The server-issued generation of the content sent to Live.
+    generation: u64,
     /// The last DMA-BUF commit for this surface.
     gpu: Option<(WlBuffer, u64)>,
     /// Where this surface's visible geometry starts in its own surface,
@@ -354,6 +356,7 @@ impl PartState {
             .take()
             .map_or(0, |picture| picture.pixels.len());
         self.lent = None;
+        self.generation = 0;
         self.whole = true;
         self.dirty = false;
         self.presented = false;
@@ -844,9 +847,10 @@ pub(crate) struct ServerState {
     /// They are answered with that snapshot, not with callbacks added while
     /// Live is still consuming it.
     surface_frame_callbacks: HashMap<(WindowId, u64), Vec<WlCallback>>,
-    /// Physical presentation callbacks captured with emitted content. A
-    /// later output frame supersedes older batches for the same window.
-    presentation_callbacks: HashMap<WindowId, Vec<Vec<PresentationFeedbackCallback>>>,
+    /// Physical presentation callbacks captured with emitted content, keyed
+    /// by the exact content generation. A later output report supersedes
+    /// older generations for the same window, but never a future one.
+    presentation_callbacks: HashMap<WindowId, BTreeMap<u64, Vec<PresentationFeedbackCallback>>>,
 }
 
 impl std::fmt::Debug for ServerState {
@@ -1407,6 +1411,17 @@ fn clamp_size(v: u32) -> i32 {
     i32::try_from(v.clamp(1, 32_768)).unwrap_or(1)
 }
 
+/// Return callback generations that cannot still be presented once an output
+/// reports `shown`. A report for generation B supersedes A, but never a
+/// generation queued after B; this is the ordering rule that prevents a
+/// delayed A/B submission from acknowledging B for A.
+fn superseded_presentation_generations<T>(batches: &BTreeMap<u64, T>, shown: u64) -> Vec<u64> {
+    batches
+        .range(..=shown)
+        .map(|(&generation, _)| generation)
+        .collect()
+}
+
 impl ServerState {
     fn new(
         dh: &DisplayHandle,
@@ -1720,8 +1735,8 @@ impl ServerState {
         self.surface_frame_callbacks
             .retain(|(callback_window, _), _| *callback_window != window);
         if let Some(batches) = self.presentation_callbacks.remove(&window) {
-            for batch in batches {
-                for callback in batch {
+            for (_, callbacks) in batches {
+                for callback in callbacks {
                     callback.discarded();
                 }
             }
@@ -2754,13 +2769,12 @@ impl ServerState {
                 }
             }
         }
-        self.next_surface_frame = self.next_surface_frame.saturating_add(1).max(1);
-        let generation = self.next_surface_frame - 1;
+        let generation = self.next_content_generation();
         let callbacks = self.take_surface_frame_callbacks(&callback_tree);
         let presentation = self.take_presentation_callbacks(&callback_tree);
         self.surface_frame_callbacks
             .insert((window, generation), callbacks);
-        self.queue_presentation_callbacks(window, presentation);
+        self.queue_presentation_callbacks(window, generation, presentation);
         self.out.send(FromFloor::Frame {
             window,
             frame: SurfaceFrame {
@@ -2769,6 +2783,16 @@ impl ServerState {
                 parts,
             },
         });
+    }
+
+    /// Allocate one identity for every content snapshot crossing the
+    /// Floor-to-Live boundary. The counter is shared by legacy pictures,
+    /// DMA-BUF commits and complete surface-tree frames so a delayed output
+    /// report can never collide with a newer content submission.
+    fn next_content_generation(&mut self) -> u64 {
+        let generation = self.next_surface_frame;
+        self.next_surface_frame = self.next_surface_frame.saturating_add(1).max(1);
+        generation
     }
 
     /// Check admission for every GPU commit that a complete frame would
@@ -2932,6 +2956,7 @@ impl ServerState {
     fn queue_presentation_callbacks(
         &mut self,
         window: WindowId,
+        generation: u64,
         callbacks: Vec<PresentationFeedbackCallback>,
     ) {
         if callbacks.is_empty() {
@@ -2939,24 +2964,26 @@ impl ServerState {
         }
         let batches = self.presentation_callbacks.entry(window).or_default();
         if batches.len() == MAX_PRESENTATION_BATCHES {
-            if let Some(oldest) = batches.first_mut() {
-                for callback in oldest.drain(..) {
+            if let Some(oldest) = batches.first_entry() {
+                let (_, callbacks) = oldest.remove_entry();
+                for callback in callbacks {
                     callback.discarded();
                 }
             }
-            batches.remove(0);
             tracing::warn!(
                 ?window,
+                generation,
                 limit = MAX_PRESENTATION_BATCHES,
                 "floor: presentation feedback queue truncated"
             );
         }
-        batches.push(callbacks);
+        batches.insert(generation, callbacks);
     }
 
-    /// Complete the latest callback batch for every window in a physically
-    /// presented frame. Older batches were superseded before reaching the
-    /// output and are discarded according to `wp_presentation_time`.
+    /// Complete the exact callback batch for every window in a physically
+    /// presented frame. Older generations were superseded before reaching
+    /// the output and are discarded according to `wp_presentation_time`;
+    /// future generations remain queued for their own output report.
     fn presented(
         &mut self,
         windows: Vec<PresentedWindow>,
@@ -2971,16 +2998,34 @@ impl ServerState {
         });
         let output = self.output.clone();
         let can_present = time.is_some() && refresh.is_some();
-        for PresentedWindow { window, zero_copy } in windows {
-            let Some(mut batches) = self.presentation_callbacks.remove(&window) else {
+        for PresentedWindow {
+            window,
+            generation,
+            zero_copy,
+        } in windows
+        {
+            let Some(batches) = self.presentation_callbacks.get_mut(&window) else {
                 continue;
             };
-            let Some(latest) = batches.pop() else {
+            let older = superseded_presentation_generations(batches, generation);
+            let Some(latest) = batches.remove(&generation) else {
+                for old_generation in older {
+                    if let Some(callbacks) = batches.remove(&old_generation) {
+                        for callback in callbacks {
+                            callback.discarded();
+                        }
+                    }
+                }
                 continue;
             };
-            for batch in batches {
-                for callback in batch {
-                    callback.discarded();
+            for old_generation in older {
+                if old_generation == generation {
+                    continue;
+                }
+                if let Some(callbacks) = batches.remove(&old_generation) {
+                    for callback in callbacks {
+                        callback.discarded();
+                    }
                 }
             }
             if !can_present {
@@ -3110,37 +3155,40 @@ impl ServerState {
     /// Live lost `window`'s picture (its textures were made again): send
     /// it whole, if the server has it.
     fn resend(&mut self, window: WindowId) {
-        let Some(w) = self.windows.iter_mut().find(|w| w.id == window) else {
+        let Some(index) = self.windows.iter().position(|w| w.id == window) else {
             return;
         };
-        if !w.mapped {
+        if !self.windows[index].mapped {
             return;
         }
-        if let Some((buffer, commit)) = w.content.gpu.clone() {
+        if let Some((buffer, commit)) = self.windows[index].content.gpu.clone() {
             // A buffer Live gave back is the client's again (it may be
             // drawing into it): the window waits for its next commit.
             let id = self.gpu_ids.get(&buffer.id()).copied();
             let held = id.is_some_and(|id| self.gpu.get(&id).is_some_and(|g| !g.released));
+            let generation = self.windows[index].content.generation;
+            let surface = self.windows[index].surface.clone();
             if buffer.is_alive()
                 && held
                 && let Some(id) = id
-                && let Some(surface) = w.surface.clone()
+                && let Some(surface) = surface
             {
                 self.gpu_sent.remove(&id);
-                self.show_gpu(&surface, window, &buffer, id, commit);
+                self.show_gpu(&surface, window, &buffer, id, commit, generation);
             }
             return;
         }
-        if w.content.lent.is_some() {
+        if self.windows[index].content.lent.is_some() {
             return;
         }
-        if let Some(mut picture) = w.content.picture.take() {
+        if let Some(mut picture) = self.windows[index].content.picture.take() {
             picture.changed = picture.whole();
             self.next_lend += 1;
             picture.lend = self.next_lend;
-            w.content.lent = Some(picture.lend);
-            let client = w.client;
-            let part = w
+            self.windows[index].content.lent = Some(picture.lend);
+            let client = self.windows[index].client;
+            let generation = self.windows[index].content.generation;
+            let part = self.windows[index]
                 .surface
                 .as_ref()
                 .and_then(|surface| self.surface_parts.get(&surface.id()).copied());
@@ -3152,7 +3200,11 @@ impl ServerState {
                     part,
                     picture.pixels.len(),
                 );
-                self.out.send(FromFloor::Picture { window, picture });
+                self.out.send(FromFloor::Picture {
+                    window,
+                    generation,
+                    picture,
+                });
             }
         }
     }
@@ -3220,6 +3272,7 @@ impl ServerState {
         buffer: &WlBuffer,
         id: u64,
         commit: u64,
+        generation: u64,
     ) -> bool {
         let Some((gpu, offset)) = self.gpu_buffer(surface, buffer, id, commit) else {
             return false;
@@ -3229,10 +3282,11 @@ impl ServerState {
         }
         self.out.send(FromFloor::Buffer {
             window,
+            generation,
             buffer: gpu,
         });
         let presentation = self.take_presentation_callbacks(&[(surface.clone(), (0, 0))]);
-        self.queue_presentation_callbacks(window, presentation);
+        self.queue_presentation_callbacks(window, generation, presentation);
         true
     }
 
@@ -3683,10 +3737,13 @@ impl ServerState {
             self.windows[index].content.lent = None;
         } else {
             self.remember_lent_picture(picture.lend, client, window, part, picture.pixels.len());
+            let generation = self.next_content_generation();
+            self.windows[index].content.generation = generation;
             let presentation = self.take_presentation_callbacks(&[(surface.clone(), (0, 0))]);
-            self.queue_presentation_callbacks(id, presentation);
+            self.queue_presentation_callbacks(id, generation, presentation);
             self.out.send(FromFloor::Picture {
                 window: id,
+                generation,
                 picture,
             });
         }
@@ -3997,7 +4054,9 @@ impl ServerState {
 
 #[cfg(test)]
 mod presentation_callback_drain_tests {
-    use super::drain_up_to;
+    use std::collections::BTreeMap;
+
+    use super::{drain_up_to, superseded_presentation_generations};
 
     #[test]
     fn draining_empty_callbacks_with_full_limit_is_safe() {
@@ -4021,6 +4080,17 @@ mod presentation_callback_drain_tests {
 
         assert_eq!(drain_up_to(&mut callbacks, 2).collect::<Vec<_>>(), [1, 2]);
         assert_eq!(callbacks, [3, 4]);
+    }
+
+    #[test]
+    fn presentation_generation_order_never_selects_a_future_commit() {
+        let mut batches = BTreeMap::new();
+        batches.insert(10, ());
+        batches.insert(11, ());
+
+        assert_eq!(superseded_presentation_generations(&batches, 10), [10]);
+        assert_eq!(superseded_presentation_generations(&batches, 11), [10, 11]);
+        assert_eq!(superseded_presentation_generations(&batches, 9), []);
     }
 }
 
@@ -4395,7 +4465,9 @@ impl ServerState {
                     self.pending_surface_frames.insert(window);
                     return;
                 }
-                if self.show_gpu(root, id, &buffer, number, commit) {
+                let generation = self.next_content_generation();
+                self.windows[index].content.generation = generation;
+                if self.show_gpu(root, id, &buffer, number, commit, generation) {
                     self.hold(number, commit, id, release);
                     self.windows[index].content.dirty = false;
                     self.windows[index].content.presented = true;

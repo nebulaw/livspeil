@@ -332,6 +332,10 @@ pub struct Store {
     fresh: HashMap<WindowId, Picture>,
     /// Windows that have had a picture.
     known: HashSet<WindowId>,
+    /// The latest Floor content generation known for each window. This is
+    /// the token echoed when the corresponding content reaches a physical
+    /// output submission.
+    generations: HashMap<WindowId, u64>,
     /// Windows gone since the source last looked.
     gone: Vec<WindowId>,
     /// The logical size of each window's latest picture.
@@ -375,6 +379,7 @@ impl Store {
             released: Arc::new(AtomicU64::new(0)),
             fresh: HashMap::new(),
             known: HashSet::new(),
+            generations: HashMap::new(),
             gone: Vec::new(),
             sizes: HashMap::new(),
             surfaces: HashMap::new(),
@@ -394,9 +399,15 @@ impl Store {
     /// Keep GPU `buffer` to show in `window` (its plane until it is
     /// imported). A buffer it replaces before any frame drew it goes back
     /// to its client at once. Returns whether the logical size changed.
-    pub(crate) fn set_gpu(&mut self, window: WindowId, mut buffer: GpuBuffer) -> bool {
+    pub(crate) fn set_gpu(
+        &mut self,
+        window: WindowId,
+        generation: u64,
+        mut buffer: GpuBuffer,
+    ) -> bool {
         self.return_pending_frame(window);
         self.known.insert(window);
+        self.generations.insert(window, generation);
         self.counts.gpu_buffers += 1;
         if let Some(plane) = buffer.plane.take() {
             self.counts.gpu_planes += 1;
@@ -530,9 +541,10 @@ impl Store {
 
     /// Keep `picture` for `window`. Returns whether its logical size
     /// changed.
-    pub(crate) fn set(&mut self, window: WindowId, mut picture: Picture) -> bool {
+    pub(crate) fn set(&mut self, window: WindowId, generation: u64, mut picture: Picture) -> bool {
         self.return_pending_frame(window);
         self.known.insert(window);
+        self.generations.insert(window, generation);
         self.counts.pictures += 1;
         let size = picture.logical;
         if let Some(older) = self.fresh.remove(&window) {
@@ -565,6 +577,7 @@ impl Store {
                 Some(SurfaceContent::Keep)
             );
         if keep_only {
+            self.generations.insert(window, frame.generation);
             let layout = frame.parts[0].layout;
             self.tree_windows.remove(&window);
             self.frame_parts.remove(&window);
@@ -586,6 +599,7 @@ impl Store {
         }
         if !frame.is_root_only() {
             self.known.insert(window);
+            self.generations.insert(window, frame.generation);
             self.tree_windows.insert(window);
             let resized = match frame.parts.iter().find(|part| part.id == frame.root) {
                 Some(part) => match &part.content {
@@ -616,13 +630,14 @@ impl Store {
         self.frame_parts.remove(&window);
         self.frame_layouts.remove(&window);
         self.return_pending_frame(window);
+        let generation = frame.generation;
         let Some(part) = frame.parts.into_iter().next() else {
             return false;
         };
         match part.content {
             SurfaceContent::Keep => false,
-            SurfaceContent::Picture(picture) => self.set(window, picture),
-            SurfaceContent::Buffer(buffer) => self.set_gpu(window, buffer),
+            SurfaceContent::Picture(picture) => self.set(window, generation, picture),
+            SurfaceContent::Buffer(buffer) => self.set_gpu(window, generation, buffer),
         }
     }
 
@@ -734,6 +749,7 @@ impl Store {
 
     pub(crate) fn remove(&mut self, window: WindowId) {
         self.sizes.remove(&window);
+        self.generations.remove(&window);
         self.surfaces.remove(&window);
         self.fresh.remove(&window);
         self.frame_parts.remove(&window);
@@ -786,6 +802,12 @@ impl Store {
 
     pub(crate) fn surface_tree_active(&self, window: WindowId) -> bool {
         self.tree_windows.contains(&window)
+    }
+
+    /// Return the exact Floor generation currently represented by this
+    /// window's retained content.
+    pub(crate) fn generation(&self, window: WindowId) -> Option<u64> {
+        self.generations.get(&window).copied()
     }
 
     /// Return a frame consumed by the migration boundary. The current
@@ -1029,6 +1051,8 @@ pub enum Direct {
     Present {
         /// The buffer's number.
         id: u64,
+        /// The Floor content generation carried by this scanout buffer.
+        generation: u64,
         /// Its plane (a copy of the file).
         plane: DmabufPlane,
         /// Its size in pixels.
@@ -1089,6 +1113,13 @@ impl Pictures {
         store.waiting(window).is_some()
             || store.gpu_waiting(window).is_some()
             || store.frames.contains_key(&window)
+    }
+
+    /// Return the exact Floor generation represented by `surface`'s current
+    /// retained content. The session host uses this only when it records an
+    /// output submission; the driver's later `Shown` event closes the chain.
+    pub(crate) fn presentation_generation(&self, window: WindowId) -> Option<u64> {
+        self.store.borrow().generation(window)
     }
 
     pub(crate) fn new(store: Rc<RefCell<Store>>) -> Self {
@@ -1159,10 +1190,12 @@ impl Pictures {
             return None;
         }
         let fd = plane.fd.try_clone().ok()?;
+        let generation = self.store.borrow().generation(window)?;
         self.screen.hold(id);
         self.offered.insert(id);
         Some(Direct::Present {
             id,
+            generation,
             plane: DmabufPlane {
                 fd,
                 format: plane.format,

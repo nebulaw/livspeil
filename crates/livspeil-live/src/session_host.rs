@@ -40,7 +40,7 @@
 //! its clients once the session's GPU is known, and their pictures (GPU
 //! buffers with no copy, explicit sync) are drawn into each frame.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
@@ -59,7 +59,7 @@ use livspeil_ui_layout::Size;
 
 use crate::Live;
 use crate::nested::serve;
-use crate::nested::server::{FloorSender, ServerOptions, ToFloor};
+use crate::nested::server::{FloorSender, PresentedWindow, ServerOptions, ToFloor, WindowId};
 use crate::pictures::Direct;
 use crate::pointer;
 use crate::seat::{Acceleration, Pointer, SeatOptions, Vrr};
@@ -213,6 +213,38 @@ struct VblankStats {
     shown: u64,
     missed: u64,
     without_sequence: u64,
+}
+
+/// Content identities attached to output submissions until the DRM backend
+/// confirms the exact frame with `Shown`.
+#[derive(Debug, Default)]
+struct PresentationLedger {
+    pending: HashMap<Frame, Vec<PresentedWindow>>,
+}
+
+impl PresentationLedger {
+    fn queue(&mut self, frame: Frame, window: PresentedWindow) {
+        let windows = self.pending.entry(frame).or_default();
+        if !windows.contains(&window) {
+            windows.push(window);
+        }
+    }
+
+    fn take(&mut self, frame: Frame) -> Option<Vec<PresentedWindow>> {
+        self.pending.remove(&frame)
+    }
+
+    fn submit(&mut self, frame: Frame, windows: Vec<PresentedWindow>) {
+        self.pending.insert(frame, windows);
+    }
+
+    fn remove(&mut self, frame: Frame) {
+        self.pending.remove(&frame);
+    }
+
+    fn clear(&mut self) {
+        self.pending.clear();
+    }
 }
 
 impl VblankStats {
@@ -478,6 +510,7 @@ pub fn run<R: SceneRenderer>(
         direct: false,
         vrr: false,
         pending_inputs: VecDeque::new(),
+        pending_presentations: PresentationLedger::default(),
         input_latency: InputLatency::default(),
         vblank: VblankStats::default(),
         session_id,
@@ -590,6 +623,7 @@ pub fn run<R: SceneRenderer>(
             .hardware_pointer()
             .then(|| covering_surface(&frame.scene, viewport))
             .flatten();
+        let covering_window = covering.map(|surface| WindowId(surface.0));
         // Variable refresh while an app is the whole screen, not on the
         // desktop (D94), unless `seat.toml` turns it off.
         let vrr = covering.is_some() && st.seat.vrr == Vrr::Fullscreen;
@@ -609,8 +643,21 @@ pub fn run<R: SceneRenderer>(
         }
         match direct {
             Some(Direct::Showing) => continue,
-            Some(Direct::Present { id, plane, size }) => {
+            Some(Direct::Present {
+                id,
+                generation,
+                plane,
+                size,
+            }) => {
                 if screen.scanout(id, plane, size) {
+                    st.queue_presentation(
+                        Frame::Client(id),
+                        PresentedWindow {
+                            window: covering_window.expect("direct scanout surface"),
+                            generation,
+                            zero_copy: true,
+                        },
+                    );
                     pacing.presented();
                 } else {
                     pictures.off_screen(id, false);
@@ -634,9 +681,24 @@ pub fn run<R: SceneRenderer>(
             continue;
         }
         let output_damage = physical_damage(&damage, st.scale, screen.size());
+        let mut presented_windows = Vec::new();
         let drawn = screen
             .render_damaged(&gpu.context.queue, st.scale, output_damage, |target| {
-                let mut source = |request| pictures.picture(&mut app, request);
+                let mut source = |request| {
+                    let picture = pictures.picture(&mut app, request);
+                    let window = WindowId(request.id);
+                    if let Some(generation) = pictures.presentation_generation(window) {
+                        let window = PresentedWindow {
+                            window,
+                            generation,
+                            zero_copy: false,
+                        };
+                        if !presented_windows.contains(&window) {
+                            presented_windows.push(window);
+                        }
+                    }
+                    picture
+                };
                 renderer
                     .render_damaged(&gpu.context, target, &frame.scene, &mut source, &damage)
                     .map_err(|e| e.to_string())
@@ -646,6 +708,10 @@ pub fn run<R: SceneRenderer>(
             *slot = Some(now);
         }
         if drawn.is_some() {
+            if let Some(buffer) = drawn {
+                st.pending_presentations
+                    .submit(Frame::Buffer(buffer), presented_windows);
+            }
             pacing.presented();
             // "Present" and buffer releases go out from completion callbacks.
             // The dedicated poller waits for them without blocking input.
@@ -726,6 +792,9 @@ struct State {
     frames: u64,
     /// An app's buffer was last shown as it is (direct scanout).
     direct: bool,
+    /// Content identities attached to submitted output frames, awaiting the
+    /// driver's `Shown` event. A report is emitted only for that exact frame.
+    pending_presentations: PresentationLedger,
     /// VRR was asked for.
     vrr: bool,
     /// Input timestamps waiting for the first subsequent vblank.
@@ -746,6 +815,10 @@ impl Drop for State {
 }
 
 impl State {
+    fn queue_presentation(&mut self, frame: Frame, window: PresentedWindow) {
+        self.pending_presentations.queue(frame, window);
+    }
+
     /// Re-arm the hardware cursor after the Floor has reset the DRM plane
     /// during a VT/seat resume. The Floor deliberately hides its cursor
     /// until it receives a fresh position; returning `Some(None)` makes the
@@ -798,6 +871,7 @@ impl State {
             damage,
             history,
             drawn_at,
+            pending_presentations,
             pending_inputs,
             input_latency,
             vblank,
@@ -810,6 +884,20 @@ impl State {
         } = &message
         {
             vblank.record(*screen_serial, *sequence);
+        }
+        let shown = screen.as_mut().and_then(|screen| screen.message(&message));
+        if let Some(shown) = shown {
+            let refresh_mhz = screen.as_ref().map_or(0, SessionScreen::refresh_mhz);
+            if let Some(windows) = pending_presentations.take(shown.frame)
+                && !windows.is_empty()
+            {
+                floor.send(ToFloor::Presented {
+                    windows,
+                    time: shown.time,
+                    sequence: u64::from(shown.sequence),
+                    refresh_mhz,
+                });
+            }
         }
         match message {
             FromSession::Gpu { render_node } => {
@@ -867,6 +955,7 @@ impl State {
                 // New buffers: each is drawn whole first.
                 damage.reset();
                 history.clear();
+                pending_presentations.clear();
                 *drawn_at = vec![None; buffer_count];
                 // The pointer on the cursor plane, when there is one and
                 // the arrow fits it: moves then draw nothing.
@@ -926,8 +1015,17 @@ impl State {
             FromSession::Stopped(reason) => return Err(format!("session stopped: {reason}")),
             message => {
                 input.event(&message, now);
-                if let Some(screen) = screen.as_mut() {
-                    screen.message(&message);
+                match &message {
+                    FromSession::Free { .. } | FromSession::Refused { .. } => {
+                        let frame = match &message {
+                            FromSession::Free { frame, .. } => *frame,
+                            FromSession::Refused { id, .. } => Frame::Client(*id),
+                            _ => unreachable!(),
+                        };
+                        pending_presentations.remove(frame);
+                    }
+                    FromSession::Paused => pending_presentations.clear(),
+                    _ => {}
                 }
                 if matches!(&message, FromSession::Paused) {
                     tracing::info!(session_id, "session host paused");
@@ -972,6 +1070,27 @@ mod tests {
             modifier: 0,
             buffers: Vec::new(),
         }
+    }
+
+    #[test]
+    fn presentation_ledger_keeps_delayed_output_identities_separate() {
+        let first = PresentedWindow {
+            window: WindowId(1),
+            generation: 10,
+            zero_copy: false,
+        };
+        let second = PresentedWindow {
+            window: WindowId(1),
+            generation: 11,
+            zero_copy: false,
+        };
+        let mut ledger = PresentationLedger::default();
+        ledger.queue(Frame::Buffer(0), first);
+        ledger.queue(Frame::Buffer(1), second);
+
+        assert_eq!(ledger.take(Frame::Buffer(1)), Some(vec![second]));
+        assert_eq!(ledger.take(Frame::Buffer(0)), Some(vec![first]));
+        assert_eq!(ledger.take(Frame::Buffer(1)), None);
     }
 
     #[test]
