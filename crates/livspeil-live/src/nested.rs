@@ -127,6 +127,15 @@ impl LaunchGate {
 #[derive(Debug, Default)]
 struct Running(Vec<std::process::Child>);
 
+impl Running {
+    /// Reap children that have exited so repeated launches cannot accumulate
+    /// zombies until the nested session itself is dropped.
+    fn reap_finished(&mut self) {
+        self.0
+            .retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
+    }
+}
+
 impl Children {
     /// Start `cmd` through `sh -c` as a client of the socket `socket`:
     /// `WAYLAND_DISPLAY` is set to it, and the parent's display
@@ -150,7 +159,9 @@ impl Children {
         let mut command = shell_command(cmd);
         configure_client_environment(&mut command, socket, display);
         let child = command.spawn()?;
-        self.0.borrow_mut().0.push(child);
+        let mut running = self.0.borrow_mut();
+        running.reap_finished();
+        running.0.push(child);
         Ok(())
     }
 
@@ -178,13 +189,13 @@ impl Children {
                 "no program to start",
             ));
         };
-        let running = &mut self.0.borrow_mut().0;
-        running.retain_mut(|c| !matches!(c.try_wait(), Ok(Some(_))));
         let mut command = std::process::Command::new(program);
         command.args(args).stdin(std::process::Stdio::null());
         configure_client_environment(&mut command, socket, display);
         let child = command.spawn()?;
-        running.push(child);
+        let mut running = self.0.borrow_mut();
+        running.reap_finished();
+        running.0.push(child);
         Ok(())
     }
 }
@@ -1085,8 +1096,9 @@ fn axis(delta: ScrollDelta) -> ToFloor {
 mod tests {
     use std::ffi::OsStr;
     use std::process::Command;
+    use std::time::{Duration, Instant};
 
-    use super::shell_command;
+    use super::{Children, shell_command};
     use livspeil_floor::common::configure_client_environment;
 
     fn env(command: &Command, name: &str) -> Option<String> {
@@ -1142,5 +1154,20 @@ mod tests {
                 OsStr::new("--not-a-shell-option")
             ]
         );
+    }
+
+    #[test]
+    fn shell_launches_reap_finished_children_before_storing_more() {
+        let mut children = Children::default();
+        children.spawn("exit 0", "wayland-42").unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !matches!(children.0.borrow_mut().0[0].try_wait(), Ok(Some(_))) {
+            assert!(Instant::now() < deadline, "shell child did not exit");
+            std::thread::yield_now();
+        }
+
+        children.spawn("sleep 1", "wayland-42").unwrap();
+        assert_eq!(children.0.borrow().0.len(), 1);
     }
 }
