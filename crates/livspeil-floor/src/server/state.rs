@@ -4074,6 +4074,11 @@ impl ServerState {
                 content.view = view;
                 content.dirty = true;
             }
+            Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
+                tracing::warn!(?part, "floor: rejected unsupported child DMA-BUF commit");
+                signal(release);
+                buffer.release();
+            }
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 self.set_popup_mapped(surface, true);
                 let waiting = self.windows[index]
@@ -4776,6 +4781,14 @@ impl ServerState {
                     signal(release);
                     buffer.release();
                 }
+            }
+            Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
+                tracing::warn!(
+                    window = ?self.windows[index].id,
+                    "floor: rejected unsupported root DMA-BUF commit"
+                );
+                signal(release);
+                buffer.release();
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 signal(release);
