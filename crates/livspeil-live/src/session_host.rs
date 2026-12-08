@@ -1175,6 +1175,9 @@ impl State {
                     // pause. End pointer grabs and clear hover state before
                     // the seat is handed back to the kernel; otherwise a
                     // resumed session can retain a stale lock or drag.
+                    // Refresh the adapter from App first: a grab request can
+                    // be made by a frame without a following input event.
+                    input.set_grab(app.pointer_grab());
                     for event in input.focus_lost() {
                         app.dispatch(event);
                     }
