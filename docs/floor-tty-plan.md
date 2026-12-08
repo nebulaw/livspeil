@@ -116,12 +116,15 @@ next present sets the mode again) and a key returns to the text console.
 - Overlay-plane assignment, tearing control and gamma (hub, "Later"). Output
   damage is now propagated from Live's damage history to the DRM
   `FB_DAMAGE_CLIPS` property; broader real-driver acceptance remains.
-- Live's GPU work is waited for on the CPU (`on_submitted_work_done`);
-  giving the flip a fence (`IN_FENCE_FD`) instead is later.
+- Live's GPU completion callbacks are serviced by the session host's
+  submission-triggered poller, so the UI/input thread does not wait
+  indefinitely on the device. Passing an explicit DRM `IN_FENCE_FD` to the
+  flip remains later work.
 - Session render targets now acquire from and release to
   `VK_QUEUE_FAMILY_FOREIGN_EXT` around each Live render before the display
-  reads them. Sampled client DMA-BUFs and direct scanout still need their own
-  matching ownership lifecycle. Single-plane layouts only; the owner's run is
-  the first proof on NVIDIA.
+  reads them. Sampled client DMA-BUFs use the same explicit foreign-queue
+  lifecycle around compositor snapshots and direct composition; direct
+  scanout remains a DRM-owned path and is not acquired for GPU sampling.
+  Single-plane layouts only; the owner's run is the first proof on NVIDIA.
 - After a pause the screen keeps its buffers and mode; a monitor changed
   while away is not noticed.
