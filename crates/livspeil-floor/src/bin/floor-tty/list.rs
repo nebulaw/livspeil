@@ -5,8 +5,11 @@
 //! read without DRM master or the seat (`livspeil_floor::session::probe`),
 //! so it is safe while another desktop has the screen.
 
-use livspeil_floor::session::{
-    FORMATS, Gpu, MOD_INVALID, MOD_LINEAR, Plane, PlaneKind, choose_layouts, gpus, probe,
+use livspeil_floor::{
+    DmabufLayout,
+    session::{
+        FORMATS, Gpu, MOD_INVALID, MOD_LINEAR, Plane, PlaneKind, choose_layouts, gpus, probe,
+    },
 };
 use livspeil_gpu_interop::{DmabufSupport, dev_major, dev_minor, dmabuf_support};
 
@@ -214,16 +217,25 @@ pub fn run() -> i32 {
             continue;
         };
         println!("  Live ({}) draws into:", adapter.get_info().name);
-        let targets: Vec<(u32, u64)> = support
+        let targets: Vec<DmabufLayout> = support
             .targets
             .iter()
-            .map(|l| (l.format, l.modifier))
+            .map(|l| DmabufLayout {
+                format: l.format,
+                modifier: l.modifier,
+                max_width: l.max.0,
+                max_height: l.max.1,
+            })
             .collect();
-        for line in layouts_by_format(&targets) {
+        let target_pairs: Vec<(u32, u64)> =
+            targets.iter().map(|l| (l.format, l.modifier)).collect();
+        for line in layouts_by_format(&target_pairs) {
             println!("      {line}");
         }
         for p in used_primaries(&gpu) {
-            let both = choose_layouts(&p.layouts, &targets);
+            // This report has no selected connector mode yet; use the
+            // smallest valid image so it reports shared layout capability.
+            let both = choose_layouts(&p.layouts, &targets, (1, 1));
             if both.is_empty() {
                 println!("  plane {} and Live share no layout", p.id);
                 continue;

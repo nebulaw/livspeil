@@ -14,7 +14,10 @@ use std::{
 };
 
 use livspeil_desk::{Command, Desktop, Launch, Rect, Surface, SurfaceId};
-use livspeil_floor::testclient::{ClientConfig, TestClient};
+use livspeil_floor::{
+    DmabufLayout,
+    testclient::{ClientConfig, TestClient},
+};
 use livspeil_gpu_interop::dev_minor;
 use livspeil_live::nested::Nested;
 use livspeil_live::nested::server::{ServerOptions, ToFloor, WindowId};
@@ -602,7 +605,12 @@ fn n35_a_gpu_buffer_replaced_before_any_frame_drew_it_goes_back_at_once() {
     // What Live's picture source tells the Floor once its GPU is known.
     fx.nested.sender().send(ToFloor::Dmabuf {
         render_node: (226 << 8) | 128,
-        layouts: vec![(ARGB, 0)],
+        layouts: vec![DmabufLayout {
+            format: ARGB,
+            modifier: 0,
+            max_width: 8192,
+            max_height: 8192,
+        }],
     });
     let i = fx.open("one");
     // The fixture redraws once with shared memory after Live configures

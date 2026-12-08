@@ -26,8 +26,11 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use livspeil_floor::session::{
-    DamageRect, DmabufPlane, Frame, FromSession, MAX_SCANOUT_BUFFERS, Screen, ToSession,
+use livspeil_floor::{
+    DmabufLayout,
+    session::{
+        DamageRect, DmabufPlane, Frame, FromSession, MAX_SCANOUT_BUFFERS, Screen, ToSession,
+    },
 };
 use livspeil_gpu_interop::{
     Dmabuf, ExternalTargetState, ImportError, SyncError, acquire_target, dmabuf_support,
@@ -45,7 +48,12 @@ pub fn targets(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Option<ToSessi
         layouts: support
             .targets
             .iter()
-            .map(|l| (l.format, l.modifier))
+            .map(|l| DmabufLayout {
+                format: l.format,
+                modifier: l.modifier,
+                max_width: l.max.0,
+                max_height: l.max.1,
+            })
             .collect(),
     })
 }

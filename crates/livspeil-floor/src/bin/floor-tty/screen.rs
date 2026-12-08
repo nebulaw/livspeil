@@ -17,8 +17,9 @@
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
-use livspeil_floor::session::{
-    Frame, FromSession, OutputOptions, SessionOutput, ToSession, frame_time,
+use livspeil_floor::{
+    DmabufLayout,
+    session::{Frame, FromSession, OutputOptions, SessionOutput, ToSession, frame_time},
 };
 use livspeil_gpu_interop::{Dmabuf, import_target};
 
@@ -165,7 +166,12 @@ pub fn run(limit: Duration, connector: Option<String>) -> Result<String, String>
         layouts: support
             .targets
             .iter()
-            .map(|l| (l.format, l.modifier))
+            .map(|l| DmabufLayout {
+                format: l.format,
+                modifier: l.modifier,
+                max_width: l.max.0,
+                max_height: l.max.1,
+            })
             .collect(),
     });
     let screen = loop {

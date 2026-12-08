@@ -33,8 +33,9 @@
 //! GPU buffers (D91): once Live says what its GPU imports
 //! ([`ToFloor::Dmabuf`]), `linux-dmabuf-v1` is offered (version 5, with
 //! feedback; clients bind 4 or 5) with those single-plane layouts and
-//! Live's render node as the main device. A buffer in another layout is
-//! refused when made. A commit of one waits until the client's GPU
+//! Live's render node as the main device. A buffer in another layout, or
+//! larger than its importing device's per-layout limit, is refused when
+//! made. A commit of one waits until the client's GPU
 //! finished drawing it, then goes to Live with the buffer's number and
 //! the commit's, its plane only the first time ([`FromFloor::Buffer`]).
 //! Each commit holds the buffer until Live gives it back
@@ -105,6 +106,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use smithay::reexports::calloop;
+
+use crate::DmabufLayout;
 
 pub use picture::{Area, MAX_SIDE, Picture};
 pub use surface_frame::{
@@ -521,8 +524,8 @@ pub enum ToFloor {
     Dmabuf {
         /// The render node.
         render_node: u64,
-        /// The layouts.
-        layouts: Vec<(u32, u64)>,
+        /// The layouts and the importing device's maximum dimensions.
+        layouts: Vec<DmabufLayout>,
     },
     /// Live is done with commit `upto` of GPU buffer `id`, and with
     /// every earlier commit of it to the same window (nothing shows them

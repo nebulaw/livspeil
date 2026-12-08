@@ -947,7 +947,7 @@ impl Output {
 
     /// Live said what it draws into: make the screen with a layout both
     /// it and the plane take.
-    fn targets(&mut self, render_node: u64, layouts: &[(u32, u64)]) {
+    fn targets(&mut self, render_node: u64, layouts: &[crate::DmabufLayout]) {
         if render_node != self.render_node {
             self.give_up(format!(
                 "Live draws on render node {render_node:#x}, the screen is on {:#x}",
@@ -955,7 +955,7 @@ impl Output {
             ));
             return;
         }
-        let candidates = choose_layouts(&self.plane, layouts);
+        let candidates = choose_layouts(&self.plane, layouts, self.size);
         if candidates.is_empty() {
             self.give_up("no layout both the primary plane and Live take".into());
             return;

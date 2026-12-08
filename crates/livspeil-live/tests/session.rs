@@ -262,7 +262,11 @@ fn t20_live_says_what_it_draws_into() {
     // Render nodes have minors from 128.
     let minor = dev_minor(render_node);
     assert!(minor >= 128, "a render node, got minor {minor}");
-    assert!(layouts.contains(&(fx.format, fx.modifier)));
+    assert!(
+        layouts
+            .iter()
+            .any(|layout| { layout.format == fx.format && layout.modifier == fx.modifier })
+    );
 }
 
 #[test]
