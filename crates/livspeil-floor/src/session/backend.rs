@@ -397,6 +397,42 @@ struct Output {
     /// The seat's input devices, when read.
     input: Option<SeatInput>,
     session: LibSeatSession,
+    /// Accepted seat transitions and duplicate callback diagnostics.
+    seat_epoch: SeatEpoch,
+}
+
+/// Deduplicate libseat lifecycle callbacks before they reach DRM and the
+/// client-facing ownership state machine. Backends may report the same seat
+/// transition more than once while a VT switch is settling; repeating pause
+/// or activation work would otherwise create misleading diagnostics and race
+/// cursor/flip cleanup.
+#[derive(Debug)]
+struct SeatEpoch {
+    active: bool,
+    epoch: u64,
+    duplicate_callbacks: u64,
+}
+
+impl Default for SeatEpoch {
+    fn default() -> Self {
+        Self {
+            active: true,
+            epoch: 0,
+            duplicate_callbacks: 0,
+        }
+    }
+}
+
+impl SeatEpoch {
+    fn transition(&mut self, active: bool) -> bool {
+        if self.active == active {
+            self.duplicate_callbacks = self.duplicate_callbacks.saturating_add(1);
+            return false;
+        }
+        self.active = active;
+        self.epoch = self.epoch.saturating_add(1);
+        true
+    }
 }
 
 fn run(
@@ -615,6 +651,7 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
         stop: false,
         input,
         session,
+        seat_epoch: SeatEpoch::default(),
     };
     Ok((output, (session_notifier, drm_notifier, input_source)))
 }
@@ -1226,9 +1263,18 @@ impl Output {
     fn session_event(&mut self, event: &SessionEvent) {
         match event {
             SessionEvent::PauseSession => {
+                if !self.seat_epoch.transition(false) {
+                    return;
+                }
+                let output_serial = self
+                    .screen
+                    .as_ref()
+                    .map_or(self.serial, |screen| screen.serial);
                 tracing::info!(
+                    session_epoch = self.seat_epoch.epoch,
+                    output_serial,
                     seat_active = self.session.is_active(),
-                    screen = ?self.screen.as_ref().map(|screen| screen.serial),
+                    duplicate_callbacks = self.seat_epoch.duplicate_callbacks,
                     cursor_plane = self.cursor.is_some(),
                     "session paused (a VT switch away)"
                 );
@@ -1251,9 +1297,18 @@ impl Output {
                 self.outbox.send(FromSession::Paused);
             }
             SessionEvent::ActivateSession => {
+                if !self.seat_epoch.transition(true) {
+                    return;
+                }
+                let output_serial = self
+                    .screen
+                    .as_ref()
+                    .map_or(self.serial, |screen| screen.serial);
                 tracing::info!(
+                    session_epoch = self.seat_epoch.epoch,
+                    output_serial,
                     seat_active = self.session.is_active(),
-                    screen = ?self.screen.as_ref().map(|screen| screen.serial),
+                    duplicate_callbacks = self.seat_epoch.duplicate_callbacks,
                     cursor_plane = self.cursor.is_some(),
                     "session active again"
                 );
@@ -1307,7 +1362,18 @@ impl Output {
             tracing::debug!(reason = %why, "session screen already stopped");
             return;
         }
-        tracing::error!("session screen: {why}");
+        let output_serial = self
+            .screen
+            .as_ref()
+            .map_or(self.serial, |screen| screen.serial);
+        tracing::error!(
+            session_epoch = self.seat_epoch.epoch,
+            output_serial,
+            seat_active = self.session.is_active(),
+            cursor_plane = self.cursor.is_some(),
+            reason = %why,
+            "session screen stopped"
+        );
         // Return every frame that was waiting for or being shown by the
         // failed output before telling Live that no more progress is
         // possible. This is the same epoch transition used for a VT pause;
@@ -1415,8 +1481,8 @@ fn vblank_of(vblank: Option<&DrmEventMetadata>) -> (u32, Option<std::time::Durat
 #[cfg(test)]
 mod tests {
     use super::{
-        Frame, MAX_RETIRED_SCREENS, MAX_SCANOUT_BUFFERS, Step, cursor_position, freed_frames,
-        retired_over_budget, scanout_count,
+        Frame, MAX_RETIRED_SCREENS, MAX_SCANOUT_BUFFERS, SeatEpoch, Step, cursor_position,
+        freed_frames, retired_over_budget, scanout_count,
     };
 
     #[test]
@@ -1456,5 +1522,19 @@ mod tests {
         assert!(!retired_over_budget(MAX_RETIRED_SCREENS));
         assert!(retired_over_budget(MAX_RETIRED_SCREENS + 1));
         assert!(retired_over_budget(usize::MAX));
+    }
+
+    #[test]
+    fn seat_epoch_deduplicates_callbacks_and_numbers_real_transitions() {
+        let mut seat = SeatEpoch::default();
+
+        assert!(!seat.transition(true));
+        assert_eq!(seat.duplicate_callbacks, 1);
+        assert!(seat.transition(false));
+        assert_eq!(seat.epoch, 1);
+        assert!(!seat.transition(false));
+        assert_eq!(seat.duplicate_callbacks, 2);
+        assert!(seat.transition(true));
+        assert_eq!(seat.epoch, 2);
     }
 }
