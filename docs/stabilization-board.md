@@ -100,6 +100,11 @@ client strings.
 These hooks are diagnostic evidence only; none is an acceptance claim until
 the physical-seat and presentation tests in S01/T03 pass.
 
+Session terminal recovery now preserves a bounded failure class (`drm`,
+`event-loop`, `output` or `resource`) and UTF-8-safe detail in both structured
+logs and the `Stopped` message. This keeps driver diagnostics actionable while
+preventing a malformed backend error from creating an unbounded diagnostic.
+
 ## Session, applications, releases and broader audit
 
 These areas were included in the change inventory and representative source

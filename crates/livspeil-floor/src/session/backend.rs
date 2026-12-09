@@ -115,6 +115,64 @@ pub struct SessionOutput {
 /// waiting for readiness.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Keep terminal diagnostics useful without allowing a driver or backend
+/// error to turn one failure into an unbounded log/message allocation.
+const MAX_STOP_DETAIL_BYTES: usize = 512;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StopClass {
+    /// The DRM device or its CRTC rejected an operation.
+    Drm,
+    /// The calloop/session source could no longer dispatch safely.
+    EventLoop,
+    /// The output could not negotiate a usable target.
+    Output,
+    /// A buffer or framebuffer could not be exported or constructed.
+    Resource,
+}
+
+impl StopClass {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Drm => "drm",
+            Self::EventLoop => "event-loop",
+            Self::Output => "output",
+            Self::Resource => "resource",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StopReason {
+    class: StopClass,
+    detail: String,
+}
+
+impl StopReason {
+    fn new(class: StopClass, detail: impl std::fmt::Display) -> Self {
+        let mut detail = detail.to_string();
+        if detail.len() > MAX_STOP_DETAIL_BYTES {
+            let mut end = MAX_STOP_DETAIL_BYTES.saturating_sub('…'.len_utf8());
+            while !detail.is_char_boundary(end) {
+                end = end.saturating_sub(1);
+            }
+            detail.truncate(end);
+            detail.push('…');
+        }
+        Self { class, detail }
+    }
+
+    fn message(&self) -> String {
+        format!("{}: {}", self.class.as_str(), self.detail)
+    }
+}
+
+impl std::fmt::Display for StopReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.class.as_str(), self.detail)
+    }
+}
+
 /// Sends messages to the session's screen. Cheap to clone, usable from
 /// any thread (a GPU callback); a message after it stopped is dropped.
 #[derive(Clone, Debug)]
@@ -524,7 +582,7 @@ fn run(
             // same epoch transition so Live gets every frame back before it
             // observes Stopped; dropping Output alone would strand buffers
             // that were waiting for, or still shown by, the failed CRTC.
-            output.give_up(format!("session loop: {e}"));
+            output.give_up(StopReason::new(StopClass::EventLoop, e));
             break;
         }
     }
@@ -949,15 +1007,21 @@ impl Output {
     /// it and the plane take.
     fn targets(&mut self, render_node: u64, layouts: &[crate::DmabufLayout]) {
         if render_node != self.render_node {
-            self.give_up(format!(
-                "Live draws on render node {render_node:#x}, the screen is on {:#x}",
-                self.render_node
+            self.give_up(StopReason::new(
+                StopClass::Output,
+                format!(
+                    "Live draws on render node {render_node:#x}, the screen is on {:#x}",
+                    self.render_node
+                ),
             ));
             return;
         }
         let candidates = choose_layouts(&self.plane, layouts, self.size);
         if candidates.is_empty() {
-            self.give_up("no layout both the primary plane and Live take".into());
+            self.give_up(StopReason::new(
+                StopClass::Output,
+                "no layout both the primary plane and Live take",
+            ));
             return;
         }
         for candidate in candidates {
@@ -973,7 +1037,10 @@ impl Output {
                 ),
             }
         }
-        self.give_up("no scanout buffer could be made and shown".into());
+        self.give_up(StopReason::new(
+            StopClass::Resource,
+            "no scanout buffer could be made and shown",
+        ));
     }
 
     /// Make the scanout buffers of `candidate`, add their framebuffers,
@@ -1030,7 +1097,10 @@ impl Output {
             let fd = match b.bo.fd_for_plane(0) {
                 Ok(fd) => fd,
                 Err(e) => {
-                    self.give_up(format!("export a scanout buffer: {e}"));
+                    self.give_up(StopReason::new(
+                        StopClass::Resource,
+                        format!("export a scanout buffer: {e}"),
+                    ));
                     return;
                 }
             };
@@ -1065,9 +1135,12 @@ impl Output {
             self.retired.push(old);
         }
         if retired_over_budget(self.retired.len()) {
-            self.give_up(format!(
-                "too many retired screen generations (limit {})",
-                MAX_RETIRED_SCREENS
+            self.give_up(StopReason::new(
+                StopClass::Output,
+                format!(
+                    "too many retired screen generations (limit {})",
+                    MAX_RETIRED_SCREENS
+                ),
             ));
             return;
         }
@@ -1277,7 +1350,7 @@ impl Output {
                 self.steps(steps, meta);
             }
             DrmEvent::VBlank(_) => {}
-            DrmEvent::Error(e) => self.give_up(format!("DRM: {e}")),
+            DrmEvent::Error(e) => self.give_up(StopReason::new(StopClass::Drm, e)),
         }
     }
 
@@ -1334,11 +1407,14 @@ impl Output {
                     "session active again"
                 );
                 if let Err(e) = self.drm.activate(false) {
-                    self.give_up(format!("DRM activate: {e}"));
+                    self.give_up(StopReason::new(StopClass::Drm, format!("activate: {e}")));
                     return;
                 }
                 if let Err(e) = self.surface.reset_state() {
-                    self.give_up(format!("DRM surface reset: {e}"));
+                    self.give_up(StopReason::new(
+                        StopClass::Drm,
+                        format!("surface reset: {e}"),
+                    ));
                     return;
                 }
                 // Another session may have changed it.
@@ -1378,9 +1454,13 @@ impl Output {
         }
     }
 
-    fn give_up(&mut self, why: String) {
+    fn give_up(&mut self, reason: StopReason) {
         if self.stop {
-            tracing::debug!(reason = %why, "session screen already stopped");
+            tracing::debug!(
+                failure_class = reason.class.as_str(),
+                reason = %reason.detail,
+                "session screen already stopped"
+            );
             return;
         }
         let output_serial = self
@@ -1392,7 +1472,8 @@ impl Output {
             output_serial,
             seat_active = self.session.is_active(),
             cursor_plane = self.cursor.is_some(),
-            reason = %why,
+            failure_class = reason.class.as_str(),
+            reason = %reason.detail,
             "session screen stopped"
         );
         // Return every frame that was waiting for or being shown by the
@@ -1413,7 +1494,7 @@ impl Output {
         // old screen's ownership on the Live side. Return every held frame
         // with its own serial before publishing the terminal boundary.
         self.release_retired();
-        self.outbox.send(FromSession::Stopped(why));
+        self.outbox.send(FromSession::Stopped(reason.message()));
         self.stop = true;
     }
 
@@ -1502,9 +1583,29 @@ fn vblank_of(vblank: Option<&DrmEventMetadata>) -> (u32, Option<std::time::Durat
 #[cfg(test)]
 mod tests {
     use super::{
-        Flips, Frame, MAX_RETIRED_SCREENS, MAX_SCANOUT_BUFFERS, SeatEpoch, Step, cursor_position,
-        freed_frames, reap_startup_worker, retired_over_budget, scanout_count,
+        Flips, Frame, MAX_RETIRED_SCREENS, MAX_SCANOUT_BUFFERS, MAX_STOP_DETAIL_BYTES, SeatEpoch,
+        Step, StopClass, StopReason, cursor_position, freed_frames, reap_startup_worker,
+        retired_over_budget, scanout_count,
     };
+
+    #[test]
+    fn terminal_reasons_have_a_bounded_classified_message() {
+        let reason = StopReason::new(StopClass::Drm, "page flip rejected");
+        assert_eq!(reason.to_string(), "drm: page flip rejected");
+        assert_eq!(reason.message(), "drm: page flip rejected");
+
+        let reason = StopReason::new(StopClass::EventLoop, "x".repeat(1024));
+        assert_eq!(reason.detail.len(), MAX_STOP_DETAIL_BYTES);
+        assert!(reason.detail.ends_with('…'));
+    }
+
+    #[test]
+    fn terminal_reason_truncation_preserves_utf8_boundaries() {
+        let reason = StopReason::new(StopClass::Resource, "界".repeat(1024));
+        assert!(reason.detail.is_char_boundary(reason.detail.len()));
+        assert!(reason.detail.ends_with('…'));
+        assert!(reason.detail.len() <= MAX_STOP_DETAIL_BYTES);
+    }
 
     #[test]
     fn scanout_buffer_count_is_bounded() {
