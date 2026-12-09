@@ -86,11 +86,13 @@
 //! one, even when nothing changed. A request made before the window is
 //! mapped is told just after it opens.
 //!
-//! Not served yet: constraint-aware popup placement, drag and drop between
-//! clients, layer-shell, buffer
+//! Not served yet: constraint-aware popup placement, layer-shell, buffer
 //! transforms, the cursor position hint of a lock, and text-input/IME
-//! protocols. XDG popup surfaces are configured, tracked under their parent
-//! toplevel, and included in the same returned surface frame as its content.
+//! protocols. Cross-client drag and drop is delegated to Smithay's
+//! data-device state and grab handlers; the current boundary traces its
+//! lifecycle but does not yet render client drag icons. XDG popup surfaces
+//! are configured, tracked under their parent toplevel, and included in the
+//! same returned surface frame as its content.
 //! The server validates popup-grab serials and ownership, installs Smithay's
 //! pointer and keyboard popup grabs before mapping, and routes popup input
 //! through the active grab until dismissal.
