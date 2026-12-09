@@ -341,6 +341,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N44 | Configure 600, then 700 to a client that never draws              | 700 goes after 100 ms                                                                     |
 | N45 | Output at scale 2; the client draws 960 by 600 at buffer scale 2  | It is told 2 and 240/120; the picture is 960 by 600 pixels, 480 by 300 logical            |
 | N46 | Output at 1.5; the client draws 720 by 450 through a viewport to 480 by 300 | It is told 180/120 and 2; the picture is 720 by 450 pixels, 480 by 300 logical      |
+| N46b | A 1×1 logical root with a 640×400 child at (8,6) | The complete frame keeps both logical parts, preserves the child offset, and does not underflow or clip the child |
 | N47 | Frame done without the picture, and an older picture given back   | Neither ends the lending: the next commit waits until the lent picture comes back        |
 | N50 | Live has not said what its GPU imports                           | No `linux-dmabuf-v1`                                                                      |
 | N51 | Offered (ARGB linear); a DMA-BUF committed, then committed again  | Sent with its plane (format, modifier, offset, stride), size, whole crop, commit 1; again by number only, commit 2; released only when Live gives back up to commit 2 |
