@@ -31,6 +31,7 @@ use smithay::reexports::wayland_protocols::xdg::xdg_output::zv1::client::{
 };
 use smithay_client_toolkit::reexports::csd_frame::WindowState;
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner;
+use smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity;
 use wayland_client::{
     Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle,
     backend::WaylandError,
@@ -91,8 +92,12 @@ fn layer_client_of(
 }
 
 fn layer_fx() -> LayerFx {
+    layer_fx_with(LayerClientConfig::default())
+}
+
+fn layer_fx_with(cfg: LayerClientConfig) -> LayerFx {
     let (server, rx) = server_with_layer_shell(true);
-    let (client, queue) = layer_client_of(&server, LayerClientConfig::default());
+    let (client, queue) = layer_client_of(&server, cfg);
     LayerFx {
         server,
         rx,
@@ -3884,6 +3889,7 @@ fn n79_layer_surface_configures_maps_and_closes() {
     assert_eq!(layer, livspeil_floor::server::LayerSurfaceKind::Top);
     assert_eq!(position, (0, 0));
     assert_eq!(size, (1280, 32));
+    assert!(!fx.client.keyboard_focus);
     assert!(
         !fx.log
             .iter()
@@ -3909,6 +3915,59 @@ fn n79_layer_surface_configures_maps_and_closes() {
 
     fx.server.send(ToFloor::Close(window));
     fx.until(|client| client.closed);
+}
+
+/// N80: an exclusive top layer owns the keyboard while mapped, receives the
+/// same typed key stream as an XDG client, and releases focus on unmap.
+#[test]
+fn n80_exclusive_layer_focuses_and_delivers_keys() {
+    let cfg = LayerClientConfig {
+        keyboard_interactivity: KeyboardInteractivity::Exclusive,
+        ..LayerClientConfig::default()
+    };
+    let mut fx = layer_fx_with(cfg);
+    fx.until(|client| client.configured && client.drawn && client.keyboard_focus);
+
+    fx.server.send(ToFloor::Key {
+        code: 30,
+        pressed: true,
+        mods: Mods::default(),
+    });
+    fx.until(|client| !client.keys.is_empty());
+    assert_eq!(fx.client.keys, [(30, true)]);
+
+    fx.client.unmap();
+    fx.until(|client| !client.keyboard_focus);
+}
+
+/// N81: an on-demand layer remains unfocused until Live explicitly selects
+/// it, while the default non-interactive layer cannot be selected at all.
+#[test]
+fn n81_on_demand_layer_requires_explicit_focus() {
+    let cfg = LayerClientConfig {
+        keyboard_interactivity: KeyboardInteractivity::OnDemand,
+        ..LayerClientConfig::default()
+    };
+    let mut fx = layer_fx_with(cfg);
+    fx.until(|client| client.configured && client.drawn);
+    assert!(!fx.client.keyboard_focus);
+    let window = fx.expect(|message| match message {
+        FromFloor::Layer { window, .. } => Some(*window),
+        _ => None,
+    });
+
+    fx.server.send(ToFloor::KeyboardFocus {
+        window,
+        focused: true,
+    });
+    fx.until(|client| client.keyboard_focus);
+    fx.server.send(ToFloor::Key {
+        code: 31,
+        pressed: true,
+        mods: Mods::default(),
+    });
+    fx.until(|client| !client.keys.is_empty());
+    assert_eq!(fx.client.keys, [(31, true)]);
 }
 
 /// The protocols a client sees, by interface name (and version).

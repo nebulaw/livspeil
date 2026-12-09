@@ -97,10 +97,12 @@ Layer-shell is available as an explicit, opt-in capability for protocol
 fixtures and future hosts: the current bridge accepts non-popup
 `zwlr_layer_surface_v1` surfaces, computes checked output geometry and
 exclusive zones in Floor, and renders their detached content in Live's
-ordered background/bottom/top/overlay layers. The default nested and session
-hosts keep `ServerOptions::layer_shell` disabled until keyboard focus, layer
-popups, pause/resume, and toolkit acceptance are complete. It is therefore not
-listed in the default globals block below.
+ordered background/bottom/top/overlay layers. Mapped exclusive top/overlay
+surfaces receive keyboard focus, on-demand surfaces can be selected through
+the typed focus boundary, and the previous focus is restored on unmap. The
+default nested and session hosts keep `ServerOptions::layer_shell` disabled
+until layer popups, pause/resume, and toolkit acceptance are complete. It is
+therefore not listed in the default globals block below.
 
 Multi-plane buffers and buffer transforms are not served; cross-client drag-and-drop is
 handled by Smithay's data-device state and pointer grab path, with structured
