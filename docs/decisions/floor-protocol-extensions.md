@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Decision: Floor protocol extensions
 
-Status: **implementation boundary; layer-shell basic path in progress**.
+Status: **implementation boundary; layer-shell and opt-in IME bridge in progress**.
 
 This decision describes how Livspeil should add layer-shell, text-input/IME,
 and drag-icon support without weakening the existing Floor/Live ownership
@@ -13,8 +13,9 @@ model. The layer-shell path is now implemented behind
 `ServerOptions::layer_shell`; exclusive top/overlay focus, typed on-demand
 focus, layer-parented XDG popups, and the protocol pause/resume boundary are
 covered by the Floor fixture, while physical-session and toolkit acceptance
-remain open. Text-input/IME
-and DnD-icon support are still design-only. The current advertised-global
+remain open. Text-input/IME now has an opt-in Smithay state-machine and
+detached-popup bridge, but remains disabled by default until protocol and
+real-IME acceptance. DnD-icon support is still design-only. The current advertised-global
 matrix remains the source of truth in [`desktop-protocols.md`](../desktop-protocols.md).
 
 ## Invariants
@@ -124,10 +125,20 @@ state machine; Floor supplies the focus and popup geometry callbacks.
   synthesizing keyboard releases, so a resumed client cannot receive a
   preedit or commit for a stale surface.
 
-No text-input global is enabled until the input-method popup and pause
-boundaries are covered by protocol tests. Plain key-to-text translation in
-Live remains a fallback for clients that do not use an IME; it is not a
-substitute for this protocol.
+Default hosts do not advertise the text-input global until the input-method
+popup and pause boundaries are covered by protocol tests. An explicitly
+opted-in fixture may exercise the bridge before that gate closes. Plain
+key-to-text translation in Live remains a fallback for clients that do not
+use an IME; it is not a substitute for this protocol.
+
+The current implementation satisfies the ownership boundary behind
+`ServerOptions::text_input`: Smithay owns the paired protocol state and
+focus/serial transitions, Floor converts the focused surface and caret
+rectangle into checked output coordinates, and Live receives a detached
+`FromFloor::InputMethodPopup` surface rendered in a dedicated topmost layer.
+The capability remains disabled in nested and session hosts until the
+negative teardown/pause tests and a real GTK/Qt/Firefox IME fixture are
+complete.
 
 ## Drag-and-drop icons
 

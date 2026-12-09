@@ -244,6 +244,9 @@ pub struct Nested {
     /// Layer-shell surfaces shown without a desktop frame, by window: their
     /// Floor client and their Live route.
     layer_surfaces: HashMap<WindowId, (ClientKey, ClientId)>,
+    /// Input-method candidate surfaces shown above all other client-owned
+    /// overlays, by window: their Floor client and Live route.
+    input_method_popups: HashMap<WindowId, (ClientKey, ClientId)>,
     store: Rc<RefCell<Store>>,
     pointer: Rc<PointerState>,
     xdisplay: XDisplay,
@@ -324,6 +327,7 @@ impl Nested {
             owners: HashMap::new(),
             overlays: HashMap::new(),
             layer_surfaces: HashMap::new(),
+            input_method_popups: HashMap::new(),
             store: Rc::new(RefCell::new(Store::with_xwayland(
                 floor.clone(),
                 options.xwayland,
@@ -524,6 +528,27 @@ impl Nested {
                 });
                 app.request_frame();
             }
+            FromFloor::InputMethodPopup {
+                window,
+                client,
+                x,
+                y,
+                size,
+            } => {
+                let Some(id) = self.route(app, client) else {
+                    tracing::warn!(?window, ?client, "cannot route input-method popup");
+                    return;
+                };
+                self.input_method_popups.insert(window, (client, id));
+                #[allow(clippy::cast_precision_loss)]
+                let rect =
+                    livspeil_desk::Rect::new(x as f32, y as f32, size.0 as f32, size.1 as f32);
+                self.live.update(app, |l, cx| {
+                    l.set_layer_overlay(id, window.0, rect, OverlayLayer::InputMethod);
+                    cx.notify();
+                });
+                app.request_frame();
+            }
             FromFloor::Buffer {
                 window,
                 generation,
@@ -597,6 +622,13 @@ impl Nested {
                     });
                     return;
                 }
+                if let Some((_, id)) = self.input_method_popups.remove(&window) {
+                    self.live.update(app, |l, cx| {
+                        l.remove_overlay(id, window.0);
+                        cx.notify();
+                    });
+                    return;
+                }
                 if let Some(client) = self.owners.remove(&window) {
                     self.deliver(app, client, message);
                 }
@@ -604,6 +636,11 @@ impl Nested {
             FromFloor::Disconnected(client) => {
                 self.owners.retain(|_, c| *c != client);
                 self.overlays.retain(|_, (c, _)| *c != client);
+                let input_method_popups: Vec<(WindowId, ClientId)> = self
+                    .input_method_popups
+                    .extract_if(|_, (c, _)| *c == client)
+                    .map(|(window, (_, id))| (window, id))
+                    .collect();
                 let layers: Vec<(WindowId, ClientId)> = self
                     .layer_surfaces
                     .extract_if(|_, (c, _)| *c == client)
@@ -612,6 +649,14 @@ impl Nested {
                 if !layers.is_empty() {
                     self.live.update(app, |l, cx| {
                         for (window, id) in layers {
+                            l.remove_overlay(id, window.0);
+                        }
+                        cx.notify();
+                    });
+                }
+                if !input_method_popups.is_empty() {
+                    self.live.update(app, |l, cx| {
+                        for (window, id) in input_method_popups {
                             l.remove_overlay(id, window.0);
                         }
                         cx.notify();
@@ -939,6 +984,7 @@ impl Client for Wayland {
                 | FromFloor::Pointer { .. }
                 | FromFloor::Overlay { .. }
                 | FromFloor::Layer { .. }
+                | FromFloor::InputMethodPopup { .. }
                 | FromFloor::Xwayland(_)
                 | FromFloor::Disconnected(_)
                 | FromFloor::Stopped(_) => {}

@@ -616,6 +616,7 @@ pub fn run<R: SceneRenderer>(
         // those paths can provide exact output identity.
         presentation: false,
         layer_shell: false,
+        text_input: false,
     };
     let app_wake = wake_tx.clone();
     let (mut nested, _children) = serve(&app, mounted, server, spawn, move || {

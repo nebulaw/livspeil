@@ -21,10 +21,11 @@ use smithay::{
     backend::drm::DrmDeviceFd,
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fifo,
-    delegate_fractional_scale, delegate_layer_shell, delegate_output, delegate_pointer_constraints,
-    delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat,
-    delegate_viewporter, delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
-    delegate_xwayland_shell,
+    delegate_fractional_scale, delegate_input_method_manager, delegate_layer_shell,
+    delegate_output, delegate_pointer_constraints, delegate_presentation,
+    delegate_primary_selection, delegate_relative_pointer, delegate_seat,
+    delegate_text_input_manager, delegate_viewporter, delegate_xdg_activation,
+    delegate_xdg_decoration, delegate_xdg_shell, delegate_xwayland_shell,
     desktop::{
         PopupGrab, PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab,
         PopupUngrabStrategy,
@@ -94,6 +95,9 @@ use smithay::{
         fractional_scale::{
             FractionalScaleHandler, FractionalScaleManagerState, with_fractional_scale,
         },
+        input_method::{
+            InputMethodHandler, InputMethodManagerState, PopupSurface as InputMethodPopupSurface,
+        },
         output::{OutputHandler, OutputManagerState},
         pointer_constraints::{
             PointerConstraint, PointerConstraintsHandler, PointerConstraintsState,
@@ -125,6 +129,7 @@ use smithay::{
             decoration::{XdgDecorationHandler, XdgDecorationState},
         },
         socket::ListeningSocketSource,
+        text_input::TextInputManagerState,
         viewporter::{ViewportCachedState, ViewporterState},
         xdg_activation::{
             XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
@@ -398,6 +403,10 @@ enum Shell {
     /// A `zwlr_layer_surface_v1` shell surface, rendered without a desk
     /// frame and placed by the output layer transaction.
     Layer(WlrLayerSurface),
+    /// An input-method candidate popup. It is tracked as a detached root so
+    /// it can reuse the normal content and release ledger without becoming a
+    /// desktop window or a pointer target.
+    InputMethod(InputMethodPopupSurface),
 }
 
 #[derive(Debug, Clone)]
@@ -421,8 +430,9 @@ struct Window {
     /// once XWayland associated one (it goes when the window is
     /// unmapped).
     surface: Option<WlSurface>,
-    /// An X11 override-redirect window, shown without a frame above the
-    /// windows ([`FromFloor::Overlay`]).
+    /// An X11 override-redirect or input-method surface, shown without a
+    /// frame above the windows (`FromFloor::Overlay` or
+    /// `FromFloor::InputMethodPopup`).
     overlay: bool,
     /// Layer-shell metadata. Layer surfaces intentionally bypass the desk
     /// window model but reuse this Window's content ownership ledger.
@@ -467,6 +477,7 @@ impl Window {
             Shell::Xdg(t) => Some(t.wl_surface().clone()),
             Shell::X11(_) => None,
             Shell::Layer(layer) => Some(layer.wl_surface().clone()),
+            Shell::InputMethod(popup) => Some(popup.wl_surface().clone()),
         };
         Window {
             id,
@@ -510,11 +521,17 @@ impl Window {
         window
     }
 
+    fn new_input_method(id: WindowId, client: ClientKey, popup: InputMethodPopupSurface) -> Self {
+        let mut window = Self::new(id, client, Shell::InputMethod(popup));
+        window.overlay = true;
+        window
+    }
+
     /// Its `xdg_toplevel`, if it is one.
     fn toplevel(&self) -> Option<&ToplevelSurface> {
         match &self.shell {
             Shell::Xdg(t) => Some(t),
-            Shell::X11(_) | Shell::Layer(_) => None,
+            Shell::X11(_) | Shell::Layer(_) | Shell::InputMethod(_) => None,
         }
     }
 
@@ -522,7 +539,7 @@ impl Window {
     fn x11(&self) -> Option<&X11Surface> {
         match &self.shell {
             Shell::X11(x) => Some(x),
-            Shell::Xdg(_) | Shell::Layer(_) => None,
+            Shell::Xdg(_) | Shell::Layer(_) | Shell::InputMethod(_) => None,
         }
     }
 
@@ -998,8 +1015,8 @@ mod gpu_budget_tests {
 #[cfg(test)]
 mod popup_geometry_tests {
     use super::{
-        PopupParent, PositionerState, checked_popup_geometry, constrained_popup_geometry,
-        popup_descends_from, resolve_popup_offsets,
+        PopupParent, PositionerState, checked_point_add, checked_popup_geometry,
+        constrained_popup_geometry, popup_descends_from, resolve_popup_offsets,
     };
     use smithay::{
         reexports::wayland_protocols::xdg::shell::server::xdg_positioner, utils::Rectangle,
@@ -1128,6 +1145,13 @@ mod popup_geometry_tests {
         assert_eq!(popup_descends_from(&cycle, 0, 0), Some(true));
         assert_eq!(popup_descends_from(&cycle, 0, 2), None);
     }
+
+    #[test]
+    fn input_method_origin_arithmetic_fails_closed_on_overflow() {
+        assert_eq!(checked_point_add((12, -4), (8, 9)), Some((20, 5)));
+        assert_eq!(checked_point_add((i32::MAX, 0), (1, 0)), None);
+        assert_eq!(checked_point_add((0, i32::MIN), (0, -1)), None);
+    }
 }
 
 /// The server's state.
@@ -1159,6 +1183,10 @@ pub(crate) struct ServerState {
     _fractional: FractionalScaleManagerState,
     _viewporter: ViewporterState,
     _fifo: FifoManagerState,
+    /// The paired text-input/IME globals, created only for an explicitly
+    /// opted-in host. Smithay keeps their protocol state on the seat.
+    _text_input: Option<TextInputManagerState>,
+    _input_method: Option<InputMethodManagerState>,
     _presentation: Option<PresentationState>,
     _constraints: PointerConstraintsState,
     _relative: RelativePointerManagerState,
@@ -1351,6 +1379,7 @@ fn serve(
             }
             data.state.popup_manager.cleanup();
             data.state.flush_surface_frames();
+            data.state.prune_input_method_popups();
             data.state.tell_gone();
             // A client may have destroyed its constraint.
             data.state.update_constraint();
@@ -1388,6 +1417,12 @@ fn geometry_offset(surface: &WlSurface) -> (i32, i32) {
             .geometry
             .map_or((0, 0), |geometry| (geometry.loc.x, geometry.loc.y))
     })
+}
+
+/// Add two logical coordinates without allowing client-controlled geometry
+/// to wrap into another part of the output.
+fn checked_point_add(a: (i32, i32), b: (i32, i32)) -> Option<(i32, i32)> {
+    Some((a.0.checked_add(b.0)?, a.1.checked_add(b.1)?))
 }
 
 /// Snapshot the current painter-order tree and accumulate each surface's
@@ -1896,6 +1931,12 @@ impl ServerState {
             _fractional: FractionalScaleManagerState::new::<ServerState>(dh),
             _viewporter: ViewporterState::new::<ServerState>(dh),
             _fifo: FifoManagerState::new::<ServerState>(dh),
+            _text_input: options
+                .text_input
+                .then(|| TextInputManagerState::new::<ServerState>(dh)),
+            _input_method: options
+                .text_input
+                .then(|| InputMethodManagerState::new::<ServerState, _>(dh, |_client| true)),
             _presentation: options
                 .presentation
                 .then(|| PresentationState::new::<ServerState>(dh, 1)),
@@ -2067,6 +2108,7 @@ impl ServerState {
         for index in popup_windows {
             self.reconstrain_popups(index);
         }
+        self.reposition_input_method_popups();
     }
 
     /// Tell `surface` the scale to draw at: the integer one it may use
@@ -2275,6 +2317,7 @@ impl ServerState {
                     }
                 }
                 Some(Shell::Layer(layer)) => layer.send_close(),
+                Some(Shell::InputMethod(_)) => {}
                 None => {}
             },
             ToFloor::Position { window, x, y } => self.position(window, x, y),
@@ -2395,7 +2438,7 @@ impl ServerState {
             Shell::X11(_) => {
                 return self.configure_x11(window, size, (activated, maximized, fullscreen));
             }
-            Shell::Layer(_) => return,
+            Shell::Layer(_) | Shell::InputMethod(_) => return,
         };
         toplevel.with_pending_state(|s| {
             s.size = Some((clamp_size(size.0), clamp_size(size.1)).into());
@@ -2564,6 +2607,7 @@ impl ServerState {
                 (state.keyboard_interactivity != KeyboardInteractivity::None)
                     .then(|| Focus::Surface(layer.wl_surface().clone()))
             }
+            Shell::InputMethod(_) => None,
         }
     }
 
@@ -2619,6 +2663,162 @@ impl ServerState {
     fn keyboard_surface(&self) -> Option<WlSurface> {
         let focus = self.seat.get_keyboard()?.current_focus()?;
         focus.wl_surface().map(std::borrow::Cow::into_owned)
+    }
+
+    /// Find a surface's current output origin in logical coordinates. The
+    /// focused text-input surface may be the root, an XDG popup, or a
+    /// subsurface; all three are resolved through the same server-owned
+    /// geometry records before an IME popup is placed.
+    fn surface_output_origin(&self, surface: &WlSurface) -> Option<(i32, i32)> {
+        for window in &self.windows {
+            if window.surface.as_ref() == Some(surface) {
+                return Some(window.position);
+            }
+            if let Some(popup) = window
+                .popups
+                .iter()
+                .find(|popup| popup.surface.wl_surface() == surface)
+            {
+                return checked_point_add(window.position, popup.offset);
+            }
+        }
+
+        let root = root_of(surface)?;
+        let window = self
+            .windows
+            .iter()
+            .find(|window| window.surface.as_ref() == Some(&root))?;
+        let mut chain = Vec::new();
+        let mut current = surface.clone();
+        while current.id() != root.id() {
+            let parent = get_parent(&current)?;
+            let location = with_states(&current, |states| {
+                states
+                    .cached_state
+                    .get::<SubsurfaceCachedState>()
+                    .current()
+                    .location
+            });
+            chain.push(location);
+            current = parent;
+            if chain.len() > MAX_SURFACE_TREE_DEPTH {
+                return None;
+            }
+        }
+        chain
+            .into_iter()
+            .rev()
+            .try_fold(window.position, |origin, location| {
+                checked_point_add(origin, (location.x, location.y))
+            })
+    }
+
+    /// Compute the output origin of an input-method popup from its current
+    /// parent and caret rectangle. Checked arithmetic keeps malformed client
+    /// coordinates from wrapping into an unrelated part of the output.
+    fn input_method_popup_position(&self, popup: &InputMethodPopupSurface) -> Option<(i32, i32)> {
+        let parent = popup.get_parent()?;
+        let origin = self.surface_output_origin(&parent.surface)?;
+        let local = popup.location();
+        checked_point_add(origin, (local.x, local.y))
+    }
+
+    fn tell_input_method_popup(&mut self, index: usize, size: (u32, u32)) {
+        let Some(window) = self.windows.get(index) else {
+            return;
+        };
+        let Shell::InputMethod(popup) = &window.shell else {
+            return;
+        };
+        let (x, y) = window.position;
+        let size = window.content.view.map_or(size, |view| view.logical);
+        self.out.send(FromFloor::InputMethodPopup {
+            window: window.id,
+            client: window.client,
+            x,
+            y,
+            size,
+        });
+        tracing::trace!(
+            window = ?window.id,
+            client = ?window.client,
+            surface = ?popup.wl_surface().id(),
+            x,
+            y,
+            size = ?size,
+            "floor: input-method popup placement"
+        );
+    }
+
+    /// Remove a detached IME popup through one idempotent path. The same
+    /// path is used for focus loss, disable, replacement, destruction and
+    /// disconnect, so no content lease or Live overlay can survive one of
+    /// those transitions.
+    fn dismiss_input_method_popup(&mut self, popup: &InputMethodPopupSurface) {
+        let Some(index) = self.windows.iter().position(
+            |window| matches!(&window.shell, Shell::InputMethod(candidate) if candidate == popup),
+        ) else {
+            return;
+        };
+        let mut window = self.windows.remove(index);
+        let id = window.id;
+        let client = window.client;
+        let lends = std::iter::once(window.content.lent)
+            .chain(window.child_content.values().map(|content| content.lent))
+            .flatten()
+            .collect::<Vec<_>>();
+        for lend in lends {
+            self.release_lent_picture_for_window(lend, id);
+        }
+        let (mapped, bytes) = window.unmap();
+        if bytes != 0 {
+            self.release_picture(client, bytes);
+        }
+        if let Some(surface) = window.surface.as_ref() {
+            self.output.leave(surface);
+        }
+        self.forget_surface_frame_state(id);
+        if mapped {
+            self.out.send(FromFloor::Closed(id));
+        }
+        tracing::debug!(?id, ?client, "floor: input-method popup dismissed");
+    }
+
+    fn prune_input_method_popups(&mut self) {
+        let stale = self
+            .windows
+            .iter()
+            .filter_map(|window| match &window.shell {
+                Shell::InputMethod(popup) if !popup.alive() => Some(popup.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for popup in stale {
+            self.dismiss_input_method_popup(&popup);
+        }
+    }
+
+    pub(super) fn reposition_input_method_popups(&mut self) {
+        let updates = self
+            .windows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, window)| {
+                let Shell::InputMethod(popup) = &window.shell else {
+                    return None;
+                };
+                Some((index, popup.clone(), window.mapped))
+            })
+            .collect::<Vec<_>>();
+        for (index, popup, mapped) in updates {
+            let Some(position) = self.input_method_popup_position(&popup) else {
+                continue;
+            };
+            self.windows[index].position = position;
+            if mapped {
+                self.tell_input_method_popup(index, (1, 1));
+            }
+        }
     }
 
     /// Find a popup parent's origin on the output in logical coordinates.
@@ -4877,7 +5077,7 @@ impl ServerState {
                 != Some(geometry.rect);
             let layer = match &self.windows[index].shell {
                 Shell::Layer(layer) => layer.clone(),
-                Shell::Xdg(_) | Shell::X11(_) => continue,
+                Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) => continue,
             };
             layer.with_pending_state(|state| state.size = Some(geometry.rect.size));
             if layer.has_pending_changes() {
@@ -4951,7 +5151,10 @@ impl ServerState {
             return;
         }
         if self.windows[index].overlay {
-            return self.tell_overlay(index, size);
+            return match &self.windows[index].shell {
+                Shell::InputMethod(_) => self.tell_input_method_popup(index, size),
+                Shell::Xdg(_) | Shell::X11(_) | Shell::Layer(_) => self.tell_overlay(index, size),
+            };
         }
         if let Some(opened) = self.opened(index, size) {
             self.out.send(opened);
@@ -4974,6 +5177,7 @@ impl ServerState {
             (Shell::Xdg(a), Shell::Xdg(b)) => a == b,
             (Shell::X11(a), Shell::X11(b)) => a == b,
             (Shell::Layer(a), Shell::Layer(b)) => a == b,
+            (Shell::InputMethod(a), Shell::InputMethod(b)) => a == b,
             _ => false,
         }) else {
             return;
@@ -4997,7 +5201,7 @@ impl ServerState {
         let toplevel = match &w.shell {
             Shell::Xdg(t) => t,
             Shell::X11(x) => return Some(opened_x11(w.id, w.client, x, size)),
-            Shell::Layer(_) => return None,
+            Shell::Layer(_) | Shell::InputMethod(_) => return None,
         };
         let surface = toplevel.wl_surface();
         let (title, app_id, min, max) = with_states(surface, |states| {
@@ -5364,7 +5568,7 @@ impl CompositorHandler for ServerState {
         if self.windows[index].layer.is_some() && surface == &root {
             let layer = match &self.windows[index].shell {
                 Shell::Layer(layer) => layer.clone(),
-                Shell::Xdg(_) | Shell::X11(_) => return,
+                Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) => return,
             };
             if !Self::layer_initial_configure_sent(&root) {
                 self.arrange_layers();
@@ -5648,6 +5852,55 @@ impl SeatHandler for ServerState {
 }
 delegate_seat!(ServerState);
 
+impl InputMethodHandler for ServerState {
+    fn new_popup(&mut self, popup: InputMethodPopupSurface) {
+        self.dismiss_input_method_popup(&popup);
+        let Some(client) = self.client_key(popup.wl_surface()) else {
+            tracing::warn!("floor: input-method popup has no known client");
+            return;
+        };
+        let Some(position) = self.input_method_popup_position(&popup) else {
+            tracing::warn!("floor: input-method popup has no valid focused parent");
+            return;
+        };
+        let id = WindowId(self.next_window);
+        self.next_window = self.next_window.saturating_add(1).max(1);
+        self.output.enter(popup.wl_surface());
+        self.send_scale(popup.wl_surface());
+        let mut window = Window::new_input_method(id, client, popup);
+        window.position = position;
+        self.windows.push(window);
+        tracing::debug!(?id, ?client, "floor: input-method popup admitted");
+    }
+
+    fn dismiss_popup(&mut self, popup: InputMethodPopupSurface) {
+        self.dismiss_input_method_popup(&popup);
+    }
+
+    fn popup_repositioned(&mut self, popup: InputMethodPopupSurface) {
+        let Some(position) = self.input_method_popup_position(&popup) else {
+            tracing::warn!("floor: input-method popup reposition rejected");
+            return;
+        };
+        let Some(index) = self.windows.iter().position(
+            |window| matches!(&window.shell, Shell::InputMethod(candidate) if candidate == &popup),
+        ) else {
+            return;
+        };
+        self.windows[index].position = position;
+        if self.windows[index].mapped {
+            self.tell_input_method_popup(index, (1, 1));
+        }
+    }
+
+    fn parent_geometry(&self, parent: &WlSurface) -> Rectangle<i32, Logical> {
+        let origin = self.surface_output_origin(parent).unwrap_or_default();
+        Rectangle::new(origin.into(), (1, 1).into())
+    }
+}
+delegate_input_method_manager!(ServerState);
+delegate_text_input_manager!(ServerState);
+
 impl SelectionHandler for ServerState {
     type SelectionUserData = ();
 }
@@ -5810,7 +6063,7 @@ impl WlrLayerShellHandler for ServerState {
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
         let Some(index) = self.windows.iter().position(|window| match &window.shell {
             Shell::Layer(candidate) => candidate == &surface,
-            Shell::Xdg(_) | Shell::X11(_) => false,
+            Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) => false,
         }) else {
             return;
         };
@@ -5908,6 +6161,7 @@ impl XdgShellHandler for ServerState {
                         Some(Focus::Surface(layer.wl_surface().clone()))
                     }
                     Shell::Layer(_) => None,
+                    Shell::InputMethod(_) => None,
                 })
         });
         let grab = if tracked && valid_serial && !mapped {

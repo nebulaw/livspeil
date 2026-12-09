@@ -81,6 +81,7 @@ fn fx_with_xwayland_and_scale(xwayland: bool, scale: f64) -> Fx {
         xwayland,
         presentation: false,
         layer_shell: false,
+        text_input: false,
     };
     let nested = Nested::start(&h.app, m.live, options, || {}).expect("server");
     Fx {
