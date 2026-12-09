@@ -15,6 +15,9 @@ Livspeil: an Arch-based OS whose desktop is a user-authored scene (Dream Mode ed
 - The project does not use DCO sign-offs. Do not add `Signed-off-by` trailers. Keep `Co-Authored-By` trailers.
 - Do not commit secrets or edit generated license texts in `LICENSES/`.
 
+## Engineering bar (the owner's standing rule)
+Plan before implementing, then build to this bar. Every change is adversarial, modular, scalable, clean, efficient, optimized and future-proof, and uses the design patterns and system architecture the problem needs (and no more). Before writing code: state the invariant and who owns each resource, the design that enforces it, the hostile and failure cases, the per-frame or per-commit cost, what becomes obsolete and is deleted, the failing test that proves the problem, and the commit slices. Fix the rule, not one copy of it; one content path and one ledger per resource instead of parallel legacy paths; no full-window CPU work per frame when a GPU is present; no file past about 1,500 lines or function past about 80 without a reason. The full checklist is the `livspeil:plan` skill (plugin at `/home/kafka/Workspace/skills/livspeil`); use it for every fix, feature or refactor.
+
 ## Finding your way in the code
 Read `docs/api/<crate>.md` and the crate docs (`//!` in `src/lib.rs`) before the source: they say what exists and what it is for. Open the source for how something is done, or when a spec needs exact behaviour; do not reread a crate to recall its names. In briefs for subagents, point at these files rather than at source paths. After changing a public API, run `cargo xtask api`; `cargo xtask check` fails while an index is out of date.
 
