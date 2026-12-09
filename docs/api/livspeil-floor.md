@@ -497,6 +497,9 @@ pub struct TestClient {
     pub relative_moves: Vec<(f64, f64, f64, f64)>,
     /// Absolute pointer motion events it was sent (enter excluded).
     pub motions: u32,
+    pub text_input_enters: u32,
+    pub text_input_leaves: u32,
+    pub text_input_done: Vec<u32>,
 }
 // (and private fields)
 impl TestClient {
@@ -511,6 +514,10 @@ impl TestClient {
     pub fn draw_now(&mut self, qh: &QueueHandle<TestClient>);
     /// Whether the seat was bound.
     pub fn has_seat(&self) -> bool;
+    /// Enable the opt-in text-input object and commit a minimal state batch.
+    pub fn enable_text_input(&self) -> bool;
+    /// Disable the opt-in text-input object and commit the state transition.
+    pub fn disable_text_input(&self) -> bool;
     /// Whether it has its pointer object (the seat said it has one).
     pub fn has_pointer(&self) -> bool;
     /// Offer `bytes` as `mime` on the clipboard (`wl_data_device`), or as the primary selection with `primary`.

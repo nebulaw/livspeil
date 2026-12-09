@@ -391,6 +391,11 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N77 | A client locks the pointer and the pointer is on its content; raw motion from the host; Alt+F; the host lets the pointer go; locked again, then another window takes the focus | Live asks its host to hold the pointer (locked); the client gets the motion as relative motion; Alt+F fills and the client gets no F; letting go frees the grab and unlocks the client; a focus change releases both |
 | N78 | The globals a client sees (`n78_the_globals_are_the_documented_ones`) against the `globals` block of `docs/desktop-protocols.md` ("What apps need") | The same interfaces and versions; those marked `gpu` or `xwayland` are not given to a plain client without a GPU |
 | N79 | Set a FIFO barrier on one content commit, submit a later commit with `wait_barrier`, and return the first frame only after the wait is observed | The later commit remains blocked while the first frame is held by Live, then is emitted after the exact first frame is consumed and Smithay's transaction queue is awakened |
+| N80 | An exclusive layer maps, then the physical session pauses and resumes | The layer loses keyboard focus, queued keys are rejected without disconnecting it, and focus plus key delivery return after resume |
+| N81 | An on-demand layer maps, then Live explicitly focuses it | It remains unfocused until selected, then receives the keyboard and its keys |
+| N82 | A layer creates a popup through `zwlr_layer_surface_v1.get_popup` | The popup is configured, emitted with its layer in one bounded frame, and closes cleanly |
+| N83 | A physical-session pause withdraws an exclusive layer's keyboard | Repeated pause is idempotent; input is isolated while paused and effective focus is restored on resume |
+| N84 | Opt-in text input is enabled, then the seat pauses, resumes and loses focus | `zwp_text_input_v3` leave and `zwp_input_method_v2` deactivate/done are paired exactly once per transition; clients stay connected and re-enable successfully after resume |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

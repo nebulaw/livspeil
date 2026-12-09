@@ -90,6 +90,9 @@ png = "0.18"
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Timelines for the explicit sync tests (N55 to N59).
 drm = "0.14"
+# The protocol fixture uses the client side of the opt-in input-method
+# protocol; production Floor only needs Smithay's server-side implementation.
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
 # An X11 client for the XWayland tests (section X), connected only to the
 # display of the Xwayland the test's server started.
 x11rb = "0.13"

@@ -35,9 +35,12 @@ use smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity;
 use wayland_client::{
     Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle,
     backend::WaylandError,
-    globals::GlobalListContents,
+    globals::{GlobalListContents, registry_queue_init},
     protocol::wl_buffer::WlBuffer,
     protocol::{wl_output, wl_output::WlOutput, wl_registry::WlRegistry},
+};
+use wayland_protocols_misc::zwp_input_method_v2::client::{
+    zwp_input_method_manager_v2, zwp_input_method_v2,
 };
 
 struct Fx {
@@ -53,10 +56,18 @@ struct Fx {
 }
 
 fn server() -> (Server, Receiver<FromFloor>) {
-    server_with_layer_shell(false)
+    server_with_options(false, false)
 }
 
 fn server_with_layer_shell(layer_shell: bool) -> (Server, Receiver<FromFloor>) {
+    server_with_options(layer_shell, false)
+}
+
+fn server_with_text_input() -> (Server, Receiver<FromFloor>) {
+    server_with_options(false, true)
+}
+
+fn server_with_options(layer_shell: bool, text_input: bool) -> (Server, Receiver<FromFloor>) {
     Server::start(
         ServerOptions {
             output: (1280, 800),
@@ -65,7 +76,7 @@ fn server_with_layer_shell(layer_shell: bool) -> (Server, Receiver<FromFloor>) {
             xwayland: true,
             presentation: false,
             layer_shell,
-            text_input: false,
+            text_input,
         },
         || {},
     )
@@ -170,8 +181,114 @@ fn client_of(server: &Server, cfg: ClientConfig) -> (TestClient, EventQueue<Test
     TestClient::new(&conn, cfg).expect("client")
 }
 
+/// Minimal input-method client used only by the opt-in protocol lifecycle
+/// tests. It deliberately does not create a popup or keyboard grab: the
+/// activation/deactivation events are enough to prove that Floor withdraws
+/// Smithay's text-input state across focus and VT transitions.
+struct InputMethodClient {
+    _manager: zwp_input_method_manager_v2::ZwpInputMethodManagerV2,
+    _seat: wayland_client::protocol::wl_seat::WlSeat,
+    _input_method: zwp_input_method_v2::ZwpInputMethodV2,
+    pub activated: u32,
+    pub deactivated: u32,
+    pub done: u32,
+}
+
+fn input_method_client_of(server: &Server) -> (InputMethodClient, EventQueue<InputMethodClient>) {
+    let (ours, theirs) = UnixStream::pair().expect("socket pair");
+    server.send(ToFloor::AddClient(ours));
+    let conn = Connection::from_socket(theirs).expect("input-method connection");
+    let (globals, queue) = registry_queue_init(&conn).expect("input-method globals");
+    let qh = queue.handle();
+    let seat = globals
+        .bind::<wayland_client::protocol::wl_seat::WlSeat, _, _>(&qh, 1..=5, ())
+        .expect("seat");
+    let manager = globals
+        .bind::<zwp_input_method_manager_v2::ZwpInputMethodManagerV2, _, _>(&qh, 1..=1, ())
+        .expect("input-method manager");
+    let input_method = manager.get_input_method(&seat, &qh, ());
+    (
+        InputMethodClient {
+            _manager: manager,
+            _seat: seat,
+            _input_method: input_method,
+            activated: 0,
+            deactivated: 0,
+            done: 0,
+        },
+        queue,
+    )
+}
+
+impl Dispatch<wayland_client::protocol::wl_seat::WlSeat, ()> for InputMethodClient {
+    fn event(
+        _: &mut Self,
+        _: &wayland_client::protocol::wl_seat::WlSeat,
+        _: wayland_client::protocol::wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wayland_client::protocol::wl_registry::WlRegistry, GlobalListContents>
+    for InputMethodClient
+{
+    fn event(
+        _: &mut Self,
+        _: &wayland_client::protocol::wl_registry::WlRegistry,
+        _: wayland_client::protocol::wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwp_input_method_manager_v2::ZwpInputMethodManagerV2, ()> for InputMethodClient {
+    fn event(
+        _: &mut Self,
+        _: &zwp_input_method_manager_v2::ZwpInputMethodManagerV2,
+        _: zwp_input_method_manager_v2::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwp_input_method_v2::ZwpInputMethodV2, ()> for InputMethodClient {
+    fn event(
+        state: &mut Self,
+        _: &zwp_input_method_v2::ZwpInputMethodV2,
+        event: zwp_input_method_v2::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_input_method_v2::Event::Activate => {
+                state.activated = state.activated.saturating_add(1);
+            }
+            zwp_input_method_v2::Event::Deactivate => {
+                state.deactivated = state.deactivated.saturating_add(1);
+            }
+            zwp_input_method_v2::Event::Done => state.done = state.done.saturating_add(1),
+            _ => {}
+        }
+    }
+}
+
 fn fx() -> Fx {
-    let (server, rx) = server();
+    fx_from(server())
+}
+
+fn text_input_fx() -> Fx {
+    fx_from(server_with_text_input())
+}
+
+fn fx_from((server, rx): (Server, Receiver<FromFloor>)) -> Fx {
     let (client, queue) = client_of(&server, ClientConfig::default());
     Fx {
         server,
@@ -182,6 +299,21 @@ fn fx() -> Fx {
         broken: false,
         error: None,
     }
+}
+
+/// Let the application and input-method clients both drain their protocol
+/// queues. Keeping this in one fixture helper makes lifecycle assertions
+/// deterministic and ensures a test never observes only one side of the
+/// paired text-input/IME transition.
+fn text_input_step(
+    fx: &mut Fx,
+    input_method: &mut InputMethodClient,
+    input_method_queue: &mut EventQueue<InputMethodClient>,
+) {
+    fx.step();
+    input_method_queue
+        .roundtrip(input_method)
+        .expect("input-method client");
 }
 
 impl Fx {
@@ -4118,6 +4250,91 @@ fn n83_pause_withdraws_layer_focus_and_resume_restores_it() {
         mods: Mods::default(),
     });
     fx.until(|client| client.keys == [(31, true)]);
+}
+
+/// N84: the opt-in text-input bridge withdraws both protocol sides during a
+/// pause, does not disconnect either client, and requires an explicit
+/// re-enable after focus is restored.
+#[test]
+fn n84_text_input_pause_and_focus_lifecycle_is_symmetric() {
+    let mut fx = text_input_fx();
+    let (mut input_method, mut input_method_queue) = input_method_client_of(&fx.server);
+    let window = fx.opened();
+    fx.until(TestClient::has_seat);
+    fx.focus(window, true);
+    fx.until(|client| client.keyboard_focus);
+
+    // Let the input-method instance register before enabling the application
+    // side. Smithay then owns the activation serial and focus transition.
+    for _ in 0..3 {
+        text_input_step(&mut fx, &mut input_method, &mut input_method_queue);
+    }
+    assert!(fx.client.enable_text_input());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while (fx.client.text_input_enters < 1 || input_method.activated < 1)
+        && Instant::now() < deadline
+    {
+        text_input_step(&mut fx, &mut input_method, &mut input_method_queue);
+    }
+    assert_eq!(fx.client.text_input_enters, 1);
+    assert_eq!(input_method.activated, 1);
+    let done_after_initial_commit = input_method.done;
+    assert!(done_after_initial_commit >= 1);
+    assert!(
+        !fx.broken,
+        "application client disconnected: {:?}",
+        fx.error
+    );
+
+    fx.server.send(ToFloor::Pause);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while (fx.client.text_input_leaves < 1 || input_method.deactivated < 1)
+        && Instant::now() < deadline
+    {
+        text_input_step(&mut fx, &mut input_method, &mut input_method_queue);
+    }
+    assert_eq!(fx.client.text_input_leaves, 1);
+    assert_eq!(input_method.deactivated, 1);
+    assert_eq!(input_method.done, done_after_initial_commit + 1);
+    assert!(!fx.broken, "pause disconnected the application client");
+
+    // A duplicate pause must not manufacture another leave/deactivate pair.
+    fx.server.send(ToFloor::Pause);
+    for _ in 0..3 {
+        text_input_step(&mut fx, &mut input_method, &mut input_method_queue);
+    }
+    assert_eq!(fx.client.text_input_leaves, 1);
+    assert_eq!(input_method.deactivated, 1);
+    assert_eq!(input_method.done, done_after_initial_commit + 1);
+
+    fx.server.send(ToFloor::Resume);
+    fx.until(|client| client.keyboard_focus);
+    assert!(fx.client.enable_text_input());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while (fx.client.text_input_enters < 2 || input_method.activated < 2)
+        && Instant::now() < deadline
+    {
+        text_input_step(&mut fx, &mut input_method, &mut input_method_queue);
+    }
+    assert_eq!(fx.client.text_input_enters, 2);
+    assert_eq!(input_method.activated, 2);
+    let deactivated_before_focus_loss = input_method.deactivated;
+    assert!(deactivated_before_focus_loss >= 2);
+    let done_before_focus_loss = input_method.done;
+    assert!(done_before_focus_loss > done_after_initial_commit + 1);
+
+    // An ordinary focus loss follows the same protocol boundary as pause.
+    fx.focus(window, false);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while (fx.client.text_input_leaves < 2 || input_method.deactivated < 2)
+        && Instant::now() < deadline
+    {
+        text_input_step(&mut fx, &mut input_method, &mut input_method_queue);
+    }
+    assert_eq!(fx.client.text_input_leaves, 2);
+    assert_eq!(input_method.deactivated, deactivated_before_focus_loss + 1);
+    assert_eq!(input_method.done, done_before_focus_loss + 1);
+    assert!(!fx.broken, "focus loss disconnected the application client");
 }
 
 /// The protocols a client sees, by interface name (and version).
