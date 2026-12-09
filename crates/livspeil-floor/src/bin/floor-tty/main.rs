@@ -116,22 +116,22 @@ fn main() {
             .with_writer(Mutex::new(file))
             .init(),
         Err(e) => {
-            eprintln!("floor-tty: cannot create log {log_path}: {e}");
             tracing_subscriber::fmt().with_env_filter(filter).init();
+            tracing::error!(path = %log_path, error = %e, "floor-tty: cannot create log file");
         }
     }
     if let Some(secs) = try_screen {
         match screen::run(Duration::from_secs(secs), connector) {
             Ok(report) => println!("{report}"),
             Err(e) => {
-                eprintln!("floor-tty: {e}");
+                tracing::error!(error = %e, "floor-tty: test screen failed");
                 std::process::exit(1);
             }
         }
         return;
     }
     if let Err(e) = run(o) {
-        eprintln!("floor-tty: {e}");
+        tracing::error!(error = %e, "floor-tty: session failed");
         std::process::exit(1);
     }
 }
