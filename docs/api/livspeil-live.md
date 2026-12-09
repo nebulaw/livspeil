@@ -363,6 +363,8 @@ pub enum OverlayLayer {
     Overlay,
     /// An externally positioned surface such as an X11 menu.
     External,
+    /// An input-method candidate window.
+    InputMethod,
 }
 
 /// A client's unframed surface outside the desktop window model.

@@ -1132,6 +1132,19 @@ pub enum FromFloor {
         /// Its configured logical size.
         size: (u32, u32),
     },
+    /// A mapped input-method popup, placed at the focused text-input surface's committed caret rectangle.
+    InputMethodPopup {
+        /// The popup surface's stable Floor identity.
+        window: WindowId,
+        /// Its input-method client.
+        client: ClientKey,
+        /// Its left edge on the output.
+        x: i32,
+        /// Its top edge on the output.
+        y: i32,
+        /// Its configured logical size.
+        size: (u32, u32),
+    },
     /// XWayland started ([`ToFloor::StartXwayland`]) on this display number (`DISPLAY=:N` for the programs Live starts), or why it did not; without it Live goes on without X11.
     Xwayland(Result<u32, String>),
     /// A window is gone: its client destroyed or unmapped it.
@@ -1384,6 +1397,8 @@ pub struct ServerOptions {
     pub presentation: bool,
     /// Advertise the experimental layer-shell path, including layer-parented XDG popups.
     pub layer_shell: bool,
+    /// Advertise the paired `zwp_text_input_v3` and `zwp_input_method_v2` globals.
+    pub text_input: bool,
 }
 // impl Default
 

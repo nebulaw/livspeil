@@ -97,7 +97,7 @@
 //! hosts leave the global disabled until pause/resume and toolkit acceptance
 //! are complete. Buffer transforms,
 //! the cursor position hint of a lock, and text-input/IME protocols are not
-//! served. Cross-client
+//! served by default. Cross-client
 //! drag and drop is delegated to Smithay's data-device state and grab
 //! handlers; the current boundary traces its lifecycle but does not yet
 //! render client drag icons. XDG popup surfaces
@@ -330,6 +330,22 @@ pub enum FromFloor {
         client: ClientKey,
         /// Its compositor layer.
         layer: LayerSurfaceKind,
+        /// Its left edge on the output.
+        x: i32,
+        /// Its top edge on the output.
+        y: i32,
+        /// Its configured logical size.
+        size: (u32, u32),
+    },
+    /// A mapped input-method popup, placed at the focused text-input
+    /// surface's committed caret rectangle. It is a detached, topmost
+    /// surface: Live renders it without creating a desktop window and never
+    /// gives it keyboard or pointer focus.
+    InputMethodPopup {
+        /// The popup surface's stable Floor identity.
+        window: WindowId,
+        /// Its input-method client.
+        client: ClientKey,
         /// Its left edge on the output.
         x: i32,
         /// Its top edge on the output.
@@ -651,6 +667,10 @@ pub struct ServerOptions {
     /// replays retained content after resume. Production hosts keep this
     /// disabled until toolkit acceptance is complete.
     pub layer_shell: bool,
+    /// Advertise the paired `zwp_text_input_v3` and
+    /// `zwp_input_method_v2` globals. This remains opt-in until physical and
+    /// real-IME acceptance is complete; default hosts leave it disabled.
+    pub text_input: bool,
 }
 
 impl Default for ServerOptions {
@@ -662,6 +682,7 @@ impl Default for ServerOptions {
             xwayland: true,
             presentation: false,
             layer_shell: false,
+            text_input: false,
         }
     }
 }

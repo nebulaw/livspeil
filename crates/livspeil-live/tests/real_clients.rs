@@ -271,6 +271,7 @@ impl Fx {
             xwayland,
             presentation: false,
             layer_shell: false,
+            text_input: false,
         };
         let nested = Nested::start(&h.app, m.live, options, || {}).expect("server");
         // The picture source knows the GPU before any app starts: the

@@ -601,6 +601,7 @@ impl ServerState {
         if let Some(index) = self.windows.iter().position(|w| w.id == id) {
             self.reconstrain_popups(index);
         }
+        self.reposition_input_method_popups();
     }
 
     /// Configure X11 window `id`: its place ([`ToFloor::Position`]) and

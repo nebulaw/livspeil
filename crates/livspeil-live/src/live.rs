@@ -66,6 +66,9 @@ pub enum OverlayLayer {
     /// An externally positioned surface such as an X11 menu.
     #[default]
     External,
+    /// An input-method candidate window. It must remain above every
+    /// client-owned external overlay and never participates in hit testing.
+    InputMethod,
 }
 
 /// A client's unframed surface outside the desktop window model. The client
@@ -738,5 +741,25 @@ mod overlay_tests {
 
         assert_eq!(live.overlays().len(), 1);
         assert_eq!(live.overlays()[0].layer, OverlayLayer::Overlay);
+    }
+
+    #[test]
+    fn input_method_surfaces_are_always_above_external_overlays() {
+        let mut live = Live::new(Rect::new(0.0, 0.0, 800.0, 600.0));
+        let client = live
+            .launch(Launch::Background, Box::new(Blank::new("input-method")))
+            .unwrap();
+        let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
+
+        live.set_layer_overlay(client, 1, rect, OverlayLayer::InputMethod);
+        live.set_layer_overlay(client, 2, rect, OverlayLayer::External);
+
+        assert_eq!(
+            live.overlays()
+                .iter()
+                .map(|overlay| overlay.layer)
+                .collect::<Vec<_>>(),
+            [OverlayLayer::External, OverlayLayer::InputMethod]
+        );
     }
 }

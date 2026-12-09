@@ -65,6 +65,7 @@ fn server_with_layer_shell(layer_shell: bool) -> (Server, Receiver<FromFloor>) {
             xwayland: true,
             presentation: false,
             layer_shell,
+            text_input: false,
         },
         || {},
     )
@@ -4181,6 +4182,39 @@ fn n78_the_globals_are_the_documented_ones() {
     for name in elsewhere {
         assert!(seen.iter().all(|(n, _)| *n != name), "{name} is advertised");
     }
+}
+
+#[test]
+fn n78b_text_input_globals_are_advertised_only_as_an_opt_in_pair() {
+    let (default_server, _rx) = server();
+    let default_globals = advertised(&default_server);
+    assert!(
+        default_globals
+            .iter()
+            .all(|(name, _)| name != "zwp_text_input_manager_v3")
+    );
+    assert!(
+        default_globals
+            .iter()
+            .all(|(name, _)| name != "zwp_input_method_manager_v2")
+    );
+
+    let (opt_in, _rx) = Server::start(
+        ServerOptions {
+            output: (1280, 800),
+            scale: 1.0,
+            listen: false,
+            xwayland: true,
+            presentation: false,
+            layer_shell: false,
+            text_input: true,
+        },
+        || {},
+    )
+    .expect("opt-in text input server");
+    let globals = advertised(&opt_in);
+    assert!(globals.contains(&("zwp_text_input_manager_v3".to_owned(), 1)));
+    assert!(globals.contains(&("zwp_input_method_manager_v2".to_owned(), 1)));
 }
 
 #[derive(Default)]
