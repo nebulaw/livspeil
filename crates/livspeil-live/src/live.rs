@@ -71,6 +71,16 @@ pub enum OverlayLayer {
     InputMethod,
 }
 
+impl OverlayLayer {
+    /// Whether an overlay may become the UI pointer target. Protocol-owned
+    /// candidate surfaces are visual-only: their input is handled by the
+    /// focused application/IME path and must pass through to the desktop.
+    #[must_use]
+    pub const fn hit_testable(self) -> bool {
+        !matches!(self, Self::InputMethod)
+    }
+}
+
 /// A client's unframed surface outside the desktop window model. The client
 /// draws it ([`Client::overlay`]); Live places it at `rect` of the output.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -761,5 +771,12 @@ mod overlay_tests {
                 .collect::<Vec<_>>(),
             [OverlayLayer::External, OverlayLayer::InputMethod]
         );
+    }
+
+    #[test]
+    fn input_method_surfaces_are_pointer_transparent() {
+        assert!(!OverlayLayer::InputMethod.hit_testable());
+        assert!(OverlayLayer::External.hit_testable());
+        assert!(OverlayLayer::Overlay.hit_testable());
     }
 }
