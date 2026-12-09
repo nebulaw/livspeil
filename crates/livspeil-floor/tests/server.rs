@@ -3926,6 +3926,7 @@ fn n79_layer_surface_configures_maps_and_closes() {
 
     fx.server.send(ToFloor::Close(window));
     fx.until(|client| client.closed);
+    fx.until(|client| client.popup_done);
 }
 
 /// N80: an exclusive top layer owns the keyboard while mapped, receives the
