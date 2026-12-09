@@ -9,8 +9,6 @@ use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use fs2::FileExt;
-
 use crate::manifest::{Manifest, is_valid_id};
 use crate::{ReleaseError, io, read_limited};
 
@@ -226,7 +224,7 @@ impl Store {
             .truncate(false)
             .open(&path)
             .map_err(io(&path))?;
-        file.lock_exclusive().map_err(io(&path))?;
+        file.lock().map_err(io(&path))?;
         Ok(StoreLock(file))
     }
 
