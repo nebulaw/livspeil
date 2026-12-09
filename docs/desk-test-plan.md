@@ -340,6 +340,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N43 | Configure 600, then 700 and 710 before the client drew at 600     | 700 and 710 wait; once it commits at 600, 710 goes and 700 never does                    |
 | N44 | Configure 600, then 700 to a client that never draws              | 700 goes after 100 ms                                                                     |
 | N45 | Output at scale 2; the client draws 960 by 600 at buffer scale 2  | It is told 2 and 240/120; the picture is 960 by 600 pixels, 480 by 300 logical            |
+| N46a | The client commits nonzero window geometry (20,12,440×276) without a new buffer, while a child remains at (32,20) | The root crop/logical layout becomes (20,12,440×276), the retained child stays owned by Live, and its emitted offset becomes (4,6) |
 | N46 | Output at 1.5; the client draws 720 by 450 through a viewport to 480 by 300 | It is told 180/120 and 2; the picture is 720 by 450 pixels, 480 by 300 logical      |
 | N46b | A 1×1 logical root with a 640×400 child at (8,6) | The complete frame keeps both logical parts, preserves the child offset, and does not underflow or clip the child |
 | N47 | Frame done without the picture, and an older picture given back   | Neither ends the lending: the next commit waits until the lent picture comes back        |
