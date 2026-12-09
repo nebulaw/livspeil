@@ -48,10 +48,28 @@ pub struct Live {
     hardware_pointer: bool,
 }
 
-/// A client's overlay: a surface of its own above every window, with no
-/// frame, not focusable, outside the desk model (an X11 menu, tooltip or
-/// dropdown, which X11 places itself). The client draws it
-/// ([`Client::overlay`]); Live places it at `rect` of the output.
+/// The compositor layer used by an unframed client surface.
+///
+/// Lower layers are rendered first, and equal-layer surfaces retain insertion
+/// order. `External` keeps X11 override-redirect windows above the Wayland
+/// shell layers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OverlayLayer {
+    /// A wallpaper or background surface.
+    Background,
+    /// A surface below ordinary application windows.
+    Bottom,
+    /// A surface above ordinary application windows.
+    Top,
+    /// A layer-shell overlay surface.
+    Overlay,
+    /// An externally positioned surface such as an X11 menu.
+    #[default]
+    External,
+}
+
+/// A client's unframed surface outside the desktop window model. The client
+/// draws it ([`Client::overlay`]); Live places it at `rect` of the output.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Overlay {
     /// Its client.
@@ -60,6 +78,8 @@ pub struct Overlay {
     pub key: u64,
     /// Where it is on the output (logical pixels).
     pub rect: Rect,
+    /// Where it sits in the compositor stack.
+    pub layer: OverlayLayer,
 }
 
 /// What a system notice is about. Notices of one kind do not stack: a
@@ -376,9 +396,30 @@ impl Live {
     }
 
     /// Show `client`'s overlay `key` at `rect` of the output, or move it
-    /// there. Notify the model after.
+    /// there. This is the legacy external-overlay path used by X11 menus.
     pub fn set_overlay(&mut self, client: ClientId, key: u64, rect: Rect) {
-        let o = Overlay { client, key, rect };
+        self.set_layer_overlay(client, key, rect, OverlayLayer::External);
+    }
+
+    /// Show or move an unframed surface in an explicit compositor layer.
+    ///
+    /// Updating an existing surface does not change its insertion order
+    /// within the layer; changing its layer reorders it at the next stable
+    /// sort. This makes repeated geometry commits deterministic while still
+    /// allowing a layer-shell client to change `set_layer`.
+    pub fn set_layer_overlay(
+        &mut self,
+        client: ClientId,
+        key: u64,
+        rect: Rect,
+        layer: OverlayLayer,
+    ) {
+        let o = Overlay {
+            client,
+            key,
+            rect,
+            layer,
+        };
         match self
             .overlays
             .iter_mut()
@@ -387,6 +428,7 @@ impl Live {
             Some(x) => *x = o,
             None => self.overlays.push(o),
         }
+        self.overlays.sort_by_key(|overlay| overlay.layer);
     }
 
     /// `client`'s overlay `key` is gone. Notify the model after.
@@ -632,5 +674,69 @@ impl Live {
                 .desktop
                 .command(Actor::User, Command::ForceClose(surface));
         }
+    }
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::{Live, OverlayLayer};
+    use crate::client::Blank;
+    use livspeil_desk::{Launch, Rect};
+
+    #[test]
+    fn ordered_layers_are_stable_within_each_layer() {
+        let mut live = Live::new(Rect::new(0.0, 0.0, 800.0, 600.0));
+        let first = live
+            .launch(Launch::User, Box::new(Blank::new("first")))
+            .unwrap();
+        let second = live
+            .launch(Launch::User, Box::new(Blank::new("second")))
+            .unwrap();
+
+        live.set_layer_overlay(
+            first,
+            10,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            OverlayLayer::Top,
+        );
+        live.set_layer_overlay(
+            second,
+            20,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            OverlayLayer::Background,
+        );
+        live.set_layer_overlay(
+            first,
+            11,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            OverlayLayer::Top,
+        );
+
+        let overlays = live.overlays();
+        assert_eq!(
+            overlays
+                .iter()
+                .map(|overlay| overlay.key)
+                .collect::<Vec<_>>(),
+            [20, 10, 11]
+        );
+        assert_eq!(overlays[0].layer, OverlayLayer::Background);
+        assert_eq!(overlays[1].layer, OverlayLayer::Top);
+        assert_eq!(overlays[2].layer, OverlayLayer::Top);
+    }
+
+    #[test]
+    fn moving_a_surface_between_layers_does_not_duplicate_it() {
+        let mut live = Live::new(Rect::new(0.0, 0.0, 800.0, 600.0));
+        let client = live
+            .launch(Launch::User, Box::new(Blank::new("layered")))
+            .unwrap();
+        let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
+
+        live.set_layer_overlay(client, 7, rect, OverlayLayer::Bottom);
+        live.set_layer_overlay(client, 7, rect, OverlayLayer::Overlay);
+
+        assert_eq!(live.overlays().len(), 1);
+        assert_eq!(live.overlays()[0].layer, OverlayLayer::Overlay);
     }
 }

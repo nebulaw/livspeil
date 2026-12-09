@@ -770,8 +770,8 @@ impl Render for DesktopView {
         let mut root = root
             .child(indicator(&dots, shown, self.inset, viewport.width, &theme))
             .child(stage_el);
-        // Clients' overlays (X11 menus and tooltips) above everything, at
-        // the place their client gave, unframed.
+        // Client-owned unframed surfaces (layer-shell and X11 menus) are
+        // already sorted by Live's compositor-layer contract.
         let overlays = live.read(cx).overlays().to_vec();
         for o in overlays {
             let content = live.update(cx, |l, _| l.overlay_content(o, &theme));
