@@ -33,6 +33,7 @@ use smithay::{
     },
 };
 
+use super::super::bounded_server_diagnostic;
 use super::super::picture::Area;
 use super::{
     ClientKey, Data, FromFloor, ServerState, Shell, Window, WindowId, clamp_size, signal,
@@ -515,9 +516,9 @@ impl ServerState {
         let (xwayland, client) = match spawn(&self.dh, key) {
             Ok(started) => started,
             Err(e) => {
-                tracing::warn!("floor server: no X11 (Xwayland: {e})");
-                self.out
-                    .send(FromFloor::Xwayland(Err(format!("Xwayland: {e}"))));
+                let reason = bounded_server_diagnostic(format!("Xwayland: {e}"));
+                tracing::warn!(reason = %reason, "floor server: no X11");
+                self.out.send(FromFloor::Xwayland(Err(reason)));
                 return;
             }
         };
@@ -534,8 +535,8 @@ impl ServerState {
                         .xwayland_failed("Xwayland stopped while starting".to_owned()),
                 });
         if let Err(e) = inserted {
-            self.out
-                .send(FromFloor::Xwayland(Err(format!("Xwayland source: {e}"))));
+            let reason = bounded_server_diagnostic(format!("Xwayland source: {e}"));
+            self.out.send(FromFloor::Xwayland(Err(reason)));
             stop_private_xwayland(display);
             return;
         }
@@ -565,6 +566,7 @@ impl ServerState {
     }
 
     fn xwayland_failed(&mut self, why: String) {
+        let why = bounded_server_diagnostic(why);
         tracing::warn!("floor server: no X11 ({why})");
         if let Some(x) = self.xwayland.take() {
             let display = x.display;

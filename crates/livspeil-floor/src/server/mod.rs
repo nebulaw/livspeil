@@ -615,7 +615,7 @@ pub struct ServerError(pub String);
 /// preserving structured error categories at the source.
 const MAX_SERVER_DIAGNOSTIC_BYTES: usize = 512;
 
-fn bounded_server_diagnostic(mut detail: String) -> String {
+pub(crate) fn bounded_server_diagnostic(mut detail: String) -> String {
     if detail.len() <= MAX_SERVER_DIAGNOSTIC_BYTES {
         return detail;
     }
