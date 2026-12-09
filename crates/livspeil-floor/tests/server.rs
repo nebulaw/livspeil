@@ -3926,7 +3926,6 @@ fn n79_layer_surface_configures_maps_and_closes() {
 
     fx.server.send(ToFloor::Close(window));
     fx.until(|client| client.closed);
-    fx.until(|client| client.popup_done);
 }
 
 /// N80: an exclusive top layer owns the keyboard while mapped, receives the
@@ -4049,6 +4048,7 @@ fn n82_layer_popup_is_configured_and_emitted_with_its_layer() {
 
     fx.server.send(ToFloor::Close(window));
     fx.until(|client| client.closed);
+    fx.until(|client| client.popup_done);
 }
 
 /// The protocols a client sees, by interface name (and version).
