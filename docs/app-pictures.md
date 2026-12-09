@@ -153,6 +153,9 @@ not share an unrelated X11 server lifetime; production startup keeps the
 capability enabled. The dedicated Firefox XWayland probe opens and renders
 through the X11 path; its Wayland wire log has no surface commits because it
 is not a Wayland client, while Alacritty through the same path also passes.
+At revision `2fd5b22`, the isolated native probe reached 188 host frames
+(179 GPU compositions) and the XWayland probe reached 192 direct GPU-buffer
+frames on the RTX 5070 Ti, with no protocol errors or import refusals.
 The current managed FIFO global is also visible to SDL 3.4.20 at runtime: a
 small native Wayland OpenGL probe selects the Wayland backend and creates its
 GL context. A bounded replay of the recorded Fabric/LWJGL/Minecraft client
