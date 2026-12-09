@@ -85,7 +85,7 @@ pub use client::{Blank, Client, ClientEvent, Configure, Outbox};
 pub use frame::TITLE_BAR;
 pub use keys::MOD;
 pub use launcher::Launcher;
-pub use live::Live;
+pub use live::{Live, OverlayLayer};
 
 /// Which host owns the desktop's external client boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
