@@ -155,6 +155,9 @@ pub enum FromSession {
     Paused,
     /// The session is active again: present a frame (it sets the mode).
     Resumed,
+    /// The DRM cursor plane stopped accepting commits and has been retired;
+    /// Live must render the pointer in its primary frames from now on.
+    CursorDisabled,
     /// A key of the seat's keyboard (never Ctrl+Alt+F1 to F12, which
     /// switch consoles). Live repeats held keys itself.
     Key(KeyInput),

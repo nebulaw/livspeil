@@ -1245,9 +1245,17 @@ impl Output {
                     };
                     if let Err(e) = done {
                         tracing::info!("direct scanout of client buffer {id} refused: {e}");
-                        if let Some(s) = self.screen.as_mut() {
-                            queue.extend(s.flips.failed_client(id, modeset));
+                        let next = self
+                            .screen
+                            .as_mut()
+                            .map(|s| s.flips.failed_client(id, modeset))
+                            .unwrap_or_default();
+                        if self.cursor.is_some()
+                            && !self.disable_cursor("direct scanout commit rejected")
+                        {
+                            return;
                         }
+                        queue.extend(next);
                     }
                 }
                 Step::Shown(buffer) => {
@@ -1316,9 +1324,16 @@ impl Output {
                     };
                     if let Err(e) = done {
                         tracing::warn!("flip of buffer {buffer} (modeset {modeset}): {e}");
-                        if let Some(s) = self.screen.as_mut() {
-                            queue.extend(s.flips.failed(buffer, modeset));
+                        let next = self
+                            .screen
+                            .as_mut()
+                            .map(|s| s.flips.failed(buffer, modeset))
+                            .unwrap_or_default();
+                        if self.cursor.is_some() && !self.disable_cursor("scanout commit rejected")
+                        {
+                            return;
                         }
+                        queue.extend(next);
                     }
                 }
                 Step::Cursor => {
@@ -1330,9 +1345,15 @@ impl Output {
                     };
                     if let Err(e) = self.surface.page_flip([cursor.state()], true) {
                         tracing::warn!("cursor commit: {e}");
-                        if let Some(s) = self.screen.as_mut() {
-                            queue.extend(s.flips.cursor_failed());
+                        let next = self
+                            .screen
+                            .as_mut()
+                            .map(|s| s.flips.cursor_failed())
+                            .unwrap_or_default();
+                        if !self.disable_cursor("cursor-only commit rejected") {
+                            return;
                         }
+                        queue.extend(next);
                     }
                 }
             }
@@ -1496,6 +1517,30 @@ impl Output {
         self.release_retired();
         self.outbox.send(FromSession::Stopped(reason.message()));
         self.stop = true;
+    }
+
+    /// Retire a cursor plane after the kernel rejects a commit.
+    ///
+    /// Live must not switch to a software cursor while the old hardware plane
+    /// can still be visible. Clear it while DRM ownership is available, then
+    /// publish the capability transition. If the clear itself fails, stop the
+    /// session instead of risking two cursors or a permanently stale one.
+    fn disable_cursor(&mut self, reason: &str) -> bool {
+        let Some(cursor) = self.cursor.take() else {
+            return true;
+        };
+        if self.session.is_active()
+            && let Err(error) = self.surface.clear_plane(cursor.plane)
+        {
+            self.give_up(StopReason::new(
+                StopClass::Drm,
+                format!("disable cursor plane after {reason}: {error}"),
+            ));
+            return false;
+        }
+        tracing::warn!(reason, "cursor plane retired; Live will draw the pointer");
+        self.outbox.send(FromSession::CursorDisabled);
+        true
     }
 
     /// Return all output-owned frames during an ordinary shutdown. This is
