@@ -342,3 +342,8 @@ into Livspeil's wgpu/Smithay architecture.
   strict Floor/Live clippy, the 93-case Floor server suite, and the 25-case
   nested suite pass; layouts that fit the format/modifier but exceed the
   importing device's reported dimensions are now rejected before ownership.
+- The complete host-permission `cargo xtask check --offline` gate passed after
+  `2eb09b9`, including the regenerated API index, workspace clippy, all
+  serialized workspace tests, 93 Floor server cases, 66 Live unit cases, the
+  25-case nested suite, GPU/UI goldens, doctests, and cargo-deny. The normal
+  gate still intentionally skips the 10 physical real-client probes.
