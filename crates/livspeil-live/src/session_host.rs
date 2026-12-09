@@ -1322,6 +1322,73 @@ mod tests {
     }
 
     #[test]
+    fn presentation_ledger_merges_each_window_once_per_frame() {
+        let first = PresentedWindow {
+            window: WindowId(1),
+            generation: 10,
+            zero_copy: false,
+        };
+        let second = PresentedWindow {
+            window: WindowId(2),
+            generation: 4,
+            zero_copy: true,
+        };
+        let mut ledger = PresentationLedger::default();
+
+        ledger.queue(Frame::Buffer(0), first);
+        ledger.queue(Frame::Buffer(0), first);
+        ledger.queue(Frame::Buffer(0), second);
+
+        assert_eq!(ledger.queued, 2);
+        assert_eq!(ledger.pending.len(), 1);
+        assert_eq!(ledger.take(Frame::Buffer(0)), Some(vec![first, second]));
+        assert_eq!(ledger.shown, 2);
+        assert!(ledger.pending.is_empty());
+    }
+
+    #[test]
+    fn presentation_ledger_removes_only_the_requested_frame() {
+        let first = PresentedWindow {
+            window: WindowId(3),
+            generation: 30,
+            zero_copy: false,
+        };
+        let second = PresentedWindow {
+            window: WindowId(4),
+            generation: 40,
+            zero_copy: false,
+        };
+        let mut ledger = PresentationLedger::default();
+
+        ledger.submit(Frame::Buffer(0), vec![first]);
+        ledger.submit(Frame::Buffer(1), vec![second]);
+        ledger.remove(Frame::Buffer(0));
+
+        assert_eq!(ledger.discarded, 1);
+        assert_eq!(ledger.take(Frame::Buffer(0)), None);
+        assert_eq!(ledger.take(Frame::Buffer(1)), Some(vec![second]));
+        assert_eq!(ledger.shown, 1);
+    }
+
+    #[test]
+    fn presentation_ledger_clear_is_idempotent_after_teardown() {
+        let window = PresentedWindow {
+            window: WindowId(5),
+            generation: 50,
+            zero_copy: false,
+        };
+        let mut ledger = PresentationLedger::default();
+        ledger.submit(Frame::Buffer(0), vec![window]);
+
+        ledger.clear();
+        ledger.clear();
+
+        assert!(ledger.pending.is_empty());
+        assert_eq!(ledger.discarded, 1);
+        assert_eq!(ledger.take(Frame::Buffer(0)), None);
+    }
+
+    #[test]
     fn presentation_trace_state_is_bounded_by_window_count() {
         let mut ledger = PresentationLedger::default();
         for id in 0..(MAX_PRESENTATION_TRACE_WINDOWS + 64) {
