@@ -118,7 +118,28 @@ fn firefox_wayland() {
 }
 
 #[test]
-#[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+#[ignore = "runs a real fractional-scale browser; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn firefox_wayland_fractional_scale() {
+    let profile = tempfile::tempdir().expect("temporary Firefox profile");
+    let page = firefox_probe_page(profile.path());
+    let args = firefox_args(profile.path(), &page);
+    probe_owned_with_checks(
+        "firefox-fractional",
+        "firefox",
+        args,
+        &[("MOZ_ENABLE_WAYLAND", "1")],
+        false,
+        ProbeChecks {
+            minimum_host_frames: Some(45),
+            require_fractional_scale: true,
+            scale: 1.5,
+            ..ProbeChecks::default()
+        },
+    );
+}
+
+#[test]
+#[ignore = "runs a real XWayland app; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
 fn firefox_xwayland() {
     let profile = tempfile::tempdir().expect("temporary Firefox profile");
     let page = firefox_probe_page(profile.path());
@@ -639,6 +660,7 @@ struct ProbeChecks {
     minimum_commits: Option<u32>,
     minimum_frame_dones: Option<u32>,
     minimum_host_frames: Option<u64>,
+    require_fractional_scale: bool,
     scale: f64,
 }
 
@@ -648,6 +670,7 @@ impl Default for ProbeChecks {
             minimum_commits: None,
             minimum_frame_dones: None,
             minimum_host_frames: None,
+            require_fractional_scale: false,
             scale: 1.0,
         }
     }
@@ -813,6 +836,13 @@ fn probe_owned_with_checks(
             "{name}: video produced only {} host frames; expected at least {}; see {}",
             run.frames,
             checks.minimum_host_frames.expect("checked above"),
+            log.display()
+        ))
+    } else if checks.require_fractional_scale
+        && !wire.bound.contains_key("wp_fractional_scale_manager_v1")
+    {
+        Some(format!(
+            "{name}: client did not bind wp_fractional_scale_manager_v1; see {}",
             log.display()
         ))
     } else if !wire.errors.is_empty() {
