@@ -836,6 +836,7 @@ fn probe_owned_with_checks(
         counts,
         &held,
         &wire,
+        checks.scale,
     );
     // Release the Vulkan device, queue and nested server before the next
     // serialized probe creates its own device. This keeps cross-probe
@@ -1023,12 +1024,14 @@ fn report(
     counts: Counts,
     held: &[(u64, u64)],
     wire: &Wire,
+    output_scale: f64,
 ) {
     let (hz, how) = clock_ticks();
     let mut out = String::new();
     let mut line = |k: &str, v: String| out.push_str(&format!("| {k:<41} | {v}\n"));
     line("app", format!("{name}: {command}"));
     line("socket", socket.to_owned());
+    line("configured output scale", format!("{output_scale:.2}"));
     line("ran", format!("{:.2} s", ran.as_secs_f64()));
     line(
         "exited by itself",
