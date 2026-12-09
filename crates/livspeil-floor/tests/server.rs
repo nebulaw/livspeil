@@ -1038,6 +1038,64 @@ fn n02b_m_xdg_popup_grab_routes_pointer_and_dismisses_on_leave() {
 }
 
 #[test]
+fn n02b_m_a_window_geometry_translates_pointer_and_popup_coordinates() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(TestClient::has_seat);
+    fx.show(window, 1);
+
+    // Firefox-like clients can place the visible client rectangle inside a
+    // larger root surface with CSD/title-bar geometry. Live reports pointer
+    // positions in the visible rectangle, while Wayland surface-local input
+    // must include this root geometry origin.
+    fx.client.set_geometry(20, 12, 440, 276);
+    fx.client.commit_surface_state();
+    for _ in 0..5 {
+        fx.step();
+    }
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 10.0,
+        y: 10.0,
+    });
+    fx.until(|client| client.pointer_focus);
+    assert_eq!(fx.client.pointer_at, (30.0, 22.0));
+
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: true,
+    });
+    fx.until(|client| client.buttons == [(0x110, true)]);
+    let grab_serial = fx.client.pointer_serial;
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: false,
+    });
+    fx.until(|client| client.buttons == [(0x110, true), (0x110, false)]);
+
+    let qh = fx.queue.handle();
+    let popup = fx
+        .client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    assert!(fx.client.grab_popup_on_configure(grab_serial));
+    fx.until(|client| client.popup_configured);
+
+    // The popup's protocol offset is (30,20), but its visible offset is
+    // (10,8) after rebasing by the root geometry (20,12).
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 15.0,
+        y: 13.0,
+    });
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(fx.client.pointer_surface, Some(popup.id()));
+    assert_eq!(fx.client.pointer_at, (5.0, 5.0));
+}
+
+#[test]
 fn n02b_n_xdg_popup_grab_rejects_an_untrusted_serial() {
     let mut fx = fx();
     fx.opened();
