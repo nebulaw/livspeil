@@ -366,9 +366,10 @@ struct PartState {
     dirty: bool,
     /// Live has received at least one frame for this part.
     presented: bool,
-    /// (Roots only.) This root has been sent in a complete tree frame. A
-    /// legacy root picture is not enough to retain it when a tree first
-    /// appears: Live still needs that picture in the tree's first snapshot.
+    /// (Roots only.) Live holds this root's current content as a tree part:
+    /// it was sent in a tree frame and no root-only frame has replaced it
+    /// since. Content shown root-only is not a tree part, so the next tree
+    /// frame must carry it.
     tree_presented: bool,
 }
 
@@ -4111,9 +4112,10 @@ impl ServerState {
             }
         }
         parts.sort_by_key(|part| order.get(&part.id).copied().unwrap_or(usize::MAX));
-        if parts.len() > 1 {
-            self.windows[index].content.tree_presented = true;
-        }
+        // A root-only frame that kept the root leaves Live's tree copy of it
+        // current; one with new root content makes the next tree carry it.
+        let content = &mut self.windows[index].content;
+        content.tree_presented = parts.len() > 1 || (root_keep && content.tree_presented);
         let generation = self.next_content_generation();
         let callbacks = self.take_surface_frame_callbacks(&callback_tree);
         let presentation = self.take_presentation_callbacks(&callback_tree);
@@ -4140,6 +4142,12 @@ impl ServerState {
         layout: SurfaceLayout,
         content: SurfaceContent,
     ) {
+        if !matches!(content, SurfaceContent::Keep)
+            && let Some(w) = self.windows.iter_mut().find(|w| w.id == window)
+        {
+            // Live's tree copy of the root is older than this content.
+            w.content.tree_presented = false;
+        }
         self.out.send(FromFloor::Frame {
             window,
             frame: SurfaceFrame {
@@ -4521,6 +4529,41 @@ impl ServerState {
             return;
         };
         if !self.windows[index].mapped {
+            return;
+        }
+        if !self.windows[index].child_content.is_empty() || !self.windows[index].popups.is_empty() {
+            // A tree frame kept a part Live does not hold: send every part
+            // whose content the Floor can still lend again. A GPU commit
+            // Live already gave back is the client's, so that part heals
+            // with the client's next commit instead.
+            let resendable = |content: &PartState| {
+                (content.lent.is_none() && content.picture.is_some())
+                    || content.gpu.as_ref().is_some_and(|(buffer, _)| {
+                        buffer.is_alive()
+                            && self
+                                .gpu_ids
+                                .get(&buffer.id())
+                                .and_then(|id| self.gpu.get(id))
+                                .is_some_and(|ledger| !ledger.released)
+                    })
+            };
+            let root = resendable(&self.windows[index].content);
+            let children: Vec<SurfacePartId> = self.windows[index]
+                .child_content
+                .iter()
+                .filter(|(_, content)| resendable(content))
+                .map(|(part, _)| *part)
+                .collect();
+            let w = &mut self.windows[index];
+            if root {
+                w.content.tree_presented = false;
+            }
+            for part in children {
+                if let Some(content) = w.child_content.get_mut(&part) {
+                    content.presented = false;
+                }
+            }
+            self.pending_surface_frames.insert(window);
             return;
         }
         if let Some((buffer, commit)) = self.windows[index].content.gpu.clone() {

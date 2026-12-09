@@ -1269,6 +1269,103 @@ fn n89_with_a_gpu_a_shared_memory_tree_is_composed_on_the_gpu() {
     );
 }
 
+/// A window whose child surface goes and comes back (a popup or tooltip
+/// closing on focus loss, then opening again) keeps its picture: Live
+/// composes the root alone from what it retained, and the regrown tree
+/// keeping that root composes too. No frame fails, none shows nothing.
+#[test]
+fn n91_a_tree_that_shrinks_and_grows_again_keeps_its_picture() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    const ROOT: (u32, u32) = (480, 300);
+    const CHILD: (u32, u32) = (32, 20);
+    const CHILD_OFFSET: (u32, u32) = (24, 18);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("shrinking-tree");
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    let mut first = None;
+    for _ in 0..5 {
+        first = frame(&mut fx, &mut pictures).or(first);
+    }
+    let first = first.expect("the window's first picture");
+    let centre = (CHILD_OFFSET.0 + CHILD.0 / 2, CHILD_OFFSET.1 + CHILD.1 / 2);
+    // The window's texture is reused: read the root before a child draws.
+    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+    let qh = fx.clients[i].queue.handle();
+    let child = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (CHILD_OFFSET.0 as i32, CHILD_OFFSET.1 as i32))
+        .expect("subcompositor");
+    // Composes once more and returns that picture; every host frame on the
+    // way must have a picture to show.
+    let compose = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures, step: &str| {
+        let before = fx.nested.store().borrow().counts().gpu_compositions;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            assert!(Instant::now() < deadline, "{step}: nothing was composed");
+            let shown = frame(fx, pictures);
+            assert!(shown.is_some(), "{step}: the window showed nothing");
+            if fx.nested.store().borrow().counts().gpu_compositions > before {
+                return shown.expect("checked above");
+            }
+        }
+    };
+    let pixel = |output: &livspeil_ui_host_winit::SurfaceTexture, at: (u32, u32)| {
+        read_surface_pixel(&device, &queue, &output.view, ROOT, at.0, at.1)
+    };
+
+    fx.clients[i]
+        .client
+        .draw_subsurface(&child, &qh, CHILD, 220);
+    let tree = compose(&mut fx, &mut pictures, "tree");
+    let root_corner = pixel(&tree, (8, 8));
+    assert_eq!(pixel(&tree, centre), [220, 220, 220, 255]);
+
+    fx.clients[i].client.unmap_subsurface(&child);
+    let alone = compose(&mut fx, &mut pictures, "root alone");
+    assert_eq!(
+        pixel(&alone, centre),
+        root_centre,
+        "the child that left the window is still drawn"
+    );
+
+    fx.clients[i]
+        .client
+        .draw_subsurface(&child, &qh, CHILD, 140);
+    let regrown = compose(&mut fx, &mut pictures, "regrown tree");
+    assert_eq!(pixel(&regrown, centre), [140, 140, 140, 255]);
+    assert_eq!(pixel(&regrown, (8, 8)), root_corner);
+    for _ in 0..5 {
+        assert!(frame(&mut fx, &mut pictures).is_some());
+    }
+    assert_eq!(
+        fx.nested.store().borrow().counts().composition_failures,
+        0,
+        "a frame kept a part Live had dropped"
+    );
+}
+
 /// A shared-memory window that commits only frame callbacks (no buffer)
 /// keeps its picture on every host frame: the root-only control frame
 /// changes nothing Live drew, so the placeholder must never show.
