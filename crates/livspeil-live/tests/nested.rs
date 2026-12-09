@@ -713,7 +713,7 @@ fn render_node(dev: u64) -> Option<File> {
 fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced() {
     use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
     use std::os::fd::AsFd;
-    const ARGB: u32 = 0x3432_5241;
+    const XRGB: u32 = 0x3432_5258;
     let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
         return;
     };
@@ -758,7 +758,7 @@ fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced(
         gbm.create_buffer_object::<()>(
             480,
             300,
-            gbm::Format::Argb8888,
+            gbm::Format::Xrgb8888,
             gbm::BufferObjectFlags::LINEAR,
         )
         .expect("gbm buffer")
@@ -769,13 +769,13 @@ fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced(
         let qh = fx.clients[i].queue.handle();
         fx.clients[i]
             .client
-            .attach_dmabuf(
+            .attach_dmabuf_with_frame(
                 &qh,
                 fd.as_fd(),
                 480,
                 300,
                 bo.stride(),
-                ARGB,
+                XRGB,
                 u64::from(bo.modifier()),
             )
             .expect("dmabuf")
@@ -783,10 +783,31 @@ fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced(
     let (a, b, c) = (buffer(), buffer(), buffer());
     let first = commit(&mut fx, &a);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while store.borrow().shows_gpu(window).is_none() {
-        assert!(Instant::now() < deadline, "never shown");
-        assert!(frame(&mut fx, &mut pictures) || store.borrow().gpu_waiting(window).is_some());
+    while store.borrow().gpu_waiting(window).is_none() {
+        assert!(Instant::now() < deadline, "never queued");
+        fx.step();
     }
+    assert!(
+        pictures
+            .scanout(livspeil_ui_core::SurfaceId(1), (480, 300))
+            .is_some(),
+        "expected direct scanout"
+    );
+    let direct_id = store
+        .borrow()
+        .shows_gpu(window)
+        .expect("direct scanout source");
+    fx.step();
+    assert!(
+        fx.client(i).frames_done > 0,
+        "direct GPU consumption did not answer the frame callback"
+    );
+    pictures.off_screen(direct_id, false);
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("poll release");
+    fx.step();
+
     let first_id = store.borrow().shows_gpu(window);
     assert!(
         frame(&mut fx, &mut pictures),

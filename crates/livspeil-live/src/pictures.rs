@@ -1230,14 +1230,6 @@ impl Pictures {
             if !scanout_geometry_eligible(candidate, size) {
                 return None;
             }
-            // Do not consume the pending source until the imported image has
-            // a plane that can actually cross the display boundary. A
-            // failed or incomplete import must remain available to the
-            // normal compositor path instead of becoming an unrenderable
-            // `showing` entry.
-            if !self.screen.holds(candidate.id) && !self.scanout_source_ready(candidate.id, size) {
-                return None;
-            }
             // A root-only control frame ends the tree protocol state before
             // this method is called on the next output tick. Reconcile the
             // renderer's retained part cache here as well, so stale child
@@ -1253,7 +1245,14 @@ impl Pictures {
             store.take_gpu(window)
         };
         if let Some(buffer) = &gpu {
-            self.show_gpu(window, buffer);
+            // Direct scanout does not call `picture`, so it has no later
+            // legacy `shown` path to answer the client's frame callback.
+            // Report the same Floor→Live consumption boundary here once the
+            // imported buffer is actually accepted into the retained source.
+            if !self.show_gpu(window, buffer) {
+                return None;
+            }
+            self.store.borrow().shown(window, None);
         }
         let id = self.store.borrow().shows_gpu(window)?;
         if self.screen.holds(id) {
@@ -1283,16 +1282,6 @@ impl Pictures {
             },
             size,
         })
-    }
-
-    fn scanout_source_ready(&self, id: u64, size: (u32, u32)) -> bool {
-        let Some(imported) = self.imported.get(&id) else {
-            return false;
-        };
-        let Some((plane, at)) = imported.scan.as_ref() else {
-            return false;
-        };
-        imported.opaque && *at == size && plane.fd.try_clone().is_ok()
     }
 
     /// The screen let go of buffer `id` (another frame replaced it, or
@@ -2335,14 +2324,14 @@ impl Pictures {
     /// Show GPU `buffer` in `window`: import it the first time, then draw
     /// it as it is, or copy the window's part when its geometry cuts it.
     /// What the window showed before goes back to its client.
-    fn show_gpu(&mut self, window: WindowId, buffer: &GpuBuffer) {
+    fn show_gpu(&mut self, window: WindowId, buffer: &GpuBuffer) -> bool {
         let Some((device, queue)) = self.gpu.clone() else {
             self.release_now(buffer.id, buffer.commit);
-            return;
+            return false;
         };
         let (id, commit) = (buffer.id, buffer.commit);
         if self.ensure_imported(window, buffer).is_none() {
-            return;
+            return false;
         }
         let before = self.store.borrow_mut().showing.remove(&window);
         let whole = buffer.crop == Area::whole(buffer.size.0, buffer.size.1);
@@ -2366,6 +2355,7 @@ impl Pictures {
         {
             self.release_after_gpu(old, old_commit);
         }
+        true
     }
 
     /// Copy `crop` of imported buffer `id` into `window`'s texture.
