@@ -589,6 +589,18 @@ impl TestClient {
         format: u32,
         modifier: u64,
     ) -> Option<wl_buffer::WlBuffer>;
+    /// Make a one-plane DMA-BUF, expose it through a viewport at `destination` logical pixels, attach it to the fixture's toplevel surface and commit it.
+    pub fn attach_dmabuf_scaled(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        fd: std::os::fd::BorrowedFd<'_>,
+        width: i32,
+        height: i32,
+        stride: u32,
+        format: u32,
+        modifier: u64,
+        destination: (i32, i32),
+    ) -> Option<wl_buffer::WlBuffer>;
     /// Make and commit a `linux-dmabuf-v1` buffer on `surface`.
     pub fn attach_dmabuf_to(
         &self,

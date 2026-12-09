@@ -33,7 +33,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73 (the Floor; N56 to N62 and N64 skipped without render node 226:128 or syncobj eventfd) |
-| `crates/livspeil-live/tests/nested.rs`     | N20 to N37, N74 to N77 (nested Live; N36 and N37 on this machine's GPU) |
+| `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
 | `crates/livspeil-ui-host-winit/src/input.rs`, `platform.rs`, `crates/livspeil-ui-core/src/grab.rs` (unit tests) | The pointer grab of N3: raw motion only while held, the end on focus loss, the grab modes |
 | `crates/livspeil-gpu-interop/tests/target.rs` | T01 to T04 (render targets, on this machine's GPU) |
@@ -384,6 +384,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N35 | Two DMA-BUFs committed before any frame drew the first            | The first goes back to the client at once, the second waits; the window has the buffer's size |
 | N36 | On this machine's GPU: GBM DMA-BUFs through the Floor into Live's picture source; a second; then a window geometry that cuts the third | The first is imported and drawn as it is, goes back once the second is shown and the GPU is done; the third's part is copied, the second and third go back, the window is the geometry's size (skipped without a Vulkan device that imports DMA-BUFs) |
 | N37 | On this machine's GPU: a window shows a GBM DMA-BUF as it is, then closes (unmapped), the only window; the host asks for it during its close animation | Its buffer goes back to the client once the GPU is done (skipped as N36) |
+| N39 | Output at scale 1.5; a GPU root is 720 by 450 through a viewport to 480 by 300, with a 120 by 80 GPU child at (24,18) | The client is told 180/120 and 2; GPU readback finds the root and child colors at their logical coordinates, and both buffers are released after the tree is consumed (skipped as N36) |
 | N74 | A Wayland window's app asks for fullscreen, then leaves           | The window covers the whole output, strip included; the client is told the full size and the state; no title bar or frame is drawn and its content fills it; leaving, it is back where it was with its frame and size |
 | N75 | mod+Shift+F twice on a Wayland window                             | Fullscreen, then not; the client gets neither key                                         |
 | N76 | A window without the focus asks for fullscreen                    | Refused; the client is still answered with a configure, not fullscreen                    |

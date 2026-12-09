@@ -61,6 +61,10 @@ fn fx_without_xwayland() -> Fx {
 }
 
 fn fx_with_xwayland(xwayland: bool) -> Fx {
+    fx_with_xwayland_and_scale(xwayland, 1.0)
+}
+
+fn fx_with_xwayland_and_scale(xwayland: bool, scale: f64) -> Fx {
     let bridge = PaintBridge::new(PaintFonts::test());
     let mut app = App::new();
     app.set_text_measurer(bridge.text.measurer());
@@ -68,10 +72,11 @@ fn fx_with_xwayland(xwayland: bool) -> Fx {
     let live = Live::new(Rect::new(0.0, 0.0, W, H));
     let m = mount(&mut app, &env, live, 0.0);
     let mut h = TestHost::new(app, ViewSize::new(W, H));
+    h.app.set_scale_factor(scale as f32);
     h.run_until_idle(1000);
     let options = ServerOptions {
         output: (1200, 800),
-        scale: 1.0,
+        scale,
         listen: false,
         xwayland,
         presentation: false,
@@ -998,6 +1003,160 @@ fn n38_a_gpu_root_kept_with_a_gpu_child_is_snapshotted_before_release() {
         assert!(
             Instant::now() < deadline,
             "GPU tree buffers were not released"
+        );
+        frame(&mut fx, &mut pictures);
+    }
+}
+
+#[test]
+fn n39_fractional_scale_keeps_gpu_tree_pixels_in_logical_coordinates() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    use std::os::fd::AsFd;
+    const ARGB: u32 = 0x3432_5241;
+    const ROOT_PIXELS: (u32, u32) = (720, 450);
+    const ROOT_LOGICAL: (u32, u32) = (480, 300);
+    const CHILD: (u32, u32) = (120, 80);
+    const CHILD_OFFSET: (u32, u32) = (24, 18);
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx_with_xwayland_and_scale(false, 1.5);
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("fractional-tree");
+    let window = WindowId(1);
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT_LOGICAL.0,
+        height: ROOT_LOGICAL.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    assert_eq!(fx.client(i).fraction_told, Some(180));
+    assert_eq!(fx.client(i).scale_told, 2);
+
+    let buffer = |size: (u32, u32)| {
+        gbm.create_buffer_object::<()>(
+            size.0,
+            size.1,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer")
+    };
+    let mut root = buffer(ROOT_PIXELS);
+    let mut child = buffer(CHILD);
+    fill_dmabuf(&mut root, ROOT_PIXELS, [0, 0, 255, 255]);
+    fill_dmabuf(&mut child, CHILD, [0, 128, 0, 255]);
+
+    let qh = fx.clients[i].queue.handle();
+    let root_fd = root.fd().expect("root fd");
+    let root_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_scaled(
+            &qh,
+            root_fd.as_fd(),
+            ROOT_PIXELS.0 as i32,
+            ROOT_PIXELS.1 as i32,
+            root.stride(),
+            ARGB,
+            u64::from(root.modifier()),
+            (ROOT_LOGICAL.0 as i32, ROOT_LOGICAL.1 as i32),
+        )
+        .expect("root dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.nested.store().borrow().shows_gpu(window).is_none() {
+        assert!(Instant::now() < deadline, "fractional root was not shown");
+        frame(&mut fx, &mut pictures);
+    }
+    assert_eq!(fx.nested.store().borrow().size(window), Some(ROOT_LOGICAL));
+
+    let child_surface = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (CHILD_OFFSET.0 as i32, CHILD_OFFSET.1 as i32))
+        .expect("subcompositor");
+    let child_fd = child.fd().expect("child fd");
+    let child_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &child_surface,
+            child_fd.as_fd(),
+            CHILD.0 as i32,
+            CHILD.1 as i32,
+            child.stride(),
+            ARGB,
+            u64::from(child.modifier()),
+        )
+        .expect("child dmabuf");
+
+    // Deliver the child commit before taking the next host picture.  The
+    // root was only used above to establish its logical size; otherwise the
+    // first picture here could still be the root-only generation.
+    fx.step();
+    let compositions_before_child = fx.nested.store().borrow().counts().gpu_compositions;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut composed = None;
+    while fx.nested.store().borrow().counts().gpu_compositions <= compositions_before_child {
+        assert!(
+            Instant::now() < deadline,
+            "fractional GPU tree was not composed"
+        );
+        composed = frame(&mut fx, &mut pictures);
+    }
+    let output = composed.expect("composed surface texture");
+    assert_eq!(
+        fx.nested.store().borrow().shows_gpu(WindowId(1)),
+        None,
+        "fractional tree composition must retire standalone scanout state"
+    );
+    assert_eq!(
+        read_surface_pixel(&device, &queue, &output.view, ROOT_LOGICAL, 8, 8),
+        [0, 0, 255, 255]
+    );
+    assert_eq!(
+        read_surface_pixel(
+            &device,
+            &queue,
+            &output.view,
+            ROOT_LOGICAL,
+            CHILD_OFFSET.0 + CHILD.0 / 2,
+            CHILD_OFFSET.1 + CHILD.1 / 2,
+        ),
+        [0, 128, 0, 255]
+    );
+
+    let root_buffer_id = wayland_client::Proxy::id(&root_buffer);
+    let child_buffer_id = wayland_client::Proxy::id(&child_buffer);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(fx.client(i).released.contains(&root_buffer_id)
+        && fx.client(i).released.contains(&child_buffer_id))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "fractional GPU tree buffers were not released"
         );
         frame(&mut fx, &mut pictures);
     }
