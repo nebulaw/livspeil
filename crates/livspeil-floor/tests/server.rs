@@ -1158,6 +1158,16 @@ fn n02b_o_state_only_geometry_commit_rebases_child_offsets() {
     let frame = fx.take_frame(window);
     assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
     assert!(matches!(frame.parts[1].content, SurfaceContent::Keep));
+    assert_eq!(
+        frame.parts[0].layout.crop,
+        Area {
+            x: 20,
+            y: 12,
+            width: 440,
+            height: 276,
+        }
+    );
+    assert_eq!(frame.parts[0].layout.logical, (440, 276));
     assert_eq!(frame.parts[1].offset, (4, 6));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 }
