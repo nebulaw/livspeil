@@ -11,9 +11,10 @@
 //!   for `linux-dmabuf-v1`'s feedback; and which it can import as render
 //!   targets, for the scanout buffers of a session (desk spec slice T1).
 //!   It asks Vulkan (`VK_EXT_image_drm_format_modifier`,
-//!   `VK_EXT_physical_device_drm`) and keeps only single-plane layouts
-//!   that import for those usages: sampled and copied from, or drawn into
-//!   (with blending) and copied to.
+//!   `VK_EXT_physical_device_drm`) and keeps only layouts that import for
+//!   those usages: sampled and copied from, or drawn into (with blending) and
+//!   copied to. RGB layouts are single-plane; linear NV12 is advertised only
+//!   when the device exposes the native two-plane texture feature.
 //! - [`import`] makes a client's DMA-BUF a [`wgpu::Texture`] with no copy,
 //!   through wgpu-hal's `texture_from_dmabuf_fd`; dropping the texture frees
 //!   the Vulkan image and its memory.
@@ -32,10 +33,11 @@
 //! DMA-BUF. A render target gets the same checks.
 //!
 //! Sampled client buffers use an explicit foreign-queue ownership lifecycle
-//! around every GPU use. Only single-plane layouts are offered, which leaves
-//! out multi-plane/compressed formats (such as YUV video and driver-specific
-//! auxiliary planes). Cross-driver sampled import and format conversion remain
-//! open work.
+//! around every GPU use. Linear, non-disjoint NV12 is imported through a
+//! dedicated Vulkan path and must be sampled through its two plane views;
+//! tiled, disjoint, higher-bit-depth, compressed, and auxiliary-plane layouts
+//! remain fail-closed. Cross-driver sampled import and format conversion
+//! remain open work.
 //!
 //! On other systems the crate is empty.
 
@@ -46,9 +48,9 @@ mod linux;
 
 #[cfg(target_os = "linux")]
 pub use linux::{
-    Dmabuf, DmabufSupport, ExternalSampledUse, ExternalTargetState, ImportError, Imported, Layout,
-    SyncError, acquire_sampled, acquire_target, dmabuf_support, import, import_target,
-    release_sampled, release_target,
+    Dmabuf, DmabufSupport, ExternalSampledUse, ExternalTargetState, ImportError, Imported,
+    ImportedFormat, Layout, NV12, Nv12Dmabuf, SyncError, acquire_sampled, acquire_target,
+    dmabuf_support, import, import_nv12, import_target, release_sampled, release_target,
 };
 
 /// A DRM format code, as `fourcc` makes it.

@@ -75,6 +75,8 @@ pub enum ImportError {
     Short,
     /// The driver refused it.
     Driver(String),
+    /// The requested format needs a multi-plane importer that this device does not expose.
+    Planes,
 }
 // impl Display, Error
 
@@ -85,6 +87,17 @@ pub struct Imported {
     pub texture: wgpu::Texture,
     /// Its fourth channel means nothing: draw it opaque.
     pub opaque: bool,
+    /// The format-specific sampling contract for this image.
+    pub format: ImportedFormat,
+}
+
+/// The pixel interpretation of an imported image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportedFormat {
+    /// One of the four supported 8-bit RGB layouts.
+    Rgb,
+    /// Two-plane 8-bit YUV 4:2:0.
+    Nv12,
 }
 
 /// A layout the device can import: a DRM format and modifier, and the largest image of it.
@@ -98,6 +111,32 @@ pub struct Layout {
     pub planes: u8,
     /// Largest width and height.
     pub max: (u32, u32),
+}
+
+/// `DRM_FORMAT_NV12`: an 8-bit luma plane followed by an interleaved 8-bit chroma plane at half the width and height.
+pub const NV12: u32 = crate::fourcc(b"NV12");
+
+/// The two planes of a linear, non-disjoint NV12 DMA-BUF.
+#[derive(Debug)]
+pub struct Nv12Dmabuf {
+    /// The luma plane's DMA-BUF file.
+    pub y_fd: OwnedFd,
+    /// The chroma plane's DMA-BUF file.
+    pub uv_fd: OwnedFd,
+    /// DRM format modifier.
+    pub modifier: u64,
+    /// Luma width and height in pixels.
+    pub width: u32,
+    /// Luma height in pixels.
+    pub height: u32,
+    /// Luma plane offset in bytes.
+    pub y_offset: u32,
+    /// Luma plane stride in bytes.
+    pub y_stride: u32,
+    /// Chroma plane offset in bytes.
+    pub uv_offset: u32,
+    /// Chroma plane stride in bytes.
+    pub uv_stride: u32,
 }
 
 /// Why an external-image ownership barrier could not be recorded.
@@ -132,6 +171,12 @@ pub fn dmabuf_support(
 
 /// Make `buffer` a texture of `device` with no copy.
 pub fn import(device: &wgpu::Device, buffer: Dmabuf) -> Result<Imported, ImportError>;
+
+/// Import a linear NV12 DMA-BUF as a multi-plane wgpu texture.
+pub fn import_nv12(
+    device: &wgpu::Device,
+    buffer: Nv12Dmabuf,
+) -> Result<Imported, ImportError>;
 
 /// Make `buffer` a texture of `device` to draw into, with no copy: a scanout buffer the Floor lends for Live to render a frame into.
 pub fn import_target(

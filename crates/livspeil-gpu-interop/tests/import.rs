@@ -8,7 +8,10 @@
 
 use std::fs::{File, OpenOptions};
 
-use livspeil_gpu_interop::{ARGB8888, Dmabuf, MOD_LINEAR, dev_minor, dmabuf_support, import};
+use livspeil_gpu_interop::{
+    ARGB8888, Dmabuf, ImportedFormat, MOD_LINEAR, NV12, Nv12Dmabuf, dev_minor, dmabuf_support,
+    import, import_nv12,
+};
 
 /// A Vulkan adapter and a device made with the DMA-BUF feature, or `None`.
 fn device() -> Option<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
@@ -235,6 +238,90 @@ fn a_plane_shorter_than_its_layout_is_refused_before_vulkan_sees_it() {
         short,
         Err(livspeil_gpu_interop::ImportError::Short)
     ));
+}
+
+#[test]
+fn linear_nv12_is_imported_as_a_two_plane_texture_when_supported() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let Some(adapter) =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        }))
+        .ok()
+    else {
+        eprintln!("SKIPPING NV12: no Vulkan adapter");
+        return;
+    };
+    let features =
+        wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF | wgpu::Features::TEXTURE_FORMAT_NV12;
+    if !adapter.features().contains(features) {
+        eprintln!("SKIPPING NV12: adapter lacks external DMA-BUF or NV12 support");
+        return;
+    }
+    let Ok((device, _queue)) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: features,
+            ..wgpu::DeviceDescriptor::default()
+        }))
+    else {
+        eprintln!("SKIPPING NV12: device rejected the feature set");
+        return;
+    };
+    let support = dmabuf_support(&adapter, &device).expect("DMA-BUF support");
+    if !support
+        .layouts
+        .iter()
+        .any(|layout| layout.format == NV12 && layout.modifier == MOD_LINEAR)
+    {
+        eprintln!("SKIPPING NV12: linear two-plane import is not reported");
+        return;
+    }
+    let Some(node) = render_node(support.render_node) else {
+        eprintln!("SKIPPING NV12: render node cannot be opened");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING NV12: GBM cannot use the render node");
+        return;
+    };
+    let Ok(bo) = gbm.create_buffer_object::<()>(
+        64,
+        32,
+        gbm::Format::Nv12,
+        gbm::BufferObjectFlags::LINEAR | gbm::BufferObjectFlags::RENDERING,
+    ) else {
+        eprintln!("SKIPPING NV12: GBM cannot allocate a linear NV12 buffer");
+        return;
+    };
+    if bo.plane_count() != 2 {
+        eprintln!("SKIPPING NV12: GBM returned {} planes", bo.plane_count());
+        return;
+    }
+    let imported = import_nv12(
+        &device,
+        Nv12Dmabuf {
+            y_fd: bo.fd_for_plane(0).expect("NV12 luma DMA-BUF fd"),
+            uv_fd: bo.fd_for_plane(1).expect("NV12 chroma DMA-BUF fd"),
+            modifier: MOD_LINEAR,
+            width: 64,
+            height: 32,
+            y_offset: bo.offset(0),
+            y_stride: bo.stride_for_plane(0),
+            uv_offset: bo.offset(1),
+            uv_stride: bo.stride_for_plane(1),
+        },
+    )
+    .expect("linear NV12 import");
+    assert_eq!(imported.format, ImportedFormat::Nv12);
+    assert_eq!(imported.texture.format(), wgpu::TextureFormat::NV12);
+    assert_eq!(imported.texture.width(), 64);
+    assert_eq!(imported.texture.height(), 32);
 }
 
 #[test]
