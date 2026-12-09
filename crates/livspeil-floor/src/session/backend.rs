@@ -1403,6 +1403,18 @@ impl Output {
                     .unwrap_or_default();
                 if let Some(cursor) = self.cursor.as_mut() {
                     cursor.at = None;
+                    // A VT switch must not leave the old hardware cursor
+                    // visible to the compositor that takes the seat next.
+                    // Clear it before releasing DRM when libseat still
+                    // reports ownership. If the callback arrives after
+                    // revocation, there is no safe write left to make; the
+                    // next owner is responsible for its normal modeset
+                    // reset, and we keep the cursor logically hidden here.
+                    if self.session.is_active()
+                        && let Err(error) = self.surface.clear_plane(cursor.plane)
+                    {
+                        tracing::warn!(%error, "failed to clear cursor plane during VT pause");
+                    }
                 }
                 if let Some(input) = &mut self.input {
                     input.suspend();

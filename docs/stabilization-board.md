@@ -126,6 +126,13 @@ does not assert a newly discovered defect.
 
 ## Validation and documentation
 
+Latest S01 cursor-handoff update: Floor clears an active DRM cursor plane
+before releasing the seat on a VT pause when libseat still grants DRM access.
+If revocation already happened, it keeps the cursor logically hidden and
+defers kernel reset to the next DRM owner. This closes the software-side
+handoff gap that could leave a stale hardware cursor visible; physical
+Hyprland/VT acceptance remains open.
+
 | ID | Priority / state | Evidence / scope | Deliverable / acceptance |
 |---|---|---|---|
 | V01 | P1 · In progress | A new regression stalled in the sandbox's initial registry handshake. Outside the sandbox it reached the expected stale-size assertion in 5 seconds, then passed after the fix. This is not evidence of a reproduced product deadlock. The public Floor server and session startup handshakes now have a 10-second readiness deadline and return an explicit timeout instead of blocking forever; fixture roundtrips remain bounded in the protocol suites. | Continue running socket tests in an environment that supports their event delivery; preserve explicit environment diagnostics and never count a stalled test as a pass. |
