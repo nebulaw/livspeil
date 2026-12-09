@@ -397,18 +397,30 @@ fn walk(
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        // Followed through links: entries are often links into a package.
-        let Ok(meta) = std::fs::metadata(&path) else {
+        // Follow file links: entries are often links into a package. Do not
+        // recurse through directory links, however. A user-controlled XDG
+        // data directory must not turn a bounded scan into an implicit walk
+        // of an unrelated tree (or a symlink loop).
+        let Ok(link_meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        if meta.is_dir() {
+        if link_meta.is_dir() {
             if depth < MAX_DEPTH {
                 walk(&path, &format!("{prefix}{name}-"), depth + 1, out, budget);
             }
-        } else if meta.is_file()
-            && let Some(stem) = name.strip_suffix(".desktop")
-            && !stem.is_empty()
-        {
+        } else {
+            let is_file = link_meta.is_file()
+                || (link_meta.is_symlink()
+                    && std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()));
+            if !is_file {
+                continue;
+            }
+            let Some(stem) = name.strip_suffix(".desktop") else {
+                continue;
+            };
+            if stem.is_empty() {
+                continue;
+            }
             out.push((format!("{prefix}{name}"), path));
         }
     }
@@ -697,6 +709,13 @@ mod tests {
             app("Gone", "TryExec=not-installed\n"),
         );
         tmp.write("system/here.desktop", app("Here", "TryExec=installed\n"));
+        #[cfg(unix)]
+        {
+            // A linked desktop file is valid and remains scannable, but a
+            // linked directory must not expand the configured scan root.
+            tmp.write("outside/leaked.desktop", app("Leaked", ""));
+            std::os::unix::fs::symlink(tmp.0.join("outside"), tmp.0.join("system/linked")).unwrap();
+        }
 
         let dirs = [user, system, tmp.0.join("missing")];
         let apps = scan(&dirs, |p| p == "installed");
