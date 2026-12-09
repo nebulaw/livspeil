@@ -1501,6 +1501,12 @@ fn checked_point_add(a: (i32, i32), b: (i32, i32)) -> Option<(i32, i32)> {
     Some((a.0.checked_add(b.0)?, a.1.checked_add(b.1)?))
 }
 
+/// Subtract two logical coordinates without allowing client-controlled
+/// geometry to wrap into another part of the output.
+fn checked_point_sub(a: (i32, i32), b: (i32, i32)) -> Option<(i32, i32)> {
+    Some((a.0.checked_sub(b.0)?, a.1.checked_sub(b.1)?))
+}
+
 /// Snapshot the current painter-order tree and accumulate each surface's
 /// location in root-surface logical coordinates. Called only outside commit
 /// callbacks, after dispatch has released Smithay's tree locks. Smithay's
@@ -3236,29 +3242,38 @@ impl ServerState {
         }
     }
 
-    /// Pick the topmost mapped popup under a parent-window-local point, or
-    /// the toplevel surface when no popup contains it. The returned offset is
-    /// in the parent surface's logical coordinates.
+    /// Pick the topmost mapped popup under a visible parent-window-local
+    /// point, or the toplevel surface when no popup contains it.
+    ///
+    /// Live reports coordinates in the visible client rectangle. Wayland's
+    /// `set_window_geometry` instead defines the root surface's protocol
+    /// origin, and popup offsets are relative to that root surface. Translate
+    /// both into the same visible coordinate space before hit-testing, then
+    /// return the corresponding visible origin for Smithay's local-coordinate
+    /// conversion.
     fn pointer_target(&self, window: WindowId, x: f64, y: f64) -> Option<(WlSurface, (i32, i32))> {
         let window = self.window(window).filter(|w| w.mapped)?;
         let root = window.surface.clone()?;
+        let root_offset = window.content.offset;
         for popup in window
             .popups
             .iter()
             .rev()
             .filter(|popup| popup.surface.alive() && popup.mapped)
         {
-            let local_x = x - f64::from(popup.offset.0);
-            let local_y = y - f64::from(popup.offset.1);
+            let visible_offset = checked_point_sub(popup.offset, root_offset)?;
+            let local_x = x - f64::from(visible_offset.0);
+            let local_y = y - f64::from(visible_offset.1);
             if local_x >= 0.0
                 && local_y >= 0.0
                 && local_x < f64::from(popup.size.0)
                 && local_y < f64::from(popup.size.1)
             {
-                return Some((popup.surface.wl_surface().clone(), popup.offset));
+                return Some((popup.surface.wl_surface().clone(), visible_offset));
             }
         }
-        Some((root, (0, 0)))
+        let root_origin = checked_point_sub((0, 0), root_offset)?;
+        Some((root, root_origin))
     }
 
     fn dismiss_popup_grab(&mut self) {
@@ -3292,8 +3307,9 @@ impl ServerState {
             return;
         }
         // Smithay subtracts the surface origin from the global event
-        // location. Floor's input coordinates are parent-window local, so a
-        // popup's origin is positive in that coordinate space.
+        // location. The event is in the visible client rectangle; the
+        // returned origin is translated from root-surface protocol geometry
+        // into that same visible coordinate space.
         let origin = (f64::from(popup_offset.0), f64::from(popup_offset.1));
         let event = MotionEvent {
             location: (x, y).into(),
