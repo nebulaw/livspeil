@@ -249,6 +249,10 @@ pub struct Nested {
     xdisplay: XDisplay,
     output: (i32, i32),
     scale: f32,
+    /// Whether the physical session has withdrawn the nested protocol seat.
+    /// Content is still acknowledged, but it is not admitted into Live's
+    /// renderer until the session resumes.
+    paused: bool,
     stopped: bool,
 }
 
@@ -328,6 +332,7 @@ impl Nested {
             xdisplay: Rc::new(Cell::new(None)),
             output: options.output,
             scale: options.scale as f32,
+            paused: false,
             stopped: false,
         };
         nested.sync_output(area_size(area), app.scale_factor());
@@ -386,6 +391,21 @@ impl Nested {
         self.stopped
     }
 
+    /// Withdraw or restore the nested Floor seat for a physical VT/session
+    /// transition. The state change is idempotent because backend callbacks
+    /// may repeat while libseat settles.
+    pub(crate) fn set_paused(&mut self, paused: bool) {
+        if self.paused == paused {
+            return;
+        }
+        self.paused = paused;
+        self.server.send(if paused {
+            ToFloor::Pause
+        } else {
+            ToFloor::Resume
+        });
+    }
+
     /// Read every message the Floor sent and carry it out.
     pub fn pump(&mut self, app: &mut App) {
         while let Ok(message) = self.rx.try_recv() {
@@ -418,6 +438,10 @@ impl Nested {
                 picture,
             } => {
                 let resized = self.store.borrow_mut().set(window, generation, picture);
+                if self.paused {
+                    self.store.borrow_mut().discard_pending(window);
+                    return;
+                }
                 // A picture of another size is laid out again at its size.
                 let surface = self.store.borrow().surface(window);
                 if let (true, Some(surface)) = (resized, surface) {
@@ -430,6 +454,10 @@ impl Nested {
             }
             FromFloor::Frame { window, frame } => {
                 let resized = self.store.borrow_mut().set_frame(window, frame);
+                if self.paused {
+                    self.store.borrow_mut().discard_pending(window);
+                    return;
+                }
                 let surface = self.store.borrow().surface(window);
                 if let (true, Some(surface)) = (resized, surface) {
                     self.live.update(app, |l, cx| {
@@ -502,6 +530,10 @@ impl Nested {
                 buffer,
             } => {
                 let resized = self.store.borrow_mut().set_gpu(window, generation, buffer);
+                if self.paused {
+                    self.store.borrow_mut().discard_pending(window);
+                    return;
+                }
                 let surface = self.store.borrow().surface(window);
                 if let (true, Some(surface)) = (resized, surface) {
                     self.live.update(app, |l, cx| {

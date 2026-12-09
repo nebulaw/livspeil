@@ -91,8 +91,11 @@
 //! exclusive top/overlay layers temporarily own the keyboard, while an
 //! on-demand layer may
 //! be selected through the typed focus command; normal focus is restored when
-//! the layer unmaps. Production hosts leave the global disabled until
-//! pause/resume and toolkit acceptance are complete. Buffer transforms,
+//! the layer unmaps. The host can explicitly pause the protocol seat during a
+//! VT handoff: focus, grabs, and new content leases are drained without
+//! disconnecting clients, and resume requests fresh content. Production
+//! hosts leave the global disabled until pause/resume and toolkit acceptance
+//! are complete. Buffer transforms,
 //! the cursor position hint of a lock, and text-input/IME protocols are not
 //! served. Cross-client
 //! drag and drop is delegated to Smithay's data-device state and grab
@@ -593,6 +596,13 @@ pub enum ToFloor {
         /// Scale.
         scale: f64,
     },
+    /// The physical session is paused (for example during a VT handoff).
+    /// Protocol clients stay connected, but the seat is withdrawn and new
+    /// content is returned immediately until [`Self::Resume`].
+    Pause,
+    /// The physical session resumed. The host requests fresh content for
+    /// every still-mapped surface before rendering again.
+    Resume,
     /// Where a window's content starts on the output (its top-left
     /// corner, logical pixels). An X11 window is moved there (X11 apps
     /// place their menus from it); a Wayland window does not need it.
@@ -637,8 +647,9 @@ pub struct ServerOptions {
     /// Advertise the experimental layer-shell path, including layer-parented
     /// XDG popups. Basic focus handling is implemented: exclusive top/overlay
     /// layers own the seat, and on-demand layers can be selected by Live.
-    /// Production hosts keep this disabled until pause/resume and toolkit
-    /// acceptance are complete.
+    /// The session host withdraws the protocol seat during VT pause and
+    /// replays retained content after resume. Production hosts keep this
+    /// disabled until toolkit acceptance is complete.
     pub layer_shell: bool,
 }
 

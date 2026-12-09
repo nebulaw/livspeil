@@ -449,6 +449,46 @@ impl Store {
         self.gpu.remove(&window)
     }
 
+    /// Return all content waiting at the Floor/Live boundary without
+    /// presenting it. This is used for a physical-session pause: clients stay
+    /// connected, but a paused output must not accumulate a retained frame or
+    /// DMA-BUF lease while the host cannot render.
+    pub(crate) fn discard_pending(&mut self, window: WindowId) {
+        if let Some(frame) = self.frames.remove(&window) {
+            for part in &frame.parts {
+                if let SurfaceContent::Buffer(buffer) = &part.content {
+                    self.planes.remove(&buffer.id);
+                }
+            }
+            self.send(ToFloor::SurfaceFrameDone { window, frame });
+        }
+        if let Some(picture) = self.fresh.remove(&window) {
+            self.shown(window, Some(picture));
+        }
+        if let Some(buffer) = self.gpu.remove(&window) {
+            self.planes.remove(&buffer.id);
+            self.let_go(window, &buffer);
+        }
+    }
+
+    /// Drain every pending client submission while the physical session is
+    /// paused. Retained compositor textures remain valid and are refreshed by
+    /// `resend_all` after resume.
+    pub(crate) fn discard_all_pending(&mut self) {
+        let mut windows: Vec<_> = self
+            .fresh
+            .keys()
+            .chain(self.gpu.keys())
+            .chain(self.frames.keys())
+            .copied()
+            .collect();
+        windows.sort_unstable();
+        windows.dedup();
+        for window in windows {
+            self.discard_pending(window);
+        }
+    }
+
     /// The number of the GPU buffer waiting for `window`, if one is.
     #[must_use]
     pub fn gpu_waiting(&self, window: WindowId) -> Option<u64> {
@@ -1271,6 +1311,24 @@ impl Pictures {
         for id in self.screen.held() {
             self.off_screen(id, false);
         }
+    }
+
+    /// End every output-owned boundary before a physical-session pause.
+    /// Client submissions already waiting in Store are returned immediately;
+    /// compositor-owned textures stay retained so a resume can repaint
+    /// without forcing clients to reconnect.
+    pub(crate) fn pause(&mut self) {
+        self.release_sampled_frame();
+        self.all_off_screen();
+        self.tidy();
+        self.store.borrow_mut().discard_all_pending();
+    }
+
+    /// Re-enter the content flow after a physical-session pause. Floor keeps
+    /// the client identities and asks each mapped surface for a fresh commit
+    /// so the first resumed frame cannot sample a stale external lease.
+    pub(crate) fn resume(&mut self) {
+        self.store.borrow().resend_all();
     }
 
     /// Buffers offered to the screen that their clients destroyed since

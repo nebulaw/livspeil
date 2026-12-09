@@ -1325,6 +1325,10 @@ pub enum ToFloor {
         /// Scale.
         scale: f64,
     },
+    /// The physical session is paused (for example during a VT handoff).
+    Pause,
+    /// The physical session resumed.
+    Resume,
     /// Where a window's content starts on the output (its top-left corner, logical pixels).
     Position {
         /// The window.

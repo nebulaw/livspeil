@@ -4051,6 +4051,40 @@ fn n82_layer_popup_is_configured_and_emitted_with_its_layer() {
     fx.until(|client| client.popup_done);
 }
 
+/// N83: a physical-session pause withdraws an exclusive layer's keyboard,
+/// rejects queued input without disconnecting the client, and restores the
+/// effective focus after resume.
+#[test]
+fn n83_pause_withdraws_layer_focus_and_resume_restores_it() {
+    let cfg = LayerClientConfig {
+        keyboard_interactivity: KeyboardInteractivity::Exclusive,
+        ..LayerClientConfig::default()
+    };
+    let mut fx = layer_fx_with(cfg);
+    fx.until(|client| client.configured && client.drawn && client.keyboard_focus);
+
+    fx.server.send(ToFloor::Pause);
+    fx.until(|client| !client.keyboard_focus);
+    fx.server.send(ToFloor::Key {
+        code: 30,
+        pressed: true,
+        mods: Mods::default(),
+    });
+    for _ in 0..4 {
+        fx.step();
+    }
+    assert!(fx.client.keys.is_empty(), "input crossed the paused seat");
+
+    fx.server.send(ToFloor::Resume);
+    fx.until(|client| client.keyboard_focus);
+    fx.server.send(ToFloor::Key {
+        code: 31,
+        pressed: true,
+        mods: Mods::default(),
+    });
+    fx.until(|client| client.keys == [(31, true)]);
+}
+
 /// The protocols a client sees, by interface name (and version).
 fn advertised(server: &Server) -> Vec<(String, u32)> {
     use wayland_client::globals::{GlobalListContents, registry_queue_init};

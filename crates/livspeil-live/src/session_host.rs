@@ -688,6 +688,8 @@ pub fn run<R: SceneRenderer>(
         // Everything waiting: the session's messages, then the apps'.
         while let Ok(message) = messages.try_recv() {
             pacing.message(&message);
+            let paused = matches!(&message, FromSession::Paused);
+            let resumed = matches!(&message, FromSession::Resumed);
             let accepted_screen = matches!(&message, FromSession::Screen(_));
             // Apps' buffers the screen showed as they are.
             match &message {
@@ -717,6 +719,16 @@ pub fn run<R: SceneRenderer>(
                 start.elapsed(),
                 (live, pointer_view),
             )?;
+            if paused {
+                // Return nested client leases before the Floor is told to
+                // withdraw its seat. This ordering keeps a VT pause from
+                // racing a new client commit into the renderer boundary.
+                pictures.pause();
+                nested.set_paused(true);
+            } else if resumed {
+                nested.set_paused(false);
+                pictures.resume();
+            }
             if accepted_screen && session_environment.is_none() {
                 session_environment = Some(SessionEnvironment::start(&socket));
             }

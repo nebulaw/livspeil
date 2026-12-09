@@ -1151,6 +1151,10 @@ pub(crate) struct ServerState {
     scale: f64,
     /// The logical output extent used by popup constraint calculations.
     output_size: (i32, i32),
+    /// Whether the physical session has withdrawn the protocol seat.
+    /// Clients remain connected while content and input are drained at the
+    /// boundary; resume asks the clients to submit fresh content.
+    paused: bool,
     /// Kept alive: they own their globals.
     _fractional: FractionalScaleManagerState,
     _viewporter: ViewporterState,
@@ -1888,6 +1892,7 @@ impl ServerState {
             _output_manager: output_manager,
             scale: 1.0,
             output_size: (1, 1),
+            paused: false,
             _fractional: FractionalScaleManagerState::new::<ServerState>(dh),
             _viewporter: ViewporterState::new::<ServerState>(dh),
             _fifo: FifoManagerState::new::<ServerState>(dh),
@@ -2303,6 +2308,8 @@ impl ServerState {
                 height,
                 scale,
             } => self.set_output(width, height, scale),
+            ToFloor::Pause => self.pause(),
+            ToFloor::Resume => self.resume(),
             ToFloor::AddClient(stream) => self.add_client(stream),
             ToFloor::Shutdown => {
                 self.shutdown_clients();
@@ -2501,6 +2508,47 @@ impl ServerState {
             .map(|window| window.id)
     }
 
+    /// Remove the pointer's current surface focus without changing Live's
+    /// logical pointer position. This is the protocol-side half of a VT
+    /// pause; the host can restore the logical cursor on resume without
+    /// leaving a stale client hover or popup grab active.
+    fn clear_pointer_focus(&mut self) {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        let event = MotionEvent {
+            location: pointer.current_location(),
+            serial: SERIALS.next_serial(),
+            time: self.time(),
+        };
+        pointer.motion(self, None, &event);
+        pointer.frame(self);
+    }
+
+    /// Withdraw the protocol seat while the physical session is inactive.
+    /// This is idempotent because libseat/DRM callbacks can report the same
+    /// transition more than once during a VT handoff.
+    fn pause(&mut self) {
+        if self.paused {
+            return;
+        }
+        self.paused = true;
+        self.dismiss_popup_grab();
+        self.last_pointer_press = None;
+        self.clear_pointer_focus();
+        self.update_keyboard_focus();
+    }
+
+    /// Restore effective focus and pointer-constraint eligibility after the
+    /// host has resumed and requested fresh client content.
+    fn resume(&mut self) {
+        if !self.paused {
+            return;
+        }
+        self.paused = false;
+        self.update_keyboard_focus();
+    }
+
     fn focus_for_window(&self, window: WindowId) -> Option<Focus> {
         let window = self.window(window).filter(|window| window.mapped)?;
         if window.overlay {
@@ -2529,8 +2577,10 @@ impl ServerState {
             // grab from the regular desktop.
             self.dismiss_popup_grab();
         }
-        let requested = exclusive.or(self.desired_keyboard_focus);
-        let target = requested.and_then(|window| self.focus_for_window(window));
+        let requested = (!self.paused).then(|| exclusive.or(self.desired_keyboard_focus));
+        let target = requested
+            .flatten()
+            .and_then(|window| self.focus_for_window(window));
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
@@ -2830,6 +2880,9 @@ impl ServerState {
     }
 
     fn pointer_motion(&mut self, window: WindowId, x: f64, y: f64) {
+        if self.paused {
+            return;
+        }
         let Some((surface, popup_offset)) = self.pointer_target(window, x, y) else {
             return;
         };
@@ -2861,6 +2914,9 @@ impl ServerState {
     /// Relative motion for the client with the pointer (see
     /// [`ToFloor::RelativeMotion`]).
     fn relative_motion(&mut self, dx: f64, dy: f64, unaccelerated: Option<(f64, f64)>) {
+        if self.paused {
+            return;
+        }
         let (ux, uy) = unaccelerated.unwrap_or((dx, dy));
         if ![dx, dy, ux, uy].iter().all(|v| v.is_finite()) {
             return;
@@ -2926,7 +2982,9 @@ impl ServerState {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
-        let want = self.wanted_constraint(&pointer);
+        let want = (!self.paused)
+            .then(|| self.wanted_constraint(&pointer))
+            .flatten();
         let surface_of = |state: &Self, id: WindowId| {
             state
                 .window(id)
@@ -2973,6 +3031,10 @@ impl ServerState {
 
     fn pointer_leave(&mut self) {
         self.dismiss_popup_grab();
+        if self.paused {
+            self.clear_pointer_focus();
+            return;
+        }
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
@@ -2987,6 +3049,9 @@ impl ServerState {
     }
 
     fn pointer_button(&mut self, button: u32, pressed: bool) {
+        if self.paused {
+            return;
+        }
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
@@ -3012,6 +3077,9 @@ impl ServerState {
     }
 
     fn pointer_axis(&mut self, x: f64, y: f64, steps: Option<(i32, i32)>) {
+        if self.paused {
+            return;
+        }
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
@@ -3043,6 +3111,9 @@ impl ServerState {
     }
 
     fn key(&mut self, code: u32, pressed: bool, mods: Mods) {
+        if self.paused {
+            return;
+        }
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
@@ -3076,6 +3147,9 @@ impl ServerState {
     /// Hold `mods` (locks are kept as they are) and tell the focused
     /// client if that changed them.
     fn modifiers(&mut self, mods: Mods) {
+        if self.paused {
+            return;
+        }
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
