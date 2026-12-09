@@ -598,6 +598,9 @@ impl ServerState {
         if let Some(w) = self.windows.iter_mut().find(|w| w.id == id) {
             w.position = (x.clamp(-32_768, 32_767), y.clamp(-32_768, 32_767));
         }
+        if let Some(index) = self.windows.iter().position(|w| w.id == id) {
+            self.reconstrain_popups(index);
+        }
     }
 
     /// Configure X11 window `id`: its place ([`ToFloor::Position`]) and

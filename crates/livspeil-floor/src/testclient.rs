@@ -743,12 +743,29 @@ impl TestClient {
         size: (u32, u32),
         offset: (i32, i32),
     ) -> Option<wl_surface::WlSurface> {
+        self.create_popup_with_constraints(
+            qh,
+            size,
+            offset,
+            xdg_positioner::ConstraintAdjustment::empty(),
+        )
+    }
+
+    /// Create a popup with explicit xdg-positioner constraint adjustments.
+    pub fn create_popup_with_constraints(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        size: (u32, u32),
+        offset: (i32, i32),
+        adjustment: xdg_positioner::ConstraintAdjustment,
+    ) -> Option<wl_surface::WlSurface> {
         let positioner = XdgPositioner::new(&self.xdg_shell).ok()?;
         positioner.set_size(size.0 as i32, size.1 as i32);
         positioner.set_anchor_rect(0, 0, 1, 1);
         positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
         positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
         positioner.set_offset(offset.0, offset.1);
+        positioner.set_constraint_adjustment(adjustment);
         let popup = Popup::new(
             self.window.xdg_surface(),
             &positioner,

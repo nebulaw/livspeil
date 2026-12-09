@@ -10,7 +10,7 @@
 //! protocol (a Wayland client, through the Floor); the boundary is
 //! messages either way.
 
-use livspeil_desk::{Refused, Reply, Request, Size, SurfaceId};
+use livspeil_desk::{Point, Refused, Reply, Request, Size, SurfaceId};
 use livspeil_ui_core::{Element, GrabEvent, KeyEvent, div};
 use livspeil_ui_theme::Theme;
 
@@ -31,6 +31,10 @@ pub enum ClientEvent {
 /// How a window is shown, as its client needs to know.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Configure {
+    /// The top-left of the client's content/window geometry on the output,
+    /// in logical pixels. Floor uses this to constrain shell popups against
+    /// the output without coupling protocol state to the desk model.
+    pub position: Point,
     /// The size of its content: its rect without the frame's title bar
     /// (all of its rect when it is fullscreen).
     pub size: Size,

@@ -986,6 +986,13 @@ impl Client for Wayland {
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn configure(floor: &FloorSender, window: WindowId, c: Configure) {
     let side = |v: f32| v.round().clamp(1.0, 32_768.0) as u32;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let position = (c.position.x.round() as i32, c.position.y.round() as i32);
+    floor.send(ToFloor::Position {
+        window,
+        x: position.0,
+        y: position.1,
+    });
     floor.send(ToFloor::Configure {
         window,
         size: (side(c.size.width), side(c.size.height)),

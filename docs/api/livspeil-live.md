@@ -164,6 +164,8 @@ pub enum ClientEvent {
 /// How a window is shown, as its client needs to know.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Configure {
+    /// The top-left of the client's content/window geometry on the output, in logical pixels.
+    pub position: Point,
     /// The size of its content: its rect without the frame's title bar (all of its rect when it is fullscreen).
     pub size: Size,
     /// It has the keyboard focus.
