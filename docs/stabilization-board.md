@@ -133,7 +133,7 @@ defers kernel reset to the next DRM owner. This closes the software-side
 handoff gap that could leave a stale hardware cursor visible; physical
 Hyprland/VT acceptance remains open.
 
-Latest current-HEAD Firefox probes at `24bfacc`: the fresh native Wayland run
+Latest recorded Firefox probes (code-equivalent to the current HEAD; recorded at `24bfacc`): the fresh native Wayland run
 opened a 1132×744 logical content area, made 359 surface commits, completed
 178 frame callbacks, reached 171 GPU compositions and 180 host frames, with
 566,090,560 bytes of GPU snapshots and a 10,486,848-byte retained-texture
