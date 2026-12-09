@@ -91,8 +91,11 @@ launches still wait for the picture source's GPU-ready boundary; they simply
 receive no `DISPLAY`.
 It never uses the outer desktop's X server.
 
-Not yet served is constraint-aware popup placement,
-layer-shell, drag-and-drop, multi-plane buffers and buffer transforms; see "What apps
+Not yet served is constraint-aware popup placement, layer-shell,
+multi-plane buffers and buffer transforms; cross-client drag-and-drop is
+handled by Smithay's data-device state and pointer grab path, with structured
+lifecycle diagnostics, but still needs toolkit and physical-seat acceptance;
+see "What apps
 need" for what each breaks.
 
 The planned subsurface ownership and lifetime boundary is specified in
@@ -142,7 +145,7 @@ draws, not seen here yet):
 | Subsurface pictures (`wl_subsurface`) | Partial: Floor/Live surface frames exist with headless lifecycle tests; GPU-root, retained-buffer and composition defects remain (board R01–R12) | Foot, Alacritty and vkcube startup/cleanup probes pass; they do not establish correct browser pixels, video or frame rate | Firefox, video players' hardware paths, GTK 4 graphics offload |
 | Popups (`xdg_popup`) | Configured, tracked under the parent toplevel, emitted in surface frames, and given serial/client-validated compositor grabs; placement and rendering bounds remain partial | Root-sized composition can clip menus outside the parent; popup-tree callbacks and nested ancestry need review (board S05/T02) | Popup input and edge-of-output placement need real GTK/Qt/browser acceptance. X11 menus use override-redirect overlays |
 | Input methods (`zwp_text_input_v3`) | Not advertised | No IME: Chinese, Japanese, Korean input | GTK, Qt, Firefox |
-| Drag and drop between apps | Not served | Dropping files or text from one app on another | All |
+| Drag and drop between apps | Protocol path served by Smithay's data-device and DnD grabs; toolkit/physical acceptance open | Dropping files or text from one app on another still needs end-to-end acceptance, and client drag icons are not rendered by Live yet | All |
 | Presentation timing (`wp_presentation`) | Not advertised in either mode; internal content-generation attribution is implemented and gated on adversarial/physical acceptance | Clients use their own frame timing; session DRM vblank statistics remain available to Livspeil | Video players, games |
 | FIFO scheduling (`wp_fifo_v1`) | Served through the managed `wp_fifo_manager_v1`; barriers release after Floor/Live frame consumption, before physical presentation | Clients can order commits without assuming display timing; physical presentation feedback is still separate | Video players, games, GTK/Qt render loops |
 | Idle inhibit (`zwp_idle_inhibit_manager_v1`) | Not advertised | Nothing yet (Live never blanks the screen) | Video players |

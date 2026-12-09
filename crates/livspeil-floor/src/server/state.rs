@@ -65,6 +65,7 @@ use smithay::{
             protocol::{
                 wl_buffer::WlBuffer,
                 wl_callback::WlCallback,
+                wl_data_source::WlDataSource,
                 wl_output::{self, WlOutput},
                 wl_seat::WlSeat,
                 wl_surface::{self, WlSurface},
@@ -4977,8 +4978,63 @@ impl DataDeviceHandler for ServerState {
         &self.data_device
     }
 }
-impl ClientDndGrabHandler for ServerState {}
-impl ServerDndGrabHandler for ServerState {}
+impl ClientDndGrabHandler for ServerState {
+    fn started(
+        &mut self,
+        source: Option<WlDataSource>,
+        icon: Option<WlSurface>,
+        _seat: Seat<Self>,
+    ) {
+        // Do not log the source's MIME payload or the icon surface contents.
+        // These fields are enough to correlate a failed cross-client drag
+        // without leaking clipboard-like data into the compositor journal.
+        tracing::debug!(
+            has_source = source.is_some(),
+            has_icon = icon.is_some(),
+            "wayland: client drag started"
+        );
+    }
+
+    fn dropped(&mut self, target: Option<WlSurface>, validated: bool, _seat: Seat<Self>) {
+        tracing::debug!(
+            target = ?target.as_ref().map(Resource::id),
+            validated,
+            "wayland: client drag finished"
+        );
+    }
+}
+impl ServerDndGrabHandler for ServerState {
+    fn accept(&mut self, mime_type: Option<String>, _seat: Seat<Self>) {
+        tracing::debug!(
+            mime_type = mime_type.as_deref().unwrap_or("<none>"),
+            "wayland: drag target accepted MIME type"
+        );
+    }
+
+    fn action(
+        &mut self,
+        action: smithay::reexports::wayland_server::protocol::wl_data_device_manager::DndAction,
+        _seat: Seat<Self>,
+    ) {
+        tracing::debug!(action = ?action, "wayland: drag target selected action");
+    }
+
+    fn dropped(&mut self, _seat: Seat<Self>) {
+        tracing::debug!("wayland: server drag dropped");
+    }
+
+    fn cancelled(&mut self, _seat: Seat<Self>) {
+        tracing::debug!("wayland: server drag cancelled");
+    }
+
+    fn send(&mut self, mime_type: String, _fd: OwnedFd, _seat: Seat<Self>) {
+        tracing::debug!(mime_type, "wayland: drag data requested");
+    }
+
+    fn finished(&mut self, _seat: Seat<Self>) {
+        tracing::debug!("wayland: server drag finished");
+    }
+}
 delegate_data_device!(ServerState);
 
 impl PrimarySelectionHandler for ServerState {
