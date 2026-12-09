@@ -87,15 +87,25 @@ only re-recorded counts, hashes or evidence in docs.
 | A09 | P2 · Verified locally | `surface_compose.wgsl` and `surface_compose_nv12.wgsl` have no SPDX header and no `REUSE.toml` entry; the gate cannot catch it without `reuse`. | Add the headers. |
 | A10 | P2 · Verified locally | `session_host.rs` has a production `expect` (it cannot fire, but the rule bans it). | Bind the window in the match instead. |
 | A11 | P2 · Open | This board records 26 commit hashes and many test counts; each refresh was its own commit. | Record evidence once per slice, in the slice's own commit; no count-only or hash-only commits. |
+| A12 | P0 · Open | Regression from `2c08a13`: an SHM root-only window never records a rendered layout (its texture comes through the legacy `upload` path), so the root-only `Keep` control frame that every frame-callback-only commit produces makes `Pictures::picture` withhold the texture and the host draw the placeholder for that frame. GTK and Firefox commit callback-only frames constantly: SHM windows blink. | The layout check applies only to sources whose crop Live applies (GPU sources); for SHM the Floor already cropped, and the logical size check covers resizes. Regression test through a real SHM client on the GPU host. |
 
 ### Work order
 
-1. Small audit fixes: A05 to A10.
-2. A03: GPU composition for every tree when a GPU is present.
-3. A02 with Codex's slice: the Floor SHM full-source cache, with tests for
-   crop changes, buffer replacement, damage, teardown and budget exhaustion.
+1. Small audit fixes: A05 to A10. Done.
+2. A03: GPU composition for every tree when a GPU is present. Done.
+3. A12: stop withholding SHM windows on control frames.
 4. A01: retire the legacy messages.
-5. A04: split the large files.
+5. A02 on top of A01, by one crop rule instead of Codex's proposed Floor
+   source cache (decided December 10). A Floor-side full-buffer copy would
+   double SHM memory per window and add a second crop implementation.
+   Instead the Floor sends SHM pictures uncropped with their crop in
+   `SurfaceLayout`, exactly as it already does for DMA-BUFs, and Live
+   applies the crop for both when uploading or composing. A state-only
+   crop change is then a `Keep` with a new layout, re-rendered from the
+   retained texture: no copy, no placeholder, one rule. Tests: crop
+   change without a buffer, buffer replacement, damage inside and outside
+   the crop, teardown, budget exhaustion.
+6. A04: split the large files.
 6. Then the remaining P0 items (R02 to R06, T07) toward "verified locally",
    and the owner's seat run (V06).
 
