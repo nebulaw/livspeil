@@ -1112,6 +1112,16 @@ fn rendered_content_is_current(
     requested.is_none_or(|size| rendered == Some(size))
 }
 
+/// A retained source is safe to reuse only while its crop and destination
+/// metadata still match the newest root layout. A state-only commit can move
+/// the visible source rectangle without changing the logical size.
+fn rendered_layout_is_current(
+    requested: Option<SurfaceLayout>,
+    rendered: Option<SurfaceLayout>,
+) -> bool {
+    requested.is_none_or(|layout| rendered == Some(layout))
+}
+
 /// A window's texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PartLayout {
@@ -1317,6 +1327,9 @@ pub struct Pictures {
     /// composed; keeping this separate prevents an older texture from being
     /// stretched into a resize or fullscreen rectangle.
     rendered_sizes: HashMap<WindowId, (u32, u32)>,
+    /// Full root source metadata represented by the renderer source. This
+    /// catches state-only crop changes that keep the logical size unchanged.
+    rendered_layouts: HashMap<WindowId, SurfaceLayout>,
     /// Per-window composition warning counts. Warnings use exponential
     /// backoff so a broken client cannot turn one bad frame into a log flood.
     composition_warning_counts: HashMap<WindowId, u32>,
@@ -1366,6 +1379,7 @@ impl Pictures {
             offered: HashSet::new(),
             gone_scanouts: Vec::new(),
             rendered_sizes: HashMap::new(),
+            rendered_layouts: HashMap::new(),
             composition_warning_counts: HashMap::new(),
         }
     }
@@ -1506,6 +1520,7 @@ impl Pictures {
             self.part_textures.retain(|(window, _), _| *window != w);
             self.cached_parts.retain(|(window, _), _| *window != w);
             self.rendered_sizes.remove(&w);
+            self.rendered_layouts.remove(&w);
             self.composition_warning_counts.remove(&w);
             let shown = self.store.borrow_mut().showing.remove(&w);
             if let Some((id, commit)) = shown {
@@ -2617,6 +2632,14 @@ impl Pictures {
             self.release_after_gpu(old, old_commit);
         }
         self.rendered_sizes.insert(window, buffer.logical);
+        self.rendered_layouts.insert(
+            window,
+            SurfaceLayout {
+                crop: buffer.crop,
+                logical: buffer.logical,
+                opaque: buffer.opaque,
+            },
+        );
         true
     }
 
@@ -2724,6 +2747,7 @@ impl SurfaceSource for Pictures {
         self.textures.clear();
         self.part_textures.clear();
         self.rendered_sizes.clear();
+        self.rendered_layouts.clear();
         self.imported.clear();
         self.forgotten.clear();
         self.sampled.clear();
@@ -2811,6 +2835,13 @@ impl SurfaceSource for Pictures {
                 .iter()
                 .find(|part| part.id == frame.root)
                 .map(|part| part.layout.logical)
+        });
+        let frame_root_layout = frame.as_ref().and_then(|frame| {
+            frame
+                .parts
+                .iter()
+                .find(|part| part.id == frame.root)
+                .map(|part| part.layout)
         });
         if let Some(frame) = frame.as_ref() {
             let changed_parts = changed_surface_parts(frame);
@@ -2916,7 +2947,20 @@ impl SurfaceSource for Pictures {
         if frame_composed && let Some(size) = frame_logical_size {
             self.rendered_sizes.insert(window, size);
         }
+        if frame_composed && let Some(layout) = frame_root_layout {
+            self.rendered_layouts.insert(window, layout);
+        }
         self.refresh_resident_storage();
+        let rendered_layout = self.rendered_layouts.get(&window).copied();
+        if !rendered_layout_is_current(frame_root_layout, rendered_layout) {
+            tracing::trace!(
+                window = window.0,
+                ?frame_root_layout,
+                ?rendered_layout,
+                "withholding stale surface crop during geometry transition"
+            );
+            return None;
+        }
         let requested = self.store.borrow().size(window);
         let rendered = self.rendered_sizes.get(&window).copied();
         if !rendered_content_is_current(requested, rendered) {
@@ -2960,8 +3004,8 @@ mod tests {
     use super::{
         CachedPart, PartLayout, ScreenHolds, Upload, apply_layout, blend_picture_scaled,
         cached_part_geometry, changed_surface_parts, composed_size, layout_area,
-        preserve_frame_dependencies, rendered_content_is_current, scanout_geometry_eligible,
-        should_clear_surface_cache, should_log_composition_failure,
+        preserve_frame_dependencies, rendered_content_is_current, rendered_layout_is_current,
+        scanout_geometry_eligible, should_clear_surface_cache, should_log_composition_failure,
     };
     use livspeil_floor::server::{
         Area, GpuBuffer, Picture, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
@@ -3142,6 +3186,30 @@ mod tests {
             Some((480, 300))
         ));
         assert!(!rendered_content_is_current(Some((480, 300)), None));
+    }
+
+    #[test]
+    fn stale_rendered_layout_is_rejected_during_a_crop_transition() {
+        let old = SurfaceLayout {
+            crop: Area::whole(480, 300),
+            logical: (480, 300),
+            opaque: true,
+        };
+        let moved = SurfaceLayout {
+            crop: Area {
+                x: 20,
+                y: 12,
+                width: 480,
+                height: 300,
+            },
+            logical: (480, 300),
+            opaque: true,
+        };
+
+        assert!(rendered_layout_is_current(None, None));
+        assert!(rendered_layout_is_current(Some(old), Some(old)));
+        assert!(!rendered_layout_is_current(Some(moved), Some(old)));
+        assert!(!rendered_layout_is_current(Some(old), None));
     }
 
     #[test]
