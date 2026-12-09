@@ -25,11 +25,17 @@ use livspeil_floor::{
     },
     testclient::{ClientConfig, TestClient},
 };
+use smithay::reexports::wayland_protocols::xdg::xdg_output::zv1::client::{
+    zxdg_output_manager_v1::{self, ZxdgOutputManagerV1},
+    zxdg_output_v1::{self, ZxdgOutputV1},
+};
 use smithay_client_toolkit::reexports::csd_frame::WindowState;
-use wayland_client::Proxy;
 use wayland_client::{
-    Connection, DispatchError, EventQueue, backend::WaylandError, protocol::wl_buffer::WlBuffer,
-    protocol::wl_output,
+    Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle,
+    backend::WaylandError,
+    globals::GlobalListContents,
+    protocol::wl_buffer::WlBuffer,
+    protocol::{wl_output, wl_output::WlOutput, wl_registry::WlRegistry},
 };
 
 struct Fx {
@@ -3774,6 +3780,108 @@ fn n78_the_globals_are_the_documented_ones() {
     for name in elsewhere {
         assert!(seen.iter().all(|(n, _)| *n != name), "{name} is advertised");
     }
+}
+
+#[derive(Default)]
+struct XdgOutputProbe {
+    position: Option<(i32, i32)>,
+    size: Option<(i32, i32)>,
+    name: Option<String>,
+    description: Option<String>,
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for XdgOutputProbe {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wayland_client::protocol::wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlOutput, ()> for XdgOutputProbe {
+    fn event(
+        _: &mut Self,
+        _: &WlOutput,
+        _: wayland_client::protocol::wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZxdgOutputManagerV1, ()> for XdgOutputProbe {
+    fn event(
+        _: &mut Self,
+        _: &ZxdgOutputManagerV1,
+        _: zxdg_output_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZxdgOutputV1, ()> for XdgOutputProbe {
+    fn event(
+        state: &mut Self,
+        _: &ZxdgOutputV1,
+        event: zxdg_output_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zxdg_output_v1::Event::LogicalPosition { x, y } => {
+                state.position = Some((x, y));
+            }
+            zxdg_output_v1::Event::LogicalSize { width, height } => {
+                state.size = Some((width, height));
+            }
+            zxdg_output_v1::Event::Name { name } => state.name = Some(name),
+            zxdg_output_v1::Event::Description { description } => {
+                state.description = Some(description);
+            }
+            zxdg_output_v1::Event::Done => {}
+            _ => {}
+        }
+    }
+}
+
+/// N78a: the advertised output metadata is usable, not only present in the
+/// registry. This protects the logical geometry contract used by XWayland
+/// and fractional-scale clients.
+#[test]
+fn n78a_xdg_output_reports_logical_geometry_and_identity() {
+    let (server, _rx) = server();
+    let (ours, theirs) = UnixStream::pair().expect("socket pair");
+    server.send(ToFloor::AddClient(ours));
+    let conn = Connection::from_socket(theirs).expect("connection");
+    let (globals, mut queue) =
+        wayland_client::globals::registry_queue_init::<XdgOutputProbe>(&conn).expect("globals");
+    let qh = queue.handle();
+    let manager = globals
+        .bind::<ZxdgOutputManagerV1, _, _>(&qh, 3..=3, ())
+        .expect("xdg-output manager");
+    let output = globals
+        .bind::<WlOutput, _, _>(&qh, 1..=4, ())
+        .expect("wl_output");
+    let _metadata = manager.get_xdg_output(&output, &qh, ());
+    let mut probe = XdgOutputProbe::default();
+    queue
+        .roundtrip(&mut probe)
+        .expect("output metadata roundtrip");
+    assert_eq!(probe.position, Some((0, 0)));
+    assert_eq!(probe.size, Some((1280, 800)));
+    assert_eq!(probe.name.as_deref(), Some("livspeil-0"));
+    assert_eq!(
+        probe.description.as_deref(),
+        Some("Livspeil - Live - livspeil-0")
+    );
 }
 
 /// N79: a FIFO wait blocks a later commit until the frame that set the
