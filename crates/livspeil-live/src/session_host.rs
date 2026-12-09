@@ -789,7 +789,6 @@ pub fn run<R: SceneRenderer>(
             .hardware_pointer()
             .then(|| covering_surface(&frame.scene, viewport))
             .flatten();
-        let covering_window = covering.map(|surface| WindowId(surface.0));
         // Variable refresh while an app is the whole screen, not on the
         // desktop (D94), unless `seat.toml` turns it off.
         let vrr = covering.is_some() && st.seat.vrr == Vrr::Fullscreen;
@@ -797,7 +796,11 @@ pub fn run<R: SceneRenderer>(
             st.vrr = vrr;
             sender.send(ToSession::Vrr(st.vrr));
         }
-        let direct = covering.and_then(|s| pictures.scanout(s, screen.size()));
+        let direct = covering.and_then(|s| {
+            pictures
+                .scanout(s, screen.size())
+                .map(|direct| (WindowId(s.0), direct))
+        });
         if direct.is_some() != st.direct {
             st.direct = direct.is_some();
             tracing::info!(
@@ -808,18 +811,21 @@ pub fn run<R: SceneRenderer>(
             );
         }
         match direct {
-            Some(Direct::Showing) => continue,
-            Some(Direct::Present {
-                id,
-                generation,
-                plane,
-                size,
-            }) => {
+            Some((_, Direct::Showing)) => continue,
+            Some((
+                window,
+                Direct::Present {
+                    id,
+                    generation,
+                    plane,
+                    size,
+                },
+            )) => {
                 if screen.scanout(id, plane, size) {
                     st.queue_presentation(
                         Frame::Client(id),
                         PresentedWindow {
-                            window: covering_window.expect("direct scanout surface"),
+                            window,
                             generation,
                             zero_copy: true,
                         },
