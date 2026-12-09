@@ -489,6 +489,53 @@ fn n01_a_toplevel_opens_with_its_title_size_and_picture() {
     );
 }
 
+/// Live asks again for a tree it cannot compose (a `Keep` named a part it
+/// does not hold, as after losing its GPU): the next frame lends every
+/// shared-memory part again instead of keeping them.
+#[test]
+fn n02b_r_a_resend_lends_a_trees_parts_again() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+    fx.show(window, 1);
+    let tree = frame_of(&mut fx, window, 2);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: tree,
+    });
+    fx.client.move_subsurface(&child, (48, 30));
+    let kept = frame_of(&mut fx, window, 2);
+    assert!(
+        kept.parts
+            .iter()
+            .all(|part| matches!(part.content, SurfaceContent::Keep))
+    );
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: kept,
+    });
+
+    fx.server.send(ToFloor::Resend(window));
+    let resent = frame_of(&mut fx, window, 2);
+    assert!(
+        resent
+            .parts
+            .iter()
+            .all(|part| matches!(part.content, SurfaceContent::Picture(_))),
+        "a resent tree still kept parts Live asked for"
+    );
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: resent,
+    });
+}
+
 #[test]
 fn n02b_a_subsurface_is_emitted_in_painter_order_and_can_be_returned() {
     let mut fx = fx();
@@ -2141,6 +2188,88 @@ fn n02b_e_a_superseded_unsent_child_dmabuf_is_released() {
         frame: deferred,
     });
     fx.until(|client| client.released.contains(&y_id) && client.released.contains(&root_id));
+}
+
+#[test]
+fn n02b_w_a_regrown_tree_sends_root_content_shown_alone_meanwhile() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let dmabuf = |fx: &mut Fx| {
+        let plane = file(480 * 300 * 4);
+        fx.client
+            .dmabuf_buffer(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+            .expect("root dmabuf buffer")
+    };
+    let first = dmabuf(&mut fx);
+    fx.client.attach(&first, 480, 300);
+    let alone = frame_of(&mut fx, window, 1);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: alone,
+    });
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+    let tree = frame_of(&mut fx, window, 2);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: tree,
+    });
+
+    // The child goes (a popup or tooltip closing). A root-only frame that
+    // keeps the root leaves Live's tree copy of it current.
+    fx.client.unmap_subsurface(&child);
+    let shrunk = frame_of(&mut fx, window, 1);
+    assert!(matches!(shrunk.parts[0].content, SurfaceContent::Keep));
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: shrunk,
+    });
+
+    // New root content shown while the window is one surface is not in
+    // Live's tree copy: the regrown tree must carry it, not keep it.
+    let second = dmabuf(&mut fx);
+    fx.client.attach(&second, 480, 300);
+    let replaced = frame_of(&mut fx, window, 1);
+    assert!(matches!(
+        replaced.parts[0].content,
+        SurfaceContent::Buffer(_)
+    ));
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: replaced,
+    });
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 140);
+    let regrown = frame_of(&mut fx, window, 2);
+    let root = regrown
+        .parts
+        .iter()
+        .find(|part| part.id == regrown.root)
+        .expect("root part");
+    assert!(
+        matches!(root.content, SurfaceContent::Buffer(_)),
+        "the regrown tree kept a root Live only showed alone"
+    );
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: regrown,
+    });
+}
+
+/// The next frame of `window` with `parts` parts; frames of another shape
+/// before it are returned as Live would.
+fn frame_of(fx: &mut Fx, window: WindowId, parts: usize) -> SurfaceFrame {
+    loop {
+        let frame = fx.take_frame(window);
+        if frame.parts.len() == parts {
+            return frame;
+        }
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    }
 }
 
 #[test]

@@ -990,10 +990,6 @@ impl Store {
             || self.frame_parts.contains_key(&window)
     }
 
-    pub(crate) fn surface_tree_active(&self, window: WindowId) -> bool {
-        self.tree_windows.contains(&window)
-    }
-
     /// Return the exact Floor generation currently represented by this
     /// window's retained content.
     pub(crate) fn generation(&self, window: WindowId) -> Option<u64> {
@@ -1361,6 +1357,9 @@ pub struct Pictures {
     /// Per-window composition warning counts. Warnings use exponential
     /// backoff so a broken client cannot turn one bad frame into a log flood.
     composition_warning_counts: HashMap<WindowId, u32>,
+    /// Windows asked to send their parts again because a `Keep` named a
+    /// part Live does not hold; one request in flight per window.
+    resend_pending: HashSet<WindowId>,
 }
 
 impl std::fmt::Debug for Pictures {
@@ -1409,6 +1408,7 @@ impl Pictures {
             rendered_sizes: HashMap::new(),
             rendered_layouts: HashMap::new(),
             composition_warning_counts: HashMap::new(),
+            resend_pending: HashSet::new(),
         }
     }
 
@@ -1550,6 +1550,7 @@ impl Pictures {
             self.rendered_sizes.remove(&w);
             self.rendered_layouts.remove(&w);
             self.composition_warning_counts.remove(&w);
+            self.resend_pending.remove(&w);
             let shown = self.store.borrow_mut().showing.remove(&w);
             if let Some((id, commit)) = shown {
                 self.release_after_gpu(id, commit);
@@ -2356,14 +2357,6 @@ fn layout_area(layout: PartLayout, width: u32, height: u32) -> Area {
 /// A root-only frame is the explicit ownership boundary back to the
 /// compatibility path. Drop per-part renderer state before composing it so a
 /// later direct-scanout decision cannot observe a retired child cache.
-fn should_clear_surface_cache(
-    root_only_frame: bool,
-    frame_returned: bool,
-    tree_active: bool,
-) -> bool {
-    root_only_frame || (!frame_returned && !tree_active)
-}
-
 fn composed_size(
     logical: (u32, u32),
     target_size: (u32, u32),
@@ -2432,6 +2425,14 @@ impl Pictures {
     /// complete tree takes ownership of the window's scene. The session may
     /// still hold the same buffer for scanout; `release_after_gpu` preserves
     /// that lease until the session explicitly lets it go.
+    /// A frame kept a part Live does not hold: ask the Floor once for the
+    /// window's parts again rather than failing every frame.
+    fn request_resend(&mut self, window: WindowId) {
+        if self.resend_pending.insert(window) {
+            self.store.borrow().send(ToFloor::Resend(window));
+        }
+    }
+
     fn retire_standalone(&mut self, window: WindowId) {
         let shown = self.store.borrow_mut().showing.remove(&window);
         if let Some((id, commit)) = shown {
@@ -2439,8 +2440,8 @@ impl Pictures {
         }
     }
 
-    /// Drop retained per-part textures after the protocol returns to the
-    /// root-only compatibility path.
+    /// Drop retained per-part textures: new root content shown alone
+    /// replaced them.
     fn clear_surface_cache(&mut self, window: WindowId) {
         self.cached_parts
             .retain(|(cached_window, _), _| *cached_window != window);
@@ -2873,7 +2874,6 @@ impl SurfaceSource for Pictures {
             }
             store.take_frame(window)
         };
-        let root_only_frame = frame.as_ref().is_some_and(SurfaceFrame::is_root_only);
         let keep_only = frame.as_ref().is_some_and(|frame| {
             frame.is_root_only()
                 && matches!(
@@ -2889,6 +2889,12 @@ impl SurfaceSource for Pictures {
                 .map(|part| part.layout.logical)
         });
         let frame_root = frame.as_ref().map(|frame| frame.root);
+        // A window that was a tree keeps its root as a retained part: a
+        // root-only frame keeping it is composed from that part, so parts
+        // that left the window (a closed popup) leave the picture too.
+        let compose_kept = keep_only
+            && self.gpu.is_some()
+            && frame_root.is_some_and(|root| self.cached_parts.contains_key(&(window, root)));
         let frame_root_layout = frame.as_ref().and_then(|frame| {
             frame
                 .parts
@@ -2910,13 +2916,10 @@ impl SurfaceSource for Pictures {
         }
         let mut frame_returned = false;
         let mut frame_composed = false;
-        if frame.is_some() && !keep_only {
-            self.retire_standalone(window);
-        }
         let mut control_frame = None;
         let composed = if let Some(frame) = frame {
             frame_returned = true;
-            if keep_only {
+            if keep_only && !compose_kept {
                 if let Some(layout) = frame_root_layout
                     && self
                         .rendered_layouts
@@ -2947,6 +2950,9 @@ impl SurfaceSource for Pictures {
                     Err(error) => {
                         self.store.borrow_mut().counts.composition_failures += 1;
                         self.log_composition_failure(window, frame.generation, "gpu", error);
+                        if matches!(error, CompositionError::MissingPart) {
+                            self.request_resend(window);
+                        }
                     }
                 }
                 if samples_client_buffers {
@@ -2986,15 +2992,22 @@ impl SurfaceSource for Pictures {
         } else {
             None
         };
-        let tree_active = self.store.borrow().surface_tree_active(window);
-        if should_clear_surface_cache(root_only_frame, frame_returned, tree_active) {
-            self.clear_surface_cache(window);
+        if frame_composed {
+            // Only a tree that composed replaces the source shown so far: a
+            // failed one keeps the last good picture on screen.
+            self.retire_standalone(window);
+            self.resend_pending.remove(&window);
         }
         let (fresh, gpu) = {
             let mut store = self.store.borrow_mut();
             let fresh = composed.is_none().then(|| store.take(window)).flatten();
             (fresh, store.take_gpu(window))
         };
+        if fresh.is_some() || gpu.is_some() {
+            // New root content shown alone replaces the tree's parts; the
+            // Floor sends the root again with the next tree frame.
+            self.clear_surface_cache(window);
+        }
         if let Some(buffer) = &gpu {
             self.show_gpu(window, buffer);
         }
@@ -3083,7 +3096,7 @@ mod tests {
         CachedPart, PartLayout, ScreenHolds, Upload, apply_layout, blend_picture_scaled,
         cached_part_geometry, changed_surface_parts, composed_size, crop_is_within, layout_area,
         preserve_frame_dependencies, rendered_content_is_current, rendered_layout_is_current,
-        scanout_geometry_eligible, should_clear_surface_cache, should_log_composition_failure,
+        scanout_geometry_eligible, should_log_composition_failure,
     };
     use livspeil_floor::server::{
         Area, GpuBuffer, Picture, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
@@ -3119,15 +3132,6 @@ mod tests {
                 ..
             }
         ));
-    }
-
-    #[test]
-    fn root_only_frame_prunes_tree_cache_before_the_next_draw() {
-        assert!(should_clear_surface_cache(true, true, false));
-        assert!(should_clear_surface_cache(true, true, true));
-        assert!(!should_clear_surface_cache(false, true, true));
-        assert!(should_clear_surface_cache(false, false, false));
-        assert!(!should_clear_surface_cache(false, false, true));
     }
 
     #[test]
