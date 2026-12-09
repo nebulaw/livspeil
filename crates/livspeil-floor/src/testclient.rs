@@ -27,6 +27,7 @@ use smithay_client_toolkit::reexports::protocols::wp::{
         zwp_primary_selection_offer_v1, zwp_primary_selection_source_v1,
     },
     relative_pointer::zv1::client::{zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1},
+    text_input::zv3::client::{zwp_text_input_manager_v3, zwp_text_input_v3},
     viewporter::client::{wp_viewport, wp_viewporter},
 };
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::{
@@ -241,6 +242,15 @@ pub struct TestClient {
     pub relative_moves: Vec<(f64, f64, f64, f64)>,
     /// Absolute pointer motion events it was sent (enter excluded).
     pub motions: u32,
+    /// The optional text-input object and its focus lifecycle events. The
+    /// object is bound only when the server advertises the opt-in global, so
+    /// ordinary fixture clients remain compatible with the default protocol
+    /// set.
+    _text_input_manager: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
+    text_input: Option<zwp_text_input_v3::ZwpTextInputV3>,
+    pub text_input_enters: u32,
+    pub text_input_leaves: u32,
+    pub text_input_done: Vec<u32>,
 }
 
 /// Minimal real client for the opt-in layer-shell protocol path.
@@ -730,6 +740,13 @@ impl TestClient {
         window.commit();
         let pool = SlotPool::new((cfg.size.0 * cfg.size.1 * 4) as usize, &shm).map_err(err)?;
         let seat = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=5, ()).ok();
+        let text_input_manager = globals
+            .bind::<zwp_text_input_manager_v3::ZwpTextInputManagerV3, _, _>(&qh, 1..=1, ())
+            .ok();
+        let text_input = match (&text_input_manager, &seat) {
+            (Some(manager), Some(seat)) => Some(manager.get_text_input(seat, &qh, ())),
+            _ => None,
+        };
         let viewporter = globals
             .bind::<wp_viewporter::WpViewporter, _, _>(&qh, 1..=1, ())
             .ok();
@@ -850,6 +867,11 @@ impl TestClient {
             constrained: false,
             relative_moves: Vec::new(),
             motions: 0,
+            _text_input_manager: text_input_manager,
+            text_input,
+            text_input_enters: 0,
+            text_input_leaves: 0,
+            text_input_done: Vec::new(),
         };
         Ok((client, event_queue))
     }
@@ -868,6 +890,29 @@ impl TestClient {
     /// Whether the seat was bound.
     pub fn has_seat(&self) -> bool {
         self.seat.is_some()
+    }
+
+    /// Enable the opt-in text-input object and commit a minimal state batch.
+    /// Returns `false` when the server deliberately does not advertise the
+    /// protocol.
+    pub fn enable_text_input(&self) -> bool {
+        let Some(text_input) = &self.text_input else {
+            return false;
+        };
+        text_input.enable();
+        text_input.set_cursor_rectangle(4, 5, 1, 18);
+        text_input.commit();
+        true
+    }
+
+    /// Disable the opt-in text-input object and commit the state transition.
+    pub fn disable_text_input(&self) -> bool {
+        let Some(text_input) = &self.text_input else {
+            return false;
+        };
+        text_input.disable();
+        text_input.commit();
+        true
     }
 
     /// Whether it has its pointer object (the seat said it has one).
@@ -1759,6 +1804,40 @@ impl Dispatch<wl_seat::WlSeat, ()> for TestClient {
             if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
                 state.pointer = Some(seat.get_pointer(qh, ()));
             }
+        }
+    }
+}
+
+impl Dispatch<zwp_text_input_manager_v3::ZwpTextInputManagerV3, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &zwp_text_input_manager_v3::ZwpTextInputManagerV3,
+        _: zwp_text_input_manager_v3::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for TestClient {
+    fn event(
+        state: &mut Self,
+        _: &zwp_text_input_v3::ZwpTextInputV3,
+        event: zwp_text_input_v3::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_text_input_v3::Event::Enter { .. } => {
+                state.text_input_enters = state.text_input_enters.saturating_add(1);
+            }
+            zwp_text_input_v3::Event::Leave { .. } => {
+                state.text_input_leaves = state.text_input_leaves.saturating_add(1);
+            }
+            zwp_text_input_v3::Event::Done { serial } => state.text_input_done.push(serial),
+            _ => {}
         }
     }
 }
