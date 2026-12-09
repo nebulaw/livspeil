@@ -112,13 +112,8 @@ fn foot_shared_memory() {
 #[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
 fn firefox_wayland() {
     let profile = tempfile::tempdir().expect("temporary Firefox profile");
-    let args = vec![
-        "--no-remote".to_owned(),
-        "--new-instance".to_owned(),
-        "--profile".to_owned(),
-        profile.path().display().to_string(),
-        "about:blank".to_owned(),
-    ];
+    let page = firefox_probe_page(profile.path());
+    let args = firefox_args(profile.path(), &page);
     probe_owned("firefox", "firefox", args, &[("MOZ_ENABLE_WAYLAND", "1")]);
 }
 
@@ -126,13 +121,8 @@ fn firefox_wayland() {
 #[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
 fn firefox_xwayland() {
     let profile = tempfile::tempdir().expect("temporary Firefox profile");
-    let args = vec![
-        "--no-remote".to_owned(),
-        "--new-instance".to_owned(),
-        "--profile".to_owned(),
-        profile.path().display().to_string(),
-        "about:blank".to_owned(),
-    ];
+    let page = firefox_probe_page(profile.path());
+    let args = firefox_args(profile.path(), &page);
     probe_owned_with_display(
         "firefox-xwayland",
         "firefox",
@@ -140,6 +130,56 @@ fn firefox_xwayland() {
         &[("MOZ_ENABLE_WAYLAND", "0"), ("GDK_BACKEND", "x11")],
         true,
     );
+}
+
+/// A deterministic local page for browser probes. It keeps the browser's
+/// compositor producing real page updates without depending on network
+/// access, a profile outside the test's temporary directory, or a video
+/// decoder. The moving bands make a stale or undersized surface visible in a
+/// physical readback and exercise repeated content commits.
+const FIREFOX_PROBE_HTML: &str = r##"<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Livspeil browser probe</title>
+<style>
+  :root, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+  body { background: #101820; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+<canvas id="probe" width="960" height="540"></canvas>
+<script>
+  const canvas = document.getElementById("probe");
+  const context = canvas.getContext("2d", { alpha: false });
+  let tick = 0;
+  function draw() {
+    const width = canvas.width;
+    const height = canvas.height;
+    const phase = (tick++ % width);
+    context.fillStyle = "#101820";
+    context.fillRect(0, 0, width, height);
+    context.fillStyle = "#31c48d";
+    context.fillRect(phase, 0, 160, height);
+    context.fillStyle = "#f59e0b";
+    context.fillRect((width - phase) % width, height / 3, 96, height / 3);
+    requestAnimationFrame(draw);
+  }
+  draw();
+</script>"##;
+
+fn firefox_probe_page(profile: &std::path::Path) -> std::path::PathBuf {
+    let page = profile.join("livspeil-probe.html");
+    std::fs::write(&page, FIREFOX_PROBE_HTML).expect("write Firefox probe page");
+    page
+}
+
+fn firefox_args(profile: &std::path::Path, page: &std::path::Path) -> Vec<String> {
+    vec![
+        "--no-remote".to_owned(),
+        "--new-instance".to_owned(),
+        "--profile".to_owned(),
+        profile.display().to_string(),
+        format!("file://{}", page.display()),
+    ]
 }
 
 #[test]
