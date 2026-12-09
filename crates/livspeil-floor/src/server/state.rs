@@ -1158,17 +1158,18 @@ pub(crate) fn run(
     let why = match result {
         Ok(Ok(())) => "the server stopped".to_owned(),
         Ok(Err(e)) => {
-            let _ = ready.try_send(Err(ServerError(e.0.clone())));
+            let _ = ready.try_send(Err(ServerError::new(e.0.clone())));
             e.0
         }
         Err(_) => "the server failed".to_owned(),
     };
-    tracing::info!("floor server: {why}");
+    let why = ServerError::new(why).0;
+    tracing::info!(reason = %why, "floor server stopped");
     stopped.send(FromFloor::Stopped(why));
 }
 
 fn fail(what: &str, e: impl std::fmt::Display) -> ServerError {
-    ServerError(format!("{what}: {e}"))
+    ServerError::new(format!("{what}: {e}"))
 }
 
 fn serve(

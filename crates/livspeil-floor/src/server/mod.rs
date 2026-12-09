@@ -86,9 +86,8 @@
 //! one, even when nothing changed. A request made before the window is
 //! mapped is told just after it opens.
 //!
-//! Not served yet: constraint-aware popup placement, layer-shell, buffer
-//! transforms, the cursor position hint of a lock, and text-input/IME
-//! protocols. Cross-client drag and drop is delegated to Smithay's
+//! Not served yet: layer-shell, buffer transforms, the cursor position hint
+//! of a lock, and text-input/IME protocols. Cross-client drag and drop is delegated to Smithay's
 //! data-device state and grab handlers; the current boundary traces its
 //! lifecycle but does not yet render client drag icons. XDG popup surfaces
 //! are configured, tracked under their parent toplevel, and included in the
@@ -610,6 +609,52 @@ impl Default for ServerOptions {
 #[derive(Debug)]
 pub struct ServerError(pub String);
 
+/// Keep backend failures useful in logs and cross-thread messages without
+/// letting a malformed or unexpectedly verbose driver error allocate an
+/// unbounded diagnostic. This is a message boundary, not a replacement for
+/// preserving structured error categories at the source.
+const MAX_SERVER_DIAGNOSTIC_BYTES: usize = 512;
+
+fn bounded_server_diagnostic(mut detail: String) -> String {
+    if detail.len() <= MAX_SERVER_DIAGNOSTIC_BYTES {
+        return detail;
+    }
+    let mut end = MAX_SERVER_DIAGNOSTIC_BYTES.saturating_sub('…'.len_utf8());
+    while !detail.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    detail.truncate(end);
+    detail.push('…');
+    detail
+}
+
+impl ServerError {
+    pub(crate) fn new(detail: impl Into<String>) -> Self {
+        Self(bounded_server_diagnostic(detail.into()))
+    }
+}
+
+#[cfg(test)]
+mod diagnostics_tests {
+    use super::{MAX_SERVER_DIAGNOSTIC_BYTES, ServerError, bounded_server_diagnostic};
+
+    #[test]
+    fn server_diagnostics_are_bounded_at_utf8_boundaries() {
+        let error = ServerError::new("界".repeat(MAX_SERVER_DIAGNOSTIC_BYTES));
+
+        assert!(error.0.len() <= MAX_SERVER_DIAGNOSTIC_BYTES);
+        assert!(error.0.ends_with('…'));
+        assert!(error.0.is_char_boundary(error.0.len()));
+    }
+
+    #[test]
+    fn short_server_diagnostics_are_preserved() {
+        let detail = "DRM device unavailable";
+
+        assert_eq!(bounded_server_diagnostic(detail.to_owned()), detail);
+    }
+}
+
 impl std::fmt::Display for ServerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -682,7 +727,7 @@ impl Server {
         let thread = std::thread::Builder::new()
             .name("livspeil-floor".to_owned())
             .spawn(move || state::run(options, outbox, channel, &ready_tx))
-            .map_err(|e| ServerError(format!("server thread: {e}")))?;
+            .map_err(|e| ServerError::new(format!("server thread: {e}")))?;
         let socket = match ready_rx.recv_timeout(STARTUP_TIMEOUT) {
             Ok(Ok(socket)) => socket,
             Ok(Err(e)) => {
@@ -691,13 +736,13 @@ impl Server {
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let _ = sender.send(ToFloor::Shutdown);
-                return Err(ServerError(format!(
+                return Err(ServerError::new(format!(
                     "the server did not start within {STARTUP_TIMEOUT:?}"
                 )));
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 let _ = thread.join();
-                return Err(ServerError("the server stopped while starting".to_owned()));
+                return Err(ServerError::new("the server stopped while starting"));
             }
         };
         Ok((
