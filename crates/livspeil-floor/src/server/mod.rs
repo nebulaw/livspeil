@@ -86,12 +86,13 @@
 //! one, even when nothing changed. A request made before the window is
 //! mapped is told just after it opens.
 //!
-//! Basic non-popup layer-shell surfaces are supported behind the explicit
-//! [`ServerOptions::layer_shell`] capability flag. Mapped exclusive top and
-//! overlay layers temporarily own the keyboard, while an on-demand layer may
+//! Layer-shell surfaces and their layer-parented XDG popups are supported
+//! behind the explicit [`ServerOptions::layer_shell`] capability flag. Mapped
+//! exclusive top/overlay layers temporarily own the keyboard, while an
+//! on-demand layer may
 //! be selected through the typed focus command; normal focus is restored when
-//! the layer unmaps. Production hosts leave the global disabled until layer
-//! popups, pause/resume and toolkit acceptance are complete. Buffer transforms,
+//! the layer unmaps. Production hosts leave the global disabled until
+//! pause/resume and toolkit acceptance are complete. Buffer transforms,
 //! the cursor position hint of a lock, and text-input/IME protocols are not
 //! served. Cross-client
 //! drag and drop is delegated to Smithay's data-device state and grab
@@ -633,11 +634,11 @@ pub struct ServerOptions {
     /// this disabled until retained-content and pause/resume paths carry
     /// exact output identity.
     pub presentation: bool,
-    /// Advertise the experimental non-popup layer-shell path. Basic focus
-    /// handling is implemented: exclusive top/overlay layers own the seat,
-    /// and on-demand layers can be selected by Live. Production hosts keep
-    /// this disabled until layer popups, pause/resume and toolkit acceptance
-    /// are complete.
+    /// Advertise the experimental layer-shell path, including layer-parented
+    /// XDG popups. Basic focus handling is implemented: exclusive top/overlay
+    /// layers own the seat, and on-demand layers can be selected by Live.
+    /// Production hosts keep this disabled until pause/resume and toolkit
+    /// acceptance are complete.
     pub layer_shell: bool,
 }
 

@@ -94,11 +94,11 @@ receive no `DISPLAY`.
 It never uses the outer desktop's X server.
 
 Layer-shell is available as an explicit, opt-in capability for protocol
-fixtures and future hosts: the current bridge accepts non-popup
-`zwlr_layer_surface_v1` surfaces, computes checked output geometry and
-exclusive zones in Floor, and renders their detached content in Live's
-ordered background/bottom/top/overlay layers. Mapped exclusive top/overlay
-surfaces receive keyboard focus, on-demand surfaces can be selected through
+fixtures and future hosts: the current bridge accepts
+`zwlr_layer_surface_v1` surfaces and their layer-parented XDG popups, computes
+checked output geometry and exclusive zones in Floor, and renders their
+detached content in Live's ordered background/bottom/top/overlay layers.
+Mapped exclusive top/overlay surfaces receive keyboard focus, on-demand surfaces can be selected through
 the typed focus boundary, and the previous focus is restored on unmap. The
 default nested and session hosts keep `ServerOptions::layer_shell` disabled
 until layer popups, pause/resume, and toolkit acceptance are complete. It is

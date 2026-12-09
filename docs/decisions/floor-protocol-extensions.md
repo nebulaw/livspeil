@@ -9,12 +9,12 @@ Status: **implementation boundary; layer-shell basic path in progress**.
 
 This decision describes how Livspeil should add layer-shell, text-input/IME,
 and drag-icon support without weakening the existing Floor/Live ownership
-model. The basic non-popup layer-shell path is now implemented behind
-`ServerOptions::layer_shell`; exclusive top/overlay focus and typed on-demand
-focus are covered by the Floor protocol fixture, while layer popups,
-pause/resume and toolkit acceptance remain open. Text-input/IME and DnD-icon
-support are still design-only. The current advertised-global matrix remains
-the source of truth in [`desktop-protocols.md`](../desktop-protocols.md).
+model. The layer-shell path is now implemented behind
+`ServerOptions::layer_shell`; exclusive top/overlay focus, typed on-demand
+focus, and layer-parented XDG popups are covered by the Floor protocol
+fixture, while pause/resume and toolkit acceptance remain open. Text-input/IME
+and DnD-icon support are still design-only. The current advertised-global
+matrix remains the source of truth in [`desktop-protocols.md`](../desktop-protocols.md).
 
 ## Invariants
 
@@ -63,11 +63,12 @@ the class must not create a second buffer or release protocol.
 
 Use Smithay's `WlrLayerShellState` and `WlrLayerShellHandler` for protocol
 validation, then adapt the resulting surface into the role-neutral record.
-Livspeil now has this first non-popup bridge: Floor owns the protocol object
-and shared content ledger, sends detached placement through `FromFloor::Layer`,
-and Live renders it through an ordered overlay layer. The capability remains
-opt-in because the focus, popup and pause/resume portions below are not yet
-complete.
+Livspeil now has a basic layer bridge: Floor owns the protocol object and
+shared content ledger, sends detached placement through `FromFloor::Layer`,
+and Live renders it through an ordered overlay layer. Layer-parented XDG
+popups use the same bounded popup manager, geometry, frame generation, and
+ownership ledger as ordinary desktop menus. The capability remains opt-in
+because pause/resume and toolkit acceptance are not yet complete.
 Layer arrangement is an output transaction, not a side effect of a client
 commit:
 
