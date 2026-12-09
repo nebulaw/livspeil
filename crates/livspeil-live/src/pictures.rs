@@ -1122,6 +1122,19 @@ fn rendered_layout_is_current(
     requested.is_none_or(|layout| rendered == Some(layout))
 }
 
+fn crop_is_within(crop: Area, size: (u32, u32)) -> bool {
+    crop.width != 0
+        && crop.height != 0
+        && crop
+            .x
+            .checked_add(crop.width)
+            .is_some_and(|right| right <= size.0)
+        && crop
+            .y
+            .checked_add(crop.height)
+            .is_some_and(|bottom| bottom <= size.1)
+}
+
 /// A window's texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PartLayout {
@@ -2593,6 +2606,46 @@ impl Pictures {
         }
     }
 
+    /// Reproject the still-held standalone GPU source after a state-only
+    /// geometry commit. The client has not supplied a new buffer, so the
+    /// source remains valid; only the visible crop and destination metadata
+    /// changed. This keeps a root-only `Keep` transition live instead of
+    /// withholding the old source indefinitely.
+    fn refresh_showing_gpu_layout(&mut self, window: WindowId, layout: SurfaceLayout) -> bool {
+        let Some(id) = self.store.borrow().shows_gpu(window) else {
+            return false;
+        };
+        let Some((device, queue)) = self.gpu.clone() else {
+            return false;
+        };
+        let Some(imported) = self.imported.get(&id) else {
+            return false;
+        };
+        let source_size = (imported.texture.width(), imported.texture.height());
+        if !crop_is_within(layout.crop, source_size) {
+            tracing::warn!(
+                window = window.0,
+                id,
+                ?layout.crop,
+                ?source_size,
+                "rejecting invalid retained GPU crop"
+            );
+            return false;
+        }
+        let whole = layout.crop == Area::whole(source_size.0, source_size.1);
+        let native_rgb = imported.format == ImportedFormat::Rgb;
+        if whole && native_rgb {
+            self.textures.remove(&window);
+        } else if let Err(error) = self.copy(window, id, layout.crop, &device, &queue) {
+            self.sync_blocked.insert(id);
+            tracing::error!(window = window.0, id, %error, "cannot reproject retained GPU source");
+            return false;
+        }
+        self.rendered_sizes.insert(window, layout.logical);
+        self.rendered_layouts.insert(window, layout);
+        true
+    }
+
     /// Show GPU `buffer` in `window`: import it the first time, then draw
     /// it as it is, or copy the window's part when its geometry cuts it.
     /// What the window showed before goes back to its client.
@@ -2864,6 +2917,15 @@ impl SurfaceSource for Pictures {
         let composed = if let Some(frame) = frame {
             frame_returned = true;
             if keep_only {
+                if let Some(layout) = frame_root_layout
+                    && self
+                        .rendered_layouts
+                        .get(&window)
+                        .is_some_and(|rendered| *rendered != layout)
+                    && self.store.borrow().shows_gpu(window).is_some()
+                {
+                    let _ = self.refresh_showing_gpu_layout(window, layout);
+                }
                 control_frame = Some(frame);
                 None
             } else if self.frame_requires_gpu(window, &frame) {
@@ -3003,7 +3065,7 @@ impl SurfaceSource for Pictures {
 mod tests {
     use super::{
         CachedPart, PartLayout, ScreenHolds, Upload, apply_layout, blend_picture_scaled,
-        cached_part_geometry, changed_surface_parts, composed_size, layout_area,
+        cached_part_geometry, changed_surface_parts, composed_size, crop_is_within, layout_area,
         preserve_frame_dependencies, rendered_content_is_current, rendered_layout_is_current,
         scanout_geometry_eligible, should_clear_surface_cache, should_log_composition_failure,
     };
@@ -3210,6 +3272,31 @@ mod tests {
         assert!(rendered_layout_is_current(Some(old), Some(old)));
         assert!(!rendered_layout_is_current(Some(moved), Some(old)));
         assert!(!rendered_layout_is_current(Some(old), None));
+    }
+
+    #[test]
+    fn retained_gpu_crops_must_stay_inside_the_imported_source() {
+        let source = (1920, 1080);
+        assert!(crop_is_within(Area::whole(1920, 1080), source));
+        assert!(crop_is_within(
+            Area {
+                x: 20,
+                y: 12,
+                width: 1132,
+                height: 744,
+            },
+            source,
+        ));
+        assert!(!crop_is_within(
+            Area {
+                x: 1900,
+                y: 0,
+                width: 21,
+                height: 10,
+            },
+            source,
+        ));
+        assert!(!crop_is_within(Area::EMPTY, source));
     }
 
     #[test]
