@@ -116,8 +116,8 @@ use smithay::{
             },
         },
         shell::wlr_layer::{
-            Layer as WlrLayer, LayerSurface as WlrLayerSurface, LayerSurfaceCachedState,
-            LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState,
+            KeyboardInteractivity, Layer as WlrLayer, LayerSurface as WlrLayerSurface,
+            LayerSurfaceCachedState, LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState,
         },
         shell::xdg::{
             Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
@@ -1160,6 +1160,11 @@ pub(crate) struct ServerState {
     _relative: RelativePointerManagerState,
     /// The pointer constraint active now, as Live was told.
     constraint: Option<(WindowId, Constraint)>,
+    /// The focus requested by Live before layer-shell's exclusive policy is
+    /// applied. Keeping the request separate from the effective seat focus
+    /// lets a temporary lock screen/panel take the keyboard without losing
+    /// the desktop's focus when it unmaps.
+    desired_keyboard_focus: Option<WindowId>,
     /// The popup currently owning an `xdg_popup.grab`, if any. Popup grabs
     /// are resolved at this server boundary because Live supplies pointer
     /// coordinates in the parent window's coordinate space.
@@ -1892,6 +1897,7 @@ impl ServerState {
             _constraints: PointerConstraintsState::new::<ServerState>(dh),
             _relative: RelativePointerManagerState::new::<ServerState>(dh),
             constraint: None,
+            desired_keyboard_focus: None,
             popup_manager: PopupManager::default(),
             popup_grab: None,
             last_pointer_press: None,
@@ -2469,30 +2475,94 @@ impl ServerState {
         }
     }
 
-    fn keyboard_focus(&mut self, window: WindowId, focused: bool) {
-        // An overlay never has the keyboard (its X11 client grabs it from
-        // its own window if it wants keys).
-        let Some(focus) = self
-            .window(window)
-            .filter(|w| !w.overlay)
-            .and_then(|w| match &w.shell {
-                Shell::Xdg(t) => Some(Focus::Surface(t.wl_surface().clone())),
-                Shell::X11(x) => Some(Focus::X11(x.clone())),
-                Shell::Layer(_) => None,
+    /// The layer-shell surface that has an unconditional keyboard claim.
+    ///
+    /// The protocol only defines that claim for the upper two layers. Pick
+    /// the newest matching surface deterministically when clients race to
+    /// create more than one overlay (WindowId is monotonic).
+    fn exclusive_layer(&self) -> Option<WindowId> {
+        self.windows
+            .iter()
+            .filter(|window| {
+                let Some(layer) = window.layer.as_ref() else {
+                    return false;
+                };
+                if !window.mapped || !layer.active {
+                    return false;
+                }
+                let Shell::Layer(surface) = &window.shell else {
+                    return false;
+                };
+                matches!(layer.layer, WlrLayer::Top | WlrLayer::Overlay)
+                    && Self::layer_cached_state(surface.wl_surface()).keyboard_interactivity
+                        == KeyboardInteractivity::Exclusive
             })
-        else {
-            return;
-        };
+            .max_by_key(|window| window.id)
+            .map(|window| window.id)
+    }
+
+    fn focus_for_window(&self, window: WindowId) -> Option<Focus> {
+        let window = self.window(window).filter(|window| window.mapped)?;
+        if window.overlay {
+            // An X11 override-redirect surface is a pointer/menu overlay;
+            // its X11 client manages any private grab itself.
+            return None;
+        }
+        match &window.shell {
+            Shell::Xdg(toplevel) => Some(Focus::Surface(toplevel.wl_surface().clone())),
+            Shell::X11(x11) => Some(Focus::X11(x11.clone())),
+            Shell::Layer(layer) => {
+                let state = Self::layer_cached_state(layer.wl_surface());
+                (state.keyboard_interactivity != KeyboardInteractivity::None)
+                    .then(|| Focus::Surface(layer.wl_surface().clone()))
+            }
+        }
+    }
+
+    /// Reconcile Live's desired focus with layer-shell's effective focus.
+    /// This is the single seat-focus transition point so a layer cannot
+    /// accidentally leave a stale keyboard target behind after unmapping.
+    fn update_keyboard_focus(&mut self) {
+        let exclusive = self.exclusive_layer();
+        if exclusive.is_some() && self.popup_grab.is_some() {
+            // A lock screen/panel must not inherit an xdg_popup keyboard
+            // grab from the regular desktop.
+            self.dismiss_popup_grab();
+        }
+        let requested = exclusive.or(self.desired_keyboard_focus);
+        let target = requested.and_then(|window| self.focus_for_window(window));
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
-        let serial = SERIALS.next_serial();
-        if focused {
-            keyboard.set_focus(self, Some(focus), serial);
-        } else if keyboard.current_focus().as_ref() == Some(&focus) {
-            keyboard.set_focus(self, None, serial);
+        if keyboard.current_focus().as_ref() != target.as_ref() {
+            keyboard.set_focus(self, target, SERIALS.next_serial());
         }
         self.update_constraint();
+    }
+
+    fn keyboard_focus(&mut self, window: WindowId, focused: bool) {
+        let Some(candidate) = self.window(window) else {
+            return;
+        };
+        if candidate.overlay {
+            return;
+        }
+        if let Shell::Layer(layer) = &candidate.shell {
+            let state = Self::layer_cached_state(layer.wl_surface());
+            if state.keyboard_interactivity == KeyboardInteractivity::None {
+                tracing::debug!(
+                    ?window,
+                    "floor: ignored keyboard focus request for non-interactive layer"
+                );
+                return;
+            }
+        }
+        if focused {
+            self.desired_keyboard_focus = Some(window);
+        } else if self.desired_keyboard_focus == Some(window) {
+            self.desired_keyboard_focus = None;
+        }
+        self.update_keyboard_focus();
     }
 
     /// The surface with the keyboard focus, if any.
@@ -4648,6 +4718,7 @@ impl ServerState {
                 self.tell_layer(index);
             }
         }
+        self.update_keyboard_focus();
     }
 
     /// Tell Live the current placement of a mapped layer surface. Content
@@ -4703,6 +4774,7 @@ impl ServerState {
     fn tell_opened(&mut self, index: usize, size: (u32, u32)) {
         if self.windows[index].layer.is_some() {
             self.tell_layer(index);
+            self.update_keyboard_focus();
             return;
         }
         if self.windows[index].overlay {
@@ -5345,11 +5417,18 @@ impl ServerState {
                     if let Some(layer) = self.windows[index].layer.as_mut() {
                         layer.active = false;
                     }
+                    if self.desired_keyboard_focus == Some(window) {
+                        self.desired_keyboard_focus = None;
+                    }
                     self.arrange_layers();
                 }
                 if told {
                     self.forget_surface_frame_state(window);
                     self.out.send(FromFloor::Closed(window));
+                }
+                if told && !is_layer && self.desired_keyboard_focus == Some(window) {
+                    self.desired_keyboard_focus = None;
+                    self.update_keyboard_focus();
                 }
             }
             None => {
@@ -5553,6 +5632,9 @@ impl WlrLayerShellHandler for ServerState {
             return;
         };
         let window = self.windows.remove(index);
+        if self.desired_keyboard_focus == Some(window.id) {
+            self.desired_keyboard_focus = None;
+        }
         if window.mapped {
             self.forget_surface_frame_state(window.id);
             self.out.send(FromFloor::Closed(window.id));
@@ -5810,10 +5892,14 @@ impl XdgShellHandler for ServerState {
                 self.dismiss_popup_grab();
             }
             let w = self.windows.remove(i);
+            if self.desired_keyboard_focus == Some(w.id) {
+                self.desired_keyboard_focus = None;
+            }
             if w.mapped {
                 self.out.send(FromFloor::Closed(w.id));
             }
         }
+        self.update_keyboard_focus();
         self.update_constraint();
     }
 

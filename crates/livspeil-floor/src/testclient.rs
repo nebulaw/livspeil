@@ -40,7 +40,8 @@ use smithay_client_toolkit::{
     shell::{
         WaylandSurface,
         wlr_layer::{
-            Anchor, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
+            Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
+            LayerSurfaceConfigure,
         },
         xdg::{
             XdgPositioner, XdgShell, XdgSurface,
@@ -86,6 +87,8 @@ pub struct LayerClientConfig {
     pub exclusive_zone: i32,
     /// Layer-shell stacking layer.
     pub layer: Layer,
+    /// Whether the layer may receive keyboard events.
+    pub keyboard_interactivity: KeyboardInteractivity,
 }
 
 impl Default for LayerClientConfig {
@@ -96,6 +99,7 @@ impl Default for LayerClientConfig {
             anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
             exclusive_zone: 32,
             layer: Layer::Top,
+            keyboard_interactivity: KeyboardInteractivity::None,
         }
     }
 }
@@ -235,12 +239,18 @@ pub struct LayerTestClient {
     shm: Shm,
     pool: SlotPool,
     layer: LayerSurface,
+    _seat: Option<wl_seat::WlSeat>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
     requested_size: (u32, u32),
     pub size: (u32, u32),
     pub configured: bool,
     pub configures: u32,
     pub drawn: bool,
     pub closed: bool,
+    /// Whether this layer currently owns the keyboard focus.
+    pub keyboard_focus: bool,
+    /// Key events received as (evdev code, pressed).
+    pub keys: Vec<(u32, bool)>,
 }
 
 impl std::fmt::Debug for LayerTestClient {
@@ -252,6 +262,7 @@ impl std::fmt::Debug for LayerTestClient {
             .field("configures", &self.configures)
             .field("drawn", &self.drawn)
             .field("closed", &self.closed)
+            .field("keyboard_focus", &self.keyboard_focus)
             .finish()
     }
 }
@@ -267,12 +278,14 @@ impl LayerTestClient {
         let compositor = CompositorState::bind(&globals, &qh).map_err(err)?;
         let layer_shell = LayerShell::bind(&globals, &qh).map_err(err)?;
         let shm = Shm::bind(&globals, &qh).map_err(err)?;
+        let seat = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=5, ()).ok();
         let surface = compositor.create_surface(&qh);
         let layer =
             layer_shell.create_layer_surface(&qh, surface, cfg.layer, Some(cfg.namespace), None);
         layer.set_anchor(cfg.anchor);
         layer.set_size(cfg.size.0, cfg.size.1);
         layer.set_exclusive_zone(cfg.exclusive_zone);
+        layer.set_keyboard_interactivity(cfg.keyboard_interactivity);
         layer.commit();
 
         let pool = SlotPool::new(1, &shm).map_err(err)?;
@@ -284,12 +297,16 @@ impl LayerTestClient {
                 shm,
                 pool,
                 layer,
+                _seat: seat,
+                keyboard: None,
                 requested_size: cfg.size,
                 size: cfg.size,
                 configured: false,
                 configures: 0,
                 drawn: false,
                 closed: false,
+                keyboard_focus: false,
+                keys: Vec::new(),
             },
             event_queue,
         ))
@@ -441,6 +458,50 @@ impl LayerShellHandler for LayerTestClient {
         self.configures = self.configures.saturating_add(1);
         if !self.drawn {
             self.draw(qh);
+        }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for LayerTestClient {
+    fn event(
+        state: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(capabilities),
+        } = event
+            && capabilities.contains(wl_seat::Capability::Keyboard)
+            && state.keyboard.is_none()
+        {
+            state.keyboard = Some(seat.get_keyboard(qh, ()));
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for LayerTestClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Enter { .. } => state.keyboard_focus = true,
+            wl_keyboard::Event::Leave { .. } => state.keyboard_focus = false,
+            wl_keyboard::Event::Key {
+                key,
+                state: WEnum::Value(key_state),
+                ..
+            } => state
+                .keys
+                .push((key, key_state == wl_keyboard::KeyState::Pressed)),
+            _ => {}
         }
     }
 }

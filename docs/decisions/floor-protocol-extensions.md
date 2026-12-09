@@ -10,7 +10,8 @@ Status: **implementation boundary; layer-shell basic path in progress**.
 This decision describes how Livspeil should add layer-shell, text-input/IME,
 and drag-icon support without weakening the existing Floor/Live ownership
 model. The basic non-popup layer-shell path is now implemented behind
-`ServerOptions::layer_shell`; keyboard-interactive focus, layer popups,
+`ServerOptions::layer_shell`; exclusive top/overlay focus and typed on-demand
+focus are covered by the Floor protocol fixture, while layer popups,
 pause/resume and toolkit acceptance remain open. Text-input/IME and DnD-icon
 support are still design-only. The current advertised-global matrix remains
 the source of truth in [`desktop-protocols.md`](../desktop-protocols.md).
@@ -82,7 +83,10 @@ commit:
   geometry, and over-budget surface trees without entering the rendering
   ledger.
 
-Live should receive a detached layer descriptor and frame updates. It should
+Floor keeps the effective keyboard target separate from Live's desired desktop
+focus: mapped exclusive top/overlay layers preempt it, an on-demand layer may
+be selected through `ToFloor::KeyboardFocus`, and unmapping restores the saved
+desktop target. Live should receive a detached layer descriptor and frame updates. It should
 not expose layer surfaces as `livspeil_desk::Surface`: layer surfaces do not
 participate in tiling, titlebars, fullscreen policy, or ordinary client
 limits. Their exclusive zone is the only input to the desktop work-area

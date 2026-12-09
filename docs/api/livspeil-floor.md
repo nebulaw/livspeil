@@ -429,6 +429,8 @@ pub struct LayerClientConfig {
     pub exclusive_zone: i32,
     /// Layer-shell stacking layer.
     pub layer: Layer,
+    /// Whether the layer may receive keyboard events.
+    pub keyboard_interactivity: KeyboardInteractivity,
 }
 // impl Default
 
@@ -738,6 +740,10 @@ pub struct LayerTestClient {
     pub configures: u32,
     pub drawn: bool,
     pub closed: bool,
+    /// Whether this layer currently owns the keyboard focus.
+    pub keyboard_focus: bool,
+    /// Key events received as (evdev code, pressed).
+    pub keys: Vec<(u32, bool)>,
 }
 // (and private fields)
 impl LayerTestClient {
@@ -751,7 +757,7 @@ impl LayerTestClient {
     /// Draw a new buffer after an unmap/remap transition.
     pub fn draw_now(&mut self, qh: &QueueHandle<Self>);
 }
-// impl Debug, CompositorHandler, OutputHandler, LayerShellHandler, ShmHandler, ProvidesRegistryState
+// impl Debug, CompositorHandler, OutputHandler, LayerShellHandler, Dispatch, ShmHandler, ProvidesRegistryState
 
 /// The types of a clipboard or primary selection offer.
 #[derive(Debug, Default)]
