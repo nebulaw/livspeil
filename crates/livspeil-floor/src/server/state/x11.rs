@@ -768,10 +768,8 @@ impl ServerState {
         let w = &mut self.windows[index];
         let id = w.id;
         let client = w.client;
-        let (told, bytes) = w.unmap();
-        if bytes != 0 {
-            self.release_picture(client, bytes);
-        }
+        let (told, dropped) = w.unmap();
+        self.settle_dropped(client, dropped);
         self.forget_surface_frame_state(id);
         if destroyed {
             self.windows.remove(index);

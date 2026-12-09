@@ -2051,6 +2051,82 @@ fn n02b_e_multiple_child_recommits_coalesce_behind_one_held_frame() {
 }
 
 #[test]
+fn n02b_e_a_superseded_unsent_child_dmabuf_is_released() {
+    const MAX_HELD: usize = 16;
+
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.show(window, 1);
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    let root_plane = file(480 * 300 * 4);
+    let root_buffer = fx
+        .client
+        .dmabuf_buffer(&qh, root_plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("root dmabuf buffer");
+    let first_plane = file(32 * 20 * 4);
+    let first = fx
+        .client
+        .dmabuf_buffer(&qh, first_plane.as_fd(), 32, 20, 32 * 4, ARGB, LINEAR)
+        .expect("child dmabuf buffer");
+    fx.client.attach_to(&child, &first, 32, 20);
+    let mut held = Vec::with_capacity(MAX_HELD);
+    for _ in 0..MAX_HELD {
+        fx.client.attach(&root_buffer, 480, 300);
+        held.push(fx.take_frame(window));
+    }
+
+    // The root's seventeenth commit defers the whole tree frame. While it
+    // waits, the child commits `x` and then `y`. `x` never reaches Live
+    // and no commit of it is held, so only the Floor can give it back.
+    fx.client.attach(&root_buffer, 480, 300);
+    let x_plane = file(32 * 20 * 4);
+    let x = fx
+        .client
+        .attach_dmabuf_to(&qh, &child, x_plane.as_fd(), 32, 20, 32 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    for _ in 0..5 {
+        fx.step();
+    }
+    let y_plane = file(32 * 20 * 4);
+    let y = fx
+        .client
+        .attach_dmabuf_to(&qh, &child, y_plane.as_fd(), 32, 20, 32 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    let x_id = wayland_client::Proxy::id(&x);
+    let y_id = wayland_client::Proxy::id(&y);
+    let root_id = wayland_client::Proxy::id(&root_buffer);
+    fx.until(|client| client.released.contains(&x_id));
+    assert!(!fx.client.released.contains(&y_id));
+    assert!(!fx.client.released.contains(&root_id));
+
+    let oldest = held.remove(0);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: oldest,
+    });
+    let deferred = fx.take_frame(window);
+    assert!(
+        deferred
+            .parts
+            .iter()
+            .all(|part| matches!(part.content, SurfaceContent::Buffer(_)))
+    );
+    for frame in held {
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    }
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: deferred,
+    });
+    fx.until(|client| client.released.contains(&y_id) && client.released.contains(&root_id));
+}
+
+#[test]
 fn n02b_e_returned_frame_cannot_release_another_windows_dmabuf() {
     let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
     let window = fx.opened();

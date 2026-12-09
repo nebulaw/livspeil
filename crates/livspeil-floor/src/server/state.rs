@@ -349,6 +349,9 @@ struct PartState {
     generation: u64,
     /// The last DMA-BUF commit for this surface.
     gpu: Option<(WlBuffer, u64)>,
+    /// `gpu` has not been handed to Live: no hold covers it, so only the
+    /// Floor can give it back ([`PartState::take_unsent_gpu`]).
+    gpu_unsent: bool,
     /// Where this surface's visible geometry starts in its own surface,
     /// logical pixels. Complete-frame offsets are normalized against the
     /// root's value before crossing to Live.
@@ -363,17 +366,106 @@ struct PartState {
     dirty: bool,
     /// Live has received at least one frame for this part.
     presented: bool,
-    /// This part has been returned as part of a complete tree frame. A
+    /// (Roots only.) This root has been sent in a complete tree frame. A
     /// legacy root picture is not enough to retain it when a tree first
     /// appears: Live still needs that picture in the tree's first snapshot.
     tree_presented: bool,
 }
 
+/// What unmapping a surface gave up: picture bytes to return to the
+/// client's budget, and DMA-BUF commits that never reached Live.
+#[derive(Debug, Default)]
+struct Dropped {
+    bytes: usize,
+    unsent: Vec<UnsentGpu>,
+}
+
+impl Dropped {
+    fn add(&mut self, other: Dropped) {
+        self.bytes = self.bytes.saturating_add(other.bytes);
+        self.unsent.extend(other.unsent);
+    }
+}
+
+/// A DMA-BUF commit the Floor accepted but never handed to Live.
+#[derive(Debug)]
+struct UnsentGpu {
+    buffer: WlBuffer,
+    release: Option<DrmSyncPoint>,
+}
+
 impl PartState {
-    /// Drop content that cannot remain visible after unmapping.
-    fn unmap(&mut self) -> usize {
-        signal(self.gpu_release.take());
+    /// Store a new DMA-BUF commit, handing back the commit it replaces if
+    /// Live never received that one.
+    #[must_use]
+    fn set_gpu(
+        &mut self,
+        buffer: WlBuffer,
+        commit: u64,
+        release: Option<DrmSyncPoint>,
+    ) -> Option<UnsentGpu> {
+        let replaced = self.take_unsent_gpu();
+        self.gpu = Some((buffer, commit));
+        self.gpu_release = release;
+        self.gpu_unsent = true;
+        self.dirty = true;
+        replaced
+    }
+
+    /// The current DMA-BUF commit was put in Live's hold ledger.
+    fn gpu_sent(&mut self) {
+        self.gpu_unsent = false;
+        self.dirty = false;
+        self.presented = true;
+    }
+
+    /// Take the current DMA-BUF commit if Live never received it. A commit
+    /// Live holds stays: the ledger gives it back.
+    #[must_use]
+    fn take_unsent_gpu(&mut self) -> Option<UnsentGpu> {
+        let release = self.gpu_release.take();
+        if !std::mem::take(&mut self.gpu_unsent) {
+            signal(release);
+            return None;
+        }
+        match self.gpu.take() {
+            Some((buffer, _)) => Some(UnsentGpu { buffer, release }),
+            None => {
+                signal(release);
+                None
+            }
+        }
+    }
+
+    /// Forget the DMA-BUF content (the surface now shows shared memory or
+    /// nothing), handing back the commit if Live never received it.
+    #[must_use]
+    fn clear_gpu(&mut self) -> Option<UnsentGpu> {
+        let unsent = self.take_unsent_gpu();
         self.gpu = None;
+        unsent
+    }
+
+    /// Whether the next frame may keep Live's copy of this part instead of
+    /// sending content: `alone` is a root-only tree, where a returned
+    /// picture or a held commit is still Live's current content.
+    fn keeps(&self, alone: bool, root: bool) -> bool {
+        if self.dirty {
+            return false;
+        }
+        if !root {
+            return self.presented;
+        }
+        if alone {
+            self.presented || self.picture.is_some() || self.gpu.is_some()
+        } else {
+            self.presented && self.tree_presented
+        }
+    }
+
+    /// Drop content that cannot remain visible after unmapping.
+    fn unmap(&mut self) -> Dropped {
+        let unsent = self.clear_gpu();
         self.offset = (0, 0);
         self.view = None;
         if let Some((buffer, _)) = self.held.take() {
@@ -389,7 +481,10 @@ impl PartState {
         self.dirty = false;
         self.presented = false;
         self.tree_presented = false;
-        bytes
+        Dropped {
+            bytes,
+            unsent: unsent.into_iter().collect(),
+        }
     }
 }
 
@@ -568,13 +663,14 @@ impl Window {
     }
 
     /// Forget its picture and buffers (it was unmapped): the next picture
-    /// is read whole. Returns whether Live was told it is open.
-    fn unmap(&mut self) -> (bool, usize) {
-        let mut bytes = self.content.unmap();
+    /// is read whole. Returns whether Live was told it is open, and what
+    /// the server must settle ([`ServerState::settle_dropped`]).
+    fn unmap(&mut self) -> (bool, Dropped) {
+        let mut dropped = self.content.unmap();
         for (_, mut part) in self.child_content.drain() {
-            bytes = bytes.saturating_add(part.unmap());
+            dropped.add(part.unmap());
         }
-        (std::mem::take(&mut self.mapped), bytes)
+        (std::mem::take(&mut self.mapped), dropped)
     }
 
     fn retained_picture_bytes(&self) -> usize {
@@ -2891,10 +2987,8 @@ impl ServerState {
         for lend in lends {
             self.release_lent_picture_for_window(lend, id);
         }
-        let (mapped, bytes) = window.unmap();
-        if bytes != 0 {
-            self.release_picture(client, bytes);
-        }
+        let (mapped, dropped) = window.unmap();
+        self.settle_dropped(client, dropped);
         if let Some(surface) = window.surface.as_ref() {
             self.output.leave(surface);
         }
@@ -2927,10 +3021,8 @@ impl ServerState {
         for lend in lends {
             self.release_lent_picture_for_window(lend, id);
         }
-        let (mapped, bytes) = window.unmap();
-        if bytes != 0 {
-            self.release_picture(client, bytes);
-        }
+        let (mapped, dropped) = window.unmap();
+        self.settle_dropped(client, dropped);
         if let Some(surface) = window.surface.as_ref() {
             self.output.leave(surface);
         }
@@ -3855,15 +3947,7 @@ impl ServerState {
             .collect();
         let root_offset = self.windows[index].content.offset;
         let root_layout = layout_of(&self.windows[index].content);
-        let root_keep = {
-            let content = &self.windows[index].content;
-            if tree.len() == 1 {
-                !content.dirty
-                    && (content.presented || content.picture.is_some() || content.gpu.is_some())
-            } else {
-                content.presented && !content.dirty && content.tree_presented
-            }
-        };
+        let root_keep = self.windows[index].content.keeps(tree.len() == 1, true);
         if root_keep {
             parts.push(SurfacePart {
                 id: root_id,
@@ -3872,25 +3956,26 @@ impl ServerState {
                 content: SurfaceContent::Keep,
             });
         } else if let Some((buffer, commit)) = self.windows[index].content.gpu.clone() {
+            let described = self
+                .gpu_ids
+                .get(&buffer.id())
+                .copied()
+                .and_then(|id| Some((id, self.gpu_buffer(&root, &buffer, id, commit)?.0)));
+            let Some((id, gpu)) = described else {
+                // The commit cannot be described to Live (its buffer is
+                // gone or its view is invalid): give it back once, and keep
+                // Live's previous root, if any, until the next commit.
+                let unsent = self.windows[index].content.clear_gpu();
+                self.drop_unsent_gpu(unsent, None);
+                self.windows[index].content.dirty = false;
+                if self.windows[index].content.presented {
+                    self.pending_surface_frames.insert(window);
+                }
+                return;
+            };
             let release = self.windows[index].content.gpu_release.take();
-            let Some(id) = self.gpu_ids.get(&buffer.id()).copied() else {
-                signal(release);
-                buffer.release();
-                self.pending_surface_frames.insert(window);
-                return;
-            };
-            let Some((gpu, _)) = self.gpu_buffer(&root, &buffer, id, commit) else {
-                signal(release);
-                buffer.release();
-                self.pending_surface_frames.insert(window);
-                return;
-            };
             self.hold(id, commit, window, release);
-            if let Some(content) = self.windows[index].content.gpu.as_ref() {
-                debug_assert_eq!(content.1, commit);
-            }
-            self.windows[index].content.dirty = false;
-            self.windows[index].content.presented = true;
+            self.windows[index].content.gpu_sent();
             parts.push(SurfacePart {
                 id: root_id,
                 offset: (0, 0),
@@ -3952,7 +4037,7 @@ impl ServerState {
             let keep = self.windows[index]
                 .child_content
                 .get(&part)
-                .is_some_and(|content| content.presented && !content.dirty);
+                .is_some_and(|content| content.keeps(false, false));
             if keep {
                 parts.push(SurfacePart {
                     id: part,
@@ -3990,25 +4075,33 @@ impl ServerState {
                     content: SurfaceContent::Picture(picture),
                 });
             } else if let Some((buffer, commit)) = gpu {
-                let release = self.windows[index]
-                    .child_content
-                    .get_mut(&part)
-                    .and_then(|content| content.gpu_release.take());
-                let id = self.gpu_ids.get(&buffer.id()).copied();
-                let Some(id) = id else {
-                    signal(release);
+                let described =
+                    self.gpu_ids.get(&buffer.id()).copied().and_then(|id| {
+                        Some((id, self.gpu_buffer(&surface, &buffer, id, commit)?.0))
+                    });
+                let Some(content) = self.windows[index].child_content.get_mut(&part) else {
                     continue;
                 };
-                let Some((gpu, _)) = self.gpu_buffer(&surface, &buffer, id, commit) else {
-                    self.release_gpu(id, commit);
-                    signal(release);
-                    continue;
-                };
-                self.hold(id, commit, window, release);
-                if let Some(content) = self.windows[index].child_content.get_mut(&part) {
+                let Some((id, gpu)) = described else {
+                    // As for the root: give the commit back once and keep
+                    // what Live already shows of this part.
+                    let unsent = content.clear_gpu();
                     content.dirty = false;
-                    content.presented = true;
-                }
+                    let presented = content.presented;
+                    self.drop_unsent_gpu(unsent, None);
+                    if presented {
+                        parts.push(SurfacePart {
+                            id: part,
+                            offset,
+                            layout: child_layout,
+                            content: SurfaceContent::Keep,
+                        });
+                    }
+                    continue;
+                };
+                let release = content.gpu_release.take();
+                content.gpu_sent();
+                self.hold(id, commit, window, release);
                 parts.push(SurfacePart {
                     id: part,
                     offset,
@@ -4020,11 +4113,6 @@ impl ServerState {
         parts.sort_by_key(|part| order.get(&part.id).copied().unwrap_or(usize::MAX));
         if parts.len() > 1 {
             self.windows[index].content.tree_presented = true;
-            for part in parts.iter().skip(1) {
-                if let Some(content) = self.windows[index].child_content.get_mut(&part.id) {
-                    content.tree_presented = true;
-                }
-            }
         }
         let generation = self.next_content_generation();
         let callbacks = self.take_surface_frame_callbacks(&callback_tree);
@@ -4061,19 +4149,13 @@ impl ServerState {
         let Some(root) = self.windows[index].surface.as_ref() else {
             return false;
         };
-        let root_keep = {
-            let content = &self.windows[index].content;
-            if tree.len() == 1 {
-                !content.dirty
-                    && (content.presented || content.picture.is_some() || content.gpu.is_some())
-            } else {
-                content.presented && !content.dirty && content.tree_presented
-            }
-        };
-        if !root_keep && let Some((buffer, _)) = self.windows[index].content.gpu.as_ref() {
-            let Some(id) = self.gpu_ids.get(&buffer.id()).copied() else {
-                return false;
-            };
+        let root_keep = self.windows[index].content.keeps(tree.len() == 1, true);
+        // A buffer without a ledger needs no hold: emitting the frame gives
+        // it back, so it is not counted.
+        if !root_keep
+            && let Some((buffer, _)) = self.windows[index].content.gpu.as_ref()
+            && let Some(id) = self.gpu_ids.get(&buffer.id()).copied()
+        {
             *needed.entry(id).or_default() += 1;
         }
         for (surface, _) in tree.iter().filter(|(surface, _)| surface.id() != root.id()) {
@@ -4083,7 +4165,7 @@ impl ServerState {
             let keep = self.windows[index]
                 .child_content
                 .get(&part)
-                .is_some_and(|content| content.presented && !content.dirty);
+                .is_some_and(|content| content.keeps(false, false));
             if keep {
                 continue;
             }
@@ -4095,7 +4177,7 @@ impl ServerState {
                 continue;
             };
             let Some(id) = self.gpu_ids.get(&buffer.id()).copied() else {
-                return false;
+                continue;
             };
             *needed.entry(id).or_default() += 1;
         }
@@ -4662,6 +4744,44 @@ impl ServerState {
         }
     }
 
+    /// Give back a DMA-BUF commit that never reached Live: signal its
+    /// release point and release the buffer, unless Live still holds an
+    /// earlier commit of it (that hold's return releases it) or `kept` is
+    /// the same buffer committed again.
+    fn drop_unsent_gpu(&mut self, unsent: Option<UnsentGpu>, kept: Option<&WlBuffer>) {
+        let Some(UnsentGpu { buffer, release }) = unsent else {
+            return;
+        };
+        signal(release);
+        if kept.is_some_and(|kept| kept.id() == buffer.id()) {
+            return;
+        }
+        let ledger = self
+            .gpu_ids
+            .get(&buffer.id())
+            .copied()
+            .and_then(|id| self.gpu.get_mut(&id));
+        match ledger {
+            Some(g) if !g.held.is_empty() || g.released => {}
+            Some(g) => {
+                g.released = true;
+                g.buffer.release();
+            }
+            None => buffer.release(),
+        }
+    }
+
+    /// Settle what unmapping gave up: the client's picture budget and its
+    /// unsent DMA-BUF commits.
+    fn settle_dropped(&mut self, client: ClientKey, dropped: Dropped) {
+        if dropped.bytes != 0 {
+            self.release_picture(client, dropped.bytes);
+        }
+        for unsent in dropped.unsent {
+            self.drop_unsent_gpu(Some(unsent), None);
+        }
+    }
+
     /// Live is done with commit `upto` of GPU buffer `id` and the earlier
     /// ones of the same window: signal their release points, and tell
     /// the client once no commit holds the buffer.
@@ -5083,17 +5203,13 @@ impl ServerState {
                         ?part,
                         "floor: child DMA-BUF ledger disappeared during commit"
                     );
-                    signal(release);
-                    buffer.release();
+                    self.drop_unsent_gpu(Some(UnsentGpu { buffer, release }), None);
                     return;
                 };
-                if let Some(release) = release {
-                    signal(content.gpu_release.replace(release));
-                }
-                content.gpu = Some((buffer, commit));
+                let replaced = content.set_gpu(buffer.clone(), commit, release);
                 content.offset = offset;
                 content.view = view;
-                content.dirty = true;
+                self.drop_unsent_gpu(replaced, Some(&buffer));
             }
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
                 tracing::warn!(?part, "floor: rejected unsupported child DMA-BUF commit");
@@ -5102,6 +5218,11 @@ impl ServerState {
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 self.set_popup_mapped(surface, true);
+                let unsent = self.windows[index]
+                    .child_content
+                    .get_mut(&part)
+                    .and_then(PartState::clear_gpu);
+                self.drop_unsent_gpu(unsent, None);
                 let waiting = self.windows[index]
                     .child_content
                     .get(&part)
@@ -5129,13 +5250,12 @@ impl ServerState {
                 self.set_popup_mapped(surface, false);
                 signal(release);
                 let client = self.windows[index].client;
-                let bytes = self.windows[index]
+                let dropped = self.windows[index]
                     .child_content
                     .get_mut(&part)
-                    .map_or(0, PartState::unmap);
-                if bytes != 0 {
-                    self.release_picture(client, bytes);
-                }
+                    .map(PartState::unmap)
+                    .unwrap_or_default();
+                self.settle_dropped(client, dropped);
             }
             None => {
                 signal(release);
@@ -5638,7 +5758,7 @@ impl CompositorHandler for ServerState {
                 let mut changed_window = None;
                 let mut destroyed_window = None;
                 let mut destroyed_dnd_icon = None;
-                let mut released = None;
+                let mut released = Vec::new();
                 for window in &mut state.windows {
                     if window
                         .surface
@@ -5649,18 +5769,13 @@ impl CompositorHandler for ServerState {
                         if matches!(&window.shell, Shell::DndIcon(_)) {
                             destroyed_dnd_icon = Some((window.id, window.client, window.mapped));
                         }
-                        let mut bytes = window.content.unmap();
+                        let mut dropped = window.content.unmap();
                         for (_, mut part) in window.child_content.drain() {
-                            bytes = bytes.saturating_add(part.unmap());
+                            dropped.add(part.unmap());
                         }
-                        if bytes != 0 {
-                            released = Some((window.client, bytes));
-                        }
+                        released.push((window.client, dropped));
                     } else if let Some(mut part) = window.child_content.remove(&part_id) {
-                        let bytes = part.unmap();
-                        if bytes != 0 {
-                            released = Some((window.client, bytes));
-                        }
+                        released.push((window.client, part.unmap()));
                         changed_window = Some(window.id);
                     }
                     if let Some(popup_index) = window
@@ -5693,8 +5808,8 @@ impl CompositorHandler for ServerState {
                         }
                     }
                 }
-                if let Some((client, bytes)) = released {
-                    state.release_picture(client, bytes);
+                for (client, dropped) in released {
+                    state.settle_dropped(client, dropped);
                 }
                 if let Some(window) = destroyed_window {
                     state.forget_surface_frame_state(window);
@@ -6013,8 +6128,7 @@ impl ServerState {
                     .map(|d| d.size())
                     .and_then(|size| view_at(root, (size.w, size.h), false));
                 let Some(view) = view else {
-                    signal(release);
-                    buffer.release();
+                    self.drop_unsent_gpu(Some(UnsentGpu { buffer, release }), None);
                     return;
                 };
                 if !self.windows[index].mapped {
@@ -6025,41 +6139,26 @@ impl ServerState {
                 self.windows[index].offset = view.offset;
                 self.windows[index].content.offset = view.offset;
                 self.windows[index].content.view = Some(view);
+                let replaced = self.windows[index]
+                    .content
+                    .set_gpu(buffer.clone(), commit, release);
+                self.drop_unsent_gpu(replaced, Some(&buffer));
                 if tree_frame {
-                    if let Some(old_release) = self.windows[index].content.gpu_release.take() {
-                        signal(Some(old_release));
-                        if let Some((old, _)) = self.windows[index].content.gpu.take() {
-                            old.release();
-                        }
-                    }
-                    self.windows[index].content.gpu = Some((buffer, commit));
-                    self.windows[index].content.gpu_release = release;
-                    self.windows[index].content.dirty = true;
                     return;
                 }
-                let id = self.windows[index].id;
-                if let Some(old_release) = self.windows[index].content.gpu_release.take() {
-                    signal(Some(old_release));
-                    if let Some((old, _)) = self.windows[index].content.gpu.take() {
-                        old.release();
-                    }
-                }
-                self.windows[index].content.gpu = Some((buffer.clone(), commit));
                 if !self.can_hold(number, 1) {
-                    self.windows[index].content.gpu_release = release;
-                    self.windows[index].content.dirty = true;
                     self.pending_surface_frames.insert(window);
                     return;
                 }
                 let generation = self.next_content_generation();
                 self.windows[index].content.generation = generation;
-                if self.show_gpu(root, id, &buffer, number, commit, generation) {
-                    self.hold(number, commit, id, release);
-                    self.windows[index].content.dirty = false;
-                    self.windows[index].content.presented = true;
+                if self.show_gpu(root, window, &buffer, number, commit, generation) {
+                    let release = self.windows[index].content.gpu_release.take();
+                    self.hold(number, commit, window, release);
+                    self.windows[index].content.gpu_sent();
                 } else {
-                    signal(release);
-                    buffer.release();
+                    let unsent = self.windows[index].content.clear_gpu();
+                    self.drop_unsent_gpu(unsent, None);
                 }
             }
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
@@ -6072,8 +6171,9 @@ impl ServerState {
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 signal(release);
+                let unsent = self.windows[index].content.clear_gpu();
+                self.drop_unsent_gpu(unsent, None);
                 let w = &mut self.windows[index];
-                w.content.gpu = None;
                 if w.content.lent.is_some() {
                     // Live has the picture: this buffer waits, the one it
                     // replaces is let go, and what both changed is read.
@@ -6095,10 +6195,8 @@ impl ServerState {
                 let window = self.windows[index].id;
                 let client = self.windows[index].client;
                 let is_layer = self.windows[index].layer.is_some();
-                let (told, bytes) = self.windows[index].unmap();
-                if bytes != 0 {
-                    self.release_picture(client, bytes);
-                }
+                let (told, dropped) = self.windows[index].unmap();
+                self.settle_dropped(client, dropped);
                 if is_layer {
                     if let Some(layer) = self.windows[index].layer.as_mut() {
                         layer.active = false;
