@@ -231,9 +231,9 @@ impl Recents {
     /// Recents in memory only, most recent first.
     #[must_use]
     pub fn new(ids: Vec<String>) -> Self {
-        let mut r = Recents { path: None, ids };
-        r.ids.truncate(KEEP);
-        r
+        let mut recents = Recents { path: None, ids };
+        recents.normalize();
+        recents
     }
 
     /// The recents kept in the file at `path` (see [`recents_path`]);
@@ -255,14 +255,33 @@ impl Recents {
 
     /// `id` was launched: it comes first, and the file is written.
     pub fn note(&mut self, id: &str) {
+        if id.is_empty() {
+            return;
+        }
         self.ids.retain(|i| i != id);
         self.ids.insert(0, id.to_owned());
-        self.ids.truncate(KEEP);
+        self.normalize();
         if let Some(path) = &self.path
             && let Err(e) = write_recents(path, &self.ids)
         {
             tracing::warn!(path = %path.display(), error = %e, "cannot write launcher recents");
         }
+    }
+
+    /// Restore the bounded, newest-first identity invariant at every public
+    /// input boundary. Desktop-file IDs are untrusted data when loaded from
+    /// disk or supplied by an embedding host.
+    fn normalize(&mut self) {
+        let mut unique = Vec::with_capacity(self.ids.len().min(KEEP));
+        for id in self.ids.drain(..) {
+            if !id.is_empty() && !unique.iter().any(|seen| seen == &id) {
+                unique.push(id);
+            }
+            if unique.len() == KEEP {
+                break;
+            }
+        }
+        self.ids = unique;
     }
 }
 
@@ -342,7 +361,7 @@ fn write_recents(path: &Path, ids: &[String]) -> std::io::Result<()> {
             return Err(error);
         }
         return match std::fs::rename(&tmp, path) {
-            Ok(()) => Ok(()),
+            Ok(()) => sync_directory(dir),
             Err(error) => {
                 let _ = std::fs::remove_file(&tmp);
                 Err(error)
@@ -353,6 +372,21 @@ fn write_recents(path: &Path, ids: &[String]) -> std::io::Result<()> {
         std::io::ErrorKind::AlreadyExists,
         "could not allocate a unique launcher recents temporary file",
     ))
+}
+
+/// Persist the directory entry created by the atomic rename where the
+/// platform exposes directory fsync. Without this, a power loss can leave a
+/// fully-synced temporary file but lose the new `launcher.toml` name.
+fn sync_directory(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::fs::File::open(dir)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
 }
 
 /// `s` as the inside of a TOML basic string.
@@ -670,6 +704,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("livspeil-recents-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("livspeil").join("launcher.toml");
+        let mut in_memory = Recents::new(vec![
+            "a.desktop".into(),
+            "".into(),
+            "a.desktop".into(),
+            "b.desktop".into(),
+        ]);
+        assert_eq!(in_memory.ids(), ["a.desktop", "b.desktop"]);
+        in_memory.note("");
+        assert_eq!(in_memory.ids(), ["a.desktop", "b.desktop"]);
         // No file yet: no recents.
         let mut r = Recents::load(path.clone());
         assert!(r.ids().is_empty());
