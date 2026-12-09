@@ -141,6 +141,11 @@ fn display_owner_pid(number: u32) -> Option<Pid> {
     Pid::from_raw(raw)
 }
 
+/// Whether a display lock's owner is this process.
+fn owns_display(owner: Pid) -> bool {
+    i32::try_from(std::process::id()).is_ok_and(|me| owner.as_raw_pid() == me)
+}
+
 /// Read a process's direct parent from procfs.
 fn process_parent(pid: Pid) -> Option<Pid> {
     let status = std::fs::read_to_string(format!("/proc/{}/status", pid.as_raw_pid())).ok()?;
@@ -193,6 +198,16 @@ pub(super) fn stop_private_xwayland(number: u32) {
     let Some(owner) = display_owner_pid(number) else {
         return;
     };
+    // Smithay writes this process's PID into the lock of every display it
+    // starts. A lock that names another process is not ours to act on,
+    // whatever its number: never signal another session's XWayland.
+    if !owns_display(owner) {
+        tracing::warn!(
+            x_display = number,
+            "X11 lock names another process; leaving it"
+        );
+        return;
+    }
     let Some(pid) = private_xwayland_pid(owner, number) else {
         return;
     };
@@ -223,12 +238,24 @@ mod tests {
     use std::os::unix::net::UnixListener;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{display_paths_at, display_taken_at, lock_owner_alive, x11_socket_active};
+    use rustix::process::Pid;
+
+    use super::{
+        display_paths_at, display_taken_at, lock_owner_alive, owns_display, x11_socket_active,
+    };
 
     #[test]
     fn lock_ownership_is_based_on_pid_liveness_not_process_name() {
         assert!(lock_owner_alive(std::process::id()));
         assert!(!lock_owner_alive(u32::MAX));
+    }
+
+    #[test]
+    fn only_a_lock_naming_this_process_may_be_torn_down() {
+        let me = Pid::from_raw(i32::try_from(std::process::id()).expect("pid")).expect("pid");
+        assert!(owns_display(me));
+        let init = Pid::from_raw(1).expect("pid 1");
+        assert!(!owns_display(init));
     }
 
     #[test]
