@@ -2176,6 +2176,40 @@ fn n06_a_frame_done_answers_the_frame_callback() {
 }
 
 #[test]
+fn n06_b_gpu_frame_done_answers_the_callback_for_that_commit() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let plane = file(480 * 300 * 4);
+    let qh = fx.queue.handle();
+    let buffer = fx
+        .client
+        .attach_dmabuf_with_frame(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    fx.expect(|message| matches!(message, FromFloor::Buffer { .. }).then_some(()));
+    let gpu_id = gpu_sent(&fx)[0].1;
+
+    // The DMA-BUF is in Live's ownership ledger, but the callback belongs to
+    // the physical presentation boundary. A protocol-side buffer emission
+    // must not answer it early.
+    assert_eq!(fx.client.frames_done, 0, "GPU commit was not shown yet");
+    fx.server.send(ToFloor::FrameDone {
+        window,
+        picture: None,
+    });
+    fx.until(|client| client.frames_done > 0);
+
+    // FrameDone is not the DMA-BUF release boundary. Live still returns the
+    // commit through its explicit release ledger after it is no longer held.
+    let id = wayland_client::Proxy::id(&buffer);
+    fx.server.send(ToFloor::Release {
+        id: gpu_id,
+        upto: 1,
+    });
+    fx.until(|client| client.released.contains(&id));
+}
+
+#[test]
 fn n14_pictures_wait_for_the_frame_that_shows_the_last() {
     let mut fx = fx();
     let window = fx.opened();
