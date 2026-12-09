@@ -24,6 +24,10 @@ use smithay::{
 
 use crate::state::{ClientState, FloorState};
 
+/// Keep a client-controlled command useful in diagnostics without allowing a
+/// malformed launch option to create an unbounded log record.
+const MAX_COMMAND_LOG_BYTES: usize = 512;
+
 /// Data owned by the event loop.
 pub struct Data {
     pub state: FloorState,
@@ -157,12 +161,22 @@ impl Children {
     /// Start `cmd` through `sh -c` with `WAYLAND_DISPLAY` set (and `DISPLAY`
     /// removed so X11 apps do not leak into the host).
     pub fn spawn(&mut self, cmd: &str, socket_name: &str) {
+        self.reap_finished();
         let mut command = shell_command(cmd);
         configure_client_environment(&mut command, socket_name, None);
         match command.spawn() {
             Ok(c) => self.0.push(c),
-            Err(err) => tracing::warn!("cannot start {cmd:?}: {err}"),
+            Err(err) => {
+                tracing::warn!(command = %bounded_command(cmd), %err, "cannot start client")
+            }
         }
+    }
+
+    /// Reap children that have exited so repeated client launches cannot
+    /// accumulate zombies until the backend itself is dropped.
+    fn reap_finished(&mut self) {
+        self.0
+            .retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
     }
 }
 
@@ -172,6 +186,19 @@ fn shell_command(cmd: &str) -> Command {
     let mut command = Command::new("sh");
     command.args(["-c", "--", cmd]);
     command
+}
+
+fn bounded_command(command: &str) -> String {
+    if command.len() <= MAX_COMMAND_LOG_BYTES {
+        return command.to_owned();
+    }
+    let mut end = MAX_COMMAND_LOG_BYTES.saturating_sub('…'.len_utf8());
+    while !command.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    let mut bounded = command[..end].to_owned();
+    bounded.push('…');
+    bounded
 }
 
 impl Drop for Children {
@@ -187,8 +214,12 @@ impl Drop for Children {
 mod tests {
     use std::ffi::{OsStr, OsString};
     use std::process::Command;
+    use std::time::{Duration, Instant};
 
-    use super::{configure_client_environment, shell_command};
+    use super::{
+        Children, MAX_COMMAND_LOG_BYTES, bounded_command, configure_client_environment,
+        shell_command,
+    };
 
     fn value(command: &Command, name: &str) -> Option<OsString> {
         command
@@ -220,6 +251,30 @@ mod tests {
 
         configure_client_environment(&mut command, "wayland-42", Some(7));
         assert_eq!(value(&command, "DISPLAY"), Some(":7".into()));
+    }
+
+    #[test]
+    fn shared_children_reap_finished_processes_before_new_launches() {
+        let mut children = Children::default();
+        children.spawn("exit 0", "wayland-42");
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !matches!(children.0[0].try_wait(), Ok(Some(_))) {
+            assert!(Instant::now() < deadline, "shell child did not exit");
+            std::thread::yield_now();
+        }
+
+        children.spawn("sleep 1", "wayland-42");
+        assert_eq!(children.0.len(), 1);
+    }
+
+    #[test]
+    fn client_command_diagnostics_are_bounded_at_utf8_boundaries() {
+        let command = "é".repeat(MAX_COMMAND_LOG_BYTES);
+        let bounded = bounded_command(&command);
+        assert!(bounded.len() <= MAX_COMMAND_LOG_BYTES);
+        assert!(bounded.ends_with('…'));
+        assert!(bounded.is_char_boundary(bounded.len()));
     }
 
     #[test]
