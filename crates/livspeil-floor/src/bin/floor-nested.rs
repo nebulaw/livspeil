@@ -106,7 +106,7 @@ fn main() {
         }
     };
     if let Err(err) = livspeil_floor::nested::run(opts) {
-        eprintln!("floor-nested: {err}");
+        tracing::error!(error = %err, "floor-nested: session failed");
         std::process::exit(1);
     }
 }
