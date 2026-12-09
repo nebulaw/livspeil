@@ -611,6 +611,14 @@ impl TestClient {
         offset: (i32, i32),
         adjustment: xdg_positioner::ConstraintAdjustment,
     ) -> Option<wl_surface::WlSurface>;
+    /// Create a popup that asks to be reconfigured when its constraint target changes, such as after an output resize.
+    pub fn create_reactive_popup_with_constraints(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        size: (u32, u32),
+        offset: (i32, i32),
+        adjustment: xdg_positioner::ConstraintAdjustment,
+    ) -> Option<wl_surface::WlSurface>;
     /// Destroy the fixture's popup role and surface.
     pub fn destroy_popup(&mut self);
     /// Request an explicit grab for the fixture's popup.

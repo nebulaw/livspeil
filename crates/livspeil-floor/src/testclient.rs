@@ -759,6 +759,29 @@ impl TestClient {
         offset: (i32, i32),
         adjustment: xdg_positioner::ConstraintAdjustment,
     ) -> Option<wl_surface::WlSurface> {
+        self.create_popup_with_constraints_inner(qh, size, offset, adjustment, false)
+    }
+
+    /// Create a popup that asks to be reconfigured when its constraint target
+    /// changes, such as after an output resize.
+    pub fn create_reactive_popup_with_constraints(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        size: (u32, u32),
+        offset: (i32, i32),
+        adjustment: xdg_positioner::ConstraintAdjustment,
+    ) -> Option<wl_surface::WlSurface> {
+        self.create_popup_with_constraints_inner(qh, size, offset, adjustment, true)
+    }
+
+    fn create_popup_with_constraints_inner(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        size: (u32, u32),
+        offset: (i32, i32),
+        adjustment: xdg_positioner::ConstraintAdjustment,
+        reactive: bool,
+    ) -> Option<wl_surface::WlSurface> {
         let positioner = XdgPositioner::new(&self.xdg_shell).ok()?;
         positioner.set_size(size.0 as i32, size.1 as i32);
         positioner.set_anchor_rect(0, 0, 1, 1);
@@ -766,6 +789,9 @@ impl TestClient {
         positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
         positioner.set_offset(offset.0, offset.1);
         positioner.set_constraint_adjustment(adjustment);
+        if reactive {
+            positioner.set_reactive();
+        }
         let popup = Popup::new(
             self.window.xdg_surface(),
             &positioner,
