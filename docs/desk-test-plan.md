@@ -403,6 +403,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N87 | A client destroys its drag source while the pointer button remains held | The icon is removed through the same idempotent teardown path without a stale detached surface |
 | N88 | A physical-session pause occurs during a client drag | The DnD grab is withdrawn and the icon is removed without retaining content across the pause boundary |
 | N89 | On this machine's GPU: an SHM root with an SHM child at (24,18), then a child-only update (`n89_with_a_gpu_a_shared_memory_tree_is_composed_on_the_gpu`) | Both trees are composed on the GPU and none on the CPU; readback finds the child's new grey and the root pixel unchanged |
+| N90 | On this machine's GPU: a shared-memory window commits only frame callbacks, ten times (`n90_callback_only_commits_never_blank_a_shared_memory_window`) | Every host frame still gets the window's texture: the root-only control frames never bring up the placeholder |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

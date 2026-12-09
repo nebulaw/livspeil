@@ -87,13 +87,13 @@ only re-recorded counts, hashes or evidence in docs.
 | A09 | P2 · Verified locally | `surface_compose.wgsl` and `surface_compose_nv12.wgsl` have no SPDX header and no `REUSE.toml` entry; the gate cannot catch it without `reuse`. | Add the headers. |
 | A10 | P2 · Verified locally | `session_host.rs` has a production `expect` (it cannot fire, but the rule bans it). | Bind the window in the match instead. |
 | A11 | P2 · Open | This board records 26 commit hashes and many test counts; each refresh was its own commit. | Record evidence once per slice, in the slice's own commit; no count-only or hash-only commits. |
-| A12 | P0 · Open | Regression from `2c08a13`: an SHM root-only window never records a rendered layout (its texture comes through the legacy `upload` path), so the root-only `Keep` control frame that every frame-callback-only commit produces makes `Pictures::picture` withhold the texture and the host draw the placeholder for that frame. GTK and Firefox commit callback-only frames constantly: SHM windows blink. | The layout check applies only to sources whose crop Live applies (GPU sources); for SHM the Floor already cropped, and the logical size check covers resizes. Regression test through a real SHM client on the GPU host. |
+| A12 | P0 · Verified locally | Regression from `2c08a13`: an SHM root-only window never records a rendered layout (its texture comes through the legacy `upload` path), so the root-only `Keep` control frame that every frame-callback-only commit produces makes `Pictures::picture` withhold the texture and the host draw the placeholder for that frame. GTK and Firefox commit callback-only frames constantly: SHM windows blink. | The layout check applies only to sources whose crop Live applies (GPU sources); for SHM the Floor already cropped, and the logical size check covers resizes. Regression test through a real SHM client on the GPU host. Done: `rendered_layouts` now records only a crop Live applied (GPU imports and trees with a GPU root); an SHM upload removes it and no entry means current. N90 fails without the fix. |
 
 ### Work order
 
 1. Small audit fixes: A05 to A10. Done.
 2. A03: GPU composition for every tree when a GPU is present. Done.
-3. A12: stop withholding SHM windows on control frames.
+3. A12: stop withholding SHM windows on control frames. Done.
 4. A01: retire the legacy messages.
 5. A02 on top of A01, by one crop rule instead of Codex's proposed Floor
    source cache (decided December 10). A Floor-side full-buffer copy would

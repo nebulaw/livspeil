@@ -1119,14 +1119,20 @@ fn rendered_content_is_current(
     requested.is_none_or(|size| rendered == Some(size))
 }
 
-/// A retained source is safe to reuse only while its crop and destination
-/// metadata still match the newest root layout. A state-only commit can move
-/// the visible source rectangle without changing the logical size.
+/// A texture made by applying a client crop in Live is safe to reuse only
+/// while that crop and destination still match the newest root layout: a
+/// state-only commit can move the visible source rectangle without changing
+/// the logical size. `rendered` is `None` when Live applied no crop (the
+/// Floor already cropped a shared-memory picture); such a texture is judged
+/// by its logical size alone.
 fn rendered_layout_is_current(
     requested: Option<SurfaceLayout>,
     rendered: Option<SurfaceLayout>,
 ) -> bool {
-    requested.is_none_or(|layout| rendered == Some(layout))
+    match (requested, rendered) {
+        (Some(requested), Some(rendered)) => requested == rendered,
+        _ => true,
+    }
 }
 
 fn crop_is_within(crop: Area, size: (u32, u32)) -> bool {
@@ -1347,8 +1353,10 @@ pub struct Pictures {
     /// composed; keeping this separate prevents an older texture from being
     /// stretched into a resize or fullscreen rectangle.
     rendered_sizes: HashMap<WindowId, (u32, u32)>,
-    /// Full root source metadata represented by the renderer source. This
-    /// catches state-only crop changes that keep the logical size unchanged.
+    /// The root crop Live applied to make the renderer source (a GPU import
+    /// or a tree with a GPU root). This catches state-only crop changes that
+    /// keep the logical size. A window shown from a picture the Floor
+    /// already cropped has no entry.
     rendered_layouts: HashMap<WindowId, SurfaceLayout>,
     /// Per-window composition warning counts. Warnings use exponential
     /// backoff so a broken client cannot turn one bad frame into a log flood.
@@ -2081,6 +2089,14 @@ impl Pictures {
             ),
             SurfaceContent::Picture(_) => false,
         })
+    }
+
+    /// Whether the composed tree's root was cropped by Live (a DMA-BUF or a
+    /// snapshot of one) rather than by the Floor (a shared-memory picture).
+    fn root_is_gpu_backed(&self, window: WindowId, root: SurfacePartId) -> bool {
+        self.cached_parts
+            .get(&(window, root))
+            .is_some_and(|part| !matches!(part, CachedPart::Shm { .. }))
     }
 
     fn cached_gpu_part(&self, id: u64) -> bool {
@@ -2872,6 +2888,7 @@ impl SurfaceSource for Pictures {
                 .find(|part| part.id == frame.root)
                 .map(|part| part.layout.logical)
         });
+        let frame_root = frame.as_ref().map(|frame| frame.root);
         let frame_root_layout = frame.as_ref().and_then(|frame| {
             frame
                 .parts
@@ -2985,6 +3002,8 @@ impl SurfaceSource for Pictures {
             self.upload(window, picture);
             if self.textures.contains_key(&window) {
                 self.rendered_sizes.insert(window, picture.logical);
+                // The Floor cropped this picture; Live applied no crop.
+                self.rendered_layouts.remove(&window);
             }
             let shown = self.store.borrow_mut().showing.remove(&window);
             if let Some((id, commit)) = shown {
@@ -3003,7 +3022,11 @@ impl SurfaceSource for Pictures {
             self.rendered_sizes.insert(window, size);
         }
         if frame_composed && let Some(layout) = frame_root_layout {
-            self.rendered_layouts.insert(window, layout);
+            if frame_root.is_some_and(|root| self.root_is_gpu_backed(window, root)) {
+                self.rendered_layouts.insert(window, layout);
+            } else {
+                self.rendered_layouts.remove(&window);
+            }
         }
         self.refresh_resident_storage();
         let rendered_layout = self.rendered_layouts.get(&window).copied();
@@ -3264,7 +3287,9 @@ mod tests {
         assert!(rendered_layout_is_current(None, None));
         assert!(rendered_layout_is_current(Some(old), Some(old)));
         assert!(!rendered_layout_is_current(Some(moved), Some(old)));
-        assert!(!rendered_layout_is_current(Some(old), None));
+        // No crop applied in Live (a picture the Floor cropped): only the
+        // logical size decides, so a control frame never blanks it.
+        assert!(rendered_layout_is_current(Some(moved), None));
     }
 
     #[test]

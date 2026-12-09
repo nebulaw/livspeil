@@ -1269,6 +1269,47 @@ fn n89_with_a_gpu_a_shared_memory_tree_is_composed_on_the_gpu() {
     );
 }
 
+/// A shared-memory window that commits only frame callbacks (no buffer)
+/// keeps its picture on every host frame: the root-only control frame
+/// changes nothing Live drew, so the placeholder must never show.
+#[test]
+fn n90_callback_only_commits_never_blank_a_shared_memory_window() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("callbacks");
+    let request = SurfaceRequest {
+        id: 1,
+        width: 480,
+        height: 300,
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pictures.picture(&mut fx.h.app, request).is_none() {
+        assert!(Instant::now() < deadline, "the window was never shown");
+        fx.step();
+    }
+    let qh = fx.clients[i].queue.handle();
+    for round in 0..10 {
+        fx.clients[i].client.request_frame(&qh);
+        for _ in 0..3 {
+            fx.step();
+            assert!(
+                pictures.picture(&mut fx.h.app, request).is_some(),
+                "callback-only commit {round} blanked the window"
+            );
+        }
+    }
+}
+
 fn fill_dmabuf(bo: &mut gbm::BufferObject<()>, size: (u32, u32), bgra: [u8; 4]) {
     bo.map_mut(0, 0, size.0, size.1, |map| {
         let stride = map.stride() as usize;
