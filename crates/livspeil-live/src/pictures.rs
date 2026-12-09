@@ -1101,6 +1101,17 @@ fn scanout_geometry_eligible(candidate: &GpuBuffer, size: (u32, u32)) -> bool {
         && candidate.opaque
 }
 
+/// A renderer source is safe to bind only while it represents the logical
+/// size currently published by Floor. Returning an older source here would
+/// make the UI renderer scale it into the new rectangle, producing blur or a
+/// cropped intermediate image during resize/fullscreen transitions.
+fn rendered_content_is_current(
+    requested: Option<(u32, u32)>,
+    rendered: Option<(u32, u32)>,
+) -> bool {
+    requested.is_none_or(|size| rendered == Some(size))
+}
+
 /// A window's texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PartLayout {
@@ -1301,6 +1312,11 @@ pub struct Pictures {
     /// Of those, the ones their clients destroyed, for the screen to let
     /// go of ([`Pictures::take_gone_scanouts`]).
     gone_scanouts: Vec<u64>,
+    /// Logical size of the content currently represented by the renderer
+    /// source. Floor may publish a newer layout before its pixels have been
+    /// composed; keeping this separate prevents an older texture from being
+    /// stretched into a resize or fullscreen rectangle.
+    rendered_sizes: HashMap<WindowId, (u32, u32)>,
     /// Per-window composition warning counts. Warnings use exponential
     /// backoff so a broken client cannot turn one bad frame into a log flood.
     composition_warning_counts: HashMap<WindowId, u32>,
@@ -1349,6 +1365,7 @@ impl Pictures {
             screen: ScreenHolds::default(),
             offered: HashSet::new(),
             gone_scanouts: Vec::new(),
+            rendered_sizes: HashMap::new(),
             composition_warning_counts: HashMap::new(),
         }
     }
@@ -1488,6 +1505,7 @@ impl Pictures {
             self.textures.remove(&w);
             self.part_textures.retain(|(window, _), _| *window != w);
             self.cached_parts.retain(|(window, _), _| *window != w);
+            self.rendered_sizes.remove(&w);
             self.composition_warning_counts.remove(&w);
             let shown = self.store.borrow_mut().showing.remove(&w);
             if let Some((id, commit)) = shown {
@@ -2598,6 +2616,7 @@ impl Pictures {
         {
             self.release_after_gpu(old, old_commit);
         }
+        self.rendered_sizes.insert(window, buffer.logical);
         true
     }
 
@@ -2704,6 +2723,7 @@ impl SurfaceSource for Pictures {
         self.composer = Some(composer);
         self.textures.clear();
         self.part_textures.clear();
+        self.rendered_sizes.clear();
         self.imported.clear();
         self.forgotten.clear();
         self.sampled.clear();
@@ -2785,6 +2805,13 @@ impl SurfaceSource for Pictures {
                     Some(SurfaceContent::Keep)
                 )
         });
+        let frame_logical_size = frame.as_ref().and_then(|frame| {
+            frame
+                .parts
+                .iter()
+                .find(|part| part.id == frame.root)
+                .map(|part| part.layout.logical)
+        });
         if let Some(frame) = frame.as_ref() {
             let changed_parts = changed_surface_parts(frame);
             if changed_parts != 0 {
@@ -2798,6 +2825,7 @@ impl SurfaceSource for Pictures {
             }
         }
         let mut frame_returned = false;
+        let mut frame_composed = false;
         if frame.is_some() && !keep_only {
             self.retire_standalone(window);
         }
@@ -2811,6 +2839,7 @@ impl SurfaceSource for Pictures {
                 let started = Instant::now();
                 match self.compose_gpu_frame(window, &frame) {
                     Ok(()) => {
+                        frame_composed = true;
                         let mut store = self.store.borrow_mut();
                         store.counts.gpu_compositions += 1;
                         store.counts.gpu_composition_cpu_ns = store
@@ -2833,6 +2862,7 @@ impl SurfaceSource for Pictures {
                 };
                 let composed = match composition {
                     Ok(picture) => {
+                        frame_composed = true;
                         let mut store = self.store.borrow_mut();
                         store.counts.shm_compositions += 1;
                         store.counts.shm_composition_cpu_ns = store
@@ -2867,6 +2897,9 @@ impl SurfaceSource for Pictures {
         }
         if let Some(picture) = composed.as_ref().or(fresh.as_ref()) {
             self.upload(window, picture);
+            if self.textures.contains_key(&window) {
+                self.rendered_sizes.insert(window, picture.logical);
+            }
             let shown = self.store.borrow_mut().showing.remove(&window);
             if let Some((id, commit)) = shown {
                 self.release_after_gpu(id, commit);
@@ -2880,7 +2913,21 @@ impl SurfaceSource for Pictures {
         if composed.is_none() && !frame_returned {
             self.store.borrow().shown(window, fresh);
         }
+        if frame_composed && let Some(size) = frame_logical_size {
+            self.rendered_sizes.insert(window, size);
+        }
         self.refresh_resident_storage();
+        let requested = self.store.borrow().size(window);
+        let rendered = self.rendered_sizes.get(&window).copied();
+        if !rendered_content_is_current(requested, rendered) {
+            tracing::trace!(
+                window = window.0,
+                ?requested,
+                ?rendered,
+                "withholding stale surface texture during geometry transition"
+            );
+            return None;
+        }
         let shown = self.store.borrow().shows_gpu(window);
         if let Some(id) = shown {
             if !self.prepare_sampled(id) {
@@ -2913,8 +2960,8 @@ mod tests {
     use super::{
         CachedPart, PartLayout, ScreenHolds, Upload, apply_layout, blend_picture_scaled,
         cached_part_geometry, changed_surface_parts, composed_size, layout_area,
-        preserve_frame_dependencies, scanout_geometry_eligible, should_clear_surface_cache,
-        should_log_composition_failure,
+        preserve_frame_dependencies, rendered_content_is_current, scanout_geometry_eligible,
+        should_clear_surface_cache, should_log_composition_failure,
     };
     use livspeil_floor::server::{
         Area, GpuBuffer, Picture, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
@@ -3081,6 +3128,20 @@ mod tests {
         assert!(!scanout_geometry_eligible(&buffer, (4, 4)));
         buffer.opaque = true;
         assert!(!scanout_geometry_eligible(&buffer, (5, 4)));
+    }
+
+    #[test]
+    fn stale_rendered_content_is_rejected_during_a_size_transition() {
+        assert!(rendered_content_is_current(None, None));
+        assert!(rendered_content_is_current(
+            Some((480, 300)),
+            Some((480, 300))
+        ));
+        assert!(!rendered_content_is_current(
+            Some((1920, 1080)),
+            Some((480, 300))
+        ));
+        assert!(!rendered_content_is_current(Some((480, 300)), None));
     }
 
     #[test]
