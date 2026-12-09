@@ -439,26 +439,6 @@ impl Nested {
 
     fn handle(&mut self, app: &mut App, message: FromFloor) {
         match message {
-            FromFloor::Picture {
-                window,
-                generation,
-                picture,
-            } => {
-                let resized = self.store.borrow_mut().set(window, generation, picture);
-                if self.paused {
-                    self.store.borrow_mut().discard_pending(window);
-                    return;
-                }
-                // A picture of another size is laid out again at its size.
-                let surface = self.store.borrow().surface(window);
-                if let (true, Some(surface)) = (resized, surface) {
-                    self.live.update(app, |l, cx| {
-                        l.redraw(surface);
-                        cx.notify();
-                    });
-                }
-                app.request_frame();
-            }
             FromFloor::Frame { window, frame } => {
                 let resized = self.store.borrow_mut().set_frame(window, frame);
                 if self.paused {
@@ -571,25 +551,6 @@ impl Nested {
                     l.set_layer_overlay(id, window.0, rect, OverlayLayer::DragIcon);
                     cx.notify();
                 });
-                app.request_frame();
-            }
-            FromFloor::Buffer {
-                window,
-                generation,
-                buffer,
-            } => {
-                let resized = self.store.borrow_mut().set_gpu(window, generation, buffer);
-                if self.paused {
-                    self.store.borrow_mut().discard_pending(window);
-                    return;
-                }
-                let surface = self.store.borrow().surface(window);
-                if let (true, Some(surface)) = (resized, surface) {
-                    self.live.update(app, |l, cx| {
-                        l.redraw(surface);
-                        cx.notify();
-                    });
-                }
                 app.request_frame();
             }
             FromFloor::Forget(id) => self.store.borrow_mut().forget(id),
@@ -1028,9 +989,7 @@ impl Client for Wayland {
                         self.send(out, Request::AskSize { surface, size }, Sent::Other);
                     }
                 }
-                FromFloor::Picture { .. }
-                | FromFloor::Frame { .. }
-                | FromFloor::Buffer { .. }
+                FromFloor::Frame { .. }
                 | FromFloor::Forget(_)
                 | FromFloor::Pointer { .. }
                 | FromFloor::Overlay { .. }

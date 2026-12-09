@@ -53,6 +53,9 @@ struct Fx {
     broken: bool,
     /// The protocol error it was sent then: its code and interface.
     error: Option<(u32, String)>,
+    /// Generations of root-only frames already acknowledged with
+    /// [`Fx::show`]: [`Fx::take_frame`] skips them.
+    shown: std::collections::HashSet<u64>,
 }
 
 fn server() -> (Server, Receiver<FromFloor>) {
@@ -307,6 +310,7 @@ fn fx_from((server, rx): (Server, Receiver<FromFloor>)) -> Fx {
         queue,
         broken: false,
         error: None,
+        shown: std::collections::HashSet::new(),
     }
 }
 
@@ -373,10 +377,7 @@ impl Fx {
     fn pictures(&self) -> Vec<&Picture> {
         self.log
             .iter()
-            .filter_map(|m| match m {
-                FromFloor::Picture { picture, .. } => Some(picture),
-                _ => None,
-            })
+            .filter_map(|m| root_picture(m).map(|(_, picture)| picture))
             .collect()
     }
 
@@ -388,7 +389,18 @@ impl Fx {
             assert!(Instant::now() < deadline, "picture {n} never came");
             self.step();
         }
-        let picture = self.pictures()[n - 1].clone();
+        let (generation, picture) = self
+            .log
+            .iter()
+            .filter_map(|m| match m {
+                FromFloor::Frame { frame, .. } => {
+                    root_picture(m).map(|(_, picture)| (frame.generation, picture.clone()))
+                }
+                _ => None,
+            })
+            .nth(n - 1)
+            .expect("picture counted above");
+        self.shown.insert(generation);
         self.server.send(ToFloor::FrameDone {
             window,
             picture: Some(picture.clone()),
@@ -396,13 +408,21 @@ impl Fx {
         picture
     }
 
+    /// Remove every frame for `window` sent so far.
+    fn drop_frames(&mut self, window: WindowId) {
+        self.log.retain(
+            |message| !matches!(message, FromFloor::Frame { window: w, .. } if *w == window),
+        );
+    }
+
     /// Remove and return the next complete surface frame for `window`.
     fn take_frame(&mut self, window: WindowId) -> SurfaceFrame {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            if let Some(position) = self.log.iter().position(
-                |message| matches!(message, FromFloor::Frame { window: w, .. } if *w == window),
-            ) {
+            if let Some(position) = self.log.iter().position(|message| {
+                matches!(message, FromFloor::Frame { window: w, frame }
+                    if *w == window && !self.shown.contains(&frame.generation))
+            }) {
                 let FromFloor::Frame { frame, .. } = self.log.remove(position) else {
                     unreachable!();
                 };
@@ -453,10 +473,7 @@ fn n01_a_toplevel_opens_with_its_title_size_and_picture() {
     assert_eq!(title, "floor-test-client");
     assert_eq!(app_id, "org.livspeil.floor-test-client");
     assert_eq!(size, (480, 300));
-    let picture = fx.expect(|m| match m {
-        FromFloor::Picture { picture, .. } => Some(picture.clone()),
-        _ => None,
-    });
+    let picture = fx.expect(|m| root_picture(m).map(|(_, picture)| picture.clone()));
     assert_eq!((picture.width, picture.height), (480, 300));
     assert_eq!(picture.pixels.len(), 480 * 300 * 4);
     // The light block of the fixture, opaque.
@@ -1133,9 +1150,9 @@ fn n02b_f_synchronized_children_publish_with_the_parent_commit() {
         fx.step();
     }
     assert!(
-        !fx.log.iter().any(|message| {
-            matches!(message, FromFloor::Frame { window: w, .. } if *w == window)
-        })
+        !fx.log
+            .iter()
+            .any(|message| { unshown_frame(&fx.shown, message, window) })
     );
 
     fx.client.paint(&qh, (0, 0, 1, 1), |_, _| 60);
@@ -1765,9 +1782,9 @@ fn n02b_c_gpu_tree_hold_budget_defers_the_seventeenth_generation() {
         fx.step();
     }
     assert!(
-        !fx.log.iter().any(|message| {
-            matches!(message, FromFloor::Frame { window: w, .. } if *w == window)
-        })
+        !fx.log
+            .iter()
+            .any(|message| { unshown_frame(&fx.shown, message, window) })
     );
     assert!(fx.client.released.is_empty());
 
@@ -1981,9 +1998,9 @@ fn n02b_d_child_recommit_waits_for_the_previous_frame() {
     fx.client.draw_subsurface(&child, &qh, (32, 20), 140);
     fx.step();
     assert!(
-        !fx.log.iter().any(|message| {
-            matches!(message, FromFloor::Frame { window: w, .. } if *w == window)
-        })
+        !fx.log
+            .iter()
+            .any(|message| { unshown_frame(&fx.shown, message, window) })
     );
 
     fx.server.send(ToFloor::SurfaceFrameDone {
@@ -2026,9 +2043,9 @@ fn n02b_e_multiple_child_recommits_coalesce_behind_one_held_frame() {
         fx.client.draw_subsurface(&child, &qh, (32, 20), value);
         fx.step();
         assert!(
-            !fx.log.iter().any(|message| {
-                matches!(message, FromFloor::Frame { window: w, .. } if *w == window)
-            }),
+            !fx.log
+                .iter()
+                .any(|message| { unshown_frame(&fx.shown, message, window) }),
             "a held tree frame must block intermediate child snapshots"
         );
     }
@@ -2234,11 +2251,10 @@ fn n03_a_configure_sizes_the_client_with_its_states() {
     assert!(!state.contains(WindowState::MAXIMIZED));
     // The client draws at the new size when its frame is done.
     fx.show(window, 1);
-    let size = fx.expect(|m| match m {
-        FromFloor::Picture { picture, .. } if picture.width == 600 => {
-            Some((picture.width, picture.height))
-        }
-        _ => None,
+    let size = fx.expect(|m| {
+        root_picture(m)
+            .filter(|(_, picture)| picture.width == 600)
+            .map(|(_, picture)| (picture.width, picture.height))
     });
     assert_eq!(size, (600, 400));
 
@@ -2504,7 +2520,7 @@ fn n06_b_gpu_frame_done_answers_the_callback_for_that_commit() {
         .client
         .attach_dmabuf_with_frame(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
         .expect("dmabuf buffer");
-    fx.expect(|message| matches!(message, FromFloor::Buffer { .. }).then_some(()));
+    fx.expect(|message| root_buffer(message).is_some().then_some(()));
     let gpu_id = gpu_sent(&fx)[0].1;
 
     // The DMA-BUF is in Live's ownership ledger, but the callback belongs to
@@ -2534,10 +2550,10 @@ fn n14_pictures_wait_for_the_frame_that_shows_the_last() {
     let pictures = |fx: &Fx| {
         fx.log
             .iter()
-            .filter(|m| matches!(m, FromFloor::Picture { window: w, .. } if *w == window))
+            .filter(|m| root_picture(m).is_some_and(|(w, _)| *w == window))
             .count()
     };
-    fx.expect(|m| matches!(m, FromFloor::Picture { .. }).then_some(()));
+    fx.expect(|m| root_picture(m).is_some().then_some(()));
     // Two more commits before Live showed the first: none is sent yet,
     // the newest is kept.
     let qh = fx.queue.handle();
@@ -2600,7 +2616,7 @@ fn n41_buffers_wait_while_live_has_the_picture_and_join_their_damage() {
     let mut fx = fx();
     let window = fx.opened();
     fx.show(window, 1);
-    fx.expect(|m| matches!(m, FromFloor::Picture { .. }).then_some(()));
+    fx.expect(|m| root_picture(m).is_some().then_some(()));
     let n = fx.pictures().len();
     // The second picture is with Live (not given back) while the client
     // commits twice more: nothing is sent, the newest buffer waits.
@@ -2664,18 +2680,13 @@ fn n42_an_xrgb_picture_is_opaque() {
         queue,
         broken: false,
         error: None,
+        shown: std::collections::HashSet::new(),
     };
-    let picture = fx.expect(|m| match m {
-        FromFloor::Picture { picture, .. } => Some(picture.clone()),
-        _ => None,
-    });
+    let picture = fx.expect(|m| root_picture(m).map(|(_, picture)| picture.clone()));
     assert!(picture.opaque);
     // ARGB is not (the fixture's default).
     let mut argb = fx_default();
-    let picture = argb.expect(|m| match m {
-        FromFloor::Picture { picture, .. } => Some(picture.clone()),
-        _ => None,
-    });
+    let picture = argb.expect(|m| root_picture(m).map(|(_, picture)| picture.clone()));
     assert!(!picture.opaque);
 }
 
@@ -2837,7 +2848,7 @@ fn n47_only_the_picture_lent_last_ends_the_lending() {
     let mut fx = fx();
     let window = fx.opened();
     let first = fx.show(window, 1);
-    fx.expect(|m| matches!(m, FromFloor::Picture { .. }).then_some(()));
+    fx.expect(|m| root_picture(m).is_some().then_some(()));
     let qh = fx.queue.handle();
     fx.client.paint(&qh, (0, 0, 8, 8), |_, _| 50);
     fx.step();
@@ -2897,6 +2908,7 @@ fn fx_offering(layouts: Vec<(u32, u64)>) -> Fx {
         queue,
         broken: false,
         error: None,
+        shown: std::collections::HashSet::new(),
     }
 }
 
@@ -2907,28 +2919,66 @@ type Sent = (WindowId, u64, bool, (u32, u32), Area, (u32, u32));
 fn gpu_sent(fx: &Fx) -> Vec<Sent> {
     fx.log
         .iter()
-        .filter_map(|m| match m {
-            FromFloor::Buffer { window, buffer, .. } => Some((
-                *window,
-                buffer.id,
-                buffer.planes.is_some(),
-                buffer.size,
-                buffer.crop,
-                buffer.logical,
-            )),
-            _ => None,
+        .filter_map(|m| {
+            root_buffer(m).map(|(window, buffer)| {
+                (
+                    *window,
+                    buffer.id,
+                    buffer.planes.is_some(),
+                    buffer.size,
+                    buffer.crop,
+                    buffer.logical,
+                )
+            })
         })
         .collect()
 }
 
 /// The GPU buffers sent so far: (id, commit).
+/// A frame for `window` that the test has not acknowledged with
+/// [`Fx::show`].
+fn unshown_frame(
+    shown: &std::collections::HashSet<u64>,
+    message: &FromFloor,
+    window: WindowId,
+) -> bool {
+    matches!(message, FromFloor::Frame { window: w, frame }
+        if *w == window && !shown.contains(&frame.generation))
+}
+
+/// A root-only frame's window and picture: the content of a window that is
+/// one surface.
+fn root_picture(message: &FromFloor) -> Option<(&WindowId, &Picture)> {
+    let FromFloor::Frame { window, frame } = message else {
+        return None;
+    };
+    if !frame.is_root_only() {
+        return None;
+    }
+    match &frame.parts[0].content {
+        SurfaceContent::Picture(picture) => Some((window, picture)),
+        _ => None,
+    }
+}
+
+/// A root-only frame's window and GPU buffer.
+fn root_buffer(message: &FromFloor) -> Option<(&WindowId, &GpuBuffer)> {
+    let FromFloor::Frame { window, frame } = message else {
+        return None;
+    };
+    if !frame.is_root_only() {
+        return None;
+    }
+    match &frame.parts[0].content {
+        SurfaceContent::Buffer(buffer) => Some((window, buffer)),
+        _ => None,
+    }
+}
+
 fn commits(fx: &Fx) -> Vec<(u64, u64)> {
     fx.log
         .iter()
-        .filter_map(|m| match m {
-            FromFloor::Buffer { buffer, .. } => Some((buffer.id, buffer.commit)),
-            _ => None,
-        })
+        .filter_map(|m| root_buffer(m).map(|(_, buffer)| (buffer.id, buffer.commit)))
         .collect()
 }
 
@@ -2950,14 +3000,15 @@ fn n51_a_gpu_buffer_is_sent_once_with_its_plane_and_released_when_live_says() {
         .client
         .attach_dmabuf(&qh, f.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
         .expect("dmabuf buffer");
-    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
-    let plane = fx.log.iter().find_map(|m| match m {
-        FromFloor::Buffer { buffer, .. } => buffer.planes.as_ref().and_then(|planes| {
-            planes
-                .first()
-                .map(|p| (p.format, p.modifier, p.offset, p.stride))
-        }),
-        _ => None,
+    fx.expect(|m| root_buffer(m).is_some().then_some(()));
+    let plane = fx.log.iter().find_map(|m| {
+        root_buffer(m).and_then(|(_, buffer)| {
+            buffer.planes.as_ref().and_then(|planes| {
+                planes
+                    .first()
+                    .map(|p| (p.format, p.modifier, p.offset, p.stride))
+            })
+        })
     });
     assert_eq!(plane, Some((ARGB, LINEAR, 0, 480 * 4)));
     let first = gpu_sent(&fx)[0];
@@ -3029,6 +3080,9 @@ fn n51b_gpu_hold_budget_defers_the_seventeenth_commit_until_release() {
     assert_eq!(commits(&fx).len(), MAX_HELD);
     assert!(fx.client.released.is_empty());
 
+    // Earlier root-only frames were counted above; the next one is
+    // the deferred commit.
+    fx.drop_frames(window);
     fx.server.send(ToFloor::Release { id, upto: 1 });
     let frame = fx.take_frame(window);
     let SurfaceContent::Buffer(deferred) = &frame.parts[0].content else {
@@ -3080,6 +3134,9 @@ fn n51c_explicit_sync_hold_budget_preserves_release_order() {
     let id = sent[0].0;
     assert_eq!(gpu.reached(release), 0);
 
+    // Earlier root-only frames were counted above; the next one is
+    // the deferred commit.
+    fx.drop_frames(window);
     fx.server.send(ToFloor::Release { id, upto: 1 });
     while gpu.reached(release) < 1 {
         fx.step();
@@ -3117,11 +3174,10 @@ fn n51d_multi_window_gpu_consumption_is_released_independently() {
         .expect("first dmabuf buffer");
     let first_buffer_id = wayland_client::Proxy::id(&first_buffer);
     let first_commit = loop {
-        if let Some(commit) = fx.log.iter().find_map(|message| match message {
-            FromFloor::Buffer { window, buffer, .. } if *window == first_window => {
-                Some((buffer.id, buffer.commit))
-            }
-            _ => None,
+        if let Some(commit) = fx.log.iter().find_map(|message| {
+            root_buffer(message)
+                .filter(|(window, _)| **window == first_window)
+                .map(|(_, buffer)| (buffer.id, buffer.commit))
         }) {
             break commit;
         }
@@ -3143,11 +3199,10 @@ fn n51d_multi_window_gpu_consumption_is_released_independently() {
         .expect("second dmabuf buffer");
     let second_buffer_id = wayland_client::Proxy::id(&second_buffer);
     let second_commit = loop {
-        if let Some(commit) = fx.log.iter().find_map(|message| match message {
-            FromFloor::Buffer { window, buffer, .. } if *window == second_window => {
-                Some((buffer.id, buffer.commit))
-            }
-            _ => None,
+        if let Some(commit) = fx.log.iter().find_map(|message| {
+            root_buffer(message)
+                .filter(|(window, _)| **window == second_window)
+                .map(|(_, buffer)| (buffer.id, buffer.commit))
         }) {
             break commit;
         }
@@ -3196,7 +3251,7 @@ fn n53_a_destroyed_gpu_buffer_is_forgotten() {
         .client
         .attach_dmabuf(&qh, f.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
         .expect("dmabuf buffer");
-    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
+    fx.expect(|m| root_buffer(m).is_some().then_some(()));
     let id = gpu_sent(&fx)[0].1;
     buffer.destroy();
     let forgot = fx.expect(|m| match m {
@@ -3216,7 +3271,7 @@ fn n54_after_lives_device_is_made_again_planes_are_sent_again() {
         .client
         .attach_dmabuf(&qh, f.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
         .expect("dmabuf buffer");
-    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
+    fx.expect(|m| root_buffer(m).is_some().then_some(()));
     // Live made its device again: it offers again and asks for the window.
     fx.server.send(ToFloor::Dmabuf {
         render_node: RENDER_DEV,
@@ -3367,7 +3422,7 @@ fn n57_a_commit_waits_for_its_acquire_point() {
     assert!(gpu_sent(&fx).is_empty(), "nothing before the point");
     gpu.syncobj_timeline_signal(&[handle], &[1])
         .expect("signal");
-    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
+    fx.expect(|m| root_buffer(m).is_some().then_some(()));
     assert_eq!(gpu.reached(handle), 1, "the release point waits");
 }
 
@@ -3381,7 +3436,7 @@ fn n58_live_giving_a_buffer_back_signals_its_release_point() {
     let buffer = commit_synced(&mut fx, &timeline, &plane);
     gpu.syncobj_timeline_signal(&[handle], &[1])
         .expect("signal");
-    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
+    fx.expect(|m| root_buffer(m).is_some().then_some(()));
     let (id, upto) = commits(&fx)[0];
     for _ in 0..5 {
         fx.step();
@@ -3543,7 +3598,7 @@ fn n63_a_buffer_live_gave_back_is_not_sent_again() {
         .client
         .attach_dmabuf(&qh, f.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
         .expect("dmabuf buffer");
-    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
+    fx.expect(|m| root_buffer(m).is_some().then_some(()));
     let (id, upto) = commits(&fx)[0];
     // Live made its device again: it gave back what it showed and asks.
     fx.server.send(ToFloor::Release { id, upto });
@@ -3575,7 +3630,7 @@ fn n64_a_held_release_point_still_comes_after_the_render_node_is_opened_again() 
     timeline.destroy();
     gpu.syncobj_timeline_signal(&[handle], &[1])
         .expect("signal");
-    fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
+    fx.expect(|m| root_buffer(m).is_some().then_some(()));
     let (id, upto) = commits(&fx)[0];
     // Another client imports a timeline and goes: the render node is
     // opened again (within a second).
@@ -4347,18 +4402,17 @@ fn n82_layer_popup_is_configured_and_emitted_with_its_layer() {
         FromFloor::Layer { window, .. } => Some(*window),
         _ => None,
     });
-    let picture = fx.expect(|message| match message {
-        FromFloor::Picture {
-            window: candidate,
-            picture,
-            ..
-        } if *candidate == window => Some(picture.clone()),
-        _ => None,
+    let picture = fx.expect(|message| {
+        root_picture(message)
+            .filter(|(candidate, _)| **candidate == window)
+            .map(|(_, picture)| picture.clone())
     });
     fx.server.send(ToFloor::FrameDone {
         window,
         picture: Some(picture),
     });
+    // That root-only frame is acknowledged: only later frames are taken.
+    fx.log.retain(|message| root_picture(message).is_none());
     let qh = fx.queue.handle();
     assert!(fx.client.create_popup(&qh, (80, 40), (12, 8)));
     fx.until(|client| client.popup_configured);

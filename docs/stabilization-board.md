@@ -76,7 +76,7 @@ only re-recorded counts, hashes or evidence in docs.
 
 | ID | Priority / state | Finding | Fix |
 |---|---|---|---|
-| A01 | P0 · Open | Three content messages (`Picture`, `Buffer`, `Frame`) and three acknowledgements (`FrameDone`, `Release`, `SurfaceFrameDone`) coexist. Live's `Store::set_frame` turns a root-only frame back into the legacy path. R02, R03 and R06 were caused by the paths drifting apart. | Floor emits only `Frame`; Live handles only `Frame` and returns only `SurfaceFrameDone`; delete the legacy variants and their state. |
+| A01 | P0 · In progress | Three content messages (`Picture`, `Buffer`, `Frame`) and three acknowledgements (`FrameDone`, `Release`, `SurfaceFrameDone`) coexist. Live's `Store::set_frame` turns a root-only frame back into the legacy path. R02, R03 and R06 were caused by the paths drifting apart. | Floor emits only `Frame`; Live handles only `Frame` and returns only `SurfaceFrameDone`; delete the legacy variants and their state. |
 | A02 | P1 · Open | Withholding a stale texture returns `None` from `Pictures::picture`, which the host draws as the placeholder. For an SHM window after a geometry-only commit this lasts until the client sends a new buffer (the SHM crop path is not done), which can itself look like the reported flicker. | The SHM full-source cache (Codex's next slice) so a current picture can always be derived; until then prefer the last good content over the placeholder. |
 | A03 | P1 · Verified locally | A tree of only SHM parts is composed on the CPU on the UI thread: every cached part's pixels are cloned each frame, a root-sized buffer is allocated and every part is blended, whatever changed. Likely contributes to the reported low frame rate. | With a GPU present, compose every multi-part tree on the GPU (per-part textures with damaged uploads already exist); keep the CPU path only for hosts without a GPU. Done: `Pictures::picture` sends every tree to `compose_gpu_frame` when a GPU is attached; changed areas of SHM parts are uploaded into retained per-part textures, SHM-only frames go back to the Floor as soon as they are uploaded, and the GPU path no longer clones the CPU part copies or the whole part cache each frame. N89 fails on the old routing. Frame time on the seat is not measured yet. |
 | A04 | P1 · Open | `state.rs` is about 6,800 lines with one 3,500-line `impl ServerState`; `pictures.rs` is about 3,200. Functions of 170 to 300 lines: `emit_surface_frame`, `session_host::run`, `nested::handle`. | Mechanical moves into modules (geometry and snapshots, leases, frame delivery, presentation, popups, layers), kept separate from behaviour changes. |
@@ -94,7 +94,27 @@ only re-recorded counts, hashes or evidence in docs.
 1. Small audit fixes: A05 to A10. Done.
 2. A03: GPU composition for every tree when a GPU is present. Done.
 3. A12: stop withholding SHM windows on control frames. Done.
-4. A01: retire the legacy messages.
+4. A01: retire the legacy messages, in three slices.
+   - **Invariant:** one content message (`FromFloor::Frame`) and one
+     return path; ownership is reclaimed by lease identity (picture lend
+     number, GPU buffer id and commit), which the Floor already does.
+   - **A01a:** the Floor sends every content update as a `Frame` (a
+     single surface is a root-only frame); `FromFloor::Picture` and
+     `FromFloor::Buffer` are deleted, with their arms in Live. Live's
+     `Store::set_frame` already routes a root-only frame into the same
+     storage, after validating it. Done: the Floor builds every content
+     message through `send_root_frame` or `emit_surface_frame`; the server
+     tests read root-only frames through `root_picture`/`root_buffer`, and
+     `take_frame` skips frames already acknowledged with `show`.
+   - **A01b:** one return message replaces `ToFloor::FrameDone`,
+     `ToFloor::Release` and `ToFloor::SurfaceFrameDone`: the returned
+     leases of one window, whatever their kind.
+   - **A01c:** Live stores root-only frames as frames, so the separate
+     `fresh`/`gpu` maps and their acknowledgement code go.
+   - Tests: the server and nested suites run unchanged in meaning; their
+     helpers read frames. Hostile cases: a malformed root-only frame is
+     returned whole (validation), a stale return cannot release another
+     window's lease (existing window-scoped release).
 5. A02 on top of A01, by one crop rule instead of Codex's proposed Floor
    source cache (decided December 10). A Floor-side full-buffer copy would
    double SHM memory per window and add a second crop implementation.

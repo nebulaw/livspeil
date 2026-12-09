@@ -4130,6 +4130,31 @@ impl ServerState {
         });
     }
 
+    /// Send the content of a window that is one surface: a root-only
+    /// complete frame, the one content message Live receives.
+    fn send_root_frame(
+        &mut self,
+        window: WindowId,
+        root: SurfacePartId,
+        generation: u64,
+        layout: SurfaceLayout,
+        content: SurfaceContent,
+    ) {
+        self.out.send(FromFloor::Frame {
+            window,
+            frame: SurfaceFrame {
+                generation,
+                root,
+                parts: vec![SurfacePart {
+                    id: root,
+                    offset: (0, 0),
+                    layout,
+                    content,
+                }],
+            },
+        });
+    }
+
     /// Allocate one identity for every content snapshot crossing the
     /// Floor-to-Live boundary. The counter is shared by legacy pictures,
     /// DMA-BUF commits and complete surface-tree frames so a delayed output
@@ -4537,11 +4562,19 @@ impl ServerState {
                     part,
                     picture.pixels.len(),
                 );
-                self.out.send(FromFloor::Picture {
+                let generation = if generation == 0 {
+                    self.next_content_generation()
+                } else {
+                    generation
+                };
+                let layout = layout_of(&self.windows[index].content);
+                self.send_root_frame(
                     window,
+                    part,
                     generation,
-                    picture,
-                });
+                    layout,
+                    SurfaceContent::Picture(picture),
+                );
             }
         }
     }
@@ -4638,14 +4671,19 @@ impl ServerState {
         let Some((gpu, offset)) = self.gpu_buffer(surface, buffer, id, commit) else {
             return false;
         };
-        if let Some(w) = self.windows.iter_mut().find(|w| w.id == window) {
-            w.offset = offset;
-        }
-        self.out.send(FromFloor::Buffer {
+        let Some(index) = self.windows.iter().position(|w| w.id == window) else {
+            return false;
+        };
+        self.windows[index].offset = offset;
+        let layout = layout_of(&self.windows[index].content);
+        let root = self.surface_part_id(surface);
+        self.send_root_frame(
             window,
+            root,
             generation,
-            buffer: gpu,
-        });
+            layout,
+            SurfaceContent::Buffer(gpu),
+        );
         let presentation = self.take_presentation_callbacks(&[(surface.clone(), (0, 0))]);
         self.queue_presentation_callbacks(window, generation, presentation);
         true
@@ -5160,11 +5198,14 @@ impl ServerState {
             self.windows[index].content.generation = generation;
             let presentation = self.take_presentation_callbacks(&[(surface.clone(), (0, 0))]);
             self.queue_presentation_callbacks(id, generation, presentation);
-            self.out.send(FromFloor::Picture {
-                window: id,
+            let layout = layout_of(&self.windows[index].content);
+            self.send_root_frame(
+                id,
+                part,
                 generation,
-                picture,
-            });
+                layout,
+                SurfaceContent::Picture(picture),
+            );
         }
     }
 
