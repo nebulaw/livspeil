@@ -1258,6 +1258,38 @@ fn n02b_i_large_negative_subsurface_geometry_is_preserved() {
 }
 
 #[test]
+fn n02b_v_a_tiny_root_keeps_a_large_child_in_logical_geometry() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (8, 6))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (640, 400), 220);
+
+    // A root may be almost empty while a child carries the visible content.
+    // The child must remain in the complete frame instead of being clipped
+    // away or causing root-sized normalization to underflow.
+    fx.client.draw_scaled(&qh, (1, 1), 1, None);
+    fx.show(window, 1);
+    let frame = fx.take_frame(window);
+    assert_eq!(frame.parts.len(), 2);
+    assert_eq!(frame.parts[0].offset, (0, 0));
+    assert_eq!(frame.parts[0].layout.logical, (1, 1));
+    assert_eq!(frame.parts[1].offset, (8, 6));
+    assert_eq!(frame.parts[1].layout.logical, (640, 400));
+    assert!(
+        frame
+            .parts
+            .iter()
+            .all(|part| matches!(part.content, SurfaceContent::Picture(_)))
+    );
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+#[test]
 fn n02b_j_destroyed_subsurface_can_leave_a_held_frame() {
     let mut fx = fx();
     let window = fx.opened();
