@@ -785,6 +785,7 @@ impl Render for DesktopView {
                         o.rect.width,
                         o.rect.height,
                     ))
+                    .hit_test(o.layer.hit_testable())
                     .child(content),
             );
         }
