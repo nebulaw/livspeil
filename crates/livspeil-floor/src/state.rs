@@ -44,7 +44,7 @@ use smithay::{
         buffer::BufferHandler,
         compositor::{CompositorClientState, CompositorHandler, CompositorState, get_parent},
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
-        output::OutputHandler,
+        output::{OutputHandler, OutputManagerState},
         selection::{
             SelectionHandler,
             data_device::{
@@ -134,6 +134,8 @@ pub struct FloorState {
 
     pub seat: Seat<FloorState>,
     pub output: Output,
+    /// Kept alive: it owns the `zxdg_output_manager_v1` global.
+    _output_manager: OutputManagerState,
 
     /// Bottom to top.
     pub windows: Vec<FloorWindow>,
@@ -181,6 +183,7 @@ impl FloorState {
                 model: "Floor".into(),
             },
         );
+        let output_manager = OutputManagerState::new_with_xdg_output::<FloorState>(dh);
         let mode = OutputMode {
             size: output_size.into(),
             refresh: 60_000,
@@ -210,6 +213,7 @@ impl FloorState {
             popup_grab: None,
             seat,
             output,
+            _output_manager: output_manager,
             windows: Vec::new(),
             pointer: (0.0, 0.0),
             hover: None,

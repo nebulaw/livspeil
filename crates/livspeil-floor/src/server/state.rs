@@ -94,7 +94,7 @@ use smithay::{
         fractional_scale::{
             FractionalScaleHandler, FractionalScaleManagerState, with_fractional_scale,
         },
-        output::OutputHandler,
+        output::{OutputHandler, OutputManagerState},
         pointer_constraints::{
             PointerConstraint, PointerConstraintsHandler, PointerConstraintsState,
             with_pointer_constraint,
@@ -1038,6 +1038,8 @@ pub(crate) struct ServerState {
     seat_state: SeatState<ServerState>,
     seat: Seat<ServerState>,
     output: Output,
+    /// Kept alive: it owns the `zxdg_output_manager_v1` global.
+    _output_manager: OutputManagerState,
     /// Live's scale: pixels per logical pixel.
     scale: f64,
     /// Kept alive: they own their globals.
@@ -1750,6 +1752,7 @@ impl ServerState {
                 model: "Live".into(),
             },
         );
+        let output_manager = OutputManagerState::new_with_xdg_output::<ServerState>(dh);
         output.create_global::<ServerState>(dh);
         let mut state = ServerState {
             dh: dh.clone(),
@@ -1763,6 +1766,7 @@ impl ServerState {
             seat_state,
             seat,
             output,
+            _output_manager: output_manager,
             scale: 1.0,
             _fractional: FractionalScaleManagerState::new::<ServerState>(dh),
             _viewporter: ViewporterState::new::<ServerState>(dh),
