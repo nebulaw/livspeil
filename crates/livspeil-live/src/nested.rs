@@ -54,6 +54,7 @@ use livspeil_ui_theme::Theme;
 
 use crate::client::{Client, ClientEvent, Configure, Outbox};
 use crate::frame::TITLE_BAR;
+use crate::launcher::command_for_log;
 use crate::live::Live;
 
 pub use crate::pictures::{Counts, Pictures, Store};
@@ -117,7 +118,7 @@ impl LaunchGate {
         let mut children = children;
         for argv in pending {
             if let Err(error) = children.spawn_args_with_display(&argv, &socket, display) {
-                tracing::warn!(command = ?argv, %error, "cannot start queued client");
+                tracing::warn!(command = %command_for_log(&argv), %error, "cannot start queued client");
             }
         }
     }

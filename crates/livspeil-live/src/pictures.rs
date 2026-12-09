@@ -49,6 +49,7 @@ use livspeil_ui_host_winit::{
 };
 use livspeil_ui_render::GpuTimer;
 
+use crate::launcher::bounded_log_text;
 use crate::nested::{Children, LaunchGate};
 
 struct FrameComposer {
@@ -495,7 +496,7 @@ impl Store {
         if let Some((commands, socket, mut children)) = self.start.take() {
             for cmd in commands {
                 if let Err(e) = children.spawn_with_display(&cmd, &socket, display) {
-                    tracing::warn!(command = ?cmd, error = %e, "cannot start client");
+                    tracing::warn!(command = %bounded_log_text(&cmd), error = %e, "cannot start client");
                 }
             }
         }
