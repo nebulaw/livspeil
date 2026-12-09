@@ -402,6 +402,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N86 | A client starts a drag with a committed icon offset, then drops it | The icon is emitted above client surfaces at pointer plus `wl_surface.offset`, remains pointer-transparent, and closes exactly once on drop |
 | N87 | A client destroys its drag source while the pointer button remains held | The icon is removed through the same idempotent teardown path without a stale detached surface |
 | N88 | A physical-session pause occurs during a client drag | The DnD grab is withdrawn and the icon is removed without retaining content across the pause boundary |
+| N89 | On this machine's GPU: an SHM root with an SHM child at (24,18), then a child-only update (`n89_with_a_gpu_a_shared_memory_tree_is_composed_on_the_gpu`) | Both trees are composed on the GPU and none on the CPU; readback finds the child's new grey and the root pixel unchanged |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

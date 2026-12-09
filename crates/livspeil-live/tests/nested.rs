@@ -1185,6 +1185,90 @@ fn n39_fractional_scale_keeps_gpu_tree_pixels_in_logical_coordinates() {
     }
 }
 
+/// With a GPU, a tree of shared-memory parts is composed on the GPU from
+/// retained per-part textures, never blended on the CPU; a child-only
+/// update keeps the root's pixels.
+#[test]
+fn n89_with_a_gpu_a_shared_memory_tree_is_composed_on_the_gpu() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    const ROOT: (u32, u32) = (480, 300);
+    const CHILD: (u32, u32) = (32, 20);
+    const CHILD_OFFSET: (u32, u32) = (24, 18);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("shm-tree");
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let qh = fx.clients[i].queue.handle();
+    let child = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (CHILD_OFFSET.0 as i32, CHILD_OFFSET.1 as i32))
+        .expect("subcompositor");
+    let compose = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let before = fx.nested.store().borrow().counts().gpu_compositions;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut composed = None;
+        while fx.nested.store().borrow().counts().gpu_compositions <= before {
+            assert!(Instant::now() < deadline, "the tree was not composed");
+            composed = frame(fx, pictures).or(composed);
+        }
+        composed.expect("composed surface texture")
+    };
+    let centre = (CHILD_OFFSET.0 + CHILD.0 / 2, CHILD_OFFSET.1 + CHILD.1 / 2);
+
+    fx.clients[i]
+        .client
+        .draw_subsurface(&child, &qh, CHILD, 220);
+    let output = compose(&mut fx, &mut pictures);
+    let root_pixel = read_surface_pixel(&device, &queue, &output.view, ROOT, 8, 8);
+    assert_eq!(
+        read_surface_pixel(&device, &queue, &output.view, ROOT, centre.0, centre.1),
+        [220, 220, 220, 255]
+    );
+
+    fx.clients[i]
+        .client
+        .draw_subsurface(&child, &qh, CHILD, 140);
+    let output = compose(&mut fx, &mut pictures);
+    assert_eq!(
+        read_surface_pixel(&device, &queue, &output.view, ROOT, centre.0, centre.1),
+        [140, 140, 140, 255]
+    );
+    assert_eq!(
+        read_surface_pixel(&device, &queue, &output.view, ROOT, 8, 8),
+        root_pixel,
+        "the retained root changed with a child-only update"
+    );
+    assert_eq!(
+        fx.nested.store().borrow().counts().shm_compositions,
+        0,
+        "a shared-memory tree was blended on the CPU although a GPU was there"
+    );
+}
+
 fn fill_dmabuf(bo: &mut gbm::BufferObject<()>, size: (u32, u32), bgra: [u8; 4]) {
     bo.map_mut(0, 0, size.0, size.1, |map| {
         let stride = map.stride() as usize;
