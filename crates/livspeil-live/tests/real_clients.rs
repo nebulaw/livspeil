@@ -222,6 +222,7 @@ impl Fx {
         let live = Live::new(Rect::new(0.0, 0.0, W, H));
         let m = mount(&mut app, &env, live, 0.0);
         let mut h = TestHost::new(app, ViewSize::new(W, H));
+        h.app.set_scale_factor(scale as f32);
         h.run_until_idle(1000);
         let options = ServerOptions {
             output: (1200, 800),
