@@ -100,8 +100,10 @@ checked output geometry and exclusive zones in Floor, and renders their
 detached content in Live's ordered background/bottom/top/overlay layers.
 Mapped exclusive top/overlay surfaces receive keyboard focus, on-demand surfaces can be selected through
 the typed focus boundary, and the previous focus is restored on unmap. The
-default nested and session hosts keep `ServerOptions::layer_shell` disabled
-until layer popups, pause/resume, and toolkit acceptance are complete. It is
+session host's pause boundary withdraws focus/grabs, drains waiting content
+leases, and requests fresh content on resume. The default nested and session
+hosts keep `ServerOptions::layer_shell` disabled until physical VT and toolkit
+acceptance are complete. It is
 therefore not listed in the default globals block below.
 
 Multi-plane buffers and buffer transforms are not served; cross-client drag-and-drop is
@@ -157,7 +159,7 @@ draws, not seen here yet):
 | --- | --- | --- | --- |
 | Subsurface pictures (`wl_subsurface`) | Partial: Floor/Live surface frames exist with headless lifecycle tests; GPU-root, retained-buffer and composition defects remain (board R01–R12) | Foot, Alacritty and vkcube startup/cleanup probes pass; they do not establish correct browser pixels, video or frame rate | Firefox, video players' hardware paths, GTK 4 graphics offload |
 | Popups (`xdg_popup`) | Configured, tracked under the parent toplevel, emitted in surface frames, and given serial/client-validated compositor grabs; output-aware flip/slide/resize placement is applied from the client's constraint adjustment | Popup content still needs toolkit and physical-seat acceptance, especially nested menus and clipping at output edges | GTK/Qt/browser menus, nested menus, grabs, keyboard dismissal and edge constraints. X11 menus use override-redirect overlays |
-| Layer-shell (`zwlr_layer_shell_v1`) | Opt-in basic non-popup path: checked output arrangement, exclusive-zone work area, configure/ack/commit mapping, detached Floor/Live ownership, ordered rendering and close teardown; default hosts do not advertise it | Keyboard-interactive focus, layer popups, pause/resume and toolkit acceptance are still open | Panels, wallpapers, docks, notifications and desktop shells |
+| Layer-shell (`zwlr_layer_shell_v1`) | Opt-in path: checked output arrangement, exclusive-zone work area, configure/ack/commit mapping, detached Floor/Live ownership, ordered rendering, keyboard focus, layer-parented XDG popups, and pause-aware lease draining; default hosts do not advertise it | Physical VT/session and toolkit acceptance remain open | Panels, wallpapers, docks, notifications and desktop shells |
 | Input methods (`zwp_text_input_v3`) | Not advertised; implementation boundary is documented in [`floor-protocol-extensions.md`](decisions/floor-protocol-extensions.md) | No IME: Chinese, Japanese, Korean input | GTK, Qt, Firefox |
 | Drag and drop between apps | Protocol path served by Smithay's data-device and DnD grabs; toolkit/physical acceptance open | Dropping files or text from one app on another still needs end-to-end acceptance, and client drag icons are not rendered by Live yet | All |
 | Presentation timing (`wp_presentation`) | Not advertised in either mode; internal content-generation attribution is implemented and gated on adversarial/physical acceptance | Clients use their own frame timing; session DRM vblank statistics remain available to Livspeil | Video players, games |

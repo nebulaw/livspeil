@@ -11,8 +11,9 @@ This decision describes how Livspeil should add layer-shell, text-input/IME,
 and drag-icon support without weakening the existing Floor/Live ownership
 model. The layer-shell path is now implemented behind
 `ServerOptions::layer_shell`; exclusive top/overlay focus, typed on-demand
-focus, and layer-parented XDG popups are covered by the Floor protocol
-fixture, while pause/resume and toolkit acceptance remain open. Text-input/IME
+focus, layer-parented XDG popups, and the protocol pause/resume boundary are
+covered by the Floor fixture, while physical-session and toolkit acceptance
+remain open. Text-input/IME
 and DnD-icon support are still design-only. The current advertised-global
 matrix remains the source of truth in [`desktop-protocols.md`](../desktop-protocols.md).
 
@@ -68,7 +69,7 @@ shared content ledger, sends detached placement through `FromFloor::Layer`,
 and Live renders it through an ordered overlay layer. Layer-parented XDG
 popups use the same bounded popup manager, geometry, frame generation, and
 ownership ledger as ordinary desktop menus. The capability remains opt-in
-because pause/resume and toolkit acceptance are not yet complete.
+because physical-session and toolkit acceptance are not yet complete.
 Layer arrangement is an output transaction, not a side effect of a client
 commit:
 
@@ -83,6 +84,13 @@ commit:
 - reject malformed output references, impossible anchors, non-finite
   geometry, and over-budget surface trees without entering the rendering
   ledger.
+
+The session host sends `ToFloor::Pause` before a VT handoff and
+`ToFloor::Resume` after activation. Pause withdraws effective keyboard focus,
+pointer focus, constraints, and popup grabs without disconnecting clients;
+`Pictures` returns waiting SHM/DMA-BUF/tree leases immediately. Resume keeps
+the client identities and requests fresh content before the next physical
+frame. Physical VT handoff and real-toolkit acceptance remain separate gates.
 
 Floor keeps the effective keyboard target separate from Live's desired desktop
 focus: mapped exclusive top/overlay layers preempt it, an on-demand layer may
