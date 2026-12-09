@@ -616,6 +616,7 @@ build: `cargo run --release -p livspeil-live` (M28 to M44:
 | M50 | While the game holds the pointer, switch to another window of the outer desktop (its own keys), come back | The pointer is free as soon as Live loses the focus; clicking back in, the game takes it again |
 | M51 | A game or video player goes fullscreen (F11 or its own button), then leaves; then mod+Shift+F on any window | Edge to edge over the whole Live window, strip and frame gone, no bounce; it comes back where it was; the key does the same |
 | M52 | `make nested SPAWN=xterm` (or `xeyes`, any X11 app; Minecraft's launcher later) | It opens as a Live window with its title, takes typing and the pointer, resizes and closes from Live's frame; its menus and tooltips open at their place |  |
+| M53 | Firefox/GTK/Qt browser-like client: tiled and floating pointer landmarks, context menu, focus switch to Alacritty and back, rapid resize, fullscreen and repeated fractional-scale changes | Pointer coordinates and popup menus stay aligned; no focus/resize flicker, blank or cropped intermediate content; after scaling the picture remains sharp and frame pacing stays stable | Requires a client with nonzero `xdg_surface.set_window_geometry`; record wire log, output scale, backend, GPU/import counters and exact revision. A temporary flicker reduction with blurry output is a failure |
 
 Follow-up to the notes above (2026-12-03):
 
