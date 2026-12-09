@@ -977,6 +977,13 @@ impl Store {
 
     /// Whether a complete surface-tree frame is pending or has retained
     /// shared-memory composition state for `window`.
+    /// Drop the CPU copies of a window's parts: the GPU compositor keeps
+    /// its own per-part textures.
+    pub(crate) fn forget_cpu_parts(&mut self, window: WindowId) {
+        self.frame_parts.remove(&window);
+        self.frame_layouts.remove(&window);
+    }
+
     pub(crate) fn has_surface_frame_state(&self, window: WindowId) -> bool {
         self.tree_windows.contains(&window)
             || self.frames.contains_key(&window)
@@ -1916,7 +1923,8 @@ impl Pictures {
             .iter()
             .find(|part| part.id == frame.root)
             .ok_or(CompositionError::InvalidFrame)?;
-        let previous = self.cached_parts.clone();
+        // Retained parts are read from `cached_parts`, which nothing below
+        // changes until the frame is complete.
         let mut next = HashMap::with_capacity(frame.parts.len());
         let root_cached = match &root.content {
             SurfaceContent::Picture(picture) => CachedPart::Shm {
@@ -1937,7 +1945,8 @@ impl Pictures {
                 }
             }
             SurfaceContent::Keep => apply_layout(
-                *previous
+                *self
+                    .cached_parts
                     .get(&(window, root.id))
                     .ok_or(CompositionError::MissingPart)?,
                 root.layout,
@@ -1949,21 +1958,12 @@ impl Pictures {
         }
         let mut layers = Vec::with_capacity(frame.parts.len());
         let mut sampled = HashSet::new();
-        let mut shm_parts = self
-            .store
-            .borrow()
-            .frame_parts
-            .get(&window)
-            .cloned()
-            .unwrap_or_default();
-        let mut shm_layouts = HashMap::new();
         for part in &frame.parts {
             let cached = match &part.content {
                 SurfaceContent::Picture(picture) => {
                     let _ = self
                         .upload_part(window, part.id, picture)
                         .ok_or(CompositionError::UploadUnavailable)?;
-                    shm_parts.insert(part.id, picture.clone());
                     CachedPart::Shm {
                         size: (picture.width, picture.height),
                         logical: picture.logical,
@@ -1971,7 +1971,6 @@ impl Pictures {
                     }
                 }
                 SurfaceContent::Buffer(buffer) => {
-                    shm_parts.remove(&part.id);
                     let id = self
                         .ensure_imported(window, buffer)
                         .ok_or(CompositionError::ImportUnavailable)?;
@@ -2004,7 +2003,8 @@ impl Pictures {
                     .ok_or(CompositionError::SnapshotUnavailable)?
                 }
                 SurfaceContent::Keep => apply_layout(
-                    *previous
+                    *self
+                        .cached_parts
                         .get(&(window, part.id))
                         .ok_or(CompositionError::MissingPart)?,
                     part.layout,
@@ -2020,18 +2020,6 @@ impl Pictures {
             let y = f64::from(part.offset.1) * f64::from(target_size.1) / f64::from(logical.1);
             let part_logical = cached_part_geometry(cached).1;
             let (width, height) = composed_size(part_logical, target_size, logical);
-            if matches!(cached, CachedPart::Shm { .. }) {
-                shm_layouts.insert(
-                    part.id,
-                    PartLayout {
-                        x: x.round() as i64,
-                        y: y.round() as i64,
-                        width,
-                        height,
-                        opaque: cached_part_geometry(cached).2,
-                    },
-                );
-            }
             layers.push(GpuLayer {
                 source,
                 rect: [
@@ -2061,14 +2049,9 @@ impl Pictures {
             .as_mut()
             .ok_or(CompositionError::ComposerUnavailable)?;
         let gpu_time = composer.render(&device, &queue, &target_texture, &layers);
-        shm_parts.retain(|id, _| matches!(next.get(&(window, *id)), Some(CachedPart::Shm { .. })));
-        shm_layouts
-            .retain(|id, _| matches!(next.get(&(window, *id)), Some(CachedPart::Shm { .. })));
-        {
-            let mut store = self.store.borrow_mut();
-            store.frame_parts.insert(window, shm_parts);
-            store.frame_layouts.insert(window, shm_layouts);
-        }
+        // The per-part textures are the retained state now; CPU copies are
+        // kept only by the compositor for hosts without a GPU.
+        self.store.borrow_mut().forget_cpu_parts(window);
         self.cached_parts
             .retain(|(cached_window, _), _| *cached_window != window);
         self.cached_parts.extend(next);
@@ -2928,7 +2911,11 @@ impl SurfaceSource for Pictures {
                 }
                 control_frame = Some(frame);
                 None
-            } else if self.frame_requires_gpu(window, &frame) {
+            } else if self.gpu.is_some() || self.frame_requires_gpu(window, &frame) {
+                // With a GPU every tree is composed there: shared-memory
+                // parts are uploaded where they changed into retained
+                // per-part textures, nothing is blended on the CPU.
+                let samples_client_buffers = self.frame_requires_gpu(window, &frame);
                 let started = Instant::now();
                 match self.compose_gpu_frame(window, &frame) {
                     Ok(()) => {
@@ -2945,7 +2932,13 @@ impl SurfaceSource for Pictures {
                         self.log_composition_failure(window, frame.generation, "gpu", error);
                     }
                 }
-                self.store.borrow().shown_frame_after_gpu(window, frame);
+                if samples_client_buffers {
+                    self.store.borrow().shown_frame_after_gpu(window, frame);
+                } else {
+                    // `write_texture` copied the pictures already: they can
+                    // go back to their clients now.
+                    self.store.borrow().shown_frame(window, frame);
+                }
                 None
             } else {
                 let started = Instant::now();
