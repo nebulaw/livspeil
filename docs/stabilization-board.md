@@ -18,6 +18,87 @@ not Firefox-specific requirements. The available session log records a
 explain the symptoms. No frame-time measurement or video trace is available
 yet. A code defect below is not automatically the cause of every symptom.
 
+## December 10 handoff: goal, audit and next slices
+
+This section is read first. Everything below it is the history of the
+December 5 to 9 work and stays as the evidence record.
+
+### Goal
+
+Finish stabilization: every P0 and P1 item on this board is either
+verified locally with a focused regression test or explicitly deferred with
+a reason, and the owner has accepted the browser cluster (V06) on the real
+seat. New protocols and features wait until then. "Finished" means:
+
+- one content path from Floor to Live (complete `SurfaceFrame`s only), one
+  acknowledgement path, and no legacy message kept for compatibility;
+- no full-window CPU work per frame on the UI thread when a GPU is present;
+- no file in the Floor or Live server code above about 1,500 lines, with
+  geometry, leases, frame delivery and presentation in their own modules;
+- the audit items below closed;
+- `make check` passes and `reuse lint` is installed and passes;
+- the owner's seat run of Firefox, a GTK app and a video client shows no
+  pointer offset, no flicker on focus or resize, working context menus and
+  correct fullscreen transitions.
+
+### State at handoff
+
+Codex (Luna 5.6) worked on `main` from December 6 to 9 (464 commits after
+`e1d4b98`, about 22,000 added lines in 79 files) and stopped at `ddf2e68`
+with a clean tree. Its own summary, kept here in short:
+
+- Stabilized: nonzero `set_window_geometry` for pointer input, child and
+  popup offsets; complete surface-tree frames with generation-aware
+  acknowledgements, exact buffer leases, bounded GPU hold budgets,
+  disconnect reclamation and direct-scanout admission; stale textures and
+  stale crops are withheld during geometry changes (`4ea6c27`, `2c08a13`)
+  and retained GPU crops are reprojected (`9b099e9`); structured tracing,
+  composition counters and presentation-identity tracing; pause and resume,
+  cursor-plane retirement, private XWayland sequencing; durable release
+  installation and rollback.
+- Not proven: physical context menus, focus flicker, fullscreen
+  transitions, VT recovery, AMD and Intel GPUs, hardware-decoded video.
+- Its proposed next slice: a bounded Floor-owned full-buffer SHM source
+  cache, so a geometry-only commit of an SHM window derives a new cropped
+  picture instead of being withheld.
+
+The local gate passed at `0bbcab4` (1,737 tests, 11 ignored real-app
+probes; `cargo deny` clean; `reuse` not installed, so not run).
+
+### Audit of the December 6 to 9 work
+
+An independent read of the range found the architecture and the
+adversarial thinking sound (the surface-tree contract, the fail-closed
+frame validator, the release store's crash safety, the GPU interop SAFETY
+comments), and the execution too wide: features were added while P0 items
+stayed open, the legacy paths were never retired, and about 110 commits
+only re-recorded counts, hashes or evidence in docs.
+
+| ID | Priority / state | Finding | Fix |
+|---|---|---|---|
+| A01 | P0 · Open | Three content messages (`Picture`, `Buffer`, `Frame`) and three acknowledgements (`FrameDone`, `Release`, `SurfaceFrameDone`) coexist. Live's `Store::set_frame` turns a root-only frame back into the legacy path. R02, R03 and R06 were caused by the paths drifting apart. | Floor emits only `Frame`; Live handles only `Frame` and returns only `SurfaceFrameDone`; delete the legacy variants and their state. |
+| A02 | P1 · Open | Withholding a stale texture returns `None` from `Pictures::picture`, which the host draws as the placeholder. For an SHM window after a geometry-only commit this lasts until the client sends a new buffer (the SHM crop path is not done), which can itself look like the reported flicker. | The SHM full-source cache (Codex's next slice) so a current picture can always be derived; until then prefer the last good content over the placeholder. |
+| A03 | P1 · Open | A tree of only SHM parts is composed on the CPU on the UI thread: every cached part's pixels are cloned each frame, a root-sized buffer is allocated and every part is blended, whatever changed. Likely contributes to the reported low frame rate. | With a GPU present, compose every multi-part tree on the GPU (per-part textures with damaged uploads already exist); keep the CPU path only for hosts without a GPU. |
+| A04 | P1 · Open | `state.rs` is about 6,800 lines with one 3,500-line `impl ServerState`; `pictures.rs` is about 3,200. Functions of 170 to 300 lines: `emit_surface_frame`, `session_host::run`, `nested::handle`. | Mechanical moves into modules (geometry and snapshots, leases, frame delivery, presentation, popups, layers), kept separate from behaviour changes. |
+| A05 | P1 · Open | In `emit_surface_frame` a root GPU commit that cannot be described (`gpu_buffer` fails) releases the buffer but leaves it as dirty content, so the next flush releases it again or sends a buffer the client may already be drawing into. The child path does the same case differently (`release_gpu` on a commit never held, which does nothing). | One helper drops undeliverable GPU content: signal its release point, release the buffer once, clear the content. |
+| A06 | P2 · Open | The "keep the root" rule is written twice (`emit_surface_frame`, `surface_frame_has_capacity`). `tree_presented` is written for children but never read, through a `skip(1)` that is wrong once a child sorts below the root. | One method on the part state; remove the dead write. |
+| A07 | P2 · Open | `fs2` (last release 2018) was added for the release store's lock; the standard library has `File::lock` since Rust 1.89. | Use `std::fs::File::lock`, drop the dependency. |
+| A08 | P2 · Open | Private XWayland teardown kills an `Xwayland :N` that holds the lock or is its child, but does not check that the lock's owner is this process. | Act only when the lock names this process. |
+| A09 | P2 · Open | `surface_compose.wgsl` and `surface_compose_nv12.wgsl` have no SPDX header and no `REUSE.toml` entry; the gate cannot catch it without `reuse`. | Add the headers. |
+| A10 | P2 · Open | `session_host.rs` has a production `expect` (it cannot fire, but the rule bans it). | Bind the window in the match instead. |
+| A11 | P2 · Open | This board records 26 commit hashes and many test counts; each refresh was its own commit. | Record evidence once per slice, in the slice's own commit; no count-only or hash-only commits. |
+
+### Work order
+
+1. Small audit fixes: A05 to A10.
+2. A03: GPU composition for every tree when a GPU is present.
+3. A02 with Codex's slice: the Floor SHM full-source cache, with tests for
+   crop changes, buffer replacement, damage, teardown and budget exhaustion.
+4. A01: retire the legacy messages.
+5. A04: split the large files.
+6. Then the remaining P0 items (R02 to R06, T07) toward "verified locally",
+   and the owner's seat run (V06).
+
 ## Status and priorities
 
 - **Open / confirmed**: the source establishes a defect or missing capability.
@@ -85,14 +166,14 @@ bounded identifiers and counters: `session_epoch`,
 `shown_sequence` and `reason`. Do not log pixels, buffer contents or unbounded
 client strings.
 
-- **OBS-S01-01 — seat handoff:** log libseat pause/resume, seat-active state,
+- **OBS-S01-01 (seat handoff):** log libseat pause/resume, seat-active state,
   DRM operation and errno (including cursor-plane `EPERM`) once per
   `session_epoch`/`output_serial` transition; duplicate callbacks are counted,
   not emitted repeatedly.
-- **OBS-T03-01 — presentation attribution:** log the bounded identity chain
+- **OBS-T03-01 (presentation attribution):** log the bounded identity chain
   `commit_id → generation → submission_id → Shown(shown_sequence)` for each
   presented or discarded feedback record, with A/B arm and discard reason.
-- **OBS-T03-02 — review blockers:** count pause/stale-callback, `Keep`
+- **OBS-T03-02 (review blockers):** count pause/stale-callback, `Keep`
   identity, bounded-dedupe and render-failure outcomes by exact reason and
   generation; emit the first four per window, then powers of two, and retain
   the exact saturating counters in the summary.
