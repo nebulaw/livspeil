@@ -75,6 +75,7 @@ fn fx_with_xwayland(xwayland: bool) -> Fx {
         listen: false,
         xwayland,
         presentation: false,
+        layer_shell: false,
     };
     let nested = Nested::start(&h.app, m.live, options, || {}).expect("server");
     Fx {

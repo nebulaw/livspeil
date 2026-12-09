@@ -93,8 +93,16 @@ launches still wait for the picture source's GPU-ready boundary; they simply
 receive no `DISPLAY`.
 It never uses the outer desktop's X server.
 
-Layer-shell,
-multi-plane buffers and buffer transforms; cross-client drag-and-drop is
+Layer-shell is available as an explicit, opt-in capability for protocol
+fixtures and future hosts: the current bridge accepts non-popup
+`zwlr_layer_surface_v1` surfaces, computes checked output geometry and
+exclusive zones in Floor, and renders their detached content in Live's
+ordered background/bottom/top/overlay layers. The default nested and session
+hosts keep `ServerOptions::layer_shell` disabled until keyboard focus, layer
+popups, pause/resume, and toolkit acceptance are complete. It is therefore not
+listed in the default globals block below.
+
+Multi-plane buffers and buffer transforms are not served; cross-client drag-and-drop is
 handled by Smithay's data-device state and pointer grab path, with structured
 lifecycle diagnostics, but still needs toolkit and physical-seat acceptance;
 see "What apps
@@ -147,6 +155,7 @@ draws, not seen here yet):
 | --- | --- | --- | --- |
 | Subsurface pictures (`wl_subsurface`) | Partial: Floor/Live surface frames exist with headless lifecycle tests; GPU-root, retained-buffer and composition defects remain (board R01–R12) | Foot, Alacritty and vkcube startup/cleanup probes pass; they do not establish correct browser pixels, video or frame rate | Firefox, video players' hardware paths, GTK 4 graphics offload |
 | Popups (`xdg_popup`) | Configured, tracked under the parent toplevel, emitted in surface frames, and given serial/client-validated compositor grabs; output-aware flip/slide/resize placement is applied from the client's constraint adjustment | Popup content still needs toolkit and physical-seat acceptance, especially nested menus and clipping at output edges | GTK/Qt/browser menus, nested menus, grabs, keyboard dismissal and edge constraints. X11 menus use override-redirect overlays |
+| Layer-shell (`zwlr_layer_shell_v1`) | Opt-in basic non-popup path: checked output arrangement, exclusive-zone work area, configure/ack/commit mapping, detached Floor/Live ownership, ordered rendering and close teardown; default hosts do not advertise it | Keyboard-interactive focus, layer popups, pause/resume and toolkit acceptance are still open | Panels, wallpapers, docks, notifications and desktop shells |
 | Input methods (`zwp_text_input_v3`) | Not advertised; implementation boundary is documented in [`floor-protocol-extensions.md`](decisions/floor-protocol-extensions.md) | No IME: Chinese, Japanese, Korean input | GTK, Qt, Firefox |
 | Drag and drop between apps | Protocol path served by Smithay's data-device and DnD grabs; toolkit/physical acceptance open | Dropping files or text from one app on another still needs end-to-end acceptance, and client drag icons are not rendered by Live yet | All |
 | Presentation timing (`wp_presentation`) | Not advertised in either mode; internal content-generation attribution is implemented and gated on adversarial/physical acceptance | Clients use their own frame timing; session DRM vblank statistics remain available to Livspeil | Video players, games |

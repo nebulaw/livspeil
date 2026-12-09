@@ -5,13 +5,15 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Decision: Floor protocol extensions
 
-Status: **proposed implementation boundary**.
+Status: **implementation boundary; layer-shell basic path in progress**.
 
 This decision describes how Livspeil should add layer-shell, text-input/IME,
 and drag-icon support without weakening the existing Floor/Live ownership
-model. It is intentionally a design boundary, not a claim that these
-protocols are implemented. The current advertised-global matrix remains the
-source of truth in [`desktop-protocols.md`](../desktop-protocols.md).
+model. The basic non-popup layer-shell path is now implemented behind
+`ServerOptions::layer_shell`; keyboard-interactive focus, layer popups,
+pause/resume and toolkit acceptance remain open. Text-input/IME and DnD-icon
+support are still design-only. The current advertised-global matrix remains
+the source of truth in [`desktop-protocols.md`](../desktop-protocols.md).
 
 ## Invariants
 
@@ -60,6 +62,11 @@ the class must not create a second buffer or release protocol.
 
 Use Smithay's `WlrLayerShellState` and `WlrLayerShellHandler` for protocol
 validation, then adapt the resulting surface into the role-neutral record.
+Livspeil now has this first non-popup bridge: Floor owns the protocol object
+and shared content ledger, sends detached placement through `FromFloor::Layer`,
+and Live renders it through an ordered overlay layer. The capability remains
+opt-in because the focus, popup and pause/resume portions below are not yet
+complete.
 Layer arrangement is an output transaction, not a side effect of a client
 commit:
 

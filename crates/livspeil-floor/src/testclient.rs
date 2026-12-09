@@ -32,13 +32,16 @@ use smithay_client_toolkit::reexports::protocols::wp::{
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
-    delegate_compositor, delegate_output, delegate_registry, delegate_shm, delegate_xdg_popup,
-    delegate_xdg_shell, delegate_xdg_window,
+    delegate_compositor, delegate_layer, delegate_output, delegate_registry, delegate_shm,
+    delegate_xdg_popup, delegate_xdg_shell, delegate_xdg_window,
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     shell::{
         WaylandSurface,
+        wlr_layer::{
+            Anchor, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
+        },
         xdg::{
             XdgPositioner, XdgShell, XdgSurface,
             popup::{Popup, PopupConfigure, PopupHandler},
@@ -67,6 +70,34 @@ pub struct ClientConfig {
     pub decorations: bool,
     /// Draw XRGB buffers (no alpha) instead of ARGB.
     pub opaque: bool,
+}
+
+/// Configuration for [`LayerTestClient`].
+#[derive(Debug, Clone)]
+pub struct LayerClientConfig {
+    /// Namespace sent to `zwlr_layer_shell_v1.get_layer_surface`.
+    pub namespace: String,
+    /// Requested surface size. An anchored zero dimension is expanded by the
+    /// compositor during arrangement.
+    pub size: (u32, u32),
+    /// Output anchors requested by the client.
+    pub anchor: Anchor,
+    /// Exclusive zone requested from the output work-area transaction.
+    pub exclusive_zone: i32,
+    /// Layer-shell stacking layer.
+    pub layer: Layer,
+}
+
+impl Default for LayerClientConfig {
+    fn default() -> Self {
+        Self {
+            namespace: "livspeil-layer-test".into(),
+            size: (0, 32),
+            anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+            exclusive_zone: 32,
+            layer: Layer::Top,
+        }
+    }
 }
 
 impl Default for ClientConfig {
@@ -188,6 +219,250 @@ pub struct TestClient {
     pub relative_moves: Vec<(f64, f64, f64, f64)>,
     /// Absolute pointer motion events it was sent (enter excluded).
     pub motions: u32,
+}
+
+/// Minimal real client for the opt-in layer-shell protocol path.
+///
+/// This is deliberately separate from [`TestClient`]: a layer surface is not
+/// an XDG toplevel and must not accidentally pass through the desktop-window
+/// fixture's title, configure, or popup state machine. It only implements the
+/// protocol steps needed to prove initial configure/ack/commit, a SHM buffer,
+/// and compositor close handling.
+pub struct LayerTestClient {
+    registry_state: RegistryState,
+    _compositor: CompositorState,
+    output_state: OutputState,
+    shm: Shm,
+    pool: SlotPool,
+    layer: LayerSurface,
+    requested_size: (u32, u32),
+    pub size: (u32, u32),
+    pub configured: bool,
+    pub configures: u32,
+    pub drawn: bool,
+    pub closed: bool,
+}
+
+impl std::fmt::Debug for LayerTestClient {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LayerTestClient")
+            .field("size", &self.size)
+            .field("configured", &self.configured)
+            .field("configures", &self.configures)
+            .field("drawn", &self.drawn)
+            .field("closed", &self.closed)
+            .finish()
+    }
+}
+
+impl LayerTestClient {
+    /// Connect and create an initially-unmapped layer surface.
+    pub fn new(
+        conn: &Connection,
+        cfg: LayerClientConfig,
+    ) -> Result<(Self, EventQueue<Self>), ClientError> {
+        let (globals, event_queue) = registry_queue_init(conn).map_err(err)?;
+        let qh = event_queue.handle();
+        let compositor = CompositorState::bind(&globals, &qh).map_err(err)?;
+        let layer_shell = LayerShell::bind(&globals, &qh).map_err(err)?;
+        let shm = Shm::bind(&globals, &qh).map_err(err)?;
+        let surface = compositor.create_surface(&qh);
+        let layer =
+            layer_shell.create_layer_surface(&qh, surface, cfg.layer, Some(cfg.namespace), None);
+        layer.set_anchor(cfg.anchor);
+        layer.set_size(cfg.size.0, cfg.size.1);
+        layer.set_exclusive_zone(cfg.exclusive_zone);
+        layer.commit();
+
+        let pool = SlotPool::new(1, &shm).map_err(err)?;
+        Ok((
+            Self {
+                registry_state: RegistryState::new(&globals),
+                _compositor: compositor,
+                output_state: OutputState::new(&globals, &qh),
+                shm,
+                pool,
+                layer,
+                requested_size: cfg.size,
+                size: cfg.size,
+                configured: false,
+                configures: 0,
+                drawn: false,
+                closed: false,
+            },
+            event_queue,
+        ))
+    }
+
+    /// Unmap the layer surface while keeping its protocol role alive.
+    pub fn unmap(&mut self) {
+        self.layer.wl_surface().attach(None, 0, 0);
+        self.layer.commit();
+        self.drawn = false;
+    }
+
+    /// Draw a new buffer after an unmap/remap transition.
+    pub fn draw_now(&mut self, qh: &QueueHandle<Self>) {
+        self.draw(qh);
+    }
+
+    fn draw(&mut self, qh: &QueueHandle<Self>) {
+        let (width, height) = self.size;
+        if width == 0 || height == 0 {
+            return;
+        }
+        let stride = width.saturating_mul(4);
+        let Ok((buffer, canvas)) = self.pool.create_buffer(
+            width as i32,
+            height as i32,
+            stride as i32,
+            wl_shm::Format::Argb8888,
+        ) else {
+            return;
+        };
+        for pixel in canvas.as_chunks_mut::<4>().0 {
+            *pixel = [0x40, 0x80, 0xc0, 0xff];
+        }
+        let surface = self.layer.wl_surface();
+        surface.damage_buffer(0, 0, width as i32, height as i32);
+        surface.frame(qh, surface.clone());
+        if buffer.attach_to(surface).is_ok() {
+            self.layer.commit();
+            self.drawn = true;
+        }
+    }
+}
+
+impl CompositorHandler for LayerTestClient {
+    fn scale_factor_changed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _scale: i32,
+    ) {
+    }
+
+    fn transform_changed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _transform: wl_output::Transform,
+    ) {
+    }
+
+    fn frame(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _time: u32,
+    ) {
+    }
+
+    fn surface_enter(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _output: &wl_output::WlOutput,
+    ) {
+    }
+
+    fn surface_leave(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _output: &wl_output::WlOutput,
+    ) {
+    }
+}
+
+impl OutputHandler for LayerTestClient {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.output_state
+    }
+
+    fn new_output(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _output: wl_output::WlOutput,
+    ) {
+    }
+
+    fn update_output(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _output: wl_output::WlOutput,
+    ) {
+    }
+
+    fn output_destroyed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _output: wl_output::WlOutput,
+    ) {
+    }
+}
+
+impl LayerShellHandler for LayerTestClient {
+    fn closed(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _layer: &LayerSurface) {
+        self.closed = true;
+    }
+
+    fn configure(
+        &mut self,
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+        _layer: &LayerSurface,
+        configure: LayerSurfaceConfigure,
+        _serial: u32,
+    ) {
+        let (width, height) = configure.new_size;
+        self.size = (
+            if width == 0 {
+                self.requested_size.0
+            } else {
+                width
+            },
+            if height == 0 {
+                self.requested_size.1
+            } else {
+                height
+            },
+        );
+        self.configured = true;
+        self.configures = self.configures.saturating_add(1);
+        if !self.drawn {
+            self.draw(qh);
+        }
+    }
+}
+
+impl ShmHandler for LayerTestClient {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+delegate_compositor!(LayerTestClient);
+delegate_layer!(LayerTestClient);
+delegate_output!(LayerTestClient);
+delegate_registry!(LayerTestClient);
+delegate_shm!(LayerTestClient);
+
+impl ProvidesRegistryState for LayerTestClient {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry_state
+    }
+
+    registry_handlers![OutputState];
 }
 
 /// The types of a clipboard or primary selection offer.

@@ -21,7 +21,7 @@ use smithay::{
     backend::drm::DrmDeviceFd,
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fifo,
-    delegate_fractional_scale, delegate_output, delegate_pointer_constraints,
+    delegate_fractional_scale, delegate_layer_shell, delegate_output, delegate_pointer_constraints,
     delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat,
     delegate_viewporter, delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
     delegate_xwayland_shell,
@@ -115,6 +115,10 @@ use smithay::{
                 PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
             },
         },
+        shell::wlr_layer::{
+            Layer as WlrLayer, LayerSurface as WlrLayerSurface, LayerSurfaceCachedState,
+            LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState,
+        },
         shell::xdg::{
             Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
             XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
@@ -134,13 +138,14 @@ use crate::DmabufLayout;
 
 use x11::{Focus, Unpaired, Xwayland, opened_x11};
 
+use super::layer_geometry::LayerArrangement;
 use super::picture::{Area, Crop, Picture, crop_of};
 use super::shm::{self, ReadError};
 use super::{
-    ClientKey, Constraint, DmabufPlane, Edges, FromFloor, GpuBuffer, MAX_DMABUF_BYTES,
-    MAX_DMABUF_BYTES_PER_CLIENT, MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT, Mods, Outbox,
-    PresentedWindow, ServerError, ServerOptions, SurfaceContent, SurfaceFrame, SurfaceLayout,
-    SurfacePart, SurfacePartId, ToFloor, WindowId,
+    ClientKey, Constraint, DmabufPlane, Edges, FromFloor, GpuBuffer, LayerSurfaceKind,
+    MAX_DMABUF_BYTES, MAX_DMABUF_BYTES_PER_CLIENT, MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT, Mods,
+    Outbox, PresentedWindow, ServerError, ServerOptions, SurfaceContent, SurfaceFrame,
+    SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
 };
 
 /// Frame callbacks a surface may keep waiting; older ones are answered at
@@ -390,6 +395,19 @@ enum Shell {
     Xdg(ToplevelSurface),
     /// An X11 window, through XWayland.
     X11(X11Surface),
+    /// A `zwlr_layer_surface_v1` shell surface, rendered without a desk
+    /// frame and placed by the output layer transaction.
+    Layer(WlrLayerSurface),
+}
+
+#[derive(Debug, Clone)]
+struct LayerWindow {
+    layer: WlrLayer,
+    namespace: String,
+    geometry: Option<Rectangle<i32, Logical>>,
+    /// Initial unconfigured surfaces participate in the first transaction;
+    /// after an unmap, they stop reserving work area until remapped.
+    active: bool,
 }
 
 /// A toplevel window: an `xdg_toplevel`, or an X11 window (a framed one,
@@ -406,6 +424,9 @@ struct Window {
     /// An X11 override-redirect window, shown without a frame above the
     /// windows ([`FromFloor::Overlay`]).
     overlay: bool,
+    /// Layer-shell metadata. Layer surfaces intentionally bypass the desk
+    /// window model but reuse this Window's content ownership ledger.
+    layer: Option<LayerWindow>,
     /// Where an X11 window's content is on the output (Live's
     /// [`ToFloor::Position`], or the window's own place before).
     position: (i32, i32),
@@ -445,6 +466,7 @@ impl Window {
         let surface = match &shell {
             Shell::Xdg(t) => Some(t.wl_surface().clone()),
             Shell::X11(_) => None,
+            Shell::Layer(layer) => Some(layer.wl_surface().clone()),
         };
         Window {
             id,
@@ -452,6 +474,7 @@ impl Window {
             shell,
             surface,
             overlay: false,
+            layer: None,
             position: (0, 0),
             mapped: false,
             offset: (0, 0),
@@ -468,11 +491,30 @@ impl Window {
         }
     }
 
+    fn new_layer(
+        id: WindowId,
+        client: ClientKey,
+        surface: WlrLayerSurface,
+        layer: WlrLayer,
+        namespace: String,
+    ) -> Self {
+        let wl_surface = surface.wl_surface().clone();
+        let mut window = Self::new(id, client, Shell::Layer(surface));
+        window.surface = Some(wl_surface);
+        window.layer = Some(LayerWindow {
+            layer,
+            namespace,
+            geometry: None,
+            active: true,
+        });
+        window
+    }
+
     /// Its `xdg_toplevel`, if it is one.
     fn toplevel(&self) -> Option<&ToplevelSurface> {
         match &self.shell {
             Shell::Xdg(t) => Some(t),
-            Shell::X11(_) => None,
+            Shell::X11(_) | Shell::Layer(_) => None,
         }
     }
 
@@ -480,7 +522,7 @@ impl Window {
     fn x11(&self) -> Option<&X11Surface> {
         match &self.shell {
             Shell::X11(x) => Some(x),
-            Shell::Xdg(_) => None,
+            Shell::Xdg(_) | Shell::Layer(_) => None,
         }
     }
 
@@ -1094,6 +1136,7 @@ pub(crate) struct ServerState {
     start: Instant,
     compositor: CompositorState,
     xdg_shell: XdgShellState,
+    layer_shell: WlrLayerShellState,
     /// Kept alive: it owns the decoration global.
     _decoration: XdgDecorationState,
     activation: XdgActivationState,
@@ -1819,12 +1862,17 @@ impl ServerState {
             },
         );
         let output_manager = OutputManagerState::new_with_xdg_output::<ServerState>(dh);
+        let layer_shell = WlrLayerShellState::new::<ServerState>(dh);
+        if !options.layer_shell {
+            dh.disable_global::<ServerState>(layer_shell.shell_global());
+        }
         output.create_global::<ServerState>(dh);
         let mut state = ServerState {
             dh: dh.clone(),
             start: Instant::now(),
             compositor: CompositorState::new::<ServerState>(dh),
             xdg_shell: XdgShellState::new::<ServerState>(dh),
+            layer_shell,
             _decoration: XdgDecorationState::new::<ServerState>(dh),
             activation: XdgActivationState::new::<ServerState>(dh),
             data_device: DataDeviceState::new::<ServerState>(dh),
@@ -1998,6 +2046,7 @@ impl ServerState {
                 self.send_scale(surface);
             }
         }
+        self.arrange_layers();
         let popup_windows: Vec<usize> = self
             .windows
             .iter()
@@ -2214,6 +2263,7 @@ impl ServerState {
                         tracing::debug!("floor server: cannot close an X11 window: {e}");
                     }
                 }
+                Some(Shell::Layer(layer)) => layer.send_close(),
                 None => {}
             },
             ToFloor::Position { window, x, y } => self.position(window, x, y),
@@ -2332,6 +2382,7 @@ impl ServerState {
             Shell::X11(_) => {
                 return self.configure_x11(window, size, (activated, maximized, fullscreen));
             }
+            Shell::Layer(_) => return,
         };
         toplevel.with_pending_state(|s| {
             s.size = Some((clamp_size(size.0), clamp_size(size.1)).into());
@@ -2424,9 +2475,10 @@ impl ServerState {
         let Some(focus) = self
             .window(window)
             .filter(|w| !w.overlay)
-            .map(|w| match &w.shell {
-                Shell::Xdg(t) => Focus::Surface(t.wl_surface().clone()),
-                Shell::X11(x) => Focus::X11(x.clone()),
+            .and_then(|w| match &w.shell {
+                Shell::Xdg(t) => Some(Focus::Surface(t.wl_surface().clone())),
+                Shell::X11(x) => Some(Focus::X11(x.clone())),
+                Shell::Layer(_) => None,
             })
         else {
             return;
@@ -4263,8 +4315,10 @@ impl ServerState {
         w.content.offset = view.offset;
         w.content.view = Some(view);
         let id = w.id;
-        if !w.mapped {
-            w.mapped = true;
+        let was_mapped = w.mapped;
+        if !was_mapped {
+            self.activate_layer(index);
+            self.windows[index].mapped = true;
             self.tell_opened(index, view.logical);
         }
         self.next_lend += 1;
@@ -4493,14 +4547,170 @@ impl ServerState {
         }
     }
 
+    fn layer_cached_state(surface: &WlSurface) -> LayerSurfaceCachedState {
+        with_states(surface, |states| {
+            let mut cached = states.cached_state.get::<LayerSurfaceCachedState>();
+            *cached.current()
+        })
+    }
+
+    fn layer_configured(surface: &WlSurface) -> bool {
+        with_states(surface, |states| {
+            states
+                .data_map
+                .get::<LayerSurfaceData>()
+                .and_then(|data| data.lock().ok())
+                .is_some_and(|data| data.configured)
+        })
+    }
+
+    fn layer_initial_configure_sent(surface: &WlSurface) -> bool {
+        with_states(surface, |states| {
+            states
+                .data_map
+                .get::<LayerSurfaceData>()
+                .and_then(|data| data.lock().ok())
+                .is_some_and(|data| data.initial_configure_sent)
+        })
+    }
+
+    fn layer_rank(layer: WlrLayer) -> u8 {
+        match layer {
+            WlrLayer::Background => 0,
+            WlrLayer::Bottom => 1,
+            WlrLayer::Top => 2,
+            WlrLayer::Overlay => 3,
+        }
+    }
+
+    /// Recompute every layer surface as one output transaction. The ordered
+    /// arrangement is kept in Floor, while only detached placement crosses
+    /// to Live. A client can change anchors, margins, size, layer or
+    /// exclusive zone in one commit; all surfaces are then configured from
+    /// the same work-area snapshot.
+    fn arrange_layers(&mut self) {
+        let Ok(mut arrangement) = LayerArrangement::new(self.output_size.into()) else {
+            tracing::error!(output = ?self.output_size, "floor: invalid layer output size");
+            return;
+        };
+        let mut indexes: Vec<(u8, usize)> = self
+            .windows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, window)| {
+                window
+                    .layer
+                    .as_ref()
+                    .filter(|layer| layer.active)
+                    .map(|layer| (Self::layer_rank(layer.layer), index))
+            })
+            .collect();
+        indexes.sort_unstable();
+
+        for (_, index) in indexes {
+            let Some(surface) = self.windows[index].surface.clone() else {
+                continue;
+            };
+            let cached = Self::layer_cached_state(&surface);
+            let geometry = match arrangement.arrange(
+                cached.size,
+                cached.anchor,
+                cached.margin,
+                cached.exclusive_zone,
+            ) {
+                Ok(geometry) => geometry,
+                Err(error) => {
+                    tracing::warn!(
+                        window = ?self.windows[index].id,
+                        error = ?error,
+                        "floor: layer surface has no valid output geometry"
+                    );
+                    continue;
+                }
+            };
+            let changed = self.windows[index]
+                .layer
+                .as_ref()
+                .and_then(|layer| layer.geometry)
+                != Some(geometry.rect);
+            let layer = match &self.windows[index].shell {
+                Shell::Layer(layer) => layer.clone(),
+                Shell::Xdg(_) | Shell::X11(_) => continue,
+            };
+            layer.with_pending_state(|state| state.size = Some(geometry.rect.size));
+            if layer.has_pending_changes() {
+                layer.send_pending_configure();
+            }
+            if let Some(metadata) = self.windows[index].layer.as_mut() {
+                metadata.geometry = Some(geometry.rect);
+            }
+            if changed && self.windows[index].mapped {
+                self.tell_layer(index);
+            }
+        }
+    }
+
+    /// Tell Live the current placement of a mapped layer surface. Content
+    /// ownership remains in the ordinary per-window generation ledger.
+    fn tell_layer(&mut self, index: usize) {
+        let Some(metadata) = self.windows[index].layer.as_ref() else {
+            return;
+        };
+        let Some(rect) = metadata.geometry else {
+            return;
+        };
+        let kind = match metadata.layer {
+            WlrLayer::Background => LayerSurfaceKind::Background,
+            WlrLayer::Bottom => LayerSurfaceKind::Bottom,
+            WlrLayer::Top => LayerSurfaceKind::Top,
+            WlrLayer::Overlay => LayerSurfaceKind::Overlay,
+        };
+        let id = self.windows[index].id;
+        let client = self.windows[index].client;
+        tracing::trace!(
+            window = ?id,
+            client = ?client,
+            namespace = %metadata.namespace,
+            ?kind,
+            rect = ?rect,
+            "floor: layer surface placement"
+        );
+        self.out.send(FromFloor::Layer {
+            window: id,
+            client,
+            layer: kind,
+            x: rect.loc.x,
+            y: rect.loc.y,
+            size: (rect.size.w as u32, rect.size.h as u32),
+        });
+    }
+
+    /// Re-admit a layer before mapping its next buffer. The surface must be
+    /// included in the transaction while still unmapped so its geometry is
+    /// current when the first `FromFloor::Layer` message is emitted.
+    fn activate_layer(&mut self, index: usize) {
+        if self.windows[index].layer.is_none() {
+            return;
+        }
+        if let Some(layer) = self.windows[index].layer.as_mut() {
+            layer.active = true;
+        }
+        self.arrange_layers();
+    }
+
     /// Tell Live window `index` is open at `size`, then what it asked
     /// for before (fullscreen). An overlay is told as one.
     fn tell_opened(&mut self, index: usize, size: (u32, u32)) {
+        if self.windows[index].layer.is_some() {
+            self.tell_layer(index);
+            return;
+        }
         if self.windows[index].overlay {
             return self.tell_overlay(index, size);
         }
-        let opened = self.opened(index, size);
-        self.out.send(opened);
+        if let Some(opened) = self.opened(index, size) {
+            self.out.send(opened);
+        }
         let w = &mut self.windows[index];
         if w.wants_fullscreen.take() == Some(true) {
             w.force = true;
@@ -4518,6 +4728,7 @@ impl ServerState {
         let Some(w) = self.windows.iter_mut().find(|w| match (&w.shell, shell) {
             (Shell::Xdg(a), Shell::Xdg(b)) => a == b,
             (Shell::X11(a), Shell::X11(b)) => a == b,
+            (Shell::Layer(a), Shell::Layer(b)) => a == b,
             _ => false,
         }) else {
             return;
@@ -4536,11 +4747,12 @@ impl ServerState {
         });
     }
 
-    fn opened(&self, index: usize, size: (u32, u32)) -> FromFloor {
+    fn opened(&self, index: usize, size: (u32, u32)) -> Option<FromFloor> {
         let w = &self.windows[index];
         let toplevel = match &w.shell {
             Shell::Xdg(t) => t,
-            Shell::X11(x) => return opened_x11(w.id, w.client, x, size),
+            Shell::X11(x) => return Some(opened_x11(w.id, w.client, x, size)),
+            Shell::Layer(_) => return None,
         };
         let surface = toplevel.wl_surface();
         let (title, app_id, min, max) = with_states(surface, |states| {
@@ -4562,7 +4774,7 @@ impl ServerState {
                 size(current.max_size),
             )
         });
-        FromFloor::Opened {
+        Some(FromFloor::Opened {
             window: w.id,
             client: w.client,
             title: title.unwrap_or_default(),
@@ -4570,7 +4782,7 @@ impl ServerState {
             size,
             min,
             max,
-        }
+        })
     }
 
     fn toplevel_text(&self, surface: &ToplevelSurface, title: bool) -> String {
@@ -4904,6 +5116,21 @@ impl CompositorHandler for ServerState {
             }
             return;
         };
+        if self.windows[index].layer.is_some() && surface == &root {
+            let layer = match &self.windows[index].shell {
+                Shell::Layer(layer) => layer.clone(),
+                Shell::Xdg(_) | Shell::X11(_) => return,
+            };
+            if !Self::layer_initial_configure_sent(&root) {
+                self.arrange_layers();
+                return;
+            }
+            if !Self::layer_configured(&root) {
+                layer.ensure_configured();
+                return;
+            }
+            self.arrange_layers();
+        }
         if surface != &root {
             if surface_parent_chain_exceeds_depth(surface) {
                 tracing::warn!(
@@ -5033,6 +5260,7 @@ impl ServerState {
                     return;
                 };
                 if !self.windows[index].mapped {
+                    self.activate_layer(index);
                     self.windows[index].mapped = true;
                     self.tell_opened(index, view.logical);
                 }
@@ -5108,9 +5336,16 @@ impl ServerState {
                 signal(release);
                 let window = self.windows[index].id;
                 let client = self.windows[index].client;
+                let is_layer = self.windows[index].layer.is_some();
                 let (told, bytes) = self.windows[index].unmap();
                 if bytes != 0 {
                     self.release_picture(client, bytes);
+                }
+                if is_layer {
+                    if let Some(layer) = self.windows[index].layer.as_mut() {
+                        layer.active = false;
+                    }
+                    self.arrange_layers();
                 }
                 if told {
                     self.forget_surface_frame_state(window);
@@ -5264,6 +5499,70 @@ delegate_primary_selection!(ServerState);
 impl OutputHandler for ServerState {}
 delegate_output!(ServerState);
 
+impl WlrLayerShellHandler for ServerState {
+    fn shell_state(&mut self) -> &mut WlrLayerShellState {
+        &mut self.layer_shell
+    }
+
+    fn new_layer_surface(
+        &mut self,
+        surface: WlrLayerSurface,
+        _output: Option<WlOutput>,
+        layer: WlrLayer,
+        namespace: String,
+    ) {
+        let Some(client) = self.client_key(surface.wl_surface()) else {
+            surface.send_close();
+            return;
+        };
+        let id = WindowId(self.next_window);
+        self.next_window = self.next_window.saturating_add(1).max(1);
+        self.output.enter(surface.wl_surface());
+        self.send_scale(surface.wl_surface());
+        tracing::debug!(
+            window = ?id,
+            ?client,
+            ?layer,
+            namespace = %namespace,
+            "floor: layer surface created"
+        );
+        self.windows
+            .push(Window::new_layer(id, client, surface, layer, namespace));
+    }
+
+    fn new_popup(&mut self, _parent: WlrLayerSurface, popup: PopupSurface) {
+        // Layer popups need their own role-neutral placement record. Until
+        // that bridge is present, dismiss them explicitly instead of leaving
+        // a client waiting forever for a configure.
+        tracing::debug!("floor: layer-shell popup dismissed until placement support is enabled");
+        popup.send_popup_done();
+    }
+
+    fn ack_configure(
+        &mut self,
+        _surface: WlSurface,
+        _configure: smithay::wayland::shell::wlr_layer::LayerSurfaceConfigure,
+    ) {
+    }
+
+    fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
+        let Some(index) = self.windows.iter().position(|window| match &window.shell {
+            Shell::Layer(candidate) => candidate == &surface,
+            Shell::Xdg(_) | Shell::X11(_) => false,
+        }) else {
+            return;
+        };
+        let window = self.windows.remove(index);
+        if window.mapped {
+            self.forget_surface_frame_state(window.id);
+            self.out.send(FromFloor::Closed(window.id));
+        }
+        self.arrange_layers();
+        self.update_constraint();
+    }
+}
+delegate_layer_shell!(ServerState);
+
 impl XdgShellHandler for ServerState {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.xdg_shell
@@ -5388,9 +5687,10 @@ impl XdgShellHandler for ServerState {
             self.windows
                 .iter()
                 .find(|window| window.surface.as_ref().is_some_and(|s| s == &root))
-                .map(|window| match &window.shell {
-                    Shell::Xdg(toplevel) => Focus::Surface(toplevel.wl_surface().clone()),
-                    Shell::X11(x11) => Focus::X11(x11.clone()),
+                .and_then(|window| match &window.shell {
+                    Shell::Xdg(toplevel) => Some(Focus::Surface(toplevel.wl_surface().clone())),
+                    Shell::X11(x11) => Some(Focus::X11(x11.clone())),
+                    Shell::Layer(_) => None,
                 })
         });
         let grab = if tracked && valid_serial && !mapped {

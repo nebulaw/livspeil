@@ -22,6 +22,7 @@ Also here, listed in their own module below:
 - `client::Outbox`
 - `launcher::Launcher`
 - `live::Live`
+- `live::OverlayLayer`
 
 ```rust
 /// Height of the title bar.
@@ -318,6 +319,14 @@ impl Live {
     pub fn disconnect(&mut self, id: ClientId);
     /// Show `client`'s overlay `key` at `rect` of the output, or move it there.
     pub fn set_overlay(&mut self, client: ClientId, key: u64, rect: Rect);
+    /// Show or move an unframed surface in an explicit compositor layer.
+    pub fn set_layer_overlay(
+        &mut self,
+        client: ClientId,
+        key: u64,
+        rect: Rect,
+        layer: OverlayLayer,
+    );
     /// `client`'s overlay `key` is gone.
     pub fn remove_overlay(&mut self, client: ClientId, key: u64);
     /// The overlays, in the order they are drawn.
@@ -341,7 +350,22 @@ impl Live {
 }
 // impl Debug
 
-/// A client's overlay: a surface of its own above every window, with no frame, not focusable, outside the desk model (an X11 menu, tooltip or dropdown, which X11 places itself).
+/// The compositor layer used by an unframed client surface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OverlayLayer {
+    /// A wallpaper or background surface.
+    Background,
+    /// A surface below ordinary application windows.
+    Bottom,
+    /// A surface above ordinary application windows.
+    Top,
+    /// A layer-shell overlay surface.
+    Overlay,
+    /// An externally positioned surface such as an X11 menu.
+    External,
+}
+
+/// A client's unframed surface outside the desktop window model.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Overlay {
     /// Its client.
@@ -350,6 +374,8 @@ pub struct Overlay {
     pub key: u64,
     /// Where it is on the output (logical pixels).
     pub rect: Rect,
+    /// Where it sits in the compositor stack.
+    pub layer: OverlayLayer,
 }
 ```
 

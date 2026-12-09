@@ -86,20 +86,20 @@
 //! one, even when nothing changed. A request made before the window is
 //! mapped is told just after it opens.
 //!
-//! Not served yet: layer-shell, buffer transforms, the cursor position hint
-//! of a lock, and text-input/IME protocols. Cross-client drag and drop is delegated to Smithay's
-//! data-device state and grab handlers; the current boundary traces its
-//! lifecycle but does not yet render client drag icons. XDG popup surfaces
+//! Basic non-popup layer-shell surfaces are supported behind the explicit
+//! [`ServerOptions::layer_shell`] capability flag. Production hosts leave the
+//! global disabled until keyboard focus, layer popups, pause/resume and
+//! toolkit acceptance are complete. Buffer transforms, the cursor position
+//! hint of a lock, and text-input/IME protocols are not served. Cross-client
+//! drag and drop is delegated to Smithay's data-device state and grab
+//! handlers; the current boundary traces its lifecycle but does not yet
+//! render client drag icons. XDG popup surfaces
 //! are configured, tracked under their parent toplevel, and included in the
 //! same returned surface frame as its content.
 //! The server validates popup-grab serials and ownership, installs Smithay's
 //! pointer and keyboard popup grabs before mapping, and routes popup input
 //! through the active grab until dismissal.
 
-#[expect(
-    dead_code,
-    reason = "the staged layer-shell handler will consume this geometry core"
-)]
 pub(crate) mod layer_geometry;
 mod picture;
 mod shm;
@@ -172,6 +172,22 @@ pub struct PresentedWindow {
 /// A client connection, numbered by the server from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ClientKey(pub u64);
+
+/// The protocol layer of an unframed layer-shell surface.
+///
+/// This is deliberately independent from Smithay's protocol enum so the
+/// Floor/Live boundary does not expose protocol implementation types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum LayerSurfaceKind {
+    /// A wallpaper or background surface.
+    Background,
+    /// A surface below regular application windows.
+    Bottom,
+    /// A surface above regular application windows.
+    Top,
+    /// A surface above all normal client surfaces.
+    Overlay,
+}
 
 /// What the server tells Live.
 #[derive(Debug)]
@@ -294,6 +310,24 @@ pub enum FromFloor {
         /// Its top edge on the output.
         y: i32,
         /// Its size.
+        size: (u32, u32),
+    },
+    /// A mapped `zwlr_layer_surface_v1`, placed by Floor's output
+    /// arrangement and rendered by Live without a desktop frame. The
+    /// surface's content uses the same generation and release ledger as a
+    /// toplevel; this message carries only its role-neutral placement.
+    Layer {
+        /// The surface's stable Floor identity.
+        window: WindowId,
+        /// Its Wayland client.
+        client: ClientKey,
+        /// Its compositor layer.
+        layer: LayerSurfaceKind,
+        /// Its left edge on the output.
+        x: i32,
+        /// Its top edge on the output.
+        y: i32,
+        /// Its configured logical size.
         size: (u32, u32),
     },
     /// XWayland started ([`ToFloor::StartXwayland`]) on this display
@@ -596,6 +630,10 @@ pub struct ServerOptions {
     /// this disabled until retained-content and pause/resume paths carry
     /// exact output identity.
     pub presentation: bool,
+    /// Advertise the experimental non-popup layer-shell path. Production
+    /// hosts keep this disabled until keyboard focus, layer popups, pause and
+    /// toolkit acceptance are complete.
+    pub layer_shell: bool,
 }
 
 impl Default for ServerOptions {
@@ -606,6 +644,7 @@ impl Default for ServerOptions {
             listen: true,
             xwayland: true,
             presentation: false,
+            layer_shell: false,
         }
     }
 }
