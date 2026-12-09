@@ -247,6 +247,8 @@ pub struct Nested {
     /// Input-method candidate surfaces shown above all other client-owned
     /// overlays, by window: their Floor client and Live route.
     input_method_popups: HashMap<WindowId, (ClientKey, ClientId)>,
+    /// Client drag icons shown above every client-owned surface, by window.
+    dnd_icons: HashMap<WindowId, (ClientKey, ClientId)>,
     store: Rc<RefCell<Store>>,
     pointer: Rc<PointerState>,
     xdisplay: XDisplay,
@@ -328,6 +330,7 @@ impl Nested {
             overlays: HashMap::new(),
             layer_surfaces: HashMap::new(),
             input_method_popups: HashMap::new(),
+            dnd_icons: HashMap::new(),
             store: Rc::new(RefCell::new(Store::with_xwayland(
                 floor.clone(),
                 options.xwayland,
@@ -549,6 +552,27 @@ impl Nested {
                 });
                 app.request_frame();
             }
+            FromFloor::DndIcon {
+                window,
+                client,
+                x,
+                y,
+                size,
+            } => {
+                let Some(id) = self.route(app, client) else {
+                    tracing::warn!(?window, ?client, "cannot route drag icon");
+                    return;
+                };
+                self.dnd_icons.insert(window, (client, id));
+                #[allow(clippy::cast_precision_loss)]
+                let rect =
+                    livspeil_desk::Rect::new(x as f32, y as f32, size.0 as f32, size.1 as f32);
+                self.live.update(app, |l, cx| {
+                    l.set_layer_overlay(id, window.0, rect, OverlayLayer::DragIcon);
+                    cx.notify();
+                });
+                app.request_frame();
+            }
             FromFloor::Buffer {
                 window,
                 generation,
@@ -629,6 +653,13 @@ impl Nested {
                     });
                     return;
                 }
+                if let Some((_, id)) = self.dnd_icons.remove(&window) {
+                    self.live.update(app, |l, cx| {
+                        l.remove_overlay(id, window.0);
+                        cx.notify();
+                    });
+                    return;
+                }
                 if let Some(client) = self.owners.remove(&window) {
                     self.deliver(app, client, message);
                 }
@@ -636,6 +667,7 @@ impl Nested {
             FromFloor::Disconnected(client) => {
                 self.owners.retain(|_, c| *c != client);
                 self.overlays.retain(|_, (c, _)| *c != client);
+                self.dnd_icons.retain(|_, (c, _)| *c != client);
                 let input_method_popups: Vec<(WindowId, ClientId)> = self
                     .input_method_popups
                     .extract_if(|_, (c, _)| *c == client)
@@ -643,6 +675,11 @@ impl Nested {
                     .collect();
                 let layers: Vec<(WindowId, ClientId)> = self
                     .layer_surfaces
+                    .extract_if(|_, (c, _)| *c == client)
+                    .map(|(window, (_, id))| (window, id))
+                    .collect();
+                let dnd_icons: Vec<(WindowId, ClientId)> = self
+                    .dnd_icons
                     .extract_if(|_, (c, _)| *c == client)
                     .map(|(window, (_, id))| (window, id))
                     .collect();
@@ -657,6 +694,14 @@ impl Nested {
                 if !input_method_popups.is_empty() {
                     self.live.update(app, |l, cx| {
                         for (window, id) in input_method_popups {
+                            l.remove_overlay(id, window.0);
+                        }
+                        cx.notify();
+                    });
+                }
+                if !dnd_icons.is_empty() {
+                    self.live.update(app, |l, cx| {
+                        for (window, id) in dnd_icons {
                             l.remove_overlay(id, window.0);
                         }
                         cx.notify();
@@ -760,9 +805,15 @@ impl PointerState {
     /// modifiers. They go first: the client reads the pointer event that
     /// follows (a move, a click, a scroll) with them, even when one went
     /// down while Live's window was not focused.
-    fn at(&self, window: WindowId, x: f32, y: f32, held: Modifiers) {
+    fn at(&self, window: WindowId, x: f32, y: f32, global_x: f32, global_y: f32, held: Modifiers) {
         self.claimed.set(true);
         self.inside.set(Some(window));
+        if global_x.is_finite() && global_y.is_finite() {
+            self.floor.send(ToFloor::PointerPosition {
+                x: f64::from(global_x),
+                y: f64::from(global_y),
+            });
+        }
         self.floor.send(ToFloor::Modifiers(mods(held)));
         self.floor.send(ToFloor::PointerMotion {
             window,
@@ -985,6 +1036,7 @@ impl Client for Wayland {
                 | FromFloor::Overlay { .. }
                 | FromFloor::Layer { .. }
                 | FromFloor::InputMethodPopup { .. }
+                | FromFloor::DndIcon { .. }
                 | FromFloor::Xwayland(_)
                 | FromFloor::Disconnected(_)
                 | FromFloor::Stopped(_) => {}
@@ -1084,6 +1136,15 @@ impl Client for Wayland {
         self.pointer.moved(before);
     }
 
+    fn pointer_position(&mut self, x: f32, y: f32) {
+        if x.is_finite() && y.is_finite() {
+            self.floor.send(ToFloor::PointerPosition {
+                x: f64::from(x),
+                y: f64::from(y),
+            });
+        }
+    }
+
     fn pointer_left(&mut self) {
         self.pointer.left();
     }
@@ -1155,10 +1216,10 @@ fn content(
     floor: &FloorSender,
 ) -> Element {
     /// Where `ev` is in the content.
-    fn local(ev: &PointerEvent, cx: &EventCx<'_>) -> (f32, f32) {
+    fn positions(ev: &PointerEvent, cx: &EventCx<'_>) -> ((f32, f32), (f32, f32)) {
         let p = cx.layout_position(ev.position);
         let b = cx.bounds();
-        (p.x - b.x, p.y - b.y)
+        ((p.x - b.x, p.y - b.y), (p.x, p.y))
     }
     let (moved, pressed, released, scrolled) = (
         pointer.clone(),
@@ -1183,13 +1244,13 @@ fn content(
         .clip()
         .child(picture)
         .on_pointer_move(move |ev, cx| {
-            let (x, y) = local(ev, cx);
-            moved.at(window, x, y, ev.modifiers);
+            let ((x, y), (global_x, global_y)) = positions(ev, cx);
+            moved.at(window, x, y, global_x, global_y, ev.modifiers);
         })
         .on_pointer_down(move |ev, cx| {
-            let (x, y) = local(ev, cx);
+            let ((x, y), (global_x, global_y)) = positions(ev, cx);
             let (pointer, floor) = &pressed;
-            pointer.at(window, x, y, ev.modifiers);
+            pointer.at(window, x, y, global_x, global_y, ev.modifiers);
             if let PointerKind::Down(b) = ev.kind
                 && let Some(button) = button_code(b)
             {
@@ -1200,9 +1261,9 @@ fn content(
             }
         })
         .on_pointer_up(move |ev, cx| {
-            let (x, y) = local(ev, cx);
+            let ((x, y), (global_x, global_y)) = positions(ev, cx);
             let (pointer, floor) = &released;
-            pointer.at(window, x, y, ev.modifiers);
+            pointer.at(window, x, y, global_x, global_y, ev.modifiers);
             if let PointerKind::Up(b) = ev.kind
                 && let Some(button) = button_code(b)
             {
@@ -1213,9 +1274,9 @@ fn content(
             }
         })
         .on_scroll(move |ev, cx| {
-            let (x, y) = local(ev, cx);
+            let ((x, y), (global_x, global_y)) = positions(ev, cx);
             let (pointer, floor) = &scrolled;
-            pointer.at(window, x, y, ev.modifiers);
+            pointer.at(window, x, y, global_x, global_y, ev.modifiers);
             if let PointerKind::Scroll(delta) = ev.kind {
                 floor.send(axis(delta));
             }

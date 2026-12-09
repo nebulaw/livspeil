@@ -741,8 +741,12 @@ impl Render for DesktopView {
             // Before and after the content under the pointer saw a move,
             // the clients hear of it (so one can tell the pointer left its
             // window).
-            .on_pointer(PointerFilter::Move, Phase::Capture, move |_, cx| {
-                live.update(cx, |l, _| l.pointer_moved(true));
+            .on_pointer(PointerFilter::Move, Phase::Capture, move |ev, cx| {
+                let position = cx.layout_position(ev.position);
+                live.update(cx, |l, _| {
+                    l.pointer_position(position.x, position.y);
+                    l.pointer_moved(true);
+                });
             })
             .on_pointer_move(move |_, cx| live.update(cx, |l, _| l.pointer_moved(false)))
             // While the host holds the pointer for a client, its raw

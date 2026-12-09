@@ -69,6 +69,9 @@ pub enum OverlayLayer {
     /// An input-method candidate window. It must remain above every
     /// client-owned external overlay and never participates in hit testing.
     InputMethod,
+    /// A client drag icon. It is the topmost visual surface and never
+    /// participates in hit testing or focus.
+    DragIcon,
 }
 
 impl OverlayLayer {
@@ -77,7 +80,7 @@ impl OverlayLayer {
     /// focused application/IME path and must pass through to the desktop.
     #[must_use]
     pub const fn hit_testable(self) -> bool {
-        !matches!(self, Self::InputMethod)
+        !matches!(self, Self::InputMethod | Self::DragIcon)
     }
 }
 
@@ -539,6 +542,22 @@ impl Live {
         }
     }
 
+    /// Tell clients the host's absolute logical pointer position. This is a
+    /// separate notification from enter/leave and motion dispatch because a
+    /// visual-only protocol surface must follow the pointer over the whole
+    /// desktop without becoming an input target.
+    pub fn pointer_position(&mut self, x: f32, y: f32) {
+        for slot in self.clients.values_mut() {
+            if slot.failed.is_some() {
+                continue;
+            }
+            let client = slot.client.as_mut();
+            if catch_unwind(AssertUnwindSafe(|| client.pointer_position(x, y))).is_err() {
+                slot.failed = Some("it stopped while following the pointer position".to_owned());
+            }
+        }
+    }
+
     /// The host lost the pointer without a final motion event. Forward the
     /// boundary to every client so protocol-backed clients can send their
     /// `wl_pointer.leave` through the Floor.
@@ -778,5 +797,11 @@ mod overlay_tests {
         assert!(!OverlayLayer::InputMethod.hit_testable());
         assert!(OverlayLayer::External.hit_testable());
         assert!(OverlayLayer::Overlay.hit_testable());
+    }
+
+    #[test]
+    fn drag_icons_are_topmost_and_pointer_transparent() {
+        assert!(OverlayLayer::DragIcon > OverlayLayer::InputMethod);
+        assert!(!OverlayLayer::DragIcon.hit_testable());
     }
 }

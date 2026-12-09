@@ -397,6 +397,9 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N83 | A physical-session pause withdraws an exclusive layer's keyboard | Repeated pause is idempotent; input is isolated while paused and effective focus is restored on resume |
 | N84 | Opt-in text input is enabled, then the seat pauses, resumes and loses focus | `zwp_text_input_v3` leave and `zwp_input_method_v2` deactivate/done are paired exactly once per transition; clients stay connected and re-enable successfully after resume |
 | N85 | An IME commits with a stale serial, then disconnects and is replaced | The text client receives a discard serial for stale state, remains connected, receives the valid serial, and reactivates with the replacement IME |
+| N86 | A client starts a drag with a committed icon offset, then drops it | The icon is emitted above client surfaces at pointer plus `wl_surface.offset`, remains pointer-transparent, and closes exactly once on drop |
+| N87 | A client destroys its drag source while the pointer button remains held | The icon is removed through the same idempotent teardown path without a stale detached surface |
+| N88 | A physical-session pause occurs during a client drag | The DnD grab is withdrawn and the icon is removed without retaining content across the pause boundary |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

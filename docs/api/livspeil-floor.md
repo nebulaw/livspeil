@@ -528,6 +528,15 @@ impl TestClient {
         mime: &str,
         bytes: Vec<u8>,
     ) -> bool;
+    /// Start a client drag from the fixture to exercise the compositor's drag-icon path.
+    pub fn start_drag(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        serial: u32,
+        offset: (i32, i32),
+    ) -> bool;
+    /// Destroy the active drag source to exercise compositor-side cancellation without releasing the pointer button first.
+    pub fn destroy_drag_source(&mut self);
     /// Ask for the clipboard (or with `primary` the primary selection) offered now as `mime`: the bytes arrive on the returned pipe once its owner wrote them.
     pub fn receive(&self, primary: bool, mime: &str) -> Option<std::io::PipeReader>;
     /// Lock the pointer on the window (or confine it, with `confine`), for as long as the object lives, and listen to relative motion.
@@ -1152,6 +1161,19 @@ pub enum FromFloor {
         /// Its configured logical size.
         size: (u32, u32),
     },
+    /// A client-owned drag icon, placed at the pointer with the committed `wl_surface.offset` applied as the protocol-defined displacement.
+    DndIcon {
+        /// The icon surface's stable Floor identity.
+        window: WindowId,
+        /// The client that created the drag icon.
+        client: ClientKey,
+        /// Its left edge on the output.
+        x: i32,
+        /// Its top edge on the output.
+        y: i32,
+        /// Its logical size.
+        size: (u32, u32),
+    },
     /// XWayland started ([`ToFloor::StartXwayland`]) on this display number (`DISPLAY=:N` for the programs Live starts), or why it did not; without it Live goes on without X11.
     Xwayland(Result<u32, String>),
     /// A window is gone: its client destroyed or unmapped it.
@@ -1278,6 +1300,13 @@ pub enum ToFloor {
         /// Across.
         x: f64,
         /// Down.
+        y: f64,
+    },
+    /// The pointer's absolute logical position in the output.
+    PointerPosition {
+        /// Across the logical output.
+        x: f64,
+        /// Down the logical output.
         y: f64,
     },
     /// The pointer left every window.

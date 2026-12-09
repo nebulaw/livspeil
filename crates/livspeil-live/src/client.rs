@@ -101,6 +101,13 @@ pub trait Client {
     /// under it sees the move (`before`), and once after.
     fn pointer_moved(&mut self, _before: bool) {}
 
+    /// The host's logical pointer position in the Live output. This is
+    /// separate from [`Client::pointer_moved`] because protocol-backed
+    /// clients need the absolute position for visual-only surfaces such as
+    /// Wayland drag icons, even while the pointer is over empty desktop
+    /// space.
+    fn pointer_position(&mut self, _x: f32, _y: f32) {}
+
     /// The host lost the pointer without another motion event (for example,
     /// because the physical seat paused for a VT switch).
     fn pointer_left(&mut self) {}

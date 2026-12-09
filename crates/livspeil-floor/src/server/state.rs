@@ -73,7 +73,7 @@ use smithay::{
             },
         },
     },
-    utils::{DeviceFd, Logical, Rectangle, Serial, SerialCounter, Transform},
+    utils::{DeviceFd, IsAlive, Logical, Rectangle, Serial, SerialCounter, Transform},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -407,6 +407,9 @@ enum Shell {
     /// it can reuse the normal content and release ledger without becoming a
     /// desktop window or a pointer target.
     InputMethod(InputMethodPopupSurface),
+    /// A client drag icon. It is a detached visual surface with no focus or
+    /// input role in Livspeil's scene.
+    DndIcon(WlSurface),
 }
 
 #[derive(Debug, Clone)]
@@ -430,9 +433,8 @@ struct Window {
     /// once XWayland associated one (it goes when the window is
     /// unmapped).
     surface: Option<WlSurface>,
-    /// An X11 override-redirect or input-method surface, shown without a
-    /// frame above the windows (`FromFloor::Overlay` or
-    /// `FromFloor::InputMethodPopup`).
+    /// An X11 override-redirect, input-method, or drag-icon surface, shown
+    /// without a frame above the windows through its detached message.
     overlay: bool,
     /// Layer-shell metadata. Layer surfaces intentionally bypass the desk
     /// window model but reuse this Window's content ownership ledger.
@@ -440,6 +442,9 @@ struct Window {
     /// Where an X11 window's content is on the output (Live's
     /// [`ToFloor::Position`], or the window's own place before).
     position: (i32, i32),
+    /// The committed `wl_surface.offset` displacement of a drag icon from
+    /// the pointer. It is ignored for all other shell classes.
+    dnd_offset: (i32, i32),
     /// It has a picture and Live was told it is open.
     mapped: bool,
     /// Where its window geometry starts in its surface, logical pixels.
@@ -478,6 +483,7 @@ impl Window {
             Shell::X11(_) => None,
             Shell::Layer(layer) => Some(layer.wl_surface().clone()),
             Shell::InputMethod(popup) => Some(popup.wl_surface().clone()),
+            Shell::DndIcon(surface) => Some(surface.clone()),
         };
         Window {
             id,
@@ -487,6 +493,7 @@ impl Window {
             overlay: false,
             layer: None,
             position: (0, 0),
+            dnd_offset: (0, 0),
             mapped: false,
             offset: (0, 0),
             content: PartState::default(),
@@ -527,11 +534,23 @@ impl Window {
         window
     }
 
+    fn new_dnd_icon(
+        id: WindowId,
+        client: ClientKey,
+        surface: WlSurface,
+        position: (i32, i32),
+    ) -> Self {
+        let mut window = Self::new(id, client, Shell::DndIcon(surface));
+        window.overlay = true;
+        window.position = position;
+        window
+    }
+
     /// Its `xdg_toplevel`, if it is one.
     fn toplevel(&self) -> Option<&ToplevelSurface> {
         match &self.shell {
             Shell::Xdg(t) => Some(t),
-            Shell::X11(_) | Shell::Layer(_) | Shell::InputMethod(_) => None,
+            Shell::X11(_) | Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => None,
         }
     }
 
@@ -539,7 +558,7 @@ impl Window {
     fn x11(&self) -> Option<&X11Surface> {
         match &self.shell {
             Shell::X11(x) => Some(x),
-            Shell::Xdg(_) | Shell::Layer(_) | Shell::InputMethod(_) => None,
+            Shell::Xdg(_) | Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => None,
         }
     }
 
@@ -1016,7 +1035,7 @@ mod gpu_budget_tests {
 mod popup_geometry_tests {
     use super::{
         PopupParent, PositionerState, checked_point_add, checked_popup_geometry,
-        constrained_popup_geometry, popup_descends_from, resolve_popup_offsets,
+        constrained_popup_geometry, dnd_icon_position, popup_descends_from, resolve_popup_offsets,
     };
     use smithay::{
         reexports::wayland_protocols::xdg::shell::server::xdg_positioner, utils::Rectangle,
@@ -1152,6 +1171,16 @@ mod popup_geometry_tests {
         assert_eq!(checked_point_add((i32::MAX, 0), (1, 0)), None);
         assert_eq!(checked_point_add((0, i32::MIN), (0, -1)), None);
     }
+
+    #[test]
+    fn dnd_icon_position_uses_checked_pointer_offset_arithmetic() {
+        assert_eq!(dnd_icon_position((320, 240), (-12, -8)), Some((308, 232)));
+        assert_eq!(
+            dnd_icon_position((i32::MAX, 0), (1, 0)),
+            None,
+            "a hostile offset must not wrap the icon to the opposite edge"
+        );
+    }
 }
 
 /// The server's state.
@@ -1205,6 +1234,14 @@ pub(crate) struct ServerState {
     /// The serial and client of the last pointer press, for validating an
     /// `xdg_popup.grab` request without trusting an arbitrary client serial.
     last_pointer_press: Option<(Serial, ClientKey)>,
+    /// The latest absolute logical pointer position supplied by Live. This
+    /// is kept independently from Smithay's client-local pointer location so
+    /// a detached drag icon can follow the pointer over empty desktop space.
+    pointer_position: (i32, i32),
+    /// The source of the active client drag, when it supplied one. Its
+    /// liveness is checked at the event-loop boundary because Smithay's
+    /// generic DnD callback does not expose source-destruction cancellation.
+    dnd_source: Option<WlDataSource>,
     /// Room for reading rows that are not packed, kept between reads.
     scratch: Vec<u8>,
     /// The last lending's number.
@@ -1380,6 +1417,7 @@ fn serve(
             data.state.popup_manager.cleanup();
             data.state.flush_surface_frames();
             data.state.prune_input_method_popups();
+            data.state.prune_dnd_icons();
             data.state.tell_gone();
             // A client may have destroyed its constraint.
             data.state.update_constraint();
@@ -1417,6 +1455,26 @@ fn geometry_offset(surface: &WlSurface) -> (i32, i32) {
             .geometry
             .map_or((0, 0), |geometry| (geometry.loc.x, geometry.loc.y))
     })
+}
+
+/// The committed displacement of a drag icon's buffer from the pointer. The
+/// core Wayland protocol defines this through `wl_surface.offset`; it is not
+/// an explicit `start_drag` hotspot argument.
+fn dnd_buffer_offset(surface: &WlSurface) -> (i32, i32) {
+    with_states(surface, |states| {
+        states
+            .cached_state
+            .get::<SurfaceAttributes>()
+            .current()
+            .buffer_delta
+            .map_or((0, 0), |offset| (offset.x, offset.y))
+    })
+}
+
+/// Place a drag icon without allowing a hostile `wl_surface.offset` to wrap
+/// the icon to an unrelated output coordinate.
+fn dnd_icon_position(pointer: (i32, i32), offset: (i32, i32)) -> Option<(i32, i32)> {
+    checked_point_add(pointer, offset)
 }
 
 /// Add two logical coordinates without allowing client-controlled geometry
@@ -1947,6 +2005,8 @@ impl ServerState {
             popup_manager: PopupManager::default(),
             popup_grab: None,
             last_pointer_press: None,
+            pointer_position: (0, 0),
+            dnd_source: None,
             scratch: Vec::new(),
             next_lend: 0,
             shm: ShmBudget::default(),
@@ -2317,13 +2377,14 @@ impl ServerState {
                     }
                 }
                 Some(Shell::Layer(layer)) => layer.send_close(),
-                Some(Shell::InputMethod(_)) => {}
+                Some(Shell::InputMethod(_)) | Some(Shell::DndIcon(_)) => {}
                 None => {}
             },
             ToFloor::Position { window, x, y } => self.position(window, x, y),
             ToFloor::StartXwayland => self.start_xwayland(),
             ToFloor::KeyboardFocus { window, focused } => self.keyboard_focus(window, focused),
             ToFloor::PointerMotion { window, x, y } => self.pointer_motion(window, x, y),
+            ToFloor::PointerPosition { x, y } => self.pointer_position(x, y),
             ToFloor::PointerLeave => self.pointer_leave(),
             ToFloor::RelativeMotion {
                 dx,
@@ -2438,7 +2499,7 @@ impl ServerState {
             Shell::X11(_) => {
                 return self.configure_x11(window, size, (activated, maximized, fullscreen));
             }
-            Shell::Layer(_) | Shell::InputMethod(_) => return,
+            Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => return,
         };
         toplevel.with_pending_state(|s| {
             s.size = Some((clamp_size(size.0), clamp_size(size.1)).into());
@@ -2577,6 +2638,14 @@ impl ServerState {
         }
         self.paused = true;
         self.dismiss_popup_grab();
+        if let Some(pointer) = self.seat.get_pointer()
+            && pointer.is_grabbed()
+        {
+            // DnDGrab's unset hook emits the protocol cancellation boundary;
+            // it also prevents a grab from surviving a VT withdrawal.
+            pointer.unset_grab(self, SERIALS.next_serial(), self.time());
+        }
+        self.finish_dnd();
         self.last_pointer_press = None;
         self.clear_pointer_focus();
         self.update_keyboard_focus();
@@ -2607,7 +2676,7 @@ impl ServerState {
                 (state.keyboard_interactivity != KeyboardInteractivity::None)
                     .then(|| Focus::Surface(layer.wl_surface().clone()))
             }
-            Shell::InputMethod(_) => None,
+            Shell::InputMethod(_) | Shell::DndIcon(_) => None,
         }
     }
 
@@ -2750,6 +2819,34 @@ impl ServerState {
         );
     }
 
+    fn tell_dnd_icon(&mut self, index: usize, size: (u32, u32)) {
+        let Some(window) = self.windows.get(index) else {
+            return;
+        };
+        let Shell::DndIcon(surface) = &window.shell else {
+            return;
+        };
+        let (x, y) = window.position;
+        let size = window.content.view.map_or(size, |view| view.logical);
+        self.out.send(FromFloor::DndIcon {
+            window: window.id,
+            client: window.client,
+            x,
+            y,
+            size,
+        });
+        tracing::trace!(
+            window = ?window.id,
+            client = ?window.client,
+            surface = ?surface.id(),
+            x,
+            y,
+            size = ?size,
+            offset = ?window.dnd_offset,
+            "floor: drag icon placement"
+        );
+    }
+
     /// Remove a detached IME popup through one idempotent path. The same
     /// path is used for focus loss, disable, replacement, destruction and
     /// disconnect, so no content lease or Live overlay can survive one of
@@ -2782,6 +2879,85 @@ impl ServerState {
             self.out.send(FromFloor::Closed(id));
         }
         tracing::debug!(?id, ?client, "floor: input-method popup dismissed");
+    }
+
+    /// Remove the active drag icon and release its retained content through
+    /// the same ledger used by every other detached surface. This function is
+    /// intentionally idempotent: drop, source loss, pause and destruction
+    /// can race at the protocol boundary.
+    fn dismiss_dnd_icon(&mut self) {
+        let Some(index) = self
+            .windows
+            .iter()
+            .position(|window| matches!(window.shell, Shell::DndIcon(_)))
+        else {
+            return;
+        };
+        let mut window = self.windows.remove(index);
+        let id = window.id;
+        let client = window.client;
+        let lends = std::iter::once(window.content.lent)
+            .chain(window.child_content.values().map(|content| content.lent))
+            .flatten()
+            .collect::<Vec<_>>();
+        for lend in lends {
+            self.release_lent_picture_for_window(lend, id);
+        }
+        let (mapped, bytes) = window.unmap();
+        if bytes != 0 {
+            self.release_picture(client, bytes);
+        }
+        if let Some(surface) = window.surface.as_ref() {
+            self.output.leave(surface);
+        }
+        self.forget_surface_frame_state(id);
+        if mapped {
+            self.out.send(FromFloor::Closed(id));
+        }
+        tracing::debug!(?id, ?client, "floor: drag icon dismissed");
+    }
+
+    fn start_dnd_icon(&mut self, source: Option<WlDataSource>, icon: Option<WlSurface>) {
+        self.dismiss_dnd_icon();
+        self.dnd_source = source;
+        let Some(icon) = icon else {
+            return;
+        };
+        let Some(client) = self.client_key(&icon) else {
+            tracing::warn!(surface = ?icon.id(), "floor: drag icon has no known client");
+            return;
+        };
+        let id = WindowId(self.next_window);
+        self.next_window = self.next_window.saturating_add(1).max(1);
+        self.output.enter(&icon);
+        self.send_scale(&icon);
+        self.windows.push(Window::new_dnd_icon(
+            id,
+            client,
+            icon,
+            self.pointer_position,
+        ));
+        tracing::debug!(?id, ?client, "floor: drag icon admitted");
+    }
+
+    fn finish_dnd(&mut self) {
+        self.dnd_source = None;
+        self.dismiss_dnd_icon();
+    }
+
+    fn prune_dnd_icons(&mut self) {
+        let source_dead = self
+            .dnd_source
+            .as_ref()
+            .is_some_and(|source| !source.alive());
+        let icon_dead = self
+            .windows
+            .iter()
+            .any(|window| matches!(&window.shell, Shell::DndIcon(surface) if !surface.alive()));
+        if source_dead || icon_dead {
+            tracing::debug!(source_dead, icon_dead, "floor: drag icon lifecycle ended");
+            self.finish_dnd();
+        }
     }
 
     fn prune_input_method_popups(&mut self) {
@@ -3109,6 +3285,53 @@ impl ServerState {
         pointer.motion(self, Some((surface, origin.into())), &event);
         pointer.frame(self);
         self.update_constraint();
+    }
+
+    /// Update the absolute output position used by detached visual protocol
+    /// surfaces. Client-local motion remains a separate path because it is
+    /// the only path that changes pointer focus and sends Wayland motion
+    /// events.
+    fn pointer_position(&mut self, x: f64, y: f64) {
+        if self.paused || !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        let coordinate = |value: f64| {
+            value
+                .round()
+                .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32
+        };
+        self.pointer_position = (coordinate(x), coordinate(y));
+        self.reposition_dnd_icons();
+    }
+
+    /// Move every active drag icon to the latest pointer position. There is
+    /// normally one icon per seat, but iterating all retained icons makes
+    /// teardown idempotent even when a client races a new drag with surface
+    /// destruction.
+    fn reposition_dnd_icons(&mut self) {
+        let pointer = self.pointer_position;
+        let updates = self
+            .windows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, window)| {
+                matches!(window.shell, Shell::DndIcon(_))
+                    .then(|| {
+                        dnd_icon_position(pointer, window.dnd_offset)
+                            .map(|position| (index, position))
+                    })
+                    .flatten()
+            })
+            .collect::<Vec<_>>();
+        for (index, position) in updates {
+            if self.windows[index].position == position {
+                continue;
+            }
+            self.windows[index].position = position;
+            if self.windows[index].mapped {
+                self.tell_dnd_icon(index, (1, 1));
+            }
+        }
     }
 
     /// Relative motion for the client with the pointer (see
@@ -5077,7 +5300,9 @@ impl ServerState {
                 != Some(geometry.rect);
             let layer = match &self.windows[index].shell {
                 Shell::Layer(layer) => layer.clone(),
-                Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) => continue,
+                Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => {
+                    continue;
+                }
             };
             layer.with_pending_state(|state| state.size = Some(geometry.rect.size));
             if layer.has_pending_changes() {
@@ -5153,6 +5378,7 @@ impl ServerState {
         if self.windows[index].overlay {
             return match &self.windows[index].shell {
                 Shell::InputMethod(_) => self.tell_input_method_popup(index, size),
+                Shell::DndIcon(_) => self.tell_dnd_icon(index, size),
                 Shell::Xdg(_) | Shell::X11(_) | Shell::Layer(_) => self.tell_overlay(index, size),
             };
         }
@@ -5178,6 +5404,7 @@ impl ServerState {
             (Shell::X11(a), Shell::X11(b)) => a == b,
             (Shell::Layer(a), Shell::Layer(b)) => a == b,
             (Shell::InputMethod(a), Shell::InputMethod(b)) => a == b,
+            (Shell::DndIcon(a), Shell::DndIcon(b)) => a == b,
             _ => false,
         }) else {
             return;
@@ -5201,7 +5428,7 @@ impl ServerState {
         let toplevel = match &w.shell {
             Shell::Xdg(t) => t,
             Shell::X11(x) => return Some(opened_x11(w.id, w.client, x, size)),
-            Shell::Layer(_) | Shell::InputMethod(_) => return None,
+            Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => return None,
         };
         let surface = toplevel.wl_surface();
         let (title, app_id, min, max) = with_states(surface, |states| {
@@ -5369,6 +5596,7 @@ impl CompositorHandler for ServerState {
             if let Some(part_id) = state.surface_parts.remove(&object) {
                 let mut changed_window = None;
                 let mut destroyed_window = None;
+                let mut destroyed_dnd_icon = None;
                 let mut released = None;
                 for window in &mut state.windows {
                     if window
@@ -5377,6 +5605,9 @@ impl CompositorHandler for ServerState {
                         .is_some_and(|root| root.id() == object)
                     {
                         destroyed_window = Some(window.id);
+                        if matches!(&window.shell, Shell::DndIcon(_)) {
+                            destroyed_dnd_icon = Some((window.id, window.client, window.mapped));
+                        }
                         let mut bytes = window.content.unmap();
                         for (_, mut part) in window.child_content.drain() {
                             bytes = bytes.saturating_add(part.unmap());
@@ -5426,6 +5657,23 @@ impl CompositorHandler for ServerState {
                 }
                 if let Some(window) = destroyed_window {
                     state.forget_surface_frame_state(window);
+                }
+                if let Some((window, client, mapped)) = destroyed_dnd_icon {
+                    if let Some(index) = state
+                        .windows
+                        .iter()
+                        .position(|candidate| candidate.id == window)
+                    {
+                        let window = state.windows.remove(index);
+                        if let Some(surface) = window.surface.as_ref() {
+                            state.output.leave(surface);
+                        }
+                    }
+                    state.forget_surface_frame_state(window);
+                    if mapped {
+                        state.out.send(FromFloor::Closed(window));
+                    }
+                    tracing::debug!(?window, ?client, "floor: drag icon surface destroyed");
                 }
                 if let Some(window) = changed_window {
                     state.pending_surface_frames.insert(window);
@@ -5568,7 +5816,9 @@ impl CompositorHandler for ServerState {
         if self.windows[index].layer.is_some() && surface == &root {
             let layer = match &self.windows[index].shell {
                 Shell::Layer(layer) => layer.clone(),
-                Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) => return,
+                Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => {
+                    return;
+                }
             };
             if !Self::layer_initial_configure_sent(&root) {
                 self.arrange_layers();
@@ -5658,6 +5908,9 @@ impl CompositorHandler for ServerState {
         // at once (the buffer is read or let go now).
         let release = with_states(&root, release_of);
         self.apply(index, &root, assignment, damage, release);
+        if self.windows[index].mapped && matches!(self.windows[index].shell, Shell::DndIcon(_)) {
+            self.tell_dnd_icon(index, (1, 1));
+        }
     }
 }
 delegate_compositor!(ServerState);
@@ -5676,6 +5929,21 @@ impl ServerState {
         damage: Area,
         release: Option<DrmSyncPoint>,
     ) {
+        if matches!(self.windows[index].shell, Shell::DndIcon(_)) {
+            self.windows[index].dnd_offset = dnd_buffer_offset(root);
+            if let Some(position) =
+                dnd_icon_position(self.pointer_position, self.windows[index].dnd_offset)
+            {
+                self.windows[index].position = position;
+            } else {
+                tracing::warn!(
+                    window = ?self.windows[index].id,
+                    pointer = ?self.pointer_position,
+                    offset = ?self.windows[index].dnd_offset,
+                    "floor: rejected overflowing drag-icon position"
+                );
+            }
+        }
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer))
                 if self.admitted_dmabuf(&buffer).is_some() =>
@@ -5924,6 +6192,7 @@ impl ClientDndGrabHandler for ServerState {
             has_icon = icon.is_some(),
             "wayland: client drag started"
         );
+        self.start_dnd_icon(source, icon);
     }
 
     fn dropped(&mut self, target: Option<WlSurface>, validated: bool, _seat: Seat<Self>) {
@@ -5932,6 +6201,7 @@ impl ClientDndGrabHandler for ServerState {
             validated,
             "wayland: client drag finished"
         );
+        self.finish_dnd();
     }
 }
 impl ServerDndGrabHandler for ServerState {
@@ -6063,7 +6333,7 @@ impl WlrLayerShellHandler for ServerState {
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
         let Some(index) = self.windows.iter().position(|window| match &window.shell {
             Shell::Layer(candidate) => candidate == &surface,
-            Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) => false,
+            Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => false,
         }) else {
             return;
         };
@@ -6161,7 +6431,7 @@ impl XdgShellHandler for ServerState {
                         Some(Focus::Surface(layer.wl_surface().clone()))
                     }
                     Shell::Layer(_) => None,
-                    Shell::InputMethod(_) => None,
+                    Shell::InputMethod(_) | Shell::DndIcon(_) => None,
                 })
         });
         let grab = if tracked && valid_serial && !mapped {
