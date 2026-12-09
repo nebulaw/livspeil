@@ -194,6 +194,15 @@ struct InputMethodClient {
     pub done: u32,
 }
 
+impl InputMethodClient {
+    /// Commit the text-input state serial supplied by the IME. The fixture
+    /// uses both an impossible serial and the first valid serial to exercise
+    /// Smithay's discard-state boundary without fabricating compositor state.
+    fn commit(&self, serial: u32) {
+        self._input_method.commit(serial);
+    }
+}
+
 fn input_method_client_of(server: &Server) -> (InputMethodClient, EventQueue<InputMethodClient>) {
     let (ours, theirs) = UnixStream::pair().expect("socket pair");
     server.send(ToFloor::AddClient(ours));
@@ -4335,6 +4344,77 @@ fn n84_text_input_pause_and_focus_lifecycle_is_symmetric() {
     assert_eq!(input_method.deactivated, deactivated_before_focus_loss + 1);
     assert_eq!(input_method.done, done_before_focus_loss + 1);
     assert!(!fx.broken, "focus loss disconnected the application client");
+}
+
+/// N85: an IME cannot commit with a stale serial, and disconnecting it leaves
+/// the focused application usable so a replacement IME can activate again.
+#[test]
+fn n85_text_input_rejects_stale_serial_and_recovers_ime_disconnect() {
+    let mut fx = text_input_fx();
+    let (mut input_method, mut input_method_queue) = input_method_client_of(&fx.server);
+    let window = fx.opened();
+    fx.until(TestClient::has_seat);
+    fx.focus(window, true);
+    fx.until(|client| client.keyboard_focus);
+    for _ in 0..3 {
+        text_input_step(&mut fx, &mut input_method, &mut input_method_queue);
+    }
+
+    assert!(fx.client.enable_text_input());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while input_method.activated < 1 && Instant::now() < deadline {
+        text_input_step(&mut fx, &mut input_method, &mut input_method_queue);
+    }
+    assert_eq!(input_method.activated, 1);
+
+    let done_before_stale_commit = fx.client.text_input_done.len();
+    input_method.commit(u32::MAX);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.client.text_input_done.len() < done_before_stale_commit + 1
+        && Instant::now() < deadline
+    {
+        text_input_step(&mut fx, &mut input_method, &mut input_method_queue);
+    }
+    assert_eq!(
+        fx.client.text_input_done[done_before_stale_commit], 0,
+        "a stale IME serial must ask the text client to discard its state"
+    );
+
+    let done_before_valid_commit = fx.client.text_input_done.len();
+    input_method.commit(1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.client.text_input_done.len() < done_before_valid_commit + 1
+        && Instant::now() < deadline
+    {
+        text_input_step(&mut fx, &mut input_method, &mut input_method_queue);
+    }
+    assert_eq!(fx.client.text_input_done[done_before_valid_commit], 1);
+    assert!(!fx.broken, "serial handling disconnected the text client");
+
+    let leaves_before_disconnect = fx.client.text_input_leaves;
+    drop(input_method);
+    drop(input_method_queue);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.client.text_input_leaves < leaves_before_disconnect + 1 && Instant::now() < deadline {
+        fx.step();
+    }
+    assert_eq!(fx.client.text_input_leaves, leaves_before_disconnect + 1);
+    assert!(!fx.broken, "IME disconnect took down the text client");
+
+    let (mut replacement, mut replacement_queue) = input_method_client_of(&fx.server);
+    for _ in 0..3 {
+        text_input_step(&mut fx, &mut replacement, &mut replacement_queue);
+    }
+    assert!(fx.client.enable_text_input());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while replacement.activated < 1 && Instant::now() < deadline {
+        text_input_step(&mut fx, &mut replacement, &mut replacement_queue);
+    }
+    assert_eq!(replacement.activated, 1);
+    assert!(
+        !fx.broken,
+        "replacement IME could not reactivate the text client"
+    );
 }
 
 /// The protocols a client sees, by interface name (and version).

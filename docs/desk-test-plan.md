@@ -396,6 +396,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N82 | A layer creates a popup through `zwlr_layer_surface_v1.get_popup` | The popup is configured, emitted with its layer in one bounded frame, and closes cleanly |
 | N83 | A physical-session pause withdraws an exclusive layer's keyboard | Repeated pause is idempotent; input is isolated while paused and effective focus is restored on resume |
 | N84 | Opt-in text input is enabled, then the seat pauses, resumes and loses focus | `zwp_text_input_v3` leave and `zwp_input_method_v2` deactivate/done are paired exactly once per transition; clients stay connected and re-enable successfully after resume |
+| N85 | An IME commits with a stale serial, then disconnects and is replaced | The text client receives a discard serial for stale state, remains connected, receives the valid serial, and reactivates with the replacement IME |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
