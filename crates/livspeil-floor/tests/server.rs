@@ -30,6 +30,7 @@ use smithay::reexports::wayland_protocols::xdg::xdg_output::zv1::client::{
     zxdg_output_v1::{self, ZxdgOutputV1},
 };
 use smithay_client_toolkit::reexports::csd_frame::WindowState;
+use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner;
 use wayland_client::{
     Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle,
     backend::WaylandError,
@@ -680,6 +681,27 @@ fn n02b_l_xdg_popup_is_configured_and_emitted_with_its_parent_frame() {
     assert_eq!(frame.parts.len(), 1);
     assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+#[test]
+fn n02b_l_popup_constraints_keep_an_edge_menu_inside_the_output() {
+    let mut fx = fx();
+    let _window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let _popup = fx
+        .client
+        .create_popup_with_constraints(
+            &qh,
+            (80, 40),
+            (1260, 780),
+            xdg_positioner::ConstraintAdjustment::SlideX
+                | xdg_positioner::ConstraintAdjustment::SlideY,
+        )
+        .expect("xdg popup");
+    fx.until(|client| client.popup_configured);
+
+    assert_eq!(fx.client.popup_geometry, Some(((1200, 760), (80, 40))));
 }
 
 #[test]

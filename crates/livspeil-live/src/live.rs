@@ -128,6 +128,7 @@ fn configure_of(surface: &Surface, focused: bool) -> Configure {
     // A fullscreen window has no frame: its content is all of it.
     let bar = if fullscreen { 0.0 } else { TITLE_BAR };
     Configure {
+        position: livspeil_desk::Point::new(rect.x, rect.y + bar),
         size: Size::new(rect.width, (rect.height - bar).max(1.0)),
         focused,
         filled: surface.is_filled(),

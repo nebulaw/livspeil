@@ -517,6 +517,9 @@ impl Window {
 #[derive(Debug, Clone)]
 struct Popup {
     surface: PopupSurface,
+    /// The client's positioner state, retained so the popup can be
+    /// reconstrained when its parent or the output moves.
+    positioner: PositionerState,
     /// Popup origin in its parent's logical coordinates.
     relative: (i32, i32),
     /// Popup origin in the toplevel surface's logical coordinates.
@@ -747,7 +750,30 @@ fn checked_popup_geometry(positioner: &PositionerState) -> Option<Rectangle<i32,
     ) {
         y = y.checked_sub(height / 2)?;
     }
-    Some(Rectangle::new((x, y).into(), (width, height).into()))
+    let right = x.checked_add(width)?;
+    let bottom = y.checked_add(height)?;
+    (right >= x && bottom >= y).then(|| Rectangle::new((x, y).into(), (width, height).into()))
+}
+
+/// Apply the client's requested popup constraint adjustments against the
+/// output rectangle. The target is expressed in the popup parent's logical
+/// coordinate space, as required by `xdg_positioner`.
+fn constrained_popup_geometry(
+    positioner: PositionerState,
+    target: Rectangle<i32, Logical>,
+) -> Option<Rectangle<i32, Logical>> {
+    // Validate all client-controlled arithmetic before entering Smithay's
+    // convenience implementation. Its normal-input contract is sound, but
+    // this boundary must fail closed for hostile i32 values.
+    checked_popup_geometry(&positioner)?;
+    let geometry = positioner.get_unconstrained_geometry(target);
+    let right = geometry.loc.x.checked_add(geometry.size.w)?;
+    let bottom = geometry.loc.y.checked_add(geometry.size.h)?;
+    (geometry.size.w >= 1
+        && geometry.size.h >= 1
+        && right >= geometry.loc.x
+        && bottom >= geometry.loc.y)
+        .then_some(geometry)
 }
 
 #[derive(Debug, Default)]
@@ -930,10 +956,12 @@ mod gpu_budget_tests {
 #[cfg(test)]
 mod popup_geometry_tests {
     use super::{
-        PopupParent, PositionerState, checked_popup_geometry, popup_descends_from,
-        resolve_popup_offsets,
+        PopupParent, PositionerState, checked_popup_geometry, constrained_popup_geometry,
+        popup_descends_from, resolve_popup_offsets,
     };
-    use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_positioner;
+    use smithay::{
+        reexports::wayland_protocols::xdg::shell::server::xdg_positioner, utils::Rectangle,
+    };
 
     #[test]
     fn positioner_arithmetic_is_checked_before_smithay_geometry() {
@@ -966,6 +994,42 @@ mod popup_geometry_tests {
         assert_eq!(
             checked_popup_geometry(&positioner),
             Some(positioner.get_geometry())
+        );
+    }
+
+    #[test]
+    fn popup_constraints_flip_before_the_output_edge() {
+        let positioner = PositionerState {
+            rect_size: (100, 40).into(),
+            anchor_rect: Rectangle::new((180, 10).into(), (1, 1).into()),
+            anchor_edges: xdg_positioner::Anchor::Right,
+            gravity: xdg_positioner::Gravity::Right,
+            constraint_adjustment: xdg_positioner::ConstraintAdjustment::FlipX,
+            ..PositionerState::default()
+        };
+        let target = Rectangle::new((0, 0).into(), (200, 100).into());
+
+        assert_eq!(
+            constrained_popup_geometry(positioner, target),
+            Some(Rectangle::new((80, -10).into(), (100, 40).into()))
+        );
+    }
+
+    #[test]
+    fn popup_constraints_slide_when_flip_is_not_requested() {
+        let positioner = PositionerState {
+            rect_size: (100, 40).into(),
+            anchor_rect: Rectangle::new((180, 10).into(), (1, 1).into()),
+            anchor_edges: xdg_positioner::Anchor::Right,
+            gravity: xdg_positioner::Gravity::Right,
+            constraint_adjustment: xdg_positioner::ConstraintAdjustment::SlideX,
+            ..PositionerState::default()
+        };
+        let target = Rectangle::new((0, 0).into(), (200, 100).into());
+
+        assert_eq!(
+            constrained_popup_geometry(positioner, target),
+            Some(Rectangle::new((100, -10).into(), (100, 40).into()))
         );
     }
 
@@ -1042,6 +1106,8 @@ pub(crate) struct ServerState {
     _output_manager: OutputManagerState,
     /// Live's scale: pixels per logical pixel.
     scale: f64,
+    /// The logical output extent used by popup constraint calculations.
+    output_size: (i32, i32),
     /// Kept alive: they own their globals.
     _fractional: FractionalScaleManagerState,
     _viewporter: ViewporterState,
@@ -1768,6 +1834,7 @@ impl ServerState {
             output,
             _output_manager: output_manager,
             scale: 1.0,
+            output_size: (1, 1),
             _fractional: FractionalScaleManagerState::new::<ServerState>(dh),
             _viewporter: ViewporterState::new::<ServerState>(dh),
             _fifo: FifoManagerState::new::<ServerState>(dh),
@@ -1900,6 +1967,7 @@ impl ServerState {
     /// The output is `width` by `height` logical pixels at `scale`.
     #[allow(clippy::cast_possible_truncation)]
     fn set_output(&mut self, width: i32, height: i32, scale: f64) {
+        self.output_size = (width.clamp(1, 32_768), height.clamp(1, 32_768));
         let scale = if scale.is_finite() {
             scale.clamp(0.25, 8.0)
         } else {
@@ -1929,6 +1997,15 @@ impl ServerState {
             for surface in &surfaces {
                 self.send_scale(surface);
             }
+        }
+        let popup_windows: Vec<usize> = self
+            .windows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, window)| (!window.popups.is_empty()).then_some(index))
+            .collect();
+        for index in popup_windows {
+            self.reconstrain_popups(index);
         }
     }
 
@@ -2370,6 +2447,100 @@ impl ServerState {
     fn keyboard_surface(&self) -> Option<WlSurface> {
         let focus = self.seat.get_keyboard()?.current_focus()?;
         focus.wl_surface().map(std::borrow::Cow::into_owned)
+    }
+
+    /// Find a popup parent's origin on the output in logical coordinates.
+    fn popup_parent_origin(&self, index: usize, parent: &WlSurface) -> Option<(i32, i32)> {
+        let window = self.windows.get(index)?;
+        let root = window.surface.as_ref()?;
+        if root == parent {
+            return Some(window.position);
+        }
+        let popup = window
+            .popups
+            .iter()
+            .find(|popup| popup.surface.wl_surface() == parent)?;
+        Some((
+            window.position.0.saturating_add(popup.offset.0),
+            window.position.1.saturating_add(popup.offset.1),
+        ))
+    }
+
+    /// The output rectangle in a popup parent's logical coordinate space.
+    fn popup_constraint_target(
+        &self,
+        index: usize,
+        parent: &WlSurface,
+    ) -> Option<Rectangle<i32, Logical>> {
+        let origin = self.popup_parent_origin(index, parent)?;
+        Some(Rectangle::new(
+            (origin.0.saturating_neg(), origin.1.saturating_neg()).into(),
+            self.output_size.into(),
+        ))
+    }
+
+    fn popup_geometry(
+        &self,
+        index: usize,
+        parent: &WlSurface,
+        positioner: PositionerState,
+    ) -> Option<Rectangle<i32, Logical>> {
+        let target = self.popup_constraint_target(index, parent)?;
+        constrained_popup_geometry(positioner, target)
+    }
+
+    /// Recompute popup placement after the parent window or output moved.
+    /// Geometry is updated in creation order so nested popups constrain
+    /// against the already-updated origin of their parent.
+    pub(super) fn reconstrain_popups(&mut self, index: usize) {
+        let Some(window) = self.windows.get(index) else {
+            return;
+        };
+        let updates: Vec<(usize, WlSurface, PositionerState)> = window
+            .popups
+            .iter()
+            .enumerate()
+            .filter_map(|(popup_index, popup)| {
+                Some((
+                    popup_index,
+                    popup.surface.get_parent_surface()?,
+                    popup.positioner,
+                ))
+            })
+            .collect();
+        for (popup_index, parent, positioner) in updates {
+            let Some(geometry) = self.popup_geometry(index, &parent, positioner) else {
+                tracing::warn!(
+                    window = ?self.windows[index].id,
+                    popup = ?self.windows[index].popups[popup_index].surface.wl_surface().id(),
+                    "floor: popup could not be reconstrained"
+                );
+                continue;
+            };
+            let (changed, surface) = {
+                let popup = &mut self.windows[index].popups[popup_index];
+                let changed = popup.relative != (geometry.loc.x, geometry.loc.y)
+                    || popup.size != (geometry.size.w, geometry.size.h);
+                popup.relative = (geometry.loc.x, geometry.loc.y);
+                popup.size = (geometry.size.w, geometry.size.h);
+                popup.surface.with_pending_state(|state| {
+                    state.geometry = geometry;
+                    state.positioner = positioner;
+                });
+                (changed, popup.surface.clone())
+            };
+            if changed {
+                self.pending_surface_frames.insert(self.windows[index].id);
+            }
+            if changed
+                && positioner.reactive
+                && let Err(error) = surface.send_configure()
+            {
+                tracing::debug!(error = %error, "floor: reactive popup configure failed");
+            }
+            // A nested popup constrains against this popup's new origin.
+            self.recompute_popup_offsets(index);
+        }
     }
 
     /// Recompute every popup's absolute origin from its positioner's
@@ -5159,7 +5330,7 @@ impl XdgShellHandler for ServerState {
             surface.send_popup_done();
             return;
         }
-        let Some(geometry) = checked_popup_geometry(&positioner) else {
+        let Some(geometry) = self.popup_geometry(index, &parent, positioner) else {
             tracing::warn!("floor server: rejected overflowing popup positioner");
             surface.send_popup_done();
             return;
@@ -5178,6 +5349,7 @@ impl XdgShellHandler for ServerState {
         });
         self.windows[index].popups.push(Popup {
             surface: surface.clone(),
+            positioner,
             relative: (geometry.loc.x, geometry.loc.y),
             offset: (0, 0),
             size: (geometry.size.w, geometry.size.h),
@@ -5278,14 +5450,6 @@ impl XdgShellHandler for ServerState {
         positioner: PositionerState,
         token: u32,
     ) {
-        let Some(geometry) = checked_popup_geometry(&positioner) else {
-            tracing::warn!("floor server: rejected overflowing popup reposition");
-            return;
-        };
-        surface.with_pending_state(|state| {
-            state.geometry = geometry;
-            state.positioner = positioner;
-        });
         for window_index in 0..self.windows.len() {
             let Some(popup_index) = self.windows[window_index]
                 .popups
@@ -5294,8 +5458,22 @@ impl XdgShellHandler for ServerState {
             else {
                 continue;
             };
+            let Some(parent) = surface.get_parent_surface() else {
+                tracing::warn!("floor server: popup reposition lost its parent");
+                surface.send_popup_done();
+                return;
+            };
+            let Some(geometry) = self.popup_geometry(window_index, &parent, positioner) else {
+                tracing::warn!("floor server: rejected overflowing popup reposition");
+                return;
+            };
             let window_id = self.windows[window_index].id;
+            surface.with_pending_state(|state| {
+                state.geometry = geometry;
+                state.positioner = positioner;
+            });
             if let Some(popup) = self.windows[window_index].popups.get_mut(popup_index) {
+                popup.positioner = positioner;
                 popup.relative = (geometry.loc.x, geometry.loc.y);
                 popup.size = (geometry.size.w, geometry.size.h);
                 popup.surface.send_repositioned(token);
