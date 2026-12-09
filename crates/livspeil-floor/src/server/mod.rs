@@ -96,6 +96,11 @@
 //! pointer and keyboard popup grabs before mapping, and routes popup input
 //! through the active grab until dismissal.
 
+#[expect(
+    dead_code,
+    reason = "the staged layer-shell handler will consume this geometry core"
+)]
+pub(crate) mod layer_geometry;
 mod picture;
 mod shm;
 mod state;
