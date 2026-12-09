@@ -705,6 +705,47 @@ fn n02b_l_popup_constraints_keep_an_edge_menu_inside_the_output() {
 }
 
 #[test]
+fn n02b_l_popup_constraints_follow_an_output_resize() {
+    let mut fx = fx();
+    let _window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let _popup = fx
+        .client
+        .create_reactive_popup_with_constraints(
+            &qh,
+            (80, 40),
+            (1260, 780),
+            xdg_positioner::ConstraintAdjustment::SlideX
+                | xdg_positioner::ConstraintAdjustment::SlideY,
+        )
+        .expect("xdg popup");
+    fx.until(|client| client.popup_configured);
+    assert_eq!(fx.client.popup_geometry, Some(((1200, 760), (80, 40))));
+    for _ in 0..20 {
+        fx.step();
+    }
+
+    // The output becomes smaller while the popup stays mapped. A reactive
+    // popup configure must move it to the new edge instead of leaving the
+    // rendered and hit-tested geometry outside the output.
+    fx.server.send(ToFloor::Output {
+        width: 1000,
+        height: 700,
+        scale: 1.0,
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.client.popup_geometry != Some(((920, 660), (80, 40))) && Instant::now() < deadline {
+        fx.step();
+    }
+    assert_eq!(
+        fx.client.popup_geometry,
+        Some(((920, 660), (80, 40))),
+        "reactive popup geometry after output resize"
+    );
+}
+
+#[test]
 fn n02b_m_xdg_popup_grab_routes_pointer_and_dismisses_on_leave() {
     let mut fx = fx();
     let window = fx.opened();
