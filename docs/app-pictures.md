@@ -156,6 +156,11 @@ is not a Wayland client, while Alacritty through the same path also passes.
 At revision `2fd5b22`, the isolated native probe reached 188 host frames
 (179 GPU compositions) and the XWayland probe reached 192 direct GPU-buffer
 frames on the RTX 5070 Ti, with no protocol errors or import refusals.
+The dedicated Firefox fractional-scale probe at `bd9532e` configured output
+scale 1.50, bound `wp_fractional_scale_manager_v1`, and reached 182 host
+frames (166 GPU compositions) with physical DMA-BUFs at least 1698×1116 for
+the same 1132×744 logical content. This validates the compositor's logical
+geometry/scale path, not visual acceptance on the owner's physical monitor.
 The current managed FIFO global is also visible to SDL 3.4.20 at runtime: a
 small native Wayland OpenGL probe selects the Wayland backend and creates its
 GL context. A bounded replay of the recorded Fabric/LWJGL/Minecraft client
