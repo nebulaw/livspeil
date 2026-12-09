@@ -54,6 +54,12 @@ pub struct DmabufLayout {
     pub format: u32,
     /// DRM modifier.
     pub modifier: u64,
+    /// Number of DMA-BUF planes required by this layout.
+    ///
+    /// Keeping this in the capability rather than inferring it at the
+    /// protocol boundary lets a future format-aware importer describe
+    /// multi-plane YUV without weakening the current single-plane path.
+    pub plane_count: u8,
     /// Largest importable width.
     pub max_width: u32,
     /// Largest importable height.
@@ -68,6 +74,12 @@ impl DmabufLayout {
             && height > 0
             && (width as u32) <= self.max_width
             && (height as u32) <= self.max_height
+    }
+
+    /// Whether this capability describes the supplied number of planes.
+    #[must_use]
+    pub const fn supports_planes(self, plane_count: usize) -> bool {
+        self.plane_count != 0 && plane_count == self.plane_count as usize
     }
 }
 

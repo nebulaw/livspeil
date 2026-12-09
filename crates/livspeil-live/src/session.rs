@@ -51,6 +51,7 @@ pub fn targets(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Option<ToSessi
             .map(|l| DmabufLayout {
                 format: l.format,
                 modifier: l.modifier,
+                plane_count: l.planes,
                 max_width: l.max.0,
                 max_height: l.max.1,
             })

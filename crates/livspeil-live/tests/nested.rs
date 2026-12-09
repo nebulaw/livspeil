@@ -615,6 +615,7 @@ fn n35_a_gpu_buffer_replaced_before_any_frame_drew_it_goes_back_at_once() {
         layouts: vec![DmabufLayout {
             format: ARGB,
             modifier: 0,
+            plane_count: 1,
             max_width: 8192,
             max_height: 8192,
         }],

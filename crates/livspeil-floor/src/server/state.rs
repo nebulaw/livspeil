@@ -713,25 +713,25 @@ fn popup_parents(root: Option<&WlSurface>, popups: &[Popup]) -> Vec<PopupParent>
 /// untrusted boundary easy to exercise with malformed plane counts, layouts
 /// and dimensions.
 fn dmabuf_layout_admitted(
-    layouts: &HashMap<(u32, u64), (u32, u32)>,
+    layouts: &HashMap<(u32, u64), (u8, u32, u32)>,
     planes: usize,
     format: u32,
     modifier: u64,
     width: i32,
     height: i32,
 ) -> bool {
-    planes == 1
-        && layouts
-            .get(&(format, modifier))
-            .is_some_and(|&(max_width, max_height)| {
-                DmabufLayout {
-                    format,
-                    modifier,
-                    max_width,
-                    max_height,
-                }
-                .supports_size(width, height)
-            })
+    layouts
+        .get(&(format, modifier))
+        .is_some_and(|&(plane_count, max_width, max_height)| {
+            let layout = DmabufLayout {
+                format,
+                modifier,
+                plane_count,
+                max_width,
+                max_height,
+            };
+            layout.supports_planes(planes) && layout.supports_size(width, height)
+        })
         && (1..=super::MAX_SIDE).contains(&width)
         && (1..=super::MAX_SIDE).contains(&height)
 }
@@ -963,7 +963,7 @@ mod gpu_budget_tests {
 
     #[test]
     fn admission_rejects_unadvertised_planes_layouts_and_dimensions() {
-        let layouts = HashMap::from([((Fourcc::Xrgb8888 as u32, 0), (1920, 1080))]);
+        let layouts = HashMap::from([((Fourcc::Xrgb8888 as u32, 0), (1, 1920, 1080))]);
         assert!(dmabuf_layout_admitted(
             &layouts,
             1,
@@ -976,6 +976,24 @@ mod gpu_budget_tests {
             &layouts,
             2,
             Fourcc::Xrgb8888 as u32,
+            0,
+            640,
+            480
+        ));
+
+        let multiplane = HashMap::from([((Fourcc::Nv12 as u32, 0), (2, 1920, 1080))]);
+        assert!(dmabuf_layout_admitted(
+            &multiplane,
+            2,
+            Fourcc::Nv12 as u32,
+            0,
+            640,
+            480
+        ));
+        assert!(!dmabuf_layout_admitted(
+            &multiplane,
+            1,
+            Fourcc::Nv12 as u32,
             0,
             640,
             480
@@ -1256,7 +1274,7 @@ pub(crate) struct ServerState {
     /// The `linux-dmabuf-v1` global, once Live said what it imports.
     dmabuf_global: Option<DmabufGlobal>,
     /// The layouts Live imports and their per-layout size limits.
-    layouts: HashMap<(u32, u64), (u32, u32)>,
+    layouts: HashMap<(u32, u64), (u8, u32, u32)>,
     /// GPU buffers by number, while they live, and their numbers.
     gpu: HashMap<u64, GpuState>,
     gpu_ids: HashMap<ObjectId, u64>,
@@ -4905,7 +4923,7 @@ impl ServerState {
                     .map(|layout| {
                         (
                             (layout.format, layout.modifier),
-                            (layout.max_width, layout.max_height),
+                            (layout.plane_count, layout.max_width, layout.max_height),
                         )
                     })
                     .collect();

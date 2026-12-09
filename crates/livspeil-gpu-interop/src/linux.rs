@@ -47,6 +47,12 @@ pub struct Layout {
     pub format: u32,
     /// DRM format modifier.
     pub modifier: u64,
+    /// Number of DMA-BUF planes described by this layout.
+    ///
+    /// The current wgpu-hal import path reports only single-plane layouts;
+    /// retaining the count here makes the capability boundary explicit for a
+    /// later format-aware multi-plane importer.
+    pub planes: u8,
     /// Largest width and height.
     pub max: (u32, u32),
 }
@@ -226,6 +232,7 @@ pub fn dmabuf_support(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Option<
                 layouts.push(Layout {
                     format,
                     modifier,
+                    planes: 1,
                     max,
                 });
             }
