@@ -94,6 +94,8 @@ pub struct Layout {
     pub format: u32,
     /// DRM format modifier.
     pub modifier: u64,
+    /// Number of DMA-BUF planes described by this layout.
+    pub planes: u8,
     /// Largest width and height.
     pub max: (u32, u32),
 }

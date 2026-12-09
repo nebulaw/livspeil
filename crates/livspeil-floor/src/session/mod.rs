@@ -860,6 +860,7 @@ mod tests {
         DmabufLayout {
             format,
             modifier,
+            plane_count: 1,
             max_width: 8192,
             max_height: 8192,
         }
@@ -939,6 +940,7 @@ mod tests {
                 &[DmabufLayout {
                     max_width: 1920,
                     max_height: 1080,
+                    plane_count: 1,
                     ..target(XRGB8888, NV)
                 }],
                 (2560, 1440)

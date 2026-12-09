@@ -21,6 +21,8 @@ pub struct DmabufLayout {
     pub format: u32,
     /// DRM modifier.
     pub modifier: u64,
+    /// Number of DMA-BUF planes required by this layout.
+    pub plane_count: u8,
     /// Largest importable width.
     pub max_width: u32,
     /// Largest importable height.
@@ -29,6 +31,8 @@ pub struct DmabufLayout {
 impl DmabufLayout {
     /// Whether the importing device reported support for this image size.
     pub const fn supports_size(self, width: i32, height: i32) -> bool;
+    /// Whether this capability describes the supplied number of planes.
+    pub const fn supports_planes(self, plane_count: usize) -> bool;
 }
 ```
 

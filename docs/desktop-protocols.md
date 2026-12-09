@@ -64,7 +64,8 @@ The Floor currently serves or uses these Wayland protocols:
   the corresponding surface frame has been consumed by Live. This is a
   client-commit ordering boundary, not a claim that the frame has reached
   the physical vblank yet.
-- GPU buffers: `zwp_linux_dmabuf_v1`, with compatible single-plane formats
+- GPU buffers: `zwp_linux_dmabuf_v1`, with compatible formats and explicit
+  plane counts (currently single-plane RGB only)
   and modifiers, and `linux-drm-syncobj-v1` when the render node supports
   the required synchronization path.
 - Presentation timing: neither nested nor session mode currently advertises

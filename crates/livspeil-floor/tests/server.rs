@@ -2706,6 +2706,7 @@ fn fx_offering(layouts: Vec<(u32, u64)>) -> Fx {
             .map(|(format, modifier)| DmabufLayout {
                 format,
                 modifier,
+                plane_count: 1,
                 max_width: MAX_SIDE as u32,
                 max_height: MAX_SIDE as u32,
             })
@@ -3045,6 +3046,7 @@ fn n54_after_lives_device_is_made_again_planes_are_sent_again() {
         layouts: vec![DmabufLayout {
             format: ARGB,
             modifier: LINEAR,
+            plane_count: 1,
             max_width: MAX_SIDE as u32,
             max_height: MAX_SIDE as u32,
         }],
