@@ -181,6 +181,21 @@ const MAX_SURFACE_TREE_NODES: usize = 4096;
 /// sentinel semantics.
 const MAX_SURFACE_TREE_DEPTH: usize = 256;
 
+/// Keep client-controlled MIME diagnostics useful without allowing a client
+/// to turn one DnD request into an unbounded allocation or log record.
+const MAX_DND_MIME_BYTES: usize = 128;
+
+fn bounded_dnd_mime(mime: &str) -> String {
+    if mime.len() <= MAX_DND_MIME_BYTES {
+        return mime.to_owned();
+    }
+    let mut end = MAX_DND_MIME_BYTES.saturating_sub('…'.len_utf8());
+    while !mime.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    format!("{}…", &mime[..end])
+}
+
 /// Commits of one client waiting on an acquire point. Each costs an
 /// eventfd and a source in the loop, so a client that sets points it
 /// never signals is cut off past this many.
@@ -5006,7 +5021,10 @@ impl ClientDndGrabHandler for ServerState {
 impl ServerDndGrabHandler for ServerState {
     fn accept(&mut self, mime_type: Option<String>, _seat: Seat<Self>) {
         tracing::debug!(
-            mime_type = mime_type.as_deref().unwrap_or("<none>"),
+            mime_type = %mime_type
+                .as_deref()
+                .map(bounded_dnd_mime)
+                .unwrap_or_else(|| "<none>".to_owned()),
             "wayland: drag target accepted MIME type"
         );
     }
@@ -5028,7 +5046,7 @@ impl ServerDndGrabHandler for ServerState {
     }
 
     fn send(&mut self, mime_type: String, _fd: OwnedFd, _seat: Seat<Self>) {
-        tracing::debug!(mime_type, "wayland: drag data requested");
+        tracing::debug!(mime_type = %bounded_dnd_mime(&mime_type), "wayland: drag data requested");
     }
 
     fn finished(&mut self, _seat: Seat<Self>) {
@@ -5036,6 +5054,29 @@ impl ServerDndGrabHandler for ServerState {
     }
 }
 delegate_data_device!(ServerState);
+
+#[cfg(test)]
+mod dnd_logging_tests {
+    use super::{MAX_DND_MIME_BYTES, bounded_dnd_mime};
+
+    #[test]
+    fn dnd_mime_diagnostics_are_bounded_at_utf8_boundaries() {
+        let mime = "界".repeat(MAX_DND_MIME_BYTES);
+        let bounded = bounded_dnd_mime(&mime);
+
+        assert!(bounded.len() <= MAX_DND_MIME_BYTES);
+        assert!(bounded.ends_with('…'));
+        assert!(bounded.is_char_boundary(bounded.len()));
+    }
+
+    #[test]
+    fn short_dnd_mime_diagnostics_are_preserved() {
+        assert_eq!(
+            bounded_dnd_mime("text/plain;charset=utf-8"),
+            "text/plain;charset=utf-8"
+        );
+    }
+}
 
 impl PrimarySelectionHandler for ServerState {
     fn primary_selection_state(&self) -> &PrimarySelectionState {
