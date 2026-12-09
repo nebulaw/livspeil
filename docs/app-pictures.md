@@ -170,9 +170,11 @@ support. A forced X11 replay is a separate client-stack issue: Minecraft's
 bundled OpenGL loader fails there while a minimal system SDL3 X11/GL probe
 passes through the same XWayland server.
 An isolated `ffplay` probe now also runs with the test host configured at
-output scale 1.5, binds `wp_fractional_scale_manager_v1`, makes 120 surface
-commits, completes 232 frame callbacks and reaches 231 direct host frames from
-four GPU buffers with clean teardown. This proves software-decoded RGB frame
-progress through the fractional-scale path, not hardware video decode,
-physical output smoothness or browser pixels. These probes do not check
-cross-driver validation of the explicit foreign-family synchronization path.
+output scale 1.5, binds `wp_fractional_scale_manager_v1`, makes 119 surface
+commits, completes 230 frame callbacks and reaches 227 direct host frames from
+four GPU buffers with clean teardown. Its XWayland counterpart reaches 225
+direct host frames from 117 imported-buffer commits. This proves
+software-decoded RGB frame progress through the fractional-scale path, not
+hardware video decode, physical output smoothness or browser pixels. These
+probes do not check cross-driver validation of the explicit foreign-family
+synchronization path.
