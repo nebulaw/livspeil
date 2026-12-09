@@ -29,7 +29,7 @@ resident-storage and end-to-end frame-timing measurements.
    one read when they lie together, straight into the window's picture: one
    whole picture per window, B, G, R, A as the app wrote it. Nothing is
    converted.
-3. The picture is lent to Live (`FromFloor::Picture`, with the `changed`
+3. The picture is lent to Live (in a root-only `FromFloor::Frame`, with the `changed`
    area). Live uploads only `changed` into the window's `Bgra8Unorm`
    texture and gives the picture back with `ToFloor::FrameDone` when a
    frame showed the window. That frame also answers the app's frame

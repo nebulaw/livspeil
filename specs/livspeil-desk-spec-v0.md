@@ -432,7 +432,7 @@ One piece of work each, on `main` when the checks pass.
   one picture, whole, lent between the Floor and Live: a commit's damage
   (buffer damage, surface damage times the buffer scale, all of it when
   none is given) is read into it with `pread`, only those rows (one read
-  when they lie together), and it goes to Live (`FromFloor::Picture`, its
+  when they lie together), and it goes to Live (a root-only `FromFloor::Frame`, its
   `changed` area and a lending number); Live uploads only `changed` into a
   `Bgra8Unorm` texture (the bytes as the client wrote them; XRGB is drawn
   with an opaque pipeline, `SurfaceTexture::opaque`) and gives it back
@@ -460,7 +460,7 @@ One piece of work each, on `main` when the checks pass.
   and only then are `--spawn`
   clients started. A commit of a DMA-BUF waits for the client's GPU
   (implicit sync, the file polls readable); Live gets it by number
-  (`FromFloor::Buffer`, the plane the first time), imports it once, and
+  (in a root-only `FromFloor::Frame`, the plane the first time), imports it once, and
   draws it as it is, or copies the window's part on the GPU when the
   geometry cuts it. A buffer goes back (`ToFloor::Release`) once nothing
   shows it and the GPU work that read it is done (`on_submitted_work_done`);

@@ -37,7 +37,7 @@
 //! larger than its importing device's per-layout limit, is refused when
 //! made. A commit of one waits until the client's GPU
 //! finished drawing it, then goes to Live with the buffer's number and
-//! the commit's, its plane only the first time ([`FromFloor::Buffer`]).
+//! the commit's, its plane only the first time (in a [`FromFloor::Frame`]).
 //! Each commit holds the buffer until Live gives it back
 //! ([`ToFloor::Release`]: up to that commit, for that window);
 //! `wl_buffer.release` is sent once no commit holds it, and a destroyed
@@ -232,38 +232,16 @@ pub enum FromFloor {
         /// The id.
         app_id: String,
     },
-    /// A window committed a new picture (its window geometry only): its
-    /// picture, whole, lent until Live gives it back with
-    /// [`ToFloor::FrameDone`]. Only `picture.changed` is new; until it is
-    /// given back the window's client gets no new picture through.
-    Picture {
-        /// The window.
-        window: WindowId,
-        /// The server-issued content generation.
-        generation: u64,
-        /// The picture.
-        picture: Picture,
-    },
-    /// A complete surface-tree snapshot. The single-part form is equivalent
-    /// to [`FromFloor::Picture`]; multi-part frames are used for subsurfaces.
+    /// A window's content: a complete surface-tree snapshot. A window that
+    /// is one surface sends a root-only frame; this is the only content
+    /// message. Shared-memory pictures are lent until Live gives them back
+    /// ([`ToFloor::FrameDone`] or [`ToFloor::SurfaceFrameDone`]); GPU
+    /// buffers are held until [`ToFloor::Release`] or the frame's return.
     Frame {
         /// The toplevel window.
         window: WindowId,
         /// The immutable tree snapshot.
         frame: SurfaceFrame,
-    },
-    /// A window committed a GPU buffer (DMA-BUF): show it. That commit
-    /// holds the buffer until Live gives it back with
-    /// [`ToFloor::Release`] (its id and commit number); the plane comes
-    /// the first time an id is sent (and again after [`ToFloor::Dmabuf`]
-    /// is sent anew).
-    Buffer {
-        /// The window.
-        window: WindowId,
-        /// The server-issued content generation for this commit.
-        generation: u64,
-        /// The buffer.
-        buffer: GpuBuffer,
     },
     /// The client destroyed GPU buffer `id`: no other commit will name
     /// it. What Live made of it may go once nothing shows it.
@@ -573,7 +551,7 @@ pub enum ToFloor {
     },
     /// Live drew a frame showing this window: its frame callbacks are
     /// done, so its client may draw again. The picture lent with
-    /// [`FromFloor::Picture`] comes back with it (`None` when Live let it
+    /// [`FromFloor::Frame`] comes back with it (`None` when Live let it
     /// go: the next one is read whole).
     FrameDone {
         /// The window.

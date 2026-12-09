@@ -1074,30 +1074,12 @@ pub enum FromFloor {
         /// The id.
         app_id: String,
     },
-    /// A window committed a new picture (its window geometry only): its picture, whole, lent until Live gives it back with [`ToFloor::FrameDone`].
-    Picture {
-        /// The window.
-        window: WindowId,
-        /// The server-issued content generation.
-        generation: u64,
-        /// The picture.
-        picture: Picture,
-    },
-    /// A complete surface-tree snapshot.
+    /// A window's content: a complete surface-tree snapshot.
     Frame {
         /// The toplevel window.
         window: WindowId,
         /// The immutable tree snapshot.
         frame: SurfaceFrame,
-    },
-    /// A window committed a GPU buffer (DMA-BUF): show it.
-    Buffer {
-        /// The window.
-        window: WindowId,
-        /// The server-issued content generation for this commit.
-        generation: u64,
-        /// The buffer.
-        buffer: GpuBuffer,
     },
     /// The client destroyed GPU buffer `id`: no other commit will name it.
     Forget(u64),
