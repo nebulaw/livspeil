@@ -391,8 +391,12 @@ pub struct GpuBuffer {
     /// commit of it (by any window). Sent again (after
     /// [`ToFloor::Resend`]) with the number of the commit it shows.
     pub commit: u64,
-    /// Its DMA-BUF, the first time `id` is sent.
-    pub plane: Option<DmabufPlane>,
+    /// Its DMA-BUF planes, the first time `id` is sent.
+    ///
+    /// RGB images contain one plane; a format such as NV12 carries the
+    /// complete image descriptor here so Live can choose the matching import
+    /// path without guessing from a single file descriptor.
+    pub planes: Option<Vec<DmabufPlane>>,
     /// Its size in pixels.
     pub size: (u32, u32),
     /// The part that is the window (its geometry), in pixels.

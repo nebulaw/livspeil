@@ -40,7 +40,8 @@ use livspeil_floor::{
     },
 };
 use livspeil_gpu_interop::{
-    Dmabuf, ExternalSampledUse, SyncError, acquire_sampled, dmabuf_support, import, release_sampled,
+    Dmabuf, ExternalSampledUse, ImportedFormat, NV12, Nv12Dmabuf, SyncError, acquire_sampled,
+    dmabuf_support, import, import_nv12, release_sampled,
 };
 use livspeil_ui_core::App;
 use livspeil_ui_host_winit::wgpu;
@@ -55,6 +56,8 @@ use crate::nested::{Children, LaunchGate};
 struct FrameComposer {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
+    yuv_pipeline: wgpu::RenderPipeline,
+    yuv_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniforms: wgpu::Buffer,
     uniform_stride: u64,
@@ -64,10 +67,19 @@ struct FrameComposer {
 }
 
 struct GpuLayer {
-    view: wgpu::TextureView,
+    source: LayerSource,
     rect: [f32; 4],
     uv: [f32; 4],
     opaque: bool,
+}
+
+#[derive(Clone)]
+enum LayerSource {
+    Rgb(wgpu::TextureView),
+    Nv12 {
+        luma: wgpu::TextureView,
+        chroma: wgpu::TextureView,
+    },
 }
 
 impl FrameComposer {
@@ -79,7 +91,7 @@ impl FrameComposer {
                     binding: 0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2,
                         multisampled: false,
                     },
@@ -88,11 +100,52 @@ impl FrameComposer {
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: Some(wgpu::BufferSize::new(48).expect("non-zero")),
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let yuv_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("surface frame NV12 layer"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
                     visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
@@ -137,6 +190,40 @@ impl FrameComposer {
             multiview_mask: None,
             cache: None,
         });
+        let yuv_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("surface_compose_nv12.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("surface_compose_nv12.wgsl").into()),
+        });
+        let yuv_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("surface frame NV12 composer"),
+            bind_group_layouts: &[Some(&yuv_layout)],
+            immediate_size: 0,
+        });
+        let yuv_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("surface frame NV12 composer"),
+            layout: Some(&yuv_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &yuv_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &yuv_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Bgra8Unorm,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("surface frame nearest"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -160,6 +247,8 @@ impl FrameComposer {
         Self {
             pipeline,
             layout,
+            yuv_pipeline,
+            yuv_layout,
             sampler,
             uniforms,
             uniform_stride,
@@ -219,7 +308,6 @@ impl FrameComposer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&self.pipeline);
         for (index, layer) in layers.iter().enumerate() {
             let offset = self.uniform_stride * u64::try_from(index).unwrap_or(u64::MAX);
             let mut bytes = Vec::with_capacity(48);
@@ -229,29 +317,72 @@ impl FrameComposer {
             bytes.extend_from_slice(&(if layer.opaque { 1.0f32 } else { 0.0 }).to_ne_bytes());
             bytes.extend_from_slice(&[0; 12]);
             queue.write_buffer(&self.uniforms, offset, &bytes);
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("surface frame layer"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&layer.view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: &self.uniforms,
-                            offset: 0,
-                            size: Some(wgpu::BufferSize::new(48).expect("non-zero")),
-                        }),
-                    },
-                ],
-            });
-            pass.set_bind_group(0, &bind_group, &[u32::try_from(offset).unwrap_or(u32::MAX)]);
+            match &layer.source {
+                LayerSource::Rgb(view) => {
+                    pass.set_pipeline(&self.pipeline);
+                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("surface frame RGB layer"),
+                        layout: &self.layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&self.sampler),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                    buffer: &self.uniforms,
+                                    offset: 0,
+                                    size: Some(wgpu::BufferSize::new(48).expect("non-zero")),
+                                }),
+                            },
+                        ],
+                    });
+                    pass.set_bind_group(
+                        0,
+                        &bind_group,
+                        &[u32::try_from(offset).unwrap_or(u32::MAX)],
+                    );
+                }
+                LayerSource::Nv12 { luma, chroma } => {
+                    pass.set_pipeline(&self.yuv_pipeline);
+                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("surface frame NV12 layer"),
+                        layout: &self.yuv_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(luma),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(chroma),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::Sampler(&self.sampler),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                    buffer: &self.uniforms,
+                                    offset: 0,
+                                    size: Some(wgpu::BufferSize::new(48).expect("non-zero")),
+                                }),
+                            },
+                        ],
+                    });
+                    pass.set_bind_group(
+                        0,
+                        &bind_group,
+                        &[u32::try_from(offset).unwrap_or(u32::MAX)],
+                    );
+                }
+            }
             pass.draw(0..6, 0..1);
         }
         drop(pass);
@@ -361,7 +492,7 @@ pub struct Store {
     /// Last layout metadata used to invalidate moved or removed parts.
     frame_layouts: HashMap<WindowId, HashMap<SurfacePartId, PartLayout>>,
     /// Planes of GPU buffers not imported yet, by buffer number.
-    planes: HashMap<u64, DmabufPlane>,
+    planes: HashMap<u64, Vec<DmabufPlane>>,
     /// The GPU buffer each window shows as it is (not copied): its
     /// number and the last commit of it the window holds.
     pub(crate) showing: HashMap<WindowId, (u64, u64)>,
@@ -415,9 +546,12 @@ impl Store {
         self.known.insert(window);
         self.generations.insert(window, generation);
         self.counts.gpu_buffers += 1;
-        if let Some(plane) = buffer.plane.take() {
-            self.counts.gpu_planes += 1;
-            self.planes.insert(buffer.id, plane);
+        if let Some(planes) = buffer.planes.take() {
+            self.counts.gpu_planes = self
+                .counts
+                .gpu_planes
+                .saturating_add(u64::try_from(planes.len()).unwrap_or(u64::MAX));
+            self.planes.insert(buffer.id, planes);
         }
         if let Some(picture) = self.fresh.remove(&window) {
             // A shared-memory picture not drawn: it goes back unused.
@@ -502,7 +636,7 @@ impl Store {
     }
 
     /// Take the plane of GPU buffer `id`, to import it.
-    pub(crate) fn take_plane(&mut self, id: u64) -> Option<DmabufPlane> {
+    pub(crate) fn take_planes(&mut self, id: u64) -> Option<Vec<DmabufPlane>> {
         self.planes.remove(&id)
     }
 
@@ -692,9 +826,12 @@ impl Store {
             let SurfaceContent::Buffer(buffer) = &mut part.content else {
                 continue;
             };
-            if let Some(plane) = buffer.plane.take() {
-                self.counts.gpu_planes += 1;
-                self.planes.insert(buffer.id, plane);
+            if let Some(planes) = buffer.planes.take() {
+                self.counts.gpu_planes = self
+                    .counts
+                    .gpu_planes
+                    .saturating_add(u64::try_from(planes.len()).unwrap_or(u64::MAX));
+                self.planes.insert(buffer.id, planes);
             }
         }
     }
@@ -985,9 +1122,23 @@ struct Texture {
 struct Imported {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
+    chroma: Option<wgpu::TextureView>,
     opaque: bool,
+    format: ImportedFormat,
     /// Its plane and size, to show it on the screen as it is.
     scan: Option<(DmabufPlane, (u32, u32))>,
+}
+
+impl Imported {
+    fn layer_source(&self) -> Option<LayerSource> {
+        match self.format {
+            ImportedFormat::Rgb => Some(LayerSource::Rgb(self.view.clone())),
+            ImportedFormat::Nv12 => Some(LayerSource::Nv12 {
+                luma: self.view.clone(),
+                chroma: self.chroma.clone()?,
+            }),
+        }
+    }
 }
 
 /// The source and presentation metadata needed to retain one DMA-BUF part.
@@ -998,6 +1149,7 @@ struct SnapshotRequest {
     part: SurfacePartId,
     id: u64,
     source: wgpu::Texture,
+    source_layer: LayerSource,
     format: wgpu::TextureFormat,
     source_size: (u32, u32),
     crop: Area,
@@ -1570,6 +1722,7 @@ impl Pictures {
             part,
             id,
             source,
+            source_layer,
             format,
             source_size,
             crop,
@@ -1599,10 +1752,14 @@ impl Pictures {
             self.part_textures.remove(&key);
             return None;
         }
-        let reuse = self
-            .part_textures
-            .get(&key)
-            .is_some_and(|texture| texture.size == size && texture.texture.format() == format);
+        let snapshot_format = if matches!(source_layer, LayerSource::Nv12 { .. }) {
+            wgpu::TextureFormat::Bgra8Unorm
+        } else {
+            format
+        };
+        let reuse = self.part_textures.get(&key).is_some_and(|texture| {
+            texture.size == size && texture.texture.format() == snapshot_format
+        });
         if !reuse {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("surface DMA-BUF snapshot"),
@@ -1614,8 +1771,10 @@ impl Pictures {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                format: snapshot_format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1632,7 +1791,12 @@ impl Pictures {
             texture.opaque = opaque;
         }
         let destination = &self.part_textures.get(&key)?.texture;
-        let acquire = match acquire_sampled(&device, &source, ExternalSampledUse::Transfer) {
+        let usage = if matches!(source_layer, LayerSource::Nv12 { .. }) {
+            ExternalSampledUse::Fragment
+        } else {
+            ExternalSampledUse::Transfer
+        };
+        let acquire = match acquire_sampled(&device, &source, usage) {
             Ok(command) => command,
             Err(error) => {
                 self.sync_blocked.insert(id);
@@ -1641,25 +1805,42 @@ impl Pictures {
             }
         };
         queue.submit([acquire]);
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("surface DMA-BUF snapshot"),
-        });
-        encoder.copy_texture_to_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &source,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            destination.as_image_copy(),
-            wgpu::Extent3d {
-                width: source_size.0,
-                height: source_size.1,
-                depth_or_array_layers: 1,
-            },
-        );
-        queue.submit([encoder.finish()]);
-        let release = match release_sampled(&device, &source, ExternalSampledUse::Transfer) {
+        if matches!(&source_layer, LayerSource::Nv12 { .. }) {
+            let layer = GpuLayer {
+                source: source_layer,
+                rect: [0.0, 0.0, 1.0, 1.0],
+                uv: [
+                    crop.x as f32 / source_size.0 as f32,
+                    crop.y as f32 / source_size.1 as f32,
+                    crop.width as f32 / source_size.0 as f32,
+                    crop.height as f32 / source_size.1 as f32,
+                ],
+                opaque: true,
+            };
+            if let Some(composer) = &mut self.composer {
+                composer.render(&device, &queue, destination, &[layer]);
+            }
+        } else {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("surface DMA-BUF snapshot"),
+            });
+            encoder.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &source,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                destination.as_image_copy(),
+                wgpu::Extent3d {
+                    width: source_size.0,
+                    height: source_size.1,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit([encoder.finish()]);
+        }
+        let release = match release_sampled(&device, &source, usage) {
             Ok(command) => command,
             Err(error) => {
                 self.sync_blocked.insert(id);
@@ -1748,13 +1929,16 @@ impl Pictures {
                     let id = self
                         .ensure_imported(window, buffer)
                         .ok_or(CompositionError::ImportUnavailable)?;
-                    let (source, format, opaque) = {
+                    let (source, source_layer, format, opaque) = {
                         let imported = self
                             .imported
                             .get(&id)
                             .ok_or(CompositionError::ImportUnavailable)?;
                         (
                             imported.texture.clone(),
+                            imported
+                                .layer_source()
+                                .ok_or(CompositionError::MissingPart)?,
                             imported.texture.format(),
                             imported.opaque,
                         )
@@ -1764,6 +1948,7 @@ impl Pictures {
                         part: part.id,
                         id,
                         source,
+                        source_layer,
                         format,
                         source_size: buffer.size,
                         crop: buffer.crop,
@@ -1779,7 +1964,7 @@ impl Pictures {
                     part.layout,
                 ),
             };
-            let (view, _, uv) = cached_part_source(self, window, part.id, cached)
+            let (source, _, uv) = cached_part_source(self, window, part.id, cached)
                 .ok_or(CompositionError::MissingPart)?;
             if let CachedPart::Dmabuf { id, .. } = cached {
                 sampled.insert(id);
@@ -1802,7 +1987,7 @@ impl Pictures {
                 );
             }
             layers.push(GpuLayer {
-                view,
+                source,
                 rect: [
                     x as f32 / target_size.0 as f32,
                     y as f32 / target_size.1 as f32,
@@ -2007,10 +2192,10 @@ fn cached_part_source(
     window: WindowId,
     part: SurfacePartId,
     cached: CachedPart,
-) -> Option<(wgpu::TextureView, (u32, u32), [f32; 4])> {
+) -> Option<(LayerSource, (u32, u32), [f32; 4])> {
     match cached {
         CachedPart::Shm { size, .. } => Some((
-            pictures.part_textures.get(&(window, part))?.view.clone(),
+            LayerSource::Rgb(pictures.part_textures.get(&(window, part))?.view.clone()),
             size,
             [0.0, 0.0, 1.0, 1.0],
         )),
@@ -2019,7 +2204,7 @@ fn cached_part_source(
                 return None;
             }
             Some((
-                pictures.imported.get(&id)?.view.clone(),
+                pictures.imported.get(&id)?.layer_source()?,
                 (crop.width, crop.height),
                 [
                     crop.x as f32 / size.0 as f32,
@@ -2032,7 +2217,7 @@ fn cached_part_source(
         CachedPart::Snapshot {
             source_size, crop, ..
         } => Some((
-            pictures.part_textures.get(&(window, part))?.view.clone(),
+            LayerSource::Rgb(pictures.part_textures.get(&(window, part))?.view.clone()),
             (crop.width, crop.height),
             [
                 crop.x as f32 / source_size.0 as f32,
@@ -2264,48 +2449,102 @@ impl Pictures {
         if self.imported.contains_key(&id) {
             return Some(id);
         }
-        let plane = self.store.borrow_mut().take_plane(id);
-        let Some(plane) = plane else {
-            // Its plane went with a device made again: ask again.
+        let planes = self.store.borrow_mut().take_planes(id);
+        let Some(mut planes) = planes else {
+            // Its planes went with a device made again: ask again.
             self.release_now(id, buffer.commit);
             self.store.borrow().send(ToFloor::Resend(window));
             return None;
         };
-        // Keep a copy for direct scanout while the imported texture owns the
-        // descriptor used by the compositor.
-        let scan = plane.fd.try_clone().ok().map(|fd| {
-            (
-                DmabufPlane {
-                    fd,
-                    format: plane.format,
-                    modifier: plane.modifier,
-                    offset: plane.offset,
-                    stride: plane.stride,
-                },
-                buffer.size,
-            )
-        });
-        let dmabuf = Dmabuf {
-            fd: plane.fd,
-            format: plane.format,
-            modifier: plane.modifier,
-            width: buffer.size.0,
-            height: buffer.size.1,
-            offset: plane.offset,
-            stride: plane.stride,
+        let format = planes.first().map(|plane| plane.format);
+        let imported_result = match (format, planes.len()) {
+            (Some(NV12), 2) => {
+                let uv = planes.pop().expect("plane count checked");
+                let y = planes.pop().expect("plane count checked");
+                if uv.format != NV12 || uv.modifier != y.modifier {
+                    self.store.borrow_mut().counts.refused += 1;
+                    if self.refused.insert(id) {
+                        tracing::warn!(id, "GPU buffer has inconsistent NV12 plane metadata");
+                    }
+                    self.release_now(id, buffer.commit);
+                    return None;
+                }
+                let dmabuf = Nv12Dmabuf {
+                    y_fd: y.fd,
+                    uv_fd: uv.fd,
+                    modifier: y.modifier,
+                    width: buffer.size.0,
+                    height: buffer.size.1,
+                    y_offset: y.offset,
+                    y_stride: y.stride,
+                    uv_offset: uv.offset,
+                    uv_stride: uv.stride,
+                };
+                import_nv12(&device, dmabuf).map(|imported| (imported, None))
+            }
+            (Some(_), 1) => {
+                let plane = planes.pop().expect("plane count checked");
+                // Keep a copy for direct scanout while the imported texture
+                // owns the descriptor used by the compositor.
+                let scan = plane.fd.try_clone().ok().map(|fd| {
+                    (
+                        DmabufPlane {
+                            fd,
+                            format: plane.format,
+                            modifier: plane.modifier,
+                            offset: plane.offset,
+                            stride: plane.stride,
+                        },
+                        buffer.size,
+                    )
+                });
+                import(
+                    &device,
+                    Dmabuf {
+                        fd: plane.fd,
+                        format: plane.format,
+                        modifier: plane.modifier,
+                        width: buffer.size.0,
+                        height: buffer.size.1,
+                        offset: plane.offset,
+                        stride: plane.stride,
+                    },
+                )
+                .map(|imported| (imported, scan))
+            }
+            _ => Err(livspeil_gpu_interop::ImportError::Planes),
         };
-        match import(&device, dmabuf) {
-            Ok(imported) => {
-                let view = imported
-                    .texture
-                    .create_view(&wgpu::TextureViewDescriptor::default());
+        match imported_result {
+            Ok((imported, scan)) => {
+                let (view, chroma) = match imported.format {
+                    ImportedFormat::Rgb => (
+                        imported
+                            .texture
+                            .create_view(&wgpu::TextureViewDescriptor::default()),
+                        None,
+                    ),
+                    ImportedFormat::Nv12 => (
+                        imported.texture.create_view(&wgpu::TextureViewDescriptor {
+                            format: Some(wgpu::TextureFormat::R8Unorm),
+                            aspect: wgpu::TextureAspect::Plane0,
+                            ..Default::default()
+                        }),
+                        Some(imported.texture.create_view(&wgpu::TextureViewDescriptor {
+                            format: Some(wgpu::TextureFormat::Rg8Unorm),
+                            aspect: wgpu::TextureAspect::Plane1,
+                            ..Default::default()
+                        })),
+                    ),
+                };
                 self.imported.insert(
                     id,
                     Imported {
                         texture: imported.texture,
                         view,
+                        chroma,
                         opaque: imported.opaque,
                         scan,
+                        format: imported.format,
                     },
                 );
                 Some(id)
@@ -2335,9 +2574,13 @@ impl Pictures {
         }
         let before = self.store.borrow_mut().showing.remove(&window);
         let whole = buffer.crop == Area::whole(buffer.size.0, buffer.size.1);
+        let native_rgb = self
+            .imported
+            .get(&id)
+            .is_some_and(|imported| imported.format == ImportedFormat::Rgb);
         // The same buffer shown before is held by this newer commit too
         // (a release up to it gives back both).
-        if whole {
+        if whole && native_rgb {
             self.store.borrow_mut().showing.insert(window, (id, commit));
             self.textures.remove(&window);
         } else {
@@ -2370,41 +2613,77 @@ impl Pictures {
         let Some(source) = self.imported.get(&id) else {
             return Ok(());
         };
-        let (texture, format, opaque) = (
+        let (texture, format, opaque, source) = (
             source.texture.clone(),
             source.texture.format(),
             source.opaque,
+            source.layer_source().ok_or(SyncError::Unsupported)?,
         );
-        let Some((t, _)) = self.window_texture(window, (crop.width, crop.height), format) else {
-            return Ok(());
+        let target_format = if matches!(source, LayerSource::Nv12 { .. }) {
+            wgpu::TextureFormat::Bgra8Unorm
+        } else {
+            format
         };
-        t.opaque = opaque;
-        let acquire = acquire_sampled(device, &texture, ExternalSampledUse::Transfer)?;
-        queue.submit([acquire]);
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("window part"),
-        });
-        encoder.copy_texture_to_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: crop.x,
-                    y: crop.y,
-                    z: 0,
-                },
-                aspect: wgpu::TextureAspect::All,
-            },
-            t.texture.as_image_copy(),
-            wgpu::Extent3d {
-                width: crop.width,
-                height: crop.height,
-                depth_or_array_layers: 1,
-            },
-        );
-        queue.submit([encoder.finish()]);
-        let release = release_sampled(device, &texture, ExternalSampledUse::Transfer)?;
-        queue.submit([release]);
+        let target_texture = {
+            let Some((t, _)) =
+                self.window_texture(window, (crop.width, crop.height), target_format)
+            else {
+                return Ok(());
+            };
+            t.opaque = opaque;
+            t.texture.clone()
+        };
+        match source {
+            LayerSource::Rgb(_) => {
+                let acquire = acquire_sampled(device, &texture, ExternalSampledUse::Transfer)?;
+                queue.submit([acquire]);
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("window part"),
+                });
+                encoder.copy_texture_to_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: crop.x,
+                            y: crop.y,
+                            z: 0,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    target_texture.as_image_copy(),
+                    wgpu::Extent3d {
+                        width: crop.width,
+                        height: crop.height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                queue.submit([encoder.finish()]);
+                let release = release_sampled(device, &texture, ExternalSampledUse::Transfer)?;
+                queue.submit([release]);
+            }
+            LayerSource::Nv12 { .. } => {
+                let acquire = acquire_sampled(device, &texture, ExternalSampledUse::Fragment)?;
+                queue.submit([acquire]);
+                let crop_size = (texture.width(), texture.height());
+                let layer = GpuLayer {
+                    source,
+                    rect: [0.0, 0.0, 1.0, 1.0],
+                    uv: [
+                        crop.x as f32 / crop_size.0 as f32,
+                        crop.y as f32 / crop_size.1 as f32,
+                        crop.width as f32 / crop_size.0 as f32,
+                        crop.height as f32 / crop_size.1 as f32,
+                    ],
+                    opaque: true,
+                };
+                if let Some(composer) = &mut self.composer {
+                    composer.render(device, queue, &target_texture, &[layer]);
+                }
+                let release = release_sampled(device, &texture, ExternalSampledUse::Fragment)?;
+                queue.submit([release]);
+            }
+        }
         Ok(())
     }
 }
@@ -2412,7 +2691,8 @@ impl Pictures {
 impl SurfaceSource for Pictures {
     fn needs(&self) -> DeviceNeeds {
         DeviceNeeds {
-            features: wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF,
+            features: wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF
+                | wgpu::Features::TEXTURE_FORMAT_NV12,
             limits: None,
         }
     }
@@ -2781,7 +3061,7 @@ mod tests {
         let mut buffer = GpuBuffer {
             id: 1,
             commit: 1,
-            plane: None,
+            planes: None,
             size: (4, 4),
             crop: Area::whole(4, 4),
             logical: (4, 4),
@@ -2879,7 +3159,7 @@ mod tests {
         let gpu = GpuBuffer {
             id: 9,
             commit: 3,
-            plane: None,
+            planes: None,
             size: (4, 4),
             crop: layout.crop,
             logical: layout.logical,

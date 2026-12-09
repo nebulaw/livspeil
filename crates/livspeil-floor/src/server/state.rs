@@ -4472,10 +4472,9 @@ impl ServerState {
         self.accepts_dmabuf(&dmabuf).then_some(dmabuf)
     }
 
-    /// A conservative byte estimate of one imported DMA-BUF object. The
-    /// protocol currently admits only single-plane RGB layouts, but summing
-    /// all advertised strides keeps this accounting safe if that boundary is
-    /// widened later.
+    /// A conservative byte estimate of one imported DMA-BUF object. Multi-
+    /// plane layouts use the full luma height for every stride, intentionally
+    /// overestimating chroma storage so admission cannot undercharge a client.
     fn dmabuf_bytes(buffer: &WlBuffer) -> Option<usize> {
         let dmabuf = get_dmabuf(buffer).ok()?;
         let height = usize::try_from(dmabuf.size().h).ok()?;
@@ -4568,33 +4567,41 @@ impl ServerState {
         let format = dmabuf.format();
         let opaque = matches!(format.code, Fourcc::Xrgb8888 | Fourcc::Xbgr8888);
         let view = view_at(surface, (size.w, size.h), opaque)?;
-        let plane = if self.gpu_sent.contains(&id) {
+        let planes = if self.gpu_sent.contains(&id) {
             None
         } else {
-            let fd = dmabuf
-                .handles()
-                .next()
-                .and_then(|fd| fd.try_clone_to_owned().ok());
-            let (Some(fd), Some(offset), Some(stride)) =
-                (fd, dmabuf.offsets().next(), dmabuf.strides().next())
-            else {
+            let handles: Vec<_> = dmabuf.handles().collect();
+            let offsets: Vec<_> = dmabuf.offsets().collect();
+            let strides: Vec<_> = dmabuf.strides().collect();
+            if handles.len() != dmabuf.num_planes()
+                || offsets.len() != handles.len()
+                || strides.len() != handles.len()
+            {
                 return None;
-            };
+            }
+            let planes: Option<Vec<_>> = handles
+                .iter()
+                .zip(offsets.iter().zip(strides.iter()))
+                .map(|(fd, (&offset, &stride))| {
+                    Some(DmabufPlane {
+                        fd: fd.try_clone_to_owned().ok()?,
+                        format: format.code as u32,
+                        modifier: u64::from(format.modifier),
+                        offset,
+                        stride,
+                    })
+                })
+                .collect();
+            let planes = planes?;
             self.gpu_sent.insert(id);
-            Some(DmabufPlane {
-                fd,
-                format: format.code as u32,
-                modifier: u64::from(format.modifier),
-                offset,
-                stride,
-            })
+            Some(planes)
         };
         let crop = view.crop;
         Some((
             GpuBuffer {
                 id,
                 commit,
-                plane,
+                planes,
                 size: (size.w.max(0).unsigned_abs(), size.h.max(0).unsigned_abs()),
                 crop: Area {
                     x: crop.x,

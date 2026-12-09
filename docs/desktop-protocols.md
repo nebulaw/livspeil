@@ -64,10 +64,13 @@ The Floor currently serves or uses these Wayland protocols:
   the corresponding surface frame has been consumed by Live. This is a
   client-commit ordering boundary, not a claim that the frame has reached
   the physical vblank yet.
-- GPU buffers: `zwp_linux_dmabuf_v1`, with compatible formats and explicit
-  plane counts (currently single-plane RGB only)
-  and modifiers, and `linux-drm-syncobj-v1` when the render node supports
-  the required synchronization path.
+- GPU buffers: `zwp_linux_dmabuf_v1`, with compatible formats, explicit plane
+  counts and modifiers. Single-plane RGB is supported wherever the Vulkan
+  external-memory path is available; linear, non-disjoint two-plane NV12 is
+  supported when the device exposes wgpu's native NV12 feature. Tiled,
+  disjoint, higher-bit-depth and auxiliary-plane layouts remain fail-closed.
+  `linux-drm-syncobj-v1` is offered when the render node supports the
+  required synchronization path.
 - Presentation timing: neither nested nor session mode currently advertises
   `wp_presentation`. The internal path now carries one server-issued content
   generation from the Floor commit snapshot through Live's retained content
@@ -107,8 +110,9 @@ hosts keep `ServerOptions::layer_shell` disabled until physical VT and toolkit
 acceptance are complete. It is
 therefore not listed in the default globals block below.
 
-Multi-plane buffers and buffer transforms are not served; cross-client drag-and-drop is
-handled by Smithay's data-device state and pointer grab path, with structured
+Unsupported multi-plane buffers and buffer transforms are not served; the
+feature-gated linear NV12 path is limited to sampled composition and is not a
+scanout target. Cross-client drag-and-drop is handled by Smithay's data-device state and pointer grab path, with structured
 lifecycle diagnostics, but still needs toolkit and physical-seat acceptance;
 see "What apps
 need" for what each breaks.
@@ -167,7 +171,7 @@ draws, not seen here yet):
 | FIFO scheduling (`wp_fifo_v1`) | Served through the managed `wp_fifo_manager_v1`; barriers release after Floor/Live frame consumption, before physical presentation | Clients can order commits without assuming display timing; physical presentation feedback is still separate | Video players, games, GTK/Qt render loops |
 | Idle inhibit (`zwp_idle_inhibit_manager_v1`) | Not advertised | Nothing yet (Live never blanks the screen) | Video players |
 | Cursor shapes, apps' own cursors | Not shown (hub: not needed) | Apps cannot change the pointer's shape | All |
-| Multi-plane buffers, buffer transforms | Not served | Some video and camera buffers, rotated buffers | Video players |
+| Multi-plane buffers, buffer transforms | Linear non-disjoint NV12 is sampled and converted in Live when advertised; tiled/disjoint/other multi-plane layouts and transforms are not served | Hardware video formats, camera buffers, rotated buffers and physical output acceptance remain open | Video players |
 | Pointer lock and relative motion | Served; relative motion with every move | Seen: Minecraft's mouse look (through XWayland) failed before 3a24f5e; retest pending | Games |
 
 ## Session mode

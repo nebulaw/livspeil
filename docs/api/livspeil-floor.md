@@ -1195,8 +1195,8 @@ pub struct GpuBuffer {
     pub id: u64,
     /// The number of this commit of the buffer, from 1, larger with each commit of it (by any window).
     pub commit: u64,
-    /// Its DMA-BUF, the first time `id` is sent.
-    pub plane: Option<DmabufPlane>,
+    /// Its DMA-BUF planes, the first time `id` is sent.
+    pub planes: Option<Vec<DmabufPlane>>,
     /// Its size in pixels.
     pub size: (u32, u32),
     /// The part that is the window (its geometry), in pixels.

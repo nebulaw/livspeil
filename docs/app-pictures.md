@@ -112,8 +112,10 @@ animations stretch a picture as Hyprland does.
 GPU apps (alacritty, browsers, GTK 4, Vulkan apps) used to fall back to
 drawing on the CPU (Mesa's llvmpipe), because no `linux-dmabuf-v1` was
 offered. Now the Floor offers it with the layouts Live's Vulkan device
-imports (28 on the RTX 5070 Ti here: ARGB, XRGB, ABGR, XBGR 8888 in
-NVIDIA's single-plane modifiers and linear), and its render node
+imports (28 recorded RGB layouts on the RTX 5070 Ti here: ARGB, XRGB, ABGR,
+XBGR 8888 in NVIDIA's single-plane modifiers and linear; linear NV12 is an
+additional feature-gated two-plane path when the adapter and producer expose
+it), and its render node
 (226:128). A buffer is imported once (`livspeil-gpu-interop`, D88) and
 drawn as it is; when the window geometry cuts it (an app drawing its own
 shadows), the window's part is copied on the GPU. It goes back to its

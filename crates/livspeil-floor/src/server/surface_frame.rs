@@ -275,7 +275,7 @@ mod tests {
                     content: SurfaceContent::Buffer(GpuBuffer {
                         id: 8,
                         commit: 2,
-                        plane: None,
+                        planes: None,
                         size: (64, 64),
                         crop: Area {
                             x: 0,
@@ -420,7 +420,7 @@ mod tests {
         malformed.content = SurfaceContent::Buffer(GpuBuffer {
             id: 0,
             commit: 1,
-            plane: None,
+            planes: None,
             size: (4, 4),
             crop: Area {
                 x: 3,

@@ -2006,7 +2006,7 @@ fn n02b_e_returned_frame_cannot_release_another_windows_dmabuf() {
                 content: SurfaceContent::Buffer(GpuBuffer {
                     id,
                     commit,
-                    plane: None,
+                    planes: None,
                     size: (480, 300),
                     crop: Area::whole(480, 300),
                     logical: (480, 300),
@@ -2724,8 +2724,8 @@ fn fx_offering(layouts: Vec<(u32, u64)>) -> Fx {
     }
 }
 
-/// The GPU buffers sent so far, without their planes: (window, id, has a
-/// plane, size, crop, logical).
+/// The GPU buffers sent so far, without their planes: (window, id, has
+/// planes, size, crop, logical).
 type Sent = (WindowId, u64, bool, (u32, u32), Area, (u32, u32));
 
 fn gpu_sent(fx: &Fx) -> Vec<Sent> {
@@ -2735,7 +2735,7 @@ fn gpu_sent(fx: &Fx) -> Vec<Sent> {
             FromFloor::Buffer { window, buffer, .. } => Some((
                 *window,
                 buffer.id,
-                buffer.plane.is_some(),
+                buffer.planes.is_some(),
                 buffer.size,
                 buffer.crop,
                 buffer.logical,
@@ -2776,10 +2776,11 @@ fn n51_a_gpu_buffer_is_sent_once_with_its_plane_and_released_when_live_says() {
         .expect("dmabuf buffer");
     fx.expect(|m| matches!(m, FromFloor::Buffer { .. }).then_some(()));
     let plane = fx.log.iter().find_map(|m| match m {
-        FromFloor::Buffer { buffer, .. } => buffer
-            .plane
-            .as_ref()
-            .map(|p| (p.format, p.modifier, p.offset, p.stride)),
+        FromFloor::Buffer { buffer, .. } => buffer.planes.as_ref().and_then(|planes| {
+            planes
+                .first()
+                .map(|p| (p.format, p.modifier, p.offset, p.stride))
+        }),
         _ => None,
     });
     assert_eq!(plane, Some((ARGB, LINEAR, 0, 480 * 4)));
