@@ -982,6 +982,12 @@ impl State {
         hardware_pointer.then_some(None)
     }
 
+    /// A retired cursor plane is no longer part of the host protocol. The
+    /// pointer view must become visible before the next primary-frame draw.
+    fn cursor_state_after_disable() -> Option<Option<(i32, i32)>> {
+        None
+    }
+
     /// Tell the Floor where the pointer is, when the cursor plane shows
     /// it and it moved (hidden while an app locks it).
     fn move_cursor(&mut self, app: &App, sender: &livspeil_floor::session::SessionSender) {
@@ -1142,6 +1148,18 @@ impl State {
                 pending_inputs.clear();
                 app.request_frame();
                 *screen = Some(imported);
+            }
+            FromSession::CursorDisabled => {
+                *cursor = Self::cursor_state_after_disable();
+                live.update(app, |l, _| l.set_hardware_pointer(false));
+                if let Some(view) = pointer_view {
+                    app.notify(view);
+                }
+                app.request_frame();
+                tracing::warn!(
+                    session_id,
+                    "hardware cursor disabled; using software cursor"
+                );
             }
             FromSession::Key(_) | FromSession::Pointer(_) => {
                 if let Some(at) = input_at {
@@ -1476,5 +1494,10 @@ mod tests {
             None,
             "software cursor must remain host-rendered"
         );
+    }
+
+    #[test]
+    fn retired_hardware_cursor_switches_to_software_rendering() {
+        assert_eq!(State::cursor_state_after_disable(), None);
     }
 }

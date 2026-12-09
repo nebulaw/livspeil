@@ -267,6 +267,10 @@ pub fn run(limit: Duration, connector: Option<String>) -> Result<String, String>
             }
             FromSession::Resumed => paused = false,
             FromSession::Stopped(why) => return Err(why),
+            FromSession::CursorDisabled => {
+                // The validation client does not render a pointer; the
+                // transition is still part of the session protocol.
+            }
             // Input is read (Ctrl+Alt+F1 to F12 switch consoles in the
             // Floor) and nothing here answers it; no client buffers are
             // shown here.
