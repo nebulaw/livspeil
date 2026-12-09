@@ -132,6 +132,7 @@ fn firefox_wayland_fractional_scale() {
         ProbeChecks {
             minimum_host_frames: Some(45),
             require_fractional_scale: true,
+            expected_picture_size: Some((1132, 744)),
             scale: 1.5,
             ..ProbeChecks::default()
         },
@@ -661,6 +662,7 @@ struct ProbeChecks {
     minimum_frame_dones: Option<u32>,
     minimum_host_frames: Option<u64>,
     require_fractional_scale: bool,
+    expected_picture_size: Option<(u32, u32)>,
     scale: f64,
 }
 
@@ -671,6 +673,7 @@ impl Default for ProbeChecks {
             minimum_frame_dones: None,
             minimum_host_frames: None,
             require_fractional_scale: false,
+            expected_picture_size: None,
             scale: 1.0,
         }
     }
@@ -843,6 +846,17 @@ fn probe_owned_with_checks(
     {
         Some(format!(
             "{name}: client did not bind wp_fractional_scale_manager_v1; see {}",
+            log.display()
+        ))
+    } else if checks
+        .expected_picture_size
+        .is_some_and(|expected| !run.sizes.values().any(|&size| size == expected))
+    {
+        Some(format!(
+            "{name}: expected a {}x{} logical picture, saw {:?}; see {}",
+            checks.expected_picture_size.expect("checked above").0,
+            checks.expected_picture_size.expect("checked above").1,
+            run.sizes.values().collect::<Vec<_>>(),
             log.display()
         ))
     } else if !wire.errors.is_empty() {
