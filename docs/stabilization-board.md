@@ -140,6 +140,13 @@ buffers and 189 host frames. Both had zero protocol/import errors and clean
 teardown on the NVIDIA GeForce RTX 5070 Ti. These remain isolated compositor
 probes, not physical-seat scaling/video/FPS acceptance.
 
+The current fractional-scale `ffplay` probe also sustained 118 surface
+commits, 228 completed frame callbacks, 116 imported-buffer commits and 225
+host frames at a 640×360 logical picture, with no protocol/import errors or
+retained buffers after teardown. Its client-side warning about the optional
+`zxdg_output_manager_v1` protocol is expected for this fixture and did not
+prevent fractional-scale negotiation.
+
 | ID | Priority / state | Evidence / scope | Deliverable / acceptance |
 |---|---|---|---|
 | V01 | P1 · In progress | A new regression stalled in the sandbox's initial registry handshake. Outside the sandbox it reached the expected stale-size assertion in 5 seconds, then passed after the fix. This is not evidence of a reproduced product deadlock. The public Floor server and session startup handshakes now have a 10-second readiness deadline and return an explicit timeout instead of blocking forever; fixture roundtrips remain bounded in the protocol suites. | Continue running socket tests in an environment that supports their event delivery; preserve explicit environment diagnostics and never count a stalled test as a pass. |
