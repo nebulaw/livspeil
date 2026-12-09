@@ -88,7 +88,7 @@ only re-recorded counts, hashes or evidence in docs.
 | A10 | P2 · Verified locally | `session_host.rs` has a production `expect` (it cannot fire, but the rule bans it). | Bind the window in the match instead. |
 | A11 | P2 · Open | This board records 26 commit hashes and many test counts; each refresh was its own commit. | Record evidence once per slice, in the slice's own commit; no count-only or hash-only commits. |
 | A12 | P0 · Verified locally | Regression from `2c08a13`: an SHM root-only window never records a rendered layout (its texture comes through the legacy `upload` path), so the root-only `Keep` control frame that every frame-callback-only commit produces makes `Pictures::picture` withhold the texture and the host draw the placeholder for that frame. GTK and Firefox commit callback-only frames constantly: SHM windows blink. | The layout check applies only to sources whose crop Live applies (GPU sources); for SHM the Floor already cropped, and the logical size check covers resizes. Regression test through a real SHM client on the GPU host. Done: `rendered_layouts` now records only a crop Live applied (GPU imports and trees with a GPU root); an SHM upload removes it and no entry means current. N90 fails without the fix. |
-| A13 | P0 · Open | Owner's seat run on December 10 at `9c8cc1a` (all fixes above included): Firefox flickers during resize, clicks sometimes miss, and after switching focus to Alacritty Firefox mostly shows an empty window in the titlebar colour until a resize or Super+Tab. The session log has `surface frame composition failed window=2 path="gpu" error=MissingPart` hundreds of times (256 within 20 s). Cause, from the source: the Floor sends `Keep` for parts it believes Live holds, but Live drops its retained parts and composed texture when a tree becomes root-only (a popup or tooltip closes, which focus loss does) and `tree_presented` is never reset, so the next tree frame keeps a root Live no longer has. Composition then fails on every frame until the client redraws. | Live keeps retained content across tree and root-only transitions (one cache for both, as A01c plans); any `Keep` that cannot be resolved asks the Floor to resend that window's parts instead of failing forever; a failed composition keeps the last good texture rather than the placeholder. Regression tests: popup open and close, subsurface unmap and remap, with a GPU root. Then the seat checklist in V06. |
+| A13 | P0 · Planned | Owner's seat run on December 10 at `9c8cc1a` (all fixes above included): Firefox flickers during resize, clicks sometimes miss, and after switching focus to Alacritty Firefox mostly shows an empty window in the titlebar colour until a resize or Super+Tab. The session log has `surface frame composition failed window=2 path="gpu" error=MissingPart` hundreds of times (256 within 20 s). Cause, from the source: the Floor sends `Keep` for parts it believes Live holds, but Live drops its retained parts and composed texture when a tree becomes root-only (a popup or tooltip closes, which focus loss does) and `tree_presented` is never reset, so the next tree frame keeps a root Live no longer has. Composition then fails on every frame until the client redraws. | Live keeps retained content across tree and root-only transitions (one cache for both, as A01c plans); any `Keep` that cannot be resolved asks the Floor to resend that window's parts instead of failing forever; a failed composition keeps the last good texture rather than the placeholder. Regression tests: popup open and close, subsurface unmap and remap, with a GPU root. Then the seat checklist in V06. |
 
 ### Work order
 
@@ -127,6 +127,88 @@ only re-recorded counts, hashes or evidence in docs.
    change without a buffer, buffer replacement, damage inside and outside
    the crop, teardown, budget exhaustion.
 6. A04: split the large files.
+
+### A13 plan (seat run, December 10)
+
+**Cause, from the source** (a failing test comes first in slice 1):
+- Live clears every retained part of a window on any root-only frame
+  (`should_clear_surface_cache`, `pictures.rs:2359`). When a tree frame
+  arrives it also retires the standalone GPU source the root-only window
+  was shown from (`retire_standalone`).
+- The Floor sets `PartState::tree_presented` when it sends a tree frame and
+  resets it only on unmap. After tree, then root-only (a popup or tooltip
+  closes, as focus loss does), then tree again, the root goes out as
+  `Keep`.
+- `compose_gpu_frame` then fails with `MissingPart` on every tree frame
+  until the client sends new root content. Nothing is left to show, so
+  the host draws the placeholder: the empty window from the seat run.
+- The same rule breaks after GPU device recreation (the cache is gone
+  while the Floor still sends `Keep`) and would break under any future
+  cache eviction.
+
+1. **Invariant.** A `Keep` always resolves: either Live retains a source
+   for that window part for as long as the Floor may keep it, or Live
+   says it does not and the Floor sends content. Live never replaces a
+   window's last good picture with the placeholder because a composition
+   failed or is pending; the placeholder only appears before first
+   content.
+2. **Design.**
+   - One retained-part cache per window, used by root-only and tree
+     frames alike (a root-only frame is a one-part tree; this pulls A01c
+     forward). Entries leave only when the Floor's latest frame no longer
+     lists the part, or the window closes; never on a change of shape.
+   - Recovery: a `Keep` Live cannot resolve sends `ToFloor::Resend(window)`.
+     The Floor then clears `presented` and `tree_presented` for the
+     window's parts, and the next frame carries content for every part:
+     SHM from its retained picture, GPU from the last commit, or else a
+     frame callback so the client redraws. At most one resend is in
+     flight per window.
+   - Last good picture: `Pictures::picture` returns the last composed
+     texture while a frame is pending or failed. During a resize the old
+     content is drawn at its own size, anchored top-left and clipped to
+     the new rectangle, until the client's new size arrives (what
+     Hyprland does).
+   - The Floor also resets `tree_presented` whenever it sends a root-only
+     frame (defence in depth).
+3. **Adversarial cases.**
+   - A client toggling a popup every frame cannot cause a resend storm
+     (one in flight per window).
+   - A `Keep` for a part never seen asks for a resend instead of
+     panicking.
+   - Device loss in the middle of a tree recovers through a resend.
+   - A disconnect while a resend is pending drops it with the window.
+   - Cache entries are bounded by the parts of the latest frame (tree
+     node limit 4096) and by the existing GPU hold budget.
+4. **Cost.** No new pixel copies. Retained textures survive changes of
+   shape; a closed popup's texture is freed when its part leaves the
+   frame. A resend costs one full upload, and only on recovery.
+5. **Future.** The same cache serves layer surfaces, IME popups and drag
+   icons, which are frames too; A02 (crop applied in Live) plugs into
+   the same per-part source.
+6. **Removal.** `should_clear_surface_cache`, the tree special case in
+   `retire_standalone`, Live's root-only `fresh` and `gpu` maps (A01c),
+   and the split between `textures` and `part_textures` where it no
+   longer earns its place.
+7. **Tests**, failing first, with a GPU root:
+   - (a) Floor: tree, root-only, tree again: the second tree frame
+     resolves.
+   - (b) nested: popup open, close, open: `picture` never `None` and no
+     `MissingPart`.
+   - (c) subsurface unmap and remap.
+   - (d) a failed composition keeps the last texture.
+   - (e) `Resend` after device recreation resolves.
+   - (f) between a configure and the new buffer, `picture` is never
+     `None`.
+8. **Slices.**
+   - s1: the Floor reset, Live's resend on an unresolved `Keep`, tests
+     (a) to (c). This is the quick fix for the seat symptom.
+   - s2: the last-good-picture rule and the resize anchor, tests (d) and
+     (f).
+   - s3: the unified cache (A01c) with its removals, test (e).
+   - Each slice passes `make check` on its own.
+9. **Not verified** without the seat: Firefox, GTK and Qt behaviour, the
+   missed clicks (no evidence yet), AMD and Intel GPUs, resize timing.
+   The owner's checklist is in A13.
 6. Then the remaining P0 items (R02 to R06, T07) toward "verified locally",
    and the owner's seat run (V06).
 
