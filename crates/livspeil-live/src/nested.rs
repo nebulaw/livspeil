@@ -42,8 +42,8 @@ use livspeil_desk::{ClientId, Launch, Refused, Reply, Request, Size, SurfaceId, 
 use livspeil_floor::{
     common::configure_client_environment,
     server::{
-        ClientKey, Constraint, Edges, FloorSender, FromFloor, Mods, Server, ServerError,
-        ServerOptions, ToFloor, WindowId,
+        ClientKey, Constraint, Edges, FloorSender, FromFloor, LayerSurfaceKind, Mods, Server,
+        ServerError, ServerOptions, ToFloor, WindowId,
     },
 };
 use livspeil_ui_core::{
@@ -55,7 +55,7 @@ use livspeil_ui_theme::Theme;
 use crate::client::{Client, ClientEvent, Configure, Outbox};
 use crate::frame::TITLE_BAR;
 use crate::launcher::command_for_log;
-use crate::live::Live;
+use crate::live::{Live, OverlayLayer};
 
 pub use crate::pictures::{Counts, Pictures, Store};
 pub use livspeil_floor::server;
@@ -241,6 +241,9 @@ pub struct Nested {
     /// Overlays shown (X11 override-redirect windows), by window: their
     /// Floor client and their desktop client.
     overlays: HashMap<WindowId, (ClientKey, ClientId)>,
+    /// Layer-shell surfaces shown without a desktop frame, by window: their
+    /// Floor client and their Live route.
+    layer_surfaces: HashMap<WindowId, (ClientKey, ClientId)>,
     store: Rc<RefCell<Store>>,
     pointer: Rc<PointerState>,
     xdisplay: XDisplay,
@@ -316,6 +319,7 @@ impl Nested {
             routes: HashMap::new(),
             owners: HashMap::new(),
             overlays: HashMap::new(),
+            layer_surfaces: HashMap::new(),
             store: Rc::new(RefCell::new(Store::with_xwayland(
                 floor.clone(),
                 options.xwayland,
@@ -464,6 +468,34 @@ impl Nested {
                 });
                 app.request_frame();
             }
+            FromFloor::Layer {
+                window,
+                client,
+                layer,
+                x,
+                y,
+                size,
+            } => {
+                let Some(id) = self.route(app, client) else {
+                    self.server.send(ToFloor::Close(window));
+                    return;
+                };
+                self.layer_surfaces.insert(window, (client, id));
+                #[allow(clippy::cast_precision_loss)]
+                let rect =
+                    livspeil_desk::Rect::new(x as f32, y as f32, size.0 as f32, size.1 as f32);
+                let layer = match layer {
+                    LayerSurfaceKind::Background => OverlayLayer::Background,
+                    LayerSurfaceKind::Bottom => OverlayLayer::Bottom,
+                    LayerSurfaceKind::Top => OverlayLayer::Top,
+                    LayerSurfaceKind::Overlay => OverlayLayer::Overlay,
+                };
+                self.live.update(app, |l, cx| {
+                    l.set_layer_overlay(id, window.0, rect, layer);
+                    cx.notify();
+                });
+                app.request_frame();
+            }
             FromFloor::Buffer {
                 window,
                 generation,
@@ -526,6 +558,13 @@ impl Nested {
                     });
                     return;
                 }
+                if let Some((_, id)) = self.layer_surfaces.remove(&window) {
+                    self.live.update(app, |l, cx| {
+                        l.remove_overlay(id, window.0);
+                        cx.notify();
+                    });
+                    return;
+                }
                 if let Some(client) = self.owners.remove(&window) {
                     self.deliver(app, client, message);
                 }
@@ -533,6 +572,19 @@ impl Nested {
             FromFloor::Disconnected(client) => {
                 self.owners.retain(|_, c| *c != client);
                 self.overlays.retain(|_, (c, _)| *c != client);
+                let layers: Vec<(WindowId, ClientId)> = self
+                    .layer_surfaces
+                    .extract_if(|_, (c, _)| *c == client)
+                    .map(|(window, (_, id))| (window, id))
+                    .collect();
+                if !layers.is_empty() {
+                    self.live.update(app, |l, cx| {
+                        for (window, id) in layers {
+                            l.remove_overlay(id, window.0);
+                        }
+                        cx.notify();
+                    });
+                }
                 if let Some(Route { id: Some(id), .. }) = self.routes.remove(&client) {
                     self.live.update(app, |l, cx| {
                         cx.notify();
@@ -854,6 +906,7 @@ impl Client for Wayland {
                 | FromFloor::Forget(_)
                 | FromFloor::Pointer { .. }
                 | FromFloor::Overlay { .. }
+                | FromFloor::Layer { .. }
                 | FromFloor::Xwayland(_)
                 | FromFloor::Disconnected(_)
                 | FromFloor::Stopped(_) => {}

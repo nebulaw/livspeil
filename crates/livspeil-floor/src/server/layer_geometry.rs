@@ -60,6 +60,7 @@ impl Rect64 {
         Ok(Rectangle::new((x, y).into(), (width, height).into()))
     }
 
+    #[cfg(test)]
     fn to_area(self) -> Result<Rectangle<i32, Logical>, LayerGeometryError> {
         if self.width < 0 || self.height < 0 {
             return Err(LayerGeometryError::NoSpace);
@@ -141,6 +142,7 @@ impl LayerArrangement {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn zone(&self) -> Result<Rectangle<i32, Logical>, LayerGeometryError> {
         self.zone.to_area()
     }

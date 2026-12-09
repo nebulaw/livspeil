@@ -416,6 +416,22 @@ pub struct ClientConfig {
 }
 // impl Default
 
+/// Configuration for [`LayerTestClient`].
+#[derive(Debug, Clone)]
+pub struct LayerClientConfig {
+    /// Namespace sent to `zwlr_layer_shell_v1.get_layer_surface`.
+    pub namespace: String,
+    /// Requested surface size.
+    pub size: (u32, u32),
+    /// Output anchors requested by the client.
+    pub anchor: Anchor,
+    /// Exclusive zone requested from the output work-area transaction.
+    pub exclusive_zone: i32,
+    /// Layer-shell stacking layer.
+    pub layer: Layer,
+}
+// impl Default
+
 /// Fixture client state; inspect it from tests.
 pub struct TestClient {
     pub size: (u32, u32),
@@ -715,6 +731,28 @@ impl TestClient {
 }
 // impl Debug, CompositorHandler, OutputHandler, ShmHandler, WindowHandler, Dispatch, PopupHandler, ProvidesRegistryState
 
+/// Minimal real client for the opt-in layer-shell protocol path.
+pub struct LayerTestClient {
+    pub size: (u32, u32),
+    pub configured: bool,
+    pub configures: u32,
+    pub drawn: bool,
+    pub closed: bool,
+}
+// (and private fields)
+impl LayerTestClient {
+    /// Connect and create an initially-unmapped layer surface.
+    pub fn new(
+        conn: &Connection,
+        cfg: LayerClientConfig,
+    ) -> Result<(Self, EventQueue<Self>), ClientError>;
+    /// Unmap the layer surface while keeping its protocol role alive.
+    pub fn unmap(&mut self);
+    /// Draw a new buffer after an unmap/remap transition.
+    pub fn draw_now(&mut self, qh: &QueueHandle<Self>);
+}
+// impl Debug, CompositorHandler, OutputHandler, LayerShellHandler, ShmHandler, ProvidesRegistryState
+
 /// The types of a clipboard or primary selection offer.
 #[derive(Debug, Default)]
 pub struct Mimes(_);
@@ -927,6 +965,19 @@ pub struct PresentedWindow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ClientKey(pub u64);
 
+/// The protocol layer of an unframed layer-shell surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum LayerSurfaceKind {
+    /// A wallpaper or background surface.
+    Background,
+    /// A surface below regular application windows.
+    Bottom,
+    /// A surface above regular application windows.
+    Top,
+    /// A surface above all normal client surfaces.
+    Overlay,
+}
+
 /// What the server tells Live.
 #[derive(Debug)]
 pub enum FromFloor {
@@ -1022,6 +1073,21 @@ pub enum FromFloor {
         /// Its top edge on the output.
         y: i32,
         /// Its size.
+        size: (u32, u32),
+    },
+    /// A mapped `zwlr_layer_surface_v1`, placed by Floor's output arrangement and rendered by Live without a desktop frame.
+    Layer {
+        /// The surface's stable Floor identity.
+        window: WindowId,
+        /// Its Wayland client.
+        client: ClientKey,
+        /// Its compositor layer.
+        layer: LayerSurfaceKind,
+        /// Its left edge on the output.
+        x: i32,
+        /// Its top edge on the output.
+        y: i32,
+        /// Its configured logical size.
         size: (u32, u32),
     },
     /// XWayland started ([`ToFloor::StartXwayland`]) on this display number (`DISPLAY=:N` for the programs Live starts), or why it did not; without it Live goes on without X11.
@@ -1270,6 +1336,8 @@ pub struct ServerOptions {
     pub xwayland: bool,
     /// Enable the experimental `wp_presentation` path and accept physical vblank reports from the session host.
     pub presentation: bool,
+    /// Advertise the experimental non-popup layer-shell path.
+    pub layer_shell: bool,
 }
 // impl Default
 

@@ -615,6 +615,7 @@ pub fn run<R: SceneRenderer>(
         // scanout and pause paths. Keep wp_presentation unadvertised until
         // those paths can provide exact output identity.
         presentation: false,
+        layer_shell: false,
     };
     let app_wake = wake_tx.clone();
     let (mut nested, _children) = serve(&app, mounted, server, spawn, move || {

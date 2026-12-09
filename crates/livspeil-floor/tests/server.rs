@@ -23,7 +23,7 @@ use livspeil_floor::{
         ServerOptions, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId,
         ToFloor, WindowId,
     },
-    testclient::{ClientConfig, TestClient},
+    testclient::{ClientConfig, LayerClientConfig, LayerTestClient, TestClient},
 };
 use smithay::reexports::wayland_protocols::xdg::xdg_output::zv1::client::{
     zxdg_output_manager_v1::{self, ZxdgOutputManagerV1},
@@ -52,6 +52,10 @@ struct Fx {
 }
 
 fn server() -> (Server, Receiver<FromFloor>) {
+    server_with_layer_shell(false)
+}
+
+fn server_with_layer_shell(layer_shell: bool) -> (Server, Receiver<FromFloor>) {
     Server::start(
         ServerOptions {
             output: (1280, 800),
@@ -59,10 +63,87 @@ fn server() -> (Server, Receiver<FromFloor>) {
             listen: false,
             xwayland: true,
             presentation: false,
+            layer_shell,
         },
         || {},
     )
     .expect("server")
+}
+
+struct LayerFx {
+    server: Server,
+    rx: Receiver<FromFloor>,
+    log: Vec<FromFloor>,
+    client: LayerTestClient,
+    queue: EventQueue<LayerTestClient>,
+    broken: bool,
+    error: Option<(u32, String)>,
+}
+
+fn layer_client_of(
+    server: &Server,
+    cfg: LayerClientConfig,
+) -> (LayerTestClient, EventQueue<LayerTestClient>) {
+    let (ours, theirs) = UnixStream::pair().expect("socket pair");
+    server.send(ToFloor::AddClient(ours));
+    let conn = Connection::from_socket(theirs).expect("connection");
+    LayerTestClient::new(&conn, cfg).expect("layer client")
+}
+
+fn layer_fx() -> LayerFx {
+    let (server, rx) = server_with_layer_shell(true);
+    let (client, queue) = layer_client_of(&server, LayerClientConfig::default());
+    LayerFx {
+        server,
+        rx,
+        log: Vec::new(),
+        client,
+        queue,
+        broken: false,
+        error: None,
+    }
+}
+
+impl LayerFx {
+    fn step(&mut self) {
+        if !self.broken
+            && let Err(error) = self.queue.roundtrip(&mut self.client)
+        {
+            self.broken = true;
+            if let DispatchError::Backend(WaylandError::Protocol(protocol)) = error {
+                self.error = Some((protocol.code, protocol.object_interface));
+            }
+        }
+        while let Ok(message) = self.rx.try_recv() {
+            self.log.push(message);
+        }
+        if self.broken {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn until(&mut self, mut done: impl FnMut(&LayerTestClient) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done(&self.client) && Instant::now() < deadline {
+            self.step();
+        }
+        assert!(done(&self.client), "layer client never got there");
+    }
+
+    fn expect<T>(&mut self, mut f: impl FnMut(&FromFloor) -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(found) = self.log.iter().find_map(&mut f) {
+                return found;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "layer message not said; server said {:?}",
+                self.log
+            );
+            self.step();
+        }
+    }
 }
 
 fn client_of(server: &Server, cfg: ClientConfig) -> (TestClient, EventQueue<TestClient>) {
@@ -3779,6 +3860,55 @@ fn n73_fullscreen_asked_before_the_window_maps_is_told_after_it_opens() {
         .iter()
         .position(|m| matches!(m, FromFloor::Fullscreen { .. }));
     assert!(opened < at, "after it opened: {:?}", fx.log);
+}
+
+/// N79: the opt-in layer-shell bridge performs the real protocol handshake,
+/// maps a surface only after the client commits its acknowledged size, and
+/// routes the detached placement without manufacturing an XDG `Opened`.
+#[test]
+fn n79_layer_surface_configures_maps_and_closes() {
+    let mut fx = layer_fx();
+    fx.until(|client| client.configured && client.drawn);
+
+    let (window, layer, position, size) = fx.expect(|message| match message {
+        FromFloor::Layer {
+            window,
+            layer,
+            x,
+            y,
+            size,
+            ..
+        } => Some((*window, *layer, (*x, *y), *size)),
+        _ => None,
+    });
+    assert_eq!(layer, livspeil_floor::server::LayerSurfaceKind::Top);
+    assert_eq!(position, (0, 0));
+    assert_eq!(size, (1280, 32));
+    assert!(
+        !fx.log
+            .iter()
+            .any(|message| matches!(message, FromFloor::Opened { .. }))
+    );
+
+    fx.client.unmap();
+    fx.expect(|message| match message {
+        FromFloor::Closed(candidate) if *candidate == window => Some(()),
+        _ => None,
+    });
+    let qh = fx.queue.handle();
+    fx.client.draw_now(&qh);
+    let remapped = fx.expect(|message| match message {
+        FromFloor::Layer {
+            window: candidate,
+            size,
+            ..
+        } if *candidate == window => Some(*size),
+        _ => None,
+    });
+    assert_eq!(remapped, (1280, 32));
+
+    fx.server.send(ToFloor::Close(window));
+    fx.until(|client| client.closed);
 }
 
 /// The protocols a client sees, by interface name (and version).
