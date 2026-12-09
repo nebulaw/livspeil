@@ -29,11 +29,15 @@ use smithay_client_toolkit::reexports::protocols::wp::{
     relative_pointer::zv1::client::{zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1},
     viewporter::client::{wp_viewport, wp_viewporter},
 };
-use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner;
+use smithay_client_toolkit::reexports::protocols::xdg::shell::client::{
+    xdg_positioner, xdg_wm_base,
+};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
     delegate_compositor, delegate_layer, delegate_output, delegate_registry, delegate_shm,
     delegate_xdg_popup, delegate_xdg_shell, delegate_xdg_window,
+    error::GlobalError,
+    globals::{GlobalData, ProvidesBoundGlobal},
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
@@ -60,6 +64,20 @@ use wayland_client::{
         wl_subsurface, wl_surface,
     },
 };
+#[derive(Debug, Clone)]
+struct PopupShell(xdg_wm_base::XdgWmBase);
+
+impl ProvidesBoundGlobal<xdg_wm_base::XdgWmBase, 5> for PopupShell {
+    fn bound_global(&self) -> Result<xdg_wm_base::XdgWmBase, GlobalError> {
+        Ok(self.0.clone())
+    }
+}
+
+impl ProvidesBoundGlobal<xdg_wm_base::XdgWmBase, 6> for PopupShell {
+    fn bound_global(&self) -> Result<xdg_wm_base::XdgWmBase, GlobalError> {
+        Ok(self.0.clone())
+    }
+}
 
 /// What the fixture window looks like and how it is titled.
 #[derive(Debug, Clone)]
@@ -235,6 +253,7 @@ pub struct TestClient {
 pub struct LayerTestClient {
     registry_state: RegistryState,
     _compositor: CompositorState,
+    popup_shell: PopupShell,
     output_state: OutputState,
     shm: Shm,
     pool: SlotPool,
@@ -251,6 +270,14 @@ pub struct LayerTestClient {
     pub keyboard_focus: bool,
     /// Key events received as (evdev code, pressed).
     pub keys: Vec<(u32, bool)>,
+    /// The layer's XDG popup, when the fixture requested one.
+    popup: Option<Popup>,
+    /// The popup's configure was received and its content was committed.
+    pub popup_configured: bool,
+    /// The popup's compositor-relative position and size.
+    pub popup_geometry: Option<((i32, i32), (i32, i32))>,
+    /// The compositor dismissed the popup.
+    pub popup_done: bool,
 }
 
 impl std::fmt::Debug for LayerTestClient {
@@ -263,6 +290,7 @@ impl std::fmt::Debug for LayerTestClient {
             .field("drawn", &self.drawn)
             .field("closed", &self.closed)
             .field("keyboard_focus", &self.keyboard_focus)
+            .field("popup_configured", &self.popup_configured)
             .finish()
     }
 }
@@ -277,6 +305,11 @@ impl LayerTestClient {
         let qh = event_queue.handle();
         let compositor = CompositorState::bind(&globals, &qh).map_err(err)?;
         let layer_shell = LayerShell::bind(&globals, &qh).map_err(err)?;
+        let popup_shell = PopupShell(
+            globals
+                .bind::<xdg_wm_base::XdgWmBase, _, _>(&qh, 1..=6, GlobalData)
+                .map_err(err)?,
+        );
         let shm = Shm::bind(&globals, &qh).map_err(err)?;
         let seat = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=5, ()).ok();
         let surface = compositor.create_surface(&qh);
@@ -293,6 +326,7 @@ impl LayerTestClient {
             Self {
                 registry_state: RegistryState::new(&globals),
                 _compositor: compositor,
+                popup_shell,
                 output_state: OutputState::new(&globals, &qh),
                 shm,
                 pool,
@@ -307,6 +341,10 @@ impl LayerTestClient {
                 closed: false,
                 keyboard_focus: false,
                 keys: Vec::new(),
+                popup: None,
+                popup_configured: false,
+                popup_geometry: None,
+                popup_done: false,
             },
             event_queue,
         ))
@@ -322,6 +360,37 @@ impl LayerTestClient {
     /// Draw a new buffer after an unmap/remap transition.
     pub fn draw_now(&mut self, qh: &QueueHandle<Self>) {
         self.draw(qh);
+    }
+
+    /// Create an XDG popup parented by this layer surface. The initial commit
+    /// is sent without a buffer; the popup draws after its configure arrives.
+    pub fn create_popup(
+        &mut self,
+        qh: &QueueHandle<Self>,
+        size: (u32, u32),
+        offset: (i32, i32),
+    ) -> bool {
+        let Ok(positioner) = XdgPositioner::new(&self.popup_shell) else {
+            return false;
+        };
+        positioner.set_size(size.0 as i32, size.1 as i32);
+        positioner.set_anchor_rect(0, 0, 1, 1);
+        positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+        positioner.set_offset(offset.0, offset.1);
+        let Ok(popup) = Popup::from_surface(
+            None,
+            &positioner,
+            qh,
+            self._compositor.create_surface(qh),
+            &self.popup_shell,
+        ) else {
+            return false;
+        };
+        self.layer.get_popup(popup.xdg_popup());
+        popup.wl_surface().commit();
+        self.popup = Some(popup);
+        true
     }
 
     fn draw(&mut self, qh: &QueueHandle<Self>) {
@@ -462,6 +531,58 @@ impl LayerShellHandler for LayerTestClient {
     }
 }
 
+impl PopupHandler for LayerTestClient {
+    fn configure(
+        &mut self,
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+        popup: &Popup,
+        config: PopupConfigure,
+    ) {
+        self.popup_geometry = Some((config.position, (config.width, config.height)));
+        if config.width <= 0 || config.height <= 0 {
+            return;
+        }
+        let Ok((buffer, canvas)) = self.pool.create_buffer(
+            config.width,
+            config.height,
+            config.width * 4,
+            wl_shm::Format::Argb8888,
+        ) else {
+            return;
+        };
+        for pixel in canvas.as_chunks_mut::<4>().0 {
+            *pixel = [0x20, 0xd0, 0x70, 0xff];
+        }
+        let surface = popup.wl_surface();
+        surface.damage_buffer(0, 0, config.width, config.height);
+        if buffer.attach_to(surface).is_ok() {
+            surface.frame(qh, surface.clone());
+            surface.commit();
+            self.popup_configured = true;
+        }
+    }
+
+    fn done(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _popup: &Popup) {
+        self.popup_done = true;
+    }
+}
+
+impl Dispatch<xdg_wm_base::XdgWmBase, GlobalData> for LayerTestClient {
+    fn event(
+        _state: &mut Self,
+        wm_base: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        _: &GlobalData,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm_base.pong(serial);
+        }
+    }
+}
+
 impl Dispatch<wl_seat::WlSeat, ()> for LayerTestClient {
     fn event(
         state: &mut Self,
@@ -517,6 +638,7 @@ delegate_layer!(LayerTestClient);
 delegate_output!(LayerTestClient);
 delegate_registry!(LayerTestClient);
 delegate_shm!(LayerTestClient);
+delegate_xdg_popup!(LayerTestClient);
 
 impl ProvidesRegistryState for LayerTestClient {
     fn registry(&mut self) -> &mut RegistryState {

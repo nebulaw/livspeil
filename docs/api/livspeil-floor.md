@@ -744,6 +744,12 @@ pub struct LayerTestClient {
     pub keyboard_focus: bool,
     /// Key events received as (evdev code, pressed).
     pub keys: Vec<(u32, bool)>,
+    /// The popup's configure was received and its content was committed.
+    pub popup_configured: bool,
+    /// The popup's compositor-relative position and size.
+    pub popup_geometry: Option<((i32, i32), (i32, i32))>,
+    /// The compositor dismissed the popup.
+    pub popup_done: bool,
 }
 // (and private fields)
 impl LayerTestClient {
@@ -756,8 +762,15 @@ impl LayerTestClient {
     pub fn unmap(&mut self);
     /// Draw a new buffer after an unmap/remap transition.
     pub fn draw_now(&mut self, qh: &QueueHandle<Self>);
+    /// Create an XDG popup parented by this layer surface.
+    pub fn create_popup(
+        &mut self,
+        qh: &QueueHandle<Self>,
+        size: (u32, u32),
+        offset: (i32, i32),
+    ) -> bool;
 }
-// impl Debug, CompositorHandler, OutputHandler, LayerShellHandler, Dispatch, ShmHandler, ProvidesRegistryState
+// impl Debug, CompositorHandler, OutputHandler, LayerShellHandler, PopupHandler, Dispatch, ShmHandler, ProvidesRegistryState
 
 /// The types of a clipboard or primary selection offer.
 #[derive(Debug, Default)]
@@ -1342,7 +1355,7 @@ pub struct ServerOptions {
     pub xwayland: bool,
     /// Enable the experimental `wp_presentation` path and accept physical vblank reports from the session host.
     pub presentation: bool,
-    /// Advertise the experimental non-popup layer-shell path.
+    /// Advertise the experimental layer-shell path, including layer-parented XDG popups.
     pub layer_shell: bool,
 }
 // impl Default

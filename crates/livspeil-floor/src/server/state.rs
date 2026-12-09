@@ -121,7 +121,7 @@ use smithay::{
         },
         shell::xdg::{
             Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
-            XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
+            XdgPopupSurfaceData, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
             decoration::{XdgDecorationHandler, XdgDecorationState},
         },
         socket::ListeningSocketSource,
@@ -2611,6 +2611,104 @@ impl ServerState {
         constrained_popup_geometry(positioner, target)
     }
 
+    /// Read the positioner captured by Smithay for a popup created through
+    /// `zwlr_layer_surface_v1.get_popup`. That request reaches the layer
+    /// handler directly, so it does not pass through the xdg-shell handler's
+    /// `new_popup(surface, positioner)` callback.
+    fn popup_positioner(surface: &PopupSurface) -> Option<PositionerState> {
+        with_states(surface.wl_surface(), |states| {
+            let data = states.data_map.get::<XdgPopupSurfaceData>()?;
+            let attributes = data.lock().ok()?;
+            attributes
+                .server_pending
+                .as_ref()
+                .or(attributes.last_acked.as_ref())
+                .or(Some(&attributes.current))
+                .map(|state| state.positioner)
+        })
+    }
+
+    /// Admit and configure one xdg popup, whether its parent is an XDG
+    /// toplevel or a layer-shell surface. Keeping this path shared prevents
+    /// layer popups from bypassing the bounded parent, geometry, ownership,
+    /// and popup-manager checks used by ordinary desktop menus.
+    fn track_popup(
+        &mut self,
+        index: usize,
+        surface: PopupSurface,
+        positioner: PositionerState,
+    ) -> bool {
+        let Some(root) = self.windows[index].surface.clone() else {
+            surface.send_popup_done();
+            return false;
+        };
+        let Some(parent) = surface.get_parent_surface() else {
+            tracing::warn!("floor server: popup without a parent was dismissed");
+            surface.send_popup_done();
+            return false;
+        };
+        let parent_is_known = parent == root
+            || self.windows[index]
+                .popups
+                .iter()
+                .any(|popup| popup.surface.wl_surface() == &parent);
+        if !parent_is_known {
+            tracing::warn!("floor: popup parent is not a tracked surface");
+            surface.send_popup_done();
+            return false;
+        }
+        if self.windows[index].popups.len() >= MAX_SURFACE_TREE_NODES {
+            tracing::warn!(
+                window = ?self.windows[index].id,
+                limit = MAX_SURFACE_TREE_NODES,
+                "floor: popup admission limit reached"
+            );
+            surface.send_popup_done();
+            return false;
+        }
+        let Some(geometry) = self.popup_geometry(index, &parent, positioner) else {
+            tracing::warn!("floor server: rejected overflowing popup positioner");
+            surface.send_popup_done();
+            return false;
+        };
+        if let Err(error) = self
+            .popup_manager
+            .track_popup(PopupKind::Xdg(surface.clone()))
+        {
+            tracing::warn!(error = %error, "floor server: popup manager rejected popup");
+            surface.send_popup_done();
+            return false;
+        }
+        surface.with_pending_state(|state| {
+            state.geometry = geometry;
+            state.positioner = positioner;
+        });
+        self.windows[index].popups.push(Popup {
+            surface: surface.clone(),
+            positioner,
+            relative: (geometry.loc.x, geometry.loc.y),
+            offset: (0, 0),
+            size: (geometry.size.w, geometry.size.h),
+            mapped: false,
+        });
+        self.recompute_popup_offsets(index);
+        if let Err(error) = surface.send_configure() {
+            tracing::warn!(error = %error, "floor server: popup configure failed");
+            self.windows[index]
+                .popups
+                .retain(|popup| popup.surface != surface);
+            surface.send_popup_done();
+            return false;
+        }
+        self.pending_surface_frames.insert(self.windows[index].id);
+        tracing::debug!(
+            window = ?self.windows[index].id,
+            layer = self.windows[index].layer.is_some(),
+            "floor server: popup tracked"
+        );
+        true
+    }
+
     /// Recompute popup placement after the parent window or output moved.
     /// Geometry is updated in creation order so nested popups constrain
     /// against the already-updated origin of their parent.
@@ -4714,6 +4812,7 @@ impl ServerState {
             if let Some(metadata) = self.windows[index].layer.as_mut() {
                 metadata.geometry = Some(geometry.rect);
             }
+            self.windows[index].position = (geometry.rect.loc.x, geometry.rect.loc.y);
             if changed && self.windows[index].mapped {
                 self.tell_layer(index);
             }
@@ -5609,12 +5708,22 @@ impl WlrLayerShellHandler for ServerState {
             .push(Window::new_layer(id, client, surface, layer, namespace));
     }
 
-    fn new_popup(&mut self, _parent: WlrLayerSurface, popup: PopupSurface) {
-        // Layer popups need their own role-neutral placement record. Until
-        // that bridge is present, dismiss them explicitly instead of leaving
-        // a client waiting forever for a configure.
-        tracing::debug!("floor: layer-shell popup dismissed until placement support is enabled");
-        popup.send_popup_done();
+    fn new_popup(&mut self, parent: WlrLayerSurface, popup: PopupSurface) {
+        let Some(index) = self
+            .windows
+            .iter()
+            .position(|window| window.is(parent.wl_surface()))
+        else {
+            tracing::warn!("floor: layer popup parent is not managed");
+            popup.send_popup_done();
+            return;
+        };
+        let Some(positioner) = Self::popup_positioner(&popup) else {
+            tracing::warn!("floor: layer popup has no positioner state");
+            popup.send_popup_done();
+            return;
+        };
+        let _ = self.track_popup(index, popup, positioner);
     }
 
     fn ack_configure(
@@ -5692,61 +5801,7 @@ impl XdgShellHandler for ServerState {
             surface.send_popup_done();
             return;
         };
-        let parent_is_known = parent == root
-            || self.windows[index]
-                .popups
-                .iter()
-                .any(|popup| popup.surface.wl_surface() == &parent);
-        if !parent_is_known {
-            tracing::warn!("floor: popup parent is not a tracked popup");
-            surface.send_popup_done();
-            return;
-        }
-        if self.windows[index].popups.len() >= MAX_SURFACE_TREE_NODES {
-            tracing::warn!(
-                window = ?self.windows[index].id,
-                limit = MAX_SURFACE_TREE_NODES,
-                "floor: popup admission limit reached"
-            );
-            surface.send_popup_done();
-            return;
-        }
-        let Some(geometry) = self.popup_geometry(index, &parent, positioner) else {
-            tracing::warn!("floor server: rejected overflowing popup positioner");
-            surface.send_popup_done();
-            return;
-        };
-        if let Err(error) = self
-            .popup_manager
-            .track_popup(PopupKind::Xdg(surface.clone()))
-        {
-            tracing::warn!(error = %error, "floor server: popup manager rejected popup");
-            surface.send_popup_done();
-            return;
-        }
-        surface.with_pending_state(|state| {
-            state.geometry = geometry;
-            state.positioner = positioner;
-        });
-        self.windows[index].popups.push(Popup {
-            surface: surface.clone(),
-            positioner,
-            relative: (geometry.loc.x, geometry.loc.y),
-            offset: (0, 0),
-            size: (geometry.size.w, geometry.size.h),
-            mapped: false,
-        });
-        self.recompute_popup_offsets(index);
-        if let Err(error) = surface.send_configure() {
-            tracing::warn!(error = %error, "floor server: popup configure failed");
-            self.windows[index]
-                .popups
-                .retain(|popup| popup.surface != surface);
-            surface.send_popup_done();
-            return;
-        }
-        self.pending_surface_frames.insert(self.windows[index].id);
-        tracing::debug!(window = ?self.windows[index].id, "floor server: popup tracked");
+        let _ = self.track_popup(index, surface, positioner);
     }
 
     fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, serial: Serial) {
@@ -5772,6 +5827,12 @@ impl XdgShellHandler for ServerState {
                 .and_then(|window| match &window.shell {
                     Shell::Xdg(toplevel) => Some(Focus::Surface(toplevel.wl_surface().clone())),
                     Shell::X11(x11) => Some(Focus::X11(x11.clone())),
+                    Shell::Layer(layer)
+                        if Self::layer_cached_state(layer.wl_surface()).keyboard_interactivity
+                            != KeyboardInteractivity::None =>
+                    {
+                        Some(Focus::Surface(layer.wl_surface().clone()))
+                    }
                     Shell::Layer(_) => None,
                 })
         });

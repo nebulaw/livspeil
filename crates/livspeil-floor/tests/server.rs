@@ -149,6 +149,17 @@ impl LayerFx {
             self.step();
         }
     }
+
+    fn take_frame(&mut self) -> Option<(WindowId, SurfaceFrame)> {
+        let index = self
+            .log
+            .iter()
+            .position(|message| matches!(message, FromFloor::Frame { .. }))?;
+        match self.log.remove(index) {
+            FromFloor::Frame { window, frame } => Some((window, frame)),
+            _ => None,
+        }
+    }
 }
 
 fn client_of(server: &Server, cfg: ClientConfig) -> (TestClient, EventQueue<TestClient>) {
@@ -3968,6 +3979,75 @@ fn n81_on_demand_layer_requires_explicit_focus() {
     });
     fx.until(|client| !client.keys.is_empty());
     assert_eq!(fx.client.keys, [(31, true)]);
+}
+
+/// N82: a popup created through `zwlr_layer_surface_v1.get_popup` is admitted
+/// through the same bounded XDG popup ledger and emitted in the layer's frame
+/// rather than being dismissed by the protocol handler.
+#[test]
+fn n82_layer_popup_is_configured_and_emitted_with_its_layer() {
+    let mut fx = layer_fx();
+    fx.until(|client| client.configured && client.drawn);
+    let window = fx.expect(|message| match message {
+        FromFloor::Layer { window, .. } => Some(*window),
+        _ => None,
+    });
+    let picture = fx.expect(|message| match message {
+        FromFloor::Picture {
+            window: candidate,
+            picture,
+            ..
+        } if *candidate == window => Some(picture.clone()),
+        _ => None,
+    });
+    fx.server.send(ToFloor::FrameDone {
+        window,
+        picture: Some(picture),
+    });
+    let qh = fx.queue.handle();
+    assert!(fx.client.create_popup(&qh, (80, 40), (12, 8)));
+    fx.until(|client| client.popup_configured);
+    assert_eq!(fx.client.popup_geometry, Some(((12, 8), (80, 40))));
+
+    // The popup's initial unbuffered commit schedules a root-only frame. It
+    // must cross the same ownership boundary before the popup content can
+    // be combined with the root in the next complete frame.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let (frame_window, initial) = loop {
+        if let Some(frame) = fx.take_frame() {
+            break frame;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "initial layer frame was not emitted"
+        );
+        fx.step();
+    };
+    assert_eq!(initial.parts.len(), 1);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window: frame_window,
+        frame: initial,
+    });
+
+    let (parts, popup_offset) = fx.expect(|message| match message {
+        FromFloor::Frame { frame, .. } if frame.parts.len() == 2 => Some((
+            frame.parts.len(),
+            frame
+                .parts
+                .iter()
+                .map(|part| part.offset)
+                .collect::<Vec<_>>(),
+        )),
+        _ => None,
+    });
+    assert_eq!(parts, 2);
+    assert!(
+        popup_offset.contains(&(12, 8)),
+        "frame parts: {popup_offset:?}"
+    );
+
+    fx.server.send(ToFloor::Close(window));
+    fx.until(|client| client.closed);
 }
 
 /// The protocols a client sees, by interface name (and version).
