@@ -1139,6 +1139,31 @@ impl TestClient {
         self.attach_dmabuf_to(qh, &surface, fd, width, height, stride, format, modifier)
     }
 
+    /// Make a one-plane DMA-BUF, expose it through a viewport at
+    /// `destination` logical pixels, attach it to the fixture's toplevel
+    /// surface and commit it.  This is the GPU equivalent of
+    /// [`TestClient::draw_scaled`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach_dmabuf_scaled(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        fd: std::os::fd::BorrowedFd<'_>,
+        width: i32,
+        height: i32,
+        stride: u32,
+        format: u32,
+        modifier: u64,
+        destination: (i32, i32),
+    ) -> Option<wl_buffer::WlBuffer> {
+        let viewporter = self.viewporter.as_ref()?;
+        let surface = self.window.wl_surface().clone();
+        let viewport = self
+            .viewport
+            .get_or_insert_with(|| viewporter.get_viewport(&surface, qh, ()));
+        viewport.set_destination(destination.0, destination.1);
+        self.attach_dmabuf_to(qh, &surface, fd, width, height, stride, format, modifier)
+    }
+
     /// Make and commit a `linux-dmabuf-v1` buffer on `surface`.
     #[allow(clippy::too_many_arguments)]
     pub fn attach_dmabuf_to(
