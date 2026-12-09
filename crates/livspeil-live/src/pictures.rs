@@ -426,6 +426,9 @@ pub struct Counts {
     pub shm_compositions: u64,
     /// Complete surface frames whose composition failed.
     pub composition_failures: u64,
+    /// Host frames that got no picture for a window that had one, by
+    /// reason: the host draws the placeholder there.
+    pub withheld: WithheldCounts,
     /// Complete surface frames submitted for composition with at least one
     /// newly supplied surface part. Keep-only control frames are excluded.
     pub changed_surface_frames: u64,
@@ -1081,6 +1084,40 @@ fn duration_nanos(duration: Duration) -> u64 {
 /// Keep the first few failures visible, then sample at powers of two. This
 /// gives fast feedback for a new failure while bounding diagnostic volume for
 /// a client that can submit unbounded bad frames.
+/// Why Live gave the host no picture for a window it has shown before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Withheld {
+    /// The window's crop changed and Live has not applied the new one.
+    Crop,
+    /// The window's size changed and Live has no picture of that size.
+    Size,
+    /// The GPU buffer on screen could not be made ready to sample.
+    Import,
+}
+
+/// Host frames without a picture, per [`Withheld`] reason.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WithheldCounts {
+    /// [`Withheld::Crop`].
+    pub crop: u64,
+    /// [`Withheld::Size`].
+    pub size: u64,
+    /// [`Withheld::Import`].
+    pub import: u64,
+}
+
+impl WithheldCounts {
+    fn add(&mut self, reason: Withheld) -> u64 {
+        let count = match reason {
+            Withheld::Crop => &mut self.crop,
+            Withheld::Size => &mut self.size,
+            Withheld::Import => &mut self.import,
+        };
+        *count = count.saturating_add(1);
+        *count
+    }
+}
+
 fn should_log_composition_failure(count: u32) -> bool {
     count <= 4 || count.is_power_of_two()
 }
@@ -1570,6 +1607,22 @@ impl Pictures {
             }
         }
         self.refresh_resident_storage();
+    }
+
+    /// Give the host no picture for `window` this frame, counting why. The
+    /// seat log gets the reason at a bounded rate (1, 2, 3, 4, 8, ... per
+    /// reason, across windows), since each one is a placeholder on screen.
+    fn withhold(&mut self, window: WindowId, reason: Withheld) -> Option<SurfaceTexture> {
+        let count = self.store.borrow_mut().counts.withheld.add(reason);
+        if count <= 4 || count.is_power_of_two() {
+            tracing::info!(
+                window = window.0,
+                ?reason,
+                count,
+                "window shown without a picture"
+            );
+        }
+        None
     }
 
     /// Log one composition failure at a bounded rate for this window. The
@@ -2798,7 +2851,11 @@ impl SurfaceSource for Pictures {
         let gpu_timing_supported = composer.gpu_timing_supported();
         self.composer = Some(composer);
         self.textures.clear();
+        // A retained part is only as good as its texture: on a new device
+        // the parts come again through `resend_all`.
         self.part_textures.clear();
+        self.cached_parts.clear();
+        self.resend_pending.clear();
         self.rendered_sizes.clear();
         self.rendered_layouts.clear();
         self.imported.clear();
@@ -3050,7 +3107,7 @@ impl SurfaceSource for Pictures {
                 ?rendered_layout,
                 "withholding stale surface crop during geometry transition"
             );
-            return None;
+            return self.withhold(window, Withheld::Crop);
         }
         let requested = self.store.borrow().size(window);
         let rendered = self.rendered_sizes.get(&window).copied();
@@ -3061,12 +3118,12 @@ impl SurfaceSource for Pictures {
                 ?rendered,
                 "withholding stale surface texture during geometry transition"
             );
-            return None;
+            return self.withhold(window, Withheld::Size);
         }
         let shown = self.store.borrow().shows_gpu(window);
         if let Some(id) = shown {
             if !self.prepare_sampled(id) {
-                return None;
+                return self.withhold(window, Withheld::Import);
             }
             if let Some(i) = self.imported.get(&id) {
                 return Some(SurfaceTexture {

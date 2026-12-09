@@ -417,6 +417,8 @@ pub struct Counts {
     pub shm_compositions: u64,
     /// Complete surface frames whose composition failed.
     pub composition_failures: u64,
+    /// Host frames that got no picture for a window that had one, by reason: the host draws the placeholder there.
+    pub withheld: WithheldCounts,
     /// Complete surface frames submitted for composition with at least one newly supplied surface part.
     pub changed_surface_frames: u64,
     /// Newly supplied parts carried by frames submitted for composition.
@@ -479,6 +481,28 @@ impl Store {
     pub fn take(&mut self, window: WindowId) -> Option<Picture>;
     /// A frame showed `window`: its client may draw again.
     pub fn shown(&self, window: WindowId, picture: Option<Picture>);
+}
+
+/// Keep the first few failures visible, then sample at powers of two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Withheld {
+    /// The window's crop changed and Live has not applied the new one.
+    Crop,
+    /// The window's size changed and Live has no picture of that size.
+    Size,
+    /// The GPU buffer on screen could not be made ready to sample.
+    Import,
+}
+
+/// Host frames without a picture, per [`Withheld`] reason.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WithheldCounts {
+    /// [`Withheld::Crop`].
+    pub crop: u64,
+    /// [`Withheld::Size`].
+    pub size: u64,
+    /// [`Withheld::Import`].
+    pub import: u64,
 }
 
 /// Programs started for the nested desktop; stopped when the last handle to them goes (clones share them).

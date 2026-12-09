@@ -57,7 +57,7 @@ use crate::frame::TITLE_BAR;
 use crate::launcher::command_for_log;
 use crate::live::{Live, OverlayLayer};
 
-pub use crate::pictures::{Counts, Pictures, Store};
+pub use crate::pictures::{Counts, Pictures, Store, Withheld, WithheldCounts};
 pub use livspeil_floor::server;
 
 /// Programs started for the nested desktop; stopped when the last handle
