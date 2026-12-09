@@ -353,6 +353,21 @@ pub enum FromFloor {
         /// Its configured logical size.
         size: (u32, u32),
     },
+    /// A client-owned drag icon, placed at the pointer with the committed
+    /// `wl_surface.offset` applied as the protocol-defined displacement.
+    /// The icon is visual-only: it never receives focus or pointer input.
+    DndIcon {
+        /// The icon surface's stable Floor identity.
+        window: WindowId,
+        /// The client that created the drag icon.
+        client: ClientKey,
+        /// Its left edge on the output.
+        x: i32,
+        /// Its top edge on the output.
+        y: i32,
+        /// Its logical size.
+        size: (u32, u32),
+    },
     /// XWayland started ([`ToFloor::StartXwayland`]) on this display
     /// number (`DISPLAY=:N` for the programs Live starts), or why it did
     /// not; without it Live goes on without X11.
@@ -493,6 +508,15 @@ pub enum ToFloor {
         /// Across.
         x: f64,
         /// Down.
+        y: f64,
+    },
+    /// The pointer's absolute logical position in the output. This is used
+    /// for visual-only protocol surfaces such as client drag icons; it does
+    /// not itself change pointer focus or deliver a client motion event.
+    PointerPosition {
+        /// Across the logical output.
+        x: f64,
+        /// Down the logical output.
         y: f64,
     },
     /// The pointer left every window. An active pointer constraint ends.

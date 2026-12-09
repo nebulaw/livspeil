@@ -208,6 +208,8 @@ pub trait Client {
     fn key(&mut self, _surface: SurfaceId, _key: &KeyEvent) -> bool;
     /// The pointer moved on the desktop: called once before the content under it sees the move (`before`), and once after.
     fn pointer_moved(&mut self, _before: bool);
+    /// The host's logical pointer position in the Live output.
+    fn pointer_position(&mut self, _x: f32, _y: f32);
     /// The host lost the pointer without another motion event (for example, because the physical seat paused for a VT switch).
     fn pointer_left(&mut self);
     /// While the host holds the pointer (a client of the focused window `surface` locked or confined it): raw motion, or the end of the hold.
@@ -339,6 +341,8 @@ impl Live {
     pub fn grab(&mut self, event: &GrabEvent);
     /// The pointer moved on the desktop: every client hears of it before (`before`) and after the content under it saw the move.
     pub fn pointer_moved(&mut self, before: bool);
+    /// Tell clients the host's absolute logical pointer position.
+    pub fn pointer_position(&mut self, x: f32, y: f32);
     /// The host lost the pointer without a final motion event.
     pub fn pointer_left(&mut self);
     /// While `surface` is resized by hand, tell its client the size the pointer gives it (`rect`, its frame included, in whole pixels), so it draws at that size before the desktop places it there.
@@ -365,6 +369,12 @@ pub enum OverlayLayer {
     External,
     /// An input-method candidate window.
     InputMethod,
+    /// A client drag icon.
+    DragIcon,
+}
+impl OverlayLayer {
+    /// Whether an overlay may become the UI pointer target.
+    pub const fn hit_testable(self) -> bool;
 }
 
 /// A client's unframed surface outside the desktop window model.

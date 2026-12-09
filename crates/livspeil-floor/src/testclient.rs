@@ -215,6 +215,8 @@ pub struct TestClient {
     serial: u32,
     data_device: Option<wl_data_device::WlDataDevice>,
     data_manager: Option<wl_data_device_manager::WlDataDeviceManager>,
+    dnd_source: Option<wl_data_source::WlDataSource>,
+    dnd_icon: Option<wl_surface::WlSurface>,
     primary_device: Option<zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1>,
     primary_manager:
         Option<zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1>,
@@ -851,6 +853,8 @@ impl TestClient {
             serial: 0,
             data_device,
             data_manager,
+            dnd_source: None,
+            dnd_icon: None,
             primary_device,
             primary_manager,
             selection: None,
@@ -946,6 +950,54 @@ impl TestClient {
             d.set_selection(Some(&source), serial);
         }
         true
+    }
+
+    /// Start a client drag from the fixture to exercise the compositor's
+    /// drag-icon path. `offset` is committed through `wl_surface.offset`,
+    /// which is the core Wayland protocol's drag-icon displacement model.
+    /// False means the data-device global was unavailable.
+    pub fn start_drag(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        serial: u32,
+        offset: (i32, i32),
+    ) -> bool {
+        let (Some(manager), Some(device)) = (&self.data_manager, &self.data_device) else {
+            return false;
+        };
+        let icon = self.compositor.create_surface(qh);
+        let Ok((buffer, canvas)) =
+            self.pool
+                .create_buffer(24, 16, 24 * 4, wl_shm::Format::Argb8888)
+        else {
+            return false;
+        };
+        for pixel in canvas.as_chunks_mut::<4>().0 {
+            *pixel = [0xe0, 0x70, 0x20, 0xff];
+        }
+        icon.offset(offset.0, offset.1);
+        icon.damage_buffer(0, 0, 24, 16);
+        if buffer.attach_to(&icon).is_err() {
+            return false;
+        }
+        let source = manager.create_data_source(qh, Bytes(b"livspeil-dnd".to_vec()));
+        source.offer("text/plain".to_owned());
+        device.start_drag(Some(&source), self.window.wl_surface(), Some(&icon), serial);
+        // The icon is admitted by start_drag before its first buffer commit;
+        // committing it earlier would correctly be discarded as an
+        // unassigned surface by the compositor.
+        icon.commit();
+        self.dnd_source = Some(source);
+        self.dnd_icon = Some(icon);
+        true
+    }
+
+    /// Destroy the active drag source to exercise compositor-side cancellation
+    /// without releasing the pointer button first.
+    pub fn destroy_drag_source(&mut self) {
+        if let Some(source) = self.dnd_source.take() {
+            source.destroy();
+        }
     }
 
     /// Ask for the clipboard (or with `primary` the primary selection)

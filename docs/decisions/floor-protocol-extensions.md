@@ -5,7 +5,8 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Decision: Floor protocol extensions
 
-Status: **implementation boundary; layer-shell and opt-in IME bridge in progress**.
+Status: **implementation boundary; layer-shell, opt-in IME bridge, and DnD
+icon bridge in progress**.
 
 This decision describes how Livspeil should add layer-shell, text-input/IME,
 and drag-icon support without weakening the existing Floor/Live ownership
@@ -15,8 +16,10 @@ focus, layer-parented XDG popups, and the protocol pause/resume boundary are
 covered by the Floor fixture, while physical-session and toolkit acceptance
 remain open. Text-input/IME now has an opt-in Smithay state-machine and
 detached-popup bridge, but remains disabled by default until protocol and
-real-IME acceptance. DnD-icon support is still design-only. The current advertised-global
-matrix remains the source of truth in [`desktop-protocols.md`](../desktop-protocols.md).
+real-IME acceptance. DnD icons now have a detached Floor/Live bridge with
+real protocol lifecycle fixtures; toolkit and physical acceptance remain open.
+The current advertised-global matrix remains the source of truth in
+[`desktop-protocols.md`](../desktop-protocols.md).
 
 ## Invariants
 
@@ -53,7 +56,7 @@ record, backed by the existing `SurfaceFrame` builder and lease ledger:
 | XDG popup | Floor positioner + Live output origin | active popup grab | above its parent |
 | Layer surface | Live output policy | only when keyboard-interactive | background, bottom, top, or overlay |
 | IME popup | Floor caret geometry + focused client | input-method grab only | above the focused client |
-| DnD icon | pointer position + protocol hotspot | never a target | above all client surfaces |
+| DnD icon | pointer position + committed `wl_surface.offset` | never a target | above all client surfaces |
 | X11 override-redirect | XWayland geometry | pointer, never keyboard | client overlay layer |
 
 The record should carry `SurfaceClass`, client identity, output identity,
@@ -143,13 +146,16 @@ complete.
 ## Drag-and-drop icons
 
 Smithay's data-device state continues to own DnD negotiation and transfer.
-The Floor handler should additionally retain the icon surface, its protocol
-hotspot, and the originating client for the duration of the grab:
+The core Wayland `start_drag` request has no explicit hotspot argument: the
+icon's initial top-left is at the pointer, and later `wl_surface.offset`
+commits provide the icon's displacement. The Floor handler retains the icon
+surface, the committed offset, and the originating client for the duration of
+the grab:
 
 - icon content is emitted as a normal detached surface frame, charged to the
   originating client and released through the normal generation boundary;
-- its output origin is `pointer - hotspot`, with checked logical arithmetic
-  and the current output scale;
+- its output origin is `pointer + committed offset`, with checked logical
+  arithmetic and the current output scale;
 - the icon is a non-focusable topmost surface and never participates in hit
   testing or DnD target selection;
 - drop, cancel, source destruction, icon destruction, disconnect, and pause
@@ -157,10 +163,12 @@ hotspot, and the originating client for the duration of the grab:
 - MIME types and payloads are never logged; only bounded lifecycle metadata
   may be sampled.
 
-This uses a distinct `SurfaceClass::DndIcon`, not the current X11
-override-redirect `Overlay` path. The latter has no protocol hotspot and is
-owned by XWayland geometry, so reusing it would make pointer and release
-ownership ambiguous.
+This uses a distinct Floor `DndIcon` shell and Live `DragIcon` layer, not the
+current X11 override-redirect `Overlay` path. The latter is owned by XWayland
+geometry, so reusing it would make pointer and release ownership ambiguous.
+The N86–N88 protocol fixtures cover pointer-plus-offset placement, drop,
+source destruction, and pause teardown. Real toolkit and physical-seat
+acceptance remain open.
 
 ## Acceptance gates
 
@@ -177,7 +185,7 @@ before real-toolkit runs:
 6. GTK/Qt/browser or IME/DnD fixture acceptance with structured diagnostics;
 7. physical `--session` acceptance only after nested acceptance is clean.
 
-The implementation order is layer-shell surface classification and output
+The implementation order was layer-shell surface classification and output
 work-area tests, then IME focus/popup state, then DnD icons. All three reuse
 the existing surface-frame and generation-ledger machinery instead of adding
 parallel rendering or release paths.

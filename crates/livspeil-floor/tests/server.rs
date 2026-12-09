@@ -4682,3 +4682,124 @@ fn n79_fifo_barrier_waits_for_live_to_consume_the_previous_frame() {
     )));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 }
+
+/// N86: a client drag icon crosses the Floor/Live boundary as a visual-only
+/// surface and follows the core Wayland pointer-plus-offset positioning rule.
+#[test]
+fn n86_client_drag_icon_is_positioned_and_torn_down_on_drop() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+
+    // Establish a protocol pointer focus and an absolute Live position, then
+    // create the implicit pointer grab required by wl_data_device.start_drag.
+    fx.server
+        .send(ToFloor::PointerPosition { x: 320.0, y: 240.0 });
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 320.0,
+        y: 240.0,
+    });
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: true,
+    });
+    fx.until(|client| client.pointer_serial != 0);
+    assert!(fx.client.start_drag(&qh, fx.client.pointer_serial, (7, 9)));
+
+    let icon = fx.expect(|message| match message {
+        FromFloor::DndIcon {
+            window,
+            client: _,
+            x,
+            y,
+            size,
+        } => Some((*window, (*x, *y), *size)),
+        _ => None,
+    });
+    assert_eq!(icon.1, (327, 249));
+    assert_eq!(icon.2, (24, 16));
+
+    fx.server
+        .send(ToFloor::PointerPosition { x: 500.0, y: 400.0 });
+    fx.expect(|message| match message {
+        FromFloor::DndIcon { window, x, y, .. } if *window == icon.0 => Some((*x, *y)),
+        _ => None,
+    });
+
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: false,
+    });
+    fx.expect(|message| match message {
+        FromFloor::Closed(window) if *window == icon.0 => Some(()),
+        _ => None,
+    });
+}
+
+/// N87: destroying the source cancels the visual icon even though no pointer
+/// button release reaches the server.
+#[test]
+fn n87_drag_icon_source_destruction_is_idempotent() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.server
+        .send(ToFloor::PointerPosition { x: 80.0, y: 60.0 });
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 80.0,
+        y: 60.0,
+    });
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: true,
+    });
+    fx.until(|client| client.pointer_serial != 0);
+    assert!(fx.client.start_drag(&qh, fx.client.pointer_serial, (0, 0)));
+    let icon = fx.expect(|message| match message {
+        FromFloor::DndIcon { window, .. } => Some(*window),
+        _ => None,
+    });
+
+    fx.client.destroy_drag_source();
+    fx.expect(|message| match message {
+        FromFloor::Closed(window) if *window == icon => Some(()),
+        _ => None,
+    });
+}
+
+/// N88: a physical-seat pause withdraws the DnD grab and icon together,
+/// without leaving the visual surface retained across the pause boundary.
+#[test]
+fn n88_drag_icon_is_removed_when_the_seat_pauses() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.server
+        .send(ToFloor::PointerPosition { x: 110.0, y: 90.0 });
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 110.0,
+        y: 90.0,
+    });
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: true,
+    });
+    fx.until(|client| client.pointer_serial != 0);
+    assert!(fx.client.start_drag(&qh, fx.client.pointer_serial, (2, 3)));
+    let icon = fx.expect(|message| match message {
+        FromFloor::DndIcon { window, .. } => Some(*window),
+        _ => None,
+    });
+
+    fx.server.send(ToFloor::Pause);
+    fx.expect(|message| match message {
+        FromFloor::Closed(window) if *window == icon => Some(()),
+        _ => None,
+    });
+}
