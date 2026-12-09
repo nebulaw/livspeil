@@ -323,7 +323,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N03 | Live configures it (size, activated, tiled), then filled          | The client is asked that size with those states, draws at it when its frame is done; then maximized, not activated |
 | N04 | Live closes it                                                    | `xdg_toplevel.close` reaches the client                                                   |
 | N05 | The client disconnects                                            | Its window is closed, then the client is reported gone                                   |
-| N06 | A frame showed the window                                         | Its frame callback is answered, not before                                               |
+| N06 | A frame showed the window, including a GPU-backed root             | Its frame callback is answered only after the corresponding `FrameDone`, not when the buffer is merely emitted |
 | N07 | A buffer whose stride is shorter than its width                   | The client is cut off; the server takes the next client                                  |
 | N08 | A buffer wider than 8192                                          | The same                                                                                  |
 | N09 | A pool larger than its file                                       | The same                                                                                  |

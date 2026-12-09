@@ -613,6 +613,17 @@ impl TestClient {
         format: u32,
         modifier: u64,
     ) -> Option<wl_buffer::WlBuffer>;
+    /// Make and commit a one-plane DMA-BUF on `surface` with a frame callback attached to the same commit.
+    pub fn attach_dmabuf_with_frame(
+        &self,
+        qh: &QueueHandle<TestClient>,
+        fd: std::os::fd::BorrowedFd<'_>,
+        width: i32,
+        height: i32,
+        stride: u32,
+        format: u32,
+        modifier: u64,
+    ) -> Option<wl_buffer::WlBuffer>;
     /// Make a `linux-dmabuf-v1` buffer as [`TestClient::attach_dmabuf`] does, without attaching it.
     pub fn dmabuf_buffer(
         &self,

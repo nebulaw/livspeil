@@ -1177,7 +1177,49 @@ impl TestClient {
         format: u32,
         modifier: u64,
     ) -> Option<wl_buffer::WlBuffer> {
+        self.attach_dmabuf_to_inner(
+            qh, surface, fd, width, height, stride, format, modifier, false,
+        )
+    }
+
+    /// Make and commit a one-plane DMA-BUF on `surface` with a frame
+    /// callback attached to the same commit. This exercises the callback
+    /// lifetime of a GPU-backed presentation rather than a later control
+    /// commit.
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach_dmabuf_with_frame(
+        &self,
+        qh: &QueueHandle<TestClient>,
+        fd: std::os::fd::BorrowedFd<'_>,
+        width: i32,
+        height: i32,
+        stride: u32,
+        format: u32,
+        modifier: u64,
+    ) -> Option<wl_buffer::WlBuffer> {
+        let surface = self.window.wl_surface().clone();
+        self.attach_dmabuf_to_inner(
+            qh, &surface, fd, width, height, stride, format, modifier, true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn attach_dmabuf_to_inner(
+        &self,
+        qh: &QueueHandle<TestClient>,
+        surface: &wl_surface::WlSurface,
+        fd: std::os::fd::BorrowedFd<'_>,
+        width: i32,
+        height: i32,
+        stride: u32,
+        format: u32,
+        modifier: u64,
+        request_frame: bool,
+    ) -> Option<wl_buffer::WlBuffer> {
         let buffer = self.dmabuf_buffer(qh, fd, width, height, stride, format, modifier)?;
+        if request_frame {
+            surface.frame(qh, surface.clone());
+        }
         surface.attach(Some(&buffer), 0, 0);
         surface.damage_buffer(0, 0, width, height);
         surface.commit();
