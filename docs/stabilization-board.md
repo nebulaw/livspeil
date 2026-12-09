@@ -88,7 +88,7 @@ only re-recorded counts, hashes or evidence in docs.
 | A10 | P2 · Verified locally | `session_host.rs` has a production `expect` (it cannot fire, but the rule bans it). | Bind the window in the match instead. |
 | A11 | P2 · Open | This board records 26 commit hashes and many test counts; each refresh was its own commit. | Record evidence once per slice, in the slice's own commit; no count-only or hash-only commits. |
 | A12 | P0 · Verified locally | Regression from `2c08a13`: an SHM root-only window never records a rendered layout (its texture comes through the legacy `upload` path), so the root-only `Keep` control frame that every frame-callback-only commit produces makes `Pictures::picture` withhold the texture and the host draw the placeholder for that frame. GTK and Firefox commit callback-only frames constantly: SHM windows blink. | The layout check applies only to sources whose crop Live applies (GPU sources); for SHM the Floor already cropped, and the logical size check covers resizes. Regression test through a real SHM client on the GPU host. Done: `rendered_layouts` now records only a crop Live applied (GPU imports and trees with a GPU root); an SHM upload removes it and no entry means current. N90 fails without the fix. |
-| A13 | P0 · In progress (s1 verified locally) | Owner's seat run on December 10 at `9c8cc1a` (all fixes above included): Firefox flickers during resize, clicks sometimes miss, and after switching focus to Alacritty Firefox mostly shows an empty window in the titlebar colour until a resize or Super+Tab. The session log has `surface frame composition failed window=2 path="gpu" error=MissingPart` hundreds of times (256 within 20 s). Cause, from the source: the Floor sends `Keep` for parts it believes Live holds, but Live drops its retained parts and composed texture when a tree becomes root-only (a popup or tooltip closes, which focus loss does) and `tree_presented` is never reset, so the next tree frame keeps a root Live no longer has. Composition then fails on every frame until the client redraws. | Live keeps retained content across tree and root-only transitions (one cache for both, as A01c plans); any `Keep` that cannot be resolved asks the Floor to resend that window's parts instead of failing forever; a failed composition keeps the last good texture rather than the placeholder. Regression tests: popup open and close, subsurface unmap and remap, with a GPU root. Then the seat checklist in V06. |
+| A13 | P0 · In progress (s1, s2 verified locally; seat run needed) | Owner's seat run on December 10 at `9c8cc1a` (all fixes above included): Firefox flickers during resize, clicks sometimes miss, and after switching focus to Alacritty Firefox mostly shows an empty window in the titlebar colour until a resize or Super+Tab. The session log has `surface frame composition failed window=2 path="gpu" error=MissingPart` hundreds of times (256 within 20 s). Cause, from the source: the Floor sends `Keep` for parts it believes Live holds, but Live drops its retained parts and composed texture when a tree becomes root-only (a popup or tooltip closes, which focus loss does) and `tree_presented` is never reset, so the next tree frame keeps a root Live no longer has. Composition then fails on every frame until the client redraws. | Live keeps retained content across tree and root-only transitions (one cache for both, as A01c plans); any `Keep` that cannot be resolved asks the Floor to resend that window's parts instead of failing forever; a failed composition keeps the last good texture rather than the placeholder. Regression tests: popup open and close, subsurface unmap and remap, with a GPU root. Then the seat checklist in V06. |
 
 ### Work order
 
@@ -214,7 +214,15 @@ only re-recorded counts, hashes or evidence in docs.
      next commit (`n02b_r`). `should_clear_surface_cache` and
      `surface_tree_active` are deleted.
    - s2: the last-good-picture rule and the resize anchor, tests (d) and
-     (f).
+     (f). Revised: the anchor already exists (the Desk lays a picture out
+     at its own size during a resize, N33), so a resize alone cannot
+     stretch or blank a window. A placeholder appears only when Live
+     withholds a picture: a crop it has not applied, a size it has no
+     picture of (after a failed composition, which s1 makes heal), or a
+     GPU import not ready. Without seat evidence of which one Firefox
+     hits, s2 counts each in `Counts::withheld` and logs it to the
+     session log at a bounded rate; the next seat run names the cause
+     before any behaviour changes. Done (N91 asserts none withheld).
    - s3: the unified cache (A01c) with its removals, test (e).
    - Each slice passes `make check` on its own.
 9. **Not verified** without the seat: Firefox, GTK and Qt behaviour, the

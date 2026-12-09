@@ -1364,6 +1364,11 @@ fn n91_a_tree_that_shrinks_and_grows_again_keeps_its_picture() {
         0,
         "a frame kept a part Live had dropped"
     );
+    assert_eq!(
+        fx.nested.store().borrow().counts().withheld,
+        livspeil_live::nested::WithheldCounts::default(),
+        "a host frame got no picture"
+    );
 }
 
 /// A shared-memory window that commits only frame callbacks (no buffer)
