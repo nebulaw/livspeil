@@ -140,12 +140,11 @@ buffers and 189 host frames. Both had zero protocol/import errors and clean
 teardown on the NVIDIA GeForce RTX 5070 Ti. These remain isolated compositor
 probes, not physical-seat scaling/video/FPS acceptance.
 
-The current fractional-scale `ffplay` probe also sustained 118 surface
-commits, 228 completed frame callbacks, 116 imported-buffer commits and 225
-host frames at a 640×360 logical picture, with no protocol/import errors or
-retained buffers after teardown. Its client-side warning about the optional
-`zxdg_output_manager_v1` protocol is expected for this fixture and did not
-prevent fractional-scale negotiation.
+The current fractional-scale `ffplay` probe, after enabling
+`zxdg_output_manager_v1`, sustained 120 surface commits, 232 completed frame
+callbacks, 118 imported-buffer commits and 229 host frames at a 640×360
+logical picture. It bound the new output-metadata global, emitted no protocol
+or import errors, and left no retained buffers after teardown.
 
 | ID | Priority / state | Evidence / scope | Deliverable / acceptance |
 |---|---|---|---|

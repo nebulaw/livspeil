@@ -55,6 +55,8 @@ The Floor currently serves or uses these Wayland protocols:
   `wl_seat`, `wl_output`, server-side decorations and `xdg_activation_v1`.
 - Scaling and damaged rendering: `wp_viewporter` and fractional-scale
   support.
+- Output metadata: `zxdg_output_manager_v1` v3 reports the logical output
+  position, size, name and description alongside `wl_output`.
 - Selection: `wl_data_device_manager` and the primary-selection protocol.
 - Pointer constraints: `zwp_pointer_constraints_v1` and
   `zwp_relative_pointer_manager_v1`.
@@ -118,6 +120,7 @@ wl_shm 1
 wl_subcompositor 1
 wp_fractional_scale_manager_v1 1
 wp_viewporter 1
+zxdg_output_manager_v1 3
 xdg_activation_v1 1
 xdg_wm_base 6
 zwp_pointer_constraints_v1 1
