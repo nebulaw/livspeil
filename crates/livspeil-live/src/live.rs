@@ -4,9 +4,11 @@
 //! The desktop and its clients, run together: commands go in, events are
 //! carried to the clients, their requests come back through policy.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use livspeil_desk::{
     Actor, ClientId, Command, Desktop, Event, Launch, Rect, Refused, Size, Surface, SurfaceId,
@@ -15,7 +17,7 @@ use livspeil_ui_core::{Element, GrabEvent, KeyEvent, div, text};
 use livspeil_ui_theme::Theme;
 
 use crate::client::{Client, ClientEvent, Configure, Outbox};
-use crate::debug::{Category, EventLog, Severity, Snapshot, Target, snapshot};
+use crate::debug::{Category, EventLog, HostSnapshot, Severity, Snapshot, Target, snapshot};
 use crate::frame::TITLE_BAR;
 
 /// Rounds of events and requests carried per change before the rest waits
@@ -52,6 +54,10 @@ pub struct Live {
     /// Live's side of the client boundary; host/GPU diagnostics join later
     /// as separate snapshot adapters.
     debug_events: EventLog,
+    /// Host/Floor diagnostics are published through a small value-only
+    /// adapter.  Keeping the adapter shared avoids coupling the Live model to
+    /// Linux GPU or Wayland types while still making host state observable.
+    host_diagnostics: Option<Rc<RefCell<HostSnapshot>>>,
     /// Where the desktop's places are kept between sessions, and the
     /// generation last written there.
     places_file: Option<(PathBuf, u64)>,
@@ -231,6 +237,7 @@ impl Live {
             quit: false,
             hardware_pointer: false,
             debug_events: EventLog::default(),
+            host_diagnostics: None,
             places_file: None,
         }
     }
@@ -241,7 +248,18 @@ impl Live {
     /// client surface.
     #[must_use]
     pub(crate) fn debug_snapshot(&self) -> Snapshot {
-        snapshot(&self.desktop, &self.overlays, &self.debug_events)
+        let host = self
+            .host_diagnostics
+            .as_ref()
+            .map(|diagnostics| diagnostics.borrow().clone());
+        snapshot(&self.desktop, &self.overlays, &self.debug_events, host)
+    }
+
+    /// Attach a value-only host diagnostics adapter.  The host owns the
+    /// mutable side; Live only clones it when a debugger snapshot is read.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn attach_host_diagnostics(&mut self, diagnostics: Rc<RefCell<HostSnapshot>>) {
+        self.host_diagnostics = Some(diagnostics);
     }
 
     /// Record a bounded diagnostic event.  Callers provide a stable category

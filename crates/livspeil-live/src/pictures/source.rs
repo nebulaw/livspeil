@@ -75,6 +75,7 @@ impl SurfaceSource for Pictures {
         store.resend_all();
         drop(store);
         self.refresh_resident_storage();
+        self.publish_diagnostics();
     }
 
     fn begin_frame(&mut self) {
@@ -121,7 +122,9 @@ impl SurfaceSource for Pictures {
             self.note_rendered(window, facts.root, layout);
         }
         self.refresh_resident_storage();
-        self.current_texture(window, root_layout)
+        let texture = self.current_texture(window, root_layout);
+        self.publish_diagnostics();
+        texture
     }
 
     fn end_frame(&mut self) {
@@ -130,6 +133,7 @@ impl SurfaceSource for Pictures {
 
     fn maintain(&mut self) {
         self.tidy();
+        self.publish_diagnostics();
     }
 }
 

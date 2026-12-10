@@ -50,6 +50,7 @@ use livspeil_ui_host_winit::{
 };
 use livspeil_ui_render::GpuTimer;
 
+use crate::debug::{Health, SourceKind, SurfaceEvidence, Target};
 use crate::launcher::bounded_log_text;
 use crate::nested::{Children, LaunchGate};
 
@@ -260,6 +261,30 @@ fn changed_surface_parts(frame: &SurfaceFrame) -> u64 {
         .count()
         .try_into()
         .unwrap_or(u64::MAX)
+}
+
+fn pending_source(frame: &SurfaceFrame) -> SourceKind {
+    let has_picture = frame
+        .parts
+        .iter()
+        .any(|part| matches!(part.content, SurfaceContent::Picture(_)));
+    let has_buffer = frame
+        .parts
+        .iter()
+        .any(|part| matches!(part.content, SurfaceContent::Buffer(_)));
+    match (has_picture, has_buffer) {
+        (false, false) => SourceKind::Unknown,
+        (true, false) => SourceKind::SharedMemory,
+        (false, true) => SourceKind::DmaBuf,
+        (true, true) => SourceKind::Composed,
+    }
+}
+
+fn pending_buffer_id(frame: &SurfaceFrame) -> Option<u64> {
+    frame.parts.iter().find_map(|part| match &part.content {
+        SurfaceContent::Buffer(buffer) => Some(buffer.id),
+        SurfaceContent::Keep | SurfaceContent::Picture(_) => None,
+    })
 }
 
 fn scanout_geometry_eligible(candidate: &GpuBuffer, size: (u32, u32)) -> bool {
@@ -484,6 +509,7 @@ pub enum Direct {
 /// into the window's texture when the geometry cuts it.
 pub struct Pictures {
     store: Rc<RefCell<Store>>,
+    diagnostics: Rc<RefCell<crate::debug::HostSnapshot>>,
     gpu: Option<(wgpu::Device, wgpu::Queue)>,
     composer: Option<FrameComposer>,
     textures: HashMap<WindowId, Texture>,
@@ -555,9 +581,13 @@ impl Pictures {
         self.store.borrow().generation(window)
     }
 
-    pub(crate) fn new(store: Rc<RefCell<Store>>) -> Self {
-        Pictures {
+    pub(crate) fn new(
+        store: Rc<RefCell<Store>>,
+        diagnostics: Rc<RefCell<crate::debug::HostSnapshot>>,
+    ) -> Self {
+        let pictures = Pictures {
             store,
+            diagnostics,
             gpu: None,
             composer: None,
             textures: HashMap::new(),
@@ -577,7 +607,116 @@ impl Pictures {
             traced_parts: HashMap::new(),
             traced_pictures: HashMap::new(),
             resend_pending: HashSet::new(),
-        }
+        };
+        pictures.publish_diagnostics();
+        pictures
+    }
+
+    /// Publish a bounded, value-only view of the host boundary.  This is
+    /// deliberately a pull from the renderer's current state: no GPU object,
+    /// client buffer or Floor object crosses into the debugger.
+    pub(crate) fn publish_diagnostics(&self) {
+        let mut surfaces = {
+            let store = self.store.borrow();
+            let mut windows: Vec<_> = store
+                .surfaces
+                .iter()
+                .map(|(window, surface)| (*surface, *window))
+                .collect();
+            windows.sort_unstable_by_key(|(surface, _)| *surface);
+            windows
+                .into_iter()
+                .take(crate::debug::LAYER_CAPACITY)
+                .map(|(surface, window)| {
+                    let pending = store.frames.get(&window);
+                    let pending_source = pending.map(pending_source);
+                    let showing_id = store.showing.get(&window).map(|(id, _)| *id);
+                    let source = if showing_id.is_some() {
+                        SourceKind::DmaBuf
+                    } else if self.has_cached_parts(window) {
+                        SourceKind::Composed
+                    } else if self.textures.contains_key(&window) {
+                        SourceKind::SharedMemory
+                    } else {
+                        pending_source.unwrap_or_default()
+                    };
+                    let logical_size = store.sizes.get(&window).copied();
+                    let rendered_size = self.rendered_sizes.get(&window).copied();
+                    let rendered_layout = self.rendered_layouts.get(&window).copied();
+                    let pending_layout = pending.and_then(|frame| {
+                        frame
+                            .parts
+                            .iter()
+                            .find(|part| part.id == frame.root)
+                            .map(|part| part.layout)
+                    });
+                    let layout = rendered_layout.or(pending_layout);
+                    let opaque = showing_id
+                        .and_then(|id| self.imported.get(&id).map(|image| image.opaque))
+                        .or_else(|| self.textures.get(&window).map(|texture| texture.opaque))
+                        .or_else(|| layout.map(|layout| layout.opaque));
+                    let blocked = showing_id.is_some_and(|id| self.sync_blocked.contains(&id))
+                        || pending.and_then(pending_buffer_id).is_some_and(|id| {
+                            self.refused.contains(&id) || self.sync_blocked.contains(&id)
+                        });
+                    let ready = self.textures.contains_key(&window) || showing_id.is_some();
+                    let geometry_current = logical_size.is_none()
+                        || rendered_size.is_none()
+                        || logical_size == rendered_size;
+                    let health = if blocked {
+                        Health::Error
+                    } else if pending.is_some() || !ready || !geometry_current {
+                        Health::Waiting
+                    } else {
+                        Health::Healthy
+                    };
+                    SurfaceEvidence {
+                        target: Target::Surface(surface),
+                        source,
+                        generation: store.generations.get(&window).copied(),
+                        logical_size,
+                        rendered_size,
+                        crop: layout.map(|layout| {
+                            (
+                                layout.crop.x,
+                                layout.crop.y,
+                                layout.crop.width,
+                                layout.crop.height,
+                            )
+                        }),
+                        opaque,
+                        pending: pending.is_some(),
+                        showing: showing_id.is_some(),
+                        texture: self.textures.contains_key(&window),
+                        health,
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        surfaces.shrink_to_fit();
+        let store = self.store.borrow();
+        let counts = store.counts();
+        let mut diagnostics = self.diagnostics.borrow_mut();
+        diagnostics.backend = "Floor/Pictures".to_owned();
+        diagnostics.attached = self.gpu.is_some();
+        diagnostics.known_windows = store.known.len();
+        diagnostics.waiting_windows = store.frames.len();
+        diagnostics.showing_windows = store.showing.len();
+        diagnostics.imported_buffers = self.imported.len();
+        diagnostics.import_refused_buffers = self.refused.len();
+        diagnostics.scanout_refused_buffers = self.screen.refused.len();
+        diagnostics.sync_blocked_buffers = self.sync_blocked.len();
+        diagnostics.held_scanout_buffers = self.screen.on.len();
+        diagnostics.gpu_timing_supported = counts.gpu_timing_supported;
+        diagnostics.gpu_compositions = counts.gpu_compositions;
+        diagnostics.shm_compositions = counts.shm_compositions;
+        diagnostics.composition_failures = counts.composition_failures;
+        diagnostics.withheld_crop = counts.withheld.crop;
+        diagnostics.withheld_size = counts.withheld.size;
+        diagnostics.withheld_import = counts.withheld.import;
+        diagnostics.resident_texture_bytes = counts.resident_texture_bytes;
+        diagnostics.peak_resident_texture_bytes = counts.peak_resident_texture_bytes;
+        diagnostics.surfaces = surfaces;
     }
 
     /// Show `surface`'s GPU buffer on the screen as it is, if it can be:
@@ -675,6 +814,7 @@ impl Pictures {
         if let Some(upto) = self.screen.let_go(id, refused) {
             self.release_after_gpu(id, upto);
         }
+        self.publish_diagnostics();
     }
 
     /// A new screen: the old one let go of every buffer it held (it
@@ -746,6 +886,7 @@ impl Pictures {
         }
         self.store.borrow_mut().prune_forgotten_planes();
         self.refresh_resident_storage();
+        self.publish_diagnostics();
     }
 
     /// Give the host no picture for `window` this frame, counting why. The
@@ -805,10 +946,10 @@ struct Upload {
 mod tests {
     use super::compose::{apply_layout, cached_part_geometry};
     use super::{
-        CachedPart, PartLayout, ScreenHolds, Upload, blend_picture_scaled, changed_surface_parts,
-        composed_size, crop_is_within, layout_area, preserve_frame_dependencies,
-        rendered_content_is_current, rendered_layout_is_current, scanout_geometry_eligible,
-        should_log_composition_failure,
+        CachedPart, PartLayout, ScreenHolds, SourceKind, Upload, blend_picture_scaled,
+        changed_surface_parts, composed_size, crop_is_within, layout_area, pending_buffer_id,
+        pending_source, preserve_frame_dependencies, rendered_content_is_current,
+        rendered_layout_is_current, scanout_geometry_eligible, should_log_composition_failure,
     };
     use livspeil_floor::server::{
         Area, GpuBuffer, Picture, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
@@ -844,6 +985,48 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn pending_frame_evidence_distinguishes_sources_and_buffers() {
+        let layout = SurfaceLayout {
+            crop: Area::whole(4, 4),
+            logical: (4, 4),
+            opaque: true,
+        };
+        let picture_frame = SurfaceFrame {
+            generation: 1,
+            root: SurfacePartId(1),
+            parts: vec![SurfacePart {
+                id: SurfacePartId(1),
+                offset: (0, 0),
+                layout,
+                content: SurfaceContent::Picture(Picture::new(4, 4)),
+            }],
+        };
+        assert_eq!(pending_source(&picture_frame), SourceKind::SharedMemory);
+        assert_eq!(pending_buffer_id(&picture_frame), None);
+
+        let buffer_frame = SurfaceFrame {
+            generation: 2,
+            root: SurfacePartId(1),
+            parts: vec![SurfacePart {
+                id: SurfacePartId(1),
+                offset: (0, 0),
+                layout,
+                content: SurfaceContent::Buffer(GpuBuffer {
+                    id: 7,
+                    commit: 1,
+                    planes: None,
+                    size: (4, 4),
+                    crop: layout.crop,
+                    logical: layout.logical,
+                    opaque: true,
+                }),
+            }],
+        };
+        assert_eq!(pending_source(&buffer_frame), SourceKind::DmaBuf);
+        assert_eq!(pending_buffer_id(&buffer_frame), Some(7));
     }
 
     #[test]
