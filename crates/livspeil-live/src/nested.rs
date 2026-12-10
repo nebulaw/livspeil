@@ -238,17 +238,11 @@ pub struct Nested {
     live: Model<Live>,
     routes: HashMap<ClientKey, Route>,
     owners: HashMap<WindowId, ClientKey>,
-    /// Overlays shown (X11 override-redirect windows), by window: their
-    /// Floor client and their desktop client.
+    /// Windows shown as desk overlays, not as windows (X11 override-redirect
+    /// menus, layer-shell surfaces, input-method popups and drag icons), by
+    /// window: their Floor client and Live route. They differ only in the
+    /// layer they are drawn in.
     overlays: HashMap<WindowId, (ClientKey, ClientId)>,
-    /// Layer-shell surfaces shown without a desktop frame, by window: their
-    /// Floor client and their Live route.
-    layer_surfaces: HashMap<WindowId, (ClientKey, ClientId)>,
-    /// Input-method candidate surfaces shown above all other client-owned
-    /// overlays, by window: their Floor client and Live route.
-    input_method_popups: HashMap<WindowId, (ClientKey, ClientId)>,
-    /// Client drag icons shown above every client-owned surface, by window.
-    dnd_icons: HashMap<WindowId, (ClientKey, ClientId)>,
     store: Rc<RefCell<Store>>,
     pointer: Rc<PointerState>,
     xdisplay: XDisplay,
@@ -328,9 +322,6 @@ impl Nested {
             routes: HashMap::new(),
             owners: HashMap::new(),
             overlays: HashMap::new(),
-            layer_surfaces: HashMap::new(),
-            input_method_popups: HashMap::new(),
-            dnd_icons: HashMap::new(),
             store: Rc::new(RefCell::new(Store::with_xwayland(
                 floor.clone(),
                 options.xwayland,
@@ -439,21 +430,7 @@ impl Nested {
 
     fn handle(&mut self, app: &mut App, message: FromFloor) {
         match message {
-            FromFloor::Frame { window, frame } => {
-                let resized = self.store.borrow_mut().set_frame(window, frame);
-                if self.paused {
-                    self.store.borrow_mut().discard_pending(window);
-                    return;
-                }
-                let surface = self.store.borrow().surface(window);
-                if let (true, Some(surface)) = (resized, surface) {
-                    self.live.update(app, |l, cx| {
-                        l.redraw(surface);
-                        cx.notify();
-                    });
-                }
-                app.request_frame();
-            }
+            FromFloor::Frame { window, frame } => self.frame(app, window, frame),
             FromFloor::Opened { window, client, .. } => {
                 self.owners.insert(window, client);
                 if self.route(app, client).is_none() {
@@ -470,18 +447,7 @@ impl Nested {
                 y,
                 size,
             } => {
-                let Some(id) = self.route(app, client) else {
-                    return;
-                };
-                self.overlays.insert(window, (client, id));
-                #[allow(clippy::cast_precision_loss)]
-                let rect =
-                    livspeil_desk::Rect::new(x as f32, y as f32, size.0 as f32, size.1 as f32);
-                self.live.update(app, |l, cx| {
-                    l.set_overlay(id, window.0, rect);
-                    cx.notify();
-                });
-                app.request_frame();
+                self.show_overlay(app, window, client, (x, y, size), OverlayLayer::External);
             }
             FromFloor::Layer {
                 window,
@@ -491,25 +457,10 @@ impl Nested {
                 y,
                 size,
             } => {
-                let Some(id) = self.route(app, client) else {
+                let layer = overlay_layer(layer);
+                if !self.show_overlay(app, window, client, (x, y, size), layer) {
                     self.server.send(ToFloor::Close(window));
-                    return;
-                };
-                self.layer_surfaces.insert(window, (client, id));
-                #[allow(clippy::cast_precision_loss)]
-                let rect =
-                    livspeil_desk::Rect::new(x as f32, y as f32, size.0 as f32, size.1 as f32);
-                let layer = match layer {
-                    LayerSurfaceKind::Background => OverlayLayer::Background,
-                    LayerSurfaceKind::Bottom => OverlayLayer::Bottom,
-                    LayerSurfaceKind::Top => OverlayLayer::Top,
-                    LayerSurfaceKind::Overlay => OverlayLayer::Overlay,
-                };
-                self.live.update(app, |l, cx| {
-                    l.set_layer_overlay(id, window.0, rect, layer);
-                    cx.notify();
-                });
-                app.request_frame();
+                }
             }
             FromFloor::InputMethodPopup {
                 window,
@@ -518,19 +469,10 @@ impl Nested {
                 y,
                 size,
             } => {
-                let Some(id) = self.route(app, client) else {
+                let place = (x, y, size);
+                if !self.show_overlay(app, window, client, place, OverlayLayer::InputMethod) {
                     tracing::warn!(?window, ?client, "cannot route input-method popup");
-                    return;
-                };
-                self.input_method_popups.insert(window, (client, id));
-                #[allow(clippy::cast_precision_loss)]
-                let rect =
-                    livspeil_desk::Rect::new(x as f32, y as f32, size.0 as f32, size.1 as f32);
-                self.live.update(app, |l, cx| {
-                    l.set_layer_overlay(id, window.0, rect, OverlayLayer::InputMethod);
-                    cx.notify();
-                });
-                app.request_frame();
+                }
             }
             FromFloor::DndIcon {
                 window,
@@ -539,19 +481,10 @@ impl Nested {
                 y,
                 size,
             } => {
-                let Some(id) = self.route(app, client) else {
+                let place = (x, y, size);
+                if !self.show_overlay(app, window, client, place, OverlayLayer::DragIcon) {
                     tracing::warn!(?window, ?client, "cannot route drag icon");
-                    return;
-                };
-                self.dnd_icons.insert(window, (client, id));
-                #[allow(clippy::cast_precision_loss)]
-                let rect =
-                    livspeil_desk::Rect::new(x as f32, y as f32, size.0 as f32, size.1 as f32);
-                self.live.update(app, |l, cx| {
-                    l.set_layer_overlay(id, window.0, rect, OverlayLayer::DragIcon);
-                    cx.notify();
-                });
-                app.request_frame();
+                }
             }
             FromFloor::Forget(id) => self.store.borrow_mut().forget(id),
             FromFloor::Pointer { window, constraint } => {
@@ -586,88 +519,12 @@ impl Nested {
                 self.xdisplay.set(display);
                 self.store.borrow_mut().xwayland_ready(display);
             }
-            FromFloor::Closed(window) => {
-                self.store.borrow_mut().remove(window);
-                // The desktop may otherwise be visually unchanged (in
-                // particular when this was the last client window). A
-                // frame gives the host's surface source a chance to run
-                // its maintenance hook and release closed-window state.
-                app.request_frame();
-                if let Some((_, id)) = self.overlays.remove(&window) {
-                    self.live.update(app, |l, cx| {
-                        l.remove_overlay(id, window.0);
-                        cx.notify();
-                    });
-                    return;
-                }
-                if let Some((_, id)) = self.layer_surfaces.remove(&window) {
-                    self.live.update(app, |l, cx| {
-                        l.remove_overlay(id, window.0);
-                        cx.notify();
-                    });
-                    return;
-                }
-                if let Some((_, id)) = self.input_method_popups.remove(&window) {
-                    self.live.update(app, |l, cx| {
-                        l.remove_overlay(id, window.0);
-                        cx.notify();
-                    });
-                    return;
-                }
-                if let Some((_, id)) = self.dnd_icons.remove(&window) {
-                    self.live.update(app, |l, cx| {
-                        l.remove_overlay(id, window.0);
-                        cx.notify();
-                    });
-                    return;
-                }
-                if let Some(client) = self.owners.remove(&window) {
-                    self.deliver(app, client, message);
-                }
-            }
+            FromFloor::Closed(window) => self.closed(app, window, message),
             FromFloor::Disconnected(client) => {
                 self.owners.retain(|_, c| *c != client);
+                // Disconnecting the route removes all of its overlays from
+                // the desk.
                 self.overlays.retain(|_, (c, _)| *c != client);
-                self.dnd_icons.retain(|_, (c, _)| *c != client);
-                let input_method_popups: Vec<(WindowId, ClientId)> = self
-                    .input_method_popups
-                    .extract_if(|_, (c, _)| *c == client)
-                    .map(|(window, (_, id))| (window, id))
-                    .collect();
-                let layers: Vec<(WindowId, ClientId)> = self
-                    .layer_surfaces
-                    .extract_if(|_, (c, _)| *c == client)
-                    .map(|(window, (_, id))| (window, id))
-                    .collect();
-                let dnd_icons: Vec<(WindowId, ClientId)> = self
-                    .dnd_icons
-                    .extract_if(|_, (c, _)| *c == client)
-                    .map(|(window, (_, id))| (window, id))
-                    .collect();
-                if !layers.is_empty() {
-                    self.live.update(app, |l, cx| {
-                        for (window, id) in layers {
-                            l.remove_overlay(id, window.0);
-                        }
-                        cx.notify();
-                    });
-                }
-                if !input_method_popups.is_empty() {
-                    self.live.update(app, |l, cx| {
-                        for (window, id) in input_method_popups {
-                            l.remove_overlay(id, window.0);
-                        }
-                        cx.notify();
-                    });
-                }
-                if !dnd_icons.is_empty() {
-                    self.live.update(app, |l, cx| {
-                        for (window, id) in dnd_icons {
-                            l.remove_overlay(id, window.0);
-                        }
-                        cx.notify();
-                    });
-                }
                 if let Some(Route { id: Some(id), .. }) = self.routes.remove(&client) {
                     self.live.update(app, |l, cx| {
                         cx.notify();
@@ -688,6 +545,76 @@ impl Nested {
                 }
             }
         }
+    }
+
+    /// A frame of `window` arrived: it waits in the store for the host's
+    /// next frame (or goes back at once while the session is paused), and
+    /// a window whose size changed is laid out again.
+    fn frame(
+        &mut self,
+        app: &mut App,
+        window: WindowId,
+        frame: livspeil_floor::server::SurfaceFrame,
+    ) {
+        let resized = self.store.borrow_mut().set_frame(window, frame);
+        if self.paused {
+            self.store.borrow_mut().discard_pending(window);
+            return;
+        }
+        let surface = self.store.borrow().surface(window);
+        if let (true, Some(surface)) = (resized, surface) {
+            self.live.update(app, |l, cx| {
+                l.redraw(surface);
+                cx.notify();
+            });
+        }
+        app.request_frame();
+    }
+
+    /// `window` closed: its pictures go, and the desk drops its overlay or
+    /// tells its desktop client (`message`).
+    fn closed(&mut self, app: &mut App, window: WindowId, message: FromFloor) {
+        self.store.borrow_mut().remove(window);
+        // The desktop may otherwise be visually unchanged (in particular
+        // when this was the last client window). A frame gives the host's
+        // surface source a chance to run its maintenance hook and release
+        // closed-window state.
+        app.request_frame();
+        if let Some((_, id)) = self.overlays.remove(&window) {
+            self.live.update(app, |l, cx| {
+                l.remove_overlay(id, window.0);
+                cx.notify();
+            });
+            return;
+        }
+        if let Some(client) = self.owners.remove(&window) {
+            self.deliver(app, client, message);
+        }
+    }
+
+    /// Show Floor window `window` of `client` as a desk overlay in
+    /// `layer`, at `x`, `y` and `size` on the output. Returns false when the
+    /// client cannot be routed (the desktop refused it).
+    fn show_overlay(
+        &mut self,
+        app: &mut App,
+        window: WindowId,
+        client: ClientKey,
+        (x, y, size): (i32, i32, (u32, u32)),
+        layer: OverlayLayer,
+    ) -> bool {
+        let Some(id) = self.route(app, client) else {
+            return false;
+        };
+        self.overlays.insert(window, (client, id));
+        #[allow(clippy::cast_precision_loss)]
+        let rect = livspeil_desk::Rect::new(x as f32, y as f32, size.0 as f32, size.1 as f32);
+        self.live.update(app, |l, cx| {
+            l.set_layer_overlay(id, window.0, rect, layer);
+            cx.notify();
+        });
+        app.request_frame();
+        true
     }
 
     /// The desktop client of Floor client `client`, launched the first
@@ -1260,6 +1187,16 @@ fn axis(delta: ScrollDelta) -> ToFloor {
             y: -f64::from(v.y),
             steps: None,
         },
+    }
+}
+
+/// The desk layer a layer-shell surface of `kind` is drawn in.
+fn overlay_layer(kind: LayerSurfaceKind) -> OverlayLayer {
+    match kind {
+        LayerSurfaceKind::Background => OverlayLayer::Background,
+        LayerSurfaceKind::Bottom => OverlayLayer::Bottom,
+        LayerSurfaceKind::Top => OverlayLayer::Top,
+        LayerSurfaceKind::Overlay => OverlayLayer::Overlay,
     }
 }
 
