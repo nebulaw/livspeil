@@ -532,103 +532,14 @@ impl Command {
                     })?;
                 Command::DeleteNode { id }.apply_into(graph, changes)
             }
-            Command::MoveNode { node, parent } => {
-                if !graph.contains(*node) {
-                    return Err(GraphError::UnknownNode(*node).into());
-                }
-                let from = graph.parent(*node);
-                let rewritten = graph.move_node(*node, *parent)?;
-                if from == *parent {
-                    return Ok(Command::noop());
-                }
-                changes.push(DocChange::NodeMoved {
-                    node: *node,
-                    from,
-                    to: *parent,
-                });
-                let mut inverse = vec![Command::MoveNode {
-                    node: *node,
-                    parent: from,
-                }];
-                for (reader, port, source) in rewritten {
-                    changes.push(DocChange::ExpressionChanged {
-                        node: reader,
-                        port: port.clone(),
-                    });
-                    inverse.push(Command::SetExpression {
-                        node: reader,
-                        port,
-                        source,
-                    });
-                }
-                Ok(Command::Transaction(inverse))
-            }
+            Command::MoveNode { node, parent } => move_node(graph, *node, *parent, changes),
             Command::Promote {
                 node,
                 port,
                 interface,
                 name,
-            } => {
-                let ty = graph
-                    .node_spec(*node)
-                    .ok_or(GraphError::UnknownNode(*node))?
-                    .inputs
-                    .iter()
-                    .find(|p| p.name == port)
-                    .map(|p| p.ty)
-                    .ok_or_else(|| GraphError::UnknownPort {
-                        node: *node,
-                        port: port.clone(),
-                        direction: PortDirection::Input,
-                    })?;
-                let subnet = graph.parent(*node).ok_or(GraphError::NotInSubnet(*node))?;
-                let mut steps = vec![Command::CreateNodeIn {
-                    id: *interface,
-                    parent: Some(subnet),
-                    type_id: INPUT_TYPE.to_owned(),
-                    name: name.clone(),
-                    port_type: Some(ty),
-                }];
-                if let Some(value) = graph.input_value(*node, port)? {
-                    steps.push(Command::SetInput {
-                        node: *interface,
-                        port: INTERFACE_PORT.to_owned(),
-                        value: value.clone(),
-                    });
-                }
-                steps.push(Command::Link {
-                    from: *interface,
-                    from_port: INTERFACE_PORT.to_owned(),
-                    to: *node,
-                    to_port: port.clone(),
-                });
-                Command::Transaction(steps).apply_into(graph, changes)
-            }
-            Command::Unpromote { node, port } => {
-                let Some((iface, _)) = graph.link_source(*node, port)? else {
-                    return Ok(Command::noop());
-                };
-                if graph.node_type(iface) != Some(INPUT_TYPE)
-                    || graph.parent(iface) != graph.parent(*node)
-                {
-                    return Ok(Command::noop());
-                }
-                let mut steps = vec![Command::Unlink {
-                    to: *node,
-                    to_port: port.clone(),
-                }];
-                if let Some(value) = graph.input_value(iface, INTERFACE_PORT)? {
-                    steps.push(Command::SetInput {
-                        node: *node,
-                        port: port.clone(),
-                        value: value.clone(),
-                    });
-                }
-                if graph.outgoing_links(iface).len() == 1 && graph.referenced_by(iface).is_empty() {
-                    steps.push(Command::DeleteNode { id: iface });
-                }
-                Command::Transaction(steps).apply_into(graph, changes)
-            }
+            } => promote(graph, *node, port, *interface, name, changes),
+            Command::Unpromote { node, port } => unpromote(graph, *node, port, changes),
             Command::SetCharm { subnet, charm } => {
                 let previous = graph.set_charm(*subnet, charm.clone())?;
                 changes.push(DocChange::CharmChanged { subnet: *subnet });
@@ -666,27 +577,7 @@ impl Command {
                     def,
                 })
             }
-            Command::Attach { subnet, def } => {
-                // Attaching drops the layout of the contents.
-                let layout = layout_inside(graph, *subnet);
-                graph.attach(*subnet, def)?;
-                changes.push(DocChange::InstanceAttached { node: *subnet });
-                let detach = Command::Detach { instance: *subnet };
-                if layout.is_empty() {
-                    return Ok(detach);
-                }
-                changes.extend(
-                    layout
-                        .iter()
-                        .map(|&(node, _)| DocChange::PositionChanged { node }),
-                );
-                let mut steps = vec![detach];
-                steps.extend(layout.into_iter().map(|(node, p)| Command::SetPosition {
-                    node,
-                    position: Some(p),
-                }));
-                Ok(Command::Transaction(steps))
-            }
+            Command::Attach { subnet, def } => attach(graph, *subnet, def, changes),
             Command::SetPosition { node, position } => {
                 let previous = graph.set_position(*node, *position)?;
                 if previous != *position {
@@ -701,97 +592,11 @@ impl Command {
                 subnet,
                 def,
                 version,
-            } => {
-                if graph.instance_holding(*subnet).is_some() {
-                    return Err(GraphError::InInstance(*subnet).into());
-                }
-                let plan = graph.conversion_plan(*subnet, def, version)?;
-                let mut steps: Vec<Command> = plan
-                    .readers
-                    .iter()
-                    .map(|(node, port, _)| Command::ClearExpression {
-                        node: *node,
-                        port: port.clone(),
-                    })
-                    .collect();
-                steps.push(Command::DeleteNode { id: *subnet });
-                steps.push(Command::AddDefinition { def: plan.def });
-                steps.push(Command::Instantiate {
-                    id: *subnet,
-                    parent: plan.parent,
-                    name: plan.name,
-                    def: def.clone(),
-                });
-                // The instance takes the subnet's place in the editor too.
-                steps.extend(restore_position(graph, *subnet));
-                steps.extend(plan.overrides.into_iter().map(|(node, source)| {
-                    Command::SetExpression {
-                        node,
-                        port: INTERFACE_PORT.to_owned(),
-                        source,
-                    }
-                }));
-                steps.extend(plan.links.iter().map(link_command));
-                steps.extend(
-                    plan.readers
-                        .into_iter()
-                        .map(|(node, port, source)| Command::SetExpression { node, port, source }),
-                );
-                Command::Transaction(steps).apply_into(graph, changes)
-            }
+            } => make_definition(graph, *subnet, def, version, changes),
             Command::MoveNodeRewired { node, parent, seed } => {
-                let plan = graph.plan_rewired_move(*node, *parent, *seed)?;
-                let mut steps: Vec<Command> = plan
-                    .unlink
-                    .iter()
-                    .map(|l| Command::Unlink {
-                        to: l.to,
-                        to_port: l.to_port.clone(),
-                    })
-                    .collect();
-                steps.push(Command::MoveNode {
-                    node: *node,
-                    parent: *parent,
-                });
-                steps.extend(plan.ports.into_iter().map(|p| Command::AddInterfacePort {
-                    id: p.id,
-                    subnet: p.subnet,
-                    direction: p.direction,
-                    name: p.name,
-                    port_type: p.port_type,
-                }));
-                steps.extend(plan.link.iter().map(link_command));
-                if steps.len() == 1 {
-                    return steps.remove(0).apply_into(graph, changes);
-                }
-                Command::Transaction(steps).apply_into(graph, changes)
+                move_node_rewired(graph, *node, *parent, *seed, changes)
             }
-            Command::Transaction(steps) => {
-                let mark = changes.len();
-                let mut inverses = Vec::with_capacity(steps.len());
-                for (index, step) in steps.iter().enumerate() {
-                    match step.apply_into(graph, changes) {
-                        Ok(inverse) => inverses.push(inverse),
-                        Err(source) => {
-                            changes.truncate(mark);
-                            let source = Box::new(source);
-                            let mut scratch = Vec::new();
-                            for inverse in inverses.iter().rev() {
-                                if let Err(err) = inverse.apply_into(graph, &mut scratch) {
-                                    return Err(CmdError::RollbackFailed {
-                                        index,
-                                        source,
-                                        rollback: Box::new(err),
-                                    });
-                                }
-                            }
-                            return Err(CmdError::InTransaction { index, source });
-                        }
-                    }
-                }
-                inverses.reverse();
-                Ok(Command::Transaction(inverses))
-            }
+            Command::Transaction(steps) => apply_transaction(graph, steps, changes),
         }
     }
 }
@@ -887,6 +692,266 @@ fn restore_sources(
         restore_animation(node, port, graph.animation(node, port)?.cloned()),
         restore_expression(node, port, graph.expression(node, port)?.map(str::to_owned)),
     ))
+}
+
+/// Move `node` into `parent`; expressions that named it by path are
+/// rewritten, and their old sources go into the inverse.
+fn move_node(
+    graph: &mut Graph,
+    node: NodeId,
+    parent: Option<NodeId>,
+    changes: &mut Vec<DocChange>,
+) -> Result<Command, CmdError> {
+    if !graph.contains(node) {
+        return Err(GraphError::UnknownNode(node).into());
+    }
+    let from = graph.parent(node);
+    let rewritten = graph.move_node(node, parent)?;
+    if from == parent {
+        return Ok(Command::noop());
+    }
+    changes.push(DocChange::NodeMoved {
+        node,
+        from,
+        to: parent,
+    });
+    let mut inverse = vec![Command::MoveNode { node, parent: from }];
+    for (reader, port, source) in rewritten {
+        changes.push(DocChange::ExpressionChanged {
+            node: reader,
+            port: port.clone(),
+        });
+        inverse.push(Command::SetExpression {
+            node: reader,
+            port,
+            source,
+        });
+    }
+    Ok(Command::Transaction(inverse))
+}
+
+/// Promote input `port` of `node` to an interface input `interface`
+/// named `name` of its subnet: the input's value moves to the interface,
+/// which is linked to it.
+fn promote(
+    graph: &mut Graph,
+    node: NodeId,
+    port: &str,
+    interface: NodeId,
+    name: &str,
+    changes: &mut Vec<DocChange>,
+) -> Result<Command, CmdError> {
+    let ty = graph
+        .node_spec(node)
+        .ok_or(GraphError::UnknownNode(node))?
+        .inputs
+        .iter()
+        .find(|p| p.name == port)
+        .map(|p| p.ty)
+        .ok_or_else(|| GraphError::UnknownPort {
+            node,
+            port: port.to_owned(),
+            direction: PortDirection::Input,
+        })?;
+    let subnet = graph.parent(node).ok_or(GraphError::NotInSubnet(node))?;
+    let mut steps = vec![Command::CreateNodeIn {
+        id: interface,
+        parent: Some(subnet),
+        type_id: INPUT_TYPE.to_owned(),
+        name: name.to_owned(),
+        port_type: Some(ty),
+    }];
+    if let Some(value) = graph.input_value(node, port)? {
+        steps.push(Command::SetInput {
+            node: interface,
+            port: INTERFACE_PORT.to_owned(),
+            value: value.clone(),
+        });
+    }
+    steps.push(Command::Link {
+        from: interface,
+        from_port: INTERFACE_PORT.to_owned(),
+        to: node,
+        to_port: port.to_owned(),
+    });
+    Command::Transaction(steps).apply_into(graph, changes)
+}
+
+/// Undo a promotion of input `port` of `node`: its interface input is
+/// unlinked, its value comes back, and the interface goes when nothing
+/// else reads it.
+fn unpromote(
+    graph: &mut Graph,
+    node: NodeId,
+    port: &str,
+    changes: &mut Vec<DocChange>,
+) -> Result<Command, CmdError> {
+    let Some((iface, _)) = graph.link_source(node, port)? else {
+        return Ok(Command::noop());
+    };
+    if graph.node_type(iface) != Some(INPUT_TYPE) || graph.parent(iface) != graph.parent(node) {
+        return Ok(Command::noop());
+    }
+    let mut steps = vec![Command::Unlink {
+        to: node,
+        to_port: port.to_owned(),
+    }];
+    if let Some(value) = graph.input_value(iface, INTERFACE_PORT)? {
+        steps.push(Command::SetInput {
+            node,
+            port: port.to_owned(),
+            value: value.clone(),
+        });
+    }
+    if graph.outgoing_links(iface).len() == 1 && graph.referenced_by(iface).is_empty() {
+        steps.push(Command::DeleteNode { id: iface });
+    }
+    Command::Transaction(steps).apply_into(graph, changes)
+}
+
+/// Attach `subnet` to definition `def`; the layout of its contents is
+/// dropped and goes into the inverse.
+fn attach(
+    graph: &mut Graph,
+    subnet: NodeId,
+    def: &str,
+    changes: &mut Vec<DocChange>,
+) -> Result<Command, CmdError> {
+    // Attaching drops the layout of the contents.
+    let layout = layout_inside(graph, subnet);
+    graph.attach(subnet, def)?;
+    changes.push(DocChange::InstanceAttached { node: subnet });
+    let detach = Command::Detach { instance: subnet };
+    if layout.is_empty() {
+        return Ok(detach);
+    }
+    changes.extend(
+        layout
+            .iter()
+            .map(|&(node, _)| DocChange::PositionChanged { node }),
+    );
+    let mut steps = vec![detach];
+    steps.extend(layout.into_iter().map(|(node, p)| Command::SetPosition {
+        node,
+        position: Some(p),
+    }));
+    Ok(Command::Transaction(steps))
+}
+
+/// Turn `subnet` into definition `def` at `version` and an instance of
+/// it in its place, keeping its links, overrides and readers.
+fn make_definition(
+    graph: &mut Graph,
+    subnet: NodeId,
+    def: &str,
+    version: &str,
+    changes: &mut Vec<DocChange>,
+) -> Result<Command, CmdError> {
+    if graph.instance_holding(subnet).is_some() {
+        return Err(GraphError::InInstance(subnet).into());
+    }
+    let plan = graph.conversion_plan(subnet, def, version)?;
+    let mut steps: Vec<Command> = plan
+        .readers
+        .iter()
+        .map(|(node, port, _)| Command::ClearExpression {
+            node: *node,
+            port: port.clone(),
+        })
+        .collect();
+    steps.push(Command::DeleteNode { id: subnet });
+    steps.push(Command::AddDefinition { def: plan.def });
+    steps.push(Command::Instantiate {
+        id: subnet,
+        parent: plan.parent,
+        name: plan.name,
+        def: def.to_owned(),
+    });
+    // The instance takes the subnet's place in the editor too.
+    steps.extend(restore_position(graph, subnet));
+    steps.extend(
+        plan.overrides
+            .into_iter()
+            .map(|(node, source)| Command::SetExpression {
+                node,
+                port: INTERFACE_PORT.to_owned(),
+                source,
+            }),
+    );
+    steps.extend(plan.links.iter().map(link_command));
+    steps.extend(
+        plan.readers
+            .into_iter()
+            .map(|(node, port, source)| Command::SetExpression { node, port, source }),
+    );
+    Command::Transaction(steps).apply_into(graph, changes)
+}
+
+/// Move `node` into `parent`, cutting the links that would cross the
+/// boundary and wiring them through new interface ports.
+fn move_node_rewired(
+    graph: &mut Graph,
+    node: NodeId,
+    parent: Option<NodeId>,
+    seed: NodeId,
+    changes: &mut Vec<DocChange>,
+) -> Result<Command, CmdError> {
+    let plan = graph.plan_rewired_move(node, parent, seed)?;
+    let mut steps: Vec<Command> = plan
+        .unlink
+        .iter()
+        .map(|l| Command::Unlink {
+            to: l.to,
+            to_port: l.to_port.clone(),
+        })
+        .collect();
+    steps.push(Command::MoveNode { node, parent });
+    steps.extend(plan.ports.into_iter().map(|p| Command::AddInterfacePort {
+        id: p.id,
+        subnet: p.subnet,
+        direction: p.direction,
+        name: p.name,
+        port_type: p.port_type,
+    }));
+    steps.extend(plan.link.iter().map(link_command));
+    if steps.len() == 1 {
+        return steps.remove(0).apply_into(graph, changes);
+    }
+    Command::Transaction(steps).apply_into(graph, changes)
+}
+
+/// Apply `steps` in order; when one fails, the ones applied are undone
+/// (and their changes dropped), so a transaction applies whole or not at
+/// all.
+fn apply_transaction(
+    graph: &mut Graph,
+    steps: &[Command],
+    changes: &mut Vec<DocChange>,
+) -> Result<Command, CmdError> {
+    let mark = changes.len();
+    let mut inverses = Vec::with_capacity(steps.len());
+    for (index, step) in steps.iter().enumerate() {
+        match step.apply_into(graph, changes) {
+            Ok(inverse) => inverses.push(inverse),
+            Err(source) => {
+                changes.truncate(mark);
+                let source = Box::new(source);
+                let mut scratch = Vec::new();
+                for inverse in inverses.iter().rev() {
+                    if let Err(err) = inverse.apply_into(graph, &mut scratch) {
+                        return Err(CmdError::RollbackFailed {
+                            index,
+                            source,
+                            rollback: Box::new(err),
+                        });
+                    }
+                }
+                return Err(CmdError::InTransaction { index, source });
+            }
+        }
+    }
+    inverses.reverse();
+    Ok(Command::Transaction(inverses))
 }
 
 /// Replace a definition; the inverse restores the previous definition and
