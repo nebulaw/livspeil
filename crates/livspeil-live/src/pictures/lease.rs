@@ -111,7 +111,10 @@ impl Pictures {
             return;
         }
         self.store.borrow().release(id, upto);
-        if self.forgotten.contains(&id) && !self.cached_gpu_part(id) {
+        if self.forgotten.contains(&id)
+            && !self.cached_gpu_part(id)
+            && !self.store.borrow().names_buffer(id)
+        {
             self.forgotten.remove(&id);
             self.imported.remove(&id);
         }
