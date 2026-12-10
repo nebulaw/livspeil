@@ -389,23 +389,48 @@ impl Fx {
             assert!(Instant::now() < deadline, "picture {n} never came");
             self.step();
         }
-        let (generation, picture) = self
+        let (frame, picture) = self
             .log
             .iter()
             .filter_map(|m| match m {
                 FromFloor::Frame { frame, .. } => {
-                    root_picture(m).map(|(_, picture)| (frame.generation, picture.clone()))
+                    root_picture(m).map(|(_, picture)| (as_returned(frame), picture.clone()))
                 }
                 _ => None,
             })
             .nth(n - 1)
             .expect("picture counted above");
-        self.shown.insert(generation);
-        self.server.send(ToFloor::FrameDone {
-            window,
-            picture: Some(picture.clone()),
-        });
+        self.shown.insert(frame.generation);
+        self.server
+            .send(ToFloor::SurfaceFrameDone { window, frame });
         picture
+    }
+
+    /// Give back the root-only frame that lent `picture`, as Live does
+    /// once it uploaded it.
+    fn return_picture(&mut self, window: WindowId, picture: &Picture) {
+        let frame = frame_lending(&self.log, window, picture).expect("the frame that lent it");
+        self.server
+            .send(ToFloor::SurfaceFrameDone { window, frame });
+    }
+
+    /// Give back the window's latest GPU root frame as Live does once it
+    /// shows the buffer: with `Keep` in its place, held by the showing
+    /// until [`ToFloor::Release`].
+    fn return_gpu_root(&mut self, window: WindowId) {
+        let frame = self
+            .log
+            .iter()
+            .rev()
+            .find_map(|m| match m {
+                FromFloor::Frame { window: w, frame } if *w == window => {
+                    root_buffer(m).map(|_| as_returned(frame))
+                }
+                _ => None,
+            })
+            .expect("a GPU root frame");
+        self.server
+            .send(ToFloor::SurfaceFrameDone { window, frame });
     }
 
     /// Remove every frame for `window` sent so far.
@@ -777,12 +802,10 @@ fn n02b_p_root_picture_callbacks_follow_their_generation() {
     for _ in 0..5 {
         fx.step();
     }
-    let SurfaceContent::Picture(picture) = &first.parts[0].content else {
-        panic!("a root picture");
-    };
-    fx.server.send(ToFloor::FrameDone {
+    assert!(matches!(first.parts[0].content, SurfaceContent::Picture(_)));
+    fx.server.send(ToFloor::SurfaceFrameDone {
         window,
-        picture: Some(picture.clone()),
+        frame: first,
     });
     let second = fx.take_frame(window);
     assert!(matches!(
@@ -794,12 +817,9 @@ fn n02b_p_root_picture_callbacks_follow_their_generation() {
         callbacks_before + 1,
         "only the first frame's callback is answered"
     );
-    let SurfaceContent::Picture(picture) = &second.parts[0].content else {
-        unreachable!();
-    };
-    fx.server.send(ToFloor::FrameDone {
+    fx.server.send(ToFloor::SurfaceFrameDone {
         window,
-        picture: Some(picture.clone()),
+        frame: second,
     });
     fx.until(|client| client.frames_done == callbacks_before + 2);
 }
@@ -2127,9 +2147,8 @@ fn n02b_c_child_buffer_type_transition_preserves_tree_ownership() {
         .expect("child dmabuf buffer");
     let gpu_id = wayland_client::Proxy::id(&gpu_buffer);
     let second = fx.take_frame(window);
-    assert_eq!(second.parts.len(), 2);
-    assert!(matches!(second.parts[0].content, SurfaceContent::Keep));
-    assert!(matches!(second.parts[1].content, SurfaceContent::Buffer(_)));
+    let kinds = content_kinds(&second);
+    assert_eq!(kinds, "KB", "root kept, child the new DMA-BUF");
     fx.server.send(ToFloor::SurfaceFrameDone {
         window,
         frame: second,
@@ -2833,15 +2852,12 @@ fn n05_d_disconnect_reclaims_a_held_gpu_tree_and_keeps_server_alive() {
 }
 
 #[test]
-fn n06_a_frame_done_answers_the_frame_callback() {
+fn n06_a_a_returned_frame_answers_the_frame_callback() {
     let mut fx = fx();
     let window = fx.opened();
     fx.until(|c| c.frames_drawn > 0);
     assert_eq!(fx.client.frames_done, 0, "no frame was shown yet");
-    fx.server.send(ToFloor::FrameDone {
-        window,
-        picture: None,
-    });
+    fx.show(window, 1);
     fx.until(|c| c.frames_done > 0);
 }
 
@@ -2863,13 +2879,10 @@ fn n06_b_gpu_frame_done_answers_the_callback_for_that_commit() {
     // the physical presentation boundary. A protocol-side buffer emission
     // must not answer it early.
     assert_eq!(fx.client.frames_done, 0, "GPU commit was not shown yet");
-    fx.server.send(ToFloor::FrameDone {
-        window,
-        picture: None,
-    });
+    fx.return_gpu_root(window);
     fx.until(|client| client.frames_done > 0);
 
-    // FrameDone is not the DMA-BUF release boundary. Live still returns the
+    // The frame's return is not the DMA-BUF release boundary. Live still returns the
     // commit through its explicit release ledger after it is no longer held.
     let id = wayland_client::Proxy::id(&buffer);
     fx.server.send(ToFloor::Release {
@@ -3192,14 +3205,8 @@ fn n47_only_the_picture_lent_last_ends_the_lending() {
     // A frame that did not take the picture, and the first picture given
     // back a second time: neither ends the lending, so the next commit
     // waits.
-    fx.server.send(ToFloor::FrameDone {
-        window,
-        picture: None,
-    });
-    fx.server.send(ToFloor::FrameDone {
-        window,
-        picture: Some(first),
-    });
+    fx.server.send(ToFloor::Repainted(window));
+    fx.return_picture(window, &first);
     fx.client.paint(&qh, (0, 0, 8, 8), |_, _| 60);
     for _ in 0..5 {
         fx.step();
@@ -3280,6 +3287,53 @@ fn unshown_frame(
 ) -> bool {
     matches!(message, FromFloor::Frame { window: w, frame }
         if *w == window && !shown.contains(&frame.generation))
+}
+
+/// `frame` as Live gives it back once shown: pictures with it, GPU buffers
+/// as `Keep` (a buffer shown alone is held by the showing until
+/// [`ToFloor::Release`]).
+fn as_returned(frame: &SurfaceFrame) -> SurfaceFrame {
+    SurfaceFrame {
+        generation: frame.generation,
+        root: frame.root,
+        parts: frame
+            .parts
+            .iter()
+            .map(|part| SurfacePart {
+                id: part.id,
+                offset: part.offset,
+                layout: part.layout,
+                content: match &part.content {
+                    SurfaceContent::Picture(picture) => SurfaceContent::Picture(picture.clone()),
+                    SurfaceContent::Buffer(_) | SurfaceContent::Keep => SurfaceContent::Keep,
+                },
+            })
+            .collect(),
+    }
+}
+
+/// A frame's parts as letters, for assertion messages: `K` keep, `P` a
+/// picture, `B` a GPU buffer.
+fn content_kinds(frame: &SurfaceFrame) -> String {
+    frame
+        .parts
+        .iter()
+        .map(|part| match part.content {
+            SurfaceContent::Keep => 'K',
+            SurfaceContent::Picture(_) => 'P',
+            SurfaceContent::Buffer(_) => 'B',
+        })
+        .collect()
+}
+
+/// The root-only frame in `log` that lent `picture` to Live, as returned.
+fn frame_lending(log: &[FromFloor], window: WindowId, picture: &Picture) -> Option<SurfaceFrame> {
+    log.iter().find_map(|m| match m {
+        FromFloor::Frame { window: w, frame } if *w == window => root_picture(m)
+            .filter(|(_, lent)| lent.lend == picture.lend)
+            .map(|_| as_returned(frame)),
+        _ => None,
+    })
 }
 
 /// A root-only frame's window and picture: the content of a window that is
@@ -4743,10 +4797,8 @@ fn n82_layer_popup_is_configured_and_emitted_with_its_layer() {
             .filter(|(candidate, _)| **candidate == window)
             .map(|(_, picture)| picture.clone())
     });
-    fx.server.send(ToFloor::FrameDone {
-        window,
-        picture: Some(picture),
-    });
+    let frame = frame_lending(&fx.log, window, &picture).expect("the root frame");
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
     // That root-only frame is acknowledged: only later frames are taken.
     fx.log.retain(|message| root_picture(message).is_none());
     let qh = fx.queue.handle();
@@ -5224,10 +5276,7 @@ fn n79_fifo_barrier_waits_for_live_to_consume_the_previous_frame() {
     // Returning the exact frame signals the barrier. The previously blocked
     // callback-only commit can now be emitted and must still be returned as
     // a complete surface frame.
-    fx.server.send(ToFloor::FrameDone {
-        window,
-        picture: Some(picture),
-    });
+    fx.return_picture(window, &picture);
     let deadline = Instant::now() + Duration::from_secs(5);
     let frame = loop {
         if let Some(position) = fx.log.iter().position(

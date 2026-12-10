@@ -235,7 +235,7 @@ pub enum FromFloor {
     /// A window's content: a complete surface-tree snapshot. A window that
     /// is one surface sends a root-only frame; this is the only content
     /// message. Shared-memory pictures are lent until Live gives them back
-    /// ([`ToFloor::FrameDone`] or [`ToFloor::SurfaceFrameDone`]); GPU
+    /// ([`ToFloor::SurfaceFrameDone`]); GPU
     /// buffers are held until [`ToFloor::Release`] or the frame's return.
     Frame {
         /// The toplevel window.
@@ -549,16 +549,11 @@ pub enum ToFloor {
         /// The modifiers.
         mods: Mods,
     },
-    /// Live drew a frame showing this window: its frame callbacks are
-    /// done, so its client may draw again. The picture lent with
-    /// [`FromFloor::Frame`] comes back with it (`None` when Live let it
-    /// go: the next one is read whole).
-    FrameDone {
-        /// The window.
-        window: WindowId,
-        /// Its picture.
-        picture: Option<Picture>,
-    },
+    /// Live drew a frame showing this window with no new frame of it: the
+    /// frame callbacks no frame captured are done (a Wayland repaint), so
+    /// its client may draw again. Content always comes back with
+    /// [`ToFloor::SurfaceFrameDone`].
+    Repainted(WindowId),
     /// Live showed a complete surface-tree frame. Its owned content is
     /// returned by part identity; `Keep` parts carry no ownership.
     SurfaceFrameDone {
@@ -570,7 +565,7 @@ pub enum ToFloor {
     /// A physical output frame was shown at a DRM vblank. Live sends only
     /// windows that contributed to that frame; Floor completes their
     /// `wp_presentation` feedback with the driver's monotonic timestamp.
-    /// This boundary is deliberately separate from [`ToFloor::FrameDone`],
+    /// This boundary is deliberately separate from [`ToFloor::SurfaceFrameDone`],
     /// which only means that Live consumed the client content.
     Presented {
         /// Windows included in the output frame.

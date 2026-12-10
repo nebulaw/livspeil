@@ -23,6 +23,11 @@ yet. A code defect below is not automatically the cause of every symptom.
 This section is read first. Everything below it is the history of the
 December 5 to 9 work and stays as the evidence record.
 
+How to record evidence (A11): a slice's evidence (the failing test, what
+it showed, the suites that pass) goes into the board in that slice's own
+commit. No separate commit only refreshes a hash or a test count; a commit
+hash is written only where a later reader needs it to find the change.
+
 ### Goal
 
 Finish stabilization: every P0 and P1 item on this board is either
@@ -86,7 +91,7 @@ only re-recorded counts, hashes or evidence in docs.
 | A08 | P2 · Verified locally | Private XWayland teardown kills an `Xwayland :N` that holds the lock or is its child, but does not check that the lock's owner is this process. | Act only when the lock names this process. |
 | A09 | P2 · Verified locally | `surface_compose.wgsl` and `surface_compose_nv12.wgsl` have no SPDX header and no `REUSE.toml` entry; the gate cannot catch it without `reuse`. | Add the headers. |
 | A10 | P2 · Verified locally | `session_host.rs` has a production `expect` (it cannot fire, but the rule bans it). | Bind the window in the match instead. |
-| A11 | P2 · Open | This board records 26 commit hashes and many test counts; each refresh was its own commit. | Record evidence once per slice, in the slice's own commit; no count-only or hash-only commits. |
+| A11 | P2 · Done (rule at the top of the handoff) | This board records 26 commit hashes and many test counts; each refresh was its own commit. | Record evidence once per slice, in the slice's own commit; no count-only or hash-only commits. |
 | A12 | P0 · Verified locally | Regression from `2c08a13`: an SHM root-only window never records a rendered layout (its texture comes through the legacy `upload` path), so the root-only `Keep` control frame that every frame-callback-only commit produces makes `Pictures::picture` withhold the texture and the host draw the placeholder for that frame. GTK and Firefox commit callback-only frames constantly: SHM windows blink. | The layout check applies only to sources whose crop Live applies (GPU sources); for SHM the Floor already cropped, and the logical size check covers resizes. Regression test through a real SHM client on the GPU host. Done: `rendered_layouts` now records only a crop Live applied (GPU imports and trees with a GPU root); an SHM upload removes it and no entry means current. N90 fails without the fix. |
 | A13 | P0 · In progress (s1, s2 and the resize fix verified locally; seat run needed) | Owner's seat run on December 10 at `9c8cc1a` (all fixes above included): Firefox flickers during resize, clicks sometimes miss, and after switching focus to Alacritty Firefox mostly shows an empty window in the titlebar colour until a resize or Super+Tab. The session log has `surface frame composition failed window=2 path="gpu" error=MissingPart` hundreds of times (256 within 20 s). Cause, from the source: the Floor sends `Keep` for parts it believes Live holds, but Live drops its retained parts and composed texture when a tree becomes root-only (a popup or tooltip closes, which focus loss does) and `tree_presented` is never reset, so the next tree frame keeps a root Live no longer has. Composition then fails on every frame until the client redraws. | Live keeps retained content across tree and root-only transitions (one cache for both, as A01c plans); any `Keep` that cannot be resolved asks the Floor to resend that window's parts instead of failing forever; a failed composition keeps the last good texture rather than the placeholder. Regression tests: popup open and close, subsurface unmap and remap, with a GPU root. Then the seat checklist in V06. |
 | A14 | P0 · Verified locally (seat run needed) | Popups are drawn and hit-tested in different places when a window or its menu draws its own shadow (a window geometry offset), the likely cause of the missed clicks in the December 10 seat run (not yet confirmed there). xdg-shell and Smithay place a popup's window geometry at its parent's window geometry plus the positioner location; `Popup::offset` holds exactly that sum (P, in the window's visible coordinates), and the output constraint code uses it so. But `collect_popups` passes P as the popup's surface origin in root-surface coordinates, so the menu is drawn at P + g - r (g the popup's own geometry offset, r the window's); `pointer_target` hit-tests the box at P - r and sends coordinates relative to P - r; `surface_output_origin` places IME popups off by r or g. With GTK3 or Firefox shadows the hit box sits a shadow width up and left of the menu, so clicks near its right or bottom edge fall through to the window. `n02b_m` asserts the wrong convention (visible popup at P - r). | One function gives a popup's surface origin in visible coordinates, P - g, with g read from the same part state rendering uses; frames, the hit test (geometry box at P), pointer coordinates and IME placement all use it. Tests first: `n02b_m` corrected (fails now), a popup with its own geometry offset (frame offset and pointer coordinates), and a nested popup. Done: `popup_surface_origin` and `root_surface_origin` are the one rule; frames, the hit test, pointer coordinates and IME placement (root, popup and subsurface origins) use them. `n02b_m_a_window_geometry...` corrected and `n02b_m_a_popup_with_its_own_shadow...` added, both failing before (the menu was drawn at (16,12) instead of (30,20) and hit at (10,8)). Nested popups keep the same offset sum as Smithay; no separate test. |
@@ -172,6 +177,25 @@ only re-recorded counts, hashes or evidence in docs.
        still returns its leases.
      - s2, after A01c: the messages become `Shown { window, generation }`
        and lease returns, once the store no longer needs `FrameDone`.
+   - **A01b s2 (December 10, after A01c):** `ToFloor::FrameDone` is
+     replaced by `ToFloor::Repainted(window)`: content always comes back
+     in its frame (`SurfaceFrameDone`), and a repaint answers only the
+     callbacks no frame captured, then signals FIFO. The Floor's callback
+     walk lives only in `repainted`; `frame_done_with_callbacks` answers
+     the callbacks a return covers. Live's `Store::shown` becomes
+     `repainted`, and the nested tests' `take`+`shown` stand-in becomes
+     `show_pending`. Floor tests give frames back as Live does
+     (`return_picture`, `return_gpu_root`).
+     - Observed once in six runs of the Floor suite (December 10, under
+       build load): `n02b_c_child_buffer_type_transition_preserves_tree_ownership`
+       took a second tree frame whose child was not the new DMA-BUF. It
+       passed alone 5/5 and in three more suite runs. To investigate: the
+       client's DMA-BUF commit and the return of the previous tree reach
+       the Floor on different threads, and `take_frame` takes the next
+       frame, whichever commit it carries.
+       Not reproduced in 30 more runs of the `n02b` tests with 32
+       threads; its assertion now prints the frame's part kinds
+       (`content_kinds`) so a recurrence says what the frame carried.
    - **A01c plan, revised after s1 (December 10):**
      - Invariant: Live's `Store` holds at most one pending frame per
        window, root-only or tree; every generation is acknowledged by a

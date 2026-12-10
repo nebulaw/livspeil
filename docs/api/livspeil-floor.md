@@ -1341,13 +1341,8 @@ pub enum ToFloor {
         /// The modifiers.
         mods: Mods,
     },
-    /// Live drew a frame showing this window: its frame callbacks are done, so its client may draw again.
-    FrameDone {
-        /// The window.
-        window: WindowId,
-        /// Its picture.
-        picture: Option<Picture>,
-    },
+    /// Live drew a frame showing this window with no new frame of it: the frame callbacks no frame captured are done (a Wayland repaint), so its client may draw again.
+    Repainted(WindowId),
     /// Live showed a complete surface-tree frame.
     SurfaceFrameDone {
         /// The window.

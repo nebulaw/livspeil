@@ -182,16 +182,15 @@ impl Fx {
         self.step();
     }
 
-    /// What the host's picture source does for each frame: every picture
-    /// waiting is taken (uploaded) and given back, and the window's client
-    /// may draw again.
+    /// What the host's picture source does for each frame: every frame
+    /// waiting is shown and given back (or the window is repainted), and
+    /// the window's client may draw again.
     fn host_frame(&mut self) {
         let store = self.nested.store();
         for id in 1..=8 {
             let window = WindowId(id);
             if store.borrow().has(window) {
-                let taken = store.borrow_mut().take(window);
-                store.borrow().shown(window, taken);
+                store.borrow_mut().show_pending(window);
             }
         }
         self.step();
@@ -531,8 +530,7 @@ fn n33_a_picture_is_shown_at_its_own_size_never_stretched() {
     let deadline = Instant::now() + Duration::from_secs(5);
     while picture(&fx) != (580.0, 300.0) {
         assert!(Instant::now() < deadline, "never: the new picture");
-        let taken = store.borrow_mut().take(window);
-        store.borrow().shown(window, taken);
+        store.borrow_mut().show_pending(window);
         fx.step();
     }
     fx.h.pointer_up(edge.x + 100.0, edge.y);
@@ -1817,9 +1815,10 @@ fn n29_a_shown_picture_answers_the_frame_callback() {
     assert_eq!(store.borrow().waiting(WindowId(1)), Some((480, 300)));
     assert_eq!(fx.client(i).frames_done, 0);
     // What the host's picture source does when a frame shows the window.
-    let picture = store.borrow_mut().take(WindowId(1)).expect("picture");
-    assert_eq!(picture.pixels.len(), 480 * 300 * 4);
-    store.borrow().shown(WindowId(1), Some(picture));
+    assert!(
+        store.borrow_mut().show_pending(WindowId(1)),
+        "a picture waits"
+    );
     fx.until("frame done", |fx| fx.client(i).frames_done > 0);
 }
 

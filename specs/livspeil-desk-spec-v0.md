@@ -436,7 +436,8 @@ One piece of work each, on `main` when the checks pass.
   `changed` area and a lending number); Live uploads only `changed` into a
   `Bgra8Unorm` texture (the bytes as the client wrote them; XRGB is drawn
   with an opaque pipeline, `SurfaceTexture::opaque`) and gives it back
-  with `ToFloor::FrameDone`. Meanwhile the newest buffer is kept unread,
+  in its frame with `ToFloor::SurfaceFrameDone` (an idle repaint is
+  `ToFloor::Repainted`). Meanwhile the newest buffer is kept unread,
   older ones released, and their damage joined. `ToFloor::Resend` asks for
   a picture whole after the textures were made again. The damage list is
   emptied on every commit (it grew forever before). Configures are paced:

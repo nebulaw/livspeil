@@ -406,22 +406,27 @@ impl Store {
         self.known.contains(&window)
     }
 
-    /// Take the picture of the root-only frame waiting for `window`, to
-    /// give back with [`Store::shown`]: what a host without a compositor
-    /// does (the nested tests' stand-in).
-    pub fn take(&mut self, window: WindowId) -> Option<Picture> {
-        self.waiting(window)?;
-        let frame = self.frames.remove(&window)?;
-        match frame.parts.into_iter().next()?.content {
-            SurfaceContent::Picture(picture) => Some(picture),
-            _ => None,
+    /// What a host without a compositor does each frame (the nested tests'
+    /// stand-in): the frame waiting for `window` is shown and given back,
+    /// or, with none waiting, the window is repainted. Returns whether a
+    /// frame was waiting.
+    pub fn show_pending(&mut self, window: WindowId) -> bool {
+        match self.frames.remove(&window) {
+            Some(frame) => {
+                self.give_back(window, frame);
+                true
+            }
+            None => {
+                self.repainted(window);
+                false
+            }
         }
     }
 
-    /// A frame showed `window`: its client may draw again. The picture
-    /// taken for that frame, if one was, goes back to the Floor.
-    pub fn shown(&self, window: WindowId, picture: Option<Picture>) {
-        self.floor.send(ToFloor::FrameDone { window, picture });
+    /// A host frame showed `window` with no new frame of it: its client
+    /// may draw again ([`ToFloor::Repainted`]).
+    pub fn repainted(&self, window: WindowId) {
+        self.floor.send(ToFloor::Repainted(window));
     }
 
     /// Take a pending multi-part frame when the host asks for this window.
