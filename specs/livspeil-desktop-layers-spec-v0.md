@@ -31,9 +31,9 @@ Shell                      the screen; never scaled or moved by a mode
 │   ├── Slot: right
 │   ├── Slot: bottom
 │   ├── Slot: left
-│   └── Stage              shows one workspace; a switch swaps them
+│   └── Stage              the scene and one workspace; a switch swaps it
+│       ├── Scene          the authored room (Charms), the Desktop's own
 │       └── Workspace      a whole window-manager layer stack, one space
-│           ├── Scene      the authored room (Charms): the backdrop
 │           ├── Below      layer-shell background and bottom
 │           ├── Windows    tiled and floating
 │           ├── Fullscreen a fullscreen window
@@ -66,16 +66,17 @@ bottom span the full width; left and right fill between them.
 
 ### Stage and workspaces
 
-The Stage is the middle ground: it shows one workspace at a time, and a
-workspace is a whole window-manager layer stack (owner, December 11).
-Switching workspaces swaps the stack in the Stage (the slide moves whole
-stacks); nothing outside the Stage moves. Every workspace's layers share
+The Stage is the middle ground: the Scene, then one workspace at a time,
+and a workspace is a whole window-manager layer stack (owner, December
+11). The Scene belongs to the Desktop, not to a workspace: it is part of
+the Stage and stays while workspaces change. Switching workspaces swaps
+the stack in the Stage (the slide moves whole stacks over the Scene);
+nothing outside the Stage moves. Every workspace's layers share
 one coordinate space, the Stage's logical space, so hit-testing, popup
 placement, constraints and drags have one source of truth. Hit-testing
 runs from the top layer down; each layer says whether it takes the
 pointer.
 
-A workspace has its own Scene, so each workspace can be its own room.
 Surfaces that must not change with the workspace (a layer-shell bar,
 a client's notification) are pinned: present at their layer in every
 workspace's stack, and they stay still while the stacks slide.
