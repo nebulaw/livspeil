@@ -60,7 +60,7 @@ use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource, wgpu};
 use livspeil_ui_layout::Size;
 
 use crate::Live;
-use crate::debug::HostSnapshot;
+use crate::debug::{DamageSnapshot, HostSnapshot};
 use crate::nested::serve;
 use crate::nested::server::{FloorSender, PresentedWindow, ServerOptions, ToFloor, WindowId};
 use crate::pictures::Direct;
@@ -921,6 +921,11 @@ impl<R: SceneRenderer> Host<R> {
                     let mut diagnostics = self.diagnostics.borrow_mut();
                     diagnostics.output_direct_scanouts =
                         diagnostics.output_direct_scanouts.saturating_add(1);
+                    diagnostics.last_damage = Some(DamageSnapshot {
+                        frame: self.st.frames,
+                        full: true,
+                        rects: Vec::new(),
+                    });
                     self.pacing.presented();
                 } else {
                     self.pictures.off_screen(id, false);
@@ -955,9 +960,28 @@ impl<R: SceneRenderer> Host<R> {
         let damage = self.st.history.since(age, viewport);
         if damage.is_empty() {
             // Nothing visible changed: the screen keeps what it shows.
+            self.diagnostics.borrow_mut().last_damage = Some(DamageSnapshot {
+                frame: now,
+                full: false,
+                rects: Vec::new(),
+            });
             return Ok(());
         }
         let output_damage = physical_damage(&damage, self.st.scale, screen.size());
+        self.diagnostics.borrow_mut().last_damage = Some(DamageSnapshot {
+            frame: now,
+            full: output_damage.is_none(),
+            rects: output_damage
+                .as_ref()
+                .map(|rects| {
+                    rects
+                        .iter()
+                        .take(64)
+                        .map(|rect| (rect.x, rect.y, rect.width, rect.height))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        });
         let mut presented_windows = Vec::new();
         let (pictures, app, renderer) = (&mut self.pictures, &mut self.app, &mut self.renderer);
         pictures.begin_frame();

@@ -13,8 +13,8 @@ use livspeil_ui_theme::{Color, Theme};
 use livspeil_ui_widgets::Button;
 
 use crate::debug::{
-    Event, Health, HostSnapshot, Layer, LayerKind, Panel, Severity, Snapshot, SourceKind,
-    SurfaceEvidence, Target,
+    DamageSnapshot, Event, Health, HostSnapshot, Layer, LayerKind, Panel, PartEvidence, Severity,
+    Snapshot, SourceKind, SurfaceEvidence, Target,
 };
 use crate::live::Live;
 
@@ -66,6 +66,8 @@ impl DebuggerView {
 
     pub(crate) fn toggle(&mut self, cx: &mut ViewContext<'_, Self>) {
         self.open = !self.open;
+        self.live
+            .update(cx, |live, _| live.set_debug_capture_pixels(self.open));
         if !self.open {
             self.frozen = None;
         }
@@ -80,6 +82,8 @@ impl DebuggerView {
     pub(crate) fn show_panel(&mut self, panel: Panel, cx: &mut ViewContext<'_, Self>) {
         self.open = true;
         self.panel = panel;
+        self.live
+            .update(cx, |live, _| live.set_debug_capture_pixels(true));
         cx.notify();
     }
 
@@ -590,12 +594,15 @@ fn presentation_status(host: Option<&HostSnapshot>) -> (String, Health) {
     }
     (
         format!(
-            "{} submitted · {} shown · {} pending · {} discarded · {} missed vblank",
+            "{} submitted · {} shown · {} pending · {} discarded · {} missed vblank · {}",
             host.output_frames_submitted,
             host.output_frames_shown,
             host.output_frames_pending,
             host.output_frames_discarded,
-            host.output_missed_vblanks
+            host.output_missed_vblanks,
+            host.last_damage
+                .as_ref()
+                .map_or("damage n/a".to_owned(), format_damage)
         ),
         if host.output_frames_pending > 0 {
             Health::Waiting
@@ -682,6 +689,14 @@ fn host_summary(snapshot: &Snapshot, selected: Option<&Layer>, theme: &Theme) ->
             ),
         ),
         (
+            "pixel probes",
+            if host.capture_pixel_samples {
+                "bounded SHM alpha sampling enabled".to_owned()
+            } else {
+                "disabled while debugger is closed".to_owned()
+            },
+        ),
+        (
             "withheld",
             format!(
                 "crop {} · size {} · import {}",
@@ -708,6 +723,12 @@ fn host_summary(snapshot: &Snapshot, selected: Option<&Layer>, theme: &Theme) ->
             } else {
                 "physical presentation inactive".to_owned()
             },
+        ),
+        (
+            "damage",
+            host.last_damage
+                .as_ref()
+                .map_or("no session damage observed".to_owned(), format_damage),
         ),
     ];
     let mut body = div().flex_col().gap(3.0);
@@ -744,12 +765,40 @@ fn format_surface_evidence(evidence: &SurfaceEvidence) -> String {
         || "crop n/a".to_owned(),
         |(x, y, width, height)| format!("crop {x},{y} {width}×{height}"),
     );
+    let parts = if evidence.parts.is_empty() {
+        "parts n/a".to_owned()
+    } else {
+        let details = evidence
+            .parts
+            .iter()
+            .take(3)
+            .map(format_part_evidence)
+            .collect::<Vec<_>>()
+            .join(" | ");
+        format!("{} parts · {details}", evidence.parts.len())
+    };
     format!(
-        "{} · gen {:?} · {size} · {crop} · opaque {:?}",
+        "{} · gen {:?} · {size} · {crop} · opaque {:?} · {parts}",
         source_name(evidence.source),
         evidence.generation,
-        evidence.opaque
+        evidence.opaque,
     )
+}
+
+fn format_part_evidence(part: &PartEvidence) -> String {
+    let alpha = part.alpha_visible_per_mille.map_or_else(
+        || "alpha n/a".to_owned(),
+        |visible| format!("alpha {visible}‰/{}", part.sampled_pixels),
+    );
+    format!("p{} {} {alpha}", part.id, source_name(part.source))
+}
+
+fn format_damage(damage: &DamageSnapshot) -> String {
+    if damage.full {
+        format!("full damage @{}", damage.frame)
+    } else {
+        format!("{} rects @{}", damage.rects.len(), damage.frame)
+    }
 }
 
 fn format_bytes(bytes: u64) -> String {
