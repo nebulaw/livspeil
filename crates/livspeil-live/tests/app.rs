@@ -1922,3 +1922,77 @@ fn j55_in_debug_mode_a_drag_on_the_shrunk_window_moves_it_by_what_the_pointer_di
     );
     assert_eq!((after.width, after.height), (before.width, before.height));
 }
+
+/// A28: the Debug mode's tabs. Only the visible tab is asked; a host's
+/// source gets its own tab; a row about a subject is selected by a click,
+/// and the selection goes when its subject does.
+#[test]
+fn j56_debug_tabs_ask_only_the_visible_report_and_rows_select_their_subject() {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use livspeil_inspect::{Inspect, Inspector, Subject};
+
+    struct Probe {
+        asked: Cell<usize>,
+        windows: RefCell<Vec<u64>>,
+    }
+    impl Inspect for Probe {
+        fn inspect(&self, out: &mut Inspector<'_>) {
+            self.asked.set(self.asked.get() + 1);
+            for w in self.windows.borrow().iter() {
+                out.row_about(&format!("probe window {w}"), "open", Subject::Window(*w));
+            }
+        }
+    }
+    let probe = Rc::new(Probe {
+        asked: Cell::new(0),
+        windows: RefCell::new(vec![7, 8]),
+    });
+    let mut f = fx();
+    f.m.modes.add("Probe", probe.clone());
+    f.frames(60);
+    assert_eq!(
+        probe.asked.get(),
+        0,
+        "nothing asks while the mode is closed"
+    );
+
+    f.key("shift-d");
+    f.frames(60);
+    assert_eq!(
+        probe.asked.get(),
+        0,
+        "the Desktop tab is visible: the probe is not asked"
+    );
+    let tab = f.el("tab:Probe");
+    f.press(tab);
+    assert!(probe.asked.get() > 0, "choosing the tab asks it at once");
+    let tree = f.h.app.dump_tree();
+    let report = tree.find("debug-report").expect("the report");
+    assert!(
+        tree[report..].contains("probe window 8"),
+        "the probe's rows are shown"
+    );
+
+    // Select window 8 by its row; it is highlighted.
+    let row = f.el("about:Window(8)");
+    f.press(row);
+    assert!(
+        f.h.app.find("debug-row-selected").is_some(),
+        "the row is selected"
+    );
+    // Window 8 closes: at the next refresh the selection goes with it.
+    probe.windows.borrow_mut().retain(|w| *w != 8);
+    f.frames(30);
+    assert!(
+        f.h.app.find("debug-row-selected").is_none(),
+        "the selection went with its window"
+    );
+
+    f.key("shift-d");
+    f.frames(60);
+    let asked = probe.asked.get();
+    f.frames(60);
+    assert_eq!(probe.asked.get(), asked, "closed again, nothing asks");
+}

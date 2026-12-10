@@ -11,14 +11,16 @@
 //! In Live mode this costs one wrapper element: no panels, no per-frame
 //! callback and no facts gathered.
 
+mod debug;
+
 use std::cell::RefCell;
-use std::fmt::Write as _;
 use std::rc::Rc;
 
 use livspeil_inspect::{Inspect, Inspection};
-use livspeil_ui_core::{App, Element, Model, Render, Transition, View, ViewContext, div, text};
+use livspeil_ui_core::{App, Element, Model, Render, Transition, View, ViewContext, div};
 use livspeil_ui_layout::{Rect, Size, Vec2};
-use livspeil_ui_theme::{Color, MotionClass, Theme};
+use livspeil_ui_theme::{Color, MotionClass};
+use livspeil_ui_widgets::Env;
 
 use crate::Live;
 use crate::keys;
@@ -30,13 +32,10 @@ pub const DEBUG_TOP: f32 = 56.0;
 pub const DEBUG_SIDE: f32 = 380.0;
 /// The desktop is never shrunk below this, however small the screen.
 const MIN_SCALE: f32 = 0.25;
+/// Corner radius of the shrunk desktop, on screen.
+const STAGE_RADIUS: f32 = 12.0;
 /// How often open panels read their facts again, in seconds.
 const REFRESH: f32 = 0.25;
-/// Rows drawn per inspection; the rest are counted (scrolling comes with
-/// the inspector tabs, A28).
-const MAX_ROWS: usize = 120;
-/// Indent per level of an inspection.
-const INDENT: f32 = 12.0;
 
 /// Which mode the desktop is in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -115,13 +114,22 @@ impl Modes {
         self.sources.borrow_mut().push((title, source));
     }
 
-    /// Each source's inspection, asked now.
-    fn inspect(&self) -> Vec<(&'static str, Inspection)> {
+    /// The sources' titles, in order.
+    fn titles(&self) -> Vec<&'static str> {
         self.sources
             .borrow()
             .iter()
-            .map(|(title, source)| (*title, Inspection::of(&**source)))
+            .map(|(title, _)| *title)
             .collect()
+    }
+
+    /// The inspection of source `index`, asked now; empty past the end.
+    fn inspect(&self, index: usize) -> Inspection {
+        self.sources
+            .borrow()
+            .get(index)
+            .map(|(_, source)| Inspection::of(&**source))
+            .unwrap_or_default()
     }
 }
 
@@ -131,6 +139,8 @@ pub(crate) struct ModeView {
     live: Model<Live>,
     desktop: View<DesktopView>,
     modes: Modes,
+    /// The Debug mode's panels (built once, drawn only while open).
+    debug: debug::Panels,
     mode: Mode,
     /// The panels stay while the desktop grows back over them.
     panels: bool,
@@ -139,11 +149,19 @@ pub(crate) struct ModeView {
 }
 
 impl ModeView {
-    pub(crate) fn new(live: Model<Live>, desktop: View<DesktopView>, modes: Modes) -> Self {
+    pub(crate) fn new(
+        app: &mut App,
+        env: &Env,
+        live: Model<Live>,
+        desktop: View<DesktopView>,
+        modes: Modes,
+    ) -> Self {
+        let debug = debug::Panels::new(app, env, live, modes.clone());
         ModeView {
             live,
             desktop,
             modes,
+            debug,
             mode: Mode::Live,
             panels: false,
             ticking: false,
@@ -158,6 +176,8 @@ impl ModeView {
         tracing::info!(mode = ?self.mode, "mode changed");
         if self.mode != Mode::Live {
             self.panels = true;
+            // Facts at once, not a refresh period later.
+            self.debug.refresh(cx, self.live, &self.modes);
         }
         if !self.ticking {
             self.ticking = true;
@@ -196,7 +216,11 @@ fn tick(app: &mut App, view: View<ModeView>, since: &mut f32) -> bool {
     }
     if *since >= REFRESH {
         *since = 0.0;
-        App::notify(app, view.id());
+        let (debug, live, modes) = {
+            let m = view.read(app);
+            (m.debug.clone(), m.live, m.modes.clone())
+        };
+        debug.refresh(app, live, &modes);
     }
     true
 }
@@ -214,132 +238,38 @@ impl Render for ModeView {
             .on_action(keys::DEBUG, move |cx| view.update(cx, |m, cx| m.toggle(cx)));
         // Beneath the desktop, so leaving the mode grows it back over them.
         if self.panels {
-            let theme = cx.theme().clone();
             let open = stage(Mode::Debug, viewport);
-            let live = self.live.read(cx);
-            let desktop = Inspection::of(live.desktop());
-            let sources = self.modes.inspect();
-            if let Some(top) = open.top {
-                root = root.child(top_panel(top, live, viewport, cx.scale_factor(), &theme));
-            }
-            if let Some(side) = open.side {
-                root = root.child(side_panel(side, &desktop, &sources, &theme));
-            }
+            root = self.debug.render(root, &open);
         }
-        root.child(
-            div()
-                .key("stage")
-                .name("desktop-stage")
-                .absolute(Rect::new(0.0, 0.0, viewport.width, viewport.height))
-                .scale(shown.scale)
-                .translate(shown.translate)
-                // A key starts it: the large spring, without overshoot.
-                .transition_with(Some(Transition::Settled(MotionClass::Large)))
-                .child(Element::view(&self.desktop)),
-        )
+        let mut desktop = div()
+            .key("stage")
+            .name("desktop-stage")
+            .absolute(Rect::new(0.0, 0.0, viewport.width, viewport.height))
+            .scale(shown.scale)
+            .translate(shown.translate)
+            // A key starts it: the large spring, without overshoot.
+            .transition_with(Some(Transition::Settled(MotionClass::Large)))
+            .child(Element::view(&self.desktop));
+        if self.panels {
+            // Beside the panels, the desktop shows where it ends: rounded
+            // corners and a hairline edge drawn over it (the desktop is
+            // opaque), the same on screen at any scale (drawn in the
+            // desktop's space, so divided by its scale), never in the
+            // pointer's way.
+            let open = stage(Mode::Debug, viewport).scale;
+            let edge = cx.theme().colors().edge_unfocused;
+            let radius = STAGE_RADIUS / open;
+            desktop = desktop.rounded(radius).clip().child(
+                div()
+                    .key("stage-edge")
+                    .absolute(Rect::new(0.0, 0.0, viewport.width, viewport.height))
+                    .rounded(radius)
+                    .border(1.0 / open, edge)
+                    .hit_test(false),
+            );
+        }
+        root.child(desktop)
     }
-}
-
-fn top_panel(rect: Rect, live: &Live, viewport: Size, scale: f32, theme: &Theme) -> Element {
-    let colors = theme.colors();
-    let desktop = live.desktop();
-    let workspaces = desktop.workspaces().len();
-    let mut summary = String::new();
-    let _ = write!(
-        summary,
-        "{} x {} at {scale}x   workspace {} of {workspaces}   {} windows",
-        viewport.width,
-        viewport.height,
-        desktop.shown_workspace() + 1,
-        desktop.stack().count()
-    );
-    div()
-        .key("debug-top")
-        .name("debug-top")
-        .absolute(rect)
-        .flex_row()
-        .items_center()
-        .gap(24.0)
-        .px(20.0)
-        .child(
-            text("Debug")
-                .font_size(15.0)
-                .font_weight(600.0)
-                .text_color(colors.text_primary),
-        )
-        .child(
-            text(summary)
-                .font_size(13.0)
-                .text_color(colors.text_secondary)
-                .truncate(),
-        )
-}
-
-fn side_panel(
-    rect: Rect,
-    desktop: &Inspection,
-    sources: &[(&'static str, Inspection)],
-    theme: &Theme,
-) -> Element {
-    let mut panel = div()
-        .key("debug-side")
-        .name("debug-side")
-        .absolute(rect)
-        .flex_col()
-        .gap(2.0)
-        .p(16.0)
-        .clip()
-        .child(heading("Desktop", theme))
-        .children(rows(desktop, theme));
-    for (title, inspection) in sources {
-        panel = panel
-            .child(heading(title, theme))
-            .children(rows(inspection, theme));
-    }
-    panel
-}
-
-fn heading(title: &'static str, theme: &Theme) -> Element {
-    text(title)
-        .font_size(12.0)
-        .font_weight(600.0)
-        .text_color(theme.colors().text_tertiary)
-}
-
-/// An inspection's rows, indented by depth, at most [`MAX_ROWS`] drawn.
-fn rows<'a>(inspection: &'a Inspection, theme: &'a Theme) -> impl Iterator<Item = Element> + 'a {
-    let colors = theme.colors();
-    let cut = inspection.cut() + inspection.rows().len().saturating_sub(MAX_ROWS);
-    inspection
-        .rows()
-        .iter()
-        .take(MAX_ROWS)
-        .map(move |row| {
-            let label = text(row.label.clone())
-                .font_size(12.0)
-                .text_color(if row.depth == 0 || row.subject.is_some() {
-                    colors.text_secondary
-                } else {
-                    colors.text_tertiary
-                })
-                .truncate();
-            div()
-                .flex_row()
-                .gap(12.0)
-                .child(div().w(f32::from(row.depth) * INDENT))
-                .child(label.grow())
-                .child(
-                    text(row.value.clone())
-                        .font_size(12.0)
-                        .text_color(colors.text_secondary)
-                        .truncate(),
-                )
-        })
-        .chain((cut > 0).then(|| {
-            text(format!("{cut} more rows not shown"))
-                .font_size(12.0)
-                .text_color(colors.text_tertiary)
-        }))
 }
 
 #[cfg(test)]
