@@ -12,7 +12,10 @@ use livspeil_ui_layout::Rect;
 use livspeil_ui_theme::{Color, Theme};
 use livspeil_ui_widgets::Button;
 
-use crate::debug::{Event, Health, Layer, LayerKind, Panel, Severity, Snapshot, Target};
+use crate::debug::{
+    Event, Health, HostSnapshot, Layer, LayerKind, Panel, Severity, Snapshot, SourceKind,
+    SurfaceEvidence, Target,
+};
 use crate::live::Live;
 
 /// The default Live key for opening or closing the debugger.
@@ -417,9 +420,11 @@ fn trace_panel(
             .child(status_badge(health, theme)),
     );
     body = body.child(section_label("CAUSAL TRACE", theme));
-    for (index, (label, sub, status)) in trace_steps(selected).into_iter().enumerate() {
+    for (index, (label, sub, status)) in trace_steps(snapshot, selected).into_iter().enumerate() {
         body = body.child(trace_step(index, label, sub, status, theme));
     }
+    body = body.child(section_label("HOST BOUNDARY", theme));
+    body = body.child(host_summary(snapshot, selected, theme));
     body = body.child(section_label("SELECTED GEOMETRY", theme));
     if let Some(layer) = selected {
         body = body.child(detail_grid(layer, theme));
@@ -459,7 +464,11 @@ fn trace_panel(
     )
 }
 
-fn trace_steps(selected: Option<&Layer>) -> Vec<(&'static str, String, Health)> {
+fn trace_steps(
+    snapshot: &Snapshot,
+    selected: Option<&Layer>,
+) -> Vec<(&'static str, String, Health)> {
+    let host = snapshot.host.as_ref();
     let Some(layer) = selected else {
         return vec![
             (
@@ -474,8 +483,17 @@ fn trace_steps(selected: Option<&Layer>) -> Vec<(&'static str, String, Health)> 
             ),
             (
                 "host telemetry",
-                "adapter not attached".to_owned(),
-                Health::Waiting,
+                host.map_or_else(
+                    || "adapter not attached".to_owned(),
+                    |host| format!("{} · {} windows", host.backend, host.known_windows),
+                ),
+                host.map_or(Health::Waiting, |host| {
+                    if host.attached {
+                        Health::Healthy
+                    } else {
+                        Health::Waiting
+                    }
+                }),
             ),
             (
                 "output presentation",
@@ -485,6 +503,38 @@ fn trace_steps(selected: Option<&Layer>) -> Vec<(&'static str, String, Health)> 
         ];
     };
     let overlay = layer.kind == LayerKind::Overlay;
+    let evidence = layer
+        .target
+        .and_then(|target| host.and_then(|host| host_surface(host, target)));
+    let (host_detail, host_health) = match (host, evidence) {
+        (None, _) => (
+            "host source adapter not attached".to_owned(),
+            Health::Waiting,
+        ),
+        (Some(_), None) if overlay => (
+            "overlay has no linked window source evidence".to_owned(),
+            Health::Waiting,
+        ),
+        (Some(_), None) => (
+            "surface is not linked to Floor evidence".to_owned(),
+            Health::Waiting,
+        ),
+        (Some(_), Some(evidence)) => (
+            format!(
+                "{} · {}{}",
+                source_name(evidence.source),
+                evidence_state(evidence),
+                evidence
+                    .logical_size
+                    .map_or(String::new(), |(width, height)| format!(
+                        " · {}×{}",
+                        width, height
+                    ))
+            ),
+            evidence.health,
+        ),
+    };
+    let (presentation_detail, presentation_health) = presentation_status(host);
     vec![
         (
             "Live scene",
@@ -506,19 +556,210 @@ fn trace_steps(selected: Option<&Layer>) -> Vec<(&'static str, String, Health)> 
         ),
         (
             "Floor / source pixels",
-            if overlay {
-                "host source adapter pending".to_owned()
+            if overlay && host.is_none() {
+                "overlay source adapter pending".to_owned()
             } else {
-                "window source adapter pending".to_owned()
+                host_detail
             },
-            Health::Waiting,
+            if overlay && host.is_none() {
+                Health::Waiting
+            } else {
+                host_health
+            },
         ),
         (
             "Output presentation",
-            "host presentation adapter pending".to_owned(),
-            Health::Waiting,
+            presentation_detail,
+            presentation_health,
         ),
     ]
+}
+
+fn presentation_status(host: Option<&HostSnapshot>) -> (String, Health) {
+    let Some(host) = host else {
+        return (
+            "host presentation adapter not attached".to_owned(),
+            Health::Waiting,
+        );
+    };
+    if !host.presentation_attached {
+        return (
+            "physical presentation adapter inactive in this host".to_owned(),
+            Health::Waiting,
+        );
+    }
+    (
+        format!(
+            "{} submitted · {} shown · {} pending · {} discarded · {} missed vblank",
+            host.output_frames_submitted,
+            host.output_frames_shown,
+            host.output_frames_pending,
+            host.output_frames_discarded,
+            host.output_missed_vblanks
+        ),
+        if host.output_frames_pending > 0 {
+            Health::Waiting
+        } else if host.output_frames_discarded > 0 || host.output_missed_vblanks > 0 {
+            Health::Warning
+        } else {
+            Health::Healthy
+        },
+    )
+}
+
+fn host_surface(host: &HostSnapshot, target: Target) -> Option<&SurfaceEvidence> {
+    host.surfaces
+        .iter()
+        .find(|evidence| evidence.target == target)
+}
+
+fn source_name(source: SourceKind) -> &'static str {
+    match source {
+        SourceKind::Unknown => "unknown source",
+        SourceKind::SharedMemory => "SHM texture",
+        SourceKind::DmaBuf => "DMA-BUF",
+        SourceKind::Composed => "composed tree",
+    }
+}
+
+fn evidence_state(evidence: &SurfaceEvidence) -> &'static str {
+    if evidence.pending {
+        "frame pending"
+    } else if evidence.showing {
+        "showing"
+    } else if evidence.texture {
+        "texture resident"
+    } else {
+        "no host source"
+    }
+}
+
+fn host_summary(snapshot: &Snapshot, selected: Option<&Layer>, theme: &Theme) -> Element {
+    let c = theme.colors();
+    let Some(host) = snapshot.host.as_ref() else {
+        return text("No Floor/Pictures adapter is attached to this Live instance.")
+            .font_size(9.0)
+            .text_color(c.text_tertiary);
+    };
+    let selected_evidence = selected
+        .and_then(|layer| layer.target)
+        .and_then(|target| host_surface(host, target));
+    let values = [
+        (
+            "adapter",
+            format!(
+                "{} · {}",
+                host.backend,
+                if host.attached {
+                    "GPU attached"
+                } else {
+                    "waiting for GPU"
+                }
+            ),
+        ),
+        (
+            "windows",
+            format!(
+                "{} known · {} waiting · {} showing",
+                host.known_windows, host.waiting_windows, host.showing_windows
+            ),
+        ),
+        (
+            "buffers",
+            format!(
+                "{} imported · {} import-refused · {} sync-blocked · {} scanout-held",
+                host.imported_buffers,
+                host.import_refused_buffers,
+                host.sync_blocked_buffers,
+                host.held_scanout_buffers
+            ),
+        ),
+        (
+            "composition",
+            format!(
+                "GPU {} · SHM {} · failures {}",
+                host.gpu_compositions, host.shm_compositions, host.composition_failures
+            ),
+        ),
+        (
+            "withheld",
+            format!(
+                "crop {} · size {} · import {}",
+                host.withheld_crop, host.withheld_size, host.withheld_import
+            ),
+        ),
+        (
+            "resident",
+            format!(
+                "{} · peak {}",
+                format_bytes(host.resident_texture_bytes),
+                format_bytes(host.peak_resident_texture_bytes)
+            ),
+        ),
+        (
+            "output",
+            if host.presentation_attached {
+                format!(
+                    "{} submitted · {} shown · {} direct scanout",
+                    host.output_frames_submitted,
+                    host.output_frames_shown,
+                    host.output_direct_scanouts
+                )
+            } else {
+                "physical presentation inactive".to_owned()
+            },
+        ),
+    ];
+    let mut body = div().flex_col().gap(3.0);
+    for (name, value) in values {
+        body = body.child(
+            div()
+                .h(20.0)
+                .px(7.0)
+                .flex_row()
+                .items_center()
+                .bg(c.surface[2].with_alpha(0.30))
+                .child(text(name).font_size(8.0).text_color(c.text_tertiary).grow())
+                .child(text(value).font_size(8.0).text_color(c.text_secondary)),
+        );
+    }
+    if let Some(evidence) = selected_evidence {
+        let details = format_surface_evidence(evidence);
+        body = body.child(
+            text(format!("selected: {details}"))
+                .font_size(8.0)
+                .text_color(health_color(evidence.health, theme))
+                .truncate(),
+        );
+    }
+    body
+}
+
+fn format_surface_evidence(evidence: &SurfaceEvidence) -> String {
+    let size = match (evidence.logical_size, evidence.rendered_size) {
+        (Some(logical), Some(rendered)) => format!("logical {logical:?} / rendered {rendered:?}"),
+        (logical, rendered) => format!("logical {logical:?} / rendered {rendered:?}"),
+    };
+    let crop = evidence.crop.map_or_else(
+        || "crop n/a".to_owned(),
+        |(x, y, width, height)| format!("crop {x},{y} {width}×{height}"),
+    );
+    format!(
+        "{} · gen {:?} · {size} · {crop} · opaque {:?}",
+        source_name(evidence.source),
+        evidence.generation,
+        evidence.opaque
+    )
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
 }
 
 fn trace_step(index: usize, label: &str, detail: String, health: Health, theme: &Theme) -> Element {

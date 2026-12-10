@@ -53,6 +53,7 @@ use livspeil_ui_core::{
 use livspeil_ui_theme::Theme;
 
 use crate::client::{Client, ClientEvent, Configure, Outbox};
+use crate::debug::HostSnapshot;
 use crate::frame::TITLE_BAR;
 use crate::launcher::command_for_log;
 use crate::live::{Live, OverlayLayer};
@@ -244,6 +245,7 @@ pub struct Nested {
     /// layer they are drawn in.
     overlays: HashMap<WindowId, (ClientKey, ClientId)>,
     store: Rc<RefCell<Store>>,
+    diagnostics: Rc<RefCell<HostSnapshot>>,
     pointer: Rc<PointerState>,
     xdisplay: XDisplay,
     output: (i32, i32),
@@ -275,7 +277,7 @@ impl std::fmt::Debug for Nested {
 /// # Errors
 /// When the server cannot start, or has no socket.
 pub fn serve(
-    app: &App,
+    app: &mut App,
     mounted: crate::Mounted,
     options: ServerOptions,
     spawn: &[String],
@@ -283,6 +285,10 @@ pub fn serve(
 ) -> Result<(Nested, Children), String> {
     let mut nested = Nested::start(app, mounted.live, options, wake)
         .map_err(|e| format!("cannot start the Wayland server: {e}"))?;
+    let diagnostics = nested.diagnostics.clone();
+    nested
+        .live
+        .update(app, |live, _| live.attach_host_diagnostics(diagnostics));
     let socket = nested
         .socket_name()
         .ok_or("the Wayland server has no socket")?
@@ -325,6 +331,11 @@ impl Nested {
                 floor.clone(),
                 options.xwayland,
             ))),
+            diagnostics: Rc::new(RefCell::new(HostSnapshot {
+                backend: "Floor/Pictures".to_owned(),
+                attached: true,
+                ..HostSnapshot::default()
+            })),
             pointer: Rc::new(PointerState::new(floor)),
             xdisplay: Rc::new(Cell::new(None)),
             output: options.output,
@@ -373,7 +384,14 @@ impl Nested {
     /// Where pictures wait for the host; give it [`Pictures`] over it.
     #[must_use]
     pub fn pictures(&self) -> Pictures {
-        Pictures::new(self.store.clone())
+        Pictures::new(self.store.clone(), self.diagnostics.clone())
+    }
+
+    /// The value-only diagnostics adapter shared with the physical session
+    /// output host when this Nested compositor is embedded in `--session`.
+    #[must_use]
+    pub(crate) fn diagnostics(&self) -> Rc<RefCell<HostSnapshot>> {
+        self.diagnostics.clone()
     }
 
     /// The pictures waiting, to read.

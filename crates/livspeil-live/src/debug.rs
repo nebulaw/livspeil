@@ -180,6 +180,76 @@ pub(crate) enum Health {
     Error,
 }
 
+/// The content source that the host currently associates with a surface.
+///
+/// This is intentionally coarse.  The debugger must explain ownership and
+/// stage transitions without exposing GPU handles or client-owned memory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SourceKind {
+    /// No host source has been selected yet.
+    #[default]
+    Unknown,
+    /// A shared-memory picture is resident in a host texture.
+    SharedMemory,
+    /// A DMA-BUF is currently sampled or held for direct scanout.
+    DmaBuf,
+    /// A surface tree was composed into a host-owned source.
+    Composed,
+}
+
+/// Host-side evidence for one Live surface.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SurfaceEvidence {
+    pub(crate) target: Target,
+    pub(crate) source: SourceKind,
+    pub(crate) generation: Option<u64>,
+    pub(crate) logical_size: Option<(u32, u32)>,
+    pub(crate) rendered_size: Option<(u32, u32)>,
+    /// The source crop as `(x, y, width, height)` in buffer pixels.
+    pub(crate) crop: Option<(u32, u32, u32, u32)>,
+    pub(crate) opaque: Option<bool>,
+    pub(crate) pending: bool,
+    pub(crate) showing: bool,
+    pub(crate) texture: bool,
+    pub(crate) health: Health,
+}
+
+/// Bounded host/Floor telemetry joined to the Live snapshot.
+///
+/// The values are facts collected at the host boundary.  They are copied into
+/// the Live debugger snapshot, so freezing the debugger never retains a
+/// renderer, device, buffer, or client object.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HostSnapshot {
+    pub(crate) backend: String,
+    pub(crate) attached: bool,
+    pub(crate) known_windows: usize,
+    pub(crate) waiting_windows: usize,
+    pub(crate) showing_windows: usize,
+    pub(crate) imported_buffers: usize,
+    pub(crate) import_refused_buffers: usize,
+    pub(crate) scanout_refused_buffers: usize,
+    pub(crate) sync_blocked_buffers: usize,
+    pub(crate) held_scanout_buffers: usize,
+    pub(crate) gpu_timing_supported: bool,
+    pub(crate) gpu_compositions: u64,
+    pub(crate) shm_compositions: u64,
+    pub(crate) composition_failures: u64,
+    pub(crate) withheld_crop: u64,
+    pub(crate) withheld_size: u64,
+    pub(crate) withheld_import: u64,
+    pub(crate) resident_texture_bytes: u64,
+    pub(crate) peak_resident_texture_bytes: u64,
+    pub(crate) presentation_attached: bool,
+    pub(crate) output_frames_submitted: u64,
+    pub(crate) output_frames_shown: u64,
+    pub(crate) output_frames_pending: usize,
+    pub(crate) output_frames_discarded: u64,
+    pub(crate) output_direct_scanouts: u64,
+    pub(crate) output_missed_vblanks: u64,
+    pub(crate) surfaces: Vec<SurfaceEvidence>,
+}
+
 /// One occupied visual layer.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Layer {
@@ -230,13 +300,19 @@ pub(crate) struct Snapshot {
     pub(crate) overlays: Vec<ExternalOverlay>,
     pub(crate) layers: Vec<Layer>,
     pub(crate) events: Vec<Event>,
+    pub(crate) host: Option<HostSnapshot>,
 }
 
 /// Build the Live-side snapshot.  The function has no access to GPU handles
 /// or client objects; those are supplied later by host/Floor adapters as
 /// separate snapshot fields.
 #[must_use]
-pub(crate) fn snapshot(desktop: &Desktop, overlays: &[Overlay], events: &EventLog) -> Snapshot {
+pub(crate) fn snapshot(
+    desktop: &Desktop,
+    overlays: &[Overlay],
+    events: &EventLog,
+    host: Option<HostSnapshot>,
+) -> Snapshot {
     let output = desktop.output();
     let shown_workspace = desktop.shown_workspace();
     let workspace_count = desktop.workspaces().len();
@@ -397,6 +473,7 @@ pub(crate) fn snapshot(desktop: &Desktop, overlays: &[Overlay], events: &EventLo
         overlays: external_overlays,
         layers,
         events: events.snapshot(),
+        host,
     }
 }
 
@@ -474,5 +551,26 @@ mod tests {
             snapshot.layers.last().map(|layer| layer.kind),
             Some(LayerKind::Ui)
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn host_diagnostics_are_copied_into_the_snapshot() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let mut live = Live::new(Rect::new(0.0, 0.0, 800.0, 600.0));
+        let diagnostics = Rc::new(RefCell::new(HostSnapshot {
+            backend: "test-host".to_owned(),
+            attached: true,
+            known_windows: 2,
+            ..HostSnapshot::default()
+        }));
+        live.attach_host_diagnostics(diagnostics);
+        let snapshot = live.debug_snapshot();
+        let host = snapshot.host.expect("host snapshot");
+        assert_eq!(host.backend, "test-host");
+        assert_eq!(host.known_windows, 2);
+        assert!(host.attached);
     }
 }

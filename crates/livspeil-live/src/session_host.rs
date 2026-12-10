@@ -40,7 +40,9 @@
 //! its clients once the session's GPU is known, and their pictures (GPU
 //! buffers with no copy, explicit sync) are drawn into each frame.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
@@ -58,6 +60,7 @@ use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource, wgpu};
 use livspeil_ui_layout::Size;
 
 use crate::Live;
+use crate::debug::HostSnapshot;
 use crate::nested::serve;
 use crate::nested::server::{FloorSender, PresentedWindow, ServerOptions, ToFloor, WindowId};
 use crate::pictures::Direct;
@@ -619,7 +622,7 @@ pub fn run<R: SceneRenderer>(
         text_input: false,
     };
     let app_wake = wake_tx.clone();
-    let (nested, _children) = serve(&app, mounted, server, spawn, move || {
+    let (nested, _children) = serve(&mut app, mounted, server, spawn, move || {
         let _ = app_wake.send(());
     })?;
     let socket = nested
@@ -632,6 +635,8 @@ pub fn run<R: SceneRenderer>(
     // environment becomes ours only after the first usable physical screen
     // has crossed the Floor boundary; failed startup must not advertise a
     // dead Wayland display to D-Bus-activated applications.
+    let diagnostics = nested.diagnostics();
+    diagnostics.borrow_mut().presentation_attached = true;
     let pictures = nested.pictures();
     let sender = output.sender();
     // How the mice and touchpads behave (`seat.toml`).
@@ -654,6 +659,7 @@ pub fn run<R: SceneRenderer>(
         start,
         live,
         pointer_view,
+        diagnostics,
     };
     loop {
         match wake_rx.recv_timeout(host.wait()) {
@@ -704,6 +710,7 @@ struct Host<R> {
     start: Instant,
     live: Model<Live>,
     pointer_view: Option<EntityId>,
+    diagnostics: Rc<RefCell<HostSnapshot>>,
 }
 
 impl<R: SceneRenderer> Host<R> {
@@ -788,6 +795,7 @@ impl<R: SceneRenderer> Host<R> {
             }
             self.pictures.attach(&gpu.surface_gpu());
         }
+        self.publish_output_diagnostics();
         Ok(())
     }
 
@@ -847,9 +855,12 @@ impl<R: SceneRenderer> Host<R> {
             }
         }
         if self.scan_out_directly(&frame.scene, viewport) {
+            self.publish_output_diagnostics();
             return Ok(());
         }
-        self.draw_damage(&frame.scene, viewport, now)
+        let result = self.draw_damage(&frame.scene, viewport, now);
+        self.publish_output_diagnostics();
+        result
     }
 
     /// One opaque app picture over the whole screen and nothing on it (the
@@ -907,6 +918,9 @@ impl<R: SceneRenderer> Host<R> {
                             zero_copy: true,
                         },
                     );
+                    let mut diagnostics = self.diagnostics.borrow_mut();
+                    diagnostics.output_direct_scanouts =
+                        diagnostics.output_direct_scanouts.saturating_add(1);
                     self.pacing.presented();
                 } else {
                     self.pictures.off_screen(id, false);
@@ -985,7 +999,17 @@ impl<R: SceneRenderer> Host<R> {
         if let Some(poller) = &self.gpu_poller {
             poller.submitted();
         }
+        self.publish_output_diagnostics();
         Ok(())
+    }
+
+    fn publish_output_diagnostics(&self) {
+        let mut diagnostics = self.diagnostics.borrow_mut();
+        diagnostics.output_frames_submitted = self.st.pending_presentations.submitted;
+        diagnostics.output_frames_shown = self.st.pending_presentations.shown;
+        diagnostics.output_frames_pending = self.st.pending_presentations.pending.len();
+        diagnostics.output_frames_discarded = self.st.pending_presentations.discarded;
+        diagnostics.output_missed_vblanks = self.st.vblank.missed;
     }
 }
 
