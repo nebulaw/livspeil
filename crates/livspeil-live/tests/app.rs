@@ -2077,3 +2077,31 @@ fn j58_freeze_holds_the_report_until_resumed_or_the_mode_closes() {
         "closing the mode ended the freeze"
     );
 }
+
+/// A28f: the Input tab shows where keys go and the recent input, a typed
+/// character never by which one.
+#[test]
+fn j59_the_input_tab_shows_recent_input_and_keeps_typing_private() {
+    use livspeil_ui_core::Key;
+    let mut f = fx();
+    f.key("shift-d");
+    let tab = f.el("tab:Input");
+    f.press(tab);
+    f.h.app.dispatch(InputEvent::Key(KeyEvent {
+        key: Key::Char('q'),
+        modifiers: Default::default(),
+        pressed: true,
+        repeat: false,
+        scancode: None,
+    }));
+    f.frames(30);
+    let tree = f.h.app.dump_tree();
+    let report = &tree[tree.find("debug-report").expect("the report")..];
+    assert!(report.contains("keys go to"), "where keys go is shown");
+    assert!(
+        report.contains("Left down at"),
+        "the click on the tab is listed"
+    );
+    assert!(report.contains("key a character down"), "the key is listed");
+    assert!(!report.contains("key q"), "but not which character");
+}

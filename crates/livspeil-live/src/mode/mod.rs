@@ -12,13 +12,16 @@
 //! callback and no facts gathered.
 
 mod debug;
+mod input;
 pub mod save;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use livspeil_inspect::{Inspect, Inspection, Subject};
-use livspeil_ui_core::{App, Element, Model, Render, Transition, View, ViewContext, div};
+use livspeil_ui_core::{
+    App, Element, Model, Phase, PointerFilter, Render, Transition, View, ViewContext, div,
+};
 use livspeil_ui_layout::{Rect, Size, Vec2};
 use livspeil_ui_theme::{Color, MotionClass};
 use livspeil_ui_widgets::Env;
@@ -329,6 +332,21 @@ impl Render for ModeView {
         if self.panels {
             let open = stage(Mode::Debug, viewport);
             root = self.debug.render(root, &open);
+            // What reaches the desktop and the panels, for the Input tab;
+            // seen on the way down, never taken.
+            let keys = self.debug.clone();
+            root = root.on_key(Phase::Capture, move |ev, _| keys.record_key(ev));
+            for filter in [
+                PointerFilter::Down,
+                PointerFilter::Up,
+                PointerFilter::Move,
+                PointerFilter::Scroll,
+            ] {
+                let pointer = self.debug.clone();
+                root = root.on_pointer(filter, Phase::Capture, move |ev, cx| {
+                    pointer.record_pointer(cx, ev);
+                });
+            }
         }
         let mut desktop = div()
             .key("stage")

@@ -18,22 +18,42 @@
 //! report ([`super::save`]), the visible tab as shown when frozen; the
 //! file is written off the UI thread.
 
+use std::cell::RefCell;
 use std::fmt::Write as _;
+use std::rc::Rc;
 
-use livspeil_inspect::{Inspection, Row, Subject};
+use livspeil_inspect::{Inspect, Inspection, Inspector, Row, Subject};
 use livspeil_ui_core::{
-    App, Element, Model, Phase, PointerFilter, Render, Role, View, ViewContext, div, text,
+    App, Element, KeyEvent, Model, Phase, PointerEvent, PointerFilter, Render, Role, View,
+    ViewContext, div, text,
 };
 use livspeil_ui_layout::Rect;
 use livspeil_ui_widgets::{Button, Env, ScrollView, Tabs};
 
+use super::input::InputLog;
 use super::{Modes, Stage};
 use crate::Live;
 
 /// Indent per level of an inspection.
 const INDENT: f32 = 12.0;
-/// The first tab, always there: Desk's inspection.
-const DESKTOP: &str = "Desktop";
+/// The tabs always there, before the hosts' sources: Desk's report and
+/// the Input report ([`super::input`]).
+const BUILT_IN: [&str; 2] = ["Desktop", "Input"];
+
+/// The report of `tab`, asked now: one rule for the refresh and the save.
+fn ask(app: &App, live: Model<Live>, modes: &Modes, input: &InputLog, tab: usize) -> Inspection {
+    struct InputNow<'a>(&'a App, &'a Live, &'a InputLog);
+    impl Inspect for InputNow<'_> {
+        fn inspect(&self, out: &mut Inspector<'_>) {
+            super::input::report(self.0, self.1, self.2, out);
+        }
+    }
+    match tab {
+        0 => Inspection::of(live.read(app).desktop()),
+        1 => Inspection::of(&InputNow(app, live.read(app), input)),
+        n => modes.inspect(n - BUILT_IN.len()),
+    }
+}
 
 /// What the side panel shows: the visible tab's latest answer and the
 /// selected subject in it.
@@ -76,13 +96,15 @@ pub(super) struct Panels {
     tabs: View<Tabs>,
     top: View<TopPanel>,
     side: View<SidePanel>,
+    input: Rc<RefCell<InputLog>>,
 }
 
 impl Panels {
     pub(super) fn new(app: &mut App, env: &Env, live: Model<Live>, modes: Modes) -> Self {
         let state = app.new_model(DebugState::default());
         let tab = app.new_model(0_usize);
-        let tabs = app.new_view(Tabs::new(env, tab, [DESKTOP]).label("Debug reports"));
+        let input = Rc::new(RefCell::new(InputLog::default()));
+        let tabs = app.new_view(Tabs::new(env, tab, BUILT_IN).label("Debug reports"));
         let rows = app.new_view(Rows { state });
         let scroll = app.new_view(
             ScrollView::new(env, move |_, _| Element::view(&rows))
@@ -94,6 +116,7 @@ impl Panels {
             live,
             modes: modes.clone(),
             state,
+            input: input.clone(),
         });
         let side = app.new_view(SidePanel { tabs, scroll });
         let panels = Panels {
@@ -102,6 +125,7 @@ impl Panels {
             tabs,
             top,
             side,
+            input,
         };
         // A tab chosen is answered at once, not a refresh period later.
         let chosen = panels.clone();
@@ -116,10 +140,7 @@ impl Panels {
             return;
         }
         let tab = *self.tab.read(app);
-        let shown = match tab {
-            0 => Inspection::of(live.read(app).desktop()),
-            n => modes.inspect(n - 1),
-        };
+        let shown = ask(app, live, modes, &self.input.borrow(), tab);
         self.state.update(app, |state, cx| {
             if state.answer(tab, shown) {
                 cx.notify();
@@ -127,8 +148,21 @@ impl Panels {
         });
     }
 
-    /// The mode closed: a freeze ends with it.
+    /// A key event while the panels are up, for the Input tab.
+    pub(super) fn record_key(&self, event: &KeyEvent) {
+        self.input.borrow_mut().key(event);
+    }
+
+    /// A pointer event while the panels are up, with the element under it.
+    pub(super) fn record_pointer(&self, app: &App, event: &PointerEvent) {
+        let under = app.hit_test(event.position).and_then(|id| app.label(id));
+        self.input.borrow_mut().pointer(event, under);
+    }
+
+    /// The mode closed: a freeze ends with it, and what it saw is
+    /// forgotten.
     pub(super) fn closed(&self, app: &mut App) {
+        self.input.borrow_mut().clear();
         self.state.update(app, |state, cx| {
             if state.frozen || state.saved.is_some() {
                 state.frozen = false;
@@ -142,14 +176,15 @@ impl Panels {
     fn sync_tabs(&self, app: &mut App, modes: &Modes) {
         let titles = modes.titles();
         let have = self.tabs.read(app).items().len();
-        if have > titles.len() {
+        let want = BUILT_IN.len() + titles.len();
+        if have >= want {
             return;
         }
         let chosen = *self.tab.read(app);
-        for title in &titles[have - 1..] {
+        for title in &titles[have - BUILT_IN.len()..] {
             Tabs::push(self.tabs, app, *title);
         }
-        if have < titles.len() + 1 {
+        {
             // Pushing chooses the new tab; keep the reader's.
             self.tab.update(app, |tab, _| *tab = chosen);
         }
@@ -195,12 +230,19 @@ struct TopPanel {
     live: Model<Live>,
     modes: Modes,
     state: Model<DebugState>,
+    input: Rc<RefCell<InputLog>>,
 }
 
 /// Save every report (the visible one as shown, if frozen) and the log,
 /// written off the UI thread.
-fn save(app: &mut App, live: Model<Live>, modes: &Modes, state: Model<DebugState>) {
-    let mut titles = vec![DESKTOP];
+fn save(
+    app: &mut App,
+    live: Model<Live>,
+    modes: &Modes,
+    state: Model<DebugState>,
+    input: &InputLog,
+) {
+    let mut titles = BUILT_IN.to_vec();
     titles.extend(modes.titles());
     let reports: Vec<(&str, Inspection)> = {
         let current = state.read(app);
@@ -210,10 +252,8 @@ fn save(app: &mut App, live: Model<Live>, modes: &Modes, state: Model<DebugState
             .map(|(i, title)| {
                 let inspection = if current.frozen && i == current.tab {
                     current.shown.clone()
-                } else if i == 0 {
-                    Inspection::of(live.read(app).desktop())
                 } else {
-                    modes.inspect(i - 1)
+                    ask(app, live, modes, input, i)
                 };
                 (*title, inspection)
             })
@@ -305,9 +345,10 @@ impl Render for TopPanel {
             })
             .child({
                 let (live, modes, state) = (self.live, self.modes.clone(), self.state);
+                let input = self.input.clone();
                 Button::new("Save")
                     .ghost()
-                    .on_click(move |_, cx| save(cx, live, &modes, state))
+                    .on_click(move |_, cx| save(cx, live, &modes, state, &input.borrow()))
                     .render(&theme)
                     .name("debug-save")
             })
