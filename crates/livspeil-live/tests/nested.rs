@@ -3924,3 +3924,171 @@ fn n107_child_commits_made_while_live_does_not_draw_show_the_newest_and_release_
         frame(&mut fx, &mut pictures);
     }
 }
+
+/// R06: a full-screen-sized window shown straight from its buffer (direct
+/// scanout) leaves scanout the moment a menu opens over it, is composed with
+/// the menu, and may return to scanout once the menu is gone.
+#[test]
+fn n108_a_menu_over_a_directly_shown_window_ends_direct_scanout_until_it_closes() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    use std::os::fd::AsFd;
+    const XRGB: u32 = 0x3432_5258;
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (120, 80);
+    const MENU_OFFSET: (i32, i32) = (60, 50);
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx_without_xwayland();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("scanout-menu");
+    let window = WindowId(1);
+    let surface = livspeil_ui_core::SurfaceId(1);
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let mut root = gbm
+        .create_buffer_object::<()>(
+            ROOT.0,
+            ROOT.1,
+            gbm::Format::Xrgb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer");
+    fill_dmabuf(&mut root, ROOT, [0, 0, 255, 255]);
+    let root_fd = root.fd().expect("root fd");
+    let qh = fx.clients[i].queue.handle();
+    let _root_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_with_frame(
+            &qh,
+            root_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            root.stride(),
+            XRGB,
+            u64::from(root.modifier()),
+        )
+        .expect("root dmabuf");
+    let store = fx.nested.store();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while store.borrow().gpu_waiting(window).is_none() {
+        assert!(Instant::now() < deadline, "the root never waited");
+        fx.step();
+    }
+    assert!(
+        pictures.scanout(surface, ROOT).is_some(),
+        "an opaque window-sized buffer is shown directly"
+    );
+    // A menu opens over it.
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut seen = None;
+    let mut direct_frames = 0;
+    loop {
+        // As the session host: a frame is shown directly when it may be,
+        // and composed otherwise. Direct frames are allowed only until the
+        // menu's frame arrives; after that the menu must be composed.
+        if pictures.scanout(surface, ROOT).is_some() {
+            direct_frames += 1;
+            fx.step();
+            assert!(
+                Instant::now() < deadline,
+                "the window stayed in direct scanout with a menu open ({direct_frames} direct frames, counts {:?})",
+                store.borrow().counts()
+            );
+            continue;
+        }
+        if let Some(shown) = frame(&mut fx, &mut pictures) {
+            let menu = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if menu == [180, 120, 40, 255] {
+                assert_eq!(
+                    read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8),
+                    [0, 0, 255, 255],
+                    "the window under the menu"
+                );
+                break;
+            }
+            seen = Some(menu);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu was never composed over the window (last {seen:?}, counts {:?})",
+            store.borrow().counts()
+        );
+    }
+    // The menu closes; the next buffer may be shown directly again.
+    fx.clients[i].client.destroy_popup();
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let mut again = gbm
+        .create_buffer_object::<()>(
+            ROOT.0,
+            ROOT.1,
+            gbm::Format::Xrgb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer");
+    fill_dmabuf(&mut again, ROOT, [0, 255, 0, 255]);
+    let again_fd = again.fd().expect("fd");
+    let _again_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_with_frame(
+            &qh,
+            again_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            again.stride(),
+            XRGB,
+            u64::from(again.modifier()),
+        )
+        .expect("dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while store.borrow().gpu_waiting(window).is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "after the menu closed, the next buffer never waited as a single surface (counts {:?})",
+            store.borrow().counts()
+        );
+        fx.step();
+    }
+    assert!(
+        pictures.scanout(surface, ROOT).is_some(),
+        "with the menu gone the window is shown directly again"
+    );
+}
