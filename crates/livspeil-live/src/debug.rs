@@ -884,12 +884,18 @@ fn coverage_state(
         return (CoverageState::Uncovered, None, None);
     }
 
-    let mut xs = Vec::with_capacity(relevant.len() * 2 + 2);
-    let mut ys = Vec::with_capacity(relevant.len() * 2 + 2);
+    let mut xs = Vec::with_capacity((relevant.len() + relevant_uncertain.len()) * 2 + 2);
+    let mut ys = Vec::with_capacity((relevant.len() + relevant_uncertain.len()) * 2 + 2);
     xs.extend([bounds.x, bounds.right()]);
     ys.extend([bounds.y, bounds.bottom()]);
     for cover in &relevant {
         if let Some(intersection) = cover.rect.intersection(&bounds) {
+            xs.extend([intersection.x, intersection.right()]);
+            ys.extend([intersection.y, intersection.bottom()]);
+        }
+    }
+    for candidate in &relevant_uncertain {
+        if let Some(intersection) = candidate.rect.intersection(&bounds) {
             xs.extend([intersection.x, intersection.right()]);
             ys.extend([intersection.y, intersection.bottom()]);
         }
@@ -1871,6 +1877,38 @@ mod tests {
         let evidence = evidence.first().expect("surface evidence");
         assert_eq!(evidence.coverage, CoverageState::Unknown);
         assert_eq!(evidence.covered_by, None);
+        assert_eq!(evidence.coverage_uncertain_by, Some(1));
+
+        let offset_uncertain = Scene {
+            commands: vec![
+                PaintCmd::Surface(SurfaceRun {
+                    element: ElementId::ROOT,
+                    rect: UiRect::new(0.0, 0.0, 10.0, 10.0),
+                    radii: Corners::default(),
+                    surface: SurfaceId(9),
+                    placeholder: Color::TRANSPARENT,
+                }),
+                PaintCmd::Quad(Quad {
+                    element: ElementId::ROOT,
+                    rect: UiRect::new(2.0, 2.0, 2.0, 2.0),
+                    radii: Corners::all(0.5),
+                    fill: Some(livspeil_ui_core::Fill::Solid(Color::BLACK)),
+                    border: None,
+                    shadow: None,
+                    material: None,
+                }),
+            ],
+        };
+        let evidence = trace_scene_with_output(
+            &offset_uncertain,
+            &Damage::Full,
+            Some(&physical),
+            1.0,
+            (100, 100),
+            &opaque,
+        );
+        let evidence = evidence.first().expect("offset uncertain evidence");
+        assert_eq!(evidence.coverage, CoverageState::Unknown);
         assert_eq!(evidence.coverage_uncertain_by, Some(1));
     }
 
