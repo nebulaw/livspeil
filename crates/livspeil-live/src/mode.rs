@@ -90,28 +90,38 @@ pub fn stage(mode: Mode, viewport: Size) -> Stage {
 }
 
 /// The mode view's handle for hosts: what they report to the Debug mode
-/// (the Wayland server's pictures), asked only while it is open.
+/// (the pictures, the Floor), each under its title, asked only while the
+/// mode is open.
 #[derive(Clone, Default)]
 pub struct Modes {
-    host: Rc<RefCell<Option<Rc<dyn Inspect>>>>,
+    sources: Rc<RefCell<Vec<Source>>>,
 }
+
+/// A report shown in the Debug mode, under its title.
+type Source = (&'static str, Rc<dyn Inspect>);
 
 impl std::fmt::Debug for Modes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Modes")
-            .field("host", &self.host.borrow().is_some())
+            .field("sources", &self.sources.borrow().len())
             .finish()
     }
 }
 
 impl Modes {
-    /// Report `host` in the Debug mode from now on.
-    pub fn set_host(&self, host: Rc<dyn Inspect>) {
-        *self.host.borrow_mut() = Some(host);
+    /// Report `source` in the Debug mode under `title` from now on, after
+    /// the sources added before.
+    pub fn add(&self, title: &'static str, source: Rc<dyn Inspect>) {
+        self.sources.borrow_mut().push((title, source));
     }
 
-    fn host(&self) -> Option<Inspection> {
-        self.host.borrow().as_ref().map(|h| Inspection::of(&**h))
+    /// Each source's inspection, asked now.
+    fn inspect(&self) -> Vec<(&'static str, Inspection)> {
+        self.sources
+            .borrow()
+            .iter()
+            .map(|(title, source)| (*title, Inspection::of(&**source)))
+            .collect()
     }
 }
 
@@ -208,12 +218,12 @@ impl Render for ModeView {
             let open = stage(Mode::Debug, viewport);
             let live = self.live.read(cx);
             let desktop = Inspection::of(live.desktop());
-            let host = self.modes.host();
+            let sources = self.modes.inspect();
             if let Some(top) = open.top {
                 root = root.child(top_panel(top, live, viewport, cx.scale_factor(), &theme));
             }
             if let Some(side) = open.side {
-                root = root.child(side_panel(side, &desktop, host.as_ref(), &theme));
+                root = root.child(side_panel(side, &desktop, &sources, &theme));
             }
         }
         root.child(
@@ -268,7 +278,7 @@ fn top_panel(rect: Rect, live: &Live, viewport: Size, scale: f32, theme: &Theme)
 fn side_panel(
     rect: Rect,
     desktop: &Inspection,
-    host: Option<&Inspection>,
+    sources: &[(&'static str, Inspection)],
     theme: &Theme,
 ) -> Element {
     let mut panel = div()
@@ -281,10 +291,10 @@ fn side_panel(
         .clip()
         .child(heading("Desktop", theme))
         .children(rows(desktop, theme));
-    if let Some(host) = host {
+    for (title, inspection) in sources {
         panel = panel
-            .child(heading("Pictures", theme))
-            .children(rows(host, theme));
+            .child(heading(title, theme))
+            .children(rows(inspection, theme));
     }
     panel
 }

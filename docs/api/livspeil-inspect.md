@@ -26,7 +26,9 @@ pub const MAX_TEXT: usize = 200;
 /// What a row is about, so the Debug mode can select and outline it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Subject {
-    /// A window (a desk surface, by its id).
+    /// A desk surface (a window as Desk lays it out, Live's own or a client's), by its handle's bits.
+    Surface(u64),
+    /// A client's window as the Floor knows it, by its Floor window id.
     Window(u64),
     /// One part of a window's surface tree (the root, a subsurface or a popup), by the window and the part.
     Part {

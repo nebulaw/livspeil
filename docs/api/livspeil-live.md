@@ -242,6 +242,15 @@ impl Blank {
 // impl Client
 ```
 
+## `floor_report`
+
+```rust
+/// The Debug mode's handle on the Floor: asking it asks the Floor (once in flight) and shows its latest answer.
+#[derive(Debug, Clone)]
+pub struct FloorReport { /* private fields */ }
+// impl Inspect
+```
+
 ## `launcher`
 
 ```rust
@@ -448,12 +457,12 @@ pub struct Stage {
 /// The geometry of `mode` on a screen of `viewport`: the one place it is decided.
 pub fn stage(mode: Mode, viewport: Size) -> Stage;
 
-/// The mode view's handle for hosts: what they report to the Debug mode (the Wayland server's pictures), asked only while it is open.
+/// The mode view's handle for hosts: what they report to the Debug mode (the pictures, the Floor), each under its title, asked only while the mode is open.
 #[derive(Clone, Default)]
 pub struct Modes { /* private fields */ }
 impl Modes {
-    /// Report `host` in the Debug mode from now on.
-    pub fn set_host(&self, host: Rc<dyn Inspect>);
+    /// Report `source` in the Debug mode under `title` from now on, after the sources added before.
+    pub fn add(&self, title: &'static str, source: Rc<dyn Inspect>);
 }
 // impl Debug
 ```
@@ -625,6 +634,8 @@ impl Nested {
     pub fn sender(&self) -> FloorSender;
     /// Where pictures wait for the host; give it [`Pictures`] over it.
     pub fn pictures(&self) -> Pictures;
+    /// The Floor's report for the Debug mode.
+    pub fn floor_report(&self) -> FloorReport;
     /// The pictures waiting, to read.
     pub fn store(&self) -> Rc<RefCell<Store>>;
     /// Whether the Floor stopped.

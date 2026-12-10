@@ -1186,6 +1186,8 @@ pub enum FromFloor {
     Disconnected(ClientKey),
     /// The server stopped and will send nothing more.
     Stopped(String),
+    /// What the server holds, answering [`ToFloor::Inspect`] (the Debug mode): bounded by `livspeil_inspect`'s limits, client text escaped.
+    Inspection(livspeil_inspect::Inspection),
 }
 
 /// A GPU buffer committed by a window.
@@ -1353,6 +1355,8 @@ pub enum ToFloor {
     },
     /// Live drew a frame showing this window with no new frame of it: the frame callbacks no frame captured are done (a Wayland repaint), so its client may draw again.
     Repainted(WindowId),
+    /// Report what the server holds: answered with [`FromFloor::Inspection`] at once.
+    Inspect,
     /// Live showed a complete surface-tree frame.
     SurfaceFrameDone {
         /// The window.

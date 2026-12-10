@@ -63,7 +63,7 @@ fn inspect_surface(s: &Surface, out: &mut Inspector<'_>) {
     out.section(
         &s.id().to_string(),
         name,
-        Some(Subject::Window(s.id().bits())),
+        Some(Subject::Surface(s.id().bits())),
         |out| {
             out.row("title", s.title())
                 .row("app id", s.app_id())
@@ -105,7 +105,7 @@ mod tests {
         };
         let inspection = Inspection::of(&desktop);
         let about: Vec<(String, String)> = inspection
-            .about(Subject::Window(id.bits()))
+            .about(Subject::Surface(id.bits()))
             .map(|r| (r.label.clone(), r.value.clone()))
             .collect();
         assert_eq!(about[0].1, "org.example.notes");
