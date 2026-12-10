@@ -5,8 +5,8 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Livspeil desktop layers (v0)
 
-Status: **draft for the owner's review** (2026-12-11). Nothing here is
-decided until it is recorded as a numbered decision. It outlines the
+Status: **accepted** (2026-12-11, D95), with the questions of section 7
+still open. Not built yet. It outlines the
 desktop's layers, what each is for, what it can do and how they fit, so
 that modes (Debug now, Dream later), docked bars, popups and the
 debugging suite (A28) are built on one structure instead of each adding
