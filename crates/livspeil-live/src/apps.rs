@@ -371,9 +371,81 @@ pub fn scan(dirs: &[PathBuf], installed: impl Fn(&str) -> bool) -> Vec<AppEntry>
 /// with this process's environment.
 #[must_use]
 pub fn installed() -> Vec<AppEntry> {
-    let dirs = data_dirs(|k| std::env::var(k).ok());
-    let path = std::env::var_os("PATH");
-    scan(&dirs, |program| on_path(program, path.as_deref()))
+    Installed::from_env().scan()
+}
+
+/// The installed apps, read again when they change: an app installed or
+/// removed while the session runs adds or removes its `.desktop` file,
+/// which changes its folder's modification time.
+#[derive(Debug)]
+pub struct Installed {
+    dirs: Vec<PathBuf>,
+    path: Option<std::ffi::OsString>,
+    /// The folders' modification times when the apps were last read.
+    stamp: Vec<Option<std::time::SystemTime>>,
+}
+
+/// How many subfolders of an `applications` folder are watched (walked
+/// ones are bounded the same way).
+const MAX_WATCHED_SUBDIRS: usize = 64;
+
+impl Installed {
+    /// The folders of [`data_dirs`] and the `PATH` of this process's
+    /// environment, not read yet.
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self::new(
+            data_dirs(|k| std::env::var(k).ok()),
+            std::env::var_os("PATH"),
+        )
+    }
+
+    /// The apps in `dirs` (see [`data_dirs`]) whose `TryExec` is on `path`,
+    /// not read yet.
+    #[must_use]
+    pub fn new(dirs: Vec<PathBuf>, path: Option<std::ffi::OsString>) -> Self {
+        Installed {
+            dirs,
+            path,
+            stamp: Vec::new(),
+        }
+    }
+
+    /// Read the apps now, and remember the folders' times.
+    #[must_use]
+    pub fn scan(&mut self) -> Vec<AppEntry> {
+        self.stamp = stamp(&self.dirs);
+        let path = self.path.clone();
+        scan(&self.dirs, |program| on_path(program, path.as_deref()))
+    }
+
+    /// The apps, if a folder changed since they were last read (or they
+    /// never were): a few `stat` calls when nothing did.
+    pub fn changed(&mut self) -> Option<Vec<AppEntry>> {
+        (self.stamp.is_empty() || stamp(&self.dirs) != self.stamp).then(|| self.scan())
+    }
+}
+
+/// The modification times of `dirs` and of their subfolders (missing ones
+/// are `None`, so a folder made later is a change).
+fn stamp(dirs: &[PathBuf]) -> Vec<Option<std::time::SystemTime>> {
+    let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let mut out = Vec::with_capacity(dirs.len());
+    for dir in dirs {
+        out.push(mtime(dir));
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let mut subdirs: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path())
+            .collect();
+        subdirs.sort();
+        subdirs.truncate(MAX_WATCHED_SUBDIRS);
+        out.extend(subdirs.iter().map(|d| mtime(d)));
+    }
+    out
 }
 
 /// Collect the `.desktop` files under `dir` with their ids (`prefix` is
@@ -471,6 +543,29 @@ mod tests {
 
     fn entry(body: &str) -> String {
         format!("[Desktop Entry]\nType=Application\n{body}")
+    }
+
+    #[test]
+    fn an_app_installed_later_is_read_when_its_folder_changes() {
+        let home = tempfile::tempdir().expect("temp dir");
+        let dir = home.path().join("applications");
+        std::fs::create_dir_all(&dir).expect("folder");
+        std::fs::write(dir.join("foot.desktop"), entry("Name=Foot\nExec=foot\n")).expect("write");
+        let mut installed = Installed::new(vec![dir.clone()], None);
+        let first = installed.scan();
+        assert_eq!(first.len(), 1);
+        assert!(installed.changed().is_none(), "nothing changed");
+        std::fs::write(
+            dir.join("spotify.desktop"),
+            entry("Name=Spotify\nExec=spotify\n"),
+        )
+        .expect("write");
+        let now = installed.changed().expect("the new app is read");
+        assert_eq!(
+            now.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            ["Foot", "Spotify"]
+        );
+        assert!(installed.changed().is_none());
     }
 
     #[test]

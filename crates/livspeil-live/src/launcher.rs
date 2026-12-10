@@ -329,6 +329,8 @@ fn toml_escape(s: &str) -> String {
 #[derive(Default)]
 struct Catalog {
     apps: Vec<AppEntry>,
+    /// Where the apps come from, read again when it changes.
+    installed: Option<crate::apps::Installed>,
     recents: Recents,
     hook: Option<LaunchHook>,
     /// The apps last offered, as indices into `apps`, in order.
@@ -406,6 +408,16 @@ impl Launcher {
         c.shown.clear();
     }
 
+    /// Offer the apps `installed` finds now, and read them again whenever
+    /// the launcher opens after an app was installed or removed.
+    pub fn watch_installed(self, app: &App, mut installed: crate::apps::Installed) {
+        let apps = installed.scan();
+        let mut c = self.state.read(app).catalog.borrow_mut();
+        c.apps = apps;
+        c.shown.clear();
+        c.installed = Some(installed);
+    }
+
     /// Put the apps launched last first, and remember launches there.
     pub fn set_recents(self, app: &App, recents: Recents) {
         self.state.read(app).catalog.borrow_mut().recents = recents;
@@ -425,6 +437,17 @@ impl Launcher {
 
     /// Open it with an empty query and the keyboard in it.
     pub fn open(self, app: &mut App) {
+        {
+            let mut c = self.state.read(app).catalog.borrow_mut();
+            if let Some(apps) = c
+                .installed
+                .as_mut()
+                .and_then(crate::apps::Installed::changed)
+            {
+                c.apps = apps;
+                c.shown.clear();
+            }
+        }
         let hooked = self.state.read(app).catalog.borrow().hook.is_some();
         self.picker
             .set_note(app, if hooked { "" } else { NOT_HERE });

@@ -142,6 +142,20 @@ pub fn scan(dirs: &[PathBuf], installed: impl Fn(&str) -> bool) -> Vec<AppEntry>
 /// The apps installed for this user, from the folders of [`data_dirs`] with this process's environment.
 pub fn installed() -> Vec<AppEntry>;
 
+/// The installed apps, read again when they change: an app installed or removed while the session runs adds or removes its `.desktop` file, which changes its folder's modification time.
+#[derive(Debug)]
+pub struct Installed { /* private fields */ }
+impl Installed {
+    /// The folders of [`data_dirs`] and the `PATH` of this process's environment, not read yet.
+    pub fn from_env() -> Self;
+    /// The apps in `dirs` (see [`data_dirs`]) whose `TryExec` is on `path`, not read yet.
+    pub fn new(dirs: Vec<PathBuf>, path: Option<std::ffi::OsString>) -> Self;
+    /// Read the apps now, and remember the folders' times.
+    pub fn scan(&mut self) -> Vec<AppEntry>;
+    /// The apps, if a folder changed since they were last read (or they never were): a few `stat` calls when nothing did.
+    pub fn changed(&mut self) -> Option<Vec<AppEntry>>;
+}
+
 /// Whether `program` is installed: a path to an executable file, or the name of one in a folder of `path` (`$PATH`).
 pub fn on_path(program: &str, path: Option<&std::ffi::OsStr>) -> bool;
 ```
@@ -264,6 +278,8 @@ pub struct Launcher { /* private fields */ }
 impl Launcher {
     /// Offer `apps` (see [`crate::apps::installed`]).
     pub fn set_apps(self, app: &App, apps: Vec<AppEntry>);
+    /// Offer the apps `installed` finds now, and read them again whenever the launcher opens after an app was installed or removed.
+    pub fn watch_installed(self, app: &App, mut installed: crate::apps::Installed);
     /// Put the apps launched last first, and remember launches there.
     pub fn set_recents(self, app: &App, recents: Recents);
     /// The apps launched last, most recent first.
