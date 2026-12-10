@@ -488,10 +488,10 @@ impl ServerState {
             // Live's tree copy of the root is older than this content.
             w.content.tree_presented = false;
         }
-        // A picture's frame owns the callbacks committed with it, as a
-        // tree's does; a resend under the same generation adds to them.
-        // (GPU roots are still answered by Live's idle repaint.)
-        if matches!(content, SurfaceContent::Picture(_))
+        // A root frame owns the callbacks committed with it, as a tree's
+        // does; a resend under the same generation adds to them. Live gives
+        // a GPU root's frame back (as `Keep`) once it shows the buffer.
+        if !matches!(content, SurfaceContent::Keep)
             && let Some(surface) = self
                 .windows
                 .iter()

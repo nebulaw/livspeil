@@ -106,18 +106,22 @@ impl SurfaceSource for Pictures {
             Some(frame) => self.consume_frame(window, frame, facts),
             None => Consumed::default(),
         };
+        let composed_layout = facts.root_layout.filter(|_| consumed.composed_frame);
         if consumed.composed_frame {
             // Only a tree that composed replaces the source shown so far: a
             // failed one keeps the last good picture on screen.
             self.retire_standalone(window);
             self.resend_pending.remove(&window);
         }
-        self.show_root_content(window, consumed.picture, consumed.control, frame_returned);
-        if consumed.composed_frame {
-            self.note_rendered(window, facts);
+        // A root shown alone was laid out by its own content (an upload, or
+        // the GPU buffer's crop), not by a composition's layout.
+        let root_layout = facts.root_layout.filter(|_| consumed.alone.is_none());
+        self.show_root_content(window, consumed, frame_returned);
+        if let Some(layout) = composed_layout {
+            self.note_rendered(window, facts.root, layout);
         }
         self.refresh_resident_storage();
-        self.current_texture(window, facts.root_layout)
+        self.current_texture(window, root_layout)
     }
 
     fn end_frame(&mut self) {
@@ -151,6 +155,9 @@ struct Consumed {
     composed_frame: bool,
     /// A keep-only frame, returned after the root content is settled.
     control: Option<SurfaceFrame>,
+    /// A root-only frame with new content, shown alone (uploaded, or the
+    /// GPU buffer shown as it is) and then given back.
+    alone: Option<SurfaceFrame>,
 }
 
 impl Pictures {
@@ -210,6 +217,15 @@ impl Pictures {
                 ..Consumed::default()
             };
         }
+        if frame
+            .alone()
+            .is_some_and(|root| !matches!(root.content, SurfaceContent::Keep))
+        {
+            return Consumed {
+                alone: Some(frame),
+                ..Consumed::default()
+            };
+        }
         if self.gpu.is_some() || self.frame_requires_gpu(window, &frame) {
             return Consumed {
                 composed_frame: self.compose_frame_on_gpu(window, frame),
@@ -221,7 +237,7 @@ impl Pictures {
         Consumed {
             composed_frame: picture.is_some(),
             picture,
-            control: None,
+            ..Consumed::default()
         }
     }
 
@@ -282,64 +298,68 @@ impl Pictures {
         }
     }
 
-    /// Show the root content waiting for `window` (a picture or a GPU
-    /// buffer shown alone, or the CPU compositor's `composed` picture), and
-    /// give back what this host frame is done with.
-    fn show_root_content(
-        &mut self,
-        window: WindowId,
-        composed: Option<Picture>,
-        control: Option<SurfaceFrame>,
-        frame_returned: bool,
-    ) {
-        let (fresh, gpu) = {
-            let mut store = self.store.borrow_mut();
-            let fresh = composed.is_none().then(|| store.take(window)).flatten();
-            (fresh, store.take_gpu(window))
-        };
-        if fresh.is_some() || gpu.is_some() {
+    /// Show what consuming `window`'s frame produced: a root shown alone
+    /// (its picture uploaded, or its GPU buffer shown as it is) or the CPU
+    /// compositor's picture, and give back what this host frame is done
+    /// with. A host frame that took no frame still answers the window's
+    /// callbacks (an idle repaint).
+    fn show_root_content(&mut self, window: WindowId, consumed: Consumed, frame_returned: bool) {
+        if let Some(mut frame) = consumed.alone {
             // New root content shown alone replaces the tree's parts; the
             // Floor sends the root again with the next tree frame.
             self.clear_surface_cache(window);
-        }
-        if let Some(buffer) = &gpu {
-            self.show_gpu(window, buffer);
-        }
-        if let Some(picture) = composed.as_ref().or(fresh.as_ref()) {
-            self.upload(window, picture);
-            if self.textures.contains_key(&window) {
-                self.rendered_sizes.insert(window, picture.logical);
-                // The Floor cropped this picture; Live applied no crop.
-                self.rendered_layouts.remove(&window);
+            if let Some(part) = frame.parts.first_mut() {
+                match std::mem::replace(&mut part.content, SurfaceContent::Keep) {
+                    SurfaceContent::Buffer(buffer) => {
+                        // The showing holds the buffer; the frame goes
+                        // back without it.
+                        self.show_gpu(window, &buffer);
+                    }
+                    SurfaceContent::Picture(picture) => {
+                        self.show_picture(window, &picture);
+                        part.content = SurfaceContent::Picture(picture);
+                    }
+                    SurfaceContent::Keep => {}
+                }
             }
-            let shown = self.store.borrow_mut().showing.remove(&window);
-            if let Some((id, commit)) = shown {
-                self.release_after_gpu(id, commit);
-            }
-        }
-        if let Some(frame) = control {
             self.store.borrow().shown_frame(window, frame);
         }
-        // A picture taken goes back exactly once, whatever else this frame
-        // returned: it is the Floor's lease, and its frame callbacks are
-        // answered with it. Without one, a host frame that returned no
-        // frame still answers the window's callbacks.
-        if fresh.is_some() || (composed.is_none() && !frame_returned) {
-            self.store.borrow().shown(window, fresh);
+        if let Some(picture) = &consumed.picture {
+            self.show_picture(window, picture);
+        }
+        if let Some(frame) = consumed.control {
+            self.store.borrow().shown_frame(window, frame);
+        }
+        if consumed.picture.is_none() && !frame_returned {
+            self.store.borrow().shown(window, None);
+        }
+    }
+
+    /// Upload `picture` as `window`'s texture; a GPU buffer it showed
+    /// before goes back.
+    fn show_picture(&mut self, window: WindowId, picture: &Picture) {
+        self.upload(window, picture);
+        if self.textures.contains_key(&window) {
+            self.rendered_sizes.insert(window, picture.logical);
+            // The Floor cropped this picture; Live applied no crop.
+            self.rendered_layouts.remove(&window);
+        }
+        let shown = self.store.borrow_mut().showing.remove(&window);
+        if let Some((id, commit)) = shown {
+            self.release_after_gpu(id, commit);
         }
     }
 
     /// A tree composed: its root's size and, for a GPU root, the crop Live
     /// applied are what the window's texture now shows.
-    fn note_rendered(&mut self, window: WindowId, facts: FrameFacts) {
-        let Some(layout) = facts.root_layout else {
-            return;
-        };
+    fn note_rendered(
+        &mut self,
+        window: WindowId,
+        root: Option<SurfacePartId>,
+        layout: SurfaceLayout,
+    ) {
         self.rendered_sizes.insert(window, layout.logical);
-        if facts
-            .root
-            .is_some_and(|root| self.root_is_gpu_backed(window, root))
-        {
+        if root.is_some_and(|root| self.root_is_gpu_backed(window, root)) {
             self.rendered_layouts.insert(window, layout);
         } else {
             self.rendered_layouts.remove(&window);

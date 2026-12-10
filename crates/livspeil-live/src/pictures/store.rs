@@ -13,13 +13,11 @@ impl Store {
             ready_gate: None,
             counts: Counts::default(),
             released: Arc::new(AtomicU64::new(0)),
-            fresh: HashMap::new(),
             known: HashSet::new(),
             generations: HashMap::new(),
             gone: Vec::new(),
             sizes: HashMap::new(),
             surfaces: HashMap::new(),
-            gpu: HashMap::new(),
             frames: HashMap::new(),
             tree_windows: HashSet::new(),
             frame_parts: HashMap::new(),
@@ -32,41 +30,6 @@ impl Store {
         }
     }
 
-    /// Keep GPU `buffer` to show in `window` (its plane until it is
-    /// imported). A buffer it replaces before any frame drew it goes back
-    /// to its client at once. Returns whether the logical size changed.
-    pub(crate) fn set_gpu(
-        &mut self,
-        window: WindowId,
-        generation: u64,
-        mut buffer: GpuBuffer,
-    ) -> bool {
-        self.return_pending_frame(window);
-        self.known.insert(window);
-        self.generations.insert(window, generation);
-        self.counts.gpu_buffers += 1;
-        if let Some(planes) = buffer.planes.take() {
-            self.counts.gpu_planes = self
-                .counts
-                .gpu_planes
-                .saturating_add(u64::try_from(planes.len()).unwrap_or(u64::MAX));
-            self.planes.insert(buffer.id, planes);
-        }
-        if let Some(picture) = self.fresh.remove(&window) {
-            // A shared-memory picture not drawn: it goes back unused.
-            self.shown(window, Some(picture));
-        }
-        let size = buffer.logical;
-        let id = buffer.id;
-        if let Some(older) = self.gpu.insert(window, buffer)
-            && older.id != id
-        {
-            // (The same buffer committed again holds it for both.)
-            self.let_go(window, &older);
-        }
-        self.sizes.insert(window, size) != Some(size)
-    }
-
     /// GPU `buffer`, waiting for `window`, will not be drawn: give its
     /// commit back, or, when the window shows the same buffer, let that
     /// showing hold it for this commit too (given back together).
@@ -77,9 +40,53 @@ impl Store {
         }
     }
 
-    /// Take the GPU buffer waiting for `window`.
-    pub(crate) fn take_gpu(&mut self, window: WindowId) -> Option<GpuBuffer> {
-        self.gpu.remove(&window)
+    /// The GPU buffer of the root-only frame waiting for `window`, if one
+    /// does: the window shows it alone.
+    pub(crate) fn pending_root_buffer(&self, window: WindowId) -> Option<&GpuBuffer> {
+        match &self.frames.get(&window)?.alone()?.content {
+            SurfaceContent::Buffer(buffer) => Some(buffer),
+            _ => None,
+        }
+    }
+
+    /// Take the GPU buffer of the root-only frame waiting for `window`,
+    /// and the frame, with `Keep` in its place, to give back once shown.
+    pub(crate) fn take_root_buffer(
+        &mut self,
+        window: WindowId,
+    ) -> Option<(GpuBuffer, SurfaceFrame)> {
+        self.pending_root_buffer(window)?;
+        let mut frame = self.frames.remove(&window)?;
+        let part = frame.parts.first_mut()?;
+        match std::mem::replace(&mut part.content, SurfaceContent::Keep) {
+            SurfaceContent::Buffer(buffer) => Some((buffer, frame)),
+            _ => None,
+        }
+    }
+
+    /// Give `frame`, which Live will not show, back to the Floor with its
+    /// leases. A GPU root shown alone, and any buffer the window shows as
+    /// it is, goes back through [`Store::let_go`] (a showing of the same
+    /// buffer holds it, others are released in GPU order); the frame
+    /// carries `Keep` in its place, so the Floor never releases a buffer
+    /// Live still samples.
+    pub(crate) fn give_back(&mut self, window: WindowId, mut frame: SurfaceFrame) {
+        let shown = self.showing.get(&window).map(|&(id, _)| id);
+        let alone = frame.is_root_only();
+        for part in &mut frame.parts {
+            let SurfaceContent::Buffer(buffer) = &part.content else {
+                continue;
+            };
+            if !alone && Some(buffer.id) != shown {
+                continue;
+            }
+            if let SurfaceContent::Buffer(buffer) =
+                std::mem::replace(&mut part.content, SurfaceContent::Keep)
+            {
+                self.let_go(window, &buffer);
+            }
+        }
+        self.send(ToFloor::SurfaceFrameDone { window, frame });
     }
 
     /// Return all content waiting at the Floor/Live boundary without
@@ -93,14 +100,7 @@ impl Store {
                     self.planes.remove(&buffer.id);
                 }
             }
-            self.send(ToFloor::SurfaceFrameDone { window, frame });
-        }
-        if let Some(picture) = self.fresh.remove(&window) {
-            self.shown(window, Some(picture));
-        }
-        if let Some(buffer) = self.gpu.remove(&window) {
-            self.planes.remove(&buffer.id);
-            self.let_go(window, &buffer);
+            self.give_back(window, frame);
         }
     }
 
@@ -108,13 +108,7 @@ impl Store {
     /// paused. Retained compositor textures remain valid and are refreshed by
     /// `resend_all` after resume.
     pub(crate) fn discard_all_pending(&mut self) {
-        let mut windows: Vec<_> = self
-            .fresh
-            .keys()
-            .chain(self.gpu.keys())
-            .chain(self.frames.keys())
-            .copied()
-            .collect();
+        let mut windows: Vec<_> = self.frames.keys().copied().collect();
         windows.sort_unstable();
         windows.dedup();
         for window in windows {
@@ -125,7 +119,7 @@ impl Store {
     /// The number of the GPU buffer waiting for `window`, if one is.
     #[must_use]
     pub fn gpu_waiting(&self, window: WindowId) -> Option<u64> {
-        self.gpu.get(&window).map(|b| b.id)
+        self.pending_root_buffer(window).map(|b| b.id)
     }
 
     /// The GPU buffer `window` shows as it is, if it does (not a copy).
@@ -218,27 +212,11 @@ impl Store {
         }
     }
 
-    /// Keep `picture` for `window`. Returns whether its logical size
-    /// changed.
-    pub(crate) fn set(&mut self, window: WindowId, generation: u64, mut picture: Picture) -> bool {
-        self.return_pending_frame(window);
-        self.known.insert(window);
-        self.generations.insert(window, generation);
-        self.counts.pictures += 1;
-        let size = picture.logical;
-        if let Some(older) = self.fresh.remove(&window) {
-            // Not drawn yet: what it changed is still to upload.
-            picture.changed = picture.changed.union(older.changed);
-        }
-        if let Some(buffer) = self.gpu.remove(&window) {
-            self.let_go(window, &buffer);
-        }
-        self.fresh.insert(window, picture);
-        self.sizes.insert(window, size) != Some(size)
-    }
-
-    /// Keep a complete surface-tree frame and report changes to its logical
-    /// root size, just as the single-picture and single-buffer paths do.
+    /// Keep `frame` for `window`, of any shape: at most one frame waits
+    /// per window. A frame it supersedes goes back at once with its
+    /// leases ([`Store::give_back`]), except the content a `Keep` part of
+    /// the newer frame still needs, which moves into it. Returns whether
+    /// the window's logical size changed.
     pub(crate) fn set_frame(&mut self, window: WindowId, mut frame: SurfaceFrame) -> bool {
         if let Err(error) = frame.validate() {
             tracing::warn!(
@@ -250,74 +228,45 @@ impl Store {
             self.send(ToFloor::SurfaceFrameDone { window, frame });
             return false;
         }
-        let keep_only = frame.is_root_only()
-            && matches!(
-                frame.parts.first().map(|part| &part.content),
-                Some(SurfaceContent::Keep)
-            );
-        if keep_only {
-            self.generations.insert(window, frame.generation);
-            let layout = frame.parts[0].layout;
+        self.known.insert(window);
+        self.generations.insert(window, frame.generation);
+        if frame.is_root_only() {
             self.tree_windows.remove(&window);
             self.frame_parts.remove(&window);
             self.frame_layouts.remove(&window);
-            self.return_pending_frame(window);
-            self.known.insert(window);
-            let resized = self.sizes.insert(window, layout.logical) != Some(layout.logical);
-            if let Some(picture) = self.fresh.get_mut(&window) {
-                picture.logical = layout.logical;
-                picture.opaque = layout.opaque;
-            }
-            if let Some(buffer) = self.gpu.get_mut(&window) {
-                buffer.crop = layout.crop;
-                buffer.logical = layout.logical;
-                buffer.opaque = layout.opaque;
-            }
-            self.frames.insert(window, frame);
-            return resized;
-        }
-        if !frame.is_root_only() {
-            self.known.insert(window);
-            self.generations.insert(window, frame.generation);
+        } else {
             self.tree_windows.insert(window);
-            let resized = match frame.parts.iter().find(|part| part.id == frame.root) {
-                Some(part) => match &part.content {
-                    SurfaceContent::Picture(picture) => {
-                        self.sizes.insert(window, picture.logical) != Some(picture.logical)
-                    }
-                    SurfaceContent::Buffer(buffer) => {
-                        self.sizes.insert(window, buffer.logical) != Some(buffer.logical)
-                    }
-                    SurfaceContent::Keep => {
-                        self.sizes.insert(window, part.layout.logical) != Some(part.layout.logical)
-                    }
-                },
-                None => false,
-            };
-            self.stash_frame_planes(&mut frame);
-            if let Some(mut previous) = self.frames.remove(&window) {
-                preserve_frame_dependencies(&mut previous, &mut frame);
-                self.send(ToFloor::SurfaceFrameDone {
-                    window,
-                    frame: previous,
-                });
-            }
-            self.frames.insert(window, frame);
-            return resized;
         }
-        self.tree_windows.remove(&window);
-        self.frame_parts.remove(&window);
-        self.frame_layouts.remove(&window);
-        self.return_pending_frame(window);
-        let generation = frame.generation;
-        let Some(part) = frame.parts.into_iter().next() else {
-            return false;
+        let logical = match frame.parts.iter().find(|part| part.id == frame.root) {
+            Some(part) => match &part.content {
+                SurfaceContent::Picture(picture) => {
+                    self.counts.pictures += u64::from(frame.is_root_only());
+                    Some(picture.logical)
+                }
+                SurfaceContent::Buffer(buffer) => {
+                    self.counts.gpu_buffers += u64::from(frame.is_root_only());
+                    Some(buffer.logical)
+                }
+                SurfaceContent::Keep => Some(part.layout.logical),
+            },
+            None => None,
         };
-        match part.content {
-            SurfaceContent::Keep => false,
-            SurfaceContent::Picture(picture) => self.set(window, generation, picture),
-            SurfaceContent::Buffer(buffer) => self.set_gpu(window, generation, buffer),
+        self.stash_frame_planes(&mut frame);
+        let keeps_root = frame
+            .alone()
+            .is_some_and(|root| matches!(root.content, SurfaceContent::Keep));
+        if let Some(mut previous) = self.frames.remove(&window) {
+            carry_root_damage(&previous, &mut frame);
+            preserve_frame_dependencies(&mut previous, &mut frame);
+            self.give_back(window, previous);
         }
+        if keeps_root && let Some(part) = frame.alone_mut() {
+            // A root-only frame that kept content from the one it replaced
+            // shows it with its own, newer layout.
+            apply_layout(part);
+        }
+        self.frames.insert(window, frame);
+        logical.is_some_and(|logical| self.sizes.insert(window, logical) != Some(logical))
     }
 
     pub(super) fn stash_frame_planes(&mut self, frame: &mut SurfaceFrame) {
@@ -433,14 +382,10 @@ impl Store {
         self.sizes.remove(&window);
         self.generations.remove(&window);
         self.surfaces.remove(&window);
-        self.fresh.remove(&window);
         self.frame_parts.remove(&window);
         self.frame_layouts.remove(&window);
         self.tree_windows.remove(&window);
         self.return_pending_frame(window);
-        if let Some(buffer) = self.gpu.remove(&window) {
-            self.let_go(window, &buffer);
-        }
         if self.known.remove(&window) {
             self.gone.push(window);
         }
@@ -449,7 +394,10 @@ impl Store {
     /// The size of the picture waiting for `window`, if one is.
     #[must_use]
     pub fn waiting(&self, window: WindowId) -> Option<(u32, u32)> {
-        self.fresh.get(&window).map(|p| (p.width, p.height))
+        match &self.frames.get(&window)?.alone()?.content {
+            SurfaceContent::Picture(picture) => Some((picture.width, picture.height)),
+            _ => None,
+        }
     }
 
     /// Whether `window` has had a picture and is not gone.
@@ -458,9 +406,16 @@ impl Store {
         self.known.contains(&window)
     }
 
-    /// Take the picture waiting for `window`.
+    /// Take the picture of the root-only frame waiting for `window`, to
+    /// give back with [`Store::shown`]: what a host without a compositor
+    /// does (the nested tests' stand-in).
     pub fn take(&mut self, window: WindowId) -> Option<Picture> {
-        self.fresh.remove(&window)
+        self.waiting(window)?;
+        let frame = self.frames.remove(&window)?;
+        match frame.parts.into_iter().next()?.content {
+            SurfaceContent::Picture(picture) => Some(picture),
+            _ => None,
+        }
     }
 
     /// A frame showed `window`: its client may draw again. The picture
@@ -485,7 +440,10 @@ impl Store {
 
     pub(crate) fn has_surface_frame_state(&self, window: WindowId) -> bool {
         self.tree_windows.contains(&window)
-            || self.frames.contains_key(&window)
+            || self
+                .frames
+                .get(&window)
+                .is_some_and(|frame| frame.alone().is_none())
             || self.frame_parts.contains_key(&window)
     }
 
@@ -518,10 +476,7 @@ impl Store {
     /// waiting (the textures were lost).
     pub(crate) fn resend_all(&self) {
         for &window in &self.known {
-            if !self.fresh.contains_key(&window)
-                && !self.gpu.contains_key(&window)
-                && !self.frames.contains_key(&window)
-            {
+            if !self.frames.contains_key(&window) {
                 self.floor.send(ToFloor::Resend(window));
             }
         }
@@ -529,12 +484,43 @@ impl Store {
 
     pub(super) fn return_pending_frame(&mut self, window: WindowId) {
         if let Some(frame) = self.frames.remove(&window) {
-            self.send(ToFloor::SurfaceFrameDone { window, frame });
+            self.give_back(window, frame);
         }
     }
 
     pub(crate) fn take_gone(&mut self) -> Vec<WindowId> {
         std::mem::take(&mut self.gone)
+    }
+}
+
+/// A root picture replaced before it was drawn: what it changed is still
+/// to upload, so the newer picture carries that damage too.
+fn carry_root_damage(previous: &SurfaceFrame, next: &mut SurfaceFrame) {
+    let (Some(previous), Some(next)) = (previous.alone(), next.alone_mut()) else {
+        return;
+    };
+    if let (SurfaceContent::Picture(older), SurfaceContent::Picture(newer)) =
+        (&previous.content, &mut next.content)
+    {
+        newer.changed = newer.changed.union(older.changed);
+    }
+}
+
+/// Show a root part's content with the part's layout (a `Keep` frame's
+/// newer layout applied to the content it kept).
+fn apply_layout(part: &mut SurfacePart) {
+    let layout = part.layout;
+    match &mut part.content {
+        SurfaceContent::Picture(picture) => {
+            picture.logical = layout.logical;
+            picture.opaque = layout.opaque;
+        }
+        SurfaceContent::Buffer(buffer) => {
+            buffer.crop = layout.crop;
+            buffer.logical = layout.logical;
+            buffer.opaque = layout.opaque;
+        }
+        SurfaceContent::Keep => {}
     }
 }
 

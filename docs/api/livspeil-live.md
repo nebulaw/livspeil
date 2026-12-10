@@ -477,7 +477,7 @@ impl Store {
     pub fn waiting(&self, window: WindowId) -> Option<(u32, u32)>;
     /// Whether `window` has had a picture and is not gone.
     pub fn has(&self, window: WindowId) -> bool;
-    /// Take the picture waiting for `window`.
+    /// Take the picture of the root-only frame waiting for `window`, to give back with [`Store::shown`]: what a host without a compositor does (the nested tests' stand-in).
     pub fn take(&mut self, window: WindowId) -> Option<Picture>;
     /// A frame showed `window`: its client may draw again.
     pub fn shown(&self, window: WindowId, picture: Option<Picture>);

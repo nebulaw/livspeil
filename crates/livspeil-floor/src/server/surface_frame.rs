@@ -136,6 +136,26 @@ impl SurfaceFrame {
     pub fn is_root_only(&self) -> bool {
         self.parts.len() == 1 && self.parts[0].id == self.root && self.parts[0].offset == (0, 0)
     }
+
+    /// The root part of a root-only frame: a window that is one surface,
+    /// shown alone. `None` for a tree.
+    #[must_use]
+    pub fn alone(&self) -> Option<&SurfacePart> {
+        if self.is_root_only() {
+            self.parts.first()
+        } else {
+            None
+        }
+    }
+
+    /// [`SurfaceFrame::alone`], to change.
+    pub fn alone_mut(&mut self) -> Option<&mut SurfacePart> {
+        if self.is_root_only() {
+            self.parts.first_mut()
+        } else {
+            None
+        }
+    }
 }
 
 /// Validate detached content before it reaches a renderer. Floor normally
