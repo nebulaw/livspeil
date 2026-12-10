@@ -16,7 +16,7 @@ mod debug;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use livspeil_inspect::{Inspect, Inspection};
+use livspeil_inspect::{Inspect, Inspection, Subject};
 use livspeil_ui_core::{App, Element, Model, Render, Transition, View, ViewContext, div};
 use livspeil_ui_layout::{Rect, Size, Vec2};
 use livspeil_ui_theme::{Color, MotionClass};
@@ -94,6 +94,26 @@ pub fn stage(mode: Mode, viewport: Size) -> Stage {
 #[derive(Clone, Default)]
 pub struct Modes {
     sources: Rc<RefCell<Vec<Source>>>,
+    locator: Rc<RefCell<Option<Rc<dyn Locate>>>>,
+}
+
+/// Where a subject of a host's report is on the desktop, so the Debug mode
+/// can outline it: its desk surface, and a rectangle in that surface's
+/// client content (logical pixels from the content's top-left) when the
+/// subject is part of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Located {
+    /// The desk surface showing it.
+    pub surface: livspeil_desk::SurfaceId,
+    /// Where in the surface's content, if not all of it.
+    pub within: Option<livspeil_desk::Rect>,
+}
+
+/// A host that can say where its reports' subjects are (the pictures know
+/// each Floor window's desk surface and each part's place).
+pub trait Locate {
+    /// Where `subject` is, if this host knows it.
+    fn locate(&self, subject: Subject) -> Option<Located>;
 }
 
 /// A report shown in the Debug mode, under its title.
@@ -103,6 +123,7 @@ impl std::fmt::Debug for Modes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Modes")
             .field("sources", &self.sources.borrow().len())
+            .field("locator", &self.locator.borrow().is_some())
             .finish()
     }
 }
@@ -112,6 +133,16 @@ impl Modes {
     /// the sources added before.
     pub fn add(&self, title: &'static str, source: Rc<dyn Inspect>) {
         self.sources.borrow_mut().push((title, source));
+    }
+
+    /// Locate the subjects of the hosts' reports with `locator` from now
+    /// on.
+    pub fn set_locator(&self, locator: Rc<dyn Locate>) {
+        *self.locator.borrow_mut() = Some(locator);
+    }
+
+    fn locate(&self, subject: Subject) -> Option<Located> {
+        self.locator.borrow().as_ref()?.locate(subject)
     }
 
     /// The sources' titles, in order.
@@ -192,6 +223,40 @@ impl ModeView {
     }
 }
 
+impl ModeView {
+    /// Where `subject` is in the desktop's space (output coordinates), and
+    /// the radius of its corners: a desk surface's frame, or a part of its
+    /// content.
+    fn outline(&self, app: &App, subject: Subject) -> Option<(Rect, f32)> {
+        let desktop = self.live.read(app).desktop();
+        let (surface, within) = match subject {
+            Subject::Surface(bits) => (desktop.stack().find(|s| s.id().bits() == bits)?, None),
+            Subject::Workspace(_) | Subject::Client(_) => return None,
+            Subject::Window(_) | Subject::Part { .. } => {
+                let located = self.modes.locate(subject)?;
+                (desktop.surface(located.surface)?, located.within)
+            }
+        };
+        let (r, radius) = match within {
+            None => (
+                surface.rect(),
+                crate::frame::frame_radius(surface, app.theme()),
+            ),
+            Some(part) => {
+                let content = crate::live::content_rect(surface);
+                let r = livspeil_desk::Rect::new(
+                    content.x + part.x,
+                    content.y + part.y,
+                    part.width,
+                    part.height,
+                );
+                (r, 0.0)
+            }
+        };
+        Some((Rect::new(r.x, r.y, r.width, r.height), radius))
+    }
+}
+
 /// One frame of an open (or closing) mode: refresh the panels now and then,
 /// and once Live mode's desktop has grown back, drop them and stop.
 fn tick(app: &mut App, view: View<ModeView>, since: &mut f32) -> bool {
@@ -267,6 +332,20 @@ impl Render for ModeView {
                     .border(1.0 / open, edge)
                     .hit_test(false),
             );
+            // The selected subject, outlined where it is on the desktop.
+            if let Some((rect, radius)) = self.debug.selected(cx).and_then(|s| self.outline(cx, s))
+            {
+                let ring = cx.theme().colors().focus_ring;
+                desktop = desktop.child(
+                    div()
+                        .key("selection")
+                        .name("debug-selection")
+                        .absolute(rect)
+                        .rounded(radius)
+                        .border(2.0 / open, ring)
+                        .hit_test(false),
+                );
+            }
         }
         root.child(desktop)
     }

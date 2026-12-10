@@ -298,9 +298,9 @@ pub fn serve(
     mounted
         .launcher
         .set_hook(app, move |argv| gate.launch(argv));
-    mounted
-        .modes
-        .add("Pictures", Rc::new(PicturesReport::new(nested.store())));
+    let pictures = Rc::new(PicturesReport::new(nested.store()));
+    mounted.modes.add("Pictures", pictures.clone());
+    mounted.modes.set_locator(pictures);
     mounted.modes.add("Floor", Rc::new(nested.floor_report()));
     Ok((nested, children))
 }

@@ -673,4 +673,12 @@ fn a28_debug_mode() {
     f.h.advance(Duration::from_millis(1500));
     assert!(f.h.app.find("debug-side").is_some());
     f.golden("debug-mode");
+    // The window's row selected: highlighted, and the window outlined.
+    let bits = f.id("Window 1").bits();
+    let row = f.h.app.find(&format!("about:Surface({bits})")).unwrap();
+    let c = f.h.app.visual_bounds(row).unwrap().center();
+    f.h.click(c.x, c.y);
+    f.h.advance(Duration::from_millis(500));
+    assert!(f.h.app.find("debug-selection").is_some());
+    f.golden("debug-mode-selected");
 }

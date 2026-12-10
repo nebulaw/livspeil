@@ -4185,6 +4185,25 @@ fn n109_the_picture_store_reports_a_windows_parts_with_its_menu() {
             && matches!(r.subject, Some(livspeil_inspect::Subject::Part { .. }))),
         "the menu's part at its place: {rows:#?}"
     );
+    // The Debug mode outlines a selected part where the window shows it.
+    use livspeil_live::mode::Locate;
+    let menu = rows
+        .iter()
+        .find_map(|r| match r.subject {
+            Some(livspeil_inspect::Subject::Part { window, part })
+                if part != 0 && r.value.starts_with("at 30,20") =>
+            {
+                Some(livspeil_inspect::Subject::Part { window, part })
+            }
+            _ => None,
+        })
+        .expect("the menu's subject");
+    let located = report.locate(menu).expect("the menu is located");
+    assert_eq!(
+        located.within,
+        Some(livspeil_desk::Rect::new(30.0, 20.0, 80.0, 40.0)),
+        "in the window's content, where the Floor placed it"
+    );
 }
 
 /// A28d: the Debug mode's Floor report asks the Floor over the message

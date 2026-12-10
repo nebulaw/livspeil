@@ -466,8 +466,25 @@ pub struct Modes { /* private fields */ }
 impl Modes {
     /// Report `source` in the Debug mode under `title` from now on, after the sources added before.
     pub fn add(&self, title: &'static str, source: Rc<dyn Inspect>);
+    /// Locate the subjects of the hosts' reports with `locator` from now on.
+    pub fn set_locator(&self, locator: Rc<dyn Locate>);
 }
 // impl Debug
+
+/// Where a subject of a host's report is on the desktop, so the Debug mode can outline it: its desk surface, and a rectangle in that surface's client content (logical pixels from the content's top-left) when the subject is part of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Located {
+    /// The desk surface showing it.
+    pub surface: livspeil_desk::SurfaceId,
+    /// Where in the surface's content, if not all of it.
+    pub within: Option<livspeil_desk::Rect>,
+}
+
+/// A host that can say where its reports' subjects are (the pictures know each Floor window's desk surface and each part's place).
+pub trait Locate {
+    /// Where `subject` is, if this host knows it.
+    fn locate(&self, subject: Subject) -> Option<Located>;
+}
 ```
 
 ## `nested`
