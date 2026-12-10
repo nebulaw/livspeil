@@ -16,7 +16,9 @@
 //! Freeze stops the refresh, so a moment can be read; it ends when the
 //! mode closes. Save writes every report and the recent log for a bug
 //! report ([`super::save`]), the visible tab as shown when frozen; the
-//! file is written off the UI thread.
+//! file is written off the UI thread. The switches a host offers
+//! ([`super::Switches`]) are toggles in the top panel; they turn off when
+//! the mode closes.
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
@@ -28,10 +30,10 @@ use livspeil_ui_core::{
     ViewContext, div, text,
 };
 use livspeil_ui_layout::Rect;
-use livspeil_ui_widgets::{Button, Env, ScrollView, Tabs};
+use livspeil_ui_widgets::{Button, Env, ScrollView, Tabs, Toggle};
 
 use super::input::InputLog;
-use super::{Modes, Stage};
+use super::{Modes, Stage, Switch, Switches};
 use crate::Live;
 
 /// Indent per level of an inspection.
@@ -67,6 +69,38 @@ pub(super) struct DebugState {
     frozen: bool,
     /// What the last save did, for the top panel.
     saved: Option<String>,
+    /// The motion speed before Slow motion, to give back.
+    speed_before_slow: Option<f32>,
+}
+
+/// Slow motion's factor.
+const SLOW: f32 = 0.2;
+
+/// Turn `switch` on or off, and carry out the switches Live implements
+/// itself (Slow motion: the app's motion speed, given back afterwards
+/// unless the motion configuration changed meanwhile).
+fn apply(app: &mut App, switches: &Switches, state: Model<DebugState>, switch: Switch, on: bool) {
+    switches.set(switch, on);
+    if switch == Switch::SlowMotion {
+        let mut motion = app.motion().clone();
+        let before = state.read(app).speed_before_slow;
+        let speed = match (switches.is_on(Switch::SlowMotion), before) {
+            (true, None) => {
+                state.update(app, |s, _| s.speed_before_slow = Some(motion.speed));
+                Some(motion.speed * SLOW)
+            }
+            (false, Some(before)) => {
+                state.update(app, |s, _| s.speed_before_slow = None);
+                ((motion.speed - before * SLOW).abs() < 1e-6).then_some(before)
+            }
+            _ => None,
+        };
+        if let Some(speed) = speed {
+            motion.speed = speed;
+            app.set_motion(motion);
+        }
+    }
+    state.update(app, |_, cx| cx.notify());
 }
 
 impl DebugState {
@@ -104,6 +138,7 @@ impl Panels {
         let state = app.new_model(DebugState::default());
         let tab = app.new_model(0_usize);
         let input = Rc::new(RefCell::new(InputLog::default()));
+        modes.switches().offer(Switch::SlowMotion);
         let tabs = app.new_view(Tabs::new(env, tab, BUILT_IN).label("Debug reports"));
         let rows = app.new_view(Rows { state });
         let scroll = app.new_view(
@@ -161,8 +196,12 @@ impl Panels {
 
     /// The mode closed: a freeze ends with it, and what it saw is
     /// forgotten.
-    pub(super) fn closed(&self, app: &mut App) {
+    pub(super) fn closed(&self, app: &mut App, modes: &Modes) {
         self.input.borrow_mut().clear();
+        let switches = modes.switches();
+        for switch in Switch::ALL {
+            apply(app, &switches, self.state, switch, false);
+        }
         self.state.update(app, |state, cx| {
             if state.frozen || state.saved.is_some() {
                 state.frozen = false;
@@ -288,6 +327,7 @@ impl Render for TopPanel {
         let scale = cx.scale_factor();
         let colors = *cx.theme().colors();
         let theme = cx.theme().clone();
+        let switches = self.modes.switches();
         let (frozen, saved) = {
             let state = self.state.read(cx);
             (state.frozen, state.saved.clone())
@@ -330,6 +370,22 @@ impl Render for TopPanel {
                     .text_color(colors.text_tertiary)
                     .truncate()
             }))
+            .children(
+                Switch::ALL
+                    .into_iter()
+                    .filter(|s| switches.offered(*s))
+                    .map(|switch| {
+                        let (on, switches, state) =
+                            (switches.is_on(switch), switches.clone(), self.state);
+                        // The toggle draws its label beside it.
+                        div().name(format!("switch:{}", switch.label())).child(
+                            Toggle::new(on)
+                                .label(switch.label())
+                                .on_change(move |on, cx| apply(cx, &switches, state, switch, on))
+                                .render(&theme),
+                        )
+                    }),
+            )
             .child({
                 let state = self.state;
                 Button::new(if frozen { "Resume" } else { "Freeze" })

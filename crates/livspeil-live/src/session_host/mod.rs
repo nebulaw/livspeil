@@ -40,6 +40,7 @@
 //! its clients once the session's GPU is known, and their pictures (GPU
 //! buffers with no copy, explicit sync) are drawn into each frame.
 
+mod overlay;
 mod timing;
 
 use std::collections::{HashMap, VecDeque};
@@ -641,8 +642,11 @@ pub fn run<R: SceneRenderer>(
     sender.send(ToSession::Input(input_settings(&seat)));
     let start = Instant::now();
     app.set_viewport(Size::new(size.0, size.1));
-    let st = State::new(nested.sender(), Size::new(size.0, size.1), seat, session_id);
+    let mut st = State::new(nested.sender(), Size::new(size.0, size.1), seat, session_id);
     modes.add("Timing", std::rc::Rc::new(st.timing.clone()));
+    st.switches = modes.switches();
+    st.switches.offer(crate::mode::Switch::NoScanout);
+    st.switches.offer(crate::mode::Switch::ShowDamage);
     let mut host = Host {
         app,
         renderer,
@@ -839,7 +843,7 @@ impl<R: SceneRenderer> Host<R> {
             self.st.timing.answer(answer);
         }
         let dt = self.st.scheduler.begin(self.start.elapsed());
-        let frame = self.app.draw_frame(dt);
+        let mut frame = self.app.draw_frame(dt);
         self.st.scheduler.end(frame.needs_next_frame);
         // Damage: what this frame changed, then what the buffer it goes
         // into missed since it was last drawn.
@@ -849,6 +853,9 @@ impl<R: SceneRenderer> Host<R> {
             .st
             .damage
             .damage(&frame.scene, viewport, |s| pictures.changed(s));
+        let show = self.st.switches.is_on(crate::mode::Switch::ShowDamage);
+        let (changed, tint) = overlay::damage_with_tint(changed, &self.st.tint, show, viewport);
+        self.st.tint = tint;
         self.st.history.push(changed);
         let now = self.st.frames;
         self.st.frames += 1;
@@ -860,7 +867,15 @@ impl<R: SceneRenderer> Host<R> {
         if self.scan_out_directly(&frame.scene, viewport) {
             return Ok(());
         }
-        self.draw_damage(&frame.scene, viewport, now)
+        // The tint goes on top for this frame only.
+        let own = frame.scene.commands.len();
+        frame
+            .scene
+            .commands
+            .extend(overlay::tint_commands(&self.st.tint));
+        let drawn = self.draw_damage(&frame.scene, viewport, now);
+        frame.scene.commands.truncate(own);
+        drawn
     }
 
     /// One opaque app picture over the whole screen and nothing on it (the
@@ -883,7 +898,10 @@ impl<R: SceneRenderer> Host<R> {
         let Some(screen) = self.st.screen.as_mut() else {
             return true;
         };
-        let direct = covering.and_then(|s| {
+        // The Debug mode's No scanout switch: compose even then (what
+        // covers the screen still sets variable refresh).
+        let no_scanout = self.st.switches.is_on(crate::mode::Switch::NoScanout);
+        let direct = covering.filter(|_| !no_scanout).and_then(|s| {
             self.pictures
                 .scanout(s, screen.size())
                 .map(|direct| (WindowId(s.0), direct))
@@ -1085,6 +1103,11 @@ struct State {
     session_id: u64,
     /// The Debug mode's Timing tab, answered at the next frame drawn.
     timing: crate::mode::HostReport,
+    /// The Debug mode's switches this host implements (no scanout, show
+    /// damage).
+    switches: crate::mode::Switches,
+    /// The damage tint drawn last frame (Show damage), drawn over next.
+    tint: Vec<livspeil_ui_layout::Rect>,
 }
 
 impl Drop for State {
@@ -1120,6 +1143,8 @@ impl State {
             vblank: VblankStats::default(),
             session_id,
             timing: crate::mode::HostReport::default(),
+            switches: crate::mode::Switches::default(),
+            tint: Vec::new(),
         }
     }
 

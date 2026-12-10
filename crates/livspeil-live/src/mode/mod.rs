@@ -14,7 +14,9 @@
 mod debug;
 mod input;
 mod report;
+mod switches;
 pub use report::HostReport;
+pub use switches::{Switch, Switches};
 pub mod save;
 
 use std::cell::RefCell;
@@ -103,6 +105,7 @@ pub struct Modes {
     locator: Rc<RefCell<Option<Rc<dyn Locate>>>>,
     /// Told when the Debug mode opens (true) and closes (false).
     on_debug: Rc<RefCell<Vec<DebugHook>>>,
+    switches: Switches,
 }
 
 /// Where a subject of a host's report is on the desktop, so the Debug mode
@@ -151,6 +154,13 @@ impl Modes {
     /// on.
     pub fn set_locator(&self, locator: Rc<dyn Locate>) {
         *self.locator.borrow_mut() = Some(locator);
+    }
+
+    /// The Debug mode's switches: hosts offer the ones they implement and
+    /// read them where the behaviour is decided.
+    #[must_use]
+    pub fn switches(&self) -> Switches {
+        self.switches.clone()
     }
 
     /// Call `f` with true when the Debug mode opens and false when it
@@ -232,7 +242,7 @@ impl ModeView {
         tracing::info!(mode = ?self.mode, "mode changed");
         self.modes.debug_changed(self.mode == Mode::Debug);
         if self.mode == Mode::Live {
-            self.debug.closed(cx);
+            self.debug.closed(cx, &self.modes);
         }
         if self.mode != Mode::Live {
             self.panels = true;

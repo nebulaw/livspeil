@@ -2105,3 +2105,28 @@ fn j59_the_input_tab_shows_recent_input_and_keeps_typing_private() {
     assert!(report.contains("key a character down"), "the key is listed");
     assert!(!report.contains("key q"), "but not which character");
 }
+
+/// A28j: the switches a host offers are toggles; Slow motion (Live's own)
+/// slows motion to a fifth and gives the speed back when the mode closes;
+/// the seat's switches are not offered by this host.
+#[test]
+fn j60_slow_motion_is_a_switch_that_ends_with_the_mode() {
+    let mut f = fx();
+    let speed = f.h.app.motion().speed;
+    f.key("shift-d");
+    assert!(f.h.app.find("switch:Slow motion").is_some());
+    assert!(f.h.app.find("switch:No scanout").is_none(), "a seat switch");
+    let toggle = f.el("toggle");
+    f.press(toggle);
+    assert!(
+        (f.h.app.motion().speed - speed * 0.2).abs() < 1e-6,
+        "a fifth"
+    );
+    f.key("shift-d");
+    assert!((f.h.app.motion().speed - speed).abs() < 1e-6, "given back");
+    f.key("shift-d");
+    assert!(
+        (f.h.app.motion().speed - speed).abs() < 1e-6,
+        "off when reopened"
+    );
+}
