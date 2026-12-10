@@ -1856,6 +1856,9 @@ fn staged(stage: &livspeil_live::mode::Stage, p: Point) -> Point {
 fn j54_debug_mode_shrinks_the_desktop_beside_its_panels_and_gives_it_back() {
     use livspeil_live::mode::{Mode, stage};
     let mut f = fx();
+    let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let hook = told.clone();
+    f.m.modes.on_debug(move |open| hook.borrow_mut().push(open));
     let whole = f.seen(f.el("desktop"));
     let window = f.rect("Window 1");
     assert!(
@@ -1898,6 +1901,11 @@ fn j54_debug_mode_shrinks_the_desktop_beside_its_panels_and_gives_it_back() {
     assert!(
         !f.h.app.needs_frame(),
         "nothing runs once Live mode is back"
+    );
+    assert_eq!(
+        *told.borrow(),
+        [true, false],
+        "reports were told it opened and closed"
     );
 }
 

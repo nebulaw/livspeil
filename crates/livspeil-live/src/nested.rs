@@ -301,6 +301,12 @@ pub fn serve(
     let pictures = Rc::new(PicturesReport::new(nested.store()));
     mounted.modes.add("Pictures", pictures.clone());
     mounted.modes.set_locator(pictures);
+    if let Some(ring) = crate::log_ring::LogRing::installed() {
+        mounted
+            .modes
+            .add("Log", Rc::new(crate::log_ring::LogReport(ring.clone())));
+        mounted.modes.on_debug(move |open| ring.set_detail(open));
+    }
     mounted.modes.add("Floor", Rc::new(nested.floor_report()));
     Ok((nested, children))
 }

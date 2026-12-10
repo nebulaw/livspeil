@@ -56,6 +56,7 @@ mod frame;
 mod keys;
 pub mod launcher;
 pub mod live;
+pub mod log_ring;
 pub mod mode;
 mod motion;
 #[cfg(target_os = "linux")]
