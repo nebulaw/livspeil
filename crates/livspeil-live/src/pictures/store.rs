@@ -23,6 +23,8 @@ impl Store {
             part_counts: HashMap::new(),
             frame_parts: HashMap::new(),
             frame_layouts: HashMap::new(),
+            inspect_wanted: false,
+            inspect_latest: livspeil_inspect::Inspection::default(),
             planes: HashMap::new(),
             forgotten_planes: HashSet::new(),
             showing: HashMap::new(),

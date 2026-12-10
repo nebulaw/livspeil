@@ -99,5 +99,7 @@ impl<'a> Inspector<'a> {
         subject: Option<Subject>,
         children: impl FnOnce(&mut Inspector<'_>),
     ) -> &mut Self;
+    /// The rows of `other`, one level below this inspector's rows (an answer made elsewhere, such as on another thread, shown here).
+    pub fn include(&mut self, other: &Inspection) -> &mut Self;
 }
 ```

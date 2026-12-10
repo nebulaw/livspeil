@@ -167,6 +167,24 @@ impl<'a> Inspector<'a> {
         self
     }
 
+    /// The rows of `other`, one level below this inspector's rows (an
+    /// answer made elsewhere, such as on another thread, shown here).
+    pub fn include(&mut self, other: &Inspection) -> &mut Self {
+        for row in &other.rows {
+            let depth = self.depth.saturating_add(row.depth);
+            if depth >= MAX_DEPTH || self.out.rows.len() >= MAX_ROWS {
+                self.out.cut += 1;
+                continue;
+            }
+            self.out.rows.push(Row {
+                depth,
+                ..row.clone()
+            });
+        }
+        self.out.cut += other.cut;
+        self
+    }
+
     /// Add one row; false when the bound cut it.
     fn push(&mut self, label: &str, value: &dyn Display, subject: Option<Subject>) -> bool {
         if self.out.rows.len() >= MAX_ROWS {
@@ -316,5 +334,25 @@ mod tests {
             .map(|r| r.label.as_str())
             .collect();
         assert_eq!(about, ["window", "size"]);
+    }
+
+    #[test]
+    fn an_included_answer_sits_one_level_down_within_the_bounds() {
+        let answer = Inspection::of(&Tree(2, 1));
+        struct Host<'a>(&'a Inspection);
+        impl Inspect for Host<'_> {
+            fn inspect(&self, out: &mut Inspector<'_>) {
+                out.section("pictures", "", None, |out| {
+                    out.include(self.0);
+                });
+            }
+        }
+        let shown = Inspection::of(&Host(&answer));
+        let depths: Vec<u8> = shown.rows().iter().map(|r| r.depth).collect();
+        assert_eq!(depths, [0, 1, 2, 2, 1, 2, 2]);
+        let big = Inspection::of(&Tree(4, 5));
+        let shown = Inspection::of(&Host(&big));
+        assert_eq!(shown.rows().len(), MAX_ROWS);
+        assert!(shown.cut() >= big.cut());
     }
 }

@@ -57,7 +57,7 @@ use crate::frame::TITLE_BAR;
 use crate::launcher::command_for_log;
 use crate::live::{Live, OverlayLayer};
 
-pub use crate::pictures::{Counts, Pictures, Store, Withheld, WithheldCounts};
+pub use crate::pictures::{Counts, Pictures, PicturesReport, Store, Withheld, WithheldCounts};
 pub use livspeil_floor::server;
 
 /// Programs started for the nested desktop; stopped when the last handle
@@ -295,34 +295,10 @@ pub fn serve(
     mounted
         .launcher
         .set_hook(app, move |argv| gate.launch(argv));
-    mounted.modes.set_host(Rc::new(StoreFacts(nested.store())));
+    mounted
+        .modes
+        .set_host(Rc::new(PicturesReport::new(nested.store())));
     Ok((nested, children))
-}
-
-/// The picture store's counters, for the Debug mode's panel.
-struct StoreFacts(Rc<RefCell<Store>>);
-
-impl livspeil_inspect::Inspect for StoreFacts {
-    fn inspect(&self, out: &mut livspeil_inspect::Inspector<'_>) {
-        let c = self.0.borrow().counts();
-        let mib = |bytes: u64| format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0));
-        out.row("shared-memory pictures", c.pictures)
-            .row("GPU buffers", c.gpu_buffers)
-            .row("GPU compositions", c.gpu_compositions)
-            .row("CPU compositions", c.shm_compositions)
-            .row("composition failures", c.composition_failures)
-            .row(
-                "withheld (crop, size, import)",
-                format!(
-                    "{}, {}, {}",
-                    c.withheld.crop, c.withheld.size, c.withheld.import
-                ),
-            )
-            .row("refused", c.refused)
-            .row("released", c.released)
-            .row("resident textures", mib(c.resident_texture_bytes))
-            .row("peak resident textures", mib(c.peak_resident_texture_bytes));
-    }
 }
 
 impl Nested {

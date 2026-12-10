@@ -55,6 +55,8 @@ use crate::nested::{Children, LaunchGate};
 
 mod compose;
 mod composer;
+mod inspect;
+pub use inspect::PicturesReport;
 mod lease;
 mod source;
 mod store;
@@ -153,6 +155,11 @@ pub struct Store {
     ready_gate: Option<LaunchGate>,
     /// What went through, to read ([`Store::counts`]); the releases are
     /// shared with GPU callbacks.
+    /// The Debug mode asked for an inspection; the renderer answers at
+    /// its next frame ([`PicturesReport`]).
+    inspect_wanted: bool,
+    /// The renderer's latest answer.
+    inspect_latest: livspeil_inspect::Inspection,
     counts: Counts,
     released: Arc<AtomicU64>,
     /// Windows that have had a picture.
@@ -306,6 +313,14 @@ fn crop_is_within(crop: Area, size: (u32, u32)) -> bool {
             .y
             .checked_add(crop.height)
             .is_some_and(|bottom| bottom <= size.1)
+}
+
+/// One part of a window's last composition (see `Pictures::composed`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ComposedPart {
+    id: SurfacePartId,
+    offset: (i32, i32),
+    layout: SurfaceLayout,
 }
 
 /// A window's texture.
@@ -521,8 +536,10 @@ pub struct Pictures {
     /// Per-window composition warning counts. Warnings use exponential
     /// backoff so a broken client cannot turn one bad frame into a log flood.
     composition_warning_counts: HashMap<WindowId, u32>,
-    /// The parts of each window's last traced composition (debug log).
-    traced_parts: HashMap<WindowId, Vec<SurfacePartId>>,
+    /// Each window's last composed parts, in drawing order: where each
+    /// was placed and its layout. Kept per window with its allocation
+    /// reused, written only when the window composes.
+    composed: HashMap<WindowId, Vec<ComposedPart>>,
     /// How many pictures of each part were traced (the first few are).
     traced_pictures: HashMap<(WindowId, SurfacePartId), u8>,
     /// Windows asked to send their parts again because a `Keep` named a
@@ -574,7 +591,7 @@ impl Pictures {
             rendered_sizes: HashMap::new(),
             rendered_layouts: HashMap::new(),
             composition_warning_counts: HashMap::new(),
-            traced_parts: HashMap::new(),
+            composed: HashMap::new(),
             traced_pictures: HashMap::new(),
             resend_pending: HashSet::new(),
         }
@@ -722,7 +739,7 @@ impl Pictures {
             self.rendered_sizes.remove(&w);
             self.rendered_layouts.remove(&w);
             self.composition_warning_counts.remove(&w);
-            self.traced_parts.remove(&w);
+            self.composed.remove(&w);
             self.traced_pictures.retain(|(window, _), _| *window != w);
             self.resend_pending.remove(&w);
             let shown = self.store.borrow_mut().showing.remove(&w);
