@@ -6,8 +6,12 @@
 //! Explicitly spawned clients receive their environment from the Floor
 //! launcher. D-Bus-activated services do not: the user bus and systemd user
 //! manager keep their own activation environment. This module synchronizes
-//! only the variables that describe the Livspeil session, and best-effort
-//! restores the values inherited by this process when the session ends.
+//! only the variables that describe the Livspeil session: at start, and
+//! again each time the seat comes back from another console (another
+//! session there, such as Hyprland, publishes its own). When the session
+//! ends it best-effort restores the values inherited by this process, but
+//! only while the environment still names this session: one that took over
+//! keeps its own.
 //! Nested mode never constructs this type, so an outer compositor's
 //! activation environment is not modified by nested Live.
 
@@ -65,6 +69,26 @@ impl SessionEnvironment {
         }
         self.xwayland_display = display;
         self.publish("xwayland readiness");
+    }
+
+    /// The seat came back from another console, whose session may have
+    /// published its own display: this session's is published again.
+    pub(crate) fn resumed(&mut self) {
+        self.publish("resume");
+    }
+
+    /// Whether the user manager's activation environment still names this
+    /// session's Wayland display; `None` when it cannot be read.
+    fn still_published(&self) -> Option<bool> {
+        let output = Command::new("systemctl")
+            .args(["--user", "show-environment"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
+        Some(names_display(
+            &String::from_utf8_lossy(&output.stdout),
+            &self.socket,
+        ))
     }
 
     fn assignments(&self) -> [String; 5] {
@@ -137,15 +161,44 @@ impl SessionEnvironment {
 
 impl Drop for SessionEnvironment {
     fn drop(&mut self) {
-        if self.owned {
-            self.restore();
+        if !self.owned {
+            return;
         }
+        if self.still_published() == Some(false) {
+            tracing::debug!("another session owns the activation environment; not restored");
+            return;
+        }
+        self.restore();
     }
+}
+
+/// Whether `environment` (`systemctl --user show-environment` output: one
+/// `KEY=value` per line) sets `WAYLAND_DISPLAY` to `socket`.
+fn names_display(environment: &str, socket: &str) -> bool {
+    environment
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .any(|(key, value)| key == WAYLAND_DISPLAY && value == socket)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::SessionEnvironment;
+    use super::{SessionEnvironment, names_display};
+
+    #[test]
+    fn the_environment_names_a_session_only_by_its_own_display() {
+        let ours = "HOME=/home/a\nWAYLAND_DISPLAY=wayland-17\nXDG_CURRENT_DESKTOP=Livspeil\n";
+        assert!(names_display(ours, "wayland-17"));
+        // Another session (Hyprland on another console) took over.
+        let theirs = "WAYLAND_DISPLAY=wayland-1\nXDG_CURRENT_DESKTOP=Hyprland\n";
+        assert!(!names_display(theirs, "wayland-17"));
+        // A prefix is not the same display.
+        assert!(!names_display(
+            "WAYLAND_DISPLAY=wayland-170\n",
+            "wayland-17"
+        ));
+        assert!(!names_display("", "wayland-17"));
+    }
 
     #[test]
     fn native_wayland_assignments_exclude_an_outer_display() {
