@@ -197,6 +197,13 @@ only re-recorded counts, hashes or evidence in docs.
        back at once); a new store test for a picture, buffer, picture burst
        returning every lease once; a Floor test that a root picture's
        callbacks are answered by its frame's return, not by the walk.
+     - Done (Floor half, SHM roots): `send_root_frame` captures a root
+       picture's callbacks; `FrameDone(Some)` answers through the lent
+       picture's generation, `FrameDone(None)` (Live let it go, or an idle
+       repaint) answers the lent generation and then walks.
+       `n02b_p_root_picture_callbacks_follow_their_generation` failed
+       before (the walk answered the held commit's callback with the older
+       picture). GPU roots join the ledger with the Live half.
    - Tests: the server and nested suites run unchanged in meaning; their
      helpers read frames. Hostile cases: a malformed root-only frame is
      returned whole (validation), a stale return cannot release another

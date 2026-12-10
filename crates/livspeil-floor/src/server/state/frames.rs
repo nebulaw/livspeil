@@ -11,7 +11,36 @@ impl ServerState {
     /// picture of an older lending (the window was unmapped since) is
     /// dropped.
     pub(super) fn frame_done(&mut self, window: WindowId, picture: Option<Picture>) {
-        self.frame_done_with_callbacks(window, picture, None);
+        // A root picture's return answers the callbacks its frame captured
+        // (and older ones); a stale lend answers none. Only an idle repaint
+        // (no picture) walks the surfaces for callbacks no frame captured.
+        let callbacks = picture.as_ref().map(|picture| {
+            let generation = self
+                .windows
+                .iter()
+                .find(|w| w.id == window && w.content.lent == Some(picture.lend))
+                .map(|w| w.content.generation);
+            generation.map_or_else(Vec::new, |generation| {
+                self.take_callbacks_through(window, generation).0
+            })
+        });
+        if picture.is_none() {
+            // Live let the lent picture go (or repainted idle): its frame's
+            // callbacks are answered too, before the walk.
+            let lent = self
+                .windows
+                .iter()
+                .find(|w| w.id == window && w.content.lent.is_some())
+                .map(|w| w.content.generation);
+            if let Some(generation) = lent {
+                let (callbacks, _) = self.take_callbacks_through(window, generation);
+                let time = self.time();
+                for callback in callbacks {
+                    callback.done(time);
+                }
+            }
+        }
+        self.frame_done_with_callbacks(window, picture, callbacks);
         if let Some(surface) = self
             .windows
             .iter()
@@ -458,6 +487,22 @@ impl ServerState {
         {
             // Live's tree copy of the root is older than this content.
             w.content.tree_presented = false;
+        }
+        // A picture's frame owns the callbacks committed with it, as a
+        // tree's does; a resend under the same generation adds to them.
+        // (GPU roots are still answered by Live's idle repaint.)
+        if matches!(content, SurfaceContent::Picture(_))
+            && let Some(surface) = self
+                .windows
+                .iter()
+                .find(|w| w.id == window)
+                .and_then(|w| w.surface.clone())
+        {
+            let callbacks = self.take_surface_frame_callbacks(&[(surface, (0, 0))]);
+            self.surface_frame_callbacks
+                .entry((window, generation))
+                .or_default()
+                .extend(callbacks);
         }
         self.out.send(FromFloor::Frame {
             window,
