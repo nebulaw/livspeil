@@ -12,6 +12,11 @@
 //! longer in the answer (a window closed). Built once at mount, the panels
 //! cost nothing while the mode is closed: they are not in the tree and
 //! nothing asks.
+//!
+//! Freeze stops the refresh, so a moment can be read; it ends when the
+//! mode closes. Save writes every report and the recent log for a bug
+//! report ([`super::save`]), the visible tab as shown when frozen; the
+//! file is written off the UI thread.
 
 use std::fmt::Write as _;
 
@@ -20,7 +25,7 @@ use livspeil_ui_core::{
     App, Element, Model, Phase, PointerFilter, Render, Role, View, ViewContext, div, text,
 };
 use livspeil_ui_layout::Rect;
-use livspeil_ui_widgets::{Env, ScrollView, Tabs};
+use livspeil_ui_widgets::{Button, Env, ScrollView, Tabs};
 
 use super::{Modes, Stage};
 use crate::Live;
@@ -38,6 +43,10 @@ pub(super) struct DebugState {
     tab: usize,
     shown: Inspection,
     selected: Option<Subject>,
+    /// The refresh is stopped.
+    frozen: bool,
+    /// What the last save did, for the top panel.
+    saved: Option<String>,
 }
 
 impl DebugState {
@@ -81,7 +90,11 @@ impl Panels {
                 .label("Report")
                 .focusable(false),
         );
-        let top = app.new_view(TopPanel { live });
+        let top = app.new_view(TopPanel {
+            live,
+            modes: modes.clone(),
+            state,
+        });
         let side = app.new_view(SidePanel { tabs, scroll });
         let panels = Panels {
             state,
@@ -99,6 +112,9 @@ impl Panels {
     /// Ask the visible tab for its report now, and redraw if it changed.
     pub(super) fn refresh(&self, app: &mut App, live: Model<Live>, modes: &Modes) {
         self.sync_tabs(app, modes);
+        if self.state.read(app).frozen && *self.tab.read(app) == self.state.read(app).tab {
+            return;
+        }
         let tab = *self.tab.read(app);
         let shown = match tab {
             0 => Inspection::of(live.read(app).desktop()),
@@ -106,6 +122,17 @@ impl Panels {
         };
         self.state.update(app, |state, cx| {
             if state.answer(tab, shown) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// The mode closed: a freeze ends with it.
+    pub(super) fn closed(&self, app: &mut App) {
+        self.state.update(app, |state, cx| {
+            if state.frozen || state.saved.is_some() {
+                state.frozen = false;
+                state.saved = None;
                 cx.notify();
             }
         });
@@ -162,9 +189,57 @@ fn edge(name: &'static str, rect: Rect) -> Element {
     )
 }
 
-/// What the screen and the desktop are, in one line.
+/// What the screen and the desktop are, in one line, and the Freeze and
+/// Save buttons.
 struct TopPanel {
     live: Model<Live>,
+    modes: Modes,
+    state: Model<DebugState>,
+}
+
+/// Save every report (the visible one as shown, if frozen) and the log,
+/// written off the UI thread.
+fn save(app: &mut App, live: Model<Live>, modes: &Modes, state: Model<DebugState>) {
+    let mut titles = vec![DESKTOP];
+    titles.extend(modes.titles());
+    let reports: Vec<(&str, Inspection)> = {
+        let current = state.read(app);
+        titles
+            .iter()
+            .enumerate()
+            .map(|(i, title)| {
+                let inspection = if current.frozen && i == current.tab {
+                    current.shown.clone()
+                } else if i == 0 {
+                    Inspection::of(live.read(app).desktop())
+                } else {
+                    modes.inspect(i - 1)
+                };
+                (*title, inspection)
+            })
+            .collect()
+    };
+    let saved = super::save::snapshot(&reports, crate::log_ring::LogRing::installed().as_ref());
+    let status = match super::save::dir() {
+        None => "Not saved: no state directory".to_owned(),
+        Some(dir) => {
+            let status = format!("Saved {}", dir.join(format!("{}.toml", saved.id)).display());
+            let spawned = std::thread::Builder::new()
+                .name("debug-save".into())
+                .spawn(move || match super::save::write(&dir, &saved) {
+                    Ok(path) => tracing::info!(path = %path.display(), "Debug mode saved"),
+                    Err(error) => tracing::warn!(%error, "cannot save the Debug mode"),
+                });
+            match spawned {
+                Ok(_) => status,
+                Err(error) => format!("Not saved: {error}"),
+            }
+        }
+    };
+    state.update(app, |state, cx| {
+        state.saved = Some(status);
+        cx.notify();
+    });
 }
 
 impl Render for TopPanel {
@@ -172,6 +247,11 @@ impl Render for TopPanel {
         let viewport = cx.viewport();
         let scale = cx.scale_factor();
         let colors = *cx.theme().colors();
+        let theme = cx.theme().clone();
+        let (frozen, saved) = {
+            let state = self.state.read(cx);
+            (state.frozen, state.saved.clone())
+        };
         let desktop = self.live.read(cx).desktop();
         let mut summary = String::new();
         let _ = write!(
@@ -201,8 +281,36 @@ impl Render for TopPanel {
                 text(summary)
                     .font_size(13.0)
                     .text_color(colors.text_secondary)
-                    .truncate(),
+                    .truncate()
+                    .grow(),
             )
+            .children(saved.map(|saved| {
+                text(saved)
+                    .font_size(12.0)
+                    .text_color(colors.text_tertiary)
+                    .truncate()
+            }))
+            .child({
+                let state = self.state;
+                Button::new(if frozen { "Resume" } else { "Freeze" })
+                    .ghost()
+                    .on_click(move |_, cx| {
+                        state.update(cx, |state, cx| {
+                            state.frozen = !state.frozen;
+                            cx.notify();
+                        });
+                    })
+                    .render(&theme)
+                    .name("debug-freeze")
+            })
+            .child({
+                let (live, modes, state) = (self.live, self.modes.clone(), self.state);
+                Button::new("Save")
+                    .ghost()
+                    .on_click(move |_, cx| save(cx, live, &modes, state))
+                    .render(&theme)
+                    .name("debug-save")
+            })
     }
 }
 
