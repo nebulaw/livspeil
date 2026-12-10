@@ -677,22 +677,22 @@ impl Pictures {
         }
     }
 
-    /// End every output-owned boundary before a physical-session pause.
-    /// Client submissions already waiting in Store are returned immediately;
-    /// compositor-owned textures stay retained so a resume can repaint
-    /// without forcing clients to reconnect.
-    pub(crate) fn pause(&mut self) {
+    /// End every output-owned boundary before a physical-session pause:
+    /// the screen lets go of what it scanned out. Frames keep arriving and
+    /// wait in the store, one per window, as when the host is busy: Live
+    /// holds every part a later frame keeps, and clients get no frame
+    /// callbacks (so they stop drawing) until the host draws again.
+    pub fn pause(&mut self) {
         self.release_sampled_frame();
         self.all_off_screen();
         self.tidy();
-        self.store.borrow_mut().discard_all_pending();
     }
 
-    /// Re-enter the content flow after a physical-session pause. Floor keeps
-    /// the client identities and asks each mapped surface for a fresh commit
-    /// so the first resumed frame cannot sample a stale external lease.
-    pub(crate) fn resume(&mut self) {
-        self.store.borrow().resend_all();
+    /// Re-enter the content flow after a physical-session pause: the
+    /// frames that waited are drawn by the next host frame, and the
+    /// textures Live kept are still valid, so nothing is asked again.
+    pub fn resume(&mut self) {
+        self.tidy();
     }
 
     /// Buffers offered to the screen that their clients destroyed since

@@ -90,33 +90,6 @@ impl Store {
         self.send(ToFloor::SurfaceFrameDone { window, frame });
     }
 
-    /// Return all content waiting at the Floor/Live boundary without
-    /// presenting it. This is used for a physical-session pause: clients stay
-    /// connected, but a paused output must not accumulate a retained frame or
-    /// DMA-BUF lease while the host cannot render.
-    pub(crate) fn discard_pending(&mut self, window: WindowId) {
-        if let Some(frame) = self.frames.remove(&window) {
-            for part in &frame.parts {
-                if let SurfaceContent::Buffer(buffer) = &part.content {
-                    self.planes.remove(&buffer.id);
-                }
-            }
-            self.give_back(window, frame);
-        }
-    }
-
-    /// Drain every pending client submission while the physical session is
-    /// paused. Retained compositor textures remain valid and are refreshed by
-    /// `resend_all` after resume.
-    pub(crate) fn discard_all_pending(&mut self) {
-        let mut windows: Vec<_> = self.frames.keys().copied().collect();
-        windows.sort_unstable();
-        windows.dedup();
-        for window in windows {
-            self.discard_pending(window);
-        }
-    }
-
     /// The number of the GPU buffer waiting for `window`, if one is.
     #[must_use]
     pub fn gpu_waiting(&self, window: WindowId) -> Option<u64> {

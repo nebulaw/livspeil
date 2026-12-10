@@ -709,6 +709,104 @@ fn render_node(dev: u64) -> Option<File> {
         .ok()
 }
 
+/// A window grows a GPU subsurface while the seat is on another console
+/// (as a browser window opened from another session does). After the seat
+/// comes back, a commit of the root alone keeps that part: Live must hold
+/// it, so the window is drawn whole without the client drawing it again.
+#[test]
+fn n94_a_part_first_shown_during_a_pause_is_drawn_after_resume() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    use std::os::fd::AsFd;
+    const ARGB: u32 = 0x3432_5241;
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("one");
+    let request = SurfaceRequest {
+        id: 1,
+        width: 480,
+        height: 300,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown.is_some()
+    };
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    // The seat goes to another console.
+    pictures.pause();
+    fx.nested.set_paused(true);
+    let qh = fx.clients[i].queue.handle();
+    let child = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    let bo = gbm
+        .create_buffer_object::<()>(
+            64,
+            48,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer");
+    let fd = bo.fd().expect("fd");
+    let _buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &child,
+            fd.as_fd(),
+            64,
+            48,
+            bo.stride(),
+            ARGB,
+            u64::from(bo.modifier()),
+        )
+        .expect("child dmabuf");
+    for _ in 0..20 {
+        fx.step();
+    }
+    // Back: the root alone is drawn again; the child keeps its content.
+    fx.nested.set_paused(false);
+    pictures.resume();
+    fx.clients[i].client.draw_now(&qh);
+    for _ in 0..20 {
+        fx.step();
+    }
+    let store = fx.nested.store();
+    let failures = store.borrow().counts().composition_failures;
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let counts = store.borrow().counts();
+    assert_eq!(
+        counts.composition_failures, failures,
+        "a part the window kept was missing"
+    );
+    assert!(frame(&mut fx, &mut pictures), "the window has a picture");
+}
+
 /// A client destroys a GPU buffer it committed before Live's next host
 /// frame (as a swapchain made again on resize does): Wayland lets it, and
 /// the content stays the compositor's to show. Live still imports and
