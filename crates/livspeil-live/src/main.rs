@@ -161,7 +161,9 @@ fn main() -> ExitCode {
     let mounted = mount_for_mode(&mut app, &env, live, inset, mode);
     // The launcher's apps and the ones opened last (a missing or bad
     // recents file is no recents).
-    mounted.launcher.set_apps(&app, apps::installed());
+    mounted
+        .launcher
+        .watch_installed(&app, apps::Installed::from_env());
     if let Some(path) = recents_path(|k| std::env::var(k).ok()) {
         mounted.launcher.set_recents(&app, Recents::load(path));
     }
