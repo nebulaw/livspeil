@@ -295,7 +295,37 @@ pub fn serve(
     mounted
         .launcher
         .set_hook(app, move |argv| gate.launch(argv));
+    mounted
+        .modes
+        .set_host_facts(Rc::new(StoreFacts(nested.store())));
     Ok((nested, children))
+}
+
+/// The picture store's counters, for the Debug mode's panel.
+struct StoreFacts(Rc<RefCell<Store>>);
+
+impl crate::mode::HostFacts for StoreFacts {
+    fn facts(&self, out: &mut Vec<crate::mode::Fact>) {
+        let c = self.0.borrow().counts();
+        let mib = |bytes: u64| format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0));
+        let mut fact = |label, value: String| out.push(crate::mode::Fact { label, value });
+        fact("shared-memory pictures", c.pictures.to_string());
+        fact("GPU buffers", c.gpu_buffers.to_string());
+        fact("GPU compositions", c.gpu_compositions.to_string());
+        fact("CPU compositions", c.shm_compositions.to_string());
+        fact("composition failures", c.composition_failures.to_string());
+        fact(
+            "withheld (crop, size, import)",
+            format!(
+                "{}, {}, {}",
+                c.withheld.crop, c.withheld.size, c.withheld.import
+            ),
+        );
+        fact("refused", c.refused.to_string());
+        fact("released", c.released.to_string());
+        fact("resident textures", mib(c.resident_texture_bytes));
+        fact("peak resident textures", mib(c.peak_resident_texture_bytes));
+    }
 }
 
 impl Nested {

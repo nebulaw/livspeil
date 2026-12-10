@@ -1841,3 +1841,77 @@ fn j53_fullscreen_covers_the_strip_without_a_frame_and_restores() {
     assert_eq!(f.rect("Window 1"), was);
     f.part("Window 1", &["title-bar"]);
 }
+
+/// Where a desktop point is drawn while `stage` holds: scaled about the
+/// centre of the screen, then moved.
+fn staged(stage: &livspeil_live::mode::Stage, p: Point) -> Point {
+    let (cx, cy) = (W / 2.0, H / 2.0);
+    Point::new(
+        cx + (p.x - cx) * stage.scale + stage.translate.x,
+        cy + (p.y - cy) * stage.scale + stage.translate.y,
+    )
+}
+
+#[test]
+fn j54_debug_mode_shrinks_the_desktop_beside_its_panels_and_gives_it_back() {
+    use livspeil_live::mode::{Mode, stage};
+    let mut f = fx();
+    let whole = f.seen(f.el("desktop"));
+    let window = f.rect("Window 1");
+    assert!(
+        f.h.app.find("debug-side").is_none(),
+        "Live mode has no panels"
+    );
+    f.key("shift-d");
+    let s = stage(Mode::Debug, ViewSize::new(W, H));
+    let shrunk = f.seen(f.el("desktop"));
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+    assert!(
+        near(shrunk.x, 0.0)
+            && near(shrunk.y + shrunk.height, H)
+            && near(shrunk.width, W * s.scale)
+            && near(shrunk.height, H * s.scale),
+        "shrunk toward the bottom-left: {shrunk:?} at scale {}",
+        s.scale
+    );
+    let side = f.seen(f.el("debug-side"));
+    let top = f.seen(f.el("debug-top"));
+    assert!(near(side.x, shrunk.x + shrunk.width), "side panel {side:?}");
+    assert!(near(top.y + top.height, shrunk.y), "top panel {top:?}");
+    assert_eq!(
+        f.rect("Window 1"),
+        window,
+        "the window keeps its place and size"
+    );
+    // Leaving: the desktop grows back and the panels go once it has.
+    f.key("shift-d");
+    assert_eq!(f.seen(f.el("desktop")), whole);
+    assert!(f.h.app.find("debug-side").is_none(), "the panels left");
+    assert!(f.h.app.find("debug-top").is_none());
+    assert!(
+        !f.h.app.needs_frame(),
+        "nothing runs once Live mode is back"
+    );
+}
+
+#[test]
+fn j55_in_debug_mode_a_drag_on_the_shrunk_window_moves_it_by_what_the_pointer_did() {
+    use livspeil_live::mode::{Mode, stage};
+    let mut f = fx();
+    let before = f.rect("Window 1");
+    f.key("shift-d");
+    let s = stage(Mode::Debug, ViewSize::new(W, H));
+    // Press the title bar where it is drawn now, and move 100 by 50 on
+    // screen: in the desktop's own space that is 1/scale as far.
+    let from = staged(&s, f.title_bar("Window 1"));
+    f.drag(from, Point::new(from.x + 100.0, from.y + 50.0));
+    let after = f.rect("Window 1");
+    let (dx, dy) = (after.x - before.x, after.y - before.y);
+    assert!(
+        (dx - 100.0 / s.scale).abs() < 1.5 && (dy - 50.0 / s.scale).abs() < 1.5,
+        "moved by {dx},{dy}, expected {},{}",
+        100.0 / s.scale,
+        50.0 / s.scale
+    );
+    assert_eq!((after.width, after.height), (before.width, before.height));
+}
