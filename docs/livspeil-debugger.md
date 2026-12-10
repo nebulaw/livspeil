@@ -38,6 +38,9 @@ The first production surface provides:
 - a bounded, 256-entry event ring with monotonic sequence and elapsed time;
 - an explicit freeze action that copies only diagnostic data and never retains
   a client, GPU resource or model borrow;
+- JSON and line-oriented text clipboard exports from the debugger header,
+  both using the versioned `livspeil.debug.v1` schema and the same frozen
+  system/UI snapshot;
 - a read-only UI tab backed by the bounded `ui-core::App::ui_inspection`
   contract: retained element IDs and parentage, layout/visual bounds,
   transforms, opacity, compositor layers, handler presence, semantics,
@@ -90,6 +93,9 @@ The current contracts live in:
 The event log is deliberately bounded and sampled at the producer boundary.
 Messages contain categories, severity, target identity and short diagnostic
 text; they do not contain client pixels or unbounded protocol payloads.
+Exports apply a second item/text cap and encode non-finite floating-point
+values as `null`, so issue attachments remain valid and bounded even when a
+producer reports malformed geometry.
 
 ## Firefox invisible-popup investigation
 
@@ -140,6 +146,6 @@ The debugger must preserve these properties as it grows:
    layers rather than only reporting physical intersection. The current slice
    reports opaque coverage/covered-by command and preserves both logical and
    physical damage spaces.
-2. Add exportable JSON/text snapshots and regression fixtures for the
-   invisible Firefox popup, focus/resize flicker and fullscreen crop cases.
+2. Add checked-in export fixtures and scenario assertions for the invisible
+   Firefox popup, focus/resize flicker and fullscreen crop cases.
 

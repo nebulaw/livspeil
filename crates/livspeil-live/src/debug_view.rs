@@ -17,7 +17,7 @@ use livspeil_ui_widgets::Button;
 use crate::debug::{
     CoverageState, DamageSnapshot, DamageState, Event, Health, HostSnapshot, Layer, LayerKind,
     Panel, PartEvidence, SceneEvidence, Severity, Snapshot, SourceKind, SurfaceEvidence, Target,
-    TraceRect, TraceTransform, UvRect,
+    TraceRect, TraceTransform, UvRect, export_snapshot_json, export_snapshot_text,
 };
 use crate::live::Live;
 
@@ -33,6 +33,12 @@ const OUTER: f32 = 12.0;
 const GAP: f32 = 8.0;
 const EVENTS: f32 = 156.0;
 const TRACE: f32 = 350.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExportFormat {
+    Json,
+    Text,
+}
 
 /// The retained state of the debugger itself.
 pub(crate) struct DebuggerView {
@@ -104,6 +110,19 @@ impl DebuggerView {
             self.frozen_ui = Some(cx.ui_inspection());
         }
         cx.notify();
+    }
+
+    fn copy_snapshot(&mut self, format: ExportFormat, cx: &mut ViewContext<'_, Self>) {
+        let snapshot = self
+            .frozen
+            .clone()
+            .unwrap_or_else(|| self.live.read(cx).debug_snapshot());
+        let ui = self.frozen_ui.clone().unwrap_or_else(|| cx.ui_inspection());
+        let exported = match format {
+            ExportFormat::Json => export_snapshot_json(&snapshot, &ui),
+            ExportFormat::Text => export_snapshot_text(&snapshot, &ui),
+        };
+        cx.set_clipboard_text(exported);
     }
 }
 
@@ -231,6 +250,24 @@ fn header(
             view_for_freeze.update(cx, |debugger, cx| debugger.freeze(cx));
         })
         .render(theme);
+    let view_for_json = view;
+    let copy_json = Button::new("JSON")
+        .ghost()
+        .on_click(move |_, cx| {
+            view_for_json.update(cx, |debugger, cx| {
+                debugger.copy_snapshot(ExportFormat::Json, cx);
+            });
+        })
+        .render(theme);
+    let view_for_text = view;
+    let copy_text = Button::new("TXT")
+        .ghost()
+        .on_click(move |_, cx| {
+            view_for_text.update(cx, |debugger, cx| {
+                debugger.copy_snapshot(ExportFormat::Text, cx);
+            });
+        })
+        .render(theme);
     div()
         .key("debug-header")
         .name("debugger-header")
@@ -262,6 +299,8 @@ fn header(
         )
         .child(tabs)
         .child(div().grow())
+        .child(copy_json)
+        .child(copy_text)
         .child(freeze)
         .child(
             text("Super/Alt+Shift+D · close")

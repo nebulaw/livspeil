@@ -11,11 +11,13 @@
 //! future Floor/host adapter a message boundary instead of a borrow maze.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::fmt::Write as _;
 use std::time::Instant;
 
 use livspeil_desk::{ClientId, Desktop, Rect, SurfaceId, WindowState};
-use livspeil_ui_core::{Damage, Fill, PaintCmd, Scene};
+use livspeil_ui_core::{Damage, Fill, PaintCmd, Scene, UiInspection, UiNodeKind, UiSemanticValue};
 use livspeil_ui_layout::{Point, Rect as UiRect, Transform2D};
+use serde_json::{Value, json};
 
 use crate::live::{Overlay, OverlayLayer};
 
@@ -27,6 +29,14 @@ pub(crate) const EVENT_CAPACITY: usize = 256;
 
 /// The maximum number of layer rows exposed in one snapshot.
 pub(crate) const LAYER_CAPACITY: usize = 512;
+
+/// Maximum records copied by a diagnostic export from any repeated snapshot
+/// collection. The live snapshot is already bounded at its producer edges;
+/// this second boundary keeps future producers from making export cost grow
+/// accidentally.
+const EXPORT_ITEM_CAPACITY: usize = 512;
+
+const EXPORT_TEXT_CAPACITY: usize = 512;
 
 /// Which debugger surface is active.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -956,6 +966,646 @@ pub(crate) fn state_name(state: WindowState) -> &'static str {
     }
 }
 
+/// Export the immutable debugger facts as a stable, human-readable report.
+///
+/// The report is intentionally line-oriented so it remains useful when
+/// pasted into an issue or recovered from a session log. It contains only
+/// value snapshots and applies the export caps again at this boundary.
+#[must_use]
+pub(crate) fn export_snapshot_text(snapshot: &Snapshot, ui: &UiInspection) -> String {
+    let mut out = String::with_capacity(16 * 1024);
+    let _ = writeln!(out, "livspeil-debug schema=livspeil.debug.v1");
+    let _ = writeln!(
+        out,
+        "output={:.3},{:.3} {:.3}x{:.3} workspace={}/{} clients={} focus={:?}",
+        snapshot.output.x,
+        snapshot.output.y,
+        snapshot.output.width,
+        snapshot.output.height,
+        snapshot.shown_workspace + 1,
+        snapshot.workspace_count.max(1),
+        snapshot.client_count,
+        snapshot.focused,
+    );
+    let _ = writeln!(
+        out,
+        "layers={}",
+        snapshot.layers.len().min(EXPORT_ITEM_CAPACITY)
+    );
+    for layer in snapshot.layers.iter().take(EXPORT_ITEM_CAPACITY) {
+        let _ = writeln!(
+            out,
+            "layer z={} kind={} target={:?} rect={} opacity={:.3} visible={} hit_test={} health={} label={}",
+            layer.z,
+            layer_kind_name(layer.kind),
+            layer.target,
+            format_desk_rect(layer.rect),
+            layer.opacity,
+            layer.visible,
+            layer.hit_testable,
+            health_name(layer.health),
+            export_text(&layer.label),
+        );
+    }
+    let _ = writeln!(
+        out,
+        "surfaces={}",
+        snapshot.surfaces.len().min(EXPORT_ITEM_CAPACITY)
+    );
+    for surface in snapshot.surfaces.iter().take(EXPORT_ITEM_CAPACITY) {
+        let _ = writeln!(
+            out,
+            "surface id={:?} target={:?} client={:?} rect={} state={} workspace={} focused={} app={} title={}",
+            surface.id,
+            surface.target,
+            surface.client,
+            format_desk_rect(surface.rect),
+            state_name(surface.state),
+            surface.workspace,
+            surface.focused,
+            export_text(&surface.app_id),
+            export_text(&surface.title),
+        );
+    }
+    let _ = writeln!(
+        out,
+        "overlays={}",
+        snapshot.overlays.len().min(EXPORT_ITEM_CAPACITY)
+    );
+    for overlay in snapshot.overlays.iter().take(EXPORT_ITEM_CAPACITY) {
+        let _ = writeln!(
+            out,
+            "overlay target={:?} layer={:?} rect={} hit_test={}",
+            overlay.target,
+            overlay.layer,
+            format_desk_rect(overlay.rect),
+            overlay.hit_testable,
+        );
+    }
+    let _ = writeln!(out, "events={}", snapshot.events.len().min(EVENT_CAPACITY));
+    for event in snapshot.events.iter().take(EVENT_CAPACITY) {
+        let _ = writeln!(
+            out,
+            "event seq={} elapsed_ms={} category={} severity={} target={:?} message={}",
+            event.sequence,
+            event.elapsed_ms,
+            category_name(event.category),
+            severity_name(event.severity),
+            event.target,
+            export_text(&event.message),
+        );
+    }
+    if let Some(host) = &snapshot.host {
+        let _ = writeln!(
+            out,
+            "host backend={} attached={} windows={}/{}/{} imported={} refused={} scanout_refused={} sync_blocked={} resident_bytes={} peak_bytes={}",
+            export_text(&host.backend),
+            host.attached,
+            host.known_windows,
+            host.waiting_windows,
+            host.showing_windows,
+            host.imported_buffers,
+            host.import_refused_buffers,
+            host.scanout_refused_buffers,
+            host.sync_blocked_buffers,
+            host.resident_texture_bytes,
+            host.peak_resident_texture_bytes,
+        );
+        if let Some(damage) = &host.last_damage {
+            let _ = writeln!(out, "damage {}", format_damage_text(damage));
+        }
+        for scene in host.scene.iter().take(EXPORT_ITEM_CAPACITY) {
+            let _ = writeln!(
+                out,
+                "scene host_id={} command={} opacity_per_mille={} bounds={} clip={:?} damage={} physical_damage={} coverage={} covered_by={:?}",
+                scene.host_id,
+                scene.command,
+                scene.opacity_per_mille,
+                format_trace_rect_text(scene.bounds),
+                scene.clip,
+                damage_state_name(scene.damage),
+                damage_state_name(scene.physical_damage),
+                coverage_name(scene.coverage),
+                scene.covered_by,
+            );
+        }
+    } else {
+        let _ = writeln!(out, "host=waiting");
+    }
+    let _ = writeln!(
+        out,
+        "ui root={:?} nodes={} truncated={} focus={:?} focus_visible={} pointer={:?} hit_path={:?} frame_nodes={} painted={} culled={}",
+        ui.root,
+        ui.nodes.len(),
+        ui.truncated,
+        ui.focus,
+        ui.focus_visible,
+        ui.pointer,
+        ui.hit_path,
+        ui.frame.nodes,
+        ui.frame.paint.painted,
+        ui.frame.paint.culled,
+    );
+    for node in ui.nodes.iter().take(EXPORT_ITEM_CAPACITY) {
+        let _ = writeln!(
+            out,
+            "ui_node id={:?} parent={:?} depth={} kind={:?} label={} bounds={:?} visual_bounds={:?} opacity={:.3} hit_test={} focused={} hovered={} pressed={} children={}/{} role={:?}",
+            node.id,
+            node.parent,
+            node.depth,
+            node.kind,
+            export_text(&node.label),
+            node.bounds,
+            node.visual_bounds,
+            node.opacity,
+            node.hit_test,
+            node.focused,
+            node.hovered,
+            node.pressed,
+            node.children.len(),
+            node.child_count,
+            node.semantics.as_ref().and_then(|semantics| semantics.role),
+        );
+    }
+    out
+}
+
+/// Export the same detached facts as versioned JSON for automated issue
+/// fixtures and regression comparison. Floating-point values that are not
+/// finite are represented as `null`, never as invalid JSON.
+#[must_use]
+pub(crate) fn export_snapshot_json(snapshot: &Snapshot, ui: &UiInspection) -> String {
+    let value = json!({
+        "schema": "livspeil.debug.v1",
+        "system": {
+            "output": desk_rect_value(snapshot.output),
+            "shown_workspace": snapshot.shown_workspace,
+            "workspace_count": snapshot.workspace_count,
+            "client_count": snapshot.client_count,
+            "focused": snapshot.focused.map(|id| format!("{id:?}")),
+            "layers": snapshot.layers.iter().take(EXPORT_ITEM_CAPACITY).map(layer_value).collect::<Vec<_>>(),
+            "surfaces": snapshot.surfaces.iter().take(EXPORT_ITEM_CAPACITY).map(surface_value).collect::<Vec<_>>(),
+            "overlays": snapshot.overlays.iter().take(EXPORT_ITEM_CAPACITY).map(overlay_value).collect::<Vec<_>>(),
+            "events": snapshot.events.iter().take(EVENT_CAPACITY).map(event_value).collect::<Vec<_>>(),
+            "host": snapshot.host.as_ref().map(host_value),
+        },
+        "ui": ui_value(ui),
+    });
+    serde_json::to_string_pretty(&value).unwrap_or_else(|_| {
+        "{\"schema\":\"livspeil.debug.v1\",\"error\":\"serialization\"}".to_owned()
+    })
+}
+
+fn layer_value(layer: &Layer) -> Value {
+    json!({
+        "target": layer.target.map(target_value),
+        "kind": layer_kind_name(layer.kind),
+        "label": export_text(&layer.label),
+        "detail": export_text(&layer.detail),
+        "rect": desk_rect_value(layer.rect),
+        "z": layer.z,
+        "opacity": finite_f32(layer.opacity),
+        "visible": layer.visible,
+        "hit_testable": layer.hit_testable,
+        "health": health_name(layer.health),
+    })
+}
+
+fn surface_value(surface: &Surface) -> Value {
+    json!({
+        "target": target_value(surface.target),
+        "id": format!("{:?}", surface.id),
+        "client": format!("{:?}", surface.client),
+        "app_id": export_text(&surface.app_id),
+        "title": export_text(&surface.title),
+        "rect": desk_rect_value(surface.rect),
+        "state": state_name(surface.state),
+        "workspace": surface.workspace,
+        "focused": surface.focused,
+    })
+}
+
+fn overlay_value(overlay: &ExternalOverlay) -> Value {
+    json!({
+        "target": target_value(overlay.target),
+        "layer": format!("{:?}", overlay.layer),
+        "rect": desk_rect_value(overlay.rect),
+        "hit_testable": overlay.hit_testable,
+    })
+}
+
+fn event_value(event: &Event) -> Value {
+    json!({
+        "sequence": event.sequence,
+        "elapsed_ms": event.elapsed_ms,
+        "category": category_name(event.category),
+        "severity": severity_name(event.severity),
+        "target": event.target.map(target_value),
+        "message": export_text(&event.message),
+    })
+}
+
+fn host_value(host: &HostSnapshot) -> Value {
+    json!({
+        "backend": export_text(&host.backend),
+        "attached": host.attached,
+        "capture_scene_evidence": host.capture_scene_evidence,
+        "capture_pixel_samples": host.capture_pixel_samples,
+        "known_windows": host.known_windows,
+        "waiting_windows": host.waiting_windows,
+        "showing_windows": host.showing_windows,
+        "imported_buffers": host.imported_buffers,
+        "import_refused_buffers": host.import_refused_buffers,
+        "scanout_refused_buffers": host.scanout_refused_buffers,
+        "sync_blocked_buffers": host.sync_blocked_buffers,
+        "held_scanout_buffers": host.held_scanout_buffers,
+        "gpu_timing_supported": host.gpu_timing_supported,
+        "gpu_compositions": host.gpu_compositions,
+        "shm_compositions": host.shm_compositions,
+        "composition_failures": host.composition_failures,
+        "withheld_crop": host.withheld_crop,
+        "withheld_size": host.withheld_size,
+        "withheld_import": host.withheld_import,
+        "resident_texture_bytes": host.resident_texture_bytes,
+        "peak_resident_texture_bytes": host.peak_resident_texture_bytes,
+        "last_damage": host.last_damage.as_ref().map(damage_value),
+        "scene": host.scene.iter().take(EXPORT_ITEM_CAPACITY).map(scene_value).collect::<Vec<_>>(),
+        "presentation_attached": host.presentation_attached,
+        "output_frames_submitted": host.output_frames_submitted,
+        "output_frames_shown": host.output_frames_shown,
+        "output_frames_pending": host.output_frames_pending,
+        "output_frames_discarded": host.output_frames_discarded,
+        "output_direct_scanouts": host.output_direct_scanouts,
+        "output_missed_vblanks": host.output_missed_vblanks,
+        "surfaces": host.surfaces.iter().take(EXPORT_ITEM_CAPACITY).map(surface_evidence_value).collect::<Vec<_>>(),
+    })
+}
+
+fn damage_value(damage: &DamageSnapshot) -> Value {
+    json!({
+        "frame": damage.frame,
+        "full": damage.full,
+        "logical_rects": damage
+            .logical_rects
+            .iter()
+            .map(|rect| trace_rect_value(*rect))
+            .collect::<Vec<_>>(),
+        "physical_rects": damage.rects.iter().map(|rect| json!([rect.0, rect.1, rect.2, rect.3])).collect::<Vec<_>>(),
+        "scale_per_mille": damage.scale_per_mille,
+        "physical_size": [damage.physical_size.0, damage.physical_size.1],
+    })
+}
+
+fn scene_value(scene: &SceneEvidence) -> Value {
+    json!({
+        "host_id": scene.host_id,
+        "command": scene.command,
+        "opacity_per_mille": scene.opacity_per_mille,
+        "transform": trace_transform_value(scene.transform),
+        "bounds": trace_rect_value(scene.bounds),
+        "clip": scene.clip.map(trace_rect_value),
+        "damage": damage_state_name(scene.damage),
+        "physical_damage": damage_state_name(scene.physical_damage),
+        "coverage": coverage_name(scene.coverage),
+        "covered_by": scene.covered_by,
+    })
+}
+
+fn surface_evidence_value(evidence: &SurfaceEvidence) -> Value {
+    json!({
+        "target": target_value(evidence.target),
+        "host_id": evidence.host_id,
+        "source": source_name(evidence.source),
+        "generation": evidence.generation,
+        "logical_size": evidence.logical_size.map(|size| json!([size.0, size.1])),
+        "rendered_size": evidence.rendered_size.map(|size| json!([size.0, size.1])),
+        "crop": evidence.crop.map(|crop| json!([crop.0, crop.1, crop.2, crop.3])),
+        "opaque": evidence.opaque,
+        "pending": evidence.pending,
+        "showing": evidence.showing,
+        "texture": evidence.texture,
+        "health": health_name(evidence.health),
+        "parts": evidence.parts.iter().take(EXPORT_ITEM_CAPACITY).map(part_value).collect::<Vec<_>>(),
+    })
+}
+
+fn part_value(part: &PartEvidence) -> Value {
+    json!({
+        "id": part.id,
+        "offset": [part.offset.0, part.offset.1],
+        "source": source_name(part.source),
+        "logical_size": [part.logical_size.0, part.logical_size.1],
+        "crop": [part.crop.0, part.crop.1, part.crop.2, part.crop.3],
+        "opaque": part.opaque,
+        "changed": part.changed.map(|changed| json!([changed.0, changed.1, changed.2, changed.3])),
+        "uv": part.uv.map(uv_value),
+        "alpha_visible_per_mille": part.alpha_visible_per_mille,
+        "sampled_pixels": part.sampled_pixels,
+    })
+}
+
+fn ui_value(ui: &UiInspection) -> Value {
+    json!({
+        "root": ui.root.map(|id| id.0),
+        "truncated": ui.truncated,
+        "focus": ui.focus.map(|id| id.0),
+        "focus_visible": ui.focus_visible,
+        "pointer": ui.pointer.map(|point| json!([finite_f32(point.x), finite_f32(point.y)])),
+        "hit_path": ui.hit_path.iter().map(|id| id.0).collect::<Vec<_>>(),
+        "frame": {
+            "views_rendered": ui.frame.views_rendered,
+            "layout": ui.frame.layout,
+            "nodes": ui.frame.nodes,
+            "reconciled": ui.frame.reconciled,
+            "animating": ui.frame.animating,
+            "painted": ui.frame.paint.painted,
+            "culled": ui.frame.paint.culled,
+        },
+        "nodes": ui.nodes.iter().take(EXPORT_ITEM_CAPACITY).map(ui_node_value).collect::<Vec<_>>(),
+    })
+}
+
+fn ui_node_value(node: &livspeil_ui_core::UiNodeSnapshot) -> Value {
+    let semantics = node.semantics.as_ref().map(|semantics| {
+        json!({
+            "role": semantics.role.map(|role| format!("{role:?}")),
+            "label": semantics.label.as_deref().map(export_text),
+            "description": semantics.description.as_deref().map(export_text),
+            "value": semantics.value.as_ref().map(semantic_value),
+            "checked": semantics.checked.map(|checked| format!("{checked:?}")),
+            "expanded": semantics.expanded,
+            "selected": semantics.selected,
+            "disabled": semantics.disabled,
+            "hidden": semantics.hidden,
+            "actions": semantics.actions.iter().map(|action| format!("{action:?}")).collect::<Vec<_>>(),
+        })
+    });
+    let layer = node.layer.map(|layer| {
+        json!({
+            "id": layer.id,
+            "transform": ui_transform_value(layer.transform),
+            "opacity": finite_f32(layer.opacity),
+            "frame": layer.frame.map(ui_rect_value),
+        })
+    });
+    json!({
+        "id": node.id.0,
+        "parent": node.parent.map(|id| id.0),
+        "depth": node.depth,
+        "children": node.children.iter().map(|id| id.0).collect::<Vec<_>>(),
+        "child_count": node.child_count,
+        "children_truncated": node.children_truncated,
+        "label": export_text(&node.label),
+        "kind": ui_kind_name(node.kind),
+        "text": node.text.as_deref().map(export_text),
+        "icon": node.icon.as_deref().map(export_text),
+        "bounds": ui_rect_value(node.bounds),
+        "visual_bounds": node.visual_bounds.map(ui_rect_value),
+        "transform": ui_transform_value(node.transform),
+        "opacity": finite_f32(node.opacity),
+        "clip": node.clip,
+        "hit_test": node.hit_test,
+        "hovered": node.hovered,
+        "pressed": node.pressed,
+        "focused": node.focused,
+        "focusable": node.focusable,
+        "focus_scope": node.focus_scope,
+        "cull": node.cull,
+        "handlers": {
+            "pointer": node.handlers.pointer,
+            "click": node.handlers.click,
+            "drag": node.handlers.drag,
+            "key": node.handlers.key,
+            "text": node.handlers.text,
+            "ime": node.handlers.ime,
+            "grab": node.handlers.grab,
+            "actions": node.handlers.actions,
+        },
+        "surface": node.surface.map(|surface| surface.0),
+        "semantics": semantics,
+        "layer": layer,
+    })
+}
+
+fn semantic_value(value: &UiSemanticValue) -> Value {
+    match value {
+        UiSemanticValue::Text(text) => json!({"kind": "text", "value": export_text(text)}),
+        UiSemanticValue::Number {
+            value,
+            min,
+            max,
+            step,
+        } => json!({
+            "kind": "number",
+            "value": finite_f64(*value),
+            "min": min.map(finite_f64),
+            "max": max.map(finite_f64),
+            "step": step.map(finite_f64),
+        }),
+    }
+}
+
+fn target_value(target: Target) -> Value {
+    match target {
+        Target::Surface(id) => json!({"kind": "surface", "id": format!("{id:?}")}),
+        Target::Overlay { client, key } => {
+            json!({"kind": "overlay", "client": format!("{client:?}"), "key": key})
+        }
+    }
+}
+
+fn desk_rect_value(rect: Rect) -> Value {
+    json!({
+        "x": finite_f32(rect.x),
+        "y": finite_f32(rect.y),
+        "width": finite_f32(rect.width),
+        "height": finite_f32(rect.height),
+    })
+}
+
+fn ui_rect_value(rect: UiRect) -> Value {
+    json!({
+        "x": finite_f32(rect.x),
+        "y": finite_f32(rect.y),
+        "width": finite_f32(rect.width),
+        "height": finite_f32(rect.height),
+    })
+}
+
+fn trace_rect_value(rect: TraceRect) -> Value {
+    json!({
+        "x_thousandths": rect.x,
+        "y_thousandths": rect.y,
+        "width_thousandths": rect.width,
+        "height_thousandths": rect.height,
+    })
+}
+
+fn trace_transform_value(transform: TraceTransform) -> Value {
+    json!({
+        "a_thousandths": transform.a,
+        "b_thousandths": transform.b,
+        "c_thousandths": transform.c,
+        "d_thousandths": transform.d,
+        "e_thousandths": transform.e,
+        "f_thousandths": transform.f,
+    })
+}
+
+fn ui_transform_value(transform: livspeil_ui_layout::Transform2D) -> Value {
+    json!({
+        "a": finite_f32(transform.a),
+        "b": finite_f32(transform.b),
+        "c": finite_f32(transform.c),
+        "d": finite_f32(transform.d),
+        "e": finite_f32(transform.e),
+        "f": finite_f32(transform.f),
+    })
+}
+
+fn uv_value(uv: UvRect) -> Value {
+    json!({"left": uv.left, "top": uv.top, "right": uv.right, "bottom": uv.bottom})
+}
+
+fn finite_f32(value: f32) -> Value {
+    if value.is_finite() {
+        json!(value)
+    } else {
+        Value::Null
+    }
+}
+
+fn finite_f64(value: f64) -> Value {
+    if value.is_finite() {
+        json!(value)
+    } else {
+        Value::Null
+    }
+}
+
+fn export_text(value: &str) -> String {
+    if value.len() <= EXPORT_TEXT_CAPACITY {
+        return value.to_owned();
+    }
+    let budget = EXPORT_TEXT_CAPACITY.saturating_sub('…'.len_utf8());
+    let mut end = 0;
+    for (index, character) in value.char_indices() {
+        if index + character.len_utf8() > budget {
+            break;
+        }
+        end = index + character.len_utf8();
+    }
+    let mut bounded = value[..end].to_owned();
+    bounded.push('…');
+    bounded
+}
+
+fn format_desk_rect(rect: Rect) -> String {
+    format!(
+        "{:.3},{:.3} {:.3}×{:.3}",
+        rect.x, rect.y, rect.width, rect.height
+    )
+}
+
+fn format_trace_rect_text(rect: TraceRect) -> String {
+    format!(
+        "{:.3},{:.3} {:.3}×{:.3}",
+        rect.x as f32 / 1000.0,
+        rect.y as f32 / 1000.0,
+        rect.width as f32 / 1000.0,
+        rect.height as f32 / 1000.0,
+    )
+}
+
+fn format_damage_text(damage: &DamageSnapshot) -> String {
+    if damage.full {
+        format!(
+            "full frame={} scale={} output={}x{}",
+            damage.frame, damage.scale_per_mille, damage.physical_size.0, damage.physical_size.1
+        )
+    } else {
+        format!(
+            "logical_rects={} physical_rects={} frame={} scale={}",
+            damage.logical_rects.len(),
+            damage.rects.len(),
+            damage.frame,
+            damage.scale_per_mille
+        )
+    }
+}
+
+fn category_name(category: Category) -> &'static str {
+    match category {
+        Category::Desktop => "desktop",
+        Category::Protocol => "protocol",
+        Category::Composition => "composition",
+        Category::Input => "input",
+        Category::Presentation => "presentation",
+    }
+}
+
+fn severity_name(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Info => "info",
+        Severity::Trace => "trace",
+        Severity::Warn => "warn",
+        Severity::Error => "error",
+    }
+}
+
+fn layer_kind_name(kind: LayerKind) -> &'static str {
+    match kind {
+        LayerKind::Output => "output",
+        LayerKind::Workspace => "workspace",
+        LayerKind::Window => "window",
+        LayerKind::Overlay => "overlay",
+        LayerKind::Ui => "ui",
+    }
+}
+
+fn health_name(health: Health) -> &'static str {
+    match health {
+        Health::Healthy => "healthy",
+        Health::Waiting => "waiting",
+        Health::Warning => "warning",
+        Health::Error => "error",
+    }
+}
+
+fn source_name(source: SourceKind) -> &'static str {
+    match source {
+        SourceKind::Unknown => "unknown",
+        SourceKind::SharedMemory => "shared-memory",
+        SourceKind::DmaBuf => "dma-buf",
+        SourceKind::Composed => "composed",
+    }
+}
+
+fn damage_state_name(state: DamageState) -> &'static str {
+    match state {
+        DamageState::Full => "full",
+        DamageState::Intersected => "intersected",
+        DamageState::Unchanged => "unchanged",
+    }
+}
+
+fn coverage_name(coverage: CoverageState) -> &'static str {
+    match coverage {
+        CoverageState::Uncovered => "uncovered",
+        CoverageState::PartiallyCovered => "partially-covered",
+        CoverageState::FullyCovered => "fully-covered",
+    }
+}
+
+fn ui_kind_name(kind: UiNodeKind) -> &'static str {
+    match kind {
+        UiNodeKind::Div => "div",
+        UiNodeKind::Text => "text",
+        UiNodeKind::Icon => "icon",
+        UiNodeKind::View => "view",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1113,6 +1763,19 @@ mod tests {
         let scene = Scene { commands };
 
         assert_eq!(trace_scene(&scene, &Damage::Full).len(), LAYER_CAPACITY);
+    }
+
+    #[test]
+    fn debugger_exports_are_versioned_and_include_both_snapshots() {
+        let live = Live::new(Rect::new(0.0, 0.0, 800.0, 600.0));
+        let snapshot = live.debug_snapshot();
+        let ui = UiInspection::default();
+        let json = export_snapshot_json(&snapshot, &ui);
+        let value: serde_json::Value = serde_json::from_str(&json).expect("valid debug JSON");
+        assert_eq!(value["schema"], "livspeil.debug.v1");
+        assert!(value["system"].is_object());
+        assert!(value["ui"].is_object());
+        assert!(export_snapshot_text(&snapshot, &ui).contains("schema=livspeil.debug.v1"));
     }
 
     #[test]
