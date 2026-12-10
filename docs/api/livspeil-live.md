@@ -477,6 +477,18 @@ pub struct LogReport(pub LogRing);
 ## `mode`
 
 ```rust
+/// One host report: cheap to clone, shared by the host and the mode.
+#[derive(Clone, Debug, Default)]
+pub struct HostReport(_);
+// (and private fields)
+impl HostReport {
+    /// Whether the mode asked since the last answer; taking it clears it.
+    pub fn wanted(&self) -> bool;
+    /// The host's answer, shown until the next.
+    pub fn answer(&self, inspection: Inspection);
+}
+// impl Inspect
+
 /// Height of the Debug mode's top panel.
 pub const DEBUG_TOP: f32 = 56.0;
 

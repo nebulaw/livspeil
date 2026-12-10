@@ -65,9 +65,8 @@ impl crate::mode::Locate for PicturesReport {
 
 impl Inspect for PicturesReport {
     fn inspect(&self, out: &mut Inspector<'_>) {
-        let mut store = self.0.borrow_mut();
-        store.inspect_wanted = true;
-        out.include(&store.inspect_latest);
+        let report = self.0.borrow().report.clone();
+        report.inspect(out);
     }
 }
 
