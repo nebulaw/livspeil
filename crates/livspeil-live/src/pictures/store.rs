@@ -23,6 +23,7 @@ impl Store {
             frame_parts: HashMap::new(),
             frame_layouts: HashMap::new(),
             planes: HashMap::new(),
+            forgotten_planes: HashSet::new(),
             showing: HashMap::new(),
             queue: None,
             forgotten: Vec::new(),
@@ -130,13 +131,47 @@ impl Store {
 
     /// Take the plane of GPU buffer `id`, to import it.
     pub(crate) fn take_planes(&mut self, id: u64) -> Option<Vec<DmabufPlane>> {
+        self.forgotten_planes.remove(&id);
         self.planes.remove(&id)
     }
 
-    /// The client destroyed GPU buffer `id`.
+    /// The client destroyed GPU buffer `id`. Wayland lets it destroy a
+    /// buffer it committed: a frame waiting that names it is still shown,
+    /// so its planes stay until no waiting frame does
+    /// ([`Store::prune_forgotten_planes`]).
     pub(crate) fn forget(&mut self, id: u64) {
-        self.planes.remove(&id);
+        if self.names_buffer(id) {
+            self.forgotten_planes.insert(id);
+        } else {
+            self.planes.remove(&id);
+        }
         self.forgotten.push(id);
+    }
+
+    /// Whether a frame waiting names GPU buffer `id`.
+    #[must_use]
+    pub(crate) fn names_buffer(&self, id: u64) -> bool {
+        self.frames.values().any(|frame| {
+            frame
+                .parts
+                .iter()
+                .any(|part| matches!(&part.content, SurfaceContent::Buffer(b) if b.id == id))
+        })
+    }
+
+    /// Drop the planes kept for destroyed buffers no waiting frame names
+    /// any more (it was shown, imported, or given back).
+    pub(crate) fn prune_forgotten_planes(&mut self) {
+        if self.forgotten_planes.is_empty() {
+            return;
+        }
+        let kept: Vec<u64> = self.forgotten_planes.iter().copied().collect();
+        for id in kept {
+            if !self.names_buffer(id) {
+                self.forgotten_planes.remove(&id);
+                self.planes.remove(&id);
+            }
+        }
     }
 
     pub(super) fn take_forgotten(&mut self) -> Vec<u64> {

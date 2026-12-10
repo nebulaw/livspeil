@@ -179,6 +179,9 @@ pub struct Store {
     frame_layouts: HashMap<WindowId, HashMap<SurfacePartId, PartLayout>>,
     /// Planes of GPU buffers not imported yet, by buffer number.
     planes: HashMap<u64, Vec<DmabufPlane>>,
+    /// Destroyed buffers whose planes stay because a waiting frame names
+    /// them ([`Store::forget`]).
+    forgotten_planes: HashSet<u64>,
     /// The GPU buffer each window shows as it is (not copied): its
     /// number and the last commit of it the window holds.
     pub(crate) showing: HashMap<WindowId, (u64, u64)>,
@@ -724,12 +727,14 @@ impl Pictures {
             }
             let shown = self.store.borrow().showing.values().any(|&(s, _)| s == id);
             let cached = self.cached_gpu_part(id);
-            if shown || cached {
+            let waiting = self.store.borrow().names_buffer(id);
+            if shown || cached || waiting {
                 self.forgotten.insert(id);
             } else {
                 self.imported.remove(&id);
             }
         }
+        self.store.borrow_mut().prune_forgotten_planes();
         self.refresh_resident_storage();
     }
 

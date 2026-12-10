@@ -527,7 +527,12 @@ impl Pictures {
         let held: HashSet<_> = self.screen.held().into_iter().collect();
         let forgotten: Vec<_> = self.forgotten.drain().collect();
         for id in forgotten {
-            if !showing.contains(&id) && !held.contains(&id) && !self.cached_gpu_part(id) {
+            let waiting = self.store.borrow().names_buffer(id);
+            if !showing.contains(&id)
+                && !held.contains(&id)
+                && !self.cached_gpu_part(id)
+                && !waiting
+            {
                 self.imported.remove(&id);
             } else {
                 self.forgotten.insert(id);

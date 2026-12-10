@@ -709,6 +709,105 @@ fn render_node(dev: u64) -> Option<File> {
         .ok()
 }
 
+/// A client destroys a GPU buffer it committed before Live's next host
+/// frame (as a swapchain made again on resize does): Wayland lets it, and
+/// the content stays the compositor's to show. Live still imports and
+/// shows the frame waiting; it never finds the buffer's planes gone.
+#[test]
+fn n93_a_buffer_destroyed_after_its_commit_is_still_shown() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    use std::os::fd::AsFd;
+    const XRGB: u32 = 0x3432_5258;
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("one");
+    let window = WindowId(1);
+    let request = SurfaceRequest {
+        id: 1,
+        width: 480,
+        height: 300,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown.is_some()
+    };
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let bo = gbm
+        .create_buffer_object::<()>(
+            480,
+            300,
+            gbm::Format::Xrgb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer");
+    let fd = bo.fd().expect("fd");
+    let qh = fx.clients[i].queue.handle();
+    let buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_with_frame(
+            &qh,
+            fd.as_fd(),
+            480,
+            300,
+            bo.stride(),
+            XRGB,
+            u64::from(bo.modifier()),
+        )
+        .expect("dmabuf");
+    let store = fx.nested.store();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while store.borrow().gpu_waiting(window).is_none() {
+        assert!(Instant::now() < deadline, "never queued");
+        fx.step();
+    }
+    // Destroyed before Live drew it: the Floor tells Live it is forgotten.
+    buffer.destroy();
+    for _ in 0..10 {
+        fx.step();
+    }
+    let failures = store.borrow().counts().composition_failures;
+    let refused = store.borrow().counts().refused;
+    assert!(frame(&mut fx, &mut pictures), "the window has a picture");
+    assert!(
+        store.borrow().shows_gpu(window).is_some(),
+        "the window shows the destroyed buffer's content, not an older picture"
+    );
+    for _ in 0..3 {
+        assert!(frame(&mut fx, &mut pictures), "and keeps it");
+    }
+    let counts = store.borrow().counts();
+    assert_eq!(counts.composition_failures, failures);
+    assert_eq!(counts.refused, refused);
+    assert_eq!(
+        counts.withheld,
+        livspeil_live::nested::WithheldCounts::default(),
+        "a host frame got no picture"
+    );
+}
+
 #[test]
 fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced() {
     use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
