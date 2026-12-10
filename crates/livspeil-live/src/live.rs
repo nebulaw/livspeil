@@ -4,11 +4,9 @@
 //! The desktop and its clients, run together: commands go in, events are
 //! carried to the clients, their requests come back through policy.
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use livspeil_desk::{
     Actor, ClientId, Command, Desktop, Event, Launch, Rect, Refused, Size, Surface, SurfaceId,
@@ -17,7 +15,6 @@ use livspeil_ui_core::{Element, GrabEvent, KeyEvent, div, text};
 use livspeil_ui_theme::Theme;
 
 use crate::client::{Client, ClientEvent, Configure, Outbox};
-use crate::debug::{Category, EventLog, HostSnapshot, Severity, Snapshot, Target, snapshot};
 use crate::frame::TITLE_BAR;
 
 /// Rounds of events and requests carried per change before the rest waits
@@ -50,14 +47,6 @@ pub struct Live {
     quit: bool,
     /// The seat's cursor plane shows the pointer.
     hardware_pointer: bool,
-    /// Bounded causal history for the in-system debugger.  This is kept on
-    /// Live's side of the client boundary; host/GPU diagnostics join later
-    /// as separate snapshot adapters.
-    debug_events: EventLog,
-    /// Host/Floor diagnostics are published through a small value-only
-    /// adapter.  Keeping the adapter shared avoids coupling the Live model to
-    /// Linux GPU or Wayland types while still making host state observable.
-    host_diagnostics: Option<Rc<RefCell<HostSnapshot>>>,
     /// Where the desktop's places are kept between sessions, and the
     /// generation last written there.
     places_file: Option<(PathBuf, u64)>,
@@ -236,58 +225,8 @@ impl Live {
             focus: None,
             quit: false,
             hardware_pointer: false,
-            debug_events: EventLog::default(),
-            host_diagnostics: None,
             places_file: None,
         }
-    }
-
-    /// A point-in-time, immutable view of Live's scene and protocol-owned
-    /// overlays for the debugger.  Host and GPU stages are intentionally
-    /// separate so a missing host adapter cannot be mistaken for a healthy
-    /// client surface.
-    #[must_use]
-    pub(crate) fn debug_snapshot(&self) -> Snapshot {
-        let host = self
-            .host_diagnostics
-            .as_ref()
-            .map(|diagnostics| diagnostics.borrow().clone());
-        snapshot(&self.desktop, &self.overlays, &self.debug_events, host)
-    }
-
-    /// Attach a value-only host diagnostics adapter.  The host owns the
-    /// mutable side; Live only clones it when a debugger snapshot is read.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn attach_host_diagnostics(&mut self, diagnostics: Rc<RefCell<HostSnapshot>>) {
-        self.host_diagnostics = Some(diagnostics);
-    }
-
-    /// Enable or disable the bounded evidence collection used by the open
-    /// forensic trace. The default is off: the debugger remains mounted and
-    /// cheap, while the host renderer does no scene tracing or pixel sampling
-    /// unless requested.
-    pub(crate) fn set_debug_capture(&mut self, enabled: bool) {
-        if let Some(diagnostics) = &self.host_diagnostics {
-            let mut diagnostics = diagnostics.borrow_mut();
-            diagnostics.capture_scene_evidence = enabled;
-            diagnostics.capture_pixel_samples = enabled;
-            if !enabled {
-                diagnostics.scene.clear();
-            }
-        }
-    }
-
-    /// Record a bounded diagnostic event.  Callers provide a stable category
-    /// and a short, non-sensitive message; detailed client payloads stay out
-    /// of the retained UI history.
-    pub(crate) fn debug_event(
-        &mut self,
-        category: Category,
-        severity: Severity,
-        target: Option<Target>,
-        message: impl Into<String>,
-    ) {
-        self.debug_events.push(category, severity, target, message);
     }
 
     /// Start from the places kept at `path` (none if it is missing or
@@ -356,12 +295,6 @@ impl Live {
     /// Note `refused`: logged, and told to the person when it needs words.
     fn refused(&mut self, what: &str, refused: &Refused) {
         tracing::warn!(reason = %refused, "desktop request refused: {what}");
-        self.debug_event(
-            Category::Desktop,
-            Severity::Warn,
-            None,
-            format!("{what}: {refused}"),
-        );
         if let Some(n) = notice_for(refused) {
             self.notices.push(n);
         }
@@ -415,12 +348,6 @@ impl Live {
                 client,
                 failed: None,
             },
-        );
-        self.debug_event(
-            Category::Desktop,
-            Severity::Info,
-            None,
-            format!("client {id:?} connected ({launch:?})"),
         );
         self.call(id, |c, out| c.start(out));
         self.pump();
@@ -524,12 +451,6 @@ impl Live {
     /// The client `id` is gone (its program quit or was cut off): its
     /// windows close without asking it.
     pub fn disconnect(&mut self, id: ClientId) {
-        self.debug_event(
-            Category::Protocol,
-            Severity::Info,
-            None,
-            format!("client {id:?} disconnected"),
-        );
         self.overlays.retain(|o| o.client != id);
         self.desktop.disconnect(id);
         self.pump();
@@ -561,7 +482,6 @@ impl Live {
             rect,
             layer,
         };
-        let target = Target::Overlay { client, key };
         match self
             .overlays
             .iter_mut()
@@ -571,27 +491,12 @@ impl Live {
             None => self.overlays.push(o),
         }
         self.overlays.sort_by_key(|overlay| overlay.layer);
-        self.debug_event(
-            Category::Composition,
-            Severity::Info,
-            Some(target),
-            format!("overlay {target:?} placed at {rect:?}"),
-        );
     }
 
     /// `client`'s overlay `key` is gone. Notify the model after.
     pub fn remove_overlay(&mut self, client: ClientId, key: u64) {
-        let before = self.overlays.len();
         self.overlays
             .retain(|o| !(o.client == client && o.key == key));
-        if self.overlays.len() != before {
-            self.debug_event(
-                Category::Composition,
-                Severity::Info,
-                Some(Target::Overlay { client, key }),
-                "overlay removed",
-            );
-        }
     }
 
     /// The overlays, in the order they are drawn.

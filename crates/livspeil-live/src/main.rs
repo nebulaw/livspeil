@@ -263,7 +263,7 @@ fn main() -> ExitCode {
     });
     #[cfg(target_os = "linux")]
     if args.nested {
-        return match nested(&mut app, mounted, &args.spawn, options) {
+        return match nested(&app, mounted, &args.spawn, options) {
             Ok((options, children)) => finish(run(app, renderer, options), children),
             Err(e) => {
                 tracing::error!(error = %e, "nested mode ended with an error");
@@ -385,7 +385,7 @@ fn capture_session_log() -> Result<(std::path::PathBuf, u64), String> {
 /// draws their pictures and what reads the Floor's messages.
 #[cfg(target_os = "linux")]
 fn nested(
-    app: &mut App,
+    app: &App,
     mounted: livspeil_live::Mounted,
     spawn: &[String],
     options: HostOptions,

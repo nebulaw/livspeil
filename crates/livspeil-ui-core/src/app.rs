@@ -26,8 +26,7 @@ use crate::input::{
 use crate::keymap::{Keymap, actions};
 use crate::layer::{Layers, Task};
 use crate::paint::{PaintInput, PaintStats, Scene, paint};
-use crate::semantics::{ActionSet, Role, SemanticValue, Toggled};
-use crate::tree::{Started, Targets, Tree, dump, hit_path, hit_path_limited, reconcile};
+use crate::tree::{Started, Targets, Tree, dump, hit_path, reconcile};
 
 /// Pointer travel (px) before a press becomes a drag.
 pub const DRAG_THRESHOLD: f32 = 3.0;
@@ -114,186 +113,6 @@ pub struct FrameStats {
     pub paint: PaintStats,
 }
 
-/// Maximum number of retained elements copied into one UI inspection.
-///
-/// Inspection is diagnostic work and must remain safe when an application
-/// supplies a very large or malformed tree. The retained tree itself is not
-/// changed or truncated; only the detached debugger snapshot is bounded.
-pub const MAX_UI_INSPECTION_NODES: usize = 1024;
-
-/// Maximum number of direct children copied for one inspected element.
-pub const MAX_UI_INSPECTION_CHILDREN: usize = 128;
-
-const MAX_UI_INSPECTION_TEXT: usize = 256;
-
-/// The retained element kind captured by [`UiNodeSnapshot`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UiNodeKind {
-    /// A layout and visual container.
-    Div,
-    /// A text element.
-    Text,
-    /// An icon element.
-    Icon,
-    /// A mounted child view.
-    View,
-}
-
-/// A bounded summary of event handlers installed on one UI element.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct UiHandlerSnapshot {
-    /// Number of pointer filters installed.
-    pub pointer: usize,
-    /// Whether a click handler is installed.
-    pub click: bool,
-    /// Whether a drag handler is installed.
-    pub drag: bool,
-    /// Number of key handlers installed.
-    pub key: usize,
-    /// Whether text input is handled.
-    pub text: bool,
-    /// Whether IME input is handled.
-    pub ime: bool,
-    /// Whether a pointer grab handler is installed.
-    pub grab: bool,
-    /// Number of named action handlers installed.
-    pub actions: usize,
-}
-
-/// A value-only semantic value for UI inspection.
-#[derive(Clone, Debug, PartialEq)]
-pub enum UiSemanticValue {
-    /// A bounded text value.
-    Text(String),
-    /// A numeric value and optional range metadata.
-    Number {
-        /// Current value.
-        value: f64,
-        /// Minimum, if supplied.
-        min: Option<f64>,
-        /// Maximum, if supplied.
-        max: Option<f64>,
-        /// Step, if supplied.
-        step: Option<f64>,
-    },
-}
-
-/// Accessibility state copied for one inspected element.
-#[derive(Clone, Debug, PartialEq)]
-pub struct UiSemanticSnapshot {
-    /// Effective role, including inferred roles.
-    pub role: Option<Role>,
-    /// Effective accessible label.
-    pub label: Option<String>,
-    /// Declared description.
-    pub description: Option<String>,
-    /// Current semantic value.
-    pub value: Option<UiSemanticValue>,
-    /// Toggle state, when applicable.
-    pub checked: Option<Toggled>,
-    /// Expansion state, when applicable.
-    pub expanded: Option<bool>,
-    /// Selection state, when applicable.
-    pub selected: Option<bool>,
-    /// Whether the node is disabled.
-    pub disabled: bool,
-    /// Whether the node is hidden from accessibility.
-    pub hidden: bool,
-    /// Effective actions, including inferred handler actions.
-    pub actions: ActionSet,
-}
-
-/// Compositor properties attached to one inspected element.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct UiLayerSnapshot {
-    /// Stable-in-process layer handle for correlating the tree and paint.
-    pub id: u64,
-    /// Layer transform.
-    pub transform: Transform2D,
-    /// Layer opacity.
-    pub opacity: f32,
-    /// Optional layer frame.
-    pub frame: Option<Rect>,
-}
-
-/// One detached retained-tree inspection record.
-#[derive(Clone, Debug, PartialEq)]
-pub struct UiNodeSnapshot {
-    /// Element identity.
-    pub id: ElementId,
-    /// Parent identity.
-    pub parent: Option<ElementId>,
-    /// Depth in the retained tree.
-    pub depth: usize,
-    /// Direct child identities, bounded by [`MAX_UI_INSPECTION_CHILDREN`].
-    pub children: Vec<ElementId>,
-    /// Number of direct children before the bounded copy.
-    pub child_count: usize,
-    /// Whether direct children were truncated.
-    pub children_truncated: bool,
-    /// Debug label/name/key/kind chosen by ui-core.
-    pub label: String,
-    /// Retained element kind.
-    pub kind: UiNodeKind,
-    /// Text content, if this is a text element.
-    pub text: Option<String>,
-    /// Icon name, if this is an icon element.
-    pub icon: Option<String>,
-    /// Absolute layout bounds before transforms.
-    pub bounds: Rect,
-    /// Bounds after layer and ancestor transforms.
-    pub visual_bounds: Option<Rect>,
-    /// Effective animated transform.
-    pub transform: Transform2D,
-    /// Effective animated and layer opacity.
-    pub opacity: f32,
-    /// Whether the visual clips its subtree.
-    pub clip: bool,
-    /// Whether the node participates in hit testing.
-    pub hit_test: bool,
-    /// Current interaction state.
-    pub hovered: bool,
-    /// Current pressed state.
-    pub pressed: bool,
-    /// Whether this node owns keyboard focus.
-    pub focused: bool,
-    /// Whether the node is focusable.
-    pub focusable: bool,
-    /// Whether the node creates a focus scope.
-    pub focus_scope: bool,
-    /// Whether children outside its bounds are culled.
-    pub cull: bool,
-    /// Installed event handlers.
-    pub handlers: UiHandlerSnapshot,
-    /// Compositor surface identity, if any.
-    pub surface: Option<crate::paint::SurfaceId>,
-    /// Accessibility state, if declared or inferred as meaningful.
-    pub semantics: Option<UiSemanticSnapshot>,
-    /// Compositor layer properties, if attached.
-    pub layer: Option<UiLayerSnapshot>,
-}
-
-/// Immutable, bounded inspection of the ui-core retained tree.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct UiInspection {
-    /// Retained root identity.
-    pub root: Option<ElementId>,
-    /// Detached nodes in retained-tree order.
-    pub nodes: Vec<UiNodeSnapshot>,
-    /// Whether the node or child lists were truncated.
-    pub truncated: bool,
-    /// Focused element.
-    pub focus: Option<ElementId>,
-    /// Whether the keyboard focus ring is visible.
-    pub focus_visible: bool,
-    /// Current pointer position.
-    pub pointer: Option<Point>,
-    /// Bounded hit-test path at the current pointer.
-    pub hit_path: Vec<ElementId>,
-    /// Last completed frame's counters.
-    pub frame: FrameStats,
-}
-
 /// The output of [`App::draw_frame`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Frame {
@@ -368,7 +187,6 @@ pub struct App {
     frame_requested: bool,
     frame_dt: f32,
     frame_count: u64,
-    last_frame_stats: FrameStats,
     pub(crate) text_measurer: crate::text_measure::MeasurerSlot,
     /// Device pixels per logical pixel (set by the host).
     scale_factor: f32,
@@ -447,7 +265,6 @@ impl App {
             frame_requested: false,
             frame_dt: 0.0,
             frame_count: 0,
-            last_frame_stats: FrameStats::default(),
             text_measurer: crate::text_measure::MeasurerSlot::default(),
             scale_factor: 1.0,
             key_labels: KeyLabels::Words,
@@ -955,19 +772,17 @@ impl App {
             focus_visible: self.focus_visible,
         });
         self.paint_dirty = false;
-        let stats = FrameStats {
-            views_rendered: self.renders_this_frame,
-            layout,
-            nodes: self.tree.nodes.len(),
-            reconciled: std::mem::take(&mut self.reconciled),
-            animating: self.driver.active.len(),
-            paint: paint_stats,
-        };
-        self.last_frame_stats = stats;
         Frame {
             scene,
             needs_next_frame: self.needs_frame(),
-            stats,
+            stats: FrameStats {
+                views_rendered: self.renders_this_frame,
+                layout,
+                nodes: self.tree.nodes.len(),
+                reconciled: std::mem::take(&mut self.reconciled),
+                animating: self.driver.active.len(),
+                paint: paint_stats,
+            },
         }
     }
 
@@ -1392,130 +1207,6 @@ impl App {
     #[must_use]
     pub fn dump_tree(&self) -> String {
         dump(&self.tree, &self.layers)
-    }
-
-    /// Copy the retained UI tree into a bounded, value-only inspection.
-    ///
-    /// This is intended for the visual debugger and diagnostics, not for
-    /// application behavior. It never exposes handlers, models, views or
-    /// renderer resources, and it does not mutate hover/focus state. The
-    /// retained tree remains intact when the inspection reaches a bound.
-    #[must_use]
-    pub fn ui_inspection(&self) -> UiInspection {
-        let mut inspection = UiInspection {
-            root: self.tree.root,
-            focus: self.focus,
-            focus_visible: self.focus_visible,
-            pointer: self.input.pointer,
-            frame: self.last_frame_stats,
-            ..UiInspection::default()
-        };
-        let mut pending = Vec::with_capacity(MAX_UI_INSPECTION_NODES);
-        if let Some(root) = self.tree.root {
-            pending.push((root, 0));
-        }
-
-        while let Some((id, depth)) = pending.pop() {
-            if inspection.nodes.len() == MAX_UI_INSPECTION_NODES {
-                inspection.truncated = true;
-                break;
-            }
-            let Some(node) = self.tree.nodes.get(&id) else {
-                continue;
-            };
-            let (kind, text, icon) = if let Some(spec) = &node.text {
-                (UiNodeKind::Text, Some(bounded_debug_text(&spec.text)), None)
-            } else if let Some(spec) = &node.icon {
-                (UiNodeKind::Icon, None, Some(bounded_debug_text(&spec.name)))
-            } else if node.view.is_some() {
-                (UiNodeKind::View, None, None)
-            } else {
-                (UiNodeKind::Div, None, None)
-            };
-            let child_count = node.children.len();
-            let children_truncated = child_count > MAX_UI_INSPECTION_CHILDREN;
-            if children_truncated {
-                inspection.truncated = true;
-            }
-            let children = node
-                .children
-                .iter()
-                .take(MAX_UI_INSPECTION_CHILDREN)
-                .copied()
-                .collect();
-            let handlers =
-                node.handlers
-                    .as_ref()
-                    .map_or_else(UiHandlerSnapshot::default, |handlers| UiHandlerSnapshot {
-                        pointer: handlers.pointer.len(),
-                        click: handlers.click.is_some(),
-                        drag: handlers.drag.is_some(),
-                        key: handlers.key.len(),
-                        text: handlers.text.is_some(),
-                        ime: handlers.ime.is_some(),
-                        grab: handlers.grab.is_some(),
-                        actions: handlers.actions.len(),
-                    });
-            let semantics = self
-                .semantic_node(id)
-                .and_then(|semantic| inspection_semantics(&semantic));
-            let layer = node.layer.map(|layer| {
-                let props = self.layers.props(Some(layer));
-                UiLayerSnapshot {
-                    id: layer.debug_id(),
-                    transform: props.transform,
-                    opacity: props.opacity,
-                    frame: props.frame,
-                }
-            });
-            inspection.nodes.push(UiNodeSnapshot {
-                id,
-                parent: node.parent,
-                depth,
-                children,
-                child_count,
-                children_truncated,
-                label: bounded_debug_text(&node.label),
-                kind,
-                text,
-                icon,
-                bounds: node.bounds,
-                visual_bounds: self.visual_bounds(id),
-                transform: node.transform(&self.layers),
-                opacity: node.opacity(&self.layers),
-                clip: node.visual.clip,
-                hit_test: node.hit_test,
-                hovered: node.hovered,
-                pressed: node.pressed,
-                focused: self.focus == Some(id),
-                focusable: node.tab_index.is_some(),
-                focus_scope: node.focus_scope,
-                cull: node.cull,
-                handlers,
-                surface: node.surface,
-                semantics,
-                layer,
-            });
-
-            for child in node.children.iter().take(MAX_UI_INSPECTION_CHILDREN).rev() {
-                if pending.len() == MAX_UI_INSPECTION_NODES {
-                    inspection.truncated = true;
-                    break;
-                }
-                pending.push((*child, depth.saturating_add(1)));
-            }
-        }
-
-        if let Some(pointer) = self.input.pointer {
-            inspection.hit_path = hit_path_limited(
-                &self.tree,
-                &self.layers,
-                self.viewport_rect(),
-                pointer,
-                MAX_UI_INSPECTION_NODES,
-            );
-        }
-        inspection
     }
 
     /// Dump a scene with element labels.
@@ -2102,64 +1793,6 @@ impl App {
     pub fn pointer_position(&self) -> Option<Point> {
         self.input.pointer
     }
-}
-
-fn bounded_debug_text(value: &str) -> String {
-    if value.len() <= MAX_UI_INSPECTION_TEXT {
-        return value.to_owned();
-    }
-    let budget = MAX_UI_INSPECTION_TEXT.saturating_sub('…'.len_utf8());
-    let mut end = 0;
-    for (index, character) in value.char_indices() {
-        if index + character.len_utf8() > budget {
-            break;
-        }
-        end = index + character.len_utf8();
-    }
-    let mut text = value[..end].to_owned();
-    text.push('…');
-    text
-}
-
-fn inspection_semantics(node: &crate::semantics::SemanticNode<'_>) -> Option<UiSemanticSnapshot> {
-    let declared = node.semantics;
-    if declared.is_none()
-        && node.role().is_none()
-        && node.label().is_none()
-        && node.actions.is_empty()
-    {
-        return None;
-    }
-    let value = declared
-        .and_then(|semantics| semantics.get_value())
-        .map(|value| match value {
-            SemanticValue::Text(text) => UiSemanticValue::Text(bounded_debug_text(text)),
-            SemanticValue::Number {
-                value,
-                min,
-                max,
-                step,
-            } => UiSemanticValue::Number {
-                value: *value,
-                min: *min,
-                max: *max,
-                step: *step,
-            },
-        });
-    Some(UiSemanticSnapshot {
-        role: node.role(),
-        label: node.label().map(bounded_debug_text),
-        description: declared
-            .and_then(|semantics| semantics.get_description())
-            .map(bounded_debug_text),
-        value,
-        checked: declared.and_then(|semantics| semantics.get_checked()),
-        expanded: declared.and_then(|semantics| semantics.get_expanded()),
-        selected: declared.and_then(|semantics| semantics.get_selected()),
-        disabled: node.is_disabled(),
-        hidden: node.is_hidden(),
-        actions: node.actions,
-    })
 }
 
 impl Element {

@@ -69,9 +69,7 @@ mod wire;
 
 pub use anim::{Animatable, Animated, Easing, TransformParts, spring_step};
 pub use app::{
-    AnimationStats, App, DRAG_THRESHOLD, EventCx, Frame, FrameStats, InputEvent,
-    MAX_UI_INSPECTION_CHILDREN, MAX_UI_INSPECTION_NODES, Subscription, UiHandlerSnapshot,
-    UiInspection, UiLayerSnapshot, UiNodeKind, UiNodeSnapshot, UiSemanticSnapshot, UiSemanticValue,
+    AnimationStats, App, DRAG_THRESHOLD, EventCx, Frame, FrameStats, InputEvent, Subscription,
     pointer,
 };
 pub use damage::{Damage, DamageHistory, DamageTracker, MAX_DAMAGE_RECTS, covering_surface};

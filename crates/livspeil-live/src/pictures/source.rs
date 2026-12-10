@@ -75,7 +75,6 @@ impl SurfaceSource for Pictures {
         store.resend_all();
         drop(store);
         self.refresh_resident_storage();
-        self.publish_diagnostics();
     }
 
     fn begin_frame(&mut self) {
@@ -101,7 +100,6 @@ impl SurfaceSource for Pictures {
             }
             store.take_frame(window)
         };
-        self.note_part_evidence(window, frame.as_ref());
         let facts = self.frame_facts(window, frame.as_ref());
         let frame_returned = frame.is_some();
         let consumed = match frame {
@@ -123,9 +121,7 @@ impl SurfaceSource for Pictures {
             self.note_rendered(window, facts.root, layout);
         }
         self.refresh_resident_storage();
-        let texture = self.current_texture(window, root_layout);
-        self.publish_diagnostics();
-        texture
+        self.current_texture(window, root_layout)
     }
 
     fn end_frame(&mut self) {
@@ -134,106 +130,6 @@ impl SurfaceSource for Pictures {
 
     fn maintain(&mut self) {
         self.tidy();
-        self.publish_diagnostics();
-    }
-}
-
-fn area_tuple(area: Area) -> (u32, u32, u32, u32) {
-    (area.x, area.y, area.width, area.height)
-}
-
-fn sample_alpha(picture: &Picture, budget: &mut usize) -> Option<(u16, u32)> {
-    if picture.opaque || *budget == 0 {
-        return None;
-    }
-    let mut sampled = 0u32;
-    let mut visible = 0u32;
-    for pixel in picture
-        .pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .step_by(61)
-        .take(*budget)
-    {
-        sampled = sampled.saturating_add(1);
-        visible = visible.saturating_add(u32::from(pixel[3] != 0));
-    }
-    *budget = (*budget).saturating_sub(usize::try_from(sampled).unwrap_or(usize::MAX));
-    if sampled == 0 {
-        None
-    } else {
-        let per_mille = visible
-            .saturating_mul(1000)
-            .checked_div(sampled)
-            .unwrap_or(0)
-            .min(1000);
-        Some((u16::try_from(per_mille).unwrap_or(1000), sampled))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn alpha_probe_is_bounded_and_ignores_opaque_sources() {
-        let mut picture = Picture::new(128, 128);
-        picture.opaque = false;
-        picture
-            .pixels
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .for_each(|pixel| {
-                pixel[3] = 255;
-            });
-        let mut budget = 3;
-        assert_eq!(sample_alpha(&picture, &mut budget), Some((1000, 3)));
-        assert_eq!(budget, 0);
-
-        picture.opaque = true;
-        let mut budget = 3;
-        assert_eq!(sample_alpha(&picture, &mut budget), None);
-        assert_eq!(budget, 3);
-    }
-
-    #[test]
-    fn normalized_uv_is_clamped_to_the_source() {
-        assert_eq!(
-            normalized_uv(
-                Area {
-                    x: 10,
-                    y: 20,
-                    width: 40,
-                    height: 60,
-                },
-                (100, 200),
-            ),
-            Some(UvRect {
-                left: 100,
-                top: 100,
-                right: 500,
-                bottom: 400,
-            })
-        );
-        assert_eq!(
-            normalized_uv(
-                Area {
-                    x: 90,
-                    y: 190,
-                    width: 40,
-                    height: 40,
-                },
-                (100, 200),
-            ),
-            Some(UvRect {
-                left: 900,
-                top: 950,
-                right: 1000,
-                bottom: 1000,
-            })
-        );
     }
 }
 
@@ -265,66 +161,6 @@ struct Consumed {
 }
 
 impl Pictures {
-    /// Keep a small, detached description of the latest tree parts.  Alpha
-    /// sampling is bounded per host frame and only applies to SHM pictures;
-    /// DMA-BUF alpha remains represented by its protocol opacity metadata
-    /// until a safe readback probe exists.
-    fn note_part_evidence(&mut self, window: WindowId, frame: Option<&SurfaceFrame>) {
-        const PART_CAPACITY: usize = 128;
-        const ALPHA_SAMPLE_BUDGET: usize = 16_384;
-        let Some(frame) = frame else {
-            return;
-        };
-        let capture_pixel_samples = self.diagnostics.borrow().capture_pixel_samples;
-        let mut budget = ALPHA_SAMPLE_BUDGET;
-        let parts = frame
-            .parts
-            .iter()
-            .take(PART_CAPACITY)
-            .map(|part| {
-                let (source, source_size, alpha, changed) = match &part.content {
-                    SurfaceContent::Keep => (
-                        SourceKind::Composed,
-                        self.cached_source_size(window, part.id),
-                        None,
-                        None,
-                    ),
-                    SurfaceContent::Picture(picture) => (
-                        SourceKind::SharedMemory,
-                        Some((picture.width, picture.height)),
-                        capture_pixel_samples
-                            .then(|| sample_alpha(picture, &mut budget))
-                            .flatten(),
-                        (!picture.changed.is_empty()).then_some(area_tuple(picture.changed)),
-                    ),
-                    SurfaceContent::Buffer(buffer) => {
-                        (SourceKind::DmaBuf, Some(buffer.size), None, None)
-                    }
-                };
-                PartEvidence {
-                    id: part.id.0,
-                    offset: part.offset,
-                    source,
-                    logical_size: part.layout.logical,
-                    crop: area_tuple(part.layout.crop),
-                    opaque: part.layout.opaque,
-                    changed,
-                    uv: source_size.and_then(|size| normalized_uv(part.layout.crop, size)),
-                    alpha_visible_per_mille: alpha.map(|(visible, _)| visible),
-                    sampled_pixels: alpha.map_or(0, |(_, sampled)| sampled),
-                }
-            })
-            .collect();
-        self.part_evidence.insert(window, parts);
-    }
-
-    fn cached_source_size(&self, window: WindowId, part: SurfacePartId) -> Option<(u32, u32)> {
-        match self.cached_parts.get(&(window, part)).copied()? {
-            CachedPart::Shm { size, .. } | CachedPart::Dmabuf { size, .. } => Some(size),
-            CachedPart::Snapshot { source_size, .. } => Some(source_size),
-        }
-    }
-
     fn frame_facts(&self, window: WindowId, frame: Option<&SurfaceFrame>) -> FrameFacts {
         let Some(frame) = frame else {
             return FrameFacts::default();
@@ -651,28 +487,4 @@ impl Pictures {
             opaque: t.opaque,
         })
     }
-}
-
-fn normalized_uv(crop: Area, source_size: (u32, u32)) -> Option<UvRect> {
-    let (width, height) = source_size;
-    if width == 0 || height == 0 || crop.width == 0 || crop.height == 0 {
-        return None;
-    }
-    let right = crop.x.saturating_add(crop.width).min(width);
-    let bottom = crop.y.saturating_add(crop.height).min(height);
-    (right > crop.x && bottom > crop.y).then(|| UvRect {
-        left: uv_component(crop.x, width),
-        top: uv_component(crop.y, height),
-        right: uv_component(right, width),
-        bottom: uv_component(bottom, height),
-    })
-}
-
-fn uv_component(value: u32, extent: u32) -> u16 {
-    let scaled = u64::from(value)
-        .saturating_mul(1000)
-        .checked_div(u64::from(extent))
-        .unwrap_or(0)
-        .min(1000);
-    u16::try_from(scaled).unwrap_or(1000)
 }
