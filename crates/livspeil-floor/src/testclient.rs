@@ -211,6 +211,9 @@ pub struct TestClient {
     /// Kept alive: it carries the fractional scale events.
     _fractional: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
     redraw: bool,
+    /// A shadow margin drawn around the next popup, outside its window
+    /// geometry, as GTK menus have.
+    popup_shadow: (i32, i32),
     /// Redraw at once on a configure when no frame of ours is waiting for
     /// its callback, as toolkits do (off: wait for the next callback).
     eager: bool,
@@ -853,6 +856,7 @@ impl TestClient {
             viewport: None,
             _fractional: fractional,
             redraw: false,
+            popup_shadow: (0, 0),
             eager: false,
             serial: 0,
             data_device,
@@ -1160,6 +1164,12 @@ impl TestClient {
     pub fn set_geometry(&self, x: u32, y: u32, width: u32, height: u32) {
         use smithay_client_toolkit::shell::xdg::XdgSurface;
         self.window.set_window_geometry(x, y, width, height);
+    }
+
+    /// Draw popups with a shadow margin `(x, y)` on each side, outside
+    /// their window geometry (GTK menus draw their own shadows).
+    pub fn popup_shadow(&mut self, margin: (i32, i32)) {
+        self.popup_shadow = margin;
     }
 
     /// Redraw at once on a configure when no frame is waiting for its
@@ -2424,18 +2434,24 @@ impl PopupHandler for TestClient {
         if config.width <= 0 || config.height <= 0 {
             return;
         }
-        let width = config.width as u32;
-        let height = config.height as u32;
+        let (sx, sy) = self.popup_shadow;
+        let width = (config.width + 2 * sx) as u32;
+        let height = (config.height + 2 * sy) as u32;
         let Ok((buffer, canvas)) = self.pool.create_buffer(
-            config.width,
-            config.height,
-            config.width * 4,
+            width as i32,
+            height as i32,
+            width as i32 * 4,
             wl_shm::Format::Argb8888,
         ) else {
             return;
         };
         for px in canvas.as_chunks_mut::<4>().0 {
             *px = [180, 120, 40, 255];
+        }
+        if (sx, sy) != (0, 0) {
+            popup
+                .xdg_surface()
+                .set_window_geometry(sx, sy, config.width, config.height);
         }
         let surface = popup.wl_surface();
         if let Some(serial) = self.popup_grab_on_configure.take()

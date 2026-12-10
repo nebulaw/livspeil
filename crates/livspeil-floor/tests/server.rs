@@ -1145,18 +1145,90 @@ fn n02b_m_a_window_geometry_translates_pointer_and_popup_coordinates() {
     assert!(fx.client.grab_popup_on_configure(grab_serial));
     fx.until(|client| client.popup_configured);
 
-    // The popup's protocol offset is (30,20), but its visible offset is
-    // (10,8) after rebasing by the root geometry (20,12).
+    // xdg-shell places the popup's window geometry at the parent's window
+    // geometry plus the positioner location: (30,20) in the visible
+    // rectangle, whatever the root geometry (20,12) is.
     fx.server.send(ToFloor::PointerMotion {
         window,
-        x: 15.0,
-        y: 13.0,
+        x: 35.0,
+        y: 25.0,
     });
     for _ in 0..5 {
         fx.step();
     }
     assert_eq!(fx.client.pointer_surface, Some(popup.id()));
     assert_eq!(fx.client.pointer_at, (5.0, 5.0));
+}
+
+/// A menu that draws its own shadow (GTK, Firefox) in a window that draws
+/// its own: the popup is drawn and hit-tested at the same place, its window
+/// geometry, and the pointer reaches it in its surface's coordinates.
+#[test]
+fn n02b_m_a_popup_with_its_own_shadow_is_drawn_and_hit_where_it_is() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(TestClient::has_seat);
+    fx.show(window, 1);
+    fx.client.set_geometry(20, 12, 440, 276);
+    fx.client.commit_surface_state();
+    for _ in 0..5 {
+        fx.step();
+    }
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 10.0,
+        y: 10.0,
+    });
+    fx.until(|client| client.pointer_focus);
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: true,
+    });
+    fx.until(|client| client.buttons == [(0x110, true)]);
+    let grab_serial = fx.client.pointer_serial;
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: false,
+    });
+    fx.until(|client| client.buttons == [(0x110, true), (0x110, false)]);
+
+    let qh = fx.queue.handle();
+    fx.client.popup_shadow((6, 4));
+    let popup = fx
+        .client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    assert!(fx.client.grab_popup_on_configure(grab_serial));
+    fx.until(|client| client.popup_configured);
+
+    // Drawn at its window geometry, (30,20) in the visible rectangle.
+    let framed = frame_of(&mut fx, window, 2);
+    let offset = framed
+        .parts
+        .iter()
+        .find(|part| part.id != framed.root)
+        .expect("popup part")
+        .offset;
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: framed,
+    });
+    assert_eq!(offset, (30, 20), "the popup is drawn off its geometry");
+
+    // Hit near its bottom-right corner, inside the menu as drawn; the
+    // client hears surface coordinates, shadow included.
+    for ((x, y), local) in [((35.0, 25.0), (11.0, 9.0)), ((105.0, 55.0), (81.0, 39.0))] {
+        fx.server.send(ToFloor::PointerMotion { window, x, y });
+        for _ in 0..5 {
+            fx.step();
+        }
+        assert_eq!(
+            fx.client.pointer_surface,
+            Some(popup.id()),
+            "({x}, {y}) inside the menu missed it"
+        );
+        assert_eq!(fx.client.pointer_at, local);
+    }
 }
 
 #[test]

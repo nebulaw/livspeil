@@ -710,9 +710,13 @@ struct Popup {
     /// The client's positioner state, retained so the popup can be
     /// reconstrained when its parent or the output moves.
     positioner: PositionerState,
-    /// Popup origin in its parent's logical coordinates.
+    /// Where its window geometry is relative to its parent's window
+    /// geometry (the positioner's placement), logical pixels.
     relative: (i32, i32),
-    /// Popup origin in the toplevel surface's logical coordinates.
+    /// Where its window geometry is in the toplevel's visible rectangle
+    /// (the toplevel's window geometry), logical pixels: the sum of
+    /// `relative` up the popup chain. Its surface starts earlier by its own
+    /// geometry offset ([`popup_surface_origin`]).
     offset: (i32, i32),
     /// Configured popup extent in logical coordinates, used for hit-testing.
     size: (i32, i32),
