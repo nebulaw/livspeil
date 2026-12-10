@@ -4092,3 +4092,97 @@ fn n108_a_menu_over_a_directly_shown_window_ends_direct_scanout_until_it_closes(
         "with the menu gone the window is shown directly again"
     );
 }
+
+/// A28c: the picture store's inspection reports a window with a menu: the
+/// window's desktop surface and both parts, the menu where it is.
+#[test]
+fn n109_the_picture_store_reports_a_windows_parts_with_its_menu() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("menu");
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    let mut first = None;
+    for _ in 0..5 {
+        first = frame(&mut fx, &mut pictures).or(first);
+    }
+    let first = first.expect("the window's first picture");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = frame(&mut fx, &mut pictures);
+        if let Some(shown) = shown {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel != root_centre {
+                assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu never appeared in the window's picture (configured: {}, counts: {:?})",
+            fx.clients[i].client.popup_configured,
+            fx.nested.store().borrow().counts()
+        );
+    }
+    // The Debug mode's Pictures inspection: asked, the renderer answers
+    // at its next frame. It names the window's desktop surface and its two
+    // composed parts, the menu where it was placed.
+    let report = livspeil_live::nested::PicturesReport::new(fx.nested.store());
+    let _ = livspeil_inspect::Inspection::of(&report);
+    pictures.begin_frame();
+    let inspection = livspeil_inspect::Inspection::of(&report);
+    let rows = inspection.rows();
+    let window = rows
+        .iter()
+        .find(|r| r.label == "window 1")
+        .unwrap_or_else(|| panic!("the window is reported: {rows:#?}"));
+    let Some(livspeil_inspect::Subject::Window(_)) = window.subject else {
+        panic!("the window row is about its desktop surface: {window:?}");
+    };
+    let parts = rows
+        .iter()
+        .find(|r| r.label == "composed parts")
+        .unwrap_or_else(|| panic!("its composed parts are reported: {rows:#?}"));
+    assert_eq!(parts.value, "2", "root and menu");
+    assert!(
+        rows.iter().any(|r| r.label.starts_with("part ")
+            && r.value.starts_with("at 30,20, crop 0,0 80x40")
+            && matches!(r.subject, Some(livspeil_inspect::Subject::Part { .. }))),
+        "the menu's part at its place: {rows:#?}"
+    );
+}

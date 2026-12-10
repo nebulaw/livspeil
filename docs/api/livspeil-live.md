@@ -462,6 +462,7 @@ impl Modes {
 
 Also re-exported here, not expanded (from another crate, or made by a macro):
 
+- `crate::pictures::PicturesReport`
 - `livspeil_floor::server`
 
 ```rust
@@ -530,7 +531,7 @@ impl Pictures {
     /// Buffers offered to the screen that their clients destroyed since the last call: the screen may let go of their framebuffers.
     pub fn take_gone_scanouts(&mut self) -> Vec<u64>;
 }
-// impl Debug, SurfaceSource
+// impl Debug, Inspect, SurfaceSource
 
 /// The pictures of Wayland windows lent by the Floor, until the host draws them and gives them back.
 #[derive(Debug)]
