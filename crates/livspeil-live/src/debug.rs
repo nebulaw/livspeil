@@ -1779,6 +1779,256 @@ mod tests {
     }
 
     #[test]
+    fn debugger_export_fixtures_cover_reported_visibility_classes() {
+        let popup = fixture_snapshot(
+            FixtureSurface {
+                source: SourceKind::SharedMemory,
+                opaque: Some(false),
+                logical_size: (288, 218),
+                rendered_size: (288, 218),
+                crop: (0, 0, 288, 218),
+                alpha_visible_per_mille: 0,
+            },
+            scene_fixture(
+                TraceRect {
+                    x: 36_000,
+                    y: 40_000,
+                    width: 288_000,
+                    height: 218_000,
+                },
+                TraceTransform {
+                    a: 1_000,
+                    b: 0,
+                    c: 0,
+                    d: 1_000,
+                    e: 36_000,
+                    f: 40_000,
+                },
+                DamageState::Intersected,
+                DamageState::Intersected,
+                CoverageState::Uncovered,
+            ),
+            None,
+        );
+        assert_fixture(
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/debug-scenarios/invisible-firefox-popup.json"
+            )),
+            popup,
+        );
+
+        let flicker = fixture_snapshot(
+            FixtureSurface {
+                source: SourceKind::DmaBuf,
+                opaque: Some(true),
+                logical_size: (800, 600),
+                rendered_size: (800, 600),
+                crop: (0, 0, 800, 600),
+                alpha_visible_per_mille: 1_000,
+            },
+            scene_fixture(
+                TraceRect {
+                    x: 24_000,
+                    y: 18_000,
+                    width: 800_000,
+                    height: 600_000,
+                },
+                TraceTransform {
+                    a: 1_000,
+                    b: 0,
+                    c: 0,
+                    d: 1_000,
+                    e: 24_000,
+                    f: 18_000,
+                },
+                DamageState::Intersected,
+                DamageState::Intersected,
+                CoverageState::Uncovered,
+            ),
+            Some(Event {
+                sequence: 7,
+                elapsed_ms: 120,
+                category: Category::Input,
+                severity: Severity::Info,
+                target: None,
+                message: "focus changed before resize".to_owned(),
+            }),
+        );
+        assert_fixture(
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/debug-scenarios/focus-resize-flicker.json"
+            )),
+            flicker,
+        );
+
+        let fullscreen = fixture_snapshot(
+            FixtureSurface {
+                source: SourceKind::DmaBuf,
+                opaque: Some(true),
+                logical_size: (1920, 1080),
+                rendered_size: (1920, 1080),
+                crop: (0, 0, 1920, 1080),
+                alpha_visible_per_mille: 1_000,
+            },
+            scene_fixture(
+                TraceRect {
+                    x: 0,
+                    y: 0,
+                    width: 1_920_000,
+                    height: 1_080_000,
+                },
+                TraceTransform {
+                    a: 1_000,
+                    b: 0,
+                    c: 0,
+                    d: 1_000,
+                    e: 0,
+                    f: 0,
+                },
+                DamageState::Full,
+                DamageState::Full,
+                CoverageState::Uncovered,
+            ),
+            None,
+        );
+        assert_fixture(
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/debug-scenarios/fullscreen-crop.json"
+            )),
+            fullscreen,
+        );
+    }
+
+    struct FixtureSurface {
+        source: SourceKind,
+        opaque: Option<bool>,
+        logical_size: (u32, u32),
+        rendered_size: (u32, u32),
+        crop: (u32, u32, u32, u32),
+        alpha_visible_per_mille: u16,
+    }
+
+    fn fixture_snapshot(
+        surface: FixtureSurface,
+        scene: SceneEvidence,
+        event: Option<Event>,
+    ) -> Snapshot {
+        let mut fixture_live = Live::new(Rect::new(0.0, 0.0, 800.0, 600.0));
+        fixture_live
+            .launch(Launch::User, Box::new(Blank::new("fixture")))
+            .expect("fixture client");
+        let surface_id = fixture_live
+            .desktop()
+            .stack()
+            .next()
+            .map(|surface| surface.id())
+            .expect("fixture surface");
+        let target = Target::Surface(surface_id);
+        let event = event.map(|mut event| {
+            event.target = Some(target);
+            event
+        });
+        let host = HostSnapshot {
+            attached: true,
+            backend: "fixture".to_owned(),
+            last_damage: Some(DamageSnapshot {
+                frame: 12,
+                full: false,
+                logical_rects: vec![TraceRect {
+                    x: 0,
+                    y: 0,
+                    width: 100_000,
+                    height: 100_000,
+                }],
+                rects: vec![(0, 0, 100, 100)],
+                scale_per_mille: 1_000,
+                physical_size: (1920, 1080),
+            }),
+            scene: vec![scene],
+            presentation_attached: true,
+            output_frames_pending: 0,
+            output_frames_discarded: 0,
+            surfaces: vec![SurfaceEvidence {
+                target,
+                host_id: 9,
+                source: surface.source,
+                generation: Some(12),
+                logical_size: Some(surface.logical_size),
+                rendered_size: Some(surface.rendered_size),
+                crop: Some(surface.crop),
+                opaque: surface.opaque,
+                pending: false,
+                showing: true,
+                texture: true,
+                health: Health::Healthy,
+                parts: vec![PartEvidence {
+                    id: 1,
+                    offset: (0, 0),
+                    source: surface.source,
+                    logical_size: surface.logical_size,
+                    crop: surface.crop,
+                    opaque: surface.opaque.unwrap_or(false),
+                    changed: None,
+                    uv: Some(UvRect {
+                        left: 0,
+                        top: 0,
+                        right: 1_000,
+                        bottom: 1_000,
+                    }),
+                    alpha_visible_per_mille: Some(surface.alpha_visible_per_mille),
+                    sampled_pixels: 16,
+                }],
+            }],
+            ..HostSnapshot::default()
+        };
+        Snapshot {
+            events: event.into_iter().collect(),
+            host: Some(host),
+            ..Snapshot::default()
+        }
+    }
+
+    fn scene_fixture(
+        bounds: TraceRect,
+        transform: TraceTransform,
+        damage: DamageState,
+        physical_damage: DamageState,
+        coverage: CoverageState,
+    ) -> SceneEvidence {
+        SceneEvidence {
+            host_id: 9,
+            command: 4,
+            opacity_per_mille: 1_000,
+            transform,
+            bounds,
+            clip: None,
+            damage,
+            physical_damage,
+            coverage,
+            covered_by: None,
+        }
+    }
+
+    fn assert_fixture(fixture: &str, snapshot: Snapshot) {
+        let fixture: serde_json::Value = serde_json::from_str(fixture).expect("fixture JSON");
+        let exported: serde_json::Value =
+            serde_json::from_str(&export_snapshot_json(&snapshot, &UiInspection::default()))
+                .expect("export JSON");
+        let scenario = fixture["scenario"].as_str().unwrap_or("unknown");
+        for assertion in fixture["assertions"].as_array().expect("assertions") {
+            let path = assertion["path"].as_str().expect("assertion path");
+            let expected = &assertion["equals"];
+            let actual = exported.pointer(path).unwrap_or_else(|| {
+                panic!("{scenario}: missing export path {path}");
+            });
+            assert_eq!(actual, expected, "{scenario}: {path}");
+        }
+    }
+
+    #[test]
     fn visual_only_overlays_are_not_marked_as_input_targets() {
         let mut live = Live::new(Rect::new(0.0, 0.0, 800.0, 600.0));
         let client = live

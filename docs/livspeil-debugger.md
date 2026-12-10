@@ -146,6 +146,6 @@ The debugger must preserve these properties as it grows:
    layers rather than only reporting physical intersection. The current slice
    reports opaque coverage/covered-by command and preserves both logical and
    physical damage spaces.
-2. Add checked-in export fixtures and scenario assertions for the invisible
-   Firefox popup, focus/resize flicker and fullscreen crop cases.
+2. Extend the checked-in fixtures with physical-seat correlation and
+   non-rectangular/per-rectangle attribution once those producer facts exist.
 
