@@ -1037,227 +1037,260 @@ impl State {
         now: Duration,
         (live, pointer_view): (Model<Live>, Option<EntityId>),
     ) -> Result<(), String> {
-        let session_id = self.session_id;
-        let input_at = input_time(&message);
-        let shown_at = shown_time(&message);
-        let State {
-            floor,
-            scheduler,
-            input,
-            gpu,
-            screen,
-            seat,
-            scale,
-            cursor,
-            damage,
-            history,
-            drawn_at,
-            pending_presentations,
-            pending_inputs,
-            input_latency,
-            vblank,
-            ..
-        } = self;
-        if let FromSession::Shown {
-            screen: screen_serial,
-            sequence,
-            ..
-        } = &message
-        {
-            vblank.record(*screen_serial, *sequence);
-        }
-        let shown = screen.as_mut().and_then(|screen| screen.message(&message));
-        if let Some(shown) = shown {
-            let refresh_mhz = screen.as_ref().map_or(0, SessionScreen::refresh_mhz);
-            if let Some(windows) = pending_presentations.take(shown.frame)
-                && !windows.is_empty()
-            {
-                floor.send(ToFloor::Presented {
-                    windows,
-                    time: shown.time,
-                    sequence: u64::from(shown.sequence),
-                    refresh_mhz,
-                });
-            }
-        }
+        self.note_shown(&message);
         match message {
-            FromSession::Gpu { render_node } => {
-                if gpu.is_some() {
-                    return Ok(());
-                }
-                let selected = SessionGpu::for_render_node(render_node)?;
-                let message = targets(&selected.adapter, &selected.context.device)
-                    .ok_or("the selected GPU cannot import session DMA-BUF targets")?;
-                sender.send(message);
-                *gpu = Some(selected);
-            }
-            FromSession::Screen(screen_info) => {
-                let current_serial = screen.as_ref().map(SessionScreen::serial);
-                if current_serial.is_some_and(|current| screen_info.serial <= current) {
-                    tracing::debug!(
-                        session_id,
-                        screen = screen_info.serial,
-                        current = current_serial,
-                        "ignoring stale session screen"
-                    );
-                    return Ok(());
-                }
-                let selected = gpu.as_ref().ok_or("Floor sent a screen before its GPU")?;
-                let size_px = screen_info.size;
-                let size_mm = screen_info.size_mm;
-                let connector = screen_info.connector.clone();
-                let buffer_count = screen_info.buffers.len();
-                let cursor_plane = screen_info.cursor;
-                let refresh_mhz = screen_info.refresh_mhz;
-                let callback_sender = sender.clone();
-                let imported =
-                    SessionScreen::new(&selected.context.device, screen_info, move |message| {
-                        callback_sender.send(message);
-                    })
-                    .map_err(|e| format!("cannot import session scanout buffers: {e}"))?;
-                // The desktop is laid out in logical pixels: the screen's
-                // over its scale. The apps hear of the scale through the
-                // server.
-                *scale = seat.scale_for(size_px, size_mm);
-                tracing::info!(
-                    session_id,
-                    connector = %connector,
-                    width = size_px.0,
-                    height = size_px.1,
-                    size_mm = ?size_mm,
-                    scale,
-                    "session screen connected",
-                );
-                app.set_scale_factor(*scale);
-                #[allow(clippy::cast_precision_loss)]
-                let size = Size::new(size_px.0 as f32 / *scale, size_px.1 as f32 / *scale);
-                app.set_viewport(size);
-                input.set_viewport(size);
-                // New buffers: each is drawn whole first.
-                damage.reset();
-                history.clear();
-                pending_presentations.clear();
-                *drawn_at = vec![None; buffer_count];
-                // The pointer on the cursor plane, when there is one and
-                // the arrow fits it: moves then draw nothing.
-                let colors = *app.theme().colors();
-                let image = cursor_plane.and_then(|plane| {
-                    pointer::cursor_image(*scale, colors.surface[0], colors.text_primary, plane)
-                        .map(|(pixels, hotspot)| (pixels, plane, hotspot))
-                });
-                let hardware = image.is_some();
-                if let Some((pixels, size, hotspot)) = image {
-                    sender.send(ToSession::CursorImage {
-                        pixels,
-                        size,
-                        hotspot,
-                    });
-                }
-                *cursor = hardware.then_some(None);
-                live.update(app, |l, _| l.set_hardware_pointer(hardware));
-                if let Some(view) = pointer_view {
-                    app.notify(view);
-                }
-                if refresh_mhz > 0 {
-                    let micros = 1_000_000_000 / u64::from(refresh_mhz);
-                    scheduler.set_interval(Duration::from_micros(micros));
-                }
-                // Input timestamps belong to the output epoch that was
-                // active when they were received. A hotplug or modeset must
-                // not attribute them to the first vblank of a new screen.
-                pending_inputs.clear();
-                app.request_frame();
-                *screen = Some(imported);
+            FromSession::Gpu { render_node } => self.gpu_offered(render_node, sender)?,
+            FromSession::Screen(info) => {
+                self.screen_connected(info, sender, app, (live, pointer_view))?;
             }
             FromSession::CursorDisabled => {
-                *cursor = Self::cursor_state_after_disable();
+                self.cursor = Self::cursor_state_after_disable();
                 live.update(app, |l, _| l.set_hardware_pointer(false));
                 if let Some(view) = pointer_view {
                     app.notify(view);
                 }
                 app.request_frame();
                 tracing::warn!(
-                    session_id,
+                    session_id = self.session_id,
                     "hardware cursor disabled; using software cursor"
                 );
             }
-            FromSession::Key(_) | FromSession::Pointer(_) => {
-                if let Some(at) = input_at {
-                    if pending_inputs.len() == MAX_PENDING_INPUTS {
-                        pending_inputs.pop_front();
-                    }
-                    pending_inputs.push_back(at);
-                }
-                // A game may have taken or let go of the pointer since.
-                input.set_grab(app.pointer_grab());
-                let relative = input.relative(&message);
-                for event in input.event(&message, now) {
-                    app.dispatch(event);
-                }
-                // Relative motion with every move for the app under the
-                // pointer (after the move, which gives it the pointer);
-                // the Floor drops it over Live's own parts.
-                if let Some(((dx, dy), unaccelerated)) = relative {
-                    floor.send(ToFloor::RelativeMotion {
-                        dx,
-                        dy,
-                        unaccelerated: Some(unaccelerated),
-                    });
-                }
-            }
+            FromSession::Key(_) | FromSession::Pointer(_) => self.input(&message, app, now),
             FromSession::Stopped(reason) => return Err(format!("session stopped: {reason}")),
-            message => {
-                let paused = matches!(&message, FromSession::Paused);
-                if paused {
-                    // A VT switch is a focus loss, not merely a rendering
-                    // pause. End pointer grabs and clear hover state before
-                    // the seat is handed back to the kernel; otherwise a
-                    // resumed session can retain a stale lock or drag.
-                    // Refresh the adapter from App first: a grab request can
-                    // be made by a frame without a following input event.
-                    input.set_grab(app.pointer_grab());
-                    live.update(app, |l, _| l.pointer_left());
-                    for event in input.focus_lost(now) {
-                        app.dispatch(event);
-                    }
-                } else {
-                    input.event(&message, now);
-                }
-                match &message {
-                    FromSession::Free { .. } | FromSession::Refused { .. } => {
-                        let frame = match &message {
-                            FromSession::Free { frame, .. } => *frame,
-                            FromSession::Refused { id, .. } => Frame::Client(*id),
-                            _ => unreachable!(),
-                        };
-                        pending_presentations.remove(frame);
-                    }
-                    FromSession::Paused => pending_presentations.clear(),
-                    _ => {}
-                }
-                if matches!(&message, FromSession::Paused) {
-                    tracing::info!(session_id, "session host paused");
-                    pending_inputs.clear();
-                    *cursor = None;
-                } else if matches!(&message, FromSession::Resumed) {
-                    tracing::info!(session_id, "session host resumed");
-                    // Floor reset the kernel cursor plane while the seat was
-                    // inactive. Re-arm the host-side state so the pointer
-                    // is sent again before the first resumed frame.
-                    *cursor = Self::cursor_state_after_resume(live.read(app).hardware_pointer());
-                }
-                if let Some(presented_at) = shown_at {
-                    input_latency.record_until(pending_inputs, presented_at);
-                }
-                if matches!(&message, FromSession::Resumed) {
-                    // Back from another console: draw every buffer whole.
-                    history.clear();
-                    drawn_at.iter_mut().for_each(|d| *d = None);
-                    app.request_frame();
-                }
-            }
+            FromSession::Paused => self.paused(app, now, &live),
+            message => self.screen_message(&message, app, now, &live),
         }
         Ok(())
+    }
+
+    /// The vblank of a `Shown` screen buffer, and the windows presented in
+    /// it, told to the Floor (presentation feedback).
+    fn note_shown(&mut self, message: &FromSession) {
+        if let FromSession::Shown {
+            screen, sequence, ..
+        } = message
+        {
+            self.vblank.record(*screen, *sequence);
+        }
+        let Some(screen) = self.screen.as_mut() else {
+            return;
+        };
+        let Some(shown) = screen.message(message) else {
+            return;
+        };
+        let refresh_mhz = screen.refresh_mhz();
+        if let Some(windows) = self.pending_presentations.take(shown.frame)
+            && !windows.is_empty()
+        {
+            self.floor.send(ToFloor::Presented {
+                windows,
+                time: shown.time,
+                sequence: u64::from(shown.sequence),
+                refresh_mhz,
+            });
+        }
+    }
+
+    /// The session offered its render node: the host draws with it, once,
+    /// and tells the session what it can import.
+    fn gpu_offered(
+        &mut self,
+        render_node: u64,
+        sender: &livspeil_floor::session::SessionSender,
+    ) -> Result<(), String> {
+        if self.gpu.is_some() {
+            return Ok(());
+        }
+        let selected = SessionGpu::for_render_node(render_node)?;
+        let message = targets(&selected.adapter, &selected.context.device)
+            .ok_or("the selected GPU cannot import session DMA-BUF targets")?;
+        sender.send(message);
+        self.gpu = Some(selected);
+        Ok(())
+    }
+
+    /// A screen (newer than the one shown) was connected: its buffers are
+    /// imported, the desktop is laid out at its scale, and it is drawn
+    /// whole.
+    fn screen_connected(
+        &mut self,
+        screen_info: livspeil_floor::session::Screen,
+        sender: &livspeil_floor::session::SessionSender,
+        app: &mut App,
+        (live, pointer_view): (Model<Live>, Option<EntityId>),
+    ) -> Result<(), String> {
+        let session_id = self.session_id;
+        let current_serial = self.screen.as_ref().map(SessionScreen::serial);
+        if current_serial.is_some_and(|current| screen_info.serial <= current) {
+            tracing::debug!(
+                session_id,
+                screen = screen_info.serial,
+                current = current_serial,
+                "ignoring stale session screen"
+            );
+            return Ok(());
+        }
+        let selected = self
+            .gpu
+            .as_ref()
+            .ok_or("Floor sent a screen before its GPU")?;
+        let size_px = screen_info.size;
+        let size_mm = screen_info.size_mm;
+        let connector = screen_info.connector.clone();
+        let buffer_count = screen_info.buffers.len();
+        let cursor_plane = screen_info.cursor;
+        let refresh_mhz = screen_info.refresh_mhz;
+        let callback_sender = sender.clone();
+        let imported = SessionScreen::new(&selected.context.device, screen_info, move |message| {
+            callback_sender.send(message);
+        })
+        .map_err(|e| format!("cannot import session scanout buffers: {e}"))?;
+        // The desktop is laid out in logical pixels: the screen's over its
+        // scale. The apps hear of the scale through the server.
+        let scale = self.seat.scale_for(size_px, size_mm);
+        self.scale = scale;
+        tracing::info!(
+            session_id,
+            connector = %connector,
+            width = size_px.0,
+            height = size_px.1,
+            size_mm = ?size_mm,
+            scale,
+            "session screen connected",
+        );
+        app.set_scale_factor(scale);
+        #[allow(clippy::cast_precision_loss)]
+        let size = Size::new(size_px.0 as f32 / scale, size_px.1 as f32 / scale);
+        app.set_viewport(size);
+        self.input.set_viewport(size);
+        // New buffers: each is drawn whole first.
+        self.damage.reset();
+        self.history.clear();
+        self.pending_presentations.clear();
+        self.drawn_at = vec![None; buffer_count];
+        self.arm_cursor_plane(cursor_plane, sender, app, (live, pointer_view));
+        if refresh_mhz > 0 {
+            let micros = 1_000_000_000 / u64::from(refresh_mhz);
+            self.scheduler.set_interval(Duration::from_micros(micros));
+        }
+        // Input timestamps belong to the output epoch that was active when
+        // they were received. A hotplug or modeset must not attribute them
+        // to the first vblank of a new screen.
+        self.pending_inputs.clear();
+        app.request_frame();
+        self.screen = Some(imported);
+        Ok(())
+    }
+
+    /// Put the pointer on the screen's cursor plane, when there is one
+    /// and the arrow fits it (moves then draw nothing); otherwise Live
+    /// draws it.
+    fn arm_cursor_plane(
+        &mut self,
+        cursor_plane: Option<(u32, u32)>,
+        sender: &livspeil_floor::session::SessionSender,
+        app: &mut App,
+        (live, pointer_view): (Model<Live>, Option<EntityId>),
+    ) {
+        let scale = self.scale;
+        let colors = *app.theme().colors();
+        let image = cursor_plane.and_then(|plane| {
+            pointer::cursor_image(scale, colors.surface[0], colors.text_primary, plane)
+                .map(|(pixels, hotspot)| (pixels, plane, hotspot))
+        });
+        let hardware = image.is_some();
+        if let Some((pixels, size, hotspot)) = image {
+            sender.send(ToSession::CursorImage {
+                pixels,
+                size,
+                hotspot,
+            });
+        }
+        self.cursor = hardware.then_some(None);
+        live.update(app, |l, _| l.set_hardware_pointer(hardware));
+        if let Some(view) = pointer_view {
+            app.notify(view);
+        }
+    }
+
+    /// A key or pointer event: dispatched to the desktop, its time kept
+    /// for the input-to-photon latency, and relative motion sent on to the
+    /// app under the pointer.
+    fn input(&mut self, message: &FromSession, app: &mut App, now: Duration) {
+        if let Some(at) = input_time(message) {
+            if self.pending_inputs.len() == MAX_PENDING_INPUTS {
+                self.pending_inputs.pop_front();
+            }
+            self.pending_inputs.push_back(at);
+        }
+        // A game may have taken or let go of the pointer since.
+        self.input.set_grab(app.pointer_grab());
+        let relative = self.input.relative(message);
+        for event in self.input.event(message, now) {
+            app.dispatch(event);
+        }
+        // Relative motion with every move for the app under the pointer
+        // (after the move, which gives it the pointer); the Floor drops it
+        // over Live's own parts.
+        if let Some(((dx, dy), unaccelerated)) = relative {
+            self.floor.send(ToFloor::RelativeMotion {
+                dx,
+                dy,
+                unaccelerated: Some(unaccelerated),
+            });
+        }
+    }
+
+    /// The seat went to another console. A VT switch is a focus loss, not
+    /// merely a rendering pause: pointer grabs end and hover state clears
+    /// before the seat is handed back to the kernel; otherwise a resumed
+    /// session can retain a stale lock or drag.
+    fn paused(&mut self, app: &mut App, now: Duration, live: &Model<Live>) {
+        // Refresh the adapter from App first: a grab request can be made
+        // by a frame without a following input event.
+        self.input.set_grab(app.pointer_grab());
+        live.update(app, |l, _| l.pointer_left());
+        for event in self.input.focus_lost(now) {
+            app.dispatch(event);
+        }
+        self.pending_presentations.clear();
+        tracing::info!(session_id = self.session_id, "session host paused");
+        self.pending_inputs.clear();
+        self.cursor = None;
+    }
+
+    /// The other messages of the session's screen: buffers shown, freed or
+    /// refused, and the seat back from another console.
+    fn screen_message(
+        &mut self,
+        message: &FromSession,
+        app: &mut App,
+        now: Duration,
+        live: &Model<Live>,
+    ) {
+        self.input.event(message, now);
+        match message {
+            FromSession::Free { frame, .. } => self.pending_presentations.remove(*frame),
+            FromSession::Refused { id, .. } => {
+                self.pending_presentations.remove(Frame::Client(*id));
+            }
+            FromSession::Resumed => {
+                tracing::info!(session_id = self.session_id, "session host resumed");
+                // Floor reset the kernel cursor plane while the seat was
+                // inactive. Re-arm the host-side state so the pointer is
+                // sent again before the first resumed frame.
+                self.cursor = Self::cursor_state_after_resume(live.read(app).hardware_pointer());
+                // Back from another console: draw every buffer whole.
+                self.history.clear();
+                self.drawn_at.iter_mut().for_each(|d| *d = None);
+                app.request_frame();
+            }
+            _ => {}
+        }
+        if let Some(presented_at) = shown_time(message) {
+            self.input_latency
+                .record_until(&mut self.pending_inputs, presented_at);
+        }
     }
 }
 
