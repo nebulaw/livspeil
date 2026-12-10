@@ -104,8 +104,8 @@ checked output geometry and exclusive zones in Floor, and renders their
 detached content in Live's ordered background/bottom/top/overlay layers.
 Mapped exclusive top/overlay surfaces receive keyboard focus, on-demand surfaces can be selected through
 the typed focus boundary, and the previous focus is restored on unmap. The
-session host's pause boundary withdraws focus/grabs, drains waiting content
-leases, and requests fresh content on resume. The default nested and session
+session host's pause boundary withdraws focus/grabs; content waits at Live
+(one frame per window) and is drawn on resume. The default nested and session
 hosts keep `ServerOptions::layer_shell` disabled until physical VT and toolkit
 acceptance are complete. It is
 therefore not listed in the default globals block below.

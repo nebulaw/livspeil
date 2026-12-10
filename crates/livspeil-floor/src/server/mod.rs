@@ -92,8 +92,8 @@
 //! on-demand layer may
 //! be selected through the typed focus command; normal focus is restored when
 //! the layer unmaps. The host can explicitly pause the protocol seat during a
-//! VT handoff: focus, grabs, and new content leases are drained without
-//! disconnecting clients, and resume requests fresh content. Production
+//! VT handoff: focus and grabs are withdrawn without disconnecting clients,
+//! and content waits at Live until it draws again. Production
 //! hosts leave the global disabled until pause/resume and toolkit acceptance
 //! are complete. Buffer transforms,
 //! the cursor position hint of a lock, and text-input/IME protocols are not
@@ -614,11 +614,11 @@ pub enum ToFloor {
         scale: f64,
     },
     /// The physical session is paused (for example during a VT handoff).
-    /// Protocol clients stay connected, but the seat is withdrawn and new
-    /// content is returned immediately until [`Self::Resume`].
+    /// Protocol clients stay connected, but the seat is withdrawn until
+    /// [`Self::Resume`]. Content still comes: Live holds the latest frame
+    /// of each window and draws it when the session resumes.
     Pause,
-    /// The physical session resumed. The host requests fresh content for
-    /// every still-mapped surface before rendering again.
+    /// The physical session resumed: the seat is given back.
     Resume,
     /// Where a window's content starts on the output (its top-left
     /// corner, logical pixels). An X11 window is moved there (X11 apps
@@ -665,7 +665,7 @@ pub struct ServerOptions {
     /// XDG popups. Basic focus handling is implemented: exclusive top/overlay
     /// layers own the seat, and on-demand layers can be selected by Live.
     /// The session host withdraws the protocol seat during VT pause and
-    /// replays retained content after resume. Production hosts keep this
+    /// draws the content that waited after resume. Production hosts keep this
     /// disabled until toolkit acceptance is complete.
     pub layer_shell: bool,
     /// Advertise the paired `zwp_text_input_v3` and

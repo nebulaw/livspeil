@@ -91,10 +91,14 @@ commit:
 
 The session host sends `ToFloor::Pause` before a VT handoff and
 `ToFloor::Resume` after activation. Pause withdraws effective keyboard focus,
-pointer focus, constraints, and popup grabs without disconnecting clients;
-`Pictures` returns waiting SHM/DMA-BUF/tree leases immediately. Resume keeps
-the client identities and requests fresh content before the next physical
-frame. Physical VT handoff and real-toolkit acceptance remain separate gates.
+pointer focus, constraints, and popup grabs without disconnecting clients.
+Content keeps coming: `Pictures` holds the latest frame of each window, as
+when the host is busy, so every part a later frame keeps is one Live holds,
+and clients get no frame callbacks until the host draws again. Resume draws
+what waited. (Until December 10 a pause returned waiting leases at once and
+resume asked for content again; a GPU part first shown during the pause was
+then never resent, and its window stayed blank until the client redrew it.)
+Physical VT handoff and real-toolkit acceptance remain separate gates.
 
 Floor keeps the effective keyboard target separate from Live's desired desktop
 focus: mapped exclusive top/overlay layers preempt it, an on-demand layer may

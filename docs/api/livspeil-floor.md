@@ -1388,7 +1388,7 @@ pub enum ToFloor {
     },
     /// The physical session is paused (for example during a VT handoff).
     Pause,
-    /// The physical session resumed.
+    /// The physical session resumed: the seat is given back.
     Resume,
     /// Where a window's content starts on the output (its top-left corner, logical pixels).
     Position {

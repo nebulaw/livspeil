@@ -249,8 +249,7 @@ pub struct Nested {
     output: (i32, i32),
     scale: f32,
     /// Whether the physical session has withdrawn the nested protocol seat.
-    /// Content is still acknowledged, but it is not admitted into Live's
-    /// renderer until the session resumes.
+    /// Frames still arrive and wait in the store until the host draws.
     paused: bool,
     stopped: bool,
 }
@@ -392,7 +391,7 @@ impl Nested {
     /// Withdraw or restore the nested Floor seat for a physical VT/session
     /// transition. The state change is idempotent because backend callbacks
     /// may repeat while libseat settles.
-    pub(crate) fn set_paused(&mut self, paused: bool) {
+    pub fn set_paused(&mut self, paused: bool) {
         if self.paused == paused {
             return;
         }
@@ -548,8 +547,9 @@ impl Nested {
     }
 
     /// A frame of `window` arrived: it waits in the store for the host's
-    /// next frame (or goes back at once while the session is paused), and
-    /// a window whose size changed is laid out again.
+    /// next frame (while the session is paused too, so Live holds every part
+    /// a later frame keeps), and a window whose size changed is laid out
+    /// again.
     fn frame(
         &mut self,
         app: &mut App,
@@ -557,10 +557,6 @@ impl Nested {
         frame: livspeil_floor::server::SurfaceFrame,
     ) {
         let resized = self.store.borrow_mut().set_frame(window, frame);
-        if self.paused {
-            self.store.borrow_mut().discard_pending(window);
-            return;
-        }
         let surface = self.store.borrow().surface(window);
         if let (true, Some(surface)) = (resized, surface) {
             self.live.update(app, |l, cx| {

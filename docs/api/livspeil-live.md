@@ -456,6 +456,10 @@ impl Pictures {
     pub fn off_screen(&mut self, id: u64, refused: bool);
     /// A new screen: the old one let go of every buffer it held (it is gone with its flips).
     pub fn all_off_screen(&mut self);
+    /// End every output-owned boundary before a physical-session pause: the screen lets go of what it scanned out.
+    pub fn pause(&mut self);
+    /// Re-enter the content flow after a physical-session pause: the frames that waited are drawn by the next host frame, and the textures Live kept are still valid, so nothing is asked again.
+    pub fn resume(&mut self);
     /// Buffers offered to the screen that their clients destroyed since the last call: the screen may let go of their framebuffers.
     pub fn take_gone_scanouts(&mut self) -> Vec<u64>;
 }
@@ -557,6 +561,8 @@ impl Nested {
     pub fn store(&self) -> Rc<RefCell<Store>>;
     /// Whether the Floor stopped.
     pub fn is_stopped(&self) -> bool;
+    /// Withdraw or restore the nested Floor seat for a physical VT/session transition.
+    pub fn set_paused(&mut self, paused: bool);
     /// Read every message the Floor sent and carry it out.
     pub fn pump(&mut self, app: &mut App);
 }
