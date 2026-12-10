@@ -13,6 +13,8 @@
 
 mod debug;
 mod input;
+mod report;
+pub use report::HostReport;
 pub mod save;
 
 use std::cell::RefCell;

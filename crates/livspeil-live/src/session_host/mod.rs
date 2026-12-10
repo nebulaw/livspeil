@@ -40,6 +40,8 @@
 //! its clients once the session's GPU is known, and their pictures (GPU
 //! buffers with no copy, explicit sync) are drawn into each frame.
 
+mod timing;
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -619,6 +621,7 @@ pub fn run<R: SceneRenderer>(
         text_input: false,
     };
     let app_wake = wake_tx.clone();
+    let modes = mounted.modes.clone();
     let (nested, _children) = serve(&app, mounted, server, spawn, move || {
         let _ = app_wake.send(());
     })?;
@@ -639,6 +642,7 @@ pub fn run<R: SceneRenderer>(
     let start = Instant::now();
     app.set_viewport(Size::new(size.0, size.1));
     let st = State::new(nested.sender(), Size::new(size.0, size.1), seat, session_id);
+    modes.add("Timing", std::rc::Rc::new(st.timing.clone()));
     let mut host = Host {
         app,
         renderer,
@@ -826,6 +830,13 @@ impl<R: SceneRenderer> Host<R> {
                 .may_draw(self.st.scheduler.should_draw(&self.app), buffer_free)
         {
             return Ok(());
+        }
+        if self.st.timing.wanted() {
+            let answer = livspeil_inspect::Inspection::of(&timing::Timing {
+                st: &self.st,
+                pacing: &self.pacing,
+            });
+            self.st.timing.answer(answer);
         }
         let dt = self.st.scheduler.begin(self.start.elapsed());
         let frame = self.app.draw_frame(dt);
@@ -1072,6 +1083,8 @@ struct State {
     vblank: VblankStats,
     /// Stable identifier shared by all records from this host run.
     session_id: u64,
+    /// The Debug mode's Timing tab, answered at the next frame drawn.
+    timing: crate::mode::HostReport,
 }
 
 impl Drop for State {
@@ -1106,6 +1119,7 @@ impl State {
             input_latency: InputLatency::default(),
             vblank: VblankStats::default(),
             session_id,
+            timing: crate::mode::HostReport::default(),
         }
     }
 

@@ -160,11 +160,9 @@ pub struct Store {
     /// report and outline). Kept per window with its allocation reused,
     /// written only when the window composes.
     composed: HashMap<WindowId, Vec<ComposedPart>>,
-    /// The Debug mode asked for an inspection; the renderer answers at
-    /// its next frame ([`PicturesReport`]).
-    inspect_wanted: bool,
-    /// The renderer's latest answer.
-    inspect_latest: livspeil_inspect::Inspection,
+    /// The Debug mode's Pictures report, answered by the renderer at its
+    /// next frame ([`PicturesReport`]).
+    report: crate::mode::HostReport,
     counts: Counts,
     released: Arc<AtomicU64>,
     /// Windows that have had a picture.

@@ -80,10 +80,10 @@ impl SurfaceSource for Pictures {
     fn begin_frame(&mut self) {
         // The Debug mode asked what the pictures are: answer once per ask,
         // from this frame's state (A28c).
-        let wanted = std::mem::take(&mut self.store.borrow_mut().inspect_wanted);
+        let wanted = self.store.borrow().report.wanted();
         if wanted {
             let answer = livspeil_inspect::Inspection::of(&*self);
-            self.store.borrow_mut().inspect_latest = answer;
+            self.store.borrow().report.answer(answer);
         }
         if !self.sampled.is_empty() {
             tracing::warn!(
