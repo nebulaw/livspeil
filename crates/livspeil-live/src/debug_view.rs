@@ -13,8 +13,8 @@ use livspeil_ui_theme::{Color, Theme};
 use livspeil_ui_widgets::Button;
 
 use crate::debug::{
-    DamageSnapshot, DamageState, Event, Health, HostSnapshot, Layer, LayerKind, Panel,
-    PartEvidence, SceneEvidence, Severity, Snapshot, SourceKind, SurfaceEvidence, Target,
+    CoverageState, DamageSnapshot, DamageState, Event, Health, HostSnapshot, Layer, LayerKind,
+    Panel, PartEvidence, SceneEvidence, Severity, Snapshot, SourceKind, SurfaceEvidence, Target,
     TraceRect, TraceTransform, UvRect,
 };
 use crate::live::Live;
@@ -823,8 +823,22 @@ fn format_scene_evidence(scene: &SceneEvidence) -> String {
         DamageState::Intersected => "intersected",
         DamageState::Unchanged => "unchanged",
     };
+    let physical = match scene.physical_damage {
+        DamageState::Full => "physical full",
+        DamageState::Intersected => "physical intersected",
+        DamageState::Unchanged => "physical unchanged",
+    };
+    let coverage = match scene.coverage {
+        CoverageState::Uncovered => "uncovered",
+        CoverageState::PartiallyCovered => "partially covered",
+        CoverageState::FullyCovered => "fully covered",
+    };
+    let covered_by = scene.covered_by.map_or_else(
+        || "cover n/a".to_owned(),
+        |command| format!("cover cmd {command}"),
+    );
     format!(
-        "cmd {} · opacity {}‰ · bounds {} · {} · {damage} damage · {clip}",
+        "cmd {} · opacity {}‰ · bounds {} · {} · {damage} · {physical} · {coverage} · {covered_by} · {clip}",
         scene.command,
         scene.opacity_per_mille,
         format_trace_rect(scene.bounds),
@@ -870,9 +884,21 @@ fn format_transform(transform: TraceTransform) -> String {
 
 fn format_damage(damage: &DamageSnapshot) -> String {
     if damage.full {
-        format!("full damage @{}", damage.frame)
+        format!(
+            "full damage @{} · scale {:.3} · output {}×{}",
+            damage.frame,
+            damage.scale_per_mille as f32 / 1000.0,
+            damage.physical_size.0,
+            damage.physical_size.1
+        )
     } else {
-        format!("{} rects @{}", damage.rects.len(), damage.frame)
+        format!(
+            "logical {} · physical {} rects @{} · scale {:.3}",
+            damage.logical_rects.len(),
+            damage.rects.len(),
+            damage.frame,
+            damage.scale_per_mille as f32 / 1000.0
+        )
     }
 }
 
