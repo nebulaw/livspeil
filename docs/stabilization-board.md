@@ -145,6 +145,33 @@ only re-recorded counts, hashes or evidence in docs.
        (answers callbacks and presentation feedback) and
        `Returned(lease)` (a picture lend or a GPU commit, whenever Live
        lets go). Then A01c is a storage change only.
+   - **A01b plan (December 10, revised again):** the blocker is the
+     callback rule, not the message count, so the rule goes first.
+     - Invariant: every content frame the Floor sends captures the frame
+       callbacks committed with it, in one ledger keyed by (window,
+       generation); acknowledging generation G answers every batch of
+       that window at or below G, exactly once. A window repainted with
+       no new content (Live's idle `FrameDone(None)`) still answers the
+       callbacks no frame captured yet, as Wayland's repaint does.
+     - Design: `take_callbacks_through(window, generation)` on a
+       `BTreeMap` ledger replaces the exact-match `remove`. A return of a
+       generation already answered (an older GPU frame returned after a
+       newer CPU one) answers nothing and no longer warns. Root-only
+       content frames keep the callback walk on `FrameDone` until A01c
+       stores them as frames; A01c makes `send_root_frame` capture into
+       the same ledger.
+     - Done (s1): `n02b_q_a_newer_generation_answers_older_callbacks`
+       failed before (only the newer callback was answered); the Floor's
+       212 tests pass, `n02b_t` (a stale return answers no newer callback)
+       unchanged.
+     - Hostile cases: generations arrive out of order (GPU frames return
+       after submitted work); a duplicate return answers nothing twice; a
+       frame for a closed window answers nothing.
+     - Tests: a newer generation acknowledged first answers the older
+       one's callbacks (fails now), and the older frame's late return
+       still returns its leases.
+     - s2, after A01c: the messages become `Shown { window, generation }`
+       and lease returns, once the store no longer needs `FrameDone`.
    - Tests: the server and nested suites run unchanged in meaning; their
      helpers read frames. Hostile cases: a malformed root-only frame is
      returned whole (validation), a stale return cannot release another

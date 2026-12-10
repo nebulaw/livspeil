@@ -887,6 +887,43 @@ fn n02b_q_callback_only_commit_is_returned_as_a_keep_frame() {
     fx.until(|client| client.frames_done == callbacks_before + 1);
 }
 
+/// Live may show a newer frame of a window before it gives back an older
+/// one (a GPU frame waits for its work; a single pending store folds a
+/// superseded frame into the newer one): showing generation G answers the
+/// callbacks of every older generation too, and the older frame's late
+/// return answers nothing twice.
+#[test]
+fn n02b_q_a_newer_generation_answers_older_callbacks() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.show(window, 1);
+    fx.step();
+    let callbacks_before = fx.client.frames_done;
+
+    fx.client.request_frame(&qh);
+    let older = fx.take_frame(window);
+    fx.client.request_frame(&qh);
+    let newer = fx.take_frame(window);
+    assert!(older.generation < newer.generation);
+    assert_eq!(fx.client.frames_done, callbacks_before);
+
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: newer,
+    });
+    fx.until(|client| client.frames_done >= callbacks_before + 2);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: older,
+    });
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(fx.client.frames_done, callbacks_before + 2);
+}
+
 #[test]
 fn n02b_s_hidden_root_callback_is_not_completed_while_unmapped() {
     let mut fx = fx();

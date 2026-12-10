@@ -129,6 +129,28 @@ impl ServerState {
             })
     }
 
+    /// Take the callbacks captured for `window`'s generations up to
+    /// `generation`, and whether there were any batches (a frame not yet
+    /// answered).
+    pub(super) fn take_callbacks_through(
+        &mut self,
+        window: WindowId,
+        generation: u64,
+    ) -> (Vec<WlCallback>, bool) {
+        let answered = self
+            .surface_frame_callbacks
+            .range((window, 0)..=(window, generation))
+            .map(|(&key, _)| key)
+            .collect::<Vec<_>>();
+        let mut callbacks = Vec::new();
+        for key in &answered {
+            if let Some(batch) = self.surface_frame_callbacks.remove(key) {
+                callbacks.extend(batch);
+            }
+        }
+        (callbacks, !answered.is_empty())
+    }
+
     /// Move callbacks that existed when a tree snapshot is built into that
     /// snapshot's generation. Callbacks added after this point remain on the
     /// surface and cannot be answered by an earlier frame.
@@ -520,26 +542,21 @@ impl ServerState {
     /// advisory here: even a malformed frame must still return any content
     /// it carries, or a client-side bug could strand server-owned buffers.
     pub(super) fn frame_done_surface(&mut self, window: WindowId, frame: SurfaceFrame) {
-        // A complete frame is an acknowledgement capability: its generation
-        // is issued exactly once by `emit_surface_frame`. A duplicate or
-        // stale return may still carry an ownership token that the normal
-        // content path can safely reconcile, but it must never fall through
-        // to the legacy callback walk. Otherwise it could complete callbacks
-        // captured by a newer frame.
-        let (callbacks, acknowledged) = match self
-            .surface_frame_callbacks
-            .remove(&(window, frame.generation))
-        {
-            Some(callbacks) => (Some(callbacks), true),
-            None => {
-                tracing::warn!(
-                    ?window,
-                    generation = frame.generation,
-                    "floor: stale or duplicate surface frame return"
-                );
-                (Some(Vec::new()), false)
-            }
-        };
+        // A returned frame answers the callbacks of its generation and of
+        // every older one of the window: Live showed this content, so what
+        // came before it is past. A late or duplicate return finds nothing
+        // left and answers nothing; it may still carry leases, which the
+        // content path reconciles, but it never falls through to the
+        // legacy callback walk, which could answer a newer frame's.
+        let (callbacks, acknowledged) = self.take_callbacks_through(window, frame.generation);
+        if !acknowledged {
+            tracing::debug!(
+                ?window,
+                generation = frame.generation,
+                "floor: a surface frame came back after a newer one or twice"
+            );
+        }
+        let callbacks = Some(callbacks);
         if frame.validate().is_err() {
             tracing::warn!(window = ?window, "floor: ignoring invalid returned surface frame");
         }

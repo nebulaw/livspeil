@@ -867,9 +867,10 @@ pub(crate) struct ServerState {
     /// order requests, which change tree layout without a surface commit.
     surface_tree_signatures: HashMap<WindowId, SurfaceTreeSignature>,
     /// Frame callbacks captured when a complete tree snapshot is emitted.
-    /// They are answered with that snapshot, not with callbacks added while
-    /// Live is still consuming it.
-    surface_frame_callbacks: HashMap<(WindowId, u64), Vec<WlCallback>>,
+    /// They are answered when Live gives back that snapshot or a newer one
+    /// of the same window ([`ServerState::take_callbacks_through`]), not
+    /// with callbacks added while Live is still consuming it.
+    surface_frame_callbacks: BTreeMap<(WindowId, u64), Vec<WlCallback>>,
     /// Physical presentation callbacks captured with emitted content, keyed
     /// by the exact content generation. A later output report supersedes
     /// older generations for the same window, but never a future one.
