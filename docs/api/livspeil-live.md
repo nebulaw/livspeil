@@ -426,6 +426,54 @@ pub struct Overlay {
 }
 ```
 
+## `log_ring`
+
+```rust
+/// Lines kept.
+pub const CAPACITY: usize = 512;
+
+/// Characters kept of a line's message and fields.
+pub const LINE: usize = 400;
+
+/// One logged event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    /// When, in milliseconds since the Unix epoch.
+    pub at_ms: u64,
+    /// Its level.
+    pub level: Level,
+    /// Its target (the module that logged it).
+    pub target: &'static str,
+    /// Its message, then its fields as `name=value`.
+    pub text: String,
+}
+
+/// The ring, shared by the layer that fills it and the report that reads it.
+#[derive(Clone, Debug, Default)]
+pub struct LogRing(_);
+// (and private fields)
+impl LogRing {
+    /// A new, empty ring.
+    pub fn new() -> Self;
+    /// The process's ring, if the process log feeds one.
+    pub fn installed() -> Option<LogRing>;
+    /// A layer feeding this ring, to install with the process log; the first one installed becomes [`LogRing::installed`].
+    pub fn layer<S>(&self) -> impl Layer<S> + use<S>
+    where
+        S: Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>,
+    {}
+    /// Keep DEBUG lines from Livspeil's crates (while the Debug mode is open), or stop.
+    pub fn set_detail(&self, on: bool);
+    /// The lines kept, oldest first, and how many older ones were dropped.
+    pub fn lines(&self) -> (Vec<Line>, u64);
+}
+
+/// The Debug mode's Log tab: the newest lines first.
+#[derive(Clone, Debug)]
+pub struct LogReport(pub LogRing);
+// impl Inspect
+```
+
 ## `mode`
 
 ```rust
@@ -468,6 +516,8 @@ impl Modes {
     pub fn add(&self, title: &'static str, source: Rc<dyn Inspect>);
     /// Locate the subjects of the hosts' reports with `locator` from now on.
     pub fn set_locator(&self, locator: Rc<dyn Locate>);
+    /// Call `f` with true when the Debug mode opens and false when it closes (a report that keeps more while it is open).
+    pub fn on_debug(&self, f: impl Fn(bool) + 'static);
 }
 // impl Debug
 

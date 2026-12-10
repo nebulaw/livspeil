@@ -95,6 +95,8 @@ pub fn stage(mode: Mode, viewport: Size) -> Stage {
 pub struct Modes {
     sources: Rc<RefCell<Vec<Source>>>,
     locator: Rc<RefCell<Option<Rc<dyn Locate>>>>,
+    /// Told when the Debug mode opens (true) and closes (false).
+    on_debug: Rc<RefCell<Vec<DebugHook>>>,
 }
 
 /// Where a subject of a host's report is on the desktop, so the Debug mode
@@ -116,6 +118,9 @@ pub trait Locate {
     fn locate(&self, subject: Subject) -> Option<Located>;
 }
 
+/// Told when the Debug mode opens (true) and closes (false).
+type DebugHook = Rc<dyn Fn(bool)>;
+
 /// A report shown in the Debug mode, under its title.
 type Source = (&'static str, Rc<dyn Inspect>);
 
@@ -124,6 +129,7 @@ impl std::fmt::Debug for Modes {
         f.debug_struct("Modes")
             .field("sources", &self.sources.borrow().len())
             .field("locator", &self.locator.borrow().is_some())
+            .field("on_debug", &self.on_debug.borrow().len())
             .finish()
     }
 }
@@ -139,6 +145,19 @@ impl Modes {
     /// on.
     pub fn set_locator(&self, locator: Rc<dyn Locate>) {
         *self.locator.borrow_mut() = Some(locator);
+    }
+
+    /// Call `f` with true when the Debug mode opens and false when it
+    /// closes (a report that keeps more while it is open).
+    pub fn on_debug(&self, f: impl Fn(bool) + 'static) {
+        self.on_debug.borrow_mut().push(Rc::new(f));
+    }
+
+    fn debug_changed(&self, open: bool) {
+        let hooks: Vec<_> = self.on_debug.borrow().clone();
+        for hook in hooks {
+            hook(open);
+        }
     }
 
     fn locate(&self, subject: Subject) -> Option<Located> {
@@ -205,6 +224,7 @@ impl ModeView {
             Mode::Debug => Mode::Live,
         };
         tracing::info!(mode = ?self.mode, "mode changed");
+        self.modes.debug_changed(self.mode == Mode::Debug);
         if self.mode != Mode::Live {
             self.panels = true;
             // Facts at once, not a refresh period later.

@@ -333,14 +333,23 @@ fn seat_options(scale: Option<Option<f32>>) -> Result<livspeil_live::seat::SeatO
 /// logged too, so a crash's place and backtrace are in the log. Returns the
 /// session log's path.
 fn log(session: bool) -> Option<std::path::PathBuf> {
-    use tracing_subscriber::EnvFilter;
+    use tracing_subscriber::layer::SubscriberExt as _;
+    use tracing_subscriber::util::SubscriberInitExt as _;
+    use tracing_subscriber::{EnvFilter, Layer as _};
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new(if session { "info" } else { "warn" }));
     let captured = session.then(capture_session_log);
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .with_ansi(false)
+    // The log goes to stderr as `RUST_LOG` says, and its recent lines to
+    // the ring the Debug mode's Log tab shows (with its own filter).
+    let ring = livspeil_live::log_ring::LogRing::new();
+    let _ = tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::stderr)
+                .with_ansi(false)
+                .with_filter(filter),
+        )
+        .with(ring.layer())
         .try_init();
     livspeil_live::session_log::log_panics();
     match captured? {
