@@ -10,6 +10,7 @@ mod frames;
 mod gpu;
 mod handlers;
 mod input;
+mod inspect;
 mod live;
 mod popups;
 mod shell;

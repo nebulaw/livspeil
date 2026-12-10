@@ -76,6 +76,10 @@ impl ServerState {
             ToFloor::Pause => self.pause(),
             ToFloor::Resume => self.resume(),
             ToFloor::AddClient(stream) => self.add_client(stream),
+            ToFloor::Inspect => {
+                let answer = livspeil_inspect::Inspection::of(&*self);
+                self.out.send(FromFloor::Inspection(answer));
+            }
             ToFloor::Shutdown => {
                 self.shutdown_clients();
                 self.signal.stop();

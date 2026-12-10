@@ -56,71 +56,67 @@ fn mib(bytes: u64) -> String {
 
 /// Each window the store knows, with what the renderer composed of it.
 fn windows(this: &Store, renderer: Option<&Pictures>, out: &mut Inspector<'_>) {
-    {
-        let mut windows: Vec<_> = this.known.iter().copied().collect();
-        windows.sort_unstable_by_key(|w| w.0);
-        for window in windows {
-            let subject = this
-                .surfaces
-                .get(&window)
-                .map(|s| Subject::Window(s.bits()));
-            let value = this
-                .surfaces
-                .get(&window)
-                .map_or_else(|| "no desktop surface".to_owned(), ToString::to_string);
-            out.section(&format!("window {}", window.0), value, subject, |out| {
-                if let Some(generation) = this.generations.get(&window) {
-                    out.row("generation", generation);
-                }
-                if let Some((w, h)) = this.sizes.get(&window) {
-                    out.row("logical size", format!("{w}x{h}"));
-                }
+    let mut windows: Vec<_> = this.known.iter().copied().collect();
+    windows.sort_unstable_by_key(|w| w.0);
+    for window in windows {
+        // About the Floor's window; the value names its desk surface.
+        let subject = Some(Subject::Window(window.0));
+        let value = this
+            .surfaces
+            .get(&window)
+            .map_or_else(|| "no desktop surface".to_owned(), ToString::to_string);
+        out.section(&format!("window {}", window.0), value, subject, |out| {
+            if let Some(generation) = this.generations.get(&window) {
+                out.row("generation", generation);
+            }
+            if let Some((w, h)) = this.sizes.get(&window) {
+                out.row("logical size", format!("{w}x{h}"));
+            }
+            out.row(
+                "content",
+                if this.tree_windows.contains(&window) {
+                    "surface tree"
+                } else {
+                    "single surface"
+                },
+            );
+            if let Some((buffer, commit)) = this.showing.get(&window) {
                 out.row(
-                    "content",
-                    if this.tree_windows.contains(&window) {
-                        "surface tree"
-                    } else {
-                        "single surface"
-                    },
+                    "shown directly",
+                    format!("buffer {buffer}, commit {commit}"),
                 );
-                if let Some((buffer, commit)) = this.showing.get(&window) {
-                    out.row(
-                        "shown directly",
-                        format!("buffer {buffer}, commit {commit}"),
-                    );
+            }
+            match this.frames.get(&window) {
+                Some(frame) => waiting(window.0, frame, out),
+                None => {
+                    out.row("waiting frame", "none");
                 }
-                match this.frames.get(&window) {
-                    Some(frame) => waiting(window.0, frame, out),
-                    None => {
-                        out.row("waiting frame", "none");
+            }
+            if let Some(composed) = renderer.and_then(|r| r.composed.get(&window)) {
+                composed_parts(window, composed, renderer, out);
+            } else if let Some(layouts) = this.frame_layouts.get(&window) {
+                let mut parts: Vec<_> = layouts.iter().collect();
+                parts.sort_unstable_by_key(|(id, _)| id.0);
+                out.section("parts", parts.len(), None, |out| {
+                    for (id, layout) in parts {
+                        let kept = this
+                            .frame_parts
+                            .get(&window)
+                            .and_then(|kept| kept.get(id))
+                            .map(|p| format!(", kept picture {}x{}", p.width, p.height))
+                            .unwrap_or_default();
+                        out.row_about(
+                            &format!("part {}", id.0),
+                            format!("{}{kept}", place(layout)),
+                            Subject::Part {
+                                window: window.0,
+                                part: id.0,
+                            },
+                        );
                     }
-                }
-                if let Some(composed) = renderer.and_then(|r| r.composed.get(&window)) {
-                    composed_parts(window, composed, renderer, out);
-                } else if let Some(layouts) = this.frame_layouts.get(&window) {
-                    let mut parts: Vec<_> = layouts.iter().collect();
-                    parts.sort_unstable_by_key(|(id, _)| id.0);
-                    out.section("parts", parts.len(), None, |out| {
-                        for (id, layout) in parts {
-                            let kept = this
-                                .frame_parts
-                                .get(&window)
-                                .and_then(|kept| kept.get(id))
-                                .map(|p| format!(", kept picture {}x{}", p.width, p.height))
-                                .unwrap_or_default();
-                            out.row_about(
-                                &format!("part {}", id.0),
-                                format!("{}{kept}", place(layout)),
-                                Subject::Part {
-                                    window: window.0,
-                                    part: id.0,
-                                },
-                            );
-                        }
-                    });
-                }
-            });
-        }
+                });
+            }
+        });
     }
 }
 

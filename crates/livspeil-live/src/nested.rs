@@ -57,6 +57,7 @@ use crate::frame::TITLE_BAR;
 use crate::launcher::command_for_log;
 use crate::live::{Live, OverlayLayer};
 
+use crate::floor_report::{FloorAnswer, FloorReport};
 pub use crate::pictures::{Counts, Pictures, PicturesReport, Store, Withheld, WithheldCounts};
 pub use livspeil_floor::server;
 
@@ -244,6 +245,8 @@ pub struct Nested {
     /// layer they are drawn in.
     overlays: HashMap<WindowId, (ClientKey, ClientId)>,
     store: Rc<RefCell<Store>>,
+    /// The Floor's latest answer to the Debug mode ([`Nested::floor_report`]).
+    floor_answer: Rc<RefCell<FloorAnswer>>,
     pointer: Rc<PointerState>,
     xdisplay: XDisplay,
     output: (i32, i32),
@@ -297,7 +300,8 @@ pub fn serve(
         .set_hook(app, move |argv| gate.launch(argv));
     mounted
         .modes
-        .set_host(Rc::new(PicturesReport::new(nested.store())));
+        .add("Pictures", Rc::new(PicturesReport::new(nested.store())));
+    mounted.modes.add("Floor", Rc::new(nested.floor_report()));
     Ok((nested, children))
 }
 
@@ -328,6 +332,7 @@ impl Nested {
                 floor.clone(),
                 options.xwayland,
             ))),
+            floor_answer: Rc::default(),
             pointer: Rc::new(PointerState::new(floor)),
             xdisplay: Rc::new(Cell::new(None)),
             output: options.output,
@@ -377,6 +382,12 @@ impl Nested {
     #[must_use]
     pub fn pictures(&self) -> Pictures {
         Pictures::new(self.store.clone())
+    }
+
+    /// The Floor's report for the Debug mode.
+    #[must_use]
+    pub fn floor_report(&self) -> FloorReport {
+        FloorReport::new(self.server.sender(), self.floor_answer.clone())
     }
 
     /// The pictures waiting, to read.
@@ -488,6 +499,7 @@ impl Nested {
                     tracing::warn!(?window, ?client, "cannot route drag icon");
                 }
             }
+            FromFloor::Inspection(answer) => self.floor_answer.borrow_mut().answered(answer),
             FromFloor::Forget(id) => self.store.borrow_mut().forget(id),
             FromFloor::Pointer { window, constraint } => {
                 let grab = match constraint {
@@ -924,6 +936,7 @@ impl Client for Wayland {
                 | FromFloor::DndIcon { .. }
                 | FromFloor::Xwayland(_)
                 | FromFloor::Disconnected(_)
+                | FromFloor::Inspection(_)
                 | FromFloor::Stopped(_) => {}
             }
         }

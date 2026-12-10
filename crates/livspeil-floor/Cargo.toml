@@ -74,6 +74,7 @@ smithay = { version = "0.7", default-features = false, features = [
 ] }
 rustix = { version = "1.1", features = ["process"] }
 tracing = "0.1"
+livspeil-inspect = { path = "../livspeil-inspect" }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 
 # `floor-tty --list` asks Live's GPU what it can draw into, and
