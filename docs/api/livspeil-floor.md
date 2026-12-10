@@ -576,6 +576,8 @@ impl TestClient {
     );
     /// Set the window geometry (the part of the surface that is the window), applied with the next commit.
     pub fn set_geometry(&self, x: u32, y: u32, width: u32, height: u32);
+    /// Redraw at once on a configure when no frame is waiting for its callback, as GTK and Firefox do, instead of on the next callback.
+    pub fn redraw_on_configure(&mut self, eager: bool);
     /// Commit pending surface state without attaching a new buffer.
     pub fn commit_surface_state(&self);
     /// Request that the next committed update starts a FIFO barrier.
