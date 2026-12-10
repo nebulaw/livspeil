@@ -38,8 +38,10 @@ The first production surface provides:
 - a bounded, 256-entry event ring with monotonic sequence and elapsed time;
 - an explicit freeze action that copies only diagnostic data and never retains
   a client, GPU resource or model borrow;
-- a read-only UI tab backed by `App::dump_tree`, clearly marked as a textual
-  first adapter while structured UI inspection is being added.
+- a read-only UI tab backed by the bounded `ui-core::App::ui_inspection`
+  contract: retained element IDs and parentage, layout/visual bounds,
+  transforms, opacity, compositor layers, handler presence, semantics,
+  focus/hover/press state, hit-test path and frame paint counters;
 - a value-only `Floor/Pictures` host adapter with bounded window evidence:
   source kind, generation, pending/showing state, logical and rendered sizes,
   crop, normalized source UV, opacity, per-part alpha/content samples,
@@ -80,6 +82,8 @@ The current contracts live in:
   snapshots and the bounded event log;
 - `crates/livspeil-live/src/debug_view.rs`: the forensic visual surface and
   its controls;
+- `crates/livspeil-ui-core/src/app.rs`: the bounded, value-only retained-tree
+  inspection contract consumed by the UI panel;
 - `crates/livspeil-live/src/view.rs`: stable mounting and topmost ordering;
 - `crates/livspeil-live/src/keys.rs`: mode-aware actions and bindings.
 
@@ -94,6 +98,7 @@ The forensic view is designed around the observed failure:
 ```text
 popup lifecycle / input region
         → Live scene placement
+        → ui-core tree bounds / semantics / hit path
         → source pixels, alpha sample and normalized UV
         → surface composition / crop
         → final scene transform / clip / opacity / coverage
@@ -121,9 +126,11 @@ The debugger must preserve these properties as it grows:
 4. The debugger's own nodes are marked and excluded from scene accounting.
 5. Cross-thread Floor state enters through typed messages or copied adapters;
    the UI never borrows compositor-thread or GPU state.
-6. Full-frame pixel dumps are opt-in, bounded and sampled; normal operation
+6. UI inspection is value-only and bounded by node, child and string limits;
+   it never exposes handlers, models, views or renderer resources.
+7. Full-frame pixel dumps are opt-in, bounded and sampled; normal operation
    retains only dimensions, alpha/content probes, generations and counters.
-7. Every new field has a focused unit test for bounds, stale identity,
+8. Every new field has a focused unit test for bounds, stale identity,
    missing data and teardown behavior.
 
 ## Next implementation slices
@@ -133,9 +140,6 @@ The debugger must preserve these properties as it grows:
    layers rather than only reporting physical intersection. The current slice
    reports opaque coverage/covered-by command and preserves both logical and
    physical damage spaces.
-2. Replace the textual UI tab with a structured `ui-core` inspection snapshot:
-   element IDs, tree parentage, bounds, layer properties, semantics,
-   hit-test path, focus and paint statistics.
-3. Add exportable JSON/text snapshots and regression fixtures for the
+2. Add exportable JSON/text snapshots and regression fixtures for the
    invisible Firefox popup, focus/resize flicker and fullscreen crop cases.
 

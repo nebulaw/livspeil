@@ -7,7 +7,9 @@
 //! later feed a docked control room or a UI-tree inspector.
 
 use livspeil_desk::Rect as DeskRect;
-use livspeil_ui_core::{Element, Model, Render, ViewContext, div, text};
+use livspeil_ui_core::{
+    Element, Model, Render, UiInspection, UiNodeSnapshot, ViewContext, div, text,
+};
 use livspeil_ui_layout::Rect;
 use livspeil_ui_theme::{Color, Theme};
 use livspeil_ui_widgets::Button;
@@ -41,6 +43,9 @@ pub(crate) struct DebuggerView {
     /// A frozen copy is explicit and bounded: freezing never holds a live
     /// model borrow or a GPU/client object.
     frozen: Option<Snapshot>,
+    /// The ui-core counterpart of `frozen`, captured only when the UI panel
+    /// is frozen so normal system tracing does not traverse the UI tree.
+    frozen_ui: Option<UiInspection>,
 }
 
 impl std::fmt::Debug for DebuggerView {
@@ -50,6 +55,7 @@ impl std::fmt::Debug for DebuggerView {
             .field("panel", &self.panel)
             .field("selected", &self.selected)
             .field("frozen", &self.frozen.is_some())
+            .field("frozen_ui", &self.frozen_ui.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -62,6 +68,7 @@ impl DebuggerView {
             panel: Panel::System,
             selected: None,
             frozen: None,
+            frozen_ui: None,
         }
     }
 
@@ -71,6 +78,7 @@ impl DebuggerView {
             .update(cx, |live, _| live.set_debug_capture(self.open));
         if !self.open {
             self.frozen = None;
+            self.frozen_ui = None;
         }
         cx.notify();
     }
@@ -90,8 +98,10 @@ impl DebuggerView {
     pub(crate) fn freeze(&mut self, cx: &mut ViewContext<'_, Self>) {
         if self.frozen.is_some() {
             self.frozen = None;
+            self.frozen_ui = None;
         } else {
             self.frozen = Some(self.live.read(cx).debug_snapshot());
+            self.frozen_ui = Some(cx.ui_inspection());
         }
         cx.notify();
     }
@@ -112,12 +122,16 @@ impl Render for DebuggerView {
             .frozen
             .clone()
             .unwrap_or_else(|| self.live.read(cx).debug_snapshot());
-        let ui_dump = cx.dump_tree();
+        let ui_inspection = if self.panel == Panel::Ui {
+            self.frozen_ui.clone().unwrap_or_else(|| cx.ui_inspection())
+        } else {
+            UiInspection::default()
+        };
         let selected = selected_layer(&snapshot, self.selected);
         let view = cx.view();
         let full = Rect::new(0.0, 0.0, viewport.width, viewport.height);
         let panel = if self.panel == Panel::Ui {
-            ui_inspector(&snapshot, full, &theme, ui_dump)
+            ui_inspector(&snapshot, full, &theme, ui_inspection)
         } else {
             forensic_trace(
                 &snapshot,
@@ -1198,7 +1212,12 @@ fn event_row(event: &Event, theme: &Theme) -> Element {
         )
 }
 
-fn ui_inspector(snapshot: &Snapshot, full: Rect, theme: &Theme, ui_dump: String) -> Element {
+fn ui_inspector(
+    snapshot: &Snapshot,
+    full: Rect,
+    theme: &Theme,
+    inspection: UiInspection,
+) -> Element {
     let c = theme.colors();
     let rect = Rect::new(
         OUTER,
@@ -1207,27 +1226,78 @@ fn ui_inspector(snapshot: &Snapshot, full: Rect, theme: &Theme, ui_dump: String)
         full.height - HEADER - 2.0 * OUTER,
     );
     let mut tree = div().flex_col().gap(2.0);
-    for (index, line) in ui_dump.lines().take(20).enumerate() {
+    for (index, node) in inspection.nodes.iter().take(32).enumerate() {
         tree = tree.child(
-            text(format!("{index:02}  {line}"))
+            text(format!("{index:02}  {}", format_ui_node(node)))
                 .font_size(8.0)
                 .text_color(c.text_primary)
                 .truncate(),
         );
     }
+    if inspection.nodes.len() > 32 {
+        tree = tree.child(
+            text(format!(
+                "… {} more nodes in bounded snapshot",
+                inspection.nodes.len() - 32
+            ))
+            .font_size(8.0)
+            .text_color(c.text_tertiary)
+            .truncate(),
+        );
+    }
+    let hit_path = if inspection.hit_path.is_empty() {
+        "none".to_owned()
+    } else {
+        inspection
+            .hit_path
+            .iter()
+            .map(|id| format!("{id:?}"))
+            .collect::<Vec<_>>()
+            .join(" → ")
+    };
+    let truncation = if inspection.truncated {
+        " · bounded/truncated"
+    } else {
+        ""
+    };
     let body = div()
         .grow()
         .flex_col()
         .p(12.0)
         .gap(8.0)
         .child(
-            text("UI tree inspection is intentionally read-only in this first slice.")
+            text("Read-only retained-tree snapshot; selection never mutates UI state.")
                 .font_size(10.0)
                 .text_color(c.text_secondary),
         )
         .child(
             text(format!(
-                "{} client layers · {} overlays · focus {:?}",
+                "{} captured / {} total-frame nodes{} · root {:?} · focus {:?}",
+                inspection.nodes.len(),
+                inspection.frame.nodes,
+                truncation,
+                inspection.root,
+                inspection.focus,
+            ))
+            .font_size(9.0)
+            .text_color(c.text_tertiary),
+        )
+        .child(
+            text(format!(
+                "painted {} · culled {} · views {} · reconciled {} · animating {} · pointer {:?}",
+                inspection.frame.paint.painted,
+                inspection.frame.paint.culled,
+                inspection.frame.views_rendered,
+                inspection.frame.reconciled,
+                inspection.frame.animating,
+                inspection.pointer,
+            ))
+            .font_size(9.0)
+            .text_color(c.text_tertiary),
+        )
+        .child(
+            text(format!(
+                "hit path: {hit_path} · {} client layers · {} overlays · Live focus {:?}",
                 snapshot.surfaces.len(),
                 snapshot.overlays.len(),
                 snapshot.focused
@@ -1243,6 +1313,60 @@ fn ui_inspector(snapshot: &Snapshot, full: Rect, theme: &Theme, ui_dump: String)
         rect,
         theme,
         body,
+    )
+}
+
+fn format_ui_node(node: &UiNodeSnapshot) -> String {
+    let indent = "  ".repeat(node.depth.min(12));
+    let role = node
+        .semantics
+        .as_ref()
+        .and_then(|semantics| semantics.role)
+        .map_or_else(|| "role n/a".to_owned(), |role| format!("role {role:?}"));
+    let state = [
+        node.focused.then_some("focus"),
+        node.hovered.then_some("hover"),
+        node.pressed.then_some("press"),
+        (!node.hit_test).then_some("pass-through"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(",");
+    let state = if state.is_empty() {
+        "steady"
+    } else {
+        state.as_str()
+    };
+    let handlers = format!(
+        "handlers p{} c{} k{} a{}",
+        node.handlers.pointer,
+        if node.handlers.click { 1 } else { 0 },
+        node.handlers.key,
+        node.handlers.actions,
+    );
+    format!(
+        "{indent}{:?} {:?} {} · {} · {} · {} · {} · {}",
+        node.kind,
+        node.id,
+        node.label,
+        format_ui_rect(node.visual_bounds.or(Some(node.bounds))),
+        role,
+        state,
+        handlers,
+        node.opacity,
+    )
+}
+
+fn format_ui_rect(rect: Option<Rect>) -> String {
+    rect.map_or_else(
+        || "bounds n/a".to_owned(),
+        |rect| {
+            format!(
+                "{:.0},{:.0} {:.0}×{:.0}",
+                rect.x, rect.y, rect.width, rect.height
+            )
+        },
     )
 }
 
