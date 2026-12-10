@@ -578,6 +578,8 @@ impl TestClient {
     pub fn set_geometry(&self, x: u32, y: u32, width: u32, height: u32);
     /// Draw popups with a shadow margin `(x, y)` on each side, outside their window geometry (GTK menus draw their own shadows).
     pub fn popup_shadow(&mut self, margin: (i32, i32));
+    /// Make popups commit empty with a frame callback on their configure and draw only when it is answered, as Firefox's menus do.
+    pub fn popup_waits_for_frame(&mut self, wait: bool);
     /// Redraw at once on a configure when no frame is waiting for its callback, as GTK and Firefox do, instead of on the next callback.
     pub fn redraw_on_configure(&mut self, eager: bool);
     /// Commit pending surface state without attaching a new buffer.

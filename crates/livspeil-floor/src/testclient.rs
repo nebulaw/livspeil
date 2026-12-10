@@ -214,6 +214,11 @@ pub struct TestClient {
     /// A shadow margin drawn around the next popup, outside its window
     /// geometry, as GTK menus have.
     popup_shadow: (i32, i32),
+    /// Popups draw only when a frame callback asked for on their first,
+    /// empty commit is answered, as Firefox's do.
+    popup_waits_for_frame: bool,
+    /// The configured popup size waiting for that callback.
+    popup_waiting: Option<(i32, i32)>,
     /// Redraw at once on a configure when no frame of ours is waiting for
     /// its callback, as toolkits do (off: wait for the next callback).
     eager: bool,
@@ -857,6 +862,8 @@ impl TestClient {
             _fractional: fractional,
             redraw: false,
             popup_shadow: (0, 0),
+            popup_waits_for_frame: false,
+            popup_waiting: None,
             eager: false,
             serial: 0,
             data_device,
@@ -1170,6 +1177,12 @@ impl TestClient {
     /// their window geometry (GTK menus draw their own shadows).
     pub fn popup_shadow(&mut self, margin: (i32, i32)) {
         self.popup_shadow = margin;
+    }
+
+    /// Make popups commit empty with a frame callback on their configure
+    /// and draw only when it is answered, as Firefox's menus do.
+    pub fn popup_waits_for_frame(&mut self, wait: bool) {
+        self.popup_waits_for_frame = wait;
     }
 
     /// Redraw at once on a configure when no frame is waiting for its
@@ -1776,8 +1789,21 @@ impl CompositorHandler for TestClient {
         _: wl_output::Transform,
     ) {
     }
-    fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
+    fn frame(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        _: u32,
+    ) {
         self.frames_done += 1;
+        // A popup waiting for its callback draws now.
+        if let Some(popup) = self.popup.clone()
+            && popup.wl_surface() == surface
+            && let Some(size) = self.popup_waiting.take()
+        {
+            self.draw_popup(qh, &popup, size);
+        }
         // Redraw only on request so an idle fixture does not spin.
         if self.redraw {
             self.redraw = false;
@@ -2434,9 +2460,29 @@ impl PopupHandler for TestClient {
         if config.width <= 0 || config.height <= 0 {
             return;
         }
+        if self.popup_waits_for_frame {
+            // As Firefox: an empty commit asking for a callback, and the
+            // menu drawn when it is answered.
+            self.popup_waiting = Some((config.width, config.height));
+            let surface = popup.wl_surface();
+            surface.frame(qh, surface.clone());
+            surface.commit();
+            return;
+        }
+        self.draw_popup(qh, popup, (config.width, config.height));
+    }
+
+    fn done(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _popup: &Popup) {
+        self.popup_done = true;
+    }
+}
+
+impl TestClient {
+    /// Draw the fixture's popup menu at `size` (and its shadow).
+    fn draw_popup(&mut self, qh: &QueueHandle<Self>, popup: &Popup, size: (i32, i32)) {
         let (sx, sy) = self.popup_shadow;
-        let width = (config.width + 2 * sx) as u32;
-        let height = (config.height + 2 * sy) as u32;
+        let width = (size.0 + 2 * sx) as u32;
+        let height = (size.1 + 2 * sy) as u32;
         let Ok((buffer, canvas)) = self.pool.create_buffer(
             width as i32,
             height as i32,
@@ -2451,7 +2497,7 @@ impl PopupHandler for TestClient {
         if (sx, sy) != (0, 0) {
             popup
                 .xdg_surface()
-                .set_window_geometry(sx, sy, config.width, config.height);
+                .set_window_geometry(sx, sy, size.0, size.1);
         }
         let surface = popup.wl_surface();
         if let Some(serial) = self.popup_grab_on_configure.take()
@@ -2465,10 +2511,6 @@ impl PopupHandler for TestClient {
             surface.commit();
             self.popup_configured = true;
         }
-    }
-
-    fn done(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _popup: &Popup) {
-        self.popup_done = true;
     }
 }
 

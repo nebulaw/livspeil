@@ -2572,3 +2572,148 @@ fn n97_a_menu_opened_after_a_pause_is_drawn() {
         );
     }
 }
+
+/// A menu with its own shadow over a window whose shadow lies outside its
+/// geometry (as Firefox draws both) is drawn where the Floor placed it.
+#[test]
+fn n98_a_menu_with_its_own_shadow_over_a_window_with_a_shadow_is_drawn() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    const ROOT: (u32, u32) = (440, 276);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("menu");
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    // As Firefox draws: the window's shadow is outside its geometry, and
+    // its menus draw their own.
+    fx.clients[i].client.set_geometry(20, 12, 440, 276);
+    fx.clients[i].client.commit_surface_state();
+    fx.clients[i].client.popup_shadow((8, 8));
+    let mut first = None;
+    for _ in 0..5 {
+        first = frame(&mut fx, &mut pictures).or(first);
+    }
+    let first = first.expect("the window's first picture");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = frame(&mut fx, &mut pictures);
+        if let Some(shown) = shown {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel != root_centre {
+                assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu never appeared in the window's picture (configured: {}, counts: {:?})",
+            fx.clients[i].client.popup_configured,
+            fx.nested.store().borrow().counts()
+        );
+    }
+}
+
+/// A menu that first commits empty with a frame callback, and draws only
+/// when it is answered (as Firefox's do), is drawn: the callback of a menu
+/// with no picture yet is answered.
+#[test]
+fn n99_a_menu_that_waits_for_a_frame_callback_is_drawn() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("menu");
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    // As Firefox: the menu commits empty with a frame callback and draws
+    // only when that is answered.
+    fx.clients[i].client.popup_waits_for_frame(true);
+    let mut first = None;
+    for _ in 0..5 {
+        first = frame(&mut fx, &mut pictures).or(first);
+    }
+    let first = first.expect("the window's first picture");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = frame(&mut fx, &mut pictures);
+        if let Some(shown) = shown {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel != root_centre {
+                assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu never appeared in the window's picture (configured: {}, counts: {:?})",
+            fx.clients[i].client.popup_configured,
+            fx.nested.store().borrow().counts()
+        );
+    }
+}
