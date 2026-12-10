@@ -832,7 +832,7 @@ impl Pacing {
 /// Run Live on the session's screen, serving real apps: the Floor's Wayland server (as nested Live does, through [`crate::nested::serve`]), `spawn` started once the GPU is known, the launcher starting apps.
 pub fn run<R: SceneRenderer>(
     mut app: App,
-    mut renderer: R,
+    renderer: R,
     size: (f32, f32),
     mounted: crate::Mounted,
     spawn: &[String],
