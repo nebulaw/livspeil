@@ -232,6 +232,9 @@ impl ServerState {
             .collect()
     }
 
+    /// Send `window`'s surface tree as one frame: every part's new content
+    /// lent to Live, or `Keep` where Live's copy is current. A root whose
+    /// content cannot be sent yet leaves the frame pending.
     pub(super) fn emit_surface_frame(&mut self, window: WindowId) {
         let Some(index) = self.windows.iter().position(|w| w.id == window) else {
             return;
@@ -239,196 +242,63 @@ impl ServerState {
         let Some(root) = self.windows[index].surface.clone() else {
             return;
         };
-        let client = self.windows[index].client;
         let mut tree = Vec::new();
         collect_surface_tree(&root, (0, 0), &mut tree);
         collect_popups(&self.windows[index], &self.surface_parts, &mut tree);
-        let callback_tree = tree.clone();
-
-        let root_id = self.surface_part_id(&root);
         if !self.surface_frame_has_capacity(index, &tree) {
             self.pending_surface_frames.insert(window);
             return;
         }
+        let root_id = self.surface_part_id(&root);
+        let root_keep = self.windows[index].content.keeps(tree.len() == 1, true);
+        let root_content = if root_keep {
+            SurfaceContent::Keep
+        } else {
+            match self.lend_part_content(index, PartOf::Root, root_id, &root) {
+                Lent::Content(content) => content,
+                Lent::Unsendable { presented } => {
+                    // Live keeps its previous root, if any, until the next
+                    // commit; a tree it shows is sent again then.
+                    if presented {
+                        self.pending_surface_frames.insert(window);
+                    }
+                    return;
+                }
+                Lent::Empty => {
+                    // The root may still be lent as a root-only frame while
+                    // a child commit schedules the first tree frame: wait
+                    // for it to come back, or the child's update is lost.
+                    self.pending_surface_frames.insert(window);
+                    return;
+                }
+            }
+        };
         let mut parts = Vec::with_capacity(tree.len());
+        parts.push(SurfacePart {
+            id: root_id,
+            offset: (0, 0),
+            layout: layout_of(&self.windows[index].content),
+            content: root_content,
+        });
+        let root_offset = self.windows[index].content.offset;
+        for (surface, surface_offset) in tree.iter().filter(|(surface, _)| *surface != root) {
+            if let Some(part) = self.child_part(index, surface, *surface_offset, root_offset) {
+                parts.push(part);
+            }
+        }
         let order: HashMap<SurfacePartId, usize> = tree
             .iter()
             .enumerate()
             .map(|(index, (surface, _))| (self.surface_part_id(surface), index))
             .collect();
-        let root_offset = self.windows[index].content.offset;
-        let root_layout = layout_of(&self.windows[index].content);
-        let root_keep = self.windows[index].content.keeps(tree.len() == 1, true);
-        if root_keep {
-            parts.push(SurfacePart {
-                id: root_id,
-                offset: (0, 0),
-                layout: root_layout,
-                content: SurfaceContent::Keep,
-            });
-        } else if let Some((buffer, commit)) = self.windows[index].content.gpu.clone() {
-            let described = self
-                .gpu_ids
-                .get(&buffer.id())
-                .copied()
-                .and_then(|id| Some((id, self.gpu_buffer(&root, &buffer, id, commit)?.0)));
-            let Some((id, gpu)) = described else {
-                // The commit cannot be described to Live (its buffer is
-                // gone or its view is invalid): give it back once, and keep
-                // Live's previous root, if any, until the next commit.
-                let unsent = self.windows[index].content.clear_gpu();
-                self.drop_unsent_gpu(unsent, None);
-                self.windows[index].content.dirty = false;
-                if self.windows[index].content.presented {
-                    self.pending_surface_frames.insert(window);
-                }
-                return;
-            };
-            let release = self.windows[index].content.gpu_release.take();
-            self.hold(id, commit, window, release);
-            self.windows[index].content.gpu_sent();
-            parts.push(SurfacePart {
-                id: root_id,
-                offset: (0, 0),
-                layout: root_layout,
-                content: SurfaceContent::Buffer(gpu),
-            });
-        } else {
-            let Some(mut root_picture) = self.windows[index].content.picture.take() else {
-                // The root may still be lent through the legacy single-part
-                // path while a child commit schedules the first tree frame.
-                // Keep the request pending until Live returns that picture;
-                // dropping it here would lose the child's update forever.
-                self.pending_surface_frames.insert(window);
-                return;
-            };
-            self.next_lend = self.next_lend.saturating_add(1).max(1);
-            root_picture.lend = self.next_lend;
-            self.windows[index].content.lent = Some(root_picture.lend);
-            self.windows[index].content.dirty = false;
-            self.windows[index].content.presented = true;
-            self.remember_lent_picture(
-                root_picture.lend,
-                client,
-                window,
-                root_id,
-                root_picture.pixels.len(),
-            );
-            parts.push(SurfacePart {
-                id: root_id,
-                offset: (0, 0),
-                layout: root_layout,
-                content: SurfaceContent::Picture(root_picture),
-            });
-        }
-
-        for (surface, surface_offset) in tree
-            .into_iter()
-            .filter(|(surface, _)| surface.id() != root.id())
-        {
-            let part = self.surface_part_id(&surface);
-            let content_offset = self.windows[index]
-                .child_content
-                .get(&part)
-                .map_or((0, 0), |content| content.offset);
-            let child_layout = self.windows[index]
-                .child_content
-                .get(&part)
-                .map_or_else(fallback_layout, layout_of);
-            let offset = (
-                surface_offset
-                    .0
-                    .saturating_add(content_offset.0)
-                    .saturating_sub(root_offset.0),
-                surface_offset
-                    .1
-                    .saturating_add(content_offset.1)
-                    .saturating_sub(root_offset.1),
-            );
-            let keep = self.windows[index]
-                .child_content
-                .get(&part)
-                .is_some_and(|content| content.keeps(false, false));
-            if keep {
-                parts.push(SurfacePart {
-                    id: part,
-                    offset,
-                    layout: child_layout,
-                    content: SurfaceContent::Keep,
-                });
-                continue;
-            }
-            let (picture, gpu) = {
-                let Some(content) = self.windows[index].child_content.get_mut(&part) else {
-                    continue;
-                };
-                (content.picture.take(), content.gpu.clone())
-            };
-            if let Some(mut picture) = picture {
-                self.next_lend = self.next_lend.saturating_add(1).max(1);
-                picture.lend = self.next_lend;
-                if let Some(content) = self.windows[index].child_content.get_mut(&part) {
-                    content.lent = Some(picture.lend);
-                    content.dirty = false;
-                    content.presented = true;
-                }
-                self.remember_lent_picture(
-                    picture.lend,
-                    client,
-                    window,
-                    part,
-                    picture.pixels.len(),
-                );
-                parts.push(SurfacePart {
-                    id: part,
-                    offset,
-                    layout: child_layout,
-                    content: SurfaceContent::Picture(picture),
-                });
-            } else if let Some((buffer, commit)) = gpu {
-                let described =
-                    self.gpu_ids.get(&buffer.id()).copied().and_then(|id| {
-                        Some((id, self.gpu_buffer(&surface, &buffer, id, commit)?.0))
-                    });
-                let Some(content) = self.windows[index].child_content.get_mut(&part) else {
-                    continue;
-                };
-                let Some((id, gpu)) = described else {
-                    // As for the root: give the commit back once and keep
-                    // what Live already shows of this part.
-                    let unsent = content.clear_gpu();
-                    content.dirty = false;
-                    let presented = content.presented;
-                    self.drop_unsent_gpu(unsent, None);
-                    if presented {
-                        parts.push(SurfacePart {
-                            id: part,
-                            offset,
-                            layout: child_layout,
-                            content: SurfaceContent::Keep,
-                        });
-                    }
-                    continue;
-                };
-                let release = content.gpu_release.take();
-                content.gpu_sent();
-                self.hold(id, commit, window, release);
-                parts.push(SurfacePart {
-                    id: part,
-                    offset,
-                    layout: child_layout,
-                    content: SurfaceContent::Buffer(gpu),
-                });
-            }
-        }
         parts.sort_by_key(|part| order.get(&part.id).copied().unwrap_or(usize::MAX));
         // A root-only frame that kept the root leaves Live's tree copy of it
         // current; one with new root content makes the next tree carry it.
         let content = &mut self.windows[index].content;
         content.tree_presented = parts.len() > 1 || (root_keep && content.tree_presented);
         let generation = self.next_content_generation();
-        let callbacks = self.take_surface_frame_callbacks(&callback_tree);
-        let presentation = self.take_presentation_callbacks(&callback_tree);
+        let callbacks = self.take_surface_frame_callbacks(&tree);
+        let presentation = self.take_presentation_callbacks(&tree);
         self.surface_frame_callbacks
             .insert((window, generation), callbacks);
         self.queue_presentation_callbacks(window, generation, presentation);
@@ -440,6 +310,115 @@ impl ServerState {
                 parts,
             },
         });
+    }
+
+    /// A child's part of a tree frame, placed in the root's visible
+    /// coordinates: `Keep` where Live's copy is current, its new content
+    /// lent, or nothing when it has none and Live shows none.
+    fn child_part(
+        &mut self,
+        index: usize,
+        surface: &WlSurface,
+        surface_offset: (i32, i32),
+        root_offset: (i32, i32),
+    ) -> Option<SurfacePart> {
+        let part = self.surface_part_id(surface);
+        let child = self.windows[index].child_content.get(&part);
+        let content_offset = child.map_or((0, 0), |content| content.offset);
+        let layout = child.map_or_else(fallback_layout, layout_of);
+        let keep = child.is_some_and(|content| content.keeps(false, false));
+        let offset = (
+            surface_offset
+                .0
+                .saturating_add(content_offset.0)
+                .saturating_sub(root_offset.0),
+            surface_offset
+                .1
+                .saturating_add(content_offset.1)
+                .saturating_sub(root_offset.1),
+        );
+        let content = if keep {
+            SurfaceContent::Keep
+        } else {
+            match self.lend_part_content(index, PartOf::Child(part), part, surface) {
+                Lent::Content(content) => content,
+                // What Live already shows of the part stays.
+                Lent::Unsendable { presented: true } => SurfaceContent::Keep,
+                Lent::Unsendable { presented: false } | Lent::Empty => return None,
+            }
+        };
+        Some(SurfacePart {
+            id: part,
+            offset,
+            layout,
+            content,
+        })
+    }
+
+    /// The content record of part `of` of window `index`.
+    fn part_state_mut(&mut self, index: usize, of: PartOf) -> Option<&mut PartState> {
+        let window = &mut self.windows[index];
+        match of {
+            PartOf::Root => Some(&mut window.content),
+            PartOf::Child(part) => window.child_content.get_mut(&part),
+        }
+    }
+
+    /// Lend part `id`'s new content to Live, the same way for a root and a
+    /// child: its GPU commit (held until Live releases it) or its picture.
+    /// A part has one or the other: a commit of either kind frees the
+    /// other.
+    fn lend_part_content(
+        &mut self,
+        index: usize,
+        of: PartOf,
+        id: SurfacePartId,
+        surface: &WlSurface,
+    ) -> Lent {
+        let window = self.windows[index].id;
+        let client = self.windows[index].client;
+        let Some(gpu) = self
+            .part_state_mut(index, of)
+            .map(|state| state.gpu.clone())
+        else {
+            return Lent::Empty;
+        };
+        if let Some((buffer, commit)) = gpu {
+            let described = self.gpu_ids.get(&buffer.id()).copied().and_then(|number| {
+                Some((number, self.gpu_buffer(surface, &buffer, number, commit)?.0))
+            });
+            let Some(state) = self.part_state_mut(index, of) else {
+                return Lent::Empty;
+            };
+            let Some((number, described)) = described else {
+                // The commit cannot be described to Live (its buffer is gone
+                // or its view is invalid): give it back once.
+                let unsent = state.clear_gpu();
+                state.dirty = false;
+                let presented = state.presented;
+                self.drop_unsent_gpu(unsent, None);
+                return Lent::Unsendable { presented };
+            };
+            let release = state.gpu_release.take();
+            state.gpu_sent();
+            self.hold(number, commit, window, release);
+            return Lent::Content(SurfaceContent::Buffer(described));
+        }
+        let Some(mut picture) = self
+            .part_state_mut(index, of)
+            .and_then(|state| state.picture.take())
+        else {
+            return Lent::Empty;
+        };
+        self.next_lend = self.next_lend.saturating_add(1).max(1);
+        picture.lend = self.next_lend;
+        if let Some(state) = self.part_state_mut(index, of) {
+            state.lent = Some(picture.lend);
+            state.dirty = false;
+            state.presented = true;
+        }
+        self.remember_lent_picture(picture.lend, client, window, id, picture.pixels.len());
+        Lent::Content(SurfaceContent::Picture(picture))
     }
 
     /// Send the content of a window that is one surface: a root-only
@@ -1169,4 +1148,23 @@ mod presentation_callback_drain_tests {
         );
         assert!(batches.is_empty());
     }
+}
+
+/// Which content record of a window a part's state is.
+#[derive(Clone, Copy, Debug)]
+enum PartOf {
+    Root,
+    Child(SurfacePartId),
+}
+
+/// What a part's new content became for a frame.
+#[derive(Debug)]
+enum Lent {
+    /// Its picture or GPU commit, lent to Live.
+    Content(SurfaceContent),
+    /// Its GPU commit could not be described to Live and went back to the
+    /// client; `presented`: Live shows earlier content of the part.
+    Unsendable { presented: bool },
+    /// It has no content to send.
+    Empty,
 }
