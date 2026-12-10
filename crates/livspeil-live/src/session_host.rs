@@ -772,6 +772,10 @@ impl<R: SceneRenderer> Host<R> {
         } else if resumed {
             self.nested.set_paused(false);
             self.pictures.resume();
+            // Another console's session may have published its display.
+            if let Some(environment) = &mut self.session_environment {
+                environment.resumed();
+            }
         }
         if accepted_screen && self.session_environment.is_none() {
             self.session_environment = Some(SessionEnvironment::start(&self.socket));
