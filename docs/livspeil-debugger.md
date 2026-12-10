@@ -68,6 +68,18 @@ analysis or pixel sampling. DMA-BUF alpha is reported from its protocol
 opacity metadata; the debugger never performs unsafe readback of foreign GPU
 memory.
 
+### Current validation boundary
+
+On 2026-12-11 the bounded native Firefox probe completed in the current outer
+Wayland session with no protocol errors, using the SHM path. The default
+process namespace exposed only llvmpipe, so the DMA-BUF probe correctly
+skipped; with host access, `floor-tty --list` read the NVIDIA DRM connector,
+mode and planes but reported no matching Vulkan DMA-BUF importer for that
+current environment. This validates the capability gate and fallback
+diagnostics, not physical-seat acceptance. NVIDIA DMA-BUF presentation,
+cursor/VT handoff, popup interaction and the final physical output correlation
+still require a run from a real text console with the session owning the seat.
+
 ## Architecture
 
 ```text
