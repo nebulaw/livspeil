@@ -2260,6 +2260,53 @@ fn n02b_w_a_regrown_tree_sends_root_content_shown_alone_meanwhile() {
     });
 }
 
+/// A window with a child surface redraws only its root (a resize, a
+/// blinking cursor): the root goes out in a tree frame that keeps the
+/// child. A root-only frame would tell Live the window is one surface and
+/// the child's next `Keep` would name a part Live dropped.
+#[test]
+fn n02b_t_a_root_redraw_in_a_tree_keeps_the_tree() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
+    fx.show(window, 1);
+    let tree = frame_of(&mut fx, window, 2);
+    // The root redraws while Live still holds the tree's root picture: the
+    // Floor holds the new buffer until the picture comes back.
+    fx.client.draw_now(&qh);
+    for _ in 0..5 {
+        fx.step();
+    }
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: tree,
+    });
+    // Every frame after it keeps the tree; one carries the new root.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "the new root never came");
+        let frame = fx.take_frame(window);
+        assert_eq!(
+            frame.parts.len(),
+            2,
+            "a root redraw left the tree as a root-only frame"
+        );
+        let carries_root = frame.parts.iter().any(|part| {
+            part.id == frame.root && matches!(part.content, SurfaceContent::Picture(_))
+        });
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+        if carries_root {
+            break;
+        }
+    }
+}
+
 /// The next frame of `window` with `parts` parts; frames of another shape
 /// before it are returned as Live would.
 fn frame_of(fx: &mut Fx, window: WindowId, parts: usize) -> SurfaceFrame {

@@ -88,7 +88,7 @@ only re-recorded counts, hashes or evidence in docs.
 | A10 | P2 · Verified locally | `session_host.rs` has a production `expect` (it cannot fire, but the rule bans it). | Bind the window in the match instead. |
 | A11 | P2 · Open | This board records 26 commit hashes and many test counts; each refresh was its own commit. | Record evidence once per slice, in the slice's own commit; no count-only or hash-only commits. |
 | A12 | P0 · Verified locally | Regression from `2c08a13`: an SHM root-only window never records a rendered layout (its texture comes through the legacy `upload` path), so the root-only `Keep` control frame that every frame-callback-only commit produces makes `Pictures::picture` withhold the texture and the host draw the placeholder for that frame. GTK and Firefox commit callback-only frames constantly: SHM windows blink. | The layout check applies only to sources whose crop Live applies (GPU sources); for SHM the Floor already cropped, and the logical size check covers resizes. Regression test through a real SHM client on the GPU host. Done: `rendered_layouts` now records only a crop Live applied (GPU imports and trees with a GPU root); an SHM upload removes it and no entry means current. N90 fails without the fix. |
-| A13 | P0 · In progress (s1, s2 verified locally; seat run needed) | Owner's seat run on December 10 at `9c8cc1a` (all fixes above included): Firefox flickers during resize, clicks sometimes miss, and after switching focus to Alacritty Firefox mostly shows an empty window in the titlebar colour until a resize or Super+Tab. The session log has `surface frame composition failed window=2 path="gpu" error=MissingPart` hundreds of times (256 within 20 s). Cause, from the source: the Floor sends `Keep` for parts it believes Live holds, but Live drops its retained parts and composed texture when a tree becomes root-only (a popup or tooltip closes, which focus loss does) and `tree_presented` is never reset, so the next tree frame keeps a root Live no longer has. Composition then fails on every frame until the client redraws. | Live keeps retained content across tree and root-only transitions (one cache for both, as A01c plans); any `Keep` that cannot be resolved asks the Floor to resend that window's parts instead of failing forever; a failed composition keeps the last good texture rather than the placeholder. Regression tests: popup open and close, subsurface unmap and remap, with a GPU root. Then the seat checklist in V06. |
+| A13 | P0 · In progress (s1, s2 and the resize fix verified locally; seat run needed) | Owner's seat run on December 10 at `9c8cc1a` (all fixes above included): Firefox flickers during resize, clicks sometimes miss, and after switching focus to Alacritty Firefox mostly shows an empty window in the titlebar colour until a resize or Super+Tab. The session log has `surface frame composition failed window=2 path="gpu" error=MissingPart` hundreds of times (256 within 20 s). Cause, from the source: the Floor sends `Keep` for parts it believes Live holds, but Live drops its retained parts and composed texture when a tree becomes root-only (a popup or tooltip closes, which focus loss does) and `tree_presented` is never reset, so the next tree frame keeps a root Live no longer has. Composition then fails on every frame until the client redraws. | Live keeps retained content across tree and root-only transitions (one cache for both, as A01c plans); any `Keep` that cannot be resolved asks the Floor to resend that window's parts instead of failing forever; a failed composition keeps the last good texture rather than the placeholder. Regression tests: popup open and close, subsurface unmap and remap, with a GPU root. Then the seat checklist in V06. |
 
 ### Work order
 
@@ -112,6 +112,37 @@ only re-recorded counts, hashes or evidence in docs.
      leases of one window, whatever their kind.
    - **A01c:** Live stores root-only frames as frames, so the separate
      `fresh`/`gpu` maps and their acknowledgement code go.
+     Plan (December 10):
+     - Invariant: `Store` holds at most one pending frame per window, of
+       any shape, and every lease in it is returned exactly once: when
+       Live consumes it (upload, show, compose), or when a newer frame
+       makes it obsolete, or on discard.
+     - Design: `set_frame` validates, then one function decides what a
+       newer frame does to the pending one (`coalesce`): a root picture
+       over a root picture carries the older damage forward (union of
+       `changed`); a GPU root over a GPU root gives the older commit back
+       unless it is the same buffer (then the showing holds the later
+       commit); a picture over a buffer gives the buffer back, a buffer
+       over a picture returns the picture; trees keep
+       `preserve_frame_dependencies`. `set`, `set_gpu`, `take_gpu` and the
+       `fresh`/`gpu` maps are deleted; `take` stays as "the pending root
+       picture" for the host stand-in in tests.
+     - Hostile cases: a burst of root commits holds one pending frame; a
+       buffer committed again is never released while shown; a mixed
+       burst (picture, buffer, picture) returns every lease once.
+     - Tests: N35 (a replaced GPU buffer goes back at once), N33 and the
+       coalescing unit tests run unchanged in meaning; a new unit test
+       covers the mixed burst.
+     - Blocked on A01b (found while planning): the Floor answers a
+       frame's callbacks by its generation when `SurfaceFrameDone` brings
+       it back, while root content is acknowledged with `FrameDone` and
+       `Release`. Folding a keep-only frame into a pending root frame,
+       as one store would, leaves that generation's callbacks unanswered
+       and the client stalls. So A01b comes first, redesigned: not one
+       message but Wayland's two events, `Presented { window, generation }`
+       (answers callbacks and presentation feedback) and
+       `Returned(lease)` (a picture lend or a GPU commit, whenever Live
+       lets go). Then A01c is a storage change only.
    - Tests: the server and nested suites run unchanged in meaning; their
      helpers read frames. Hostile cases: a malformed root-only frame is
      returned whole (validation), a stale return cannot release another
@@ -223,6 +254,19 @@ only re-recorded counts, hashes or evidence in docs.
      hits, s2 counts each in `Counts::withheld` and logs it to the
      session log at a bounded rate; the next seat run names the cause
      before any behaviour changes. Done (N91 asserts none withheld).
+   - Resize flicker, found locally (N92, about one run in two failed):
+     a root redraw that arrives while Live still holds the tree's root
+     picture is held by the Floor, and when the picture comes back the
+     held buffer went out through `show()` as a root-only frame although
+     the window still had a child. Live took that as "one surface now",
+     dropped the child, and the next tree frame kept a child Live no
+     longer had: `MissingPart`, nothing at the new size, the placeholder
+     for a frame. The GPU root path already checked for a tree
+     (`tree_frame`); the SHM path did not. `show()` now sends a tree's
+     root only in a tree frame (`n02b_t`). The test client can now also
+     redraw at once on a configure when no frame of its own is waiting,
+     as toolkits do (`redraw_on_configure`, used by N92); its default
+     still waits for the next callback, which N43 relies on.
    - s3: the unified cache (A01c) with its removals, test (e).
    - Each slice passes `make check` on its own.
 9. **Not verified** without the seat: Firefox, GTK and Qt behaviour, the

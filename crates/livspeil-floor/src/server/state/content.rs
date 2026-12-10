@@ -183,6 +183,12 @@ impl ServerState {
         picture.lend = self.next_lend;
         self.windows[index].content.lent = Some(picture.lend);
         self.windows[index].content.dirty = true;
+        // A window with children or popups shows its root in a tree frame:
+        // a root-only frame would tell Live the window is one surface, and
+        // the next tree's kept children would name parts Live dropped.
+        if self.surface_tree_signature(index).len() > 1 {
+            self.pending_surface_frames.insert(id);
+        }
         if self.pending_surface_frames.contains(&id) {
             self.windows[index].content.picture = Some(picture);
             self.windows[index].content.lent = None;
