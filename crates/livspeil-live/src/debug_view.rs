@@ -13,8 +13,9 @@ use livspeil_ui_theme::{Color, Theme};
 use livspeil_ui_widgets::Button;
 
 use crate::debug::{
-    DamageSnapshot, Event, Health, HostSnapshot, Layer, LayerKind, Panel, PartEvidence, Severity,
-    Snapshot, SourceKind, SurfaceEvidence, Target,
+    DamageSnapshot, DamageState, Event, Health, HostSnapshot, Layer, LayerKind, Panel,
+    PartEvidence, SceneEvidence, Severity, Snapshot, SourceKind, SurfaceEvidence, Target,
+    TraceRect, TraceTransform, UvRect,
 };
 use crate::live::Live;
 
@@ -67,7 +68,7 @@ impl DebuggerView {
     pub(crate) fn toggle(&mut self, cx: &mut ViewContext<'_, Self>) {
         self.open = !self.open;
         self.live
-            .update(cx, |live, _| live.set_debug_capture_pixels(self.open));
+            .update(cx, |live, _| live.set_debug_capture(self.open));
         if !self.open {
             self.frozen = None;
         }
@@ -82,8 +83,7 @@ impl DebuggerView {
     pub(crate) fn show_panel(&mut self, panel: Panel, cx: &mut ViewContext<'_, Self>) {
         self.open = true;
         self.panel = panel;
-        self.live
-            .update(cx, |live, _| live.set_debug_capture_pixels(true));
+        self.live.update(cx, |live, _| live.set_debug_capture(true));
         cx.notify();
     }
 
@@ -651,6 +651,14 @@ fn host_summary(snapshot: &Snapshot, selected: Option<&Layer>, theme: &Theme) ->
     let selected_evidence = selected
         .and_then(|layer| layer.target)
         .and_then(|target| host_surface(host, target));
+    let selected_scene = selected
+        .and_then(|layer| layer.target)
+        .and_then(|target| host_surface(host, target))
+        .and_then(|surface| {
+            host.scene
+                .iter()
+                .find(|scene| scene.host_id == surface.host_id)
+        });
     let values = [
         (
             "adapter",
@@ -730,6 +738,10 @@ fn host_summary(snapshot: &Snapshot, selected: Option<&Layer>, theme: &Theme) ->
                 .as_ref()
                 .map_or("no session damage observed".to_owned(), format_damage),
         ),
+        (
+            "scene evidence",
+            format!("{} external picture layers traced", host.scene.len()),
+        ),
     ];
     let mut body = div().flex_col().gap(3.0);
     for (name, value) in values {
@@ -750,6 +762,14 @@ fn host_summary(snapshot: &Snapshot, selected: Option<&Layer>, theme: &Theme) ->
             text(format!("selected: {details}"))
                 .font_size(8.0)
                 .text_color(health_color(evidence.health, theme))
+                .truncate(),
+        );
+    }
+    if let Some(scene) = selected_scene {
+        body = body.child(
+            text(format!("scene: {}", format_scene_evidence(scene)))
+                .font_size(8.0)
+                .text_color(c.text_secondary)
                 .truncate(),
         );
     }
@@ -786,11 +806,66 @@ fn format_surface_evidence(evidence: &SurfaceEvidence) -> String {
 }
 
 fn format_part_evidence(part: &PartEvidence) -> String {
+    let uv = part.uv.map_or_else(|| "uv n/a".to_owned(), format_uv);
     let alpha = part.alpha_visible_per_mille.map_or_else(
         || "alpha n/a".to_owned(),
         |visible| format!("alpha {visible}‰/{}", part.sampled_pixels),
     );
-    format!("p{} {} {alpha}", part.id, source_name(part.source))
+    format!("p{} {} {uv} {alpha}", part.id, source_name(part.source))
+}
+
+fn format_scene_evidence(scene: &SceneEvidence) -> String {
+    let clip = scene
+        .clip
+        .map_or_else(|| "clip n/a".to_owned(), format_trace_rect);
+    let damage = match scene.damage {
+        DamageState::Full => "full",
+        DamageState::Intersected => "intersected",
+        DamageState::Unchanged => "unchanged",
+    };
+    format!(
+        "cmd {} · opacity {}‰ · bounds {} · {} · {damage} damage · {clip}",
+        scene.command,
+        scene.opacity_per_mille,
+        format_trace_rect(scene.bounds),
+        format_transform(scene.transform),
+    )
+}
+
+fn format_uv(uv: UvRect) -> String {
+    format!("uv {}‰,{}‰→{}‰,{}‰", uv.left, uv.top, uv.right, uv.bottom)
+}
+
+fn format_trace_rect(rect: TraceRect) -> String {
+    format!(
+        "{:.3},{:.3} {:.3}×{:.3}",
+        fixed_i32(rect.x),
+        fixed_i32(rect.y),
+        fixed_u32(rect.width),
+        fixed_u32(rect.height)
+    )
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn fixed_i32(value: i32) -> f32 {
+    value as f32 / 1000.0
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn fixed_u32(value: u32) -> f32 {
+    value as f32 / 1000.0
+}
+
+fn format_transform(transform: TraceTransform) -> String {
+    format!(
+        "m[{:.3},{:.3};{:.3},{:.3}] + {:.3},{:.3}",
+        fixed_i32(transform.a),
+        fixed_i32(transform.c),
+        fixed_i32(transform.b),
+        fixed_i32(transform.d),
+        fixed_i32(transform.e),
+        fixed_i32(transform.f),
+    )
 }
 
 fn format_damage(damage: &DamageSnapshot) -> String {

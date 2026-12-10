@@ -60,7 +60,7 @@ use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource, wgpu};
 use livspeil_ui_layout::Size;
 
 use crate::Live;
-use crate::debug::{DamageSnapshot, HostSnapshot};
+use crate::debug::{DamageSnapshot, HostSnapshot, trace_scene};
 use crate::nested::serve;
 use crate::nested::server::{FloorSender, PresentedWindow, ServerOptions, ToFloor, WindowId};
 use crate::pictures::Direct;
@@ -880,12 +880,12 @@ impl<R: SceneRenderer> Host<R> {
             self.st.vrr = vrr;
             self.sender.send(ToSession::Vrr(vrr));
         }
-        let Some(screen) = self.st.screen.as_mut() else {
+        let Some(screen_size) = self.st.screen.as_ref().map(|screen| screen.size()) else {
             return true;
         };
         let direct = covering.and_then(|s| {
             self.pictures
-                .scanout(s, screen.size())
+                .scanout(s, screen_size)
                 .map(|direct| (WindowId(s.0), direct))
         });
         if direct.is_some() != self.st.direct {
@@ -896,6 +896,9 @@ impl<R: SceneRenderer> Host<R> {
                 direct = self.st.direct,
                 "direct scanout state changed"
             );
+        }
+        if direct.is_some() {
+            self.publish_scene_evidence(scene, &Damage::Full);
         }
         match direct {
             None => false,
@@ -909,7 +912,12 @@ impl<R: SceneRenderer> Host<R> {
                     size,
                 },
             )) => {
-                if screen.scanout(id, plane, size) {
+                if self
+                    .st
+                    .screen
+                    .as_mut()
+                    .is_some_and(|screen| screen.scanout(id, plane, size))
+                {
                     self.st.queue_presentation(
                         Frame::Client(id),
                         PresentedWindow {
@@ -944,10 +952,15 @@ impl<R: SceneRenderer> Host<R> {
         viewport: Size,
         now: u64,
     ) -> Result<(), String> {
-        let (Some(gpu), Some(screen)) = (self.st.gpu.as_ref(), self.st.screen.as_mut()) else {
+        let Some(gpu) = self.st.gpu.as_ref() else {
             return Ok(());
         };
-        let Some(buffer) = screen.free_buffer() else {
+        let Some(buffer) = self
+            .st
+            .screen
+            .as_ref()
+            .and_then(|screen| screen.free_buffer())
+        else {
             return Ok(());
         };
         let age = self
@@ -958,6 +971,10 @@ impl<R: SceneRenderer> Host<R> {
             .flatten()
             .map(|at| usize::try_from(now - at).unwrap_or(usize::MAX));
         let damage = self.st.history.since(age, viewport);
+        self.publish_scene_evidence(scene, &damage);
+        let Some(screen) = self.st.screen.as_mut() else {
+            return Ok(());
+        };
         if damage.is_empty() {
             // Nothing visible changed: the screen keeps what it shows.
             self.diagnostics.borrow_mut().last_damage = Some(DamageSnapshot {
@@ -1034,6 +1051,16 @@ impl<R: SceneRenderer> Host<R> {
         diagnostics.output_frames_pending = self.st.pending_presentations.pending.len();
         diagnostics.output_frames_discarded = self.st.pending_presentations.discarded;
         diagnostics.output_missed_vblanks = self.st.vblank.missed;
+    }
+
+    /// Publish only detached final-scene facts. The scene analyzer follows
+    /// the same transform/opacity/clip walk as UI damage tracking, while the
+    /// session host supplies the actual logical damage for this output frame.
+    fn publish_scene_evidence(&self, scene: &livspeil_ui_core::Scene, damage: &Damage) {
+        let mut diagnostics = self.diagnostics.borrow_mut();
+        if diagnostics.capture_scene_evidence {
+            diagnostics.scene = trace_scene(scene, damage);
+        }
     }
 }
 

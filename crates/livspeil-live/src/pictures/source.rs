@@ -197,6 +197,44 @@ mod tests {
         assert_eq!(sample_alpha(&picture, &mut budget), None);
         assert_eq!(budget, 3);
     }
+
+    #[test]
+    fn normalized_uv_is_clamped_to_the_source() {
+        assert_eq!(
+            normalized_uv(
+                Area {
+                    x: 10,
+                    y: 20,
+                    width: 40,
+                    height: 60,
+                },
+                (100, 200),
+            ),
+            Some(UvRect {
+                left: 100,
+                top: 100,
+                right: 500,
+                bottom: 400,
+            })
+        );
+        assert_eq!(
+            normalized_uv(
+                Area {
+                    x: 90,
+                    y: 190,
+                    width: 40,
+                    height: 40,
+                },
+                (100, 200),
+            ),
+            Some(UvRect {
+                left: 900,
+                top: 950,
+                right: 1000,
+                bottom: 1000,
+            })
+        );
+    }
 }
 
 /// What a frame taken for a window says, read once before it is consumed.
@@ -244,16 +282,24 @@ impl Pictures {
             .iter()
             .take(PART_CAPACITY)
             .map(|part| {
-                let (source, alpha, changed) = match &part.content {
-                    SurfaceContent::Keep => (SourceKind::Composed, None, None),
+                let (source, source_size, alpha, changed) = match &part.content {
+                    SurfaceContent::Keep => (
+                        SourceKind::Composed,
+                        self.cached_source_size(window, part.id),
+                        None,
+                        None,
+                    ),
                     SurfaceContent::Picture(picture) => (
                         SourceKind::SharedMemory,
+                        Some((picture.width, picture.height)),
                         capture_pixel_samples
                             .then(|| sample_alpha(picture, &mut budget))
                             .flatten(),
                         (!picture.changed.is_empty()).then_some(area_tuple(picture.changed)),
                     ),
-                    SurfaceContent::Buffer(_) => (SourceKind::DmaBuf, None, None),
+                    SurfaceContent::Buffer(buffer) => {
+                        (SourceKind::DmaBuf, Some(buffer.size), None, None)
+                    }
                 };
                 PartEvidence {
                     id: part.id.0,
@@ -263,12 +309,20 @@ impl Pictures {
                     crop: area_tuple(part.layout.crop),
                     opaque: part.layout.opaque,
                     changed,
+                    uv: source_size.and_then(|size| normalized_uv(part.layout.crop, size)),
                     alpha_visible_per_mille: alpha.map(|(visible, _)| visible),
                     sampled_pixels: alpha.map_or(0, |(_, sampled)| sampled),
                 }
             })
             .collect();
         self.part_evidence.insert(window, parts);
+    }
+
+    fn cached_source_size(&self, window: WindowId, part: SurfacePartId) -> Option<(u32, u32)> {
+        match self.cached_parts.get(&(window, part)).copied()? {
+            CachedPart::Shm { size, .. } | CachedPart::Dmabuf { size, .. } => Some(size),
+            CachedPart::Snapshot { source_size, .. } => Some(source_size),
+        }
     }
 
     fn frame_facts(&self, window: WindowId, frame: Option<&SurfaceFrame>) -> FrameFacts {
@@ -597,4 +651,28 @@ impl Pictures {
             opaque: t.opaque,
         })
     }
+}
+
+fn normalized_uv(crop: Area, source_size: (u32, u32)) -> Option<UvRect> {
+    let (width, height) = source_size;
+    if width == 0 || height == 0 || crop.width == 0 || crop.height == 0 {
+        return None;
+    }
+    let right = crop.x.saturating_add(crop.width).min(width);
+    let bottom = crop.y.saturating_add(crop.height).min(height);
+    (right > crop.x && bottom > crop.y).then(|| UvRect {
+        left: uv_component(crop.x, width),
+        top: uv_component(crop.y, height),
+        right: uv_component(right, width),
+        bottom: uv_component(bottom, height),
+    })
+}
+
+fn uv_component(value: u32, extent: u32) -> u16 {
+    let scaled = u64::from(value)
+        .saturating_mul(1000)
+        .checked_div(u64::from(extent))
+        .unwrap_or(0)
+        .min(1000);
+    u16::try_from(scaled).unwrap_or(1000)
 }

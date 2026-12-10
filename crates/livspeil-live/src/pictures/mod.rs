@@ -50,7 +50,7 @@ use livspeil_ui_host_winit::{
 };
 use livspeil_ui_render::GpuTimer;
 
-use crate::debug::{Health, PartEvidence, SourceKind, SurfaceEvidence, Target};
+use crate::debug::{Health, PartEvidence, SourceKind, SurfaceEvidence, Target, UvRect};
 use crate::launcher::bounded_log_text;
 use crate::nested::{Children, LaunchGate};
 
@@ -675,6 +675,7 @@ impl Pictures {
                     };
                     SurfaceEvidence {
                         target: Target::Surface(surface),
+                        host_id: window.0,
                         source,
                         generation: store.generations.get(&window).copied(),
                         logical_size,
