@@ -407,6 +407,45 @@ impl FloorRenderer {
 ## `testclient`
 
 ```rust
+/// Minimal real client for the opt-in layer-shell protocol path.
+pub struct LayerTestClient {
+    pub size: (u32, u32),
+    pub configured: bool,
+    pub configures: u32,
+    pub drawn: bool,
+    pub closed: bool,
+    /// Whether this layer currently owns the keyboard focus.
+    pub keyboard_focus: bool,
+    /// Key events received as (evdev code, pressed).
+    pub keys: Vec<(u32, bool)>,
+    /// The popup's configure was received and its content was committed.
+    pub popup_configured: bool,
+    /// The popup's compositor-relative position and size.
+    pub popup_geometry: Option<((i32, i32), (i32, i32))>,
+    /// The compositor dismissed the popup.
+    pub popup_done: bool,
+}
+// (and private fields)
+impl LayerTestClient {
+    /// Connect and create an initially-unmapped layer surface.
+    pub fn new(
+        conn: &Connection,
+        cfg: LayerClientConfig,
+    ) -> Result<(Self, EventQueue<Self>), ClientError>;
+    /// Unmap the layer surface while keeping its protocol role alive.
+    pub fn unmap(&mut self);
+    /// Draw a new buffer after an unmap/remap transition.
+    pub fn draw_now(&mut self, qh: &QueueHandle<Self>);
+    /// Create an XDG popup parented by this layer surface.
+    pub fn create_popup(
+        &mut self,
+        qh: &QueueHandle<Self>,
+        size: (u32, u32),
+        offset: (i32, i32),
+    ) -> bool;
+}
+// impl Debug, CompositorHandler, OutputHandler, LayerShellHandler, PopupHandler, Dispatch, ShmHandler, ProvidesRegistryState
+
 /// What the fixture window looks like and how it is titled.
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
@@ -518,37 +557,14 @@ impl TestClient {
     pub fn draw_now(&mut self, qh: &QueueHandle<TestClient>);
     /// Whether the seat was bound.
     pub fn has_seat(&self) -> bool;
-    /// Enable the opt-in text-input object and commit a minimal state batch.
-    pub fn enable_text_input(&self) -> bool;
-    /// Disable the opt-in text-input object and commit the state transition.
-    pub fn disable_text_input(&self) -> bool;
     /// Whether it has its pointer object (the seat said it has one).
     pub fn has_pointer(&self) -> bool;
-    /// Offer `bytes` as `mime` on the clipboard (`wl_data_device`), or as the primary selection with `primary`.
-    pub fn offer(
-        &mut self,
-        qh: &QueueHandle<TestClient>,
-        primary: bool,
-        mime: &str,
-        bytes: Vec<u8>,
-    ) -> bool;
-    /// Start a client drag from the fixture to exercise the compositor's drag-icon path.
-    pub fn start_drag(
-        &mut self,
-        qh: &QueueHandle<TestClient>,
-        serial: u32,
-        offset: (i32, i32),
-    ) -> bool;
-    /// Destroy the active drag source to exercise compositor-side cancellation without releasing the pointer button first.
-    pub fn destroy_drag_source(&mut self);
-    /// Ask for the clipboard (or with `primary` the primary selection) offered now as `mime`: the bytes arrive on the returned pipe once its owner wrote them.
-    pub fn receive(&self, primary: bool, mime: &str) -> Option<std::io::PipeReader>;
-    /// Lock the pointer on the window (or confine it, with `confine`), for as long as the object lives, and listen to relative motion.
-    pub fn constrain(&mut self, qh: &QueueHandle<TestClient>, confine: bool) -> bool;
-    /// Destroy the lock or confinement.
-    pub fn unconstrain(&mut self);
     /// Ask to be fullscreen, or with `false` not to be.
     pub fn set_fullscreen(&self, on: bool);
+    /// Unmap the window: attach no buffer and commit.
+    pub fn unmap(&mut self);
+}
+impl TestClient {
     /// A buffer of `width` by `height` with `stride` from a pool of `pool_size` bytes over `file`: the way to hand the server a bad buffer on purpose.
     pub fn raw_buffer(
         &self,
@@ -574,16 +590,6 @@ impl TestClient {
         scale: i32,
         destination: Option<(i32, i32)>,
     );
-    /// Set the window geometry (the part of the surface that is the window), applied with the next commit.
-    pub fn set_geometry(&self, x: u32, y: u32, width: u32, height: u32);
-    /// Draw popups with a shadow margin `(x, y)` on each side, outside their window geometry (GTK menus draw their own shadows).
-    pub fn popup_shadow(&mut self, margin: (i32, i32));
-    /// Make popups commit empty with a frame callback on their configure and draw only when it is answered, as Firefox's menus do.
-    pub fn popup_waits_for_frame(&mut self, wait: bool);
-    /// Draw the fixture's popup again, in `bgra`, at its configured size (a menu painting its content after a first frame).
-    pub fn redraw_popup(&mut self, qh: &QueueHandle<TestClient>, bgra: [u8; 4]) -> bool;
-    /// Redraw at once on a configure when no frame is waiting for its callback, as GTK and Firefox do, instead of on the next callback.
-    pub fn redraw_on_configure(&mut self, eager: bool);
     /// Commit pending surface state without attaching a new buffer.
     pub fn commit_surface_state(&self);
     /// Request that the next committed update starts a FIFO barrier.
@@ -663,6 +669,78 @@ impl TestClient {
         format: u32,
         modifier: u64,
     ) -> Option<wl_buffer::WlBuffer>;
+    /// Use explicit sync on the window: from now on every buffer needs an acquire and a release point.
+    pub fn explicit_sync(&mut self, qh: &QueueHandle<TestClient>) -> bool;
+    /// Import the DRM syncobj timeline `fd`.
+    pub fn import_timeline(
+        &self,
+        qh: &QueueHandle<TestClient>,
+        fd: std::os::fd::BorrowedFd<'_>,
+    ) -> Option<wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1>;
+    /// Set the acquire and release points of the next commit, on `timeline` (after [`TestClient::explicit_sync`]).
+    pub fn set_sync_points(
+        &self,
+        timeline: &wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
+        acquire: u64,
+        release: u64,
+    );
+    /// Set the acquire and release points of the next commit, each on a timeline of its own (after [`TestClient::explicit_sync`]).
+    pub fn set_points(
+        &self,
+        acquire: (&wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1, u64),
+        release: (&wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1, u64),
+    );
+    /// Attach `buffer` to the window and commit.
+    pub fn attach(&mut self, buffer: &wl_buffer::WlBuffer, width: i32, height: i32);
+    /// Attach `buffer` to `surface` and commit it.
+    pub fn attach_to(
+        &self,
+        surface: &wl_surface::WlSurface,
+        buffer: &wl_buffer::WlBuffer,
+        width: i32,
+        height: i32,
+    );
+}
+impl TestClient {
+    /// Enable the opt-in text-input object and commit a minimal state batch.
+    pub fn enable_text_input(&self) -> bool;
+    /// Disable the opt-in text-input object and commit the state transition.
+    pub fn disable_text_input(&self) -> bool;
+    /// Offer `bytes` as `mime` on the clipboard (`wl_data_device`), or as the primary selection with `primary`.
+    pub fn offer(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        primary: bool,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> bool;
+    /// Start a client drag from the fixture to exercise the compositor's drag-icon path.
+    pub fn start_drag(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        serial: u32,
+        offset: (i32, i32),
+    ) -> bool;
+    /// Destroy the active drag source to exercise compositor-side cancellation without releasing the pointer button first.
+    pub fn destroy_drag_source(&mut self);
+    /// Ask for the clipboard (or with `primary` the primary selection) offered now as `mime`: the bytes arrive on the returned pipe once its owner wrote them.
+    pub fn receive(&self, primary: bool, mime: &str) -> Option<std::io::PipeReader>;
+    /// Lock the pointer on the window (or confine it, with `confine`), for as long as the object lives, and listen to relative motion.
+    pub fn constrain(&mut self, qh: &QueueHandle<TestClient>, confine: bool) -> bool;
+    /// Destroy the lock or confinement.
+    pub fn unconstrain(&mut self);
+}
+impl TestClient {
+    /// Set the window geometry (the part of the surface that is the window), applied with the next commit.
+    pub fn set_geometry(&self, x: u32, y: u32, width: u32, height: u32);
+    /// Draw popups with a shadow margin `(x, y)` on each side, outside their window geometry (GTK menus draw their own shadows).
+    pub fn popup_shadow(&mut self, margin: (i32, i32));
+    /// Make popups commit empty with a frame callback on their configure and draw only when it is answered, as Firefox's menus do.
+    pub fn popup_waits_for_frame(&mut self, wait: bool);
+    /// Draw the fixture's popup again, in `bgra`, at its configured size (a menu painting its content after a first frame).
+    pub fn redraw_popup(&mut self, qh: &QueueHandle<TestClient>, bgra: [u8; 4]) -> bool;
+    /// Redraw at once on a configure when no frame is waiting for its callback, as GTK and Firefox do, instead of on the next callback.
+    pub fn redraw_on_configure(&mut self, eager: bool);
     /// Another surface, with no role (its pictures are not shown).
     pub fn create_surface(&self, qh: &QueueHandle<TestClient>) -> wl_surface::WlSurface;
     /// Create an XDG popup anchored to the window and draw a small SHM menu when its initial configure arrives.
@@ -748,80 +826,8 @@ impl TestClient {
     );
     /// Destroy the subsurface role and its surface while it is mapped.
     pub fn destroy_subsurface(&mut self, child: &wl_surface::WlSurface);
-    /// Unmap the window: attach no buffer and commit.
-    pub fn unmap(&mut self);
-    /// Use explicit sync on the window: from now on every buffer needs an acquire and a release point.
-    pub fn explicit_sync(&mut self, qh: &QueueHandle<TestClient>) -> bool;
-    /// Import the DRM syncobj timeline `fd`.
-    pub fn import_timeline(
-        &self,
-        qh: &QueueHandle<TestClient>,
-        fd: std::os::fd::BorrowedFd<'_>,
-    ) -> Option<wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1>;
-    /// Set the acquire and release points of the next commit, on `timeline` (after [`TestClient::explicit_sync`]).
-    pub fn set_sync_points(
-        &self,
-        timeline: &wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
-        acquire: u64,
-        release: u64,
-    );
-    /// Set the acquire and release points of the next commit, each on a timeline of its own (after [`TestClient::explicit_sync`]).
-    pub fn set_points(
-        &self,
-        acquire: (&wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1, u64),
-        release: (&wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1, u64),
-    );
-    /// Attach `buffer` to the window and commit.
-    pub fn attach(&mut self, buffer: &wl_buffer::WlBuffer, width: i32, height: i32);
-    /// Attach `buffer` to `surface` and commit it.
-    pub fn attach_to(
-        &self,
-        surface: &wl_surface::WlSurface,
-        buffer: &wl_buffer::WlBuffer,
-        width: i32,
-        height: i32,
-    );
 }
-// impl Debug, CompositorHandler, OutputHandler, ShmHandler, WindowHandler, Dispatch, PopupHandler, ProvidesRegistryState
-
-/// Minimal real client for the opt-in layer-shell protocol path.
-pub struct LayerTestClient {
-    pub size: (u32, u32),
-    pub configured: bool,
-    pub configures: u32,
-    pub drawn: bool,
-    pub closed: bool,
-    /// Whether this layer currently owns the keyboard focus.
-    pub keyboard_focus: bool,
-    /// Key events received as (evdev code, pressed).
-    pub keys: Vec<(u32, bool)>,
-    /// The popup's configure was received and its content was committed.
-    pub popup_configured: bool,
-    /// The popup's compositor-relative position and size.
-    pub popup_geometry: Option<((i32, i32), (i32, i32))>,
-    /// The compositor dismissed the popup.
-    pub popup_done: bool,
-}
-// (and private fields)
-impl LayerTestClient {
-    /// Connect and create an initially-unmapped layer surface.
-    pub fn new(
-        conn: &Connection,
-        cfg: LayerClientConfig,
-    ) -> Result<(Self, EventQueue<Self>), ClientError>;
-    /// Unmap the layer surface while keeping its protocol role alive.
-    pub fn unmap(&mut self);
-    /// Draw a new buffer after an unmap/remap transition.
-    pub fn draw_now(&mut self, qh: &QueueHandle<Self>);
-    /// Create an XDG popup parented by this layer surface.
-    pub fn create_popup(
-        &mut self,
-        qh: &QueueHandle<Self>,
-        size: (u32, u32),
-        offset: (i32, i32),
-    ) -> bool;
-}
-// impl Debug, CompositorHandler, OutputHandler, LayerShellHandler, PopupHandler, Dispatch, ShmHandler, ProvidesRegistryState
+// impl Debug, Dispatch, CompositorHandler, OutputHandler, ShmHandler, WindowHandler, PopupHandler, ProvidesRegistryState
 
 /// The types of a clipboard or primary selection offer.
 #[derive(Debug, Default)]
