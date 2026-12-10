@@ -405,6 +405,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N89 | On this machine's GPU: an SHM root with an SHM child at (24,18), then a child-only update (`n89_with_a_gpu_a_shared_memory_tree_is_composed_on_the_gpu`) | Both trees are composed on the GPU and none on the CPU; readback finds the child's new grey and the root pixel unchanged |
 | N90 | On this machine's GPU: a shared-memory window commits only frame callbacks, ten times (`n90_callback_only_commits_never_blank_a_shared_memory_window`) | Every host frame still gets the window's texture: the root-only control frames never bring up the placeholder |
 | N91 | On this machine's GPU: a window's child surface draws, unmaps and draws again, the pattern of a popup or tooltip closing on focus loss (`n91_a_tree_that_shrinks_and_grows_again_keeps_its_picture`) | Every host frame has a picture; the root alone is composed from Live's retained part, without the child; the regrown tree composes with the new child; no composition fails |
+| N92 | On this machine's GPU: a window with a child surface is resized by hand in six steps, the client redrawing its root at each size (`n92_a_tree_resized_by_hand_never_shows_the_placeholder`) | Every host frame has a picture; each step is laid out at its new width; no composition fails and nothing is withheld |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

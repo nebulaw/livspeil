@@ -211,6 +211,9 @@ pub struct TestClient {
     /// Kept alive: it carries the fractional scale events.
     _fractional: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
     redraw: bool,
+    /// Redraw at once on a configure when no frame of ours is waiting for
+    /// its callback, as toolkits do (off: wait for the next callback).
+    eager: bool,
     /// The serial of the last keyboard focus or key event.
     serial: u32,
     data_device: Option<wl_data_device::WlDataDevice>,
@@ -850,6 +853,7 @@ impl TestClient {
             viewport: None,
             _fractional: fractional,
             redraw: false,
+            eager: false,
             serial: 0,
             data_device,
             data_manager,
@@ -1156,6 +1160,12 @@ impl TestClient {
     pub fn set_geometry(&self, x: u32, y: u32, width: u32, height: u32) {
         use smithay_client_toolkit::shell::xdg::XdgSurface;
         self.window.set_window_geometry(x, y, width, height);
+    }
+
+    /// Redraw at once on a configure when no frame is waiting for its
+    /// callback, as GTK and Firefox do, instead of on the next callback.
+    pub fn redraw_on_configure(&mut self, eager: bool) {
+        self.eager = eager;
     }
 
     /// Commit pending surface state without attaching a new buffer.
@@ -1830,6 +1840,11 @@ impl WindowHandler for TestClient {
         );
         if !self.configured {
             self.configured = true;
+            self.draw(qh);
+        } else if self.eager && self.frames_done >= self.frames_drawn {
+            // No frame of ours is waiting for its callback: draw now, as
+            // toolkits do, instead of waiting for a callback that will not
+            // come.
             self.draw(qh);
         } else {
             self.redraw = true;

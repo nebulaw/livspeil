@@ -1371,6 +1371,94 @@ fn n91_a_tree_that_shrinks_and_grows_again_keeps_its_picture() {
     );
 }
 
+/// A window with a child surface (as Firefox draws) resized by hand, step
+/// by step, on this machine's GPU: every host frame on the way has a
+/// picture. A frame without one is the placeholder flashing on screen.
+#[test]
+fn n92_a_tree_resized_by_hand_never_shows_the_placeholder() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("one");
+    fx.clients[i].client.redraw_on_configure(true);
+    let request = SurfaceRequest {
+        id: 1,
+        width: 480,
+        height: 300,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    let picture = |fx: &Fx| part(fx, "one", &["content", "wayland", "picture"]).width;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while picture(&fx) != 480.0 {
+        assert!(Instant::now() < deadline, "never shown");
+        frame(&mut fx, &mut pictures);
+    }
+    let qh = fx.clients[i].queue.handle();
+    let child = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("subcompositor");
+    fx.clients[i]
+        .client
+        .draw_subsurface(&child, &qh, (32, 20), 220);
+    let before = fx.nested.store().borrow().counts().gpu_compositions;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.nested.store().borrow().counts().gpu_compositions == before {
+        assert!(Instant::now() < deadline, "the tree was not composed");
+        frame(&mut fx, &mut pictures);
+    }
+    let edge = part(&fx, "one", &["right"]).center();
+    fx.h.pointer_down(edge.x, edge.y);
+    fx.h.step();
+    for step in 1..=6u8 {
+        let width = 480.0 + 40.0 * f32::from(step);
+        fx.h.pointer_move(edge.x + width - 480.0, edge.y);
+        fx.h.step();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while picture(&fx) != width {
+            assert!(
+                Instant::now() < deadline,
+                "step {step}: never drawn at {width}"
+            );
+            assert!(
+                Instant::now() < deadline,
+                "step {step}: never drawn at {width}"
+            );
+            assert!(
+                frame(&mut fx, &mut pictures).is_some(),
+                "step {step}: a host frame had no picture ({:?})",
+                fx.nested.store().borrow().counts().withheld
+            );
+        }
+    }
+    fx.h.pointer_up(edge.x + 240.0, edge.y);
+    for _ in 0..5 {
+        assert!(frame(&mut fx, &mut pictures).is_some());
+    }
+    let counts = fx.nested.store().borrow().counts();
+    assert_eq!(counts.composition_failures, 0);
+    assert_eq!(
+        counts.withheld,
+        livspeil_live::nested::WithheldCounts::default()
+    );
+}
+
 /// A shared-memory window that commits only frame callbacks (no buffer)
 /// keeps its picture on every host frame: the root-only control frame
 /// changes nothing Live drew, so the placeholder must never show.

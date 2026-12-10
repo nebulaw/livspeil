@@ -254,7 +254,11 @@ impl SurfaceSource for Pictures {
             self.store.borrow().shown_frame(window, frame);
         }
 
-        if composed.is_none() && !frame_returned {
+        // A picture taken goes back exactly once, whatever else this frame
+        // returned: it is the Floor's lease, and its frame callbacks are
+        // answered with it. Without one, a host frame that returned no
+        // frame still answers the window's callbacks.
+        if fresh.is_some() || (composed.is_none() && !frame_returned) {
             self.store.borrow().shown(window, fresh);
         }
         if frame_composed && let Some(size) = frame_logical_size {
