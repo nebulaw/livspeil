@@ -115,6 +115,10 @@ impl Refinement {
 pub enum Transition {
     /// A spring from the active motion profile (`motion.toml`).
     Motion(MotionClass),
+    /// The profile's spring for the class without overshoot: for motion a
+    /// key, a button or a menu starts (nothing was thrown, so nothing
+    /// bounces; `DESIGN.md`).
+    Settled(MotionClass),
     /// A fixed tween.
     Tween(Duration, Easing),
 }

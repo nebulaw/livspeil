@@ -333,3 +333,55 @@ fn motion_hot_reload_applies_to_next_retarget() {
     let slow = host.run_until_idle(2000);
     assert!(slow > normal * 3, "slow {slow} vs normal {normal}");
 }
+
+struct Mover {
+    target: Model<f32>,
+    transition: livspeil_ui_core::Transition,
+}
+
+impl Render for Mover {
+    fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
+        let x = *self.target.read(cx);
+        div().size(400.0, 400.0).child(
+            div()
+                .key("mover")
+                .absolute(Rect::new(0.0, 0.0, 20.0, 20.0))
+                .translate(Vec2::new(x, 0.0))
+                .transition_with(Some(self.transition)),
+        )
+    }
+}
+
+/// The furthest the mover travels on its way from 0 to 100.
+fn peak_of(transition: livspeil_ui_core::Transition) -> f32 {
+    let mut app = App::new();
+    let target = app.new_model(0.0_f32);
+    let v = app.new_view(Mover { target, transition });
+    app.set_root(v);
+    let mut host = TestHost::new(app, Size::new(400.0, 400.0));
+    host.run_until_idle(10);
+    target.update(&mut host.app, |t, cx| {
+        *t = 100.0;
+        cx.notify();
+    });
+    let mover = host.app.find("mover").unwrap();
+    let mut peak = 0.0_f32;
+    for _ in 0..600 {
+        host.step();
+        peak = peak.max(host.app.translation(mover).unwrap().x);
+        if !host.app.needs_frame() {
+            break;
+        }
+    }
+    assert_eq!(host.app.translation(mover), Some(Vec2::new(100.0, 0.0)));
+    peak
+}
+
+#[test]
+fn a_settled_transition_uses_the_class_spring_without_overshoot() {
+    use livspeil_ui_core::Transition;
+    // The default profile's large spring overshoots (damping 0.82)...
+    assert!(peak_of(Transition::Motion(MotionClass::Large)) > 100.5);
+    // ...and its settled form, for motion a key starts, does not.
+    assert!(peak_of(Transition::Settled(MotionClass::Large)) <= 100.0 + 1e-3);
+}
