@@ -377,29 +377,66 @@ fn create_level(device: &wgpu::Device, w: u32, h: u32) -> wgpu::Texture {
     })
 }
 
-impl Renderer {
-    /// Usages a target texture needs: render attachment, plus texture
-    /// binding so backdrops can blur it.
-    pub const TARGET_USAGE: wgpu::TextureUsages =
-        wgpu::TextureUsages::RENDER_ATTACHMENT.union(wgpu::TextureUsages::TEXTURE_BINDING);
+/// The linear, edge-clamped sampler the backdrop and blur passes read
+/// with.
+fn linear_clamp_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("linear clamp"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    })
+}
 
-    /// Creates the pipelines for targets of `format` (a non-sRGB 8-bit
-    /// format: the shaders output gamma-encoded sRGB and blend in it).
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Renderer {
-        let primitive_src = include_str!("shaders/primitives.wgsl");
-        let blur_src = include_str!("shaders/blur.wgsl");
-        let primitive_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("primitives.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(primitive_src.into()),
-        });
-        let blur_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("blur.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(blur_src.into()),
-        });
-        let blit_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("blit.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/blit.wgsl").into()),
-        });
+/// Whether the blur works on this device: the blur pipelines were made in
+/// `scope`, and a level texture is bound the way a blur pass reads it
+/// (a render attachment that a filtering sampler reads).
+fn probe_blur(
+    device: &wgpu::Device,
+    texture_layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    scope: wgpu::ErrorScopeGuard,
+) -> BlurSupport {
+    // Probe the level format the way a blur pass uses it: a render
+    // attachment that a filtering sampler reads.
+    let probe = create_level(device, 1, 1);
+    let probe_view = probe.create_view(&wgpu::TextureViewDescriptor::default());
+    let _probe_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("blur probe"),
+        layout: texture_layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&probe_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    });
+    match pollster::block_on(scope.pop()) {
+        None => BlurSupport::Supported,
+        Some(e) => BlurSupport::Fallback(format!(
+            "blur pipelines or the {LEVEL_FORMAT:?} blur level format were rejected: {e}"
+        )),
+    }
+}
+
+/// The bind-group layouts of the renderer's pipelines.
+struct Layouts {
+    globals_layout: wgpu::BindGroupLayout,
+    texture_layout: wgpu::BindGroupLayout,
+    pass_layout: wgpu::BindGroupLayout,
+    atlas_layout: wgpu::BindGroupLayout,
+    blit_layout: wgpu::BindGroupLayout,
+}
+
+impl Layouts {
+    fn new(device: &wgpu::Device) -> Self {
         let vis = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let buffer_entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -457,44 +494,111 @@ impl Renderer {
                 sampler_entry(2),
             ],
         });
-        let atlas_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("glyph atlas"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
-        });
-        let blit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("blit"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
-        });
-        let premul = wgpu::BlendState {
-            color: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::One,
-                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                operation: wgpu::BlendOperation::Add,
+        let atlas_layout = unfiltered_texture_layout(device, "glyph atlas");
+        let blit_layout = unfiltered_texture_layout(device, "blit");
+        Self {
+            globals_layout,
+            texture_layout,
+            pass_layout,
+            atlas_layout,
+            blit_layout,
+        }
+    }
+}
+
+/// A layout of one unfiltered 2D texture read by the fragment stage (the
+/// glyph atlas, a blit's source).
+fn unfiltered_texture_layout(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(label),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
             },
-            alpha: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::One,
-                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                operation: wgpu::BlendOperation::Add,
-            },
-        };
+            count: None,
+        }],
+    })
+}
+
+/// A render pipeline `label` drawing with entry points `vs` and `fs` of
+/// `module` into one target of format `fmt`, blended with `blend`.
+fn render_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    layouts: &[Option<&wgpu::BindGroupLayout>],
+    module: &wgpu::ShaderModule,
+    (vs, fs): (&str, &str),
+    (fmt, blend): (wgpu::TextureFormat, Option<wgpu::BlendState>),
+    buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: layouts,
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some(vs),
+            compilation_options: Default::default(),
+            buffers,
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(fs),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: fmt,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+impl Renderer {
+    /// Usages a target texture needs: render attachment, plus texture
+    /// binding so backdrops can blur it.
+    pub const TARGET_USAGE: wgpu::TextureUsages =
+        wgpu::TextureUsages::RENDER_ATTACHMENT.union(wgpu::TextureUsages::TEXTURE_BINDING);
+
+    /// Creates the pipelines for targets of `format` (a non-sRGB 8-bit
+    /// format: the shaders output gamma-encoded sRGB and blend in it).
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Renderer {
+        let primitive_src = include_str!("shaders/primitives.wgsl");
+        let blur_src = include_str!("shaders/blur.wgsl");
+        let primitive_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("primitives.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(primitive_src.into()),
+        });
+        let blur_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("blur.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(blur_src.into()),
+        });
+        let blit_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("blit.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/blit.wgsl").into()),
+        });
+        let Layouts {
+            globals_layout,
+            texture_layout,
+            pass_layout,
+            atlas_layout,
+            blit_layout,
+        } = Layouts::new(device);
+        // Colours are premultiplied: a source over what is there.
+        let premul = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
         let pipeline = |label: &str,
                         layouts: &[Option<&wgpu::BindGroupLayout>],
                         module: &wgpu::ShaderModule,
@@ -503,36 +607,15 @@ impl Renderer {
                         fmt: wgpu::TextureFormat,
                         blend: Option<wgpu::BlendState>,
                         buffers: &[Option<wgpu::VertexBufferLayout<'_>>]| {
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: layouts,
-                immediate_size: 0,
-            });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module,
-                    entry_point: Some(vs),
-                    compilation_options: Default::default(),
-                    buffers,
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module,
-                    entry_point: Some(fs),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: fmt,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            render_pipeline(
+                device,
+                label,
+                layouts,
+                module,
+                (vs, fs),
+                (fmt, blend),
+                buffers,
+            )
         };
         // One instance reference per instance (see `record::InstanceRef`).
         let instance_buffers = [Some(wgpu::VertexBufferLayout {
@@ -613,15 +696,7 @@ impl Renderer {
             None,
             &[],
         );
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("linear clamp"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
+        let sampler = linear_clamp_sampler(device);
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
             size: 16,
@@ -630,30 +705,7 @@ impl Renderer {
         });
         // Zero-initialized: glyphs whose atlas is missing draw nothing.
         let (_, empty_atlas) = create_atlas(device, &atlas_layout, [1, 1]);
-        // Probe the level format the way a blur pass uses it: a render
-        // attachment that a filtering sampler reads.
-        let probe = create_level(device, 1, 1);
-        let probe_view = probe.create_view(&wgpu::TextureViewDescriptor::default());
-        let _probe_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("blur probe"),
-            layout: &texture_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&probe_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
-        let blur_support = match pollster::block_on(blur_scope.pop()) {
-            None => BlurSupport::Supported,
-            Some(e) => BlurSupport::Fallback(format!(
-                "blur pipelines or the {LEVEL_FORMAT:?} blur level format were rejected: {e}"
-            )),
-        };
+        let blur_support = probe_blur(device, &texture_layout, &sampler, blur_scope);
         Renderer {
             blit_pipeline,
             blit_layout,
