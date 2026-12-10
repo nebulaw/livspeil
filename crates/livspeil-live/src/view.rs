@@ -599,6 +599,56 @@ impl Render for DesktopView {
         let theme = cx.theme().clone();
         let live = self.live;
         let viewport = cx.viewport();
+        let (workspaces, shown) = self.sync(cx, viewport);
+        let shown_id = workspaces[shown].0;
+        self.drop_finished_copies(cx, &workspaces);
+        let stage = self.stage_element(cx, &workspaces, shown_id, viewport);
+        let dots = workspace_dots(live.read(cx).desktop(), &workspaces, shown);
+        let mut root = self
+            .desktop_root(cx)
+            .child(indicator(&dots, shown, self.inset, viewport.width, &theme))
+            .child(stage);
+        // Client-owned unframed surfaces (layer-shell and X11 menus) are
+        // already sorted by Live's compositor-layer contract.
+        let overlays = live.read(cx).overlays().to_vec();
+        for o in overlays {
+            let content = live.update(cx, |l, _| l.overlay_content(o, &theme));
+            root = root.child(
+                div()
+                    .key(format!("overlay-{:?}-{}", o.client, o.key))
+                    .name("overlay")
+                    .absolute(livspeil_ui_layout::Rect::new(
+                        o.rect.x,
+                        o.rect.y,
+                        o.rect.width,
+                        o.rect.height,
+                    ))
+                    .hit_test(o.layer.hit_testable())
+                    .child(content),
+            );
+        }
+        let moving = {
+            let s = self.stage.borrow();
+            s.motion.is_moving() || s.switch.is_some()
+        };
+        if moving {
+            let view = cx.view();
+            drive(cx, view, &self.stage);
+        }
+        root
+    }
+}
+
+impl DesktopView {
+    /// Bring the views up to date with Live: the output and the area below
+    /// the strip, the notices, the windows of each workspace and the one
+    /// shown. Returns the workspaces and the index of the one shown.
+    fn sync(
+        &mut self,
+        cx: &mut ViewContext<'_, Self>,
+        viewport: livspeil_ui_layout::Size,
+    ) -> (Workspaces, usize) {
+        let live = self.live;
         // Windows start below the strip, whether or not the host window
         // has an inset of its own.
         let top = strip_height(self.inset);
@@ -612,7 +662,6 @@ impl Render for DesktopView {
         let changes = live.update(cx, |l, _| l.take_changes());
         let notices = live.update(cx, |l, _| l.take_notices());
         self.tell(cx, notices);
-
         let (workspaces, shown, focus) = {
             let desktop = live.read(cx).desktop();
             let workspaces: Workspaces = desktop
@@ -640,8 +689,12 @@ impl Render for DesktopView {
         self.switch(cx, &workspaces, shown_id, viewport.width);
         self.shown = Some(shown_id);
         self.shown_at = Some(shown);
+        (workspaces, shown)
+    }
 
-        // Copies that are done, or whose workspace is gone, go.
+    /// Copies of closed windows whose exit is done, or whose workspace is
+    /// gone, go.
+    fn drop_finished_copies(&mut self, cx: &mut ViewContext<'_, Self>, workspaces: &Workspaces) {
         let left = self.stage.borrow_mut().motion.take_left();
         let exists = |w: WorkspaceId| workspaces.iter().any(|x| x.0 == w);
         let (keep, gone): (Vec<Leaving>, Vec<Leaving>) = std::mem::take(&mut self.leaving)
@@ -652,17 +705,20 @@ impl Render for DesktopView {
             self.stage.borrow_mut().motion.drop_copy(c.n);
             cx.release(c.view.id());
         }
+    }
 
-        let mut stage_el =
-            div()
-                .key("stage")
-                .name("stage")
-                .absolute(livspeil_ui_layout::Rect::new(
-                    0.0,
-                    0.0,
-                    viewport.width,
-                    viewport.height,
-                ));
+    /// The stage: a group per workspace, in its own layer, with its
+    /// windows and the copies leaving it. At rest the shown group is in
+    /// place and the others are hidden; a switch or bump moves them.
+    fn stage_element(
+        &self,
+        cx: &mut ViewContext<'_, Self>,
+        workspaces: &Workspaces,
+        shown_id: WorkspaceId,
+        viewport: livspeil_ui_layout::Size,
+    ) -> Element {
+        let full = livspeil_ui_layout::Rect::new(0.0, 0.0, viewport.width, viewport.height);
+        let mut stage = div().key("stage").name("stage").absolute(full);
         let switching: Option<(livspeil_ui_core::Layer, livspeil_ui_core::Layer)> =
             self.stage.borrow().switch.as_ref().map(|s| (s.from, s.to));
         let bumping = self.stage.borrow().bump.as_ref().map(|b| b.layer);
@@ -681,12 +737,7 @@ impl Render for DesktopView {
                 .key(format!("ws-{ws:?}"))
                 .name(format!("workspace:{}", index + 1))
                 .layer(layer)
-                .absolute(livspeil_ui_layout::Rect::new(
-                    0.0,
-                    0.0,
-                    viewport.width,
-                    viewport.height,
-                ))
+                .absolute(full)
                 .semantics(move |s: Semantics| s.hidden(!here));
             for id in stack {
                 if let Some(win) = self.windows.get(id) {
@@ -696,24 +747,16 @@ impl Render for DesktopView {
             for c in self.leaving.iter().filter(|c| c.workspace == *ws) {
                 group = group.child(Element::view(&c.view).key(format!("leaving-{}", c.n)));
             }
-            stage_el = stage_el.child(group);
+            stage = stage.child(group);
         }
+        stage
+    }
 
+    /// The desktop's root: black, focusable, and where Live's keys, the
+    /// pointer's moves and grabs, and the desktop actions are handled.
+    fn desktop_root(&self, cx: &mut ViewContext<'_, Self>) -> Element {
+        let live = self.live;
         let launched = self.launched.clone();
-        let dots: Vec<Dot> = {
-            let desktop = live.read(cx).desktop();
-            workspaces
-                .iter()
-                .enumerate()
-                .map(|(i, (_, layout, stack))| Dot {
-                    layout: *layout,
-                    attention: i != shown
-                        && stack
-                            .iter()
-                            .any(|&s| desktop.surface(s).is_some_and(Surface::wants_attention)),
-                })
-                .collect()
-        };
         let repeat = self.repeat.clone();
         let launcher = self.launcher;
         let mut root = div()
@@ -771,39 +814,28 @@ impl Render for DesktopView {
             let ks = ks.clone();
             root = root.on_action(action, move |cx| run(&ks, cx, act));
         }
-        let mut root = root
-            .child(indicator(&dots, shown, self.inset, viewport.width, &theme))
-            .child(stage_el);
-        // Client-owned unframed surfaces (layer-shell and X11 menus) are
-        // already sorted by Live's compositor-layer contract.
-        let overlays = live.read(cx).overlays().to_vec();
-        for o in overlays {
-            let content = live.update(cx, |l, _| l.overlay_content(o, &theme));
-            root = root.child(
-                div()
-                    .key(format!("overlay-{:?}-{}", o.client, o.key))
-                    .name("overlay")
-                    .absolute(livspeil_ui_layout::Rect::new(
-                        o.rect.x,
-                        o.rect.y,
-                        o.rect.width,
-                        o.rect.height,
-                    ))
-                    .hit_test(o.layer.hit_testable())
-                    .child(content),
-            );
-        }
-
-        let moving = {
-            let s = self.stage.borrow();
-            s.motion.is_moving() || s.switch.is_some()
-        };
-        if moving {
-            let view = cx.view();
-            drive(cx, view, &self.stage);
-        }
         root
     }
+}
+
+/// The top strip's dot of each workspace: its layout, and whether a
+/// window on it (not the one shown) asks for attention.
+fn workspace_dots(
+    desktop: &livspeil_desk::Desktop,
+    workspaces: &Workspaces,
+    shown: usize,
+) -> Vec<Dot> {
+    workspaces
+        .iter()
+        .enumerate()
+        .map(|(i, (_, layout, stack))| Dot {
+            layout: *layout,
+            attention: i != shown
+                && stack
+                    .iter()
+                    .any(|&s| desktop.surface(s).is_some_and(Surface::wants_attention)),
+        })
+        .collect()
 }
 
 /// A workspace as the top strip shows it.
