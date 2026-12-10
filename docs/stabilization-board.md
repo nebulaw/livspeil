@@ -114,7 +114,7 @@ only re-recorded counts, hashes or evidence in docs.
 | A24 | P2 · Verified locally (seat run needed) | Owner's seat run 3: spotify-launcher installed with yay during a session was not in the launcher. Live read the installed apps once, at start. | `apps::Installed` keeps the `applications` folders' modification times (and of up to 64 subfolders each); when the launcher opens and one changed, the apps are read again (a few `stat` calls otherwise). `Launcher::watch_installed` replaces the one-time `set_apps(apps::installed())` in `main`. Test: an app whose `.desktop` file appears later is offered. Not verified on the seat. |
 | A25 | Superseded by A26 | The Firefox popup can be interactive while its pixels are invisible; logs alone do not identify the first lost stage. | The forensic debugger is mounted as a topmost, pointer-transparent Live layer with bounded scene/layer snapshots, a 256-event causal ring, selection, freeze, spatial geometry and a structured, read-only `ui-core::App::ui_inspection` adapter. The `Floor/Pictures` adapter now adds per-surface source kind, generation, pending/showing state, logical/rendered geometry, crop, normalized source UV, per-part opacity/alpha evidence, composition/import/refusal/withheld counters and resident storage; `--session` adds output submission/presentation/vblank, final scene transform/clip/opacity, conservative opaque coverage/covered-by command, explicit unknown occlusion attribution for non-rectangular/transformed/translucent/text/icon/wire/unknown overlaps, logical per-layer damage attribution, exact submitted physical-damage rectangle indices and bounded physical-damage evidence. JSON and line-oriented text exports are available from the debugger header under the versioned `livspeil.debug.v1` schema, with bounded records and malformed-float sanitization. Checked-in fixtures assert the invisible-popup, focus/resize-flicker and fullscreen-crop evidence paths. Scene tracing, UI traversal and pixel probes are enabled only while the forensic trace is open; the normal render path performs neither. Remaining discriminator: physical-seat correlation and shape-aware coverage where a renderer-proven contract exists. See `docs/livspeil-debugger.md`. |
 | A26 | Done (December 11) | The forensic debugger added after the December 10 hand-off (`de73197` to `579c4b2`, about 5,200 lines: `debug.rs` 2,276, `debug_view.rs` 1,490, hooks in `pictures`, `session_host`, `live`, `view`, `keys`, and `ui-core::App::ui_inspection`) did not fit Livspeil's vision (owner, December 11). It was a second evidence model beside the session log and `Counts`; it did per-frame work while closed (`note_part_evidence` built a `Vec` per window per frame, `publish_scene_evidence` a `HashMap` per draw) although its entry said it did none; `debug.rs` was past the 1,500-line limit; and it did not find A22's cause. | Removed in one commit (all eleven debugger commits reverted; the board kept its current text). Kept: the composition tests N95 to N108 and the debug-level part and picture trace in the session log. The replacement is A27. |
-| A27 | P1 · Planning | Owner's direction (December 11): the debugger is a mode, like Live, not a layer drawn over it. Entering it does not stack a second surface: the desktop itself shrinks (like an overview opening) and the debugger's panels take the space freed on the top and right. The same mode transition is the one Dream Mode will use later. | Plan first (`livspeil:plan`): the mode model shared by Live, Debug and later Dream (who owns the desktop's scene, how the shrunken desktop keeps live input and pictures), the transition, what the panels show (only facts Live already owns: `Counts`, window and part state, the session log's events), its cost when closed (none) and when open, then a prototype. |
+| A27 | P1 · Prototype (seat look and feel pending) | Owner's direction (December 11): the debugger is a mode, like Live, not a layer drawn over it. Entering it does not stack a second surface: the desktop itself shrinks (like an overview opening) and the debugger's panels take the space freed on the top and right. The same mode transition is the one Dream Mode will use later. | Plan first (`livspeil:plan`): the mode model shared by Live, Debug and later Dream (who owns the desktop's scene, how the shrunken desktop keeps live input and pictures), the transition, what the panels show (only facts Live already owns: `Counts`, window and part state, the session log's events), its cost when closed (none) and when open, then a prototype. Prototype (December 11): `mode.rs` (`Mode`, `stage`, `ModeView`, `HostFacts`), mod+Shift+D, the top panel (output, workspace, window count) and the side panel (windows; the picture store's counters in nested and session Live), `Transition::Settled` in ui-core. Found and fixed on the way: title-bar and resize drags used screen distances, so a window under any desktop transform did not follow the pointer; they now map through the desktop element (`DesktopDrag`). Tests: j54, j55, `stage` unit tests, the settled-spring test. |
 
 ### Work order
 
@@ -278,6 +278,47 @@ only re-recorded counts, hashes or evidence in docs.
    buffer (the missing regression), buffer replacement, damage inside and
    outside the crop, teardown, budget exhaustion.
 6. A04: split the large files.
+
+### A27 plan: modes (December 11)
+
+1. **Invariant.** The desktop is one tree drawn once. A mode never stacks
+   a second full-screen surface over it: entering Debug (later Dream)
+   transforms the desktop's subtree (scale, then a move that keeps its
+   bottom-left corner in place) and fills the freed top and right edges
+   with the mode's panels. Window layout, client sizes and configures do
+   not change; input reaches the shrunk desktop through the same transform
+   it is drawn with. Live owns the mode; the host only supplies facts.
+2. **Design.** `mode.rs`: `enum Mode { Live, Debug }`, a pure
+   `stage(mode, viewport) -> Stage { scale, translate, top, side }` that
+   owns the geometry, and `ModeView`, the parent of `DesktopView`, which
+   draws the stage element with an animated scale and translate and, when
+   open, the panels beneath it (the desktop grows back over them on exit).
+   `HostFacts` is a small trait the nested and session hosts implement
+   over what they already own (`Counts`); augmented Live has none. One
+   action, `mode.debug` on mod+Shift+D. Motion: a new
+   `Transition::Settled(class)` in ui-core (the profile's spring without
+   overshoot), because a key starts it (DESIGN.md).
+3. **Adversarial.** Toggling fast retargets, never queues; the panels are
+   dropped only once the desktop has settled back. A viewport too small
+   for the panels clamps the scale (never below 0.25, never zero). A
+   full-screen window in Debug is composed, not scanned out
+   (`covering_surface` sees the transform). Reduce Motion: the desktop
+   jumps, the panels fade.
+4. **Cost.** In Live mode, one wrapper element and nothing else: no
+   per-frame callback, no facts gathered. Open: the desktop is drawn
+   scaled on the GPU as before; the panels re-render four times a second
+   from facts that already exist.
+5. **Future.** Dream Mode is one more `Mode` case with its own `stage`
+   edges; panels become the mode's views.
+6. **Removal.** Nothing left from A26 (removed already).
+7. **Tests.** Through real keys: Debug shrinks the desktop toward the
+   bottom-left and shows both panels; leaving restores it and removes
+   them; a click on the shrunk desktop lands where the shrunk window is
+   drawn; `stage` math for wide, tall and too-small viewports.
+8. **Slices.** (a) `Transition::Settled`; (b) the mode, the key and the
+   panels with facts from Live and the host.
+9. **Not verified.** Look and feel on the seat, a real client under the
+   scaled desktop, the panels' legibility at fractional scales.
 
 ### A13 plan (seat run, December 10)
 

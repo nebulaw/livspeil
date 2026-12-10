@@ -54,6 +54,7 @@ mod frame;
 mod keys;
 pub mod launcher;
 pub mod live;
+pub mod mode;
 mod motion;
 #[cfg(target_os = "linux")]
 pub mod nested;
@@ -119,10 +120,12 @@ impl HostMode {
 pub const RULES_TAG: &str = "desk-rules";
 
 /// What [`mount`] built.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Mounted {
     /// The desktop and its clients.
     pub live: Model<Live>,
+    /// Where a host leaves the facts the Debug mode shows.
+    pub modes: mode::Modes,
     /// The app launcher (mod+Space), with no apps and no hook yet.
     pub launcher: Launcher,
     /// The desktop's toasts (notices, the release offer).
@@ -156,8 +159,11 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
     let live = app.new_model(live);
     let launcher = Launcher::new(app, env, live);
     let desktop = app.new_view(view::DesktopView::new(live, env.clone(), inset));
-    // The widget root adds the overlay layer menus open in.
-    let root = env.root(app, desktop);
+    // The modes draw the desktop, whole or shrunk beside their panels; the
+    // widget root above adds the overlay layer menus open in.
+    let modes = mode::Modes::default();
+    let staged = app.new_view(mode::ModeView::new(live, desktop, modes.clone()));
+    let root = env.root(app, staged);
     app.set_root(root);
     // On the seat no outer desktop draws a pointer: Live does, above all.
     let pointer = matches!(mode, HostMode::Session).then(|| {
@@ -184,6 +190,7 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
     });
     Mounted {
         live,
+        modes,
         launcher,
         toasts,
         pointer,

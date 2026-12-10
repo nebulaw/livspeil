@@ -46,10 +46,12 @@ pub enum HostMode {
 pub const RULES_TAG: &str = "desk-rules";
 
 /// What [`mount`] built.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Mounted {
     /// The desktop and its clients.
     pub live: Model<Live>,
+    /// Where a host leaves the facts the Debug mode shows.
+    pub modes: mode::Modes,
     /// The app launcher (mod+Space), with no apps and no hook yet.
     pub launcher: Launcher,
     /// The desktop's toasts (notices, the release offer).
@@ -410,6 +412,65 @@ pub struct Overlay {
     /// Where it sits in the compositor stack.
     pub layer: OverlayLayer,
 }
+```
+
+## `mode`
+
+```rust
+/// Height of the Debug mode's top panel.
+pub const DEBUG_TOP: f32 = 56.0;
+
+/// Width of the Debug mode's side panel.
+pub const DEBUG_SIDE: f32 = 380.0;
+
+/// Which mode the desktop is in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// The desktop, whole.
+    Live,
+    /// The desktop shrunk, with what Live knows of it beside.
+    Debug,
+}
+
+/// Where a mode puts the desktop and its panels on a screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stage {
+    /// The desktop's scale (1 in Live mode).
+    pub scale: f32,
+    /// The desktop's move after scaling about its centre, keeping its bottom-left corner in place.
+    pub translate: Vec2,
+    /// The top panel, across the screen.
+    pub top: Option<Rect>,
+    /// The side panel, right of the shrunk desktop.
+    pub side: Option<Rect>,
+}
+
+/// The geometry of `mode` on a screen of `viewport`: the one place it is decided.
+pub fn stage(mode: Mode, viewport: Size) -> Stage;
+
+/// One fact a host knows, shown in the Debug panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fact {
+    /// What it is.
+    pub label: &'static str,
+    /// Its value now.
+    pub value: String,
+}
+
+/// Facts a host owns (the Wayland server's pictures, the output) that the Debug panel shows.
+pub trait HostFacts {
+    /// Add the facts as they are now.
+    fn facts(&self, out: &mut Vec<Fact>);
+}
+
+/// The mode view's handle for hosts: where they leave their facts.
+#[derive(Clone, Default)]
+pub struct Modes { /* private fields */ }
+impl Modes {
+    /// Show `facts` in the Debug panel from now on.
+    pub fn set_host_facts(&self, facts: Rc<dyn HostFacts>);
+}
+// impl Debug
 ```
 
 ## `nested`

@@ -483,8 +483,41 @@ fn buttons(
 }
 
 /// The title bar of window `id` is dragged.
+/// A drag in the desktop's own space. The desktop may be drawn shrunk (a
+/// mode, A27) while the window under the pointer moves with the drag, so
+/// positions are mapped through the desktop element, never through the
+/// dragged window's own (moving) transform.
+struct DesktopDrag {
+    /// How far the pointer went since the press.
+    total: Vec2,
+    /// Where the pointer is.
+    at: livspeil_ui_layout::Point,
+    /// The pointer's speed.
+    velocity: Vec2,
+}
+
+impl DesktopDrag {
+    fn of(ev: &DragEvent, cx: &EventCx<'_>) -> Self {
+        let desktop = cx.find("desktop");
+        let map =
+            |p: livspeil_ui_layout::Point| desktop.and_then(|d| cx.to_layout(d, p)).unwrap_or(p);
+        let (start, at) = (map(ev.start), map(ev.position));
+        // The transform is affine: a speed maps as a difference of points.
+        let (zero, speed) = (
+            map(livspeil_ui_layout::Point::new(0.0, 0.0)),
+            map(livspeil_ui_layout::Point::new(ev.velocity.x, ev.velocity.y)),
+        );
+        DesktopDrag {
+            total: Vec2::new(at.x - start.x, at.y - start.y),
+            at,
+            velocity: Vec2::new(speed.x - zero.x, speed.y - zero.y),
+        }
+    }
+}
+
 fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &mut EventCx<'_>) {
     let live = shared.live;
+    let drag = DesktopDrag::of(ev, cx);
     if ev.phase == DragPhase::Start {
         if !shown(live, cx, id) {
             return;
@@ -496,7 +529,7 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
     let Some(from) = shared.stage.borrow().motion.taken_at(id) else {
         return;
     };
-    let wanted = Point::new(from.x + ev.total().x, from.y + ev.total().y);
+    let wanted = Point::new(from.x + drag.total.x, from.y + drag.total.y);
     let to = if tiled {
         wanted
     } else {
@@ -505,7 +538,7 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
     };
     // The tile a dragged tile would trade places with, under the pointer.
     let other = tiled.then(|| {
-        let at = Point::new(ev.position.x, ev.position.y);
+        let at = Point::new(drag.at.x, drag.at.y);
         let desktop = live.read(cx).desktop();
         desktop
             .window_at_except(at, id)
@@ -534,9 +567,9 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
                     Some(rect) => {
                         stage
                             .motion
-                            .settle(cx, id, rect, ev.velocity, Origin::Pointer);
+                            .settle(cx, id, rect, drag.velocity, Origin::Pointer);
                     }
-                    None => stage.motion.release(cx, id, ev.velocity, Origin::Pointer),
+                    None => stage.motion.release(cx, id, drag.velocity, Origin::Pointer),
                 }
             }
             shared.drive(cx);
@@ -560,7 +593,7 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
                 .stage
                 .borrow_mut()
                 .motion
-                .release(cx, id, ev.velocity, Origin::Pointer);
+                .release(cx, id, drag.velocity, Origin::Pointer);
             shared.drive(cx);
         }
     }
@@ -680,7 +713,7 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
     let Some(base) = shared.stage.borrow().motion.taken_at(id) else {
         return;
     };
-    let d = ev.total();
+    let d = DesktopDrag::of(ev, cx).total;
     let rect = resized(base, edge, d.x, d.y);
     let (rect, tiles) = {
         let desktop = live.read(cx).desktop();

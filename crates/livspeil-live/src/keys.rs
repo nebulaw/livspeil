@@ -23,6 +23,8 @@ pub(crate) const LAUNCH: &str = "desk.launch";
 pub(crate) const LAUNCHER: &str = "desk.launcher";
 /// Leave the session, back to the console (only on the seat).
 pub(crate) const QUIT: &str = "desk.quit";
+/// Enter the Debug mode, or leave it (A27).
+pub(crate) const DEBUG: &str = "mode.debug";
 
 /// The desktop modifier, as `keymap.toml` writes it: `alt` (Option on a
 /// Mac keyboard), on every system the app runs on.
@@ -203,7 +205,7 @@ pub(crate) fn actions() -> impl Iterator<Item = &'static str> {
     ACTIONS
         .iter()
         .map(|&(a, _, _)| a)
-        .chain([LAUNCH, LAUNCHER, QUIT])
+        .chain([LAUNCH, LAUNCHER, QUIT, DEBUG])
 }
 
 /// Whether `key` is one of Live's own (a desktop binding): those are never
@@ -221,7 +223,12 @@ pub(crate) fn is_live_key(app: &livspeil_ui_core::App, key: &livspeil_ui_core::K
 /// mod+Shift+Q leaves the session only `on_seat`.
 pub(crate) fn keymap(modifier: &str, sample: bool, on_seat: bool) -> Keymap {
     let mut km = Keymap::default();
-    let launch = [(LAUNCH, "enter"), (LAUNCHER, "space"), (QUIT, "shift-q")];
+    let launch = [
+        (LAUNCH, "enter"),
+        (LAUNCHER, "space"),
+        (QUIT, "shift-q"),
+        (DEBUG, "shift-d"),
+    ];
     let bound = ACTIONS.iter().map(|&(a, k, _)| (a, k)).chain(launch);
     for (action, keys) in bound {
         if (action == LAUNCH && !sample) || (action == QUIT && !on_seat) {
