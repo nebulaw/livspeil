@@ -143,6 +143,7 @@ impl ServerState {
         tracing::debug!(
             window = ?self.windows[index].id,
             layer = self.windows[index].layer.is_some(),
+            geometry = ?(geometry.loc.x, geometry.loc.y, geometry.size.w, geometry.size.h),
             "floor server: popup tracked"
         );
         true

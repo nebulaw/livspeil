@@ -20,6 +20,7 @@ impl Store {
             surfaces: HashMap::new(),
             frames: HashMap::new(),
             tree_windows: HashSet::new(),
+            part_counts: HashMap::new(),
             frame_parts: HashMap::new(),
             frame_layouts: HashMap::new(),
             planes: HashMap::new(),
@@ -238,6 +239,19 @@ impl Store {
         }
         self.known.insert(window);
         self.generations.insert(window, frame.generation);
+        if self.part_counts.insert(window, frame.parts.len()) != Some(frame.parts.len()) {
+            // A part came or went (a menu opening or closing, say).
+            tracing::debug!(
+                window = window.0,
+                generation = frame.generation,
+                parts = ?frame
+                    .parts
+                    .iter()
+                    .map(|part| (part.offset, part.layout.logical))
+                    .collect::<Vec<_>>(),
+                "window frame parts changed"
+            );
+        }
         if frame.is_root_only() {
             self.tree_windows.remove(&window);
             self.frame_parts.remove(&window);
@@ -393,6 +407,7 @@ impl Store {
         self.frame_parts.remove(&window);
         self.frame_layouts.remove(&window);
         self.tree_windows.remove(&window);
+        self.part_counts.remove(&window);
         self.return_pending_frame(window);
         if self.known.remove(&window) {
             self.gone.push(window);

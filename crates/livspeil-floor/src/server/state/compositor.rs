@@ -82,6 +82,7 @@ impl CompositorHandler for ServerState {
                         }
                         window.popups = retained;
                         changed_window = Some(window.id);
+                        tracing::debug!(window = ?window.id, removed, "floor server: popup destroyed");
                         if removed > 1 {
                             tracing::debug!(
                                 window = ?window.id,

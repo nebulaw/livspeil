@@ -418,6 +418,16 @@ impl ServerState {
                 .iter_mut()
                 .find(|popup| popup.surface.wl_surface() == surface)
             {
+                if popup.mapped != mapped {
+                    tracing::debug!(
+                        window = ?window.id,
+                        mapped,
+                        relative = ?popup.relative,
+                        offset = ?popup.offset,
+                        size = ?popup.size,
+                        "floor server: popup mapped"
+                    );
+                }
                 popup.mapped = mapped;
                 return;
             }
