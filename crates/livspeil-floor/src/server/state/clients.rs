@@ -109,7 +109,7 @@ impl ServerState {
             next_surface_frame: 1,
             pending_surface_frames: HashSet::new(),
             surface_tree_signatures: HashMap::new(),
-            surface_frame_callbacks: HashMap::new(),
+            surface_frame_callbacks: BTreeMap::new(),
             presentation_callbacks: HashMap::new(),
         };
         // Our own wl_shm (see `shm`), version 1.
