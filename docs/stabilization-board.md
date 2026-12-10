@@ -204,6 +204,20 @@ only re-recorded counts, hashes or evidence in docs.
        `n02b_p_root_picture_callbacks_follow_their_generation` failed
        before (the walk answered the held commit's callback with the older
        picture). GPU roots join the ledger with the Live half.
+     - Done (Live half): `Store` keeps one pending frame per window;
+       `fresh`, `gpu`, `set`, `set_gpu` and `take_gpu` are deleted.
+       `set_frame` supersedes through `preserve_frame_dependencies` (a
+       kept root inherits the content and takes its own newer layout) and
+       `give_back`, which sends a GPU root, or any buffer the window shows,
+       through `let_go` and returns `Keep` in its place. `picture()` shows
+       a root-only content frame alone and gives the frame back (a GPU
+       root as `Keep`, after `show_gpu`); scanout gives its frame back the
+       same way, and one it cannot show goes back with its buffer instead
+       of being dropped. The Floor captures GPU root callbacks too.
+       `SurfaceFrame::alone` names the shown-alone rule once. The mixed
+       burst test was dropped: the Floor holds a root commit while its
+       picture is lent, so a burst cannot reach the store; N35 covers a GPU
+       root replaced before it was drawn. Floor and Live: 414 tests pass.
    - Tests: the server and nested suites run unchanged in meaning; their
      helpers read frames. Hostile cases: a malformed root-only frame is
      returned whole (validation), a stale return cannot release another

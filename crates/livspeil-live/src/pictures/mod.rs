@@ -36,7 +36,7 @@ use livspeil_floor::{
     DmabufLayout,
     server::{
         Area, DmabufPlane, FloorSender, GpuBuffer, Picture, SurfaceContent, SurfaceFrame,
-        SurfaceLayout, SurfacePartId, ToFloor, WindowId,
+        SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
     },
 };
 use livspeil_gpu_interop::{
@@ -155,8 +155,6 @@ pub struct Store {
     /// shared with GPU callbacks.
     counts: Counts,
     released: Arc<AtomicU64>,
-    /// Pictures not uploaded yet.
-    fresh: HashMap<WindowId, Picture>,
     /// Windows that have had a picture.
     known: HashSet<WindowId>,
     /// The latest Floor content generation known for each window. This is
@@ -169,10 +167,8 @@ pub struct Store {
     sizes: HashMap<WindowId, (u32, u32)>,
     /// The desktop's surface of each window.
     surfaces: HashMap<WindowId, SurfaceId>,
-    /// GPU buffers to show, by window, not drawn yet.
-    gpu: HashMap<WindowId, GpuBuffer>,
-    /// Multi-part frames waiting for renderer migration. They remain owned
-    /// until the window is queried, then are returned intact.
+    /// The frame waiting for each window, root-only or a tree: at most
+    /// one, owned until the window is drawn, then given back.
     frames: HashMap<WindowId, SurfaceFrame>,
     /// Windows whose latest protocol state is represented by a complete
     /// surface-tree frame rather than the legacy root-only path.
@@ -540,9 +536,7 @@ impl Pictures {
     pub fn changed(&self, surface: livspeil_ui_core::SurfaceId) -> bool {
         let window = WindowId(surface.0);
         let store = self.store.borrow();
-        store.waiting(window).is_some()
-            || store.gpu_waiting(window).is_some()
-            || store.frames.contains_key(&window)
+        store.frames.contains_key(&window)
     }
 
     /// Return the exact Floor generation represented by `surface`'s current
@@ -598,9 +592,9 @@ impl Pictures {
             // Direct scanout is an ownership transfer, not a fallback
             // renderer. Reject anything that needs cropping, blending or a
             // size conversion before taking it out of the pending slot. If
-            // this check happened after `take_gpu`, a failed fallback copy
+            // this check happened after taking it, a failed fallback copy
             // could consume the only client frame that can still be drawn.
-            let candidate = store.gpu.get(&window)?;
+            let candidate = store.pending_root_buffer(window)?;
             if !scanout_geometry_eligible(candidate, size) {
                 return None;
             }
@@ -616,17 +610,21 @@ impl Pictures {
                     return None;
                 }
             }
-            store.take_gpu(window)
+            store.take_root_buffer(window)
         };
-        if let Some(buffer) = &gpu {
-            // Direct scanout does not call `picture`, so it has no later
-            // legacy `shown` path to answer the client's frame callback.
-            // Report the same Floor→Live consumption boundary here once the
-            // imported buffer is actually accepted into the retained source.
-            if !self.show_gpu(window, buffer) {
+        if let Some((buffer, mut frame)) = gpu {
+            // Direct scanout does not call `picture`: its frame goes back
+            // here, once the imported buffer is accepted into the retained
+            // source (the showing holds the buffer). One that cannot be
+            // shown goes back with its buffer.
+            if !self.show_gpu(window, &buffer) {
+                if let Some(part) = frame.parts.first_mut() {
+                    part.content = SurfaceContent::Buffer(buffer);
+                }
+                self.store.borrow_mut().give_back(window, frame);
                 return None;
             }
-            self.store.borrow().shown(window, None);
+            self.store.borrow().shown_frame(window, frame);
         }
         let id = self.store.borrow().shows_gpu(window)?;
         if self.screen.holds(id) {

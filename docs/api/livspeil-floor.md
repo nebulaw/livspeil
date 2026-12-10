@@ -970,6 +970,10 @@ impl SurfaceFrame {
     pub fn validate(&self) -> Result<(), InvalidSurfaceFrame>;
     /// Whether this is eligible for the single-surface compatibility path.
     pub fn is_root_only(&self) -> bool;
+    /// The root part of a root-only frame: a window that is one surface, shown alone.
+    pub fn alone(&self) -> Option<&SurfacePart>;
+    /// [`SurfaceFrame::alone`], to change.
+    pub fn alone_mut(&mut self) -> Option<&mut SurfacePart>;
 }
 
 /// The source and destination metadata for one surface part.
