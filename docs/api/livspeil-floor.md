@@ -580,6 +580,8 @@ impl TestClient {
     pub fn popup_shadow(&mut self, margin: (i32, i32));
     /// Make popups commit empty with a frame callback on their configure and draw only when it is answered, as Firefox's menus do.
     pub fn popup_waits_for_frame(&mut self, wait: bool);
+    /// Draw the fixture's popup again, in `bgra`, at its configured size (a menu painting its content after a first frame).
+    pub fn redraw_popup(&mut self, qh: &QueueHandle<TestClient>, bgra: [u8; 4]) -> bool;
     /// Redraw at once on a configure when no frame is waiting for its callback, as GTK and Firefox do, instead of on the next callback.
     pub fn redraw_on_configure(&mut self, eager: bool);
     /// Commit pending surface state without attaching a new buffer.
