@@ -24,6 +24,7 @@ use livspeil_ui_theme::{Color, MotionClass};
 use livspeil_ui_widgets::{Env, Toast, ToastId, Toasts};
 
 use crate::client::Blank;
+use crate::debug_view;
 use crate::frame::{self, DROP, Hover, Layers, MARKER, Shared, command};
 use crate::keys::{self, Act};
 use crate::launcher::Launcher;
@@ -98,6 +99,10 @@ pub(crate) struct DesktopView {
     told: HashMap<Topic, (ToastId, String)>,
     /// The app launcher mod+Space opens.
     launcher: Option<Launcher>,
+    /// The debugger is always mounted but becomes pointer-transparent when
+    /// closed.  Keeping one stable view preserves its selection and makes
+    /// opening it a state change rather than a tree allocation burst.
+    debugger: Option<View<debug_view::DebuggerView>>,
 }
 
 impl DesktopView {
@@ -122,12 +127,18 @@ impl DesktopView {
             toasts: None,
             told: HashMap::new(),
             launcher: None,
+            debugger: None,
         }
     }
 
     /// Open `launcher` with mod+Space.
     pub(crate) fn set_launcher(&mut self, launcher: Launcher) {
         self.launcher = Some(launcher);
+    }
+
+    /// Attach the stable debugger child created by [`crate::mount_for_mode`].
+    pub(crate) fn set_debugger(&mut self, debugger: View<debug_view::DebuggerView>) {
+        self.debugger = Some(debugger);
     }
 
     /// Show system notices in `toasts`.
@@ -627,6 +638,12 @@ impl Render for DesktopView {
                     .child(content),
             );
         }
+        // The debugger is appended after every client-owned overlay.  Its
+        // root is pointer-transparent outside its controls, but its visual
+        // children are therefore unambiguously the topmost Livspeil layer.
+        if let Some(debugger) = self.debugger {
+            root = root.child(Element::view(&debugger).key("debugger-view"));
+        }
         let moving = {
             let s = self.stage.borrow();
             s.motion.is_moving() || s.switch.is_some()
@@ -759,6 +776,7 @@ impl DesktopView {
         let launched = self.launched.clone();
         let repeat = self.repeat.clone();
         let launcher = self.launcher;
+        let debugger = self.debugger;
         let mut root = div()
             .name("desktop")
             .w_full()
@@ -804,6 +822,24 @@ impl DesktopView {
                     l.open(cx);
                 }
             });
+        if let Some(debugger) = debugger {
+            let toggle = debugger;
+            root = root.on_action(debug_view::TOGGLE_ACTION, move |cx| {
+                toggle.update(cx, |debugger, cx| debugger.toggle(cx));
+            });
+            let ui = debugger;
+            root = root.on_action(debug_view::UI_ACTION, move |cx| {
+                ui.update(cx, |debugger, cx| {
+                    debugger.show_panel(crate::debug::Panel::Ui, cx)
+                });
+            });
+            let system = debugger;
+            root = root.on_action(debug_view::SYSTEM_ACTION, move |cx| {
+                system.update(cx, |debugger, cx| {
+                    debugger.show_panel(crate::debug::Panel::System, cx);
+                });
+            });
+        }
         let ks = Keys {
             live,
             view: cx.view(),

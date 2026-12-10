@@ -238,6 +238,33 @@ fn j01_the_desktop_starts_with_one_window_and_takes_the_keyboard() {
 }
 
 #[test]
+fn debugger_is_topmost_when_open_and_releases_its_tree_when_closed() {
+    let mut f = fx();
+    assert!(f.h.app.find("debugger-header").is_none());
+
+    f.key("shift-d");
+    assert!(f.h.app.find("debugger-header").is_some());
+    assert!(f.h.app.find("scene-canvas").is_some());
+    assert!(
+        f.h.app
+            .find("debug-panel:Selected surface / evidence")
+            .is_some()
+    );
+
+    f.key("shift-d");
+    assert!(f.h.app.find("debugger-header").is_none());
+    assert!(f.h.app.find("scene-canvas").is_none());
+}
+
+#[test]
+fn debugger_ui_action_opens_the_read_only_tree_panel() {
+    let mut f = fx();
+    f.key("shift-i");
+    assert!(f.h.app.find("debug-panel:UI Inspector").is_some());
+    assert!(f.h.app.dump_tree().contains("debugger"));
+}
+
+#[test]
 fn j02_dragging_the_title_bar_moves_the_window() {
     let mut f = fx();
     let before = f.rect("Window 1");

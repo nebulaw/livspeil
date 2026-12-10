@@ -9,6 +9,8 @@
 use livspeil_desk::{Arrangement, Command, Desktop, Direction, SurfaceId};
 use livspeil_ui_core::{Keymap, Keystroke};
 
+use crate::debug_view;
+
 /// Fill the focused window, or restore it.
 pub(crate) const FILL: &str = "desk.fill";
 /// Close the focused window.
@@ -204,6 +206,11 @@ pub(crate) fn actions() -> impl Iterator<Item = &'static str> {
         .iter()
         .map(|&(a, _, _)| a)
         .chain([LAUNCH, LAUNCHER, QUIT])
+        .chain([
+            debug_view::TOGGLE_ACTION,
+            debug_view::UI_ACTION,
+            debug_view::SYSTEM_ACTION,
+        ])
 }
 
 /// Whether `key` is one of Live's own (a desktop binding): those are never
@@ -222,7 +229,16 @@ pub(crate) fn is_live_key(app: &livspeil_ui_core::App, key: &livspeil_ui_core::K
 pub(crate) fn keymap(modifier: &str, sample: bool, on_seat: bool) -> Keymap {
     let mut km = Keymap::default();
     let launch = [(LAUNCH, "enter"), (LAUNCHER, "space"), (QUIT, "shift-q")];
-    let bound = ACTIONS.iter().map(|&(a, k, _)| (a, k)).chain(launch);
+    let debug = [
+        (debug_view::TOGGLE_ACTION, "shift-d"),
+        (debug_view::UI_ACTION, "shift-i"),
+        (debug_view::SYSTEM_ACTION, "shift-s"),
+    ];
+    let bound = ACTIONS
+        .iter()
+        .map(|&(a, k, _)| (a, k))
+        .chain(launch)
+        .chain(debug);
     for (action, keys) in bound {
         if (action == LAUNCH && !sample) || (action == QUIT && !on_seat) {
             continue;
@@ -246,6 +262,10 @@ mod tests {
         assert_eq!(key(&session, "super-space").as_deref(), Some(LAUNCHER));
         assert!(key(&session, "super-enter").is_none(), "no sample windows");
         assert_eq!(key(&session, "super-shift-q").as_deref(), Some(QUIT));
+        assert_eq!(
+            key(&session, "super-shift-d").as_deref(),
+            Some(debug_view::TOGGLE_ACTION)
+        );
         let nested = keymap("alt", true, false);
         assert!(
             key(&nested, "alt-shift-q").is_none(),
@@ -253,5 +273,9 @@ mod tests {
         );
         assert_eq!(key(&nested, "alt-space").as_deref(), Some(LAUNCHER));
         assert_eq!(key(&nested, "alt-enter").as_deref(), Some(LAUNCH));
+        assert_eq!(
+            key(&nested, "alt-shift-i").as_deref(),
+            Some(debug_view::UI_ACTION)
+        );
     }
 }
