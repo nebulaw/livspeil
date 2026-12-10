@@ -489,6 +489,43 @@ impl HostReport {
 }
 // impl Inspect
 
+/// One behaviour the Debug mode can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    /// Never show an app's buffer on the screen as it is: always compose.
+    NoScanout,
+    /// Tint what each frame redraws.
+    ShowDamage,
+    /// Motion at a fifth of its speed.
+    SlowMotion,
+}
+impl Switch {
+    /// Every switch, in the panel's order.
+    pub const ALL: [Switch; 3] = [
+        Switch::NoScanout,
+        Switch::ShowDamage,
+        Switch::SlowMotion,
+    ];
+    /// Its label in the panel.
+    pub fn label(self) -> &'static str;
+}
+
+/// The switches offered and on: cheap to clone, shared by the mode and the hosts.
+#[derive(Clone, Debug, Default)]
+pub struct Switches { /* private fields */ }
+impl Switches {
+    /// The host implements `switch`: the panel shows it.
+    pub fn offer(&self, switch: Switch);
+    /// Whether `switch` is offered.
+    pub fn offered(&self, switch: Switch) -> bool;
+    /// Whether `switch` is on.
+    pub fn is_on(&self, switch: Switch) -> bool;
+    /// Turn `switch` on or off; logged when it changes.
+    pub fn set(&self, switch: Switch, on: bool);
+    /// Every switch off (the mode closed).
+    pub fn clear(&self);
+}
+
 /// Height of the Debug mode's top panel.
 pub const DEBUG_TOP: f32 = 56.0;
 
@@ -528,6 +565,8 @@ impl Modes {
     pub fn add(&self, title: &'static str, source: Rc<dyn Inspect>);
     /// Locate the subjects of the hosts' reports with `locator` from now on.
     pub fn set_locator(&self, locator: Rc<dyn Locate>);
+    /// The Debug mode's switches: hosts offer the ones they implement and read them where the behaviour is decided.
+    pub fn switches(&self) -> Switches;
     /// Call `f` with true when the Debug mode opens and false when it closes (a report that keeps more while it is open).
     pub fn on_debug(&self, f: impl Fn(bool) + 'static);
 }
