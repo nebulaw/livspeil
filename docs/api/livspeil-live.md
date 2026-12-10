@@ -591,7 +591,7 @@ impl Nested {
 
 /// Serve real apps for `mounted`: start the Floor's Wayland server with `options` (`wake` is called after each of its messages), start `spawn` as its clients once the host's GPU is known ([`Nested::start_when_ready`]), and give the launcher a ...
 pub fn serve(
-    app: &App,
+    app: &mut App,
     mounted: crate::Mounted,
     options: ServerOptions,
     spawn: &[String],
