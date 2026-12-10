@@ -246,6 +246,7 @@ impl Pictures {
     /// nothing is blended on the CPU. Returns whether it composed.
     fn compose_frame_on_gpu(&mut self, window: WindowId, frame: SurfaceFrame) -> bool {
         self.trace_parts(window, &frame);
+        self.trace_pictures(window, &frame);
         let samples_client_buffers = self.frame_requires_gpu(window, &frame);
         let started = Instant::now();
         let composed = match self.compose_gpu_frame(window, &frame) {
@@ -314,6 +315,41 @@ impl Pictures {
             "composing parts"
         );
         self.traced_parts.insert(window, ids);
+    }
+
+    /// At debug level, the first few shared-memory pictures of each part:
+    /// how much of each is visible (sampled pixels with alpha) and what
+    /// changed, to tell a transparent picture from one not drawn.
+    fn trace_pictures(&mut self, window: WindowId, frame: &SurfaceFrame) {
+        const TRACED: u8 = 5;
+        if !tracing::enabled!(tracing::Level::DEBUG) {
+            return;
+        }
+        for part in &frame.parts {
+            let SurfaceContent::Picture(picture) = &part.content else {
+                continue;
+            };
+            let count = self.traced_pictures.entry((window, part.id)).or_default();
+            if *count >= TRACED {
+                continue;
+            }
+            *count += 1;
+            // Every 61st pixel's alpha (a prime stride, so rows do not alias).
+            let (mut sampled, mut visible) = (0u32, 0u32);
+            for pixel in picture.pixels.as_chunks::<4>().0.iter().step_by(61) {
+                sampled += 1;
+                visible += u32::from(pixel[3] != 0);
+            }
+            tracing::debug!(
+                window = window.0,
+                generation = frame.generation,
+                part = ?part.id,
+                size = ?(picture.width, picture.height),
+                changed = ?picture.changed,
+                visible_per_mille = visible * 1000 / sampled.max(1),
+                "part picture"
+            );
+        }
     }
 
     /// Hosts without a GPU blend the tree on the CPU.
