@@ -415,6 +415,13 @@ impl Fx {
         );
     }
 
+    /// Take the window's first root picture frame, not returned yet.
+    fn root_frame(&mut self, window: WindowId) -> SurfaceFrame {
+        let frame = self.take_frame(window);
+        assert!(frame.is_root_only(), "a root-only frame");
+        frame
+    }
+
     /// Remove and return the next complete surface frame for `window`.
     fn take_frame(&mut self, window: WindowId) -> SurfaceFrame {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -751,6 +758,50 @@ fn n02b_p_surface_frame_callbacks_follow_their_generation() {
         frame: second,
     });
     fx.until(|client| client.frames_done > callbacks_before);
+}
+
+/// A window that is one surface follows the same callback rule as a tree
+/// (`n02b_p`): a commit made while the previous picture is lent is answered
+/// when its own frame comes back, not when the previous one does.
+#[test]
+fn n02b_p_root_picture_callbacks_follow_their_generation() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let first = fx.root_frame(window);
+    let callbacks_before = fx.client.frames_done;
+
+    // Drawn while `first` is lent: held until it comes back.
+    fx.client.paint(&qh, (0, 0, 1, 1), |_, _| 80);
+    for _ in 0..5 {
+        fx.step();
+    }
+    let SurfaceContent::Picture(picture) = &first.parts[0].content else {
+        panic!("a root picture");
+    };
+    fx.server.send(ToFloor::FrameDone {
+        window,
+        picture: Some(picture.clone()),
+    });
+    let second = fx.take_frame(window);
+    assert!(matches!(
+        second.parts[0].content,
+        SurfaceContent::Picture(_)
+    ));
+    assert_eq!(
+        fx.client.frames_done,
+        callbacks_before + 1,
+        "only the first frame's callback is answered"
+    );
+    let SurfaceContent::Picture(picture) = &second.parts[0].content else {
+        unreachable!();
+    };
+    fx.server.send(ToFloor::FrameDone {
+        window,
+        picture: Some(picture.clone()),
+    });
+    fx.until(|client| client.frames_done == callbacks_before + 2);
 }
 
 #[test]
