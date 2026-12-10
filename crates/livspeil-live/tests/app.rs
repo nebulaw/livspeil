@@ -2033,3 +2033,47 @@ fn j57_a_selected_window_is_outlined_on_the_shrunk_desktop() {
         "unselected, no outline"
     );
 }
+
+/// A28i: Freeze stops the refresh of the visible report, Resume starts it
+/// again, and closing the mode ends a freeze.
+#[test]
+fn j58_freeze_holds_the_report_until_resumed_or_the_mode_closes() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use livspeil_inspect::{Inspect, Inspector};
+
+    struct Probe(Cell<usize>);
+    impl Inspect for Probe {
+        fn inspect(&self, out: &mut Inspector<'_>) {
+            self.0.set(self.0.get() + 1);
+            out.row("asked", self.0.get());
+        }
+    }
+    let probe = Rc::new(Probe(Cell::new(0)));
+    let mut f = fx();
+    f.m.modes.add("Probe", probe.clone());
+    f.key("shift-d");
+    let tab = f.el("tab:Probe");
+    f.press(tab);
+    let freeze = f.el("debug-freeze");
+    f.press(freeze);
+    let frozen = probe.0.get();
+    f.frames(60);
+    assert_eq!(probe.0.get(), frozen, "frozen: the report is not asked");
+    let resume = f.el("debug-freeze");
+    f.press(resume);
+    f.frames(30);
+    assert!(probe.0.get() > frozen, "resumed: asked again");
+
+    let freeze = f.el("debug-freeze");
+    f.press(freeze);
+    f.key("shift-d");
+    f.key("shift-d");
+    let reopened = probe.0.get();
+    f.frames(30);
+    assert!(
+        probe.0.get() > reopened,
+        "closing the mode ended the freeze"
+    );
+}

@@ -537,6 +537,85 @@ pub trait Locate {
 }
 ```
 
+## `mode::save`
+
+```rust
+/// Saves kept; older ones are removed when a new one is written.
+pub const KEEP: usize = 50;
+
+/// One save.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Saved {
+    /// Its id (a UUIDv7, so ids sort by time), and its file's name.
+    pub id: String,
+    /// Every report, in the order of the tabs.
+    pub reports: Vec<SavedReport>,
+    /// Older log lines the ring had dropped.
+    pub log_dropped: u64,
+    /// The recent log, oldest first.
+    pub log: Vec<SavedLine>,
+}
+
+/// One report as it was.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedReport {
+    /// Its tab's title.
+    pub title: String,
+    /// Rows its bounds cut.
+    pub cut: usize,
+    /// Its rows.
+    pub rows: Vec<SavedRow>,
+}
+
+/// One row of a report.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedRow {
+    /// Its level in the tree.
+    pub depth: u8,
+    /// What it is.
+    pub label: String,
+    /// Its value.
+    pub value: String,
+    /// What it is about, if anything.
+    pub subject: Option<String>,
+}
+
+/// One log line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedLine {
+    /// When, in milliseconds since the Unix epoch.
+    pub at_ms: u64,
+    /// Its level.
+    pub level: String,
+    /// Its module.
+    pub target: String,
+    /// Its message and fields.
+    pub text: String,
+}
+
+/// Why a save could not be read.
+#[derive(Debug)]
+pub enum LoadError {
+    /// Missing, unreadable, not UTF-8, or larger than a save can be.
+    Read(PathBuf),
+    /// Not a save.
+    Parse(toml::de::Error),
+}
+// impl Display, Error
+
+/// A save of `reports` and the log in `ring`, with a new id.
+pub fn snapshot(reports: &[(&str, Inspection)], ring: Option<&LogRing>) -> Saved;
+
+/// Where saves go: `livspeil/debug` in the state directory.
+pub fn dir() -> Option<PathBuf>;
+
+/// Write `saved` into `dir` as `<id>.toml`, whole or not at all, then remove all but the newest [`KEEP`] saves there.
+pub fn write(dir: &Path, saved: &Saved) -> io::Result<PathBuf>;
+
+/// Read the save at `path`.
+pub fn load(path: &Path) -> Result<Saved, LoadError>;
+```
+
 ## `nested`
 
 Also re-exported here, not expanded (from another crate, or made by a macro):

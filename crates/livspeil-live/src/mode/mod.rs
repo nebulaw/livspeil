@@ -12,6 +12,7 @@
 //! callback and no facts gathered.
 
 mod debug;
+pub mod save;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -225,6 +226,9 @@ impl ModeView {
         };
         tracing::info!(mode = ?self.mode, "mode changed");
         self.modes.debug_changed(self.mode == Mode::Debug);
+        if self.mode == Mode::Live {
+            self.debug.closed(cx);
+        }
         if self.mode != Mode::Live {
             self.panels = true;
             // Facts at once, not a refresh period later.

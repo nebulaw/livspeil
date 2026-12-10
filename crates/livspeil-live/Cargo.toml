@@ -26,7 +26,9 @@ livspeil-ui-text = { path = "../livspeil-ui-text" }
 livspeil-ui-theme = { path = "../livspeil-ui-theme" }
 livspeil-ui-widgets = { path = "../livspeil-ui-widgets" }
 # The launcher's recents file.
-toml = { version = "1.2.2", default-features = false, features = ["std", "parse", "serde"] }
+serde = { version = "1", features = ["derive"] }
+toml = { version = "1.2.2", default-features = false, features = ["std", "parse", "display", "serde"] }
+uuid = { version = "1", features = ["v7"] }
 # Runtime diagnostics use structured tracing on every host platform.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 tracing = "0.1"
