@@ -29,7 +29,6 @@ toml = { version = "1.2.2", default-features = false, features = ["std", "parse"
 # Runtime diagnostics use structured tracing on every host platform.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 tracing = "0.1"
-serde_json = "1"
 
 # Nested Live (`livspeil wake --nested`) serves real Wayland clients
 # through the Floor, which is Linux only.

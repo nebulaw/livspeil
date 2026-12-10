@@ -50,8 +50,6 @@
 
 pub mod apps;
 pub mod client;
-mod debug;
-mod debug_view;
 mod frame;
 mod keys;
 pub mod launcher;
@@ -158,9 +156,6 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
     let live = app.new_model(live);
     let launcher = Launcher::new(app, env, live);
     let desktop = app.new_view(view::DesktopView::new(live, env.clone(), inset));
-    let debugger = app.new_view(debug_view::DebuggerView::new(live));
-    app.own(desktop.id(), debugger.id());
-    desktop.update(app, |d, _| d.set_debugger(debugger));
     // The widget root adds the overlay layer menus open in.
     let root = env.root(app, desktop);
     app.set_root(root);

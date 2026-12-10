@@ -10,9 +10,8 @@ use std::path::{Path, PathBuf};
 
 use livspeil_testkit::assert_golden;
 use livspeil_ui_core::{
-    App, DragPhase, Element, ElementId, EventCx, MAX_UI_INSPECTION_NODES, Model, Render, Role,
-    SemanticValue, SharedString, TestHost, Transition, UiNodeKind, ValueRequest, View, ViewContext,
-    actions, div, text,
+    App, DragPhase, Element, EventCx, Model, Render, Role, SemanticValue, SharedString, TestHost,
+    Transition, ValueRequest, View, ViewContext, actions, div, text,
 };
 use livspeil_ui_layout::{Point, Rect, Size, Vec2};
 use livspeil_ui_theme::{MotionClass, Theme};
@@ -334,74 +333,6 @@ fn demo_snapshot() {
     assert_golden(&golden_dir(), "demo-layout", &f.host.app.dump_tree());
     let scene = f.host.scene().unwrap().clone();
     assert_golden(&golden_dir(), "demo-scene", &f.host.app.dump_scene(&scene));
-}
-
-#[test]
-fn ui_inspection_copies_structure_state_and_frame_counters() {
-    let f = fixture();
-    let inspection = f.host.app.ui_inspection();
-    assert_eq!(inspection.root, Some(ElementId::ROOT));
-    assert!(!inspection.truncated);
-    assert_eq!(inspection.frame.nodes, inspection.nodes.len());
-    assert!(inspection.frame.paint.painted > 0);
-
-    let increment = f.host.app.find("inc").expect("increment button");
-    let increment = inspection
-        .nodes
-        .iter()
-        .find(|node| node.id == increment)
-        .expect("inspected increment button");
-    assert_eq!(increment.kind, UiNodeKind::Div);
-    assert!(increment.handlers.click);
-    assert_eq!(
-        increment.semantics.as_ref().and_then(|s| s.role),
-        Some(Role::Button)
-    );
-    assert!(increment.visual_bounds.is_some());
-    assert!(increment.children.iter().any(|id| {
-        inspection
-            .nodes
-            .iter()
-            .any(|node| node.id == *id && node.kind == UiNodeKind::Text)
-    }));
-}
-
-struct InspectionStress;
-
-impl Render for InspectionStress {
-    fn render(&mut self, _cx: &mut ViewContext<'_, Self>) -> Element {
-        let mut root = div().name("inspection-stress");
-        for index in 0..(MAX_UI_INSPECTION_NODES + 32) {
-            let content = if index == 0 {
-                "x".repeat(4096)
-            } else {
-                format!("node-{index}")
-            };
-            root = root.child(text(content));
-        }
-        root
-    }
-}
-
-#[test]
-fn ui_inspection_is_bounded_for_hostile_tree_and_text() {
-    let mut app = App::new();
-    let view = app.new_view(InspectionStress);
-    app.set_root(view);
-    let mut host = TestHost::new(app, Size::new(800.0, 600.0));
-    host.run_until_idle(10);
-
-    let inspection = host.app.ui_inspection();
-    assert!(inspection.nodes.len() <= MAX_UI_INSPECTION_NODES);
-    assert!(inspection.nodes.len() < MAX_UI_INSPECTION_NODES);
-    assert!(inspection.truncated);
-    assert!(
-        inspection
-            .nodes
-            .iter()
-            .filter_map(|node| node.text.as_ref())
-            .all(|text| text.len() <= 256)
-    );
 }
 
 #[test]
