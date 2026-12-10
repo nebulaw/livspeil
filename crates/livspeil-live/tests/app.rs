@@ -1883,6 +1883,13 @@ fn j54_debug_mode_shrinks_the_desktop_beside_its_panels_and_gives_it_back() {
         window,
         "the window keeps its place and size"
     );
+    // The side panel shows the desktop's inspection: the window is in it.
+    let tree = f.h.app.dump_tree();
+    let side = tree.find("debug-side").expect("the side panel");
+    assert!(
+        tree[side..].contains("\"Window 1\""),
+        "the window's row is in the side panel"
+    );
     // Leaving: the desktop grows back and the panels go once it has.
     f.key("shift-d");
     assert_eq!(f.seen(f.el("desktop")), whole);

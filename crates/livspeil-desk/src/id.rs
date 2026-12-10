@@ -34,6 +34,15 @@ macro_rules! handle {
             }
         }
 
+        impl $name {
+            /// One number for the handle (generation, then slot), stable
+            /// while it lives: how inspections name it.
+            #[must_use]
+            pub fn bits(self) -> u64 {
+                (u64::from(self.generation) << 32) | u64::from(self.index)
+            }
+        }
+
         impl fmt::Debug for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 write!(f, concat!($prefix, "{}v{}"), self.index, self.generation)

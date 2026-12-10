@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use livspeil_desk::{Surface, WindowState};
+use livspeil_inspect::{Inspect, Inspection};
 use livspeil_ui_core::{App, Element, Model, Render, Transition, View, ViewContext, div, text};
 use livspeil_ui_layout::{Rect, Size, Vec2};
 use livspeil_ui_theme::{Color, MotionClass, Theme};
@@ -32,8 +32,11 @@ pub const DEBUG_SIDE: f32 = 380.0;
 const MIN_SCALE: f32 = 0.25;
 /// How often open panels read their facts again, in seconds.
 const REFRESH: f32 = 0.25;
-/// Rows listed per section, so a desktop with many windows stays bounded.
-const MAX_ROWS: usize = 32;
+/// Rows drawn per inspection; the rest are counted (scrolling comes with
+/// the inspector tabs, A28).
+const MAX_ROWS: usize = 120;
+/// Indent per level of an inspection.
+const INDENT: f32 = 12.0;
 
 /// Which mode the desktop is in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -86,49 +89,29 @@ pub fn stage(mode: Mode, viewport: Size) -> Stage {
     }
 }
 
-/// One fact a host knows, shown in the Debug panel.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Fact {
-    /// What it is.
-    pub label: &'static str,
-    /// Its value now.
-    pub value: String,
-}
-
-/// Facts a host owns (the Wayland server's pictures, the output) that the
-/// Debug panel shows. Called only while the panel is open.
-pub trait HostFacts {
-    /// Add the facts as they are now.
-    fn facts(&self, out: &mut Vec<Fact>);
-}
-
-/// The mode view's handle for hosts: where they leave their facts.
+/// The mode view's handle for hosts: what they report to the Debug mode
+/// (the Wayland server's pictures), asked only while it is open.
 #[derive(Clone, Default)]
 pub struct Modes {
-    host: Rc<RefCell<Option<Rc<dyn HostFacts>>>>,
+    host: Rc<RefCell<Option<Rc<dyn Inspect>>>>,
 }
 
 impl std::fmt::Debug for Modes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Modes")
-            .field("host_facts", &self.host.borrow().is_some())
+            .field("host", &self.host.borrow().is_some())
             .finish()
     }
 }
 
 impl Modes {
-    /// Show `facts` in the Debug panel from now on.
-    pub fn set_host_facts(&self, facts: Rc<dyn HostFacts>) {
-        *self.host.borrow_mut() = Some(facts);
+    /// Report `host` in the Debug mode from now on.
+    pub fn set_host(&self, host: Rc<dyn Inspect>) {
+        *self.host.borrow_mut() = Some(host);
     }
 
-    fn host_facts(&self) -> Vec<Fact> {
-        let mut out = Vec::new();
-        if let Some(host) = self.host.borrow().as_ref() {
-            host.facts(&mut out);
-        }
-        out.truncate(MAX_ROWS);
-        out
+    fn host(&self) -> Option<Inspection> {
+        self.host.borrow().as_ref().map(|h| Inspection::of(&**h))
     }
 }
 
@@ -224,12 +207,13 @@ impl Render for ModeView {
             let theme = cx.theme().clone();
             let open = stage(Mode::Debug, viewport);
             let live = self.live.read(cx);
-            let host = self.modes.host_facts();
+            let desktop = Inspection::of(live.desktop());
+            let host = self.modes.host();
             if let Some(top) = open.top {
                 root = root.child(top_panel(top, live, viewport, cx.scale_factor(), &theme));
             }
             if let Some(side) = open.side {
-                root = root.child(side_panel(side, live, &host, &theme));
+                root = root.child(side_panel(side, &desktop, host.as_ref(), &theme));
             }
         }
         root.child(
@@ -281,27 +265,26 @@ fn top_panel(rect: Rect, live: &Live, viewport: Size, scale: f32, theme: &Theme)
         )
 }
 
-fn side_panel(rect: Rect, live: &Live, host: &[Fact], theme: &Theme) -> Element {
-    let desktop = live.desktop();
-    let focus = desktop.focus();
-    let windows = desktop
-        .stack()
-        .take(MAX_ROWS)
-        .map(|s| window_row(s, Some(s.id()) == focus, theme));
+fn side_panel(
+    rect: Rect,
+    desktop: &Inspection,
+    host: Option<&Inspection>,
+    theme: &Theme,
+) -> Element {
     let mut panel = div()
         .key("debug-side")
         .name("debug-side")
         .absolute(rect)
         .flex_col()
-        .gap(6.0)
+        .gap(2.0)
         .p(16.0)
         .clip()
-        .child(heading("Windows", theme))
-        .children(windows);
-    if !host.is_empty() {
+        .child(heading("Desktop", theme))
+        .children(rows(desktop, theme));
+    if let Some(host) = host {
         panel = panel
             .child(heading("Pictures", theme))
-            .children(host.iter().map(|f| fact_row(f.label, &f.value, theme)));
+            .children(rows(host, theme));
     }
     panel
 }
@@ -313,64 +296,40 @@ fn heading(title: &'static str, theme: &Theme) -> Element {
         .text_color(theme.colors().text_tertiary)
 }
 
-fn window_row(surface: &Surface, focused: bool, theme: &Theme) -> Element {
+/// An inspection's rows, indented by depth, at most [`MAX_ROWS`] drawn.
+fn rows<'a>(inspection: &'a Inspection, theme: &'a Theme) -> impl Iterator<Item = Element> + 'a {
     let colors = theme.colors();
-    let r = surface.rect();
-    let state = match surface.state() {
-        _ if surface.is_fullscreen() => "fullscreen",
-        WindowState::Tiled => "tiled",
-        WindowState::Floating => "floating",
-        _ => "filled",
-    };
-    let name = if surface.app_id().is_empty() {
-        surface.title()
-    } else {
-        surface.app_id()
-    };
-    let detail = format!(
-        "{:?}  {:.0},{:.0} {:.0}x{:.0}  {state}",
-        surface.id(),
-        r.x,
-        r.y,
-        r.width,
-        r.height
-    );
-    div()
-        .flex_col()
-        .child(
-            text(name.to_owned())
-                .font_size(13.0)
-                .text_color(if focused {
-                    colors.text_primary
-                } else {
+    let cut = inspection.cut() + inspection.rows().len().saturating_sub(MAX_ROWS);
+    inspection
+        .rows()
+        .iter()
+        .take(MAX_ROWS)
+        .map(move |row| {
+            let label = text(row.label.clone())
+                .font_size(12.0)
+                .text_color(if row.depth == 0 || row.subject.is_some() {
                     colors.text_secondary
+                } else {
+                    colors.text_tertiary
                 })
-                .truncate(),
-        )
-        .child(
-            text(detail)
+                .truncate();
+            div()
+                .flex_row()
+                .gap(12.0)
+                .child(div().w(f32::from(row.depth) * INDENT))
+                .child(label.grow())
+                .child(
+                    text(row.value.clone())
+                        .font_size(12.0)
+                        .text_color(colors.text_secondary)
+                        .truncate(),
+                )
+        })
+        .chain((cut > 0).then(|| {
+            text(format!("{cut} more rows not shown"))
                 .font_size(12.0)
                 .text_color(colors.text_tertiary)
-                .truncate(),
-        )
-}
-
-fn fact_row(label: &'static str, value: &str, theme: &Theme) -> Element {
-    let colors = theme.colors();
-    div()
-        .flex_row()
-        .gap(12.0)
-        .child(
-            text(label)
-                .font_size(12.0)
-                .text_color(colors.text_tertiary)
-                .grow(),
-        )
-        .child(
-            text(value.to_owned())
-                .font_size(12.0)
-                .text_color(colors.text_secondary),
-        )
+        }))
 }
 
 #[cfg(test)]

@@ -371,7 +371,7 @@ impl Desktop {
     /// Where each tile of the workspace at `index` is laid out, the tiles of filled windows included (none for a position past the last or a workspace that does not tile).
     pub fn tiles_on(&self, index: usize) -> Vec<(SurfaceId, Rect)>;
 }
-// impl Debug
+// impl Debug, Inspect
 
 /// A refused command or request.
 #[derive(Clone, Debug, PartialEq, Eq)]
