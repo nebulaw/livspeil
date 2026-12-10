@@ -14,6 +14,8 @@ use std::collections::{BTreeSet, VecDeque};
 use std::time::Instant;
 
 use livspeil_desk::{ClientId, Desktop, Rect, SurfaceId, WindowState};
+use livspeil_ui_core::{Damage, PaintCmd, Scene};
+use livspeil_ui_layout::{Rect as UiRect, Transform2D};
 
 use crate::live::{Overlay, OverlayLayer};
 
@@ -207,14 +209,26 @@ pub(crate) struct PartEvidence {
     pub(crate) crop: (u32, u32, u32, u32),
     pub(crate) opaque: bool,
     pub(crate) changed: Option<(u32, u32, u32, u32)>,
+    pub(crate) uv: Option<UvRect>,
     pub(crate) alpha_visible_per_mille: Option<u16>,
     pub(crate) sampled_pixels: u32,
+}
+
+/// A normalized source rectangle in thousandths of the source texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct UvRect {
+    pub(crate) left: u16,
+    pub(crate) top: u16,
+    pub(crate) right: u16,
+    pub(crate) bottom: u16,
 }
 
 /// Host-side evidence for one Live surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SurfaceEvidence {
     pub(crate) target: Target,
+    /// The host/Floor window identity used by UI-core surface commands.
+    pub(crate) host_id: u64,
     pub(crate) source: SourceKind,
     pub(crate) generation: Option<u64>,
     pub(crate) logical_size: Option<(u32, u32)>,
@@ -237,6 +251,55 @@ pub(crate) struct DamageSnapshot {
     pub(crate) rects: Vec<(i32, i32, u32, u32)>,
 }
 
+/// A fixed-point rectangle captured at the final UI scene boundary.
+/// Coordinates are thousandths of a logical pixel; using integers keeps a
+/// frozen snapshot comparable and export-safe without retaining renderer
+/// geometry or making `f32` part of the diagnostic equality contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TraceRect {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+/// The effective transform that reached one external picture in the scene.
+/// Every component is scaled by 1000.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TraceTransform {
+    pub(crate) a: i32,
+    pub(crate) b: i32,
+    pub(crate) c: i32,
+    pub(crate) d: i32,
+    pub(crate) e: i32,
+    pub(crate) f: i32,
+}
+
+/// Whether the selected scene surface intersected the damage drawn for the
+/// last output frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DamageState {
+    /// The output buffer had to be redrawn in full.
+    Full,
+    /// The surface's visible scene bounds intersected output damage.
+    Intersected,
+    /// The surface was present but its visible bounds were not damaged.
+    Unchanged,
+}
+
+/// Final scene evidence for one external picture command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SceneEvidence {
+    /// The host/Floor window identity used by UI-core surface commands.
+    pub(crate) host_id: u64,
+    pub(crate) command: u32,
+    pub(crate) opacity_per_mille: u16,
+    pub(crate) transform: TraceTransform,
+    pub(crate) bounds: TraceRect,
+    pub(crate) clip: Option<TraceRect>,
+    pub(crate) damage: DamageState,
+}
+
 /// Bounded host/Floor telemetry joined to the Live snapshot.
 ///
 /// The values are facts collected at the host boundary.  They are copied into
@@ -246,6 +309,8 @@ pub(crate) struct DamageSnapshot {
 pub(crate) struct HostSnapshot {
     pub(crate) backend: String,
     pub(crate) attached: bool,
+    /// Whether the open debugger requested final-scene tracing.
+    pub(crate) capture_scene_evidence: bool,
     /// Whether the open debugger requested bounded source pixel probes.
     ///
     /// This control bit travels beside the value-only host snapshot so the
@@ -269,6 +334,7 @@ pub(crate) struct HostSnapshot {
     pub(crate) resident_texture_bytes: u64,
     pub(crate) peak_resident_texture_bytes: u64,
     pub(crate) last_damage: Option<DamageSnapshot>,
+    pub(crate) scene: Vec<SceneEvidence>,
     pub(crate) presentation_attached: bool,
     pub(crate) output_frames_submitted: u64,
     pub(crate) output_frames_shown: u64,
@@ -506,6 +572,155 @@ pub(crate) fn snapshot(
     }
 }
 
+/// Trace the final transform, opacity, clip and damage state of external
+/// picture commands in a renderer-agnostic scene.
+///
+/// This intentionally mirrors the state walk in `ui-core`'s damage tracker:
+/// the debugger must report the same effective scene geometry that determines
+/// repaint bounds, rather than reconstructing it from Live's logical window
+/// rectangles. The result is bounded by the same layer cap as the scene
+/// snapshot and contains no element tree or renderer resource.
+#[must_use]
+pub(crate) fn trace_scene(scene: &Scene, damage: &Damage) -> Vec<SceneEvidence> {
+    #[derive(Clone, Copy)]
+    struct State {
+        transform: Transform2D,
+        opacity: f32,
+        clip: Option<UiRect>,
+    }
+
+    const CAPACITY: usize = LAYER_CAPACITY;
+    const STACK_CAPACITY: usize = LAYER_CAPACITY;
+    let mut state = State {
+        transform: Transform2D::IDENTITY,
+        opacity: 1.0,
+        clip: None,
+    };
+    let mut transforms = Vec::with_capacity(STACK_CAPACITY);
+    let mut opacities = Vec::with_capacity(STACK_CAPACITY);
+    let mut clips = Vec::with_capacity(STACK_CAPACITY);
+    let mut evidence = Vec::with_capacity(CAPACITY);
+
+    for (command, item) in scene.commands.iter().enumerate() {
+        if evidence.len() == CAPACITY {
+            break;
+        }
+        match item {
+            PaintCmd::PushTransform(transform) => {
+                if transforms.len() == STACK_CAPACITY {
+                    break;
+                }
+                transforms.push(state.transform);
+                state.transform = transform.then(state.transform);
+            }
+            PaintCmd::PopTransform => {
+                state.transform = transforms.pop().unwrap_or(Transform2D::IDENTITY);
+            }
+            PaintCmd::PushOpacity(opacity) => {
+                if opacities.len() == STACK_CAPACITY {
+                    break;
+                }
+                opacities.push(state.opacity);
+                state.opacity *= opacity;
+            }
+            PaintCmd::PopOpacity => {
+                state.opacity = opacities.pop().unwrap_or(1.0);
+            }
+            PaintCmd::PushClip { rect, .. } => {
+                if clips.len() == STACK_CAPACITY {
+                    break;
+                }
+                clips.push(state.clip);
+                let transformed = state.transform.apply_rect(rect);
+                state.clip = Some(match state.clip {
+                    Some(clip) => clip.intersection(&transformed).unwrap_or(UiRect::ZERO),
+                    None => transformed,
+                });
+            }
+            PaintCmd::PopClip => {
+                state.clip = clips.pop().unwrap_or(None);
+            }
+            PaintCmd::Surface(surface) => {
+                let transformed = state.transform.apply_rect(&surface.rect);
+                let visible = state
+                    .clip
+                    .map_or(Some(transformed), |clip| clip.intersection(&transformed));
+                evidence.push(SceneEvidence {
+                    host_id: surface.surface.0,
+                    command: u32::try_from(command).unwrap_or(u32::MAX),
+                    opacity_per_mille: opacity_per_mille(state.opacity),
+                    transform: trace_transform(state.transform),
+                    bounds: trace_rect(visible.unwrap_or(UiRect::ZERO)),
+                    clip: state.clip.map(trace_rect),
+                    damage: damage_state(visible, damage),
+                });
+            }
+            PaintCmd::Quad(_) | PaintCmd::Text(_) | PaintCmd::Icon(_) | PaintCmd::Wire(_) => {}
+        }
+    }
+    evidence
+}
+
+fn damage_state(bounds: Option<UiRect>, damage: &Damage) -> DamageState {
+    match damage {
+        Damage::Full => DamageState::Full,
+        Damage::Rects(rects) if rects.is_empty() => DamageState::Unchanged,
+        Damage::Rects(rects) => {
+            if bounds.is_some_and(|bounds| rects.iter().any(|rect| rect.intersects(&bounds))) {
+                DamageState::Intersected
+            } else {
+                DamageState::Unchanged
+            }
+        }
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn scaled_i32(value: f32) -> i32 {
+    if !value.is_finite() {
+        return 0;
+    }
+    (value * 1000.0)
+        .round()
+        .clamp(i32::MIN as f32, i32::MAX as f32) as i32
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn scaled_u32(value: f32) -> u32 {
+    if !value.is_finite() || value <= 0.0 {
+        return 0;
+    }
+    (value * 1000.0).round().min(u32::MAX as f32) as u32
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn opacity_per_mille(opacity: f32) -> u16 {
+    if !opacity.is_finite() || opacity <= 0.0 {
+        return 0;
+    }
+    (opacity.clamp(0.0, 1.0) * 1000.0).round() as u16
+}
+
+fn trace_rect(rect: UiRect) -> TraceRect {
+    TraceRect {
+        x: scaled_i32(rect.x),
+        y: scaled_i32(rect.y),
+        width: scaled_u32(rect.width),
+        height: scaled_u32(rect.height),
+    }
+}
+
+fn trace_transform(transform: Transform2D) -> TraceTransform {
+    TraceTransform {
+        a: scaled_i32(transform.a),
+        b: scaled_i32(transform.b),
+        c: scaled_i32(transform.c),
+        d: scaled_i32(transform.d),
+        e: scaled_i32(transform.e),
+        f: scaled_i32(transform.f),
+    }
+}
+
 /// Human-readable state for the forensic trace.
 pub(crate) fn state_name(state: WindowState) -> &'static str {
     match state {
@@ -563,6 +778,69 @@ mod tests {
     }
 
     #[test]
+    fn scene_trace_reports_effective_state_and_damage_attribution() {
+        use livspeil_ui_core::{ElementId, PaintCmd, SurfaceId, SurfaceRun};
+        use livspeil_ui_layout::{Corners, Rect as UiRect, Vec2};
+        use livspeil_ui_theme::Color;
+
+        let scene = Scene {
+            commands: vec![
+                PaintCmd::PushTransform(Transform2D::translate(Vec2::new(5.0, 7.0))),
+                PaintCmd::PushOpacity(0.5),
+                PaintCmd::PushClip {
+                    rect: UiRect::new(0.0, 0.0, 100.0, 100.0),
+                    radii: Corners::default(),
+                },
+                PaintCmd::Surface(SurfaceRun {
+                    element: ElementId::ROOT,
+                    rect: UiRect::new(10.0, 12.0, 30.0, 20.0),
+                    radii: Corners::default(),
+                    surface: SurfaceId(9),
+                    placeholder: Color::TRANSPARENT,
+                }),
+                PaintCmd::PopClip,
+                PaintCmd::PopOpacity,
+                PaintCmd::PopTransform,
+            ],
+        };
+        let damage = Damage::Rects(vec![UiRect::new(14.0, 18.0, 2.0, 2.0)]);
+
+        let evidence = trace_scene(&scene, &damage);
+        let evidence = evidence.first().expect("surface evidence");
+        assert_eq!(evidence.host_id, 9);
+        assert_eq!(evidence.opacity_per_mille, 500);
+        assert_eq!(evidence.bounds.x, 15_000);
+        assert_eq!(evidence.bounds.y, 19_000);
+        assert_eq!(evidence.bounds.width, 30_000);
+        assert_eq!(evidence.bounds.height, 20_000);
+        assert_eq!(evidence.transform.e, 5_000);
+        assert_eq!(evidence.transform.f, 7_000);
+        assert_eq!(evidence.damage, DamageState::Intersected);
+    }
+
+    #[test]
+    fn scene_trace_is_bounded_by_the_layer_capacity() {
+        use livspeil_ui_core::{ElementId, PaintCmd, SurfaceId, SurfaceRun};
+        use livspeil_ui_layout::{Corners, Rect as UiRect};
+        use livspeil_ui_theme::Color;
+
+        let commands = (0..(LAYER_CAPACITY + 32))
+            .map(|id| {
+                PaintCmd::Surface(SurfaceRun {
+                    element: ElementId::ROOT,
+                    rect: UiRect::new(0.0, 0.0, 10.0, 10.0),
+                    radii: Corners::default(),
+                    surface: SurfaceId(u64::try_from(id).unwrap_or(u64::MAX)),
+                    placeholder: Color::TRANSPARENT,
+                })
+            })
+            .collect();
+        let scene = Scene { commands };
+
+        assert_eq!(trace_scene(&scene, &Damage::Full).len(), LAYER_CAPACITY);
+    }
+
+    #[test]
     fn visual_only_overlays_are_not_marked_as_input_targets() {
         let mut live = Live::new(Rect::new(0.0, 0.0, 800.0, 600.0));
         let client = live
@@ -603,14 +881,27 @@ mod tests {
         assert!(host.attached);
         assert!(!host.capture_pixel_samples);
 
-        live.set_debug_capture_pixels(true);
+        live.set_debug_capture(true);
+        assert!(
+            live.debug_snapshot()
+                .host
+                .expect("host snapshot")
+                .capture_scene_evidence
+        );
         assert!(
             live.debug_snapshot()
                 .host
                 .expect("host snapshot")
                 .capture_pixel_samples
         );
-        live.set_debug_capture_pixels(false);
+        live.set_debug_capture(false);
+        assert!(
+            !live
+                .debug_snapshot()
+                .host
+                .expect("host snapshot")
+                .capture_scene_evidence
+        );
         assert!(
             !live
                 .debug_snapshot()

@@ -262,12 +262,18 @@ impl Live {
         self.host_diagnostics = Some(diagnostics);
     }
 
-    /// Enable or disable the bounded source probes used by the open forensic
-    /// trace. The default is off: the debugger remains mounted and cheap,
-    /// while the host renderer does no pixel sampling unless requested.
-    pub(crate) fn set_debug_capture_pixels(&mut self, enabled: bool) {
+    /// Enable or disable the bounded evidence collection used by the open
+    /// forensic trace. The default is off: the debugger remains mounted and
+    /// cheap, while the host renderer does no scene tracing or pixel sampling
+    /// unless requested.
+    pub(crate) fn set_debug_capture(&mut self, enabled: bool) {
         if let Some(diagnostics) = &self.host_diagnostics {
-            diagnostics.borrow_mut().capture_pixel_samples = enabled;
+            let mut diagnostics = diagnostics.borrow_mut();
+            diagnostics.capture_scene_evidence = enabled;
+            diagnostics.capture_pixel_samples = enabled;
+            if !enabled {
+                diagnostics.scene.clear();
+            }
         }
     }
 

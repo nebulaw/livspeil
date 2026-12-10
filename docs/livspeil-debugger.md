@@ -42,20 +42,24 @@ The first production surface provides:
   first adapter while structured UI inspection is being added.
 - a value-only `Floor/Pictures` host adapter with bounded window evidence:
   source kind, generation, pending/showing state, logical and rendered sizes,
-  crop, opacity, per-part alpha/content samples, composition path,
+  crop, normalized source UV, opacity, per-part alpha/content samples,
+  composition path,
   import/refusal state, withheld reasons, resident texture storage and scanout
   holds;
 - session output evidence for submitted, shown, pending and discarded frames,
   direct scanout count, missed vblank observations and the last physical
-  damage set (bounded to 64 rectangles).
+  damage set (bounded to 64 rectangles), plus each external picture's
+  effective scene transform, opacity, clip, bounds and logical damage
+  attribution.
 
 The system trace reports missing host data as `waiting` rather than inventing
-healthy values. Floor source, bounded pixel-alpha samples, composition and
-session damage evidence are now connected through the adapter. Pixel probes
-are enabled only while the forensic trace is open; the normal render path
-retains source metadata without sampling pixels. DMA-BUF alpha is reported
-from its protocol opacity metadata; the debugger never performs unsafe
-readback of foreign GPU memory.
+healthy values. Floor source/UV, bounded pixel-alpha samples, composition,
+final scene state and session damage evidence are now connected through the
+adapter. Scene tracing and pixel probes are enabled only while the forensic
+trace is open; the normal render path retains source metadata without scene
+analysis or pixel sampling. DMA-BUF alpha is reported from its protocol
+opacity metadata; the debugger never performs unsafe readback of foreign GPU
+memory.
 
 ## Architecture
 
@@ -90,24 +94,28 @@ The forensic view is designed around the observed failure:
 ```text
 popup lifecycle / input region
         → Live scene placement
-        → source pixels and alpha sample
-        → surface composition / crop / opacity
-        → host render / damage
+        → source pixels, alpha sample and normalized UV
+        → surface composition / crop
+        → final scene transform / clip / opacity
+        → host render / per-layer damage
         → presented output
 ```
 
-The connected adapter now populates source selection, generation, crop,
-logical/rendered geometry, per-part opacity/alpha evidence, composition
-counters, physical damage and session output identity. A popup that accepts
+The connected adapter now populates source selection, generation, crop and
+normalized UV, logical/rendered geometry, per-part opacity/alpha evidence,
+composition counters, final scene transform/clip/opacity, logical damage
+attribution, physical damage and session output identity. A popup that accepts
 hover and clicks but has no visible pixels can therefore distinguish a pending
-frame, stale geometry, transparent source, refused import, composition
-failure, withheld source, absent damage or missing physical presentation.
+frame, stale geometry, transparent source, wrong UV, refused import,
+composition failure, withheld source, absent damage or missing physical
+presentation.
 
 ## Invariants
 
 The debugger must preserve these properties as it grows:
 
-1. Disabled mode has no per-frame pixel sampling and no unbounded allocation.
+1. Disabled mode has no per-frame scene tracing or pixel sampling and no
+   unbounded allocation.
 2. A snapshot is immutable after publication and is safe to freeze or export.
 3. Debug UI cannot mutate client protocol state by selecting or inspecting it.
 4. The debugger's own nodes are marked and excluded from scene accounting.
@@ -120,9 +128,10 @@ The debugger must preserve these properties as it grows:
 
 ## Next implementation slices
 
-1. Add effective scene opacity/UV and per-layer damage attribution to the
-   selected-surface evidence; source alpha and physical damage are now present,
-   but their exact merge into a final layer still needs explicit attribution.
+1. Add occlusion/coverage attribution between stacked scene items and map
+   logical layer damage to the physical rectangles submitted to the session;
+   the current slice reports each picture's transformed bounds and logical
+   damage intersection.
 2. Replace the textual UI tab with a structured `ui-core` inspection snapshot:
    element IDs, tree parentage, bounds, layer properties, semantics,
    hit-test path, focus and paint statistics.
