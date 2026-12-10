@@ -521,6 +521,8 @@ pub struct Pictures {
     /// Per-window composition warning counts. Warnings use exponential
     /// backoff so a broken client cannot turn one bad frame into a log flood.
     composition_warning_counts: HashMap<WindowId, u32>,
+    /// The parts of each window's last traced composition (debug log).
+    traced_parts: HashMap<WindowId, Vec<SurfacePartId>>,
     /// Windows asked to send their parts again because a `Keep` named a
     /// part Live does not hold; one request in flight per window.
     resend_pending: HashSet<WindowId>,
@@ -570,6 +572,7 @@ impl Pictures {
             rendered_sizes: HashMap::new(),
             rendered_layouts: HashMap::new(),
             composition_warning_counts: HashMap::new(),
+            traced_parts: HashMap::new(),
             resend_pending: HashSet::new(),
         }
     }
@@ -716,6 +719,7 @@ impl Pictures {
             self.rendered_sizes.remove(&w);
             self.rendered_layouts.remove(&w);
             self.composition_warning_counts.remove(&w);
+            self.traced_parts.remove(&w);
             self.resend_pending.remove(&w);
             let shown = self.store.borrow_mut().showing.remove(&w);
             if let Some((id, commit)) = shown {
