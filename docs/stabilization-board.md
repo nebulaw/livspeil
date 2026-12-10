@@ -564,8 +564,9 @@ The run that closes V02, V05 and V06 records, from the session log:
    Minecraft (S02).
 
 The hand-off also reported that the serialized workspace test phase of the
-gate stalled once in Codex's environment (Clippy had passed). V04 records
-the re-run.
+gate stalled once in Codex's environment (Clippy had passed). Re-run on
+December 11 at `22b8a13` (code as of `ca0f431`): `make check` passed, 1,797
+tests, no stall.
 
 ## Architecture direction and implementation order
 
