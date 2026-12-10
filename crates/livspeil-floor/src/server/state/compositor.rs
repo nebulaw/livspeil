@@ -188,10 +188,35 @@ impl CompositorHandler for ServerState {
     }
 
     fn commit(&mut self, surface: &WlSurface) {
-        if self.cut_off(surface) {
-            // A protocol error in this commit (Smithay applies it all the
-            // same): nothing of it is shown.
+        if self.commit_refused(surface) {
             return;
+        }
+        self.popup_manager.commit(surface);
+        let Some(root) = self.commit_root(surface) else {
+            return;
+        };
+        let Some(index) = self.index_of(&root) else {
+            self.commit_without_window(surface, &root);
+            return;
+        };
+        if surface == &root && !self.layer_ready(index, &root) {
+            return;
+        }
+        if surface == &root {
+            self.commit_window_root(index, &root);
+        } else {
+            self.commit_child(index, surface);
+        }
+    }
+}
+
+impl ServerState {
+    /// Whether nothing of this commit is shown: the client was cut off by a
+    /// protocol error in it (Smithay applies it all the same), or it asks
+    /// for a buffer transform, which is refused with a protocol error.
+    fn commit_refused(&mut self, surface: &WlSurface) -> bool {
+        if self.cut_off(surface) {
+            return true;
         }
         let transform = with_states(surface, |states| {
             states
@@ -205,14 +230,17 @@ impl CompositorHandler for ServerState {
                 wl_surface::Error::InvalidTransform,
                 "buffer transforms are not supported",
             );
-            return;
+            return true;
         }
-        self.popup_manager.commit(surface);
-        // XDG popups are shell children, not compositor-tree children. Use
-        // the server-owned popup registry to associate their commits with
-        // the parent toplevel before falling back to Smithay's subsurface
-        // root traversal.
-        let root = match self
+        false
+    }
+
+    /// The root surface of the window `surface` belongs to. XDG popups are
+    /// shell children, not compositor-tree children: the server's popup
+    /// registry finds their toplevel before Smithay's subsurface parent
+    /// chain is followed. A chain past the work limit is a protocol error.
+    fn commit_root(&self, surface: &WlSurface) -> Option<WlSurface> {
+        let popup_root = self
             .windows
             .iter()
             .find(|window| {
@@ -221,82 +249,97 @@ impl CompositorHandler for ServerState {
                     .iter()
                     .any(|popup| popup.surface.wl_surface() == surface)
             })
-            .and_then(|window| window.surface.clone())
-        {
-            Some(root) => root,
-            None => match root_of(surface) {
-                Some(root) => root,
-                None => {
-                    tracing::warn!(
-                        limit = MAX_SURFACE_TREE_NODES,
-                        "floor: rejecting surface request with an over-deep parent chain"
-                    );
-                    surface.post_error(
-                        wl_surface::Error::InvalidSize,
-                        "surface tree exceeds the compositor work limit",
-                    );
-                    return;
-                }
-            },
-        };
-        let Some(index) = self.index_of(&root) else {
-            Self::release_children(&root);
-            // An X11 window's surface not associated yet keeps its buffer.
-            if surface == &root && self.keep_unpaired(&root) {
-                return;
-            }
-            // A popup or a surface with no role: its picture is not shown.
-            signal(with_states(&root, release_of));
-            if let (Some(BufferAssignment::NewBuffer(buffer)), _) = take_commit(&root) {
-                buffer.release();
-            }
+            .and_then(|window| window.surface.clone());
+        if popup_root.is_some() {
+            return popup_root;
+        }
+        let root = root_of(surface);
+        if root.is_none() {
+            tracing::warn!(
+                limit = MAX_SURFACE_TREE_NODES,
+                "floor: rejecting surface request with an over-deep parent chain"
+            );
+            surface.post_error(
+                wl_surface::Error::InvalidSize,
+                "surface tree exceeds the compositor work limit",
+            );
+        }
+        root
+    }
+
+    /// A commit to a surface tree that is no window (yet): its buffers go
+    /// back, except an X11 window's surface not paired yet, which keeps its
+    /// buffer for when it is.
+    fn commit_without_window(&mut self, surface: &WlSurface, root: &WlSurface) {
+        Self::release_children(root);
+        if surface == root && self.keep_unpaired(root) {
             return;
+        }
+        // A popup or a surface with no role: its picture is not shown.
+        signal(with_states(root, release_of));
+        if let (Some(BufferAssignment::NewBuffer(buffer)), _) = take_commit(root) {
+            buffer.release();
+        }
+    }
+
+    /// Whether a root commit of window `index` may be shown: a layer
+    /// surface waits for its first configure and its ack, and its commit
+    /// arranges the layers again.
+    fn layer_ready(&mut self, index: usize, root: &WlSurface) -> bool {
+        if self.windows[index].layer.is_none() {
+            return true;
+        }
+        let layer = match &self.windows[index].shell {
+            Shell::Layer(layer) => layer.clone(),
+            Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => {
+                return false;
+            }
         };
-        if self.windows[index].layer.is_some() && surface == &root {
-            let layer = match &self.windows[index].shell {
-                Shell::Layer(layer) => layer.clone(),
-                Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => {
-                    return;
-                }
-            };
-            if !Self::layer_initial_configure_sent(&root) {
-                self.arrange_layers();
-                return;
-            }
-            if !Self::layer_configured(&root) {
-                layer.ensure_configured();
-                return;
-            }
+        if !Self::layer_initial_configure_sent(root) {
             self.arrange_layers();
+            return false;
         }
-        if surface != &root {
-            if surface_parent_chain_exceeds_depth(surface) {
-                tracing::warn!(
-                    limit = MAX_SURFACE_TREE_DEPTH,
-                    "floor: rejecting surface commit with an over-deep parent chain"
-                );
-                // wl_surface has no dedicated tree-depth error. InvalidSize
-                // is the closest standard resource-state error and, more
-                // importantly, terminates the untrusted client before
-                // Smithay's recursive effective-sync helper is entered.
-                surface.post_error(
-                    wl_surface::Error::InvalidSize,
-                    "surface tree exceeds the compositor depth limit",
-                );
-                return;
-            }
-            if is_sync_subsurface(surface) {
-                return;
-            }
-            self.set_popup_mapped(surface, true);
-            self.collect_child(index, surface);
-            // A desynchronized subsurface becomes visible on its own
-            // commit. Publish a complete tree snapshot even when the root
-            // surface is idle; otherwise the child update is stranded until
-            // an unrelated parent commit.
-            self.pending_surface_frames.insert(self.windows[index].id);
+        if !Self::layer_configured(root) {
+            layer.ensure_configured();
+            return false;
+        }
+        self.arrange_layers();
+        true
+    }
+
+    /// A commit to a subsurface or popup of window `index`. A synchronized
+    /// subsurface waits for its parent's commit; a desynchronized one, or a
+    /// popup, is shown on its own commit: a tree frame is published even
+    /// when the root is idle, or the child's update would wait for an
+    /// unrelated parent commit.
+    fn commit_child(&mut self, index: usize, surface: &WlSurface) {
+        if surface_parent_chain_exceeds_depth(surface) {
+            tracing::warn!(
+                limit = MAX_SURFACE_TREE_DEPTH,
+                "floor: rejecting surface commit with an over-deep parent chain"
+            );
+            // wl_surface has no dedicated tree-depth error. InvalidSize is
+            // the closest standard resource-state error and, more
+            // importantly, terminates the untrusted client before Smithay's
+            // recursive effective-sync helper is entered.
+            surface.post_error(
+                wl_surface::Error::InvalidSize,
+                "surface tree exceeds the compositor depth limit",
+            );
             return;
         }
+        if is_sync_subsurface(surface) {
+            return;
+        }
+        self.set_popup_mapped(surface, true);
+        self.collect_child(index, surface);
+        self.pending_surface_frames.insert(self.windows[index].id);
+    }
+
+    /// A commit to window `index`'s root surface: the synchronized children
+    /// it applies, the first configure and a configure it acknowledges, and
+    /// its own content.
+    fn commit_window_root(&mut self, index: usize, root: &WlSurface) {
         let children: Vec<WlSurface> = self
             .surfaces
             .values()
@@ -330,13 +373,12 @@ impl CompositorHandler for ServerState {
                 self.send_configure(index);
             }
         }
-        let (assignment, damage) = take_commit(&root);
-        // A callback-only commit has no new content for the legacy path to
-        // carry. Publish a keep-only control frame so Live can return the
-        // callback on its next render, while a first buffer commit continues
-        // through the normal picture/Buffer path.
+        let (assignment, damage) = take_commit(root);
+        // A callback-only commit has no new content: a keep-only frame
+        // carries its callbacks, while a first buffer commit continues
+        // through the picture or GPU buffer path.
         let callback_only = assignment.is_none()
-            && with_states(&root, |states| {
+            && with_states(root, |states| {
                 let mut attributes = states.cached_state.get::<SurfaceAttributes>();
                 !attributes.current().frame_callbacks.is_empty()
             });
@@ -345,8 +387,8 @@ impl CompositorHandler for ServerState {
         }
         // Kept with a GPU buffer Live was sent; any other is signalled
         // at once (the buffer is read or let go now).
-        let release = with_states(&root, release_of);
-        self.apply(index, &root, assignment, damage, release);
+        let release = with_states(root, release_of);
+        self.apply(index, root, assignment, damage, release);
         if self.windows[index].mapped && matches!(self.windows[index].shell, Shell::DndIcon(_)) {
             self.tell_dnd_icon(index, (1, 1));
         }
