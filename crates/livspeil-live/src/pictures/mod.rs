@@ -155,6 +155,11 @@ pub struct Store {
     ready_gate: Option<LaunchGate>,
     /// What went through, to read ([`Store::counts`]); the releases are
     /// shared with GPU callbacks.
+    /// Each window's last tree frame taken to be composed, in drawing
+    /// order: where each part was placed and its layout (the Debug mode's
+    /// report and outline). Kept per window with its allocation reused,
+    /// written only when the window composes.
+    composed: HashMap<WindowId, Vec<ComposedPart>>,
     /// The Debug mode asked for an inspection; the renderer answers at
     /// its next frame ([`PicturesReport`]).
     inspect_wanted: bool,
@@ -315,7 +320,7 @@ fn crop_is_within(crop: Area, size: (u32, u32)) -> bool {
             .is_some_and(|bottom| bottom <= size.1)
 }
 
-/// One part of a window's last composition (see `Pictures::composed`).
+/// One part of a window's last composition (see `Store::composed`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ComposedPart {
     id: SurfacePartId,
@@ -536,10 +541,6 @@ pub struct Pictures {
     /// Per-window composition warning counts. Warnings use exponential
     /// backoff so a broken client cannot turn one bad frame into a log flood.
     composition_warning_counts: HashMap<WindowId, u32>,
-    /// Each window's last composed parts, in drawing order: where each
-    /// was placed and its layout. Kept per window with its allocation
-    /// reused, written only when the window composes.
-    composed: HashMap<WindowId, Vec<ComposedPart>>,
     /// How many pictures of each part were traced (the first few are).
     traced_pictures: HashMap<(WindowId, SurfacePartId), u8>,
     /// Windows asked to send their parts again because a `Keep` named a
@@ -591,7 +592,6 @@ impl Pictures {
             rendered_sizes: HashMap::new(),
             rendered_layouts: HashMap::new(),
             composition_warning_counts: HashMap::new(),
-            composed: HashMap::new(),
             traced_pictures: HashMap::new(),
             resend_pending: HashSet::new(),
         }
@@ -739,7 +739,6 @@ impl Pictures {
             self.rendered_sizes.remove(&w);
             self.rendered_layouts.remove(&w);
             self.composition_warning_counts.remove(&w);
-            self.composed.remove(&w);
             self.traced_pictures.retain(|(window, _), _| *window != w);
             self.resend_pending.remove(&w);
             let shown = self.store.borrow_mut().showing.remove(&w);

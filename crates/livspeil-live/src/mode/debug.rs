@@ -128,6 +128,12 @@ impl Panels {
         }
     }
 
+    /// The selected subject (read, so a view drawing it redraws when it
+    /// changes).
+    pub(super) fn selected(&self, app: &App) -> Option<Subject> {
+        self.state.read(app).selected
+    }
+
     /// Place the panels in the edges `open` frees.
     pub(super) fn render(&self, mut root: Element, open: &Stage) -> Element {
         if let Some(top) = open.top {

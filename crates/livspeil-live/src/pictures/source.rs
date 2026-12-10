@@ -233,6 +233,7 @@ impl Pictures {
                 ..Consumed::default()
             };
         }
+        self.store.borrow_mut().record_composed(window, &frame);
         if self.gpu.is_some() || self.frame_requires_gpu(window, &frame) {
             return Consumed {
                 composed_frame: self.compose_frame_on_gpu(window, frame),
@@ -252,7 +253,6 @@ impl Pictures {
     /// uploaded where they changed into retained per-part textures,
     /// nothing is blended on the CPU. Returns whether it composed.
     fn compose_frame_on_gpu(&mut self, window: WindowId, frame: SurfaceFrame) -> bool {
-        self.record_composed(window, &frame);
         self.trace_pictures(window, &frame);
         let samples_client_buffers = self.frame_requires_gpu(window, &frame);
         let started = Instant::now();
@@ -283,50 +283,6 @@ impl Pictures {
             self.store.borrow().shown_frame(window, frame);
         }
         composed
-    }
-
-    /// Record what this composition holds (where each part was placed
-    /// and its layout) for the Debug mode, reusing the window's list. At
-    /// debug level, log the parts when their set changed (a menu opening
-    /// or closing): once per change, so the log stays small.
-    fn record_composed(&mut self, window: WindowId, frame: &SurfaceFrame) {
-        let composed = self.composed.entry(window).or_default();
-        let changed = composed.len() != frame.parts.len()
-            || composed.iter().zip(&frame.parts).any(|(c, p)| c.id != p.id);
-        composed.clear();
-        composed.extend(frame.parts.iter().map(|part| ComposedPart {
-            id: part.id,
-            offset: part.offset,
-            layout: part.layout,
-        }));
-        if !changed || !tracing::enabled!(tracing::Level::DEBUG) {
-            return;
-        }
-        let parts: Vec<String> = frame
-            .parts
-            .iter()
-            .map(|part| {
-                let content = match &part.content {
-                    SurfaceContent::Keep => "keep".to_owned(),
-                    SurfaceContent::Picture(p) => {
-                        format!("picture {}x{}", p.width, p.height)
-                    }
-                    SurfaceContent::Buffer(b) => {
-                        format!("buffer {:?} crop {:?}", b.size, b.crop)
-                    }
-                };
-                format!(
-                    "{:?} at {:?} {content} crop {:?} logical {:?} opaque {}",
-                    part.id, part.offset, part.layout.crop, part.layout.logical, part.layout.opaque
-                )
-            })
-            .collect();
-        tracing::debug!(
-            window = window.0,
-            generation = frame.generation,
-            ?parts,
-            "composing parts"
-        );
     }
 
     /// At debug level, the first few shared-memory pictures of each part:

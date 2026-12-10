@@ -175,11 +175,7 @@ pub(crate) fn window(
     let live = shared.live;
     let id = surface.id();
     let filled = surface.is_filled();
-    let radius = if filled {
-        0.0
-    } else {
-        theme.tokens.radii.window
-    };
+    let radius = frame_radius(surface, theme);
     let edge = if focused {
         colors.edge_focused
     } else {
@@ -1001,4 +997,14 @@ fn close_glyph(color: Color) -> Element {
         .size(12.0, 12.0)
         .child(stroke(std::f32::consts::FRAC_PI_4).key("a"))
         .child(stroke(-std::f32::consts::FRAC_PI_4).key("b"))
+}
+
+/// The corner radius of `surface`'s frame: none when it fills its place or
+/// the screen, the theme's window radius otherwise.
+pub(crate) fn frame_radius(surface: &Surface, theme: &Theme) -> f32 {
+    if surface.is_filled() || surface.is_fullscreen() {
+        0.0
+    } else {
+        theme.tokens.radii.window
+    }
 }

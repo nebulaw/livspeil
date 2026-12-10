@@ -16,7 +16,7 @@ use std::rc::Rc;
 use livspeil_floor::server::{SurfaceContent, SurfaceFrame, SurfaceLayout};
 use livspeil_inspect::{Inspect, Inspector, Subject};
 
-use super::{CachedPart, ComposedPart, PartLayout, Pictures, Store, WindowId};
+use super::{CachedPart, ComposedPart, Pictures, Store, WindowId};
 
 /// The Debug mode's handle on the pictures: asking it requests a new
 /// answer from the renderer and shows the latest one.
@@ -28,6 +28,38 @@ impl PicturesReport {
     #[must_use]
     pub fn new(store: Rc<RefCell<Store>>) -> Self {
         PicturesReport(store)
+    }
+}
+
+impl crate::mode::Locate for PicturesReport {
+    /// A Floor window is shown by its desk surface; a part sits where its
+    /// last frame placed it in the window's content.
+    fn locate(&self, subject: Subject) -> Option<crate::mode::Located> {
+        let store = self.0.borrow();
+        let (window, part) = match subject {
+            Subject::Window(w) => (WindowId(w), None),
+            Subject::Part { window, part } => (WindowId(window), Some(part)),
+            Subject::Surface(_) | Subject::Client(_) | Subject::Workspace(_) => return None,
+        };
+        let surface = *store.surfaces.get(&window)?;
+        let within = match part {
+            None => None,
+            Some(part) => {
+                let part = store
+                    .composed
+                    .get(&window)?
+                    .iter()
+                    .find(|p| p.id.0 == part)?;
+                #[allow(clippy::cast_precision_loss)]
+                Some(livspeil_desk::Rect::new(
+                    part.offset.0 as f32,
+                    part.offset.1 as f32,
+                    part.layout.logical.0 as f32,
+                    part.layout.logical.1 as f32,
+                ))
+            }
+        };
+        Some(crate::mode::Located { surface, within })
     }
 }
 
@@ -92,29 +124,8 @@ fn windows(this: &Store, renderer: Option<&Pictures>, out: &mut Inspector<'_>) {
                     out.row("waiting frame", "none");
                 }
             }
-            if let Some(composed) = renderer.and_then(|r| r.composed.get(&window)) {
+            if let Some(composed) = this.composed.get(&window) {
                 composed_parts(window, composed, renderer, out);
-            } else if let Some(layouts) = this.frame_layouts.get(&window) {
-                let mut parts: Vec<_> = layouts.iter().collect();
-                parts.sort_unstable_by_key(|(id, _)| id.0);
-                out.section("parts", parts.len(), None, |out| {
-                    for (id, layout) in parts {
-                        let kept = this
-                            .frame_parts
-                            .get(&window)
-                            .and_then(|kept| kept.get(id))
-                            .map(|p| format!(", kept picture {}x{}", p.width, p.height))
-                            .unwrap_or_default();
-                        out.row_about(
-                            &format!("part {}", id.0),
-                            format!("{}{kept}", place(layout)),
-                            Subject::Part {
-                                window: window.0,
-                                part: id.0,
-                            },
-                        );
-                    }
-                });
             }
         });
     }
@@ -186,17 +197,6 @@ fn layout(l: SurfaceLayout) -> String {
         l.logical.0,
         l.logical.1,
         if l.opaque { ", opaque" } else { "" }
-    )
-}
-
-fn place(layout: &PartLayout) -> String {
-    format!(
-        "at {},{} {}x{}{}",
-        layout.x,
-        layout.y,
-        layout.width,
-        layout.height,
-        if layout.opaque { ", opaque" } else { "" }
     )
 }
 

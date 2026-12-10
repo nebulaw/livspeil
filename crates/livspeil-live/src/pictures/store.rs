@@ -23,6 +23,7 @@ impl Store {
             part_counts: HashMap::new(),
             frame_parts: HashMap::new(),
             frame_layouts: HashMap::new(),
+            composed: HashMap::new(),
             inspect_wanted: false,
             inspect_latest: livspeil_inspect::Inspection::default(),
             planes: HashMap::new(),
@@ -402,7 +403,52 @@ impl Store {
         self.sizes.get(&window).copied()
     }
 
+    /// Record what this composition holds (where each part was placed
+    /// and its layout) for the Debug mode, reusing the window's list. At
+    /// debug level, log the parts when their set changed (a menu opening
+    /// or closing): once per change, so the log stays small.
+    pub(super) fn record_composed(&mut self, window: WindowId, frame: &SurfaceFrame) {
+        let composed = self.composed.entry(window).or_default();
+        let changed = composed.len() != frame.parts.len()
+            || composed.iter().zip(&frame.parts).any(|(c, p)| c.id != p.id);
+        composed.clear();
+        composed.extend(frame.parts.iter().map(|part| ComposedPart {
+            id: part.id,
+            offset: part.offset,
+            layout: part.layout,
+        }));
+        if !changed || !tracing::enabled!(tracing::Level::DEBUG) {
+            return;
+        }
+        let parts: Vec<String> = frame
+            .parts
+            .iter()
+            .map(|part| {
+                let content = match &part.content {
+                    SurfaceContent::Keep => "keep".to_owned(),
+                    SurfaceContent::Picture(p) => {
+                        format!("picture {}x{}", p.width, p.height)
+                    }
+                    SurfaceContent::Buffer(b) => {
+                        format!("buffer {:?} crop {:?}", b.size, b.crop)
+                    }
+                };
+                format!(
+                    "{:?} at {:?} {content} crop {:?} logical {:?} opaque {}",
+                    part.id, part.offset, part.layout.crop, part.layout.logical, part.layout.opaque
+                )
+            })
+            .collect();
+        tracing::debug!(
+            window = window.0,
+            generation = frame.generation,
+            ?parts,
+            "composing parts"
+        );
+    }
+
     pub(crate) fn remove(&mut self, window: WindowId) {
+        self.composed.remove(&window);
         self.sizes.remove(&window);
         self.generations.remove(&window);
         self.surfaces.remove(&window);

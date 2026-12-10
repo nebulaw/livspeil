@@ -171,15 +171,30 @@ pub(crate) fn notice_for(refused: &Refused) -> Option<Notice> {
     })
 }
 
+/// Where `surface`'s client content is, in output coordinates: below the
+/// title bar, or all of it when fullscreen (no frame).
+pub(crate) fn content_rect(surface: &Surface) -> livspeil_desk::Rect {
+    let rect = surface.rect();
+    let bar = if surface.is_fullscreen() {
+        0.0
+    } else {
+        TITLE_BAR
+    };
+    livspeil_desk::Rect::new(
+        rect.x,
+        rect.y + bar,
+        rect.width,
+        (rect.height - bar).max(1.0),
+    )
+}
+
 /// How `surface` is shown, for its client.
 fn configure_of(surface: &Surface, focused: bool) -> Configure {
-    let rect = surface.rect();
+    let content = content_rect(surface);
     let fullscreen = surface.is_fullscreen();
-    // A fullscreen window has no frame: its content is all of it.
-    let bar = if fullscreen { 0.0 } else { TITLE_BAR };
     Configure {
-        position: livspeil_desk::Point::new(rect.x, rect.y + bar),
-        size: Size::new(rect.width, (rect.height - bar).max(1.0)),
+        position: livspeil_desk::Point::new(content.x, content.y),
+        size: Size::new(content.width, content.height),
         focused,
         filled: surface.is_filled(),
         tiled: surface.is_tiled(),

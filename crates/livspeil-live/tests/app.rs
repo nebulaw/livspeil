@@ -1996,3 +1996,32 @@ fn j56_debug_tabs_ask_only_the_visible_report_and_rows_select_their_subject() {
     f.frames(60);
     assert_eq!(probe.asked.get(), asked, "closed again, nothing asks");
 }
+
+/// A28e: selecting a window's row in the Debug mode outlines the window
+/// where it is drawn on the shrunk desktop; dropping the selection removes
+/// the outline.
+#[test]
+fn j57_a_selected_window_is_outlined_on_the_shrunk_desktop() {
+    let mut f = fx();
+    f.key("shift-d");
+    assert!(f.h.app.find("debug-selection").is_none());
+    let bits = f.id("Window 1").bits();
+    let row = f.el(&format!("about:Surface({bits})"));
+    f.press(row);
+    let outline = f.seen(f.el("debug-selection"));
+    let window = f.seen(f.el("window:Window 1"));
+    let near = |a: f32, b: f32| (a - b).abs() < 1.0;
+    assert!(
+        near(outline.x, window.x)
+            && near(outline.y, window.y)
+            && near(outline.width, window.width)
+            && near(outline.height, window.height),
+        "the outline is on the window as drawn: {outline:?} vs {window:?}"
+    );
+    let row = f.el("debug-row-selected");
+    f.press(row);
+    assert!(
+        f.h.app.find("debug-selection").is_none(),
+        "unselected, no outline"
+    );
+}
