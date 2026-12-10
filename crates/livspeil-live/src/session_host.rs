@@ -584,7 +584,7 @@ fn input_settings(seat: &SeatOptions) -> livspeil_floor::session::InputSettings 
 /// frame fails.
 pub fn run<R: SceneRenderer>(
     mut app: App,
-    mut renderer: R,
+    renderer: R,
     size: (f32, f32),
     mounted: crate::Mounted,
     spawn: &[String],
@@ -619,7 +619,7 @@ pub fn run<R: SceneRenderer>(
         text_input: false,
     };
     let app_wake = wake_tx.clone();
-    let (mut nested, _children) = serve(&app, mounted, server, spawn, move || {
+    let (nested, _children) = serve(&app, mounted, server, spawn, move || {
         let _ = app_wake.send(());
     })?;
     let socket = nested
@@ -632,186 +632,259 @@ pub fn run<R: SceneRenderer>(
     // environment becomes ours only after the first usable physical screen
     // has crossed the Floor boundary; failed startup must not advertise a
     // dead Wayland display to D-Bus-activated applications.
-    let mut session_environment = None;
-    let mut pictures = nested.pictures();
+    let pictures = nested.pictures();
     let sender = output.sender();
     // How the mice and touchpads behave (`seat.toml`).
     sender.send(ToSession::Input(input_settings(&seat)));
     let start = Instant::now();
     app.set_viewport(Size::new(size.0, size.1));
-    let mut pacing = Pacing::default();
-    let mut gpu_poller = None;
-    let mut st = State {
-        floor: nested.sender(),
-        scheduler: FrameScheduler::new(Duration::from_micros(16_667)),
-        input: SessionInput::new(Size::new(size.0, size.1)),
-        gpu: None,
-        screen: None,
-        seat,
-        scale: 1.0,
-        cursor: None,
-        damage: DamageTracker::new(),
-        history: DamageHistory::new(DAMAGE_FRAMES),
-        drawn_at: Vec::new(),
-        frames: 0,
-        direct: false,
-        vrr: false,
-        pending_inputs: VecDeque::new(),
-        pending_presentations: PresentationLedger::new(session_id),
-        input_latency: InputLatency::default(),
-        vblank: VblankStats::default(),
-        session_id,
+    let st = State::new(nested.sender(), Size::new(size.0, size.1), seat, session_id);
+    let mut host = Host {
+        app,
+        renderer,
+        st,
+        pictures,
+        nested,
+        pacing: Pacing::default(),
+        gpu_poller: None,
+        session_environment: None,
+        socket,
+        sender,
+        wake: wake_tx,
+        start,
+        live,
+        pointer_view,
     };
-
     loop {
-        let buffer_free = st
-            .screen
-            .as_ref()
-            .is_some_and(|s| s.free_buffer().is_some());
-        let draw_now = pacing.may_draw(st.scheduler.should_draw(&app), buffer_free);
-        let wait = if draw_now {
-            Duration::ZERO
-        } else {
-            // Wake for the held key's next repeat.
-            st.input
-                .next_repeat()
-                .map_or(IDLE, |at| at.saturating_sub(start.elapsed()).min(IDLE))
-        };
-        match wake_rx.recv_timeout(wait) {
+        match wake_rx.recv_timeout(host.wait()) {
             Ok(()) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
                 return Err("the session output stopped unexpectedly".into());
             }
         }
-        if let Some(error) = gpu_poller.as_ref().and_then(GpuPoller::failure) {
+        if let Some(error) = host.gpu_poller.as_ref().and_then(GpuPoller::failure) {
             return Err(format!("session GPU stopped: {error}"));
         }
         // Everything waiting: the session's messages, then the apps'.
         while let Ok(message) = messages.try_recv() {
-            pacing.message(&message);
-            let paused = matches!(&message, FromSession::Paused);
-            let resumed = matches!(&message, FromSession::Resumed);
-            let accepted_screen = matches!(&message, FromSession::Screen(_));
-            // Apps' buffers the screen showed as they are.
-            match &message {
-                FromSession::Free {
-                    frame: Frame::Client(id),
-                    ..
-                } => {
-                    pictures.off_screen(*id, false);
-                }
-                FromSession::Refused { id, .. } => {
-                    tracing::info!(
-                        session_id = st.session_id,
-                        buffer = id,
-                        "direct scanout refused; drawing buffer"
-                    );
-                    pictures.off_screen(*id, true);
-                    app.request_frame();
-                }
-                FromSession::Screen(_) => pictures.all_off_screen(),
-                _ => {}
-            }
-            let attach = matches!(message, FromSession::Gpu { .. }) && st.gpu.is_none();
-            st.handle(
-                message,
-                &sender,
-                &mut app,
-                start.elapsed(),
-                (live, pointer_view),
-            )?;
-            if paused {
-                // Return nested client leases before the Floor is told to
-                // withdraw its seat. This ordering keeps a VT pause from
-                // racing a new client commit into the renderer boundary.
-                pictures.pause();
-                nested.set_paused(true);
-            } else if resumed {
-                nested.set_paused(false);
-                pictures.resume();
-            }
-            if accepted_screen && session_environment.is_none() {
-                session_environment = Some(SessionEnvironment::start(&socket));
-            }
-            if attach && let Some(gpu) = &st.gpu {
-                // Apps draw on this GPU: the Floor offers what it imports,
-                // then the programs asked for start.
-                if gpu_poller.is_none() {
-                    gpu_poller = Some(GpuPoller::start(&gpu.context.device, wake_tx.clone())?);
-                }
-                pictures.attach(&gpu.surface_gpu());
-            }
+            host.session_message(message)?;
         }
-        for event in st.input.repeats(start.elapsed()) {
-            app.dispatch(event);
-        }
-        st.move_cursor(&app, &sender);
-        nested.pump(&mut app);
-        if let Some(session_environment) = &mut session_environment {
-            session_environment.set_xwayland_display(nested.xdisplay().get());
-        }
-        pictures.maintain();
-        if live.read(&app).quit_requested() {
+        if host.pump()? == Pumped::Quit {
             // Back to the console: the seat and the apps go as this
             // returns.
             return Ok(());
         }
-        if nested.is_stopped() {
+        host.draw()?;
+    }
+}
+
+/// Whether the session host goes on after the apps were pumped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pumped {
+    Go,
+    Quit,
+}
+
+/// The session host's loop: the desktop, its renderer, the nested Floor
+/// and the seat session's state, between wake-ups.
+struct Host<R> {
+    app: App,
+    renderer: R,
+    st: State,
+    pictures: crate::nested::Pictures,
+    nested: crate::nested::Nested,
+    pacing: Pacing,
+    gpu_poller: Option<GpuPoller>,
+    /// The activation environment, published once the first usable
+    /// screen crossed the Floor boundary (see [`run`]).
+    session_environment: Option<SessionEnvironment>,
+    socket: String,
+    sender: livspeil_floor::session::SessionSender,
+    wake: mpsc::Sender<()>,
+    start: Instant,
+    live: Model<Live>,
+    pointer_view: Option<EntityId>,
+}
+
+impl<R: SceneRenderer> Host<R> {
+    /// How long the loop may sleep: not at all when a frame may be drawn,
+    /// else until the held key's next repeat (at most [`IDLE`]).
+    fn wait(&self) -> Duration {
+        let buffer_free = self
+            .st
+            .screen
+            .as_ref()
+            .is_some_and(|s| s.free_buffer().is_some());
+        if self
+            .pacing
+            .may_draw(self.st.scheduler.should_draw(&self.app), buffer_free)
+        {
+            return Duration::ZERO;
+        }
+        self.st
+            .input
+            .next_repeat()
+            .map_or(IDLE, |at| at.saturating_sub(self.start.elapsed()).min(IDLE))
+    }
+
+    /// Take in one of the session's messages: the apps' buffers the screen
+    /// let go of or refused, the state's handling, then the pause, resume,
+    /// first screen and GPU that the Floor and the pictures follow.
+    fn session_message(&mut self, message: FromSession) -> Result<(), String> {
+        self.pacing.message(&message);
+        let paused = matches!(&message, FromSession::Paused);
+        let resumed = matches!(&message, FromSession::Resumed);
+        let accepted_screen = matches!(&message, FromSession::Screen(_));
+        // Apps' buffers the screen showed as they are.
+        match &message {
+            FromSession::Free {
+                frame: Frame::Client(id),
+                ..
+            } => {
+                self.pictures.off_screen(*id, false);
+            }
+            FromSession::Refused { id, .. } => {
+                tracing::info!(
+                    session_id = self.st.session_id,
+                    buffer = id,
+                    "direct scanout refused; drawing buffer"
+                );
+                self.pictures.off_screen(*id, true);
+                self.app.request_frame();
+            }
+            FromSession::Screen(_) => self.pictures.all_off_screen(),
+            _ => {}
+        }
+        let attach = matches!(message, FromSession::Gpu { .. }) && self.st.gpu.is_none();
+        self.st.handle(
+            message,
+            &self.sender,
+            &mut self.app,
+            self.start.elapsed(),
+            (self.live, self.pointer_view),
+        )?;
+        if paused {
+            // Return nested client leases before the Floor is told to
+            // withdraw its seat. This ordering keeps a VT pause from racing
+            // a new client commit into the renderer boundary.
+            self.pictures.pause();
+            self.nested.set_paused(true);
+        } else if resumed {
+            self.nested.set_paused(false);
+            self.pictures.resume();
+        }
+        if accepted_screen && self.session_environment.is_none() {
+            self.session_environment = Some(SessionEnvironment::start(&self.socket));
+        }
+        if attach && let Some(gpu) = &self.st.gpu {
+            // Apps draw on this GPU: the Floor offers what it imports, then
+            // the programs asked for start.
+            if self.gpu_poller.is_none() {
+                self.gpu_poller = Some(GpuPoller::start(&gpu.context.device, self.wake.clone())?);
+            }
+            self.pictures.attach(&gpu.surface_gpu());
+        }
+        Ok(())
+    }
+
+    /// Key repeats, the pointer, the apps' messages and the pictures'
+    /// upkeep; whether the desktop asked to quit.
+    fn pump(&mut self) -> Result<Pumped, String> {
+        for event in self.st.input.repeats(self.start.elapsed()) {
+            self.app.dispatch(event);
+        }
+        self.st.move_cursor(&self.app, &self.sender);
+        self.nested.pump(&mut self.app);
+        if let Some(session_environment) = &mut self.session_environment {
+            session_environment.set_xwayland_display(self.nested.xdisplay().get());
+        }
+        self.pictures.maintain();
+        if self.live.read(&self.app).quit_requested() {
+            return Ok(Pumped::Quit);
+        }
+        if self.nested.is_stopped() {
             return Err("nested Floor server stopped; see the preceding server error".into());
         }
-        let (Some(gpu), Some(screen)) = (st.gpu.as_ref(), st.screen.as_mut()) else {
-            continue;
+        Ok(Pumped::Go)
+    }
+
+    /// Draw a frame when one is due and a buffer is free: an app covering
+    /// the screen goes to it as it is, else the damage is drawn into the
+    /// free buffer.
+    fn draw(&mut self) -> Result<(), String> {
+        let Some(screen) = self.st.screen.as_ref() else {
+            return Ok(());
         };
         let buffer_free = screen.free_buffer().is_some();
-        if !pacing.may_draw(st.scheduler.should_draw(&app), buffer_free) {
-            continue;
+        if self.st.gpu.is_none()
+            || !self
+                .pacing
+                .may_draw(self.st.scheduler.should_draw(&self.app), buffer_free)
+        {
+            return Ok(());
         }
-        let dt = st.scheduler.begin(start.elapsed());
-        let frame = app.draw_frame(dt);
-        st.scheduler.end(frame.needs_next_frame);
+        let dt = self.st.scheduler.begin(self.start.elapsed());
+        let frame = self.app.draw_frame(dt);
+        self.st.scheduler.end(frame.needs_next_frame);
         // Damage: what this frame changed, then what the buffer it goes
         // into missed since it was last drawn.
-        let viewport = app.viewport();
-        let changed = st
+        let viewport = self.app.viewport();
+        let pictures = &mut self.pictures;
+        let changed = self
+            .st
             .damage
             .damage(&frame.scene, viewport, |s| pictures.changed(s));
-        st.history.push(changed);
-        let now = st.frames;
-        st.frames += 1;
-        for id in pictures.take_gone_scanouts() {
-            screen.forget(id);
+        self.st.history.push(changed);
+        let now = self.st.frames;
+        self.st.frames += 1;
+        if let Some(screen) = self.st.screen.as_mut() {
+            for id in self.pictures.take_gone_scanouts() {
+                screen.forget(id);
+            }
         }
-        // One opaque app picture over the whole screen and nothing on it
-        // (the pointer on its plane): its buffer goes to the screen as it
-        // is (direct scanout), no frame drawn.
-        let covering = live
-            .read(&app)
+        if self.scan_out_directly(&frame.scene, viewport) {
+            return Ok(());
+        }
+        self.draw_damage(&frame.scene, viewport, now)
+    }
+
+    /// One opaque app picture over the whole screen and nothing on it (the
+    /// pointer on its plane): its buffer goes to the screen as it is
+    /// (direct scanout), no frame drawn. Variable refresh follows it
+    /// (D94) unless `seat.toml` turns it off. True when the screen needs
+    /// no frame drawn.
+    fn scan_out_directly(&mut self, scene: &livspeil_ui_core::Scene, viewport: Size) -> bool {
+        let covering = self
+            .live
+            .read(&self.app)
             .hardware_pointer()
-            .then(|| covering_surface(&frame.scene, viewport))
+            .then(|| covering_surface(scene, viewport))
             .flatten();
-        // Variable refresh while an app is the whole screen, not on the
-        // desktop (D94), unless `seat.toml` turns it off.
-        let vrr = covering.is_some() && st.seat.vrr == Vrr::Fullscreen;
-        if vrr != st.vrr {
-            st.vrr = vrr;
-            sender.send(ToSession::Vrr(st.vrr));
+        let vrr = covering.is_some() && self.st.seat.vrr == Vrr::Fullscreen;
+        if vrr != self.st.vrr {
+            self.st.vrr = vrr;
+            self.sender.send(ToSession::Vrr(vrr));
         }
+        let Some(screen) = self.st.screen.as_mut() else {
+            return true;
+        };
         let direct = covering.and_then(|s| {
-            pictures
+            self.pictures
                 .scanout(s, screen.size())
                 .map(|direct| (WindowId(s.0), direct))
         });
-        if direct.is_some() != st.direct {
-            st.direct = direct.is_some();
+        if direct.is_some() != self.st.direct {
+            self.st.direct = direct.is_some();
             tracing::info!(
-                session_id = st.session_id,
-                frame_id = st.frames,
-                direct = st.direct,
+                session_id = self.st.session_id,
+                frame_id = self.st.frames,
+                direct = self.st.direct,
                 "direct scanout state changed"
             );
         }
         match direct {
-            Some((_, Direct::Showing)) => continue,
+            None => false,
+            Some((_, Direct::Showing)) => true,
             Some((
                 window,
                 Direct::Present {
@@ -822,7 +895,7 @@ pub fn run<R: SceneRenderer>(
                 },
             )) => {
                 if screen.scanout(id, plane, size) {
-                    st.queue_presentation(
+                    self.st.queue_presentation(
                         Frame::Client(id),
                         PresentedWindow {
                             window,
@@ -830,35 +903,50 @@ pub fn run<R: SceneRenderer>(
                             zero_copy: true,
                         },
                     );
-                    pacing.presented();
+                    self.pacing.presented();
                 } else {
-                    pictures.off_screen(id, false);
+                    self.pictures.off_screen(id, false);
                 }
-                continue;
+                true
             }
-            None => {}
         }
-        let Some(buffer) = screen.free_buffer() else {
-            continue;
+    }
+
+    /// Draw what the free buffer missed since it was last drawn (frame
+    /// `now`) into it, and queue the windows it shows for presentation
+    /// feedback.
+    fn draw_damage(
+        &mut self,
+        scene: &livspeil_ui_core::Scene,
+        viewport: Size,
+        now: u64,
+    ) -> Result<(), String> {
+        let (Some(gpu), Some(screen)) = (self.st.gpu.as_ref(), self.st.screen.as_mut()) else {
+            return Ok(());
         };
-        let age = st
+        let Some(buffer) = screen.free_buffer() else {
+            return Ok(());
+        };
+        let age = self
+            .st
             .drawn_at
             .get(buffer)
             .copied()
             .flatten()
             .map(|at| usize::try_from(now - at).unwrap_or(usize::MAX));
-        let damage = st.history.since(age, viewport);
+        let damage = self.st.history.since(age, viewport);
         if damage.is_empty() {
             // Nothing visible changed: the screen keeps what it shows.
-            continue;
+            return Ok(());
         }
-        let output_damage = physical_damage(&damage, st.scale, screen.size());
+        let output_damage = physical_damage(&damage, self.st.scale, screen.size());
         let mut presented_windows = Vec::new();
+        let (pictures, app, renderer) = (&mut self.pictures, &mut self.app, &mut self.renderer);
         pictures.begin_frame();
         let drawn_result =
-            screen.render_damaged(&gpu.context.queue, st.scale, output_damage, |target| {
+            screen.render_damaged(&gpu.context.queue, self.st.scale, output_damage, |target| {
                 let mut source = |request| {
-                    let picture = pictures.picture(&mut app, request);
+                    let picture = pictures.picture(app, request);
                     let window = WindowId(request.id);
                     if let Some(generation) = pictures.presentation_generation(window) {
                         let window = PresentedWindow {
@@ -873,26 +961,27 @@ pub fn run<R: SceneRenderer>(
                     picture
                 };
                 renderer
-                    .render_damaged(&gpu.context, target, &frame.scene, &mut source, &damage)
+                    .render_damaged(&gpu.context, target, scene, &mut source, &damage)
                     .map_err(|e| e.to_string())
             });
         pictures.end_frame();
         let drawn = drawn_result.map_err(|e| format!("session frame failed: {e}"))?;
-        if let Some(slot) = drawn.and_then(|b| st.drawn_at.get_mut(b)) {
+        let Some(buffer) = drawn else {
+            return Ok(());
+        };
+        if let Some(slot) = self.st.drawn_at.get_mut(buffer) {
             *slot = Some(now);
         }
-        if drawn.is_some() {
-            if let Some(buffer) = drawn {
-                st.pending_presentations
-                    .submit(Frame::Buffer(buffer), presented_windows);
-            }
-            pacing.presented();
-            // "Present" and buffer releases go out from completion callbacks.
-            // The dedicated poller waits for them without blocking input.
-            if let Some(poller) = &gpu_poller {
-                poller.submitted();
-            }
+        self.st
+            .pending_presentations
+            .submit(Frame::Buffer(buffer), presented_windows);
+        self.pacing.presented();
+        // "Present" and buffer releases go out from completion callbacks.
+        // The dedicated poller waits for them without blocking input.
+        if let Some(poller) = &self.gpu_poller {
+            poller.submitted();
         }
+        Ok(())
     }
 }
 
@@ -990,6 +1079,32 @@ impl Drop for State {
 }
 
 impl State {
+    /// The state of a session host starting: no GPU, screen or cursor
+    /// yet, drawing at 60 Hz until a screen says its refresh.
+    fn new(floor: FloorSender, viewport: Size, seat: SeatOptions, session_id: u64) -> Self {
+        Self {
+            floor,
+            scheduler: FrameScheduler::new(Duration::from_micros(16_667)),
+            input: SessionInput::new(viewport),
+            gpu: None,
+            screen: None,
+            seat,
+            scale: 1.0,
+            cursor: None,
+            damage: DamageTracker::new(),
+            history: DamageHistory::new(DAMAGE_FRAMES),
+            drawn_at: Vec::new(),
+            frames: 0,
+            direct: false,
+            vrr: false,
+            pending_inputs: VecDeque::new(),
+            pending_presentations: PresentationLedger::new(session_id),
+            input_latency: InputLatency::default(),
+            vblank: VblankStats::default(),
+            session_id,
+        }
+    }
+
     fn queue_presentation(&mut self, frame: Frame, window: PresentedWindow) {
         self.pending_presentations.queue(frame, window);
     }
