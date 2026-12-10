@@ -538,6 +538,25 @@ errors and left no retained buffers after teardown.
 | V05 | P1 · Open / investigate | Browser scaling/video/FPS are still failing in the owner's report. The isolated Firefox native-Wayland probe at `2fd5b22` loads a deterministic local animated page at 1132×744 logical content, makes 373 surface commits and reaches 188 host frames (179 GPU compositions; 589,672,384 GPU snapshot bytes; 10,486,848-byte peak retained texture storage) on the NVIDIA RTX 5070 Ti with no protocol errors or import refusals; this driver/device exposed no timestamp-query support. The isolated Firefox XWayland probe loads the same page at 1090×730 logical content and reaches 192 direct host frames from 192 imported commits and six GPU buffers, with no import refusals/protocol errors and clean teardown. The current fractional Firefox probe at `a0f8239` configures output scale 1.50, binds `wp_fractional_scale_manager_v1`, asserts the expected 1132×744 logical picture, reaches 184 host frames and 170 GPU compositions, and uses physical DMA-BUFs at least 1698×1116; it also has no protocol/import errors or retained buffers. The current fractional `ffplay` probe reports configured output scale 1.50, covers a real fractional scale and software-decoded RGB frame progress, but not hardware video decode or physical output presentation. A read-only `floor-tty --list` probe confirms `/dev/dri/card1` with `nvidia-drm`, DP-1 at 2560×1440/164.999 Hz, atomic/modifier support and compatible tiled scanout layouts; the current outer Wayland/Display environment correctly prevents taking DRM master. The exact Minecraft client now passes the nested native-Wayland OpenGL path; forced X11 reaches private XWayland but exposes a bundled client-stack OpenGL failure and later Vulkan frame-acquire timeout, while a minimal system SDL3 X11/GL probe passes. | Record revision, driver, mode, output scale, client backend and scenario. Validate browser scrolling, 30/60-fps local video, hardware-decoded video, fullscreen, popup menus and VT resume on the physical session; validate Minecraft's native path on the physical session and investigate the forced-X11 client-stack path separately. Repeat on NVIDIA and eventually Intel/AMD. |
 | V06 | P0 · Open / investigate (implementation largely complete; physical acceptance pending) | The original Firefox cluster has now been split by ownership boundary. Nonzero root/popup geometry is normalized in Floor and covered by input/frame tests (A14/R07). The focus-switch blanking and resize flicker had a confirmed retained-tree/`Keep` lifecycle cause and are addressed by A13, with N91/N92 regression coverage. Live rejects stale logical-size/source-crop layouts instead of stretching an older source, and retained GPU crops are reprojected, removing the blurry and old-sized/cropped intermediate-frame paths covered by R10/R12. Fullscreen scene/layout transitions are covered by N74/N75 and the scanout admission guards in R06. The remaining observed product gap is Firefox context-menu visibility/activation in the real session (A22), plus the still-open SHM different-crop case in A02. | Re-run Firefox native Wayland, GTK/Qt and another browser-like GPU client on the physical seat with nonzero window geometry. Assert pointer landmarks, context-menu placement/activation, focus-out/in, rapid resize, tiled/floating/fullscreen transitions, repeated fractional-scale changes, no blank/cropped/intermediate frames, stable frame pacing and sharp logical pixels. Capture client wire logs, Floor generations, Live frame submissions, output scale and GPU/import counters. The code paths above are locally covered; this run is required to confirm the original user-visible reports and close V06. |
 
+## Latest continuation handoff — 2026-12-11
+
+The forensic debugger implementation and its documentation are complete through
+`ca0f431`; the full handoff is in [`docs/handoff-2026-12-11.md`](handoff-2026-12-11.md).
+The debugger now correlates protocol/source/UI/scene/logical-damage/physical-
+damage/presentation facts with bounded JSON/text exports and explicit unknown
+occlusion states. Live and app-focused validation passed (100 and 54 tests),
+and the generated API index is current.
+
+The first physical session attempt after this work failed before clients
+started because the NVIDIA DRM node was present but Vulkan selected llvmpipe,
+which has no importable DMA-BUF layouts. The owner updated the NVIDIA drivers,
+rebooted, and reports that the session now starts. This closes the immediate
+driver incident as an environment recovery, but V02/V05/V06 remain open until
+the successful run records the Vulkan adapter, import path, output mode/scale,
+presentation counters and the Firefox popup/resize/fullscreen/VT checks. No
+fallback to a mismatched GPU should be added: `SessionGpu` intentionally fails
+closed on render-node mismatch.
+
 ## Architecture direction and implementation order
 
 Keep Floor as the owner of Wayland state and protocol lifetimes, Live as the
