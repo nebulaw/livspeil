@@ -18,12 +18,8 @@
 //! launches nothing (a real app would open on the desktop Live runs in).
 
 use std::cell::RefCell;
-use std::ffi::OsStr;
-use std::fs::OpenOptions;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use livspeil_ui_core::{App, Model};
 use livspeil_ui_widgets::{Env, Picker, PickerItem};
@@ -44,16 +40,11 @@ const KEEP: usize = 32;
 
 /// The largest recents file read.
 const MAX_RECENTS_FILE: u64 = 256 * 1024;
-/// A bounded retry keeps a hostile or abandoned name collision from making
-/// launcher input block forever.
-const RECENTS_TEMP_ATTEMPTS: u8 = 16;
 
 /// Keep client-controlled command diagnostics useful without allowing a
 /// malformed desktop entry to create an unbounded log record.
 pub(crate) const MAX_COMMAND_LOG_BYTES: usize = 512;
 const MAX_COMMAND_LOG_ARGS: usize = 64;
-
-static NEXT_RECENTS_TEMP: AtomicU64 = AtomicU64::new(0);
 
 /// What the launcher says when there is no hook.
 const NOT_HERE: &str = "Apps start only in nested Live";
@@ -289,30 +280,12 @@ impl Recents {
 /// `$XDG_STATE_HOME` (default `~/.local/state`). `env` reads an
 /// environment variable.
 pub fn recents_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let absolute = |p: String| {
-        let p = PathBuf::from(p);
-        p.is_absolute().then_some(p)
-    };
-    let state = env("XDG_STATE_HOME").and_then(absolute).or_else(|| {
-        env("HOME")
-            .and_then(absolute)
-            .map(|h| h.join(".local/state"))
-    })?;
-    Some(state.join("livspeil").join("launcher.toml"))
+    crate::state_file::state_path(env, "launcher.toml")
 }
 
 /// The ids in a recents file: `recent = ["foot.desktop", ...]`.
 fn read_recents(path: &Path) -> Option<Vec<String>> {
-    use std::io::Read;
-    let file = std::fs::File::open(path).ok()?;
-    let mut bytes = Vec::new();
-    file.take(MAX_RECENTS_FILE + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > MAX_RECENTS_FILE {
-        return None;
-    }
-    let text = String::from_utf8(bytes).ok()?;
+    let text = crate::state_file::read_bounded(path, MAX_RECENTS_FILE)?;
     let table: toml::Table = text.parse().ok()?;
     let list = table.get("recent")?.as_array()?;
     let mut ids: Vec<String> = Vec::new();
@@ -325,13 +298,8 @@ fn read_recents(path: &Path) -> Option<Vec<String>> {
     Some(ids)
 }
 
-/// Write the recents file through a uniquely named sibling so a crash never
-/// leaves half of one and concurrent launchers never share a staging path.
-/// `create_new` is important here: it also prevents a pre-existing symlink
-/// from redirecting the temporary write.
+/// Write the recents file so a crash never leaves half of one.
 fn write_recents(path: &Path, ids: &[String]) -> std::io::Result<()> {
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(dir)?;
     let mut text =
         String::from("# Apps opened from Live's launcher, most recent first.\nrecent = [\n");
     for id in ids {
@@ -340,53 +308,7 @@ fn write_recents(path: &Path, ids: &[String]) -> std::io::Result<()> {
         text.push_str("\",\n");
     }
     text.push_str("]\n");
-    let name = path
-        .file_name()
-        .unwrap_or_else(|| OsStr::new("launcher.toml"))
-        .to_string_lossy();
-    for _ in 0..RECENTS_TEMP_ATTEMPTS {
-        let sequence = NEXT_RECENTS_TEMP.fetch_add(1, Ordering::Relaxed);
-        let tmp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), sequence));
-        let mut file = match OpenOptions::new().write(true).create_new(true).open(&tmp) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        };
-        let write = file
-            .write_all(text.as_bytes())
-            .and_then(|()| file.sync_all());
-        drop(file);
-        if let Err(error) = write {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(error);
-        }
-        return match std::fs::rename(&tmp, path) {
-            Ok(()) => sync_directory(dir),
-            Err(error) => {
-                let _ = std::fs::remove_file(&tmp);
-                Err(error)
-            }
-        };
-    }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        "could not allocate a unique launcher recents temporary file",
-    ))
-}
-
-/// Persist the directory entry created by the atomic rename where the
-/// platform exposes directory fsync. Without this, a power loss can leave a
-/// fully-synced temporary file but lose the new `launcher.toml` name.
-fn sync_directory(dir: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        std::fs::File::open(dir)?.sync_all()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-        Ok(())
-    }
+    crate::state_file::write_atomically(path, &text)
 }
 
 /// `s` as the inside of a TOML basic string.

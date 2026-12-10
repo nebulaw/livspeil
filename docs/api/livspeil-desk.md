@@ -300,6 +300,10 @@ pub struct Desktop { /* private fields */ }
 impl Desktop {
     /// An empty desktop whose workspace is `area`, with the default layers and one workspace.
     pub fn new(area: Rect) -> Self;
+    /// Where each app's windows last floated: the host keeps them between sessions.
+    pub fn places(&self) -> &Places;
+    /// Start from `places` (what an earlier session remembered).
+    pub fn set_places(&mut self, places: Places);
     /// The area windows are placed in.
     pub fn area(&self) -> Rect;
     /// Change the area (the output was resized).
@@ -512,6 +516,28 @@ pub enum LayerKind {
     User,
 }
 
+/// The last floating place of each app's windows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Places { /* private fields */ }
+impl Places {
+    /// How many apps are remembered.
+    pub const LIMIT: usize = 256;
+    /// Where `app_id`'s windows last floated.
+    pub fn get(&self, app_id: &str) -> Option<Rect>;
+    /// Remember that a window of `app_id` floats at `rect` (an empty app id, or a rect that is not a real place, is not remembered).
+    pub fn remember(&mut self, app_id: &str, rect: Rect);
+    /// How many apps are remembered.
+    pub fn len(&self) -> usize;
+    /// Whether no app is remembered.
+    pub fn is_empty(&self) -> bool;
+    /// Changes with every change: equal generations, same places.
+    pub fn generation(&self) -> u64;
+    /// The places in `source` (a file [`Places::to_toml`] wrote).
+    pub fn parse(source: &str) -> Places;
+    /// The places as TOML, oldest first.
+    pub fn to_toml(&self) -> String;
+}
+
 /// How long the pointer rests on arrange before its menu opens, unless the file says otherwise (D81; 0.7 s since the owner found 0.4 s too eager).
 pub const ARRANGE_MENU_DELAY: Duration = Duration::from_millis(700);
 
@@ -543,6 +569,15 @@ pub struct Match {
 impl Match {
     /// Whether a window with this application id and title matches.
     pub fn matches(&self, app_id: &str, title: &str) -> bool;
+}
+
+/// Where a window opens when it floats.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum OpenPosition {
+    /// Centred on the workspace (each next one a step down and right).
+    Centre,
+    /// Where its app's last window floated, if one did; else centred.
+    Remembered,
 }
 
 /// A text pattern: `*` stands for any run of characters, `?` for one; everything else matches itself, case and all.
@@ -586,6 +621,10 @@ pub struct Rules {
     pub rules: Vec<Rule>,
     /// How long the pointer rests on arrange before its menu opens.
     pub arrange_menu_delay: Duration,
+    /// A window opens at the size its app's last window floated at.
+    pub remember_size: bool,
+    /// Where a window opens when it floats.
+    pub open_position: OpenPosition,
 }
 impl Rules {
     /// Read `rules.toml` from `source`.
@@ -644,8 +683,8 @@ impl Surface {
     pub fn title(&self) -> &str;
     /// The application id its client gave it, for rules.
     pub fn app_id(&self) -> &str;
-    /// Where it last floated, if it ever did.
-    pub fn floated(&self) -> Option<Rect>;
+    /// Where it floats: where it last floated, or where it would have opened floating.
+    pub fn floated(&self) -> Rect;
     /// Whether its client asked for attention since it last had focus.
     pub fn wants_attention(&self) -> bool;
     /// Whether its client was asked to close it and has not answered.

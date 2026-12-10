@@ -6,6 +6,8 @@
 //!
 //! ```toml
 //! arrange_menu_delay = 0.7   # seconds resting on arrange before its menu
+//! remember_size = true       # a window opens at its app's last floating size
+//! open_position = "centre"   # or "remembered": where its app's last floated
 //!
 //! [[rule]]
 //! match = { app_id = "terminal" }
@@ -129,6 +131,18 @@ impl Pattern {
     }
 }
 
+/// Where a window opens when it floats.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OpenPosition {
+    /// Centred on the workspace (each next one a step down and right).
+    #[default]
+    #[serde(alias = "center")]
+    Centre,
+    /// Where its app's last window floated, if one did; else centred.
+    Remembered,
+}
+
 /// How a rule places a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -208,6 +222,10 @@ pub struct Rules {
     pub rules: Vec<Rule>,
     /// How long the pointer rests on arrange before its menu opens.
     pub arrange_menu_delay: Duration,
+    /// A window opens at the size its app's last window floated at.
+    pub remember_size: bool,
+    /// Where a window opens when it floats.
+    pub open_position: OpenPosition,
 }
 
 impl Default for Rules {
@@ -215,6 +233,8 @@ impl Default for Rules {
         Rules {
             rules: Vec::new(),
             arrange_menu_delay: ARRANGE_MENU_DELAY,
+            remember_size: true,
+            open_position: OpenPosition::Centre,
         }
     }
 }
@@ -223,6 +243,8 @@ impl Default for Rules {
 #[serde(deny_unknown_fields)]
 struct File {
     arrange_menu_delay: Option<Spanned<f64>>,
+    remember_size: Option<bool>,
+    open_position: Option<OpenPosition>,
     #[serde(default)]
     rule: Vec<RawRule>,
 }
@@ -259,6 +281,12 @@ impl Rules {
                 return Err(err(d.span(), "the delay is between 0 and 10 seconds"));
             }
             rules.arrange_menu_delay = Duration::from_secs_f64(secs);
+        }
+        if let Some(remember) = file.remember_size {
+            rules.remember_size = remember;
+        }
+        if let Some(position) = file.open_position {
+            rules.open_position = position;
         }
         if file.rule.len() > MAX_RULES {
             return Err(RulesError::at(source, None, "at most 256 rules"));

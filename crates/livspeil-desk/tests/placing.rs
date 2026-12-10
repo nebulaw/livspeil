@@ -673,3 +673,78 @@ fn f16_fullscreen_follows_the_output_not_the_area() {
         Err(Refused::InvalidGeometry)
     );
 }
+
+/// Close window `id` the way its client does.
+fn close(d: &mut Desktop, id: SurfaceId) {
+    let owner = d.surface(id).expect("the window").owner();
+    d.request(owner, livspeil_desk::Request::Destroy(id))
+        .expect("destroy");
+}
+
+#[test]
+fn p01_a_window_opens_at_its_apps_last_floating_size_centred() {
+    let mut d = desk();
+    let a = window(&mut d, "editor", 400.0, 300.0);
+    place(&mut d, a, Rect::new(30.0, 40.0, 700.0, 500.0));
+    close(&mut d, a);
+    // The app asks for its old size; the desk opens it as it last floated,
+    // centred (the default position).
+    let b = window(&mut d, "editor", 400.0, 300.0);
+    assert_rect(&d, b, Rect::new(250.0, 150.0, 700.0, 500.0));
+    // Another app is not affected.
+    let c = window(&mut d, "other", 400.0, 300.0);
+    assert_eq!(rect(&d, c).size(), livspeil_desk::Size::new(400.0, 300.0));
+}
+
+#[test]
+fn p02_a_window_can_open_where_its_app_last_floated() {
+    let mut d = desk();
+    d.set_rules(rules("open_position = \"remembered\""));
+    let a = window(&mut d, "editor", 400.0, 300.0);
+    place(&mut d, a, Rect::new(30.0, 40.0, 700.0, 500.0));
+    close(&mut d, a);
+    let b = window(&mut d, "editor", 400.0, 300.0);
+    assert_rect(&d, b, Rect::new(30.0, 40.0, 700.0, 500.0));
+}
+
+#[test]
+fn p03_with_sizes_not_remembered_a_window_opens_at_the_size_it_asks() {
+    let mut d = desk();
+    d.set_rules(rules("remember_size = false"));
+    let a = window(&mut d, "editor", 400.0, 300.0);
+    place(&mut d, a, Rect::new(30.0, 40.0, 700.0, 500.0));
+    close(&mut d, a);
+    let b = window(&mut d, "editor", 400.0, 300.0);
+    assert_rect(&d, b, Rect::new(400.0, 250.0, 400.0, 300.0));
+}
+
+#[test]
+fn p04_a_tile_is_not_remembered_as_its_apps_size() {
+    let mut d = desk();
+    user(&mut d, Command::SetLayout(livspeil_desk::Layout::Dwindle));
+    let a = window(&mut d, "editor", 400.0, 300.0);
+    window(&mut d, "other", 400.0, 300.0);
+    close(&mut d, a);
+    user(&mut d, Command::SetLayout(livspeil_desk::Layout::Floating));
+    let b = window(&mut d, "editor", 400.0, 300.0);
+    assert_eq!(rect(&d, b).size(), livspeil_desk::Size::new(400.0, 300.0));
+}
+
+#[test]
+fn p05_places_carry_over_to_another_desktop() {
+    let mut d = desk();
+    let a = window(&mut d, "editor", 400.0, 300.0);
+    place(&mut d, a, Rect::new(30.0, 40.0, 700.0, 500.0));
+    let saved = d.places().to_toml();
+    let mut next = desk();
+    next.set_places(livspeil_desk::Places::parse(&saved));
+    let b = window(&mut next, "editor", 400.0, 300.0);
+    assert_eq!(
+        rect(&next, b).size(),
+        livspeil_desk::Size::new(700.0, 500.0)
+    );
+}
+
+fn rules(text: &str) -> livspeil_desk::Rules {
+    livspeil_desk::Rules::parse(text).unwrap_or_else(|e| panic!("{e}"))
+}

@@ -140,6 +140,10 @@ fn main() -> ExitCode {
     if let Some(path) = rules_path() {
         load_rules(&mut live, &path);
     }
+    // Each app's windows open where they last floated (as the rules say).
+    if let Some(path) = livspeil_live::live::places_path(|k| std::env::var(k).ok()) {
+        live.keep_places(path);
+    }
     // Nested, the desktop starts empty: its windows are the clients'.
     if !args.nested
         && !args.session

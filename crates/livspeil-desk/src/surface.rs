@@ -60,8 +60,9 @@ pub struct Surface {
     pub(crate) closing: bool,
     /// The rules that matched it when rules last ran on it.
     pub(crate) ruled: Vec<usize>,
-    /// Where it last floated, to go back there when it stops being a tile.
-    pub(crate) floated: Option<Rect>,
+    /// Where it floats: where it last floated, or where it would have
+    /// opened floating; it goes there when it stops being a tile.
+    pub(crate) floated: Rect,
     /// The desktop's clock when it opened.
     pub(crate) born: u64,
     /// The desktop's clock when it last took the focus (0 if never).
@@ -141,9 +142,10 @@ impl Surface {
         &self.app_id
     }
 
-    /// Where it last floated, if it ever did.
+    /// Where it floats: where it last floated, or where it would have
+    /// opened floating.
     #[must_use]
-    pub fn floated(&self) -> Option<Rect> {
+    pub fn floated(&self) -> Rect {
         self.floated
     }
 

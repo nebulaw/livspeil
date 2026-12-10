@@ -75,8 +75,13 @@ fn a04_an_invalid_output_area_is_refused() {
 #[test]
 fn a05_sizes_are_kept_between_the_smallest_window_and_the_area() {
     let mut d = desk();
+    // A tiny one opens at the default size, 60% of the area each way.
     let tiny = window(&mut d, "tiny", 10.0, 10.0);
-    assert_eq!(rect(&d, tiny).size(), limits::MIN_WINDOW);
+    let size = rect(&d, tiny).size();
+    assert!(
+        (size.width - 720.0).abs() < 0.01 && (size.height - 480.0).abs() < 0.01,
+        "{size:?}"
+    );
     let huge = window(&mut d, "huge", 9000.0, 9000.0);
     assert_eq!(rect(&d, huge).size(), AREA.size());
 }

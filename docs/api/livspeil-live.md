@@ -291,6 +291,8 @@ pub struct Live { /* private fields */ }
 impl Live {
     /// An empty desktop over `area`.
     pub fn new(area: Rect) -> Self;
+    /// Start from the places kept at `path` (none if it is missing or cannot be read), and keep them there: they are written when a window closes and they changed.
+    pub fn keep_places(&mut self, path: PathBuf);
     /// The seat's cursor plane shows the pointer: Live draws no arrow.
     pub fn hardware_pointer(&self) -> bool;
     /// The cursor plane shows the pointer, or no longer does.
@@ -353,6 +355,9 @@ impl Live {
     pub fn resized(&mut self, surface: SurfaceId);
 }
 // impl Debug
+
+/// Where Live keeps where each app's windows last floated: `livspeil/places.toml` under `$XDG_STATE_HOME` (default `~/.local/state`).
+pub fn places_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf>;
 
 /// The compositor layer used by an unframed client surface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]

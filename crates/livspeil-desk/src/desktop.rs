@@ -13,7 +13,8 @@ use crate::error::Refused;
 use crate::geometry::{Point, Rect, Size};
 use crate::id::{ClientId, Handle, Slab, SurfaceId};
 use crate::layer::{Layer, LayerId, LayerKind, default_stack};
-use crate::rules::{Actions, Placement, Rules};
+use crate::places::Places;
+use crate::rules::{Actions, OpenPosition, Placement, Rules};
 use crate::surface::{Role, Surface, WindowState};
 use crate::text::clean_text;
 use crate::workspace::{Layout, Workspace, WorkspaceId};
@@ -48,6 +49,13 @@ const NUDGE: f32 = 64.0;
 const CASCADE: f32 = 28.0;
 /// Steps of the cascade before it starts over.
 const CASCADE_STEPS: f32 = 6.0;
+/// A window smaller than this share of the area (a quarter of its width
+/// by a quarter of its height) is tiny: it opens at [`DEFAULT_OPEN`]
+/// instead (an app that remembers a tile's size, say). Small dialogs above
+/// it keep their size.
+const TINY: f32 = 1.0 / 16.0;
+/// The share of the area's width and height a tiny window opens at.
+const DEFAULT_OPEN: f32 = 0.6;
 
 struct Client {
     /// Whether its next window may take the focus (it was started by the
@@ -73,6 +81,8 @@ pub struct Desktop {
     /// Counts openings and focus changes, to tell which came last.
     clock: u64,
     rules: Rules,
+    /// Where each app's windows last floated.
+    places: Places,
     events: VecDeque<Event>,
     journal: VecDeque<Entry>,
 }
@@ -107,9 +117,22 @@ impl Desktop {
             focus: None,
             clock: 0,
             rules: Rules::default(),
+            places: Places::default(),
             events: VecDeque::new(),
             journal: VecDeque::new(),
         }
+    }
+
+    /// Where each app's windows last floated: the host keeps them between
+    /// sessions.
+    #[must_use]
+    pub fn places(&self) -> &Places {
+        &self.places
+    }
+
+    /// Start from `places` (what an earlier session remembered).
+    pub fn set_places(&mut self, places: Places) {
+        self.places = places;
     }
 
     /// The area windows are placed in.
@@ -673,20 +696,9 @@ impl Desktop {
         }
         let tiling = self.workspaces[self.shown].layout == Layout::Dwindle;
         let tile_here = tiling && !floats && target == Some(self.shown);
-        let size = fit(size, self.area);
-        let centred = self.area.centre(size);
-        // Each window opens a step down and right of the last, so none
-        // hides another exactly; one a rule floats among tiles is centred.
-        let step = if tiling && floats {
-            0.0
-        } else {
-            (self.shown_windows().len() as f32) % CASCADE_STEPS * CASCADE
-        };
-        let origin = keep_reachable(
-            Point::new(centred.x + step, centred.y + step),
-            size,
-            self.area,
-        );
+        // Its floating place, a tile or not: where it goes when it floats.
+        let floating = self.opening_place(&app_id, size, tiling && floats);
+        let (origin, size) = (floating.origin(), floating.size());
         let (layer_id, workspace) = (self.layers[layer].id, self.shown_id());
         let born = self.clock + 1;
         let id = self
@@ -708,7 +720,7 @@ impl Desktop {
                 attention: false,
                 closing: false,
                 ruled: Vec::new(),
-                floated: (!tile_here).then_some(Rect::from_parts(origin, size)),
+                floated: floating,
                 born,
                 focused: 0,
             })
@@ -870,7 +882,7 @@ impl Desktop {
                         .centre(fit(size.unwrap_or(rect.size()), self.area));
                     let place = match size {
                         Some(_) => centred,
-                        None => self.floated_place(id).unwrap_or(centred),
+                        None => self.floated_place(id),
                     };
                     self.set_rect(id, place, Some(WindowState::Floating));
                 }
@@ -1085,17 +1097,10 @@ impl Desktop {
             WindowState::Filled { .. } => return Err(Refused::Filled(id)),
             WindowState::Fullscreen { .. } => return Err(Refused::Fullscreen(id)),
             WindowState::Tiled => {
-                // It floats where it last floated; one that never did
-                // floats where its tile was, a little smaller, so it reads
-                // as lifted off the tiles.
+                // It floats where it last floated, or where it would have
+                // opened floating.
                 self.untile(id);
-                let size = fit(Size::new(rect.width * 0.8, rect.height * 0.8), self.area);
-                let centred = Point::new(
-                    rect.x + (rect.width - size.width) / 2.0,
-                    rect.y + (rect.height - size.height) / 2.0,
-                );
-                let lifted = Rect::from_parts(keep_reachable(centred, size, self.area), size);
-                let place = self.floated_place(id).unwrap_or(lifted);
+                let place = self.floated_place(id);
                 self.set_rect(id, place, Some(WindowState::Floating));
                 self.raise(id);
             }
@@ -1181,14 +1186,18 @@ impl Desktop {
                         continue;
                     };
                     match s.state {
-                        // Back where it last floated, or where its tile was.
+                        // Back where it last floated, or where it would
+                        // have opened floating.
                         WindowState::Tiled => {
-                            let place = self.floated_place(w).unwrap_or(s.rect);
+                            let place = self.floated_place(w);
                             self.set_rect(w, place, Some(WindowState::Floating));
                         }
                         WindowState::Filled { tiled: true, .. } => {
                             let restore = self.area.centre(fit(
-                                Size::new(self.area.width * 0.6, self.area.height * 0.6),
+                                Size::new(
+                                    self.area.width * DEFAULT_OPEN,
+                                    self.area.height * DEFAULT_OPEN,
+                                ),
                                 self.area,
                             ));
                             self.set_state(
@@ -1202,17 +1211,20 @@ impl Desktop {
                         // It returns to where it floated, or filling a
                         // floating workspace.
                         WindowState::Fullscreen {
-                            restore,
                             tiled: true,
                             filled,
+                            ..
                         } => {
                             let restore = if filled {
                                 self.area.centre(fit(
-                                    Size::new(self.area.width * 0.6, self.area.height * 0.6),
+                                    Size::new(
+                                        self.area.width * DEFAULT_OPEN,
+                                        self.area.height * DEFAULT_OPEN,
+                                    ),
                                     self.area,
                                 ))
                             } else {
-                                self.floated_place(w).unwrap_or(restore)
+                                self.floated_place(w)
                             };
                             self.set_state(
                                 w,
@@ -1252,8 +1264,8 @@ impl Desktop {
         // Its neighbour: the one before, or after for the first.
         let to = if gone == 0 { 1 } else { gone - 1 };
         let from = self.workspaces[gone].id;
-        // Its tiles are dropped first, so none closes up as the others go:
-        // each keeps its tile's place unless it floated before.
+        // Its tiles are dropped first, so none closes up as the others go;
+        // each floats where it last floated or would have opened.
         let moving: Vec<(SurfaceId, Rect)> = self
             .windows()
             .into_iter()
@@ -1368,11 +1380,11 @@ impl Desktop {
             (_, true) => WindowState::Tiled,
             (_, false) => WindowState::Floating,
         };
-        match self.floated_place(id) {
-            Some(place) if was_tiled && state == WindowState::Floating => {
-                self.set_rect(id, place, Some(state));
-            }
-            _ => self.set_state(id, state),
+        if was_tiled && state == WindowState::Floating {
+            let place = self.floated_place(id);
+            self.set_rect(id, place, Some(state));
+        } else {
+            self.set_state(id, state);
         }
         self.relayout(from);
         self.relayout(index);
@@ -1493,7 +1505,7 @@ impl Desktop {
                 filled: false,
             },
             WindowState::Tiled => WindowState::Fullscreen {
-                restore: floated.unwrap_or(rect),
+                restore: floated,
                 tiled: true,
                 filled: false,
             },
@@ -1660,7 +1672,8 @@ impl Desktop {
         let rect = if state == WindowState::Floating {
             let size = fit(rect.size(), self.area);
             let rect = Rect::from_parts(keep_reachable(rect.origin(), size, self.area), size);
-            s.floated = Some(rect);
+            s.floated = rect;
+            self.places.remember(&s.app_id, rect);
             rect
         } else {
             rect
@@ -1672,15 +1685,46 @@ impl Desktop {
         }
     }
 
-    /// Where window `id` last floated, fitted to the area now and kept
-    /// reachable; `None` if it never floated.
-    fn floated_place(&self, id: SurfaceId) -> Option<Rect> {
-        let r = self.surfaces.get(id)?.floated?;
+    /// Where window `id` floats: where it last floated, or where it would
+    /// have opened floating, fitted to the area now and kept reachable.
+    fn floated_place(&self, id: SurfaceId) -> Rect {
+        let r = self.surfaces.get(id).map_or(self.area, |s| s.floated);
         let size = fit(r.size(), self.area);
-        Some(Rect::from_parts(
-            keep_reachable(r.origin(), size, self.area),
-            size,
-        ))
+        Rect::from_parts(keep_reachable(r.origin(), size, self.area), size)
+    }
+
+    /// Where a new window of `app_id` that asked for `asked` floats: its
+    /// app's last floating size if the rules remember sizes, else what it
+    /// asked for unless that is tiny (then [`DEFAULT_OPEN`] of the area).
+    /// Centred, each next window a step down and right of the last so none
+    /// hides another exactly (one a rule floats among tiles is centred), or
+    /// where its app's last window floated if the rules say so.
+    fn opening_place(&self, app_id: &str, asked: Size, among_tiles: bool) -> Rect {
+        let remembered = self.places.get(app_id);
+        let size = match remembered {
+            Some(r) if self.rules.remember_size => r.size(),
+            _ if asked.width * asked.height < self.area.width * self.area.height * TINY => {
+                Size::new(
+                    self.area.width * DEFAULT_OPEN,
+                    self.area.height * DEFAULT_OPEN,
+                )
+            }
+            _ => asked,
+        };
+        let size = fit(size, self.area);
+        let origin = match (self.rules.open_position, remembered) {
+            (OpenPosition::Remembered, Some(r)) => r.origin(),
+            _ => {
+                let centred = self.area.centre(size);
+                let step = if among_tiles {
+                    0.0
+                } else {
+                    (self.shown_windows().len() as f32) % CASCADE_STEPS * CASCADE
+                };
+                Point::new(centred.x + step, centred.y + step)
+            }
+        };
+        Rect::from_parts(keep_reachable(origin, size, self.area), size)
     }
 
     fn raise(&mut self, id: SurfaceId) {

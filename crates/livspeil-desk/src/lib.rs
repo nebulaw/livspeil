@@ -20,7 +20,11 @@
 //!   largest one and is refused with [`Refused::TilesFull`] below the
 //!   smallest window). [`Arrangement`]s and [`place`] give halves,
 //!   quarters and centre; [`toward`] finds the window a direction key
-//!   means. A window remembers where it last floated. A window can be
+//!   means. Every window has a floating place from the moment it opens,
+//!   tile or not, and keeps where it last floated; each app's last
+//!   floating place is remembered ([`Places`]), so its next window opens
+//!   at that size (and, with [`OpenPosition::Remembered`], there). A window
+//!   the app opens tiny opens at a default size instead. A window can be
 //!   fullscreen (over [`Desktop::output`], in front, without a frame):
 //!   only the focused one, one per workspace, and the focus moving to
 //!   another window of its workspace ends it.
@@ -47,6 +51,7 @@ mod error;
 mod geometry;
 mod id;
 mod layer;
+mod places;
 mod rules;
 mod surface;
 mod text;
@@ -59,8 +64,10 @@ pub use error::Refused;
 pub use geometry::{Point, Rect, Size};
 pub use id::{ClientId, SurfaceId};
 pub use layer::{Layer, LayerId, LayerKind};
+pub use places::Places;
 pub use rules::{
-    ARRANGE_MENU_DELAY, Actions, Match, Pattern, Placement, RULES_FILE, Rule, Rules, RulesError,
+    ARRANGE_MENU_DELAY, Actions, Match, OpenPosition, Pattern, Placement, RULES_FILE, Rule, Rules,
+    RulesError,
 };
 pub use surface::{Role, Surface, WindowState};
 pub use text::clean_text;
