@@ -14,8 +14,8 @@ use std::collections::{BTreeSet, VecDeque};
 use std::time::Instant;
 
 use livspeil_desk::{ClientId, Desktop, Rect, SurfaceId, WindowState};
-use livspeil_ui_core::{Damage, PaintCmd, Scene};
-use livspeil_ui_layout::{Rect as UiRect, Transform2D};
+use livspeil_ui_core::{Damage, Fill, PaintCmd, Scene};
+use livspeil_ui_layout::{Point, Rect as UiRect, Transform2D};
 
 use crate::live::{Overlay, OverlayLayer};
 
@@ -248,7 +248,10 @@ pub(crate) struct SurfaceEvidence {
 pub(crate) struct DamageSnapshot {
     pub(crate) frame: u64,
     pub(crate) full: bool,
+    pub(crate) logical_rects: Vec<TraceRect>,
     pub(crate) rects: Vec<(i32, i32, u32, u32)>,
+    pub(crate) scale_per_mille: u32,
+    pub(crate) physical_size: (u32, u32),
 }
 
 /// A fixed-point rectangle captured at the final UI scene boundary.
@@ -287,6 +290,17 @@ pub(crate) enum DamageState {
     Unchanged,
 }
 
+/// Conservative coverage classification from later opaque scene items.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CoverageState {
+    /// No later opaque item is known to cover the surface.
+    Uncovered,
+    /// Later opaque items cover part, but not all, of the surface.
+    PartiallyCovered,
+    /// Later opaque items cover the complete visible surface bounds.
+    FullyCovered,
+}
+
 /// Final scene evidence for one external picture command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SceneEvidence {
@@ -298,6 +312,9 @@ pub(crate) struct SceneEvidence {
     pub(crate) bounds: TraceRect,
     pub(crate) clip: Option<TraceRect>,
     pub(crate) damage: DamageState,
+    pub(crate) physical_damage: DamageState,
+    pub(crate) coverage: CoverageState,
+    pub(crate) covered_by: Option<u32>,
 }
 
 /// Bounded host/Floor telemetry joined to the Live snapshot.
@@ -572,8 +589,8 @@ pub(crate) fn snapshot(
     }
 }
 
-/// Trace the final transform, opacity, clip and damage state of external
-/// picture commands in a renderer-agnostic scene.
+/// Trace the final transform, opacity, clip, coverage and damage state of
+/// external picture commands in a renderer-agnostic scene.
 ///
 /// This intentionally mirrors the state walk in `ui-core`'s damage tracker:
 /// the debugger must report the same effective scene geometry that determines
@@ -581,12 +598,34 @@ pub(crate) fn snapshot(
 /// rectangles. The result is bounded by the same layer cap as the scene
 /// snapshot and contains no element tree or renderer resource.
 #[must_use]
+#[cfg(test)]
 pub(crate) fn trace_scene(scene: &Scene, damage: &Damage) -> Vec<SceneEvidence> {
+    trace_scene_with_output(scene, damage, None, 1.0, (0, 0), &|_| None)
+}
+
+/// Trace scene evidence with the output boundary's physical damage and
+/// source opacity facts joined in. The source callback is value-only and is
+/// called only for the bounded set of surface commands in the scene.
+#[must_use]
+pub(crate) fn trace_scene_with_output(
+    scene: &Scene,
+    damage: &Damage,
+    physical_damage: Option<&[(i32, i32, u32, u32)]>,
+    scale: f32,
+    physical_size: (u32, u32),
+    source_opaque: &dyn Fn(u64) -> Option<bool>,
+) -> Vec<SceneEvidence> {
     #[derive(Clone, Copy)]
     struct State {
         transform: Transform2D,
         opacity: f32,
         clip: Option<UiRect>,
+    }
+
+    #[derive(Clone)]
+    struct Pending {
+        evidence: SceneEvidence,
+        visible: Option<UiRect>,
     }
 
     const CAPACITY: usize = LAYER_CAPACITY;
@@ -599,10 +638,11 @@ pub(crate) fn trace_scene(scene: &Scene, damage: &Damage) -> Vec<SceneEvidence> 
     let mut transforms = Vec::with_capacity(STACK_CAPACITY);
     let mut opacities = Vec::with_capacity(STACK_CAPACITY);
     let mut clips = Vec::with_capacity(STACK_CAPACITY);
-    let mut evidence = Vec::with_capacity(CAPACITY);
+    let mut pending = Vec::with_capacity(CAPACITY);
+    let mut covers = Vec::with_capacity(CAPACITY);
 
     for (command, item) in scene.commands.iter().enumerate() {
-        if evidence.len() == CAPACITY {
+        if pending.len() == CAPACITY {
             break;
         }
         match item {
@@ -645,20 +685,141 @@ pub(crate) fn trace_scene(scene: &Scene, damage: &Damage) -> Vec<SceneEvidence> 
                 let visible = state
                     .clip
                     .map_or(Some(transformed), |clip| clip.intersection(&transformed));
-                evidence.push(SceneEvidence {
-                    host_id: surface.surface.0,
-                    command: u32::try_from(command).unwrap_or(u32::MAX),
-                    opacity_per_mille: opacity_per_mille(state.opacity),
-                    transform: trace_transform(state.transform),
-                    bounds: trace_rect(visible.unwrap_or(UiRect::ZERO)),
-                    clip: state.clip.map(trace_rect),
-                    damage: damage_state(visible, damage),
+                let command = u32::try_from(command).unwrap_or(u32::MAX);
+                let opaque = source_opaque(surface.surface.0).unwrap_or(false);
+                if state.opacity >= 0.999
+                    && opaque
+                    && surface.radii.is_zero()
+                    && axis_aligned_positive(state.transform)
+                    && covers.len() < CAPACITY
+                    && let Some(rect) = visible
+                {
+                    covers.push(CoverCandidate { command, rect });
+                }
+                pending.push(Pending {
+                    evidence: SceneEvidence {
+                        host_id: surface.surface.0,
+                        command,
+                        opacity_per_mille: opacity_per_mille(state.opacity),
+                        transform: trace_transform(state.transform),
+                        bounds: trace_rect(visible.unwrap_or(UiRect::ZERO)),
+                        clip: state.clip.map(trace_rect),
+                        damage: damage_state(visible, damage),
+                        physical_damage: physical_damage_state(
+                            visible,
+                            physical_damage,
+                            scale,
+                            physical_size,
+                        ),
+                        coverage: CoverageState::Uncovered,
+                        covered_by: None,
+                    },
+                    visible,
                 });
             }
-            PaintCmd::Quad(_) | PaintCmd::Text(_) | PaintCmd::Icon(_) | PaintCmd::Wire(_) => {}
+            PaintCmd::Quad(quad) => {
+                if state.opacity >= 0.999
+                    && matches!(quad.fill, Some(Fill::Solid(color)) if color.alpha >= 0.999)
+                    && quad.radii.is_zero()
+                    && axis_aligned_positive(state.transform)
+                    && covers.len() < CAPACITY
+                    && let Some(rect) = visible_rect(state.transform, state.clip, quad.rect)
+                {
+                    covers.push(CoverCandidate {
+                        command: u32::try_from(command).unwrap_or(u32::MAX),
+                        rect,
+                    });
+                }
+            }
+            PaintCmd::Text(_) | PaintCmd::Icon(_) | PaintCmd::Wire(_) => {}
         }
     }
-    evidence
+
+    pending
+        .into_iter()
+        .map(|mut item| {
+            let (coverage, covered_by) =
+                coverage_state(item.visible, &covers, item.evidence.command);
+            item.evidence.coverage = coverage;
+            item.evidence.covered_by = covered_by;
+            item.evidence
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+struct CoverCandidate {
+    command: u32,
+    rect: UiRect,
+}
+
+fn visible_rect(transform: Transform2D, clip: Option<UiRect>, rect: UiRect) -> Option<UiRect> {
+    let transformed = transform.apply_rect(&rect);
+    clip.map_or(Some(transformed), |clip| clip.intersection(&transformed))
+}
+
+fn axis_aligned_positive(transform: Transform2D) -> bool {
+    transform.b.abs() <= 0.001
+        && transform.c.abs() <= 0.001
+        && transform.a > 0.0
+        && transform.d > 0.0
+}
+
+fn coverage_state(
+    bounds: Option<UiRect>,
+    covers: &[CoverCandidate],
+    command: u32,
+) -> (CoverageState, Option<u32>) {
+    let Some(bounds) = bounds.filter(|bounds| bounds.width > 0.0 && bounds.height > 0.0) else {
+        return (CoverageState::Uncovered, None);
+    };
+    let relevant: Vec<_> = covers
+        .iter()
+        .copied()
+        .filter(|cover| cover.command > command && cover.rect.intersects(&bounds))
+        .collect();
+    let Some(first) = relevant.first() else {
+        return (CoverageState::Uncovered, None);
+    };
+
+    let mut xs = Vec::with_capacity(relevant.len() * 2 + 2);
+    let mut ys = Vec::with_capacity(relevant.len() * 2 + 2);
+    xs.extend([bounds.x, bounds.right()]);
+    ys.extend([bounds.y, bounds.bottom()]);
+    for cover in &relevant {
+        if let Some(intersection) = cover.rect.intersection(&bounds) {
+            xs.extend([intersection.x, intersection.right()]);
+            ys.extend([intersection.y, intersection.bottom()]);
+        }
+    }
+    xs.sort_by(f32::total_cmp);
+    ys.sort_by(f32::total_cmp);
+    xs.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+    ys.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+
+    let mut any = false;
+    let mut complete = true;
+    for x in xs.windows(2) {
+        for y in ys.windows(2) {
+            if x[1] - x[0] <= 0.0 || y[1] - y[0] <= 0.0 {
+                continue;
+            }
+            let point = Point::new((x[0] + x[1]) * 0.5, (y[0] + y[1]) * 0.5);
+            if relevant.iter().any(|cover| cover.rect.contains(point)) {
+                any = true;
+            } else {
+                complete = false;
+            }
+        }
+    }
+    let state = if complete {
+        CoverageState::FullyCovered
+    } else if any {
+        CoverageState::PartiallyCovered
+    } else {
+        CoverageState::Uncovered
+    };
+    (state, Some(first.command))
 }
 
 fn damage_state(bounds: Option<UiRect>, damage: &Damage) -> DamageState {
@@ -673,6 +834,70 @@ fn damage_state(bounds: Option<UiRect>, damage: &Damage) -> DamageState {
             }
         }
     }
+}
+
+fn physical_damage_state(
+    bounds: Option<UiRect>,
+    physical_damage: Option<&[(i32, i32, u32, u32)]>,
+    scale: f32,
+    physical_size: (u32, u32),
+) -> DamageState {
+    let Some(physical_damage) = physical_damage else {
+        return DamageState::Full;
+    };
+    if physical_damage.is_empty() {
+        return DamageState::Unchanged;
+    }
+    let Some(bounds) = bounds.and_then(|bounds| physical_rect(bounds, scale, physical_size)) else {
+        return DamageState::Unchanged;
+    };
+    if physical_damage
+        .iter()
+        .any(|damage| physical_intersects(bounds, *damage))
+    {
+        DamageState::Intersected
+    } else {
+        DamageState::Unchanged
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn physical_rect(rect: UiRect, scale: f32, size: (u32, u32)) -> Option<(i32, i32, u32, u32)> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let max_x = size.0.min(i32::MAX as u32) as f32;
+    let max_y = size.1.min(i32::MAX as u32) as f32;
+    let x1 = (rect.x * scale).floor().clamp(0.0, max_x) as i32;
+    let y1 = (rect.y * scale).floor().clamp(0.0, max_y) as i32;
+    let x2 = ((rect.x + rect.width) * scale).ceil().clamp(0.0, max_x) as i32;
+    let y2 = ((rect.y + rect.height) * scale).ceil().clamp(0.0, max_y) as i32;
+    (x2 > x1 && y2 > y1).then_some((x1, y1, (x2 - x1) as u32, (y2 - y1) as u32))
+}
+
+fn physical_intersects(a: (i32, i32, u32, u32), b: (i32, i32, u32, u32)) -> bool {
+    let ar = i64::from(a.0) + i64::from(a.2);
+    let ab = i64::from(a.1) + i64::from(a.3);
+    let br = i64::from(b.0) + i64::from(b.2);
+    let bb = i64::from(b.1) + i64::from(b.3);
+    i64::from(a.0) < br && i64::from(b.0) < ar && i64::from(a.1) < bb && i64::from(b.1) < ab
+}
+
+/// Convert the bounded logical damage record into frozen debugger geometry.
+#[must_use]
+pub(crate) fn trace_damage_rects(damage: &Damage) -> Vec<TraceRect> {
+    match damage {
+        Damage::Full => Vec::new(),
+        Damage::Rects(rects) => rects.iter().take(64).copied().map(trace_rect).collect(),
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub(crate) fn scale_per_mille(scale: f32) -> u32 {
+    if !scale.is_finite() || scale <= 0.0 {
+        return 0;
+    }
+    (scale * 1000.0).round().min(u32::MAX as f32) as u32
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -816,6 +1041,56 @@ mod tests {
         assert_eq!(evidence.transform.e, 5_000);
         assert_eq!(evidence.transform.f, 7_000);
         assert_eq!(evidence.damage, DamageState::Intersected);
+    }
+
+    #[test]
+    fn scene_trace_reports_opaque_coverage_and_physical_damage() {
+        use livspeil_ui_core::{ElementId, PaintCmd, Quad, SurfaceId, SurfaceRun};
+        use livspeil_ui_layout::{Corners, Rect as UiRect};
+        use livspeil_ui_theme::Color;
+
+        let scene = Scene {
+            commands: vec![
+                PaintCmd::Surface(SurfaceRun {
+                    element: ElementId::ROOT,
+                    rect: UiRect::new(0.0, 0.0, 10.0, 10.0),
+                    radii: Corners::default(),
+                    surface: SurfaceId(9),
+                    placeholder: Color::TRANSPARENT,
+                }),
+                PaintCmd::Quad(Quad {
+                    element: ElementId::ROOT,
+                    rect: UiRect::new(0.0, 0.0, 10.0, 10.0),
+                    radii: Corners::default(),
+                    fill: Some(livspeil_ui_core::Fill::Solid(Color::BLACK)),
+                    border: None,
+                    shadow: None,
+                    material: None,
+                }),
+            ],
+        };
+        let damage = Damage::Rects(vec![UiRect::new(0.0, 0.0, 2.0, 2.0)]);
+        let physical = [(0, 0, 2, 2)];
+        let opaque = |host_id| (host_id == 9).then_some(true);
+
+        let evidence =
+            trace_scene_with_output(&scene, &damage, Some(&physical), 1.0, (100, 100), &opaque);
+        let evidence = evidence.first().expect("surface evidence");
+        assert_eq!(evidence.coverage, CoverageState::FullyCovered);
+        assert_eq!(evidence.covered_by, Some(1));
+        assert_eq!(evidence.physical_damage, DamageState::Intersected);
+
+        let mut partial = scene.clone();
+        let PaintCmd::Quad(quad) = &mut partial.commands[1] else {
+            panic!("coverage command");
+        };
+        quad.rect.width = 5.0;
+        let evidence =
+            trace_scene_with_output(&partial, &damage, Some(&physical), 1.0, (100, 100), &opaque);
+        assert_eq!(
+            evidence.first().expect("surface evidence").coverage,
+            CoverageState::PartiallyCovered
+        );
     }
 
     #[test]

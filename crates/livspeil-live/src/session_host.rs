@@ -60,7 +60,9 @@ use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource, wgpu};
 use livspeil_ui_layout::Size;
 
 use crate::Live;
-use crate::debug::{DamageSnapshot, HostSnapshot, trace_scene};
+use crate::debug::{
+    DamageSnapshot, HostSnapshot, scale_per_mille, trace_damage_rects, trace_scene_with_output,
+};
 use crate::nested::serve;
 use crate::nested::server::{FloorSender, PresentedWindow, ServerOptions, ToFloor, WindowId};
 use crate::pictures::Direct;
@@ -898,7 +900,7 @@ impl<R: SceneRenderer> Host<R> {
             );
         }
         if direct.is_some() {
-            self.publish_scene_evidence(scene, &Damage::Full);
+            self.publish_scene_evidence(scene, &Damage::Full, None, self.st.scale, screen_size);
         }
         match direct {
             None => false,
@@ -932,7 +934,10 @@ impl<R: SceneRenderer> Host<R> {
                     diagnostics.last_damage = Some(DamageSnapshot {
                         frame: self.st.frames,
                         full: true,
+                        logical_rects: Vec::new(),
                         rects: Vec::new(),
+                        scale_per_mille: scale_per_mille(self.st.scale),
+                        physical_size: screen_size,
                     });
                     self.pacing.presented();
                 } else {
@@ -971,7 +976,27 @@ impl<R: SceneRenderer> Host<R> {
             .flatten()
             .map(|at| usize::try_from(now - at).unwrap_or(usize::MAX));
         let damage = self.st.history.since(age, viewport);
-        self.publish_scene_evidence(scene, &damage);
+        let screen_size = self
+            .st
+            .screen
+            .as_ref()
+            .map(|screen| screen.size())
+            .unwrap_or((0, 0));
+        let output_damage = physical_damage(&damage, self.st.scale, screen_size);
+        let physical_rects = output_damage.as_ref().map(|rects| {
+            rects
+                .iter()
+                .take(64)
+                .map(|rect| (rect.x, rect.y, rect.width, rect.height))
+                .collect::<Vec<_>>()
+        });
+        self.publish_scene_evidence(
+            scene,
+            &damage,
+            physical_rects.as_deref(),
+            self.st.scale,
+            screen_size,
+        );
         let Some(screen) = self.st.screen.as_mut() else {
             return Ok(());
         };
@@ -980,24 +1005,20 @@ impl<R: SceneRenderer> Host<R> {
             self.diagnostics.borrow_mut().last_damage = Some(DamageSnapshot {
                 frame: now,
                 full: false,
-                rects: Vec::new(),
+                logical_rects: trace_damage_rects(&damage),
+                rects: physical_rects.unwrap_or_default(),
+                scale_per_mille: scale_per_mille(self.st.scale),
+                physical_size: screen_size,
             });
             return Ok(());
         }
-        let output_damage = physical_damage(&damage, self.st.scale, screen.size());
         self.diagnostics.borrow_mut().last_damage = Some(DamageSnapshot {
             frame: now,
             full: output_damage.is_none(),
-            rects: output_damage
-                .as_ref()
-                .map(|rects| {
-                    rects
-                        .iter()
-                        .take(64)
-                        .map(|rect| (rect.x, rect.y, rect.width, rect.height))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            logical_rects: trace_damage_rects(&damage),
+            rects: physical_rects.unwrap_or_default(),
+            scale_per_mille: scale_per_mille(self.st.scale),
+            physical_size: screen_size,
         });
         let mut presented_windows = Vec::new();
         let (pictures, app, renderer) = (&mut self.pictures, &mut self.app, &mut self.renderer);
@@ -1056,10 +1077,32 @@ impl<R: SceneRenderer> Host<R> {
     /// Publish only detached final-scene facts. The scene analyzer follows
     /// the same transform/opacity/clip walk as UI damage tracking, while the
     /// session host supplies the actual logical damage for this output frame.
-    fn publish_scene_evidence(&self, scene: &livspeil_ui_core::Scene, damage: &Damage) {
+    fn publish_scene_evidence(
+        &self,
+        scene: &livspeil_ui_core::Scene,
+        damage: &Damage,
+        physical_damage: Option<&[(i32, i32, u32, u32)]>,
+        scale: f32,
+        physical_size: (u32, u32),
+    ) {
+        let opaque = {
+            let diagnostics = self.diagnostics.borrow();
+            diagnostics
+                .surfaces
+                .iter()
+                .filter_map(|surface| surface.opaque.map(|opaque| (surface.host_id, opaque)))
+                .collect::<HashMap<_, _>>()
+        };
         let mut diagnostics = self.diagnostics.borrow_mut();
         if diagnostics.capture_scene_evidence {
-            diagnostics.scene = trace_scene(scene, damage);
+            diagnostics.scene = trace_scene_with_output(
+                scene,
+                damage,
+                physical_damage,
+                scale,
+                physical_size,
+                &|host_id| opaque.get(&host_id).copied(),
+            );
         }
     }
 }

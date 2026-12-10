@@ -49,8 +49,8 @@ The first production surface provides:
 - session output evidence for submitted, shown, pending and discarded frames,
   direct scanout count, missed vblank observations and the last physical
   damage set (bounded to 64 rectangles), plus each external picture's
-  effective scene transform, opacity, clip, bounds and logical damage
-  attribution.
+  effective scene transform, opacity, clip, bounds, logical and physical
+  damage attribution, and conservative stacked-layer coverage state.
 
 The system trace reports missing host data as `waiting` rather than inventing
 healthy values. Floor source/UV, bounded pixel-alpha samples, composition,
@@ -96,19 +96,19 @@ popup lifecycle / input region
         → Live scene placement
         → source pixels, alpha sample and normalized UV
         → surface composition / crop
-        → final scene transform / clip / opacity
-        → host render / per-layer damage
+        → final scene transform / clip / opacity / coverage
+        → host render / logical + physical damage
         → presented output
 ```
 
 The connected adapter now populates source selection, generation, crop and
 normalized UV, logical/rendered geometry, per-part opacity/alpha evidence,
 composition counters, final scene transform/clip/opacity, logical damage
-attribution, physical damage and session output identity. A popup that accepts
-hover and clicks but has no visible pixels can therefore distinguish a pending
-frame, stale geometry, transparent source, wrong UV, refused import,
-composition failure, withheld source, absent damage or missing physical
-presentation.
+attribution, conservative coverage/occlusion attribution, physical damage and
+session output identity. A popup that accepts hover and clicks but has no
+visible pixels can therefore distinguish a pending frame, stale geometry,
+transparent source, wrong UV, refused import, composition failure, withheld
+source, absent damage, later opaque coverage or missing physical presentation.
 
 ## Invariants
 
@@ -128,10 +128,11 @@ The debugger must preserve these properties as it grows:
 
 ## Next implementation slices
 
-1. Add occlusion/coverage attribution between stacked scene items and map
-   logical layer damage to the physical rectangles submitted to the session;
-   the current slice reports each picture's transformed bounds and logical
-   damage intersection.
+1. Extend conservative occlusion attribution beyond axis-aligned opaque
+   rectangles, and attribute individual physical damage rectangles back to
+   layers rather than only reporting physical intersection. The current slice
+   reports opaque coverage/covered-by command and preserves both logical and
+   physical damage spaces.
 2. Replace the textual UI tab with a structured `ui-core` inspection snapshot:
    element IDs, tree parentage, bounds, layer properties, semantics,
    hit-test path, focus and paint statistics.
