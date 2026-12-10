@@ -245,6 +245,7 @@ impl Pictures {
     /// uploaded where they changed into retained per-part textures,
     /// nothing is blended on the CPU. Returns whether it composed.
     fn compose_frame_on_gpu(&mut self, window: WindowId, frame: SurfaceFrame) -> bool {
+        self.trace_parts(window, &frame);
         let samples_client_buffers = self.frame_requires_gpu(window, &frame);
         let started = Instant::now();
         let composed = match self.compose_gpu_frame(window, &frame) {
@@ -274,6 +275,45 @@ impl Pictures {
             self.store.borrow().shown_frame(window, frame);
         }
         composed
+    }
+
+    /// At debug level, what a composition holds when its set of parts
+    /// changed (a menu opening or closing): each part's place, content
+    /// kind, crop and size. Once per change, so the log stays small.
+    fn trace_parts(&mut self, window: WindowId, frame: &SurfaceFrame) {
+        if !tracing::enabled!(tracing::Level::DEBUG) {
+            return;
+        }
+        let ids: Vec<SurfacePartId> = frame.parts.iter().map(|part| part.id).collect();
+        if self.traced_parts.get(&window) == Some(&ids) {
+            return;
+        }
+        let parts: Vec<String> = frame
+            .parts
+            .iter()
+            .map(|part| {
+                let content = match &part.content {
+                    SurfaceContent::Keep => "keep".to_owned(),
+                    SurfaceContent::Picture(p) => {
+                        format!("picture {}x{}", p.width, p.height)
+                    }
+                    SurfaceContent::Buffer(b) => {
+                        format!("buffer {:?} crop {:?}", b.size, b.crop)
+                    }
+                };
+                format!(
+                    "{:?} at {:?} {content} crop {:?} logical {:?} opaque {}",
+                    part.id, part.offset, part.layout.crop, part.layout.logical, part.layout.opaque
+                )
+            })
+            .collect();
+        tracing::debug!(
+            window = window.0,
+            generation = frame.generation,
+            ?parts,
+            "composing parts"
+        );
+        self.traced_parts.insert(window, ids);
     }
 
     /// Hosts without a GPU blend the tree on the CPU.
