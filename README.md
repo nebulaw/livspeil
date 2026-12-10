@@ -463,8 +463,8 @@ Only what changed is redrawn; a fullscreen app goes to the screen
 as it is, with variable refresh where the monitor can switch it without
 going dark. Ctrl+Alt+F1 to F12 switch consoles and back. Super+Shift+Q
 leaves: the apps close and the console returns. Everything Live and the Floor say is kept in
-`~/.local/state/livspeil/session.log` (`RUST_LOG=debug make session` for
-more).
+a numbered, dated log per session in `~/.local/state/livspeil/logs`
+(`latest.log` is the newest; `RUST_LOG=debug make session` for more).
 
 ### The launcher
 

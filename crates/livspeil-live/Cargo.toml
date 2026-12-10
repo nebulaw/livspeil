@@ -38,6 +38,8 @@ livspeil-floor = { path = "../livspeil-floor", features = ["session"] }
 livspeil-gpu-interop = { path = "../livspeil-gpu-interop" }
 livspeil-ui-render = { path = "../livspeil-ui-render" }
 pollster = "1"
+# The session's stderr goes to its log file (`session_log`), safely.
+rustix = { version = "1.1", features = ["stdio"] }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan"] }
 
 [dev-dependencies]

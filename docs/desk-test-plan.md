@@ -496,7 +496,7 @@ text console.
 | T32 | (owner) Watch the bar | Smooth, no tearing, flicker, garbage or black frames |
 | T33 | (owner) The report | About 1650 frames in 10 s, mean near 6.06 ms, few or no vblanks missed |
 | T34 | (owner) When it ends | The text console comes back |
-| T50 | (owner) `make session SPAWN=alacritty` from a text console (tmux is fine) | Live on the screen at the monitor's refresh, Alacritty open; the log at `~/.local/state/livspeil/session.log` |
+| T50 | (owner) `make session SPAWN=alacritty` from a text console (tmux is fine) | Live on the screen at the monitor's refresh, Alacritty open; the session's own log at `~/.local/state/livspeil/logs/latest.log` (numbered, dated, never overwritten) |
 | T51 | (owner) Move the pointer, click and type in Alacritty; hold a key; Super+Space and type an app's name | The arrow follows with no lag; Alacritty types and repeats; the launcher types, repeats Backspace and starts the app |
 | T52 | (owner) An X11 app, a GPU app (vkcube), a game | They open and draw smoothly; a game locking the pointer hides the arrow |
 | T53 | (owner) Ctrl+Alt+F2 and back | The console shows; coming back, Live draws again and no key is stuck |

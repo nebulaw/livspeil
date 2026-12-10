@@ -2246,6 +2246,7 @@ dependencies = [
  "livspeil-ui-theme",
  "livspeil-ui-widgets",
  "pollster",
+ "rustix 1.1.6",
  "smithay-client-toolkit",
  "tempfile",
  "toml",

@@ -821,8 +821,12 @@ One piece of work each, on `main` when the checks pass.
     Floor gives the seat and the screen back, the apps stop, and the
     console returns (`HostMode`).
   - Log: the Floor's log (`tracing`, `info` on the seat unless
-    `RUST_LOG` says otherwise) goes to stderr with Live's messages;
-    `make session` keeps both in `~/.local/state/livspeil/session.log`.
+    `RUST_LOG` says otherwise) goes to stderr with Live's messages, and
+    the session writes both to its own log file,
+    `~/.local/state/livspeil/logs/session-<number>-<start, UTC>.log`, which
+    starts with the session's number, build commit and arguments and keeps
+    any panic with its backtrace (`latest.log` links to the newest; the
+    newest 50 are kept).
 
   Not yet: output damage, direct scanout, VRR; a scale other than 1 on
   the seat; several screens; a confirmation before leaving.
