@@ -634,6 +634,25 @@ pub(crate) fn hit_path(
     path
 }
 
+/// Bounded hit-test path for diagnostics. The regular input path remains
+/// unbounded because it is part of event delivery; the debugger must not let
+/// a hostile retained tree allocate without a fixed limit.
+pub(crate) fn hit_path_limited(
+    tree: &Tree,
+    layers: &Layers,
+    viewport: Rect,
+    point: Point,
+    limit: usize,
+) -> Vec<ElementId> {
+    let mut path = Vec::with_capacity(limit.min(64));
+    if limit > 0
+        && let Some(root) = tree.root
+    {
+        hit_limited(tree, layers, root, point, viewport, &mut path, limit);
+    }
+    path
+}
+
 /// `visible`: the visible area in the parent's space, as painting sees it.
 fn hit(
     tree: &Tree,
@@ -669,6 +688,52 @@ fn hit(
         }
         if hit(tree, layers, *c, p, visible, path) {
             return true;
+        }
+    }
+    if inside && node.hit_test {
+        return true;
+    }
+    path.pop();
+    false
+}
+
+fn hit_limited(
+    tree: &Tree,
+    layers: &Layers,
+    id: ElementId,
+    p_parent: Point,
+    visible: Rect,
+    path: &mut Vec<ElementId>,
+    limit: usize,
+) -> bool {
+    let Some(node) = tree.nodes.get(&id) else {
+        return false;
+    };
+    if node.opacity(layers) <= 0.001 {
+        return false;
+    }
+    let transform = node.transform(layers);
+    let Some(inv) = transform.inverse() else {
+        return false;
+    };
+    let p = inv.apply(p_parent);
+    let inside = node.bounds.contains(p);
+    if node.visual.clip && !inside {
+        return false;
+    }
+    let visible = node.clip_inside(transform, visible);
+    path.push(id);
+    if path.len() < limit {
+        for c in node.children.iter().rev() {
+            if node.cull
+                && let Some(child) = tree.nodes.get(c)
+                && node.culls(layers, child, visible)
+            {
+                continue;
+            }
+            if hit_limited(tree, layers, *c, p, visible, path, limit) {
+                return true;
+            }
         }
     }
     if inside && node.hit_test {

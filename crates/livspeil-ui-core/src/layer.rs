@@ -106,6 +106,12 @@ impl Layers {
 }
 
 impl Layer {
+    /// Stable-in-process identifier for diagnostics and tree inspection.
+    #[must_use]
+    pub(crate) const fn debug_id(self) -> u64 {
+        self.0
+    }
+
     /// Set the transform of the element's subtree, about the element's
     /// layout origin (so a translation is simply an offset). Returns
     /// `false` if the layer is gone.
