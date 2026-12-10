@@ -197,6 +197,20 @@ pub(crate) enum SourceKind {
     Composed,
 }
 
+/// Bounded evidence for one surface-tree part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PartEvidence {
+    pub(crate) id: u64,
+    pub(crate) offset: (i32, i32),
+    pub(crate) source: SourceKind,
+    pub(crate) logical_size: (u32, u32),
+    pub(crate) crop: (u32, u32, u32, u32),
+    pub(crate) opaque: bool,
+    pub(crate) changed: Option<(u32, u32, u32, u32)>,
+    pub(crate) alpha_visible_per_mille: Option<u16>,
+    pub(crate) sampled_pixels: u32,
+}
+
 /// Host-side evidence for one Live surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SurfaceEvidence {
@@ -212,6 +226,15 @@ pub(crate) struct SurfaceEvidence {
     pub(crate) showing: bool,
     pub(crate) texture: bool,
     pub(crate) health: Health,
+    pub(crate) parts: Vec<PartEvidence>,
+}
+
+/// The last physical damage submitted by a session host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DamageSnapshot {
+    pub(crate) frame: u64,
+    pub(crate) full: bool,
+    pub(crate) rects: Vec<(i32, i32, u32, u32)>,
 }
 
 /// Bounded host/Floor telemetry joined to the Live snapshot.
@@ -223,6 +246,11 @@ pub(crate) struct SurfaceEvidence {
 pub(crate) struct HostSnapshot {
     pub(crate) backend: String,
     pub(crate) attached: bool,
+    /// Whether the open debugger requested bounded source pixel probes.
+    ///
+    /// This control bit travels beside the value-only host snapshot so the
+    /// renderer can keep the normal path free of readback work.
+    pub(crate) capture_pixel_samples: bool,
     pub(crate) known_windows: usize,
     pub(crate) waiting_windows: usize,
     pub(crate) showing_windows: usize,
@@ -240,6 +268,7 @@ pub(crate) struct HostSnapshot {
     pub(crate) withheld_import: u64,
     pub(crate) resident_texture_bytes: u64,
     pub(crate) peak_resident_texture_bytes: u64,
+    pub(crate) last_damage: Option<DamageSnapshot>,
     pub(crate) presentation_attached: bool,
     pub(crate) output_frames_submitted: u64,
     pub(crate) output_frames_shown: u64,
@@ -572,5 +601,22 @@ mod tests {
         assert_eq!(host.backend, "test-host");
         assert_eq!(host.known_windows, 2);
         assert!(host.attached);
+        assert!(!host.capture_pixel_samples);
+
+        live.set_debug_capture_pixels(true);
+        assert!(
+            live.debug_snapshot()
+                .host
+                .expect("host snapshot")
+                .capture_pixel_samples
+        );
+        live.set_debug_capture_pixels(false);
+        assert!(
+            !live
+                .debug_snapshot()
+                .host
+                .expect("host snapshot")
+                .capture_pixel_samples
+        );
     }
 }

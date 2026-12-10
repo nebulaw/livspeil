@@ -50,7 +50,7 @@ use livspeil_ui_host_winit::{
 };
 use livspeil_ui_render::GpuTimer;
 
-use crate::debug::{Health, SourceKind, SurfaceEvidence, Target};
+use crate::debug::{Health, PartEvidence, SourceKind, SurfaceEvidence, Target};
 use crate::launcher::bounded_log_text;
 use crate::nested::{Children, LaunchGate};
 
@@ -551,6 +551,8 @@ pub struct Pictures {
     traced_parts: HashMap<WindowId, Vec<SurfacePartId>>,
     /// How many pictures of each part were traced (the first few are).
     traced_pictures: HashMap<(WindowId, SurfacePartId), u8>,
+    /// The latest bounded source evidence for each surface tree.
+    part_evidence: HashMap<WindowId, Vec<PartEvidence>>,
     /// Windows asked to send their parts again because a `Keep` named a
     /// part Live does not hold; one request in flight per window.
     resend_pending: HashSet<WindowId>,
@@ -606,6 +608,7 @@ impl Pictures {
             composition_warning_counts: HashMap::new(),
             traced_parts: HashMap::new(),
             traced_pictures: HashMap::new(),
+            part_evidence: HashMap::new(),
             resend_pending: HashSet::new(),
         };
         pictures.publish_diagnostics();
@@ -689,6 +692,7 @@ impl Pictures {
                         showing: showing_id.is_some(),
                         texture: self.textures.contains_key(&window),
                         health,
+                        parts: self.part_evidence.get(&window).cloned().unwrap_or_default(),
                     }
                 })
                 .collect::<Vec<_>>()
@@ -864,6 +868,7 @@ impl Pictures {
             self.composition_warning_counts.remove(&w);
             self.traced_parts.remove(&w);
             self.traced_pictures.retain(|(window, _), _| *window != w);
+            self.part_evidence.remove(&w);
             self.resend_pending.remove(&w);
             let shown = self.store.borrow_mut().showing.remove(&w);
             if let Some((id, commit)) = shown {

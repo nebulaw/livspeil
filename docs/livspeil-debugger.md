@@ -42,15 +42,20 @@ The first production surface provides:
   first adapter while structured UI inspection is being added.
 - a value-only `Floor/Pictures` host adapter with bounded window evidence:
   source kind, generation, pending/showing state, logical and rendered sizes,
-  crop, opacity, composition path, import/refusal state, withheld reasons,
-  resident texture storage and scanout holds;
+  crop, opacity, per-part alpha/content samples, composition path,
+  import/refusal state, withheld reasons, resident texture storage and scanout
+  holds;
 - session output evidence for submitted, shown, pending and discarded frames,
-  direct scanout count and missed vblank observations.
+  direct scanout count, missed vblank observations and the last physical
+  damage set (bounded to 64 rectangles).
 
 The system trace reports missing host data as `waiting` rather than inventing
-healthy values. Floor source and composition evidence is now connected through
-the adapter. Full pixel-alpha probes and per-output damage rectangles remain
-explicitly separate because they are higher-cost, sampled evidence.
+healthy values. Floor source, bounded pixel-alpha samples, composition and
+session damage evidence are now connected through the adapter. Pixel probes
+are enabled only while the forensic trace is open; the normal render path
+retains source metadata without sampling pixels. DMA-BUF alpha is reported
+from its protocol opacity metadata; the debugger never performs unsafe
+readback of foreign GPU memory.
 
 ## Architecture
 
@@ -92,11 +97,11 @@ popup lifecycle / input region
 ```
 
 The connected adapter now populates source selection, generation, crop,
-logical/rendered geometry, opacity, composition counters and session output
-identity. A popup that accepts hover and clicks but has no visible pixels can
-therefore distinguish a pending frame, stale geometry, refused import,
-composition failure, withheld source or missing physical presentation. The
-remaining discriminator is sampled pixel alpha/content plus per-output damage.
+logical/rendered geometry, per-part opacity/alpha evidence, composition
+counters, physical damage and session output identity. A popup that accepts
+hover and clicks but has no visible pixels can therefore distinguish a pending
+frame, stale geometry, transparent source, refused import, composition
+failure, withheld source, absent damage or missing physical presentation.
 
 ## Invariants
 
@@ -115,10 +120,9 @@ The debugger must preserve these properties as it grows:
 
 ## Next implementation slices
 
-1. Add a selected-surface probe for bounded source alpha/content samples,
-   crop/UV, effective opacity and output damage—the discriminator needed for
-   A22. The existing tracing probe remains useful for seat runs, but the
-   visual debugger needs the same evidence in its frozen snapshot.
+1. Add effective scene opacity/UV and per-layer damage attribution to the
+   selected-surface evidence; source alpha and physical damage are now present,
+   but their exact merge into a final layer still needs explicit attribution.
 2. Replace the textual UI tab with a structured `ui-core` inspection snapshot:
    element IDs, tree parentage, bounds, layer properties, semantics,
    hit-test path, focus and paint statistics.
