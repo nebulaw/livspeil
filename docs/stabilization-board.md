@@ -321,6 +321,64 @@ only re-recorded counts, hashes or evidence in docs.
 9. **Not verified.** Look and feel on the seat, a real client under the
    scaled desktop, the panels' legibility at fractional scales.
 
+### A28 plan: the debugging suite (December 11)
+
+Ideas taken, judged and fitted. GTK Inspector and browser developer tools:
+a tree you select in, with the selection highlighted on the real thing, and
+property panes read live; kept, as the core interaction. KWin's debug
+console: one tab per subsystem (windows, input events, surface tree,
+clipboard); kept as the panel structure. Hyprland's `hyprctl` and niri's
+debug toggles (show damage, opaque regions, disable direct scanout): facts
+on request and switches that change one behaviour at a time to bisect a
+bug; kept, as inspectors and switches. Rejected: a second evidence store
+that copies state every frame (the removed A26 did this), and a debug
+protocol open to any client.
+
+1. **Invariant.** Every fact shown is read from the owner of that state
+   at the moment it is asked for: the Floor answers for protocol objects,
+   Live for pictures, scene and input, Desk for policy, the session log
+   for history. Nothing is copied per frame; closed, the suite costs
+   nothing beyond the log lines Livspeil writes anyway.
+2. **Design.** One model: an `Inspection` is a bounded tree of rows
+   (label, value, optional subject: a window, a surface part, a client)
+   built by the subsystem that owns it through one trait, `Inspect`.
+   The Floor's inspection crosses the existing message boundary on
+   request (`ToFloor::Inspect` answered by `FromFloor::Inspection`), so
+   the Floor thread never shares memory with the panel. A bounded ring
+   of recent log events (the INFO and above already written to the
+   session log, plus DEBUG while the mode is open) is the history pane.
+   The Debug mode (A27) shows one tab per subsystem: Overview, Windows,
+   Floor, Pictures, Scene and damage, Input, Desk, Timing, Log. Selecting
+   a subject outlines it on the shrunk desktop; overlays (damage flashes,
+   opaque regions, part outlines, hit points) are drawn by the mode in
+   the desktop's transformed space, never by the desktop itself.
+   Switches (disable direct scanout, force CPU or GPU composition, slow
+   motion) each change one behaviour, are logged, and reset when the mode
+   closes. Freeze keeps the current inspection; Save writes it, with the
+   log ring, to `~/.local/state/livspeil/debug/<UUIDv7>.toml` for a bug
+   report.
+3. **Adversarial.** Inspections are bounded (rows, depth, string
+   length) and client strings are escaped; a Floor that does not answer
+   in time shows "no answer" rather than blocking the UI thread; a
+   window closing while selected drops the selection; switches cannot
+   outlive the mode or a session restart.
+4. **Cost.** Closed: nothing. Open: inspections at four per second at
+   most for the visible tab only; overlays are a few rectangles.
+5. **Future.** A new subsystem adds one `Inspect` implementation and one
+   tab; Dream Mode's graph and the kernel join the same way.
+6. **Removal.** The per-bug debug traces (A22's part and picture trace)
+   move into the Pictures inspector once it shows the same facts.
+7. **Tests.** Each inspector through its real owner (a protocol fixture
+   for the Floor, the picture store for Pictures); bounds; the Floor's
+   no-answer path; save and reload of a frozen inspection; switches reset
+   when the mode closes; nothing runs while closed.
+8. **Slices.** (a) `Inspection` model, `Inspect` trait, tabs and
+   selection; (b) Windows and Desk; (c) Pictures; (d) Floor over the
+   message boundary; (e) Scene, damage and overlays; (f) Input; (g)
+   Timing; (h) Log ring; (i) freeze and save; (j) switches.
+9. **Not verified.** Everything the seat shows: legibility, the overlays'
+   alignment on a real output, and the cost on the real GPU.
+
 ### A13 plan (seat run, December 10)
 
 **Cause, from the source** (a failing test comes first in slice 1):
