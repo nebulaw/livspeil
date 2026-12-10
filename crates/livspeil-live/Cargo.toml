@@ -13,6 +13,7 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+livspeil-inspect = { path = "../livspeil-inspect" }
 livspeil-desk = { path = "../livspeil-desk" }
 livspeil-release = { path = "../livspeil-release" }
 livspeil-ui-core = { path = "../livspeil-ui-core" }

@@ -448,27 +448,12 @@ pub struct Stage {
 /// The geometry of `mode` on a screen of `viewport`: the one place it is decided.
 pub fn stage(mode: Mode, viewport: Size) -> Stage;
 
-/// One fact a host knows, shown in the Debug panel.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Fact {
-    /// What it is.
-    pub label: &'static str,
-    /// Its value now.
-    pub value: String,
-}
-
-/// Facts a host owns (the Wayland server's pictures, the output) that the Debug panel shows.
-pub trait HostFacts {
-    /// Add the facts as they are now.
-    fn facts(&self, out: &mut Vec<Fact>);
-}
-
-/// The mode view's handle for hosts: where they leave their facts.
+/// The mode view's handle for hosts: what they report to the Debug mode (the Wayland server's pictures), asked only while it is open.
 #[derive(Clone, Default)]
 pub struct Modes { /* private fields */ }
 impl Modes {
-    /// Show `facts` in the Debug panel from now on.
-    pub fn set_host_facts(&self, facts: Rc<dyn HostFacts>);
+    /// Report `host` in the Debug mode from now on.
+    pub fn set_host(&self, host: Rc<dyn Inspect>);
 }
 // impl Debug
 ```
