@@ -6,6 +6,7 @@
     { "path": "/system/host/surfaces/0/parts/0/alpha_visible_per_mille", "equals": 0 },
     { "path": "/system/host/scene/0/damage", "equals": "intersected" },
     { "path": "/system/host/scene/0/physical_damage", "equals": "intersected" },
+    { "path": "/system/host/scene/0/physical_damage_rects", "equals": [0] },
     { "path": "/system/host/scene/0/coverage", "equals": "uncovered" },
     { "path": "/system/host/presentation_attached", "equals": true }
   ]

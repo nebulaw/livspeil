@@ -38,6 +38,8 @@ const EXPORT_ITEM_CAPACITY: usize = 512;
 
 const EXPORT_TEXT_CAPACITY: usize = 512;
 
+const PHYSICAL_DAMAGE_CAPACITY: usize = 64;
+
 /// Which debugger surface is active.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Panel {
@@ -323,6 +325,8 @@ pub(crate) struct SceneEvidence {
     pub(crate) clip: Option<TraceRect>,
     pub(crate) damage: DamageState,
     pub(crate) physical_damage: DamageState,
+    /// Indices into the session's bounded physical damage rectangle list.
+    pub(crate) physical_damage_rects: Vec<u32>,
     pub(crate) coverage: CoverageState,
     pub(crate) covered_by: Option<u32>,
 }
@@ -706,6 +710,8 @@ pub(crate) fn trace_scene_with_output(
                 {
                     covers.push(CoverCandidate { command, rect });
                 }
+                let (physical_damage, physical_damage_rects) =
+                    physical_damage_attribution(visible, physical_damage, scale, physical_size);
                 pending.push(Pending {
                     evidence: SceneEvidence {
                         host_id: surface.surface.0,
@@ -715,12 +721,8 @@ pub(crate) fn trace_scene_with_output(
                         bounds: trace_rect(visible.unwrap_or(UiRect::ZERO)),
                         clip: state.clip.map(trace_rect),
                         damage: damage_state(visible, damage),
-                        physical_damage: physical_damage_state(
-                            visible,
-                            physical_damage,
-                            scale,
-                            physical_size,
-                        ),
+                        physical_damage,
+                        physical_damage_rects,
                         coverage: CoverageState::Uncovered,
                         covered_by: None,
                     },
@@ -846,28 +848,32 @@ fn damage_state(bounds: Option<UiRect>, damage: &Damage) -> DamageState {
     }
 }
 
-fn physical_damage_state(
+fn physical_damage_attribution(
     bounds: Option<UiRect>,
     physical_damage: Option<&[(i32, i32, u32, u32)]>,
     scale: f32,
     physical_size: (u32, u32),
-) -> DamageState {
+) -> (DamageState, Vec<u32>) {
     let Some(physical_damage) = physical_damage else {
-        return DamageState::Full;
+        return (DamageState::Full, Vec::new());
     };
     if physical_damage.is_empty() {
-        return DamageState::Unchanged;
+        return (DamageState::Unchanged, Vec::new());
     }
     let Some(bounds) = bounds.and_then(|bounds| physical_rect(bounds, scale, physical_size)) else {
-        return DamageState::Unchanged;
+        return (DamageState::Unchanged, Vec::new());
     };
-    if physical_damage
+    let indices = physical_damage
         .iter()
-        .any(|damage| physical_intersects(bounds, *damage))
-    {
-        DamageState::Intersected
+        .take(PHYSICAL_DAMAGE_CAPACITY)
+        .enumerate()
+        .filter(|(_, damage)| physical_intersects(bounds, **damage))
+        .filter_map(|(index, _)| u32::try_from(index).ok())
+        .collect::<Vec<_>>();
+    if indices.is_empty() {
+        (DamageState::Unchanged, indices)
     } else {
-        DamageState::Unchanged
+        (DamageState::Intersected, indices)
     }
 }
 
@@ -1077,7 +1083,7 @@ pub(crate) fn export_snapshot_text(snapshot: &Snapshot, ui: &UiInspection) -> St
         for scene in host.scene.iter().take(EXPORT_ITEM_CAPACITY) {
             let _ = writeln!(
                 out,
-                "scene host_id={} command={} opacity_per_mille={} bounds={} clip={:?} damage={} physical_damage={} coverage={} covered_by={:?}",
+                "scene host_id={} command={} opacity_per_mille={} bounds={} clip={:?} damage={} physical_damage={} physical_rects={:?} coverage={} covered_by={:?}",
                 scene.host_id,
                 scene.command,
                 scene.opacity_per_mille,
@@ -1085,6 +1091,7 @@ pub(crate) fn export_snapshot_text(snapshot: &Snapshot, ui: &UiInspection) -> St
                 scene.clip,
                 damage_state_name(scene.damage),
                 damage_state_name(scene.physical_damage),
+                scene.physical_damage_rects,
                 coverage_name(scene.coverage),
                 scene.covered_by,
             );
@@ -1266,6 +1273,7 @@ fn scene_value(scene: &SceneEvidence) -> Value {
         "clip": scene.clip.map(trace_rect_value),
         "damage": damage_state_name(scene.damage),
         "physical_damage": damage_state_name(scene.physical_damage),
+        "physical_damage_rects": scene.physical_damage_rects,
         "coverage": coverage_name(scene.coverage),
         "covered_by": scene.covered_by,
     })
@@ -1729,6 +1737,7 @@ mod tests {
         assert_eq!(evidence.coverage, CoverageState::FullyCovered);
         assert_eq!(evidence.covered_by, Some(1));
         assert_eq!(evidence.physical_damage, DamageState::Intersected);
+        assert_eq!(evidence.physical_damage_rects, vec![0]);
 
         let mut partial = scene.clone();
         let PaintCmd::Quad(quad) = &mut partial.commands[1] else {
@@ -2007,6 +2016,11 @@ mod tests {
             clip: None,
             damage,
             physical_damage,
+            physical_damage_rects: if matches!(physical_damage, DamageState::Full) {
+                Vec::new()
+            } else {
+                vec![0]
+            },
             coverage,
             covered_by: None,
         }

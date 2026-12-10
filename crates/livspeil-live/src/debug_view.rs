@@ -881,6 +881,11 @@ fn format_scene_evidence(scene: &SceneEvidence) -> String {
         DamageState::Intersected => "physical intersected",
         DamageState::Unchanged => "physical unchanged",
     };
+    let physical_rects = if scene.physical_damage_rects.is_empty() {
+        "physical rects n/a".to_owned()
+    } else {
+        format!("physical rects {:?}", scene.physical_damage_rects)
+    };
     let coverage = match scene.coverage {
         CoverageState::Uncovered => "uncovered",
         CoverageState::PartiallyCovered => "partially covered",
@@ -891,7 +896,7 @@ fn format_scene_evidence(scene: &SceneEvidence) -> String {
         |command| format!("cover cmd {command}"),
     );
     format!(
-        "cmd {} · opacity {}‰ · bounds {} · {} · {damage} · {physical} · {coverage} · {covered_by} · {clip}",
+        "cmd {} · opacity {}‰ · bounds {} · {} · {damage} · {physical} · {physical_rects} · {coverage} · {covered_by} · {clip}",
         scene.command,
         scene.opacity_per_mille,
         format_trace_rect(scene.bounds),
