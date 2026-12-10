@@ -15,10 +15,11 @@ SPAWN ?=
 ARGS ?=
 ROOM ?= examples/sun-and-lamp.room
 CRATE ?=
-# Where `make session` keeps the session's output (Live and the Floor).
-# Match the runtime's XDG rule: a relative XDG_STATE_HOME is invalid.
+# Where a session writes its own logs (Live and the Floor), one numbered,
+# dated file per session; latest.log is the newest. Match the runtime's XDG
+# rule: a relative XDG_STATE_HOME is invalid.
 SESSION_STATE_HOME ?= $(if $(filter /%,$(XDG_STATE_HOME)),$(XDG_STATE_HOME),$(if $(HOME),$(HOME)/.local/state,))
-SESSION_LOG ?= $(if $(SESSION_STATE_HOME),$(SESSION_STATE_HOME)/livspeil/session.log,)
+SESSION_LOGS ?= $(if $(SESSION_STATE_HOME),$(SESSION_STATE_HOME)/livspeil/logs,)
 
 # Checks and tests save disk: no debug info, no incremental cache.
 check api test-gpu probe goldens: export CARGO_PROFILE_DEV_DEBUG := 0
@@ -47,16 +48,11 @@ wake: build ## (owner) Live with sample windows
 nested: build ## (owner) Nested Live with real apps: SPAWN="alacritty", ARGS=...
 	target/release/livspeil wake --nested $(foreach app,$(SPAWN),--spawn $(app)) $(ARGS)
 
-# pipefail: the session's exit status, not tee's.
-session: SHELL := bash
-session: ## (owner, from a console) Live on the seat with real apps: SPAWN=..., Super+Shift+Q leaves; log in ~/.local/state/livspeil
-	@test -n "$(SESSION_LOG)" || { echo "session: set HOME, absolute XDG_STATE_HOME, or SESSION_LOG" >&2; exit 2; }
+session: ## (owner, from a console) Live on the seat with real apps: SPAWN=..., Super+Shift+Q leaves; logs in ~/.local/state/livspeil/logs
+	@test -n "$(SESSION_LOGS)" || { echo "session: set HOME or an absolute XDG_STATE_HOME" >&2; exit 2; }
 	$(MAKE) build
-	@mkdir -p $(dir $(SESSION_LOG))
-	@# The last session's log is kept: a crash's evidence survives a restart.
-	@if [ -f "$(SESSION_LOG)" ]; then mv -f "$(SESSION_LOG)" "$(SESSION_LOG:.log=.previous.log)"; fi
-	@echo "session log: $(SESSION_LOG) (the last one: $(SESSION_LOG:.log=.previous.log))"
-	set -o pipefail; target/release/livspeil wake --session $(foreach app,$(SPAWN),--spawn $(app)) $(ARGS) 2>&1 | tee $(SESSION_LOG)
+	@echo "session logs: $(SESSION_LOGS) (latest.log is this session's)"
+	target/release/livspeil wake --session $(foreach app,$(SPAWN),--spawn $(app)) $(ARGS)
 
 dream: ## (owner) Dream Mode on ROOM=examples/sun-and-lamp.room
 	cargo run --release -p livspeil-dream -- $(ROOM)

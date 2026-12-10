@@ -72,6 +72,7 @@ pub mod session_gpu;
 pub mod session_host;
 #[cfg(target_os = "linux")]
 pub mod session_input;
+pub mod session_log;
 mod view;
 
 use std::path::PathBuf;

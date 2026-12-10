@@ -114,7 +114,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    log(args.session);
+    let session_log = log(args.session);
     if args.nested && !cfg!(target_os = "linux") {
         tracing::error!("--nested needs Linux (it serves Wayland clients)");
         return ExitCode::from(2);
@@ -171,20 +171,27 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         };
-        return match livspeil_live::session_host::run(
-            app,
-            renderer,
-            SIZE,
-            mounted,
-            &args.spawn,
-            seat,
-        ) {
-            Ok(()) => ExitCode::SUCCESS,
+        let ended =
+            livspeil_live::session_host::run(app, renderer, SIZE, mounted, &args.spawn, seat);
+        let code = match &ended {
+            Ok(()) => {
+                tracing::info!("session ended");
+                ExitCode::SUCCESS
+            }
             Err(e) => {
                 tracing::error!(error = %e, "session ended with an error");
                 ExitCode::FAILURE
             }
         };
+        // The console saw nothing since the start: it hears how it ended
+        // and where the log is.
+        if let Some(path) = &session_log {
+            match &ended {
+                Ok(()) => println!("livspeil: session ended; log: {}", path.display()),
+                Err(e) => println!("livspeil: session ended: {e}; log: {}", path.display()),
+            }
+        }
+        return code;
     }
 
     // Frame times on the real GPU: F3 shows them, F4 writes the log;
@@ -314,15 +321,58 @@ fn seat_options(scale: Option<Option<f32>>) -> Result<livspeil_live::seat::SeatO
 
 /// Configure the process log on stderr, as `RUST_LOG` says, else warnings
 /// (and, on the session, what the seat, screen and devices are doing).
-fn log(session: bool) {
+/// A session writes a numbered, dated log file of its own (see
+/// [`livspeil_live::session_log`]): its stderr goes there, with the output
+/// of the apps it starts, and the log starts with what ran. Panics are
+/// logged too, so a crash's place and backtrace are in the log. Returns the
+/// session log's path.
+fn log(session: bool) -> Option<std::path::PathBuf> {
     use tracing_subscriber::EnvFilter;
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new(if session { "info" } else { "warn" }));
+    let captured = session.then(capture_session_log);
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .with_ansi(false)
         .try_init();
+    livspeil_live::session_log::log_panics();
+    match captured? {
+        Ok((path, number)) => {
+            tracing::info!(
+                session = number,
+                path = %path.display(),
+                version = env!("CARGO_PKG_VERSION"),
+                commit = env!("LIVSPEIL_BUILD_COMMIT"),
+                pid = std::process::id(),
+                args = ?std::env::args().skip(1).collect::<Vec<_>>(),
+                "session log started"
+            );
+            Some(path)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "no session log file; logging to the console only");
+            None
+        }
+    }
+}
+
+/// Create this session's log file and send stderr to it, telling the
+/// console where; its path and the session's number.
+fn capture_session_log() -> Result<(std::path::PathBuf, u64), String> {
+    let dir = default_log_path("logs")
+        .ok_or("no state directory (set HOME or an absolute XDG_STATE_HOME)")?;
+    let log = livspeil_live::session_log::create(&dir, std::time::SystemTime::now())
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    println!(
+        "livspeil: session {} logs to {}",
+        log.number,
+        log.path.display()
+    );
+    #[cfg(target_os = "linux")]
+    livspeil_live::session_log::capture_stderr(&log.file)
+        .map_err(|e| format!("{}: {e}", log.path.display()))?;
+    Ok((log.path, log.number))
 }
 
 /// Start the Floor and the clients asked for, and hand the host what

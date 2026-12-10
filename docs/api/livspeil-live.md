@@ -879,3 +879,44 @@ impl SessionInput {
     pub fn repeats(&mut self, now: Duration) -> Vec<InputEvent>;
 }
 ```
+
+## `session_log`
+
+```rust
+/// How many session logs are kept; older ones are removed when a session starts.
+pub const KEEP: usize = 50;
+
+/// The name of the link to the newest session log.
+pub const LATEST: &str = "latest.log";
+
+/// One session's log file, created new.
+#[derive(Debug)]
+pub struct SessionLog {
+    /// Where it is.
+    pub path: PathBuf,
+    /// The session's number.
+    pub number: u64,
+    /// The file, open for writing.
+    pub file: File,
+}
+
+/// Create the log of a session starting at `now` in `dir` (made if missing): the next number, never an existing file.
+pub fn create(dir: &Path, now: SystemTime) -> io::Result<SessionLog>;
+
+/// The name of session `number`'s log, started at `now`: `session-0042-2026-12-10T16-19-03Z.log`.
+pub fn file_name(number: u64, now: SystemTime) -> String;
+
+/// The session number in a session log's name, if it is one.
+pub fn number_of(name: &str) -> Option<u64>;
+
+/// The session logs among `names` past the newest `keep`, oldest first.
+pub fn stale(names: &[String], keep: usize) -> Vec<String>;
+
+/// Make this process's standard error the log `file`: every later write to stderr, this process's and its children's, goes there.
+#[cfg(target_os = "linux")]
+#[cfg(target_os = "linux")]
+pub fn capture_stderr(file: &File) -> io::Result<()>;
+
+/// Log every panic (its message, place, thread and backtrace) through `tracing` before the usual report, so it lands in the session log.
+pub fn log_panics();
+```
