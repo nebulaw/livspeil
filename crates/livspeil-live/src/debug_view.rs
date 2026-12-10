@@ -888,6 +888,7 @@ fn format_scene_evidence(scene: &SceneEvidence) -> String {
     };
     let coverage = match scene.coverage {
         CoverageState::Uncovered => "uncovered",
+        CoverageState::Unknown => "unknown coverage",
         CoverageState::PartiallyCovered => "partially covered",
         CoverageState::FullyCovered => "fully covered",
     };
@@ -895,8 +896,12 @@ fn format_scene_evidence(scene: &SceneEvidence) -> String {
         || "cover n/a".to_owned(),
         |command| format!("cover cmd {command}"),
     );
+    let uncertain_by = scene.coverage_uncertain_by.map_or_else(
+        || "uncertainty n/a".to_owned(),
+        |command| format!("uncertain cmd {command}"),
+    );
     format!(
-        "cmd {} · opacity {}‰ · bounds {} · {} · {damage} · {physical} · {physical_rects} · {coverage} · {covered_by} · {clip}",
+        "cmd {} · opacity {}‰ · bounds {} · {} · {damage} · {physical} · {physical_rects} · {coverage} · {covered_by} · {uncertain_by} · {clip}",
         scene.command,
         scene.opacity_per_mille,
         format_trace_rect(scene.bounds),
