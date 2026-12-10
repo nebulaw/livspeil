@@ -2143,6 +2143,7 @@ dependencies = [
 name = "livspeil-desk"
 version = "0.0.0"
 dependencies = [
+ "livspeil-inspect",
  "proptest",
  "serde",
  "toml",
@@ -2227,6 +2228,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "livspeil-inspect"
+version = "0.0.0"
+
+[[package]]
 name = "livspeil-live"
 version = "0.0.0"
 dependencies = [
@@ -2234,6 +2239,7 @@ dependencies = [
  "livspeil-desk",
  "livspeil-floor",
  "livspeil-gpu-interop",
+ "livspeil-inspect",
  "livspeil-release",
  "livspeil-ui-core",
  "livspeil-ui-host-winit",
