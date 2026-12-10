@@ -166,7 +166,7 @@ impl ServerState {
         };
         let mut tree = Vec::new();
         collect_surface_tree(root, (0, 0), &mut tree);
-        collect_popups(&self.windows[index], &mut tree);
+        collect_popups(&self.windows[index], &self.surface_parts, &mut tree);
         let root_offset = self.windows[index].content.offset;
         tree.into_iter()
             .filter_map(|(surface, offset)| {
@@ -221,7 +221,7 @@ impl ServerState {
         let client = self.windows[index].client;
         let mut tree = Vec::new();
         collect_surface_tree(&root, (0, 0), &mut tree);
-        collect_popups(&self.windows[index], &mut tree);
+        collect_popups(&self.windows[index], &self.surface_parts, &mut tree);
         let callback_tree = tree.clone();
 
         let root_id = self.surface_part_id(&root);
@@ -758,7 +758,7 @@ impl ServerState {
         };
         let mut tree = Vec::new();
         collect_surface_tree(root, (0, 0), &mut tree);
-        collect_popups(window, &mut tree);
+        collect_popups(window, &self.surface_parts, &mut tree);
         for (surface, _) in tree {
             self.signal_fifo(&surface);
         }
@@ -1001,18 +1001,25 @@ pub(super) fn collect_surface_tree(
 /// Add the XDG popups owned by a toplevel to its frame snapshot. Popups are
 /// separate shell roles rather than subsurfaces, so Smithay's surface-tree
 /// traversal intentionally does not visit them.
-pub(super) fn collect_popups(window: &Window, tree: &mut Vec<(WlSurface, (i32, i32))>) {
+///
+/// Offsets are surface origins in root-surface coordinates, like the
+/// subsurface walk's: a popup's is its visible surface origin
+/// ([`popup_surface_origin`]) plus the root's own geometry offset.
+pub(super) fn collect_popups(
+    window: &Window,
+    parts: &HashMap<ObjectId, SurfacePartId>,
+    tree: &mut Vec<(WlSurface, (i32, i32))>,
+) {
     let room = MAX_SURFACE_TREE_NODES.saturating_sub(tree.len());
     let mut mapped = window
         .popups
         .iter()
         .filter(|popup| popup.surface.alive() && popup.mapped);
-    tree.extend(
-        mapped
-            .by_ref()
-            .take(room)
-            .map(|popup| (popup.surface.wl_surface().clone(), popup.offset)),
-    );
+    tree.extend(mapped.by_ref().take(room).filter_map(|popup| {
+        let origin = popup_surface_origin(window, parts, popup)?;
+        let origin = checked_point_add(origin, window.content.offset)?;
+        Some((popup.surface.wl_surface().clone(), origin))
+    }));
     if mapped.next().is_some() {
         tracing::warn!(
             limit = MAX_SURFACE_TREE_NODES,

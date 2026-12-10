@@ -232,6 +232,28 @@ impl ServerState {
     }
 }
 
+/// Where a popup's surface starts in its window's visible coordinates (the
+/// window geometry's). xdg-shell places the popup's own window geometry at
+/// [`Popup::offset`]; its surface starts that geometry's offset earlier,
+/// the same offset the popup part's content adds back when it is drawn.
+pub(super) fn popup_surface_origin(
+    window: &Window,
+    parts: &HashMap<ObjectId, SurfacePartId>,
+    popup: &Popup,
+) -> Option<(i32, i32)> {
+    let own = parts
+        .get(&popup.surface.wl_surface().id())
+        .and_then(|part| window.child_content.get(part))
+        .map_or((0, 0), |content| content.offset);
+    checked_point_sub(popup.offset, own)
+}
+
+/// Where a window's root surface starts on the output: its visible
+/// rectangle's place less the root's own geometry offset.
+pub(super) fn root_surface_origin(window: &Window) -> Option<(i32, i32)> {
+    checked_point_sub(window.position, window.content.offset)
+}
+
 /// Resolve popup origins from parent-relative positioners without trusting a
 /// client-controlled popup graph to be acyclic or shallow. A malformed graph
 /// is rejected as a whole so a child can never be rendered at an origin that

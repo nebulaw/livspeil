@@ -135,14 +135,15 @@ impl ServerState {
     pub(super) fn surface_output_origin(&self, surface: &WlSurface) -> Option<(i32, i32)> {
         for window in &self.windows {
             if window.surface.as_ref() == Some(surface) {
-                return Some(window.position);
+                return root_surface_origin(window);
             }
             if let Some(popup) = window
                 .popups
                 .iter()
                 .find(|popup| popup.surface.wl_surface() == surface)
             {
-                return checked_point_add(window.position, popup.offset);
+                let origin = popup_surface_origin(window, &self.surface_parts, popup)?;
+                return checked_point_add(window.position, origin);
             }
         }
 
@@ -171,7 +172,7 @@ impl ServerState {
         chain
             .into_iter()
             .rev()
-            .try_fold(window.position, |origin, location| {
+            .try_fold(root_surface_origin(window)?, |origin, location| {
                 checked_point_add(origin, (location.x, location.y))
             })
     }
@@ -416,15 +417,18 @@ impl ServerState {
             .rev()
             .filter(|popup| popup.surface.alive() && popup.mapped)
         {
-            let visible_offset = checked_point_sub(popup.offset, root_offset)?;
-            let local_x = x - f64::from(visible_offset.0);
-            let local_y = y - f64::from(visible_offset.1);
+            // The menu as drawn is its window geometry, at `popup.offset`
+            // in the visible rectangle; the client hears coordinates from
+            // its surface's origin, shadow included.
+            let local_x = x - f64::from(popup.offset.0);
+            let local_y = y - f64::from(popup.offset.1);
             if local_x >= 0.0
                 && local_y >= 0.0
                 && local_x < f64::from(popup.size.0)
                 && local_y < f64::from(popup.size.1)
             {
-                return Some((popup.surface.wl_surface().clone(), visible_offset));
+                let origin = popup_surface_origin(window, &self.surface_parts, popup)?;
+                return Some((popup.surface.wl_surface().clone(), origin));
             }
         }
         let root_origin = checked_point_sub((0, 0), root_offset)?;
