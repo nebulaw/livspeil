@@ -3165,3 +3165,424 @@ fn n102_a_gpu_menu_is_drawn_over_an_opaque_page() {
     }
     assert!(!fx.clients[i].client.popup_done, "the menu was dismissed");
 }
+
+/// A menu that draws again (its content after a first frame, as Firefox
+/// paints) shows its new content.
+#[test]
+fn n103_a_menu_drawn_again_shows_its_new_content() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("menu");
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    let mut first = None;
+    for _ in 0..5 {
+        first = frame(&mut fx, &mut pictures).or(first);
+    }
+    let first = first.expect("the window's first picture");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = frame(&mut fx, &mut pictures);
+        if let Some(shown) = shown {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel != root_centre {
+                assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu never appeared in the window's picture (configured: {}, counts: {:?})",
+            fx.clients[i].client.popup_configured,
+            fx.nested.store().borrow().counts()
+        );
+    }
+    // As Firefox paints a menu's content after its first frame: the menu
+    // draws again, and the picture must follow.
+    assert!(fx.clients[i].client.redraw_popup(&qh, [20, 200, 90, 255]));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last = None;
+    loop {
+        if let Some(shown) = frame(&mut fx, &mut pictures) {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel == [20, 200, 90, 255] {
+                break;
+            }
+            last = Some(pixel);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu's new content never showed (last {last:?}, counts {:?})",
+            fx.nested.store().borrow().counts()
+        );
+    }
+}
+
+/// A shared-memory menu stays in the window's picture while the GPU page
+/// under it commits every frame (Firefox's steady state).
+#[test]
+fn n104_a_menu_stays_while_the_page_under_it_keeps_drawing() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    use std::os::fd::AsFd;
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    const ARGB: u32 = 0x3432_5241;
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx_without_xwayland();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("gpu-menu");
+    let window = WindowId(1);
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let buffer = |size: (u32, u32)| {
+        gbm.create_buffer_object::<()>(
+            size.0,
+            size.1,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer")
+    };
+    let mut root = buffer(ROOT);
+    fill_dmabuf(&mut root, ROOT, [0, 0, 255, 255]);
+    let root_fd = root.fd().expect("root fd");
+    let qh = fx.clients[i].queue.handle();
+    let _root_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf(
+            &qh,
+            root_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            root.stride(),
+            ARGB,
+            u64::from(root.modifier()),
+        )
+        .expect("root dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.nested.store().borrow().shows_gpu(window).is_none() {
+        assert!(Instant::now() < deadline, "root was never shown");
+        frame(&mut fx, &mut pictures);
+    }
+    // As Firefox: the page is a subsurface covering the whole window.
+    let mut page = buffer(ROOT);
+    fill_dmabuf(&mut page, ROOT, [255, 0, 0, 255]);
+    let page_surface = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (0, 0))
+        .expect("subsurface");
+    let page_fd = page.fd().expect("page fd");
+    let _page_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &page_surface,
+            page_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            page.stride(),
+            ARGB,
+            u64::from(page.modifier()),
+        )
+        .expect("page dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(shown) = frame(&mut fx, &mut pictures)
+            && read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8) == [255, 0, 0, 255]
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the page was never drawn");
+    }
+    let _menu_surface = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last = None;
+    loop {
+        if let Some(shown) = frame(&mut fx, &mut pictures) {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel == [180, 120, 40, 255] {
+                break;
+            }
+            last = Some(pixel);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the GPU menu never appeared (last pixel {last:?}, popup done: {}, counts: {:?})",
+            fx.clients[i].client.popup_done,
+            fx.nested.store().borrow().counts()
+        );
+    }
+    assert!(!fx.clients[i].client.popup_done, "the menu was dismissed");
+    // As Firefox: the page commits every frame while the menu, unchanged,
+    // is kept. The menu must stay in every picture.
+    for step in 0..20 {
+        let _again = fx.clients[i]
+            .client
+            .attach_dmabuf_to(
+                &qh,
+                &page_surface,
+                page_fd.as_fd(),
+                ROOT.0 as i32,
+                ROOT.1 as i32,
+                page.stride(),
+                ARGB,
+                u64::from(page.modifier()),
+            )
+            .expect("page dmabuf");
+        let before = fx.nested.store().borrow().counts().gpu_compositions;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let shown = loop {
+            let shown = frame(&mut fx, &mut pictures);
+            if fx.nested.store().borrow().counts().gpu_compositions > before {
+                break shown.expect("a composed picture");
+            }
+            assert!(
+                Instant::now() < deadline,
+                "step {step}: the page was not composed"
+            );
+        };
+        let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+        assert_eq!(
+            pixel,
+            [180, 120, 40, 255],
+            "step {step}: the menu left the picture while the page drew (counts {:?})",
+            fx.nested.store().borrow().counts()
+        );
+    }
+}
+
+/// A shared-memory menu stays over a GPU page placed inside a shared-memory
+/// root whose shadow lies outside its geometry, while the page commits
+/// every frame: Firefox's arrangement on the seat (December 10).
+#[test]
+fn n105_a_menu_stays_over_a_page_inside_a_shadowed_shared_memory_root() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    use std::os::fd::AsFd;
+    const ROOT: (u32, u32) = (440, 276);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    const ARGB: u32 = 0x3432_5241;
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx_without_xwayland();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("gpu-menu");
+    // As Firefox: the root is shared memory with its shadow outside its
+    // geometry (set before its first picture), and the page a GPU
+    // subsurface inside that geometry.
+    fx.clients[i].client.set_geometry(20, 12, ROOT.0, ROOT.1);
+    fx.clients[i].client.commit_surface_state();
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let buffer = |size: (u32, u32)| {
+        gbm.create_buffer_object::<()>(
+            size.0,
+            size.1,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer")
+    };
+    let qh = fx.clients[i].queue.handle();
+    // As Firefox: the page is a subsurface covering the whole window.
+    let mut page = buffer(ROOT);
+    fill_dmabuf(&mut page, ROOT, [255, 0, 0, 255]);
+    let page_surface = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (20, 12))
+        .expect("subsurface");
+    let page_fd = page.fd().expect("page fd");
+    let _page_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &page_surface,
+            page_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            page.stride(),
+            ARGB,
+            u64::from(page.modifier()),
+        )
+        .expect("page dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut seen = None;
+    loop {
+        if let Some(shown) = frame(&mut fx, &mut pictures) {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8);
+            if pixel == [255, 0, 0, 255] {
+                break;
+            }
+            seen = Some(pixel);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the page was never drawn (pixel {seen:?}, counts {:?})",
+            fx.nested.store().borrow().counts()
+        );
+    }
+    let _menu_surface = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last = None;
+    loop {
+        if let Some(shown) = frame(&mut fx, &mut pictures) {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel == [180, 120, 40, 255] {
+                break;
+            }
+            last = Some(pixel);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the GPU menu never appeared (last pixel {last:?}, popup done: {}, counts: {:?})",
+            fx.clients[i].client.popup_done,
+            fx.nested.store().borrow().counts()
+        );
+    }
+    assert!(!fx.clients[i].client.popup_done, "the menu was dismissed");
+    // As Firefox: the page commits every frame while the menu, unchanged,
+    // is kept. The menu must stay in every picture.
+    for step in 0..20 {
+        let _again = fx.clients[i]
+            .client
+            .attach_dmabuf_to(
+                &qh,
+                &page_surface,
+                page_fd.as_fd(),
+                ROOT.0 as i32,
+                ROOT.1 as i32,
+                page.stride(),
+                ARGB,
+                u64::from(page.modifier()),
+            )
+            .expect("page dmabuf");
+        let before = fx.nested.store().borrow().counts().gpu_compositions;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let shown = loop {
+            let shown = frame(&mut fx, &mut pictures);
+            if fx.nested.store().borrow().counts().gpu_compositions > before {
+                break shown.expect("a composed picture");
+            }
+            assert!(
+                Instant::now() < deadline,
+                "step {step}: the page was not composed"
+            );
+        };
+        let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+        assert_eq!(
+            pixel,
+            [180, 120, 40, 255],
+            "step {step}: the menu left the picture while the page drew (counts {:?})",
+            fx.nested.store().borrow().counts()
+        );
+    }
+}

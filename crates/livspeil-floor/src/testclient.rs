@@ -219,6 +219,9 @@ pub struct TestClient {
     popup_waits_for_frame: bool,
     /// The configured popup size waiting for that callback.
     popup_waiting: Option<(i32, i32)>,
+    /// The popup's colour (BGRA bytes) and its configured size.
+    popup_colour: [u8; 4],
+    popup_size: Option<(i32, i32)>,
     /// Redraw at once on a configure when no frame of ours is waiting for
     /// its callback, as toolkits do (off: wait for the next callback).
     eager: bool,
@@ -864,6 +867,8 @@ impl TestClient {
             popup_shadow: (0, 0),
             popup_waits_for_frame: false,
             popup_waiting: None,
+            popup_colour: [180, 120, 40, 255],
+            popup_size: None,
             eager: false,
             serial: 0,
             data_device,
@@ -1183,6 +1188,20 @@ impl TestClient {
     /// and draw only when it is answered, as Firefox's menus do.
     pub fn popup_waits_for_frame(&mut self, wait: bool) {
         self.popup_waits_for_frame = wait;
+    }
+
+    /// Draw the fixture's popup again, in `bgra`, at its configured size
+    /// (a menu painting its content after a first frame). False when it
+    /// has none.
+    pub fn redraw_popup(&mut self, qh: &QueueHandle<TestClient>, bgra: [u8; 4]) -> bool {
+        self.popup_colour = bgra;
+        match (self.popup.clone(), self.popup_size) {
+            (Some(popup), Some(size)) => {
+                self.draw_popup(qh, &popup, size);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Redraw at once on a configure when no frame is waiting for its
@@ -2480,6 +2499,7 @@ impl PopupHandler for TestClient {
 impl TestClient {
     /// Draw the fixture's popup menu at `size` (and its shadow).
     fn draw_popup(&mut self, qh: &QueueHandle<Self>, popup: &Popup, size: (i32, i32)) {
+        self.popup_size = Some(size);
         let (sx, sy) = self.popup_shadow;
         let width = (size.0 + 2 * sx) as u32;
         let height = (size.1 + 2 * sy) as u32;
@@ -2492,7 +2512,7 @@ impl TestClient {
             return;
         };
         for px in canvas.as_chunks_mut::<4>().0 {
-            *px = [180, 120, 40, 255];
+            *px = self.popup_colour;
         }
         if (sx, sy) != (0, 0) {
             popup
