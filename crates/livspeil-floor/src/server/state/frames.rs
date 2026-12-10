@@ -6,58 +6,44 @@
 use super::*;
 
 impl ServerState {
-    /// Live showed `window` (the client may draw again), maybe giving
-    /// its picture back: then a buffer kept meanwhile is read and sent. A
-    /// picture of an older lending (the window was unmapped since) is
-    /// dropped.
-    pub(super) fn frame_done(&mut self, window: WindowId, picture: Option<Picture>) {
-        // A root picture's return answers the callbacks its frame captured
-        // (and older ones); a stale lend answers none. Only an idle repaint
-        // (no picture) walks the surfaces for callbacks no frame captured.
-        let callbacks = picture.as_ref().map(|picture| {
-            let generation = self
-                .windows
-                .iter()
-                .find(|w| w.id == window && w.content.lent == Some(picture.lend))
-                .map(|w| w.content.generation);
-            generation.map_or_else(Vec::new, |generation| {
-                self.take_callbacks_through(window, generation).0
-            })
-        });
-        if picture.is_none() {
-            // Live let the lent picture go (or repainted idle): its frame's
-            // callbacks are answered too, before the walk.
-            let lent = self
-                .windows
-                .iter()
-                .find(|w| w.id == window && w.content.lent.is_some())
-                .map(|w| w.content.generation);
-            if let Some(generation) = lent {
-                let (callbacks, _) = self.take_callbacks_through(window, generation);
-                let time = self.time();
-                for callback in callbacks {
-                    callback.done(time);
-                }
-            }
-        }
-        self.frame_done_with_callbacks(window, picture, callbacks);
-        if let Some(surface) = self
+    /// Live drew a host frame showing `window` without a new frame of it:
+    /// the callbacks no frame captured are answered, as a Wayland repaint
+    /// answers a visible surface's, and its FIFO barrier is signalled.
+    pub(super) fn repainted(&mut self, window: WindowId) {
+        let Some(surface) = self
             .windows
             .iter()
-            .find(|candidate| candidate.id == window)
+            .find(|candidate| candidate.id == window && candidate.mapped)
             .and_then(|window| window.surface.clone())
-        {
-            self.signal_fifo(&surface);
+        else {
+            return;
+        };
+        let time = self.time();
+        if !walk_surface_tree_bounded(&surface, |surface| {
+            with_states(surface, |states| {
+                let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+                for callback in attributes.current().frame_callbacks.drain(..) {
+                    callback.done(time);
+                }
+            });
+        }) {
+            tracing::warn!(
+                limit = MAX_SURFACE_TREE_NODES,
+                "floor: frame callback walk truncated"
+            );
         }
+        self.signal_fifo(&surface);
     }
 
-    /// Complete a frame and answer either its captured callback generation or
-    /// the legacy callback set for a root-only picture.
+    /// Take back a returned frame's root picture (a buffer kept meanwhile
+    /// is read and sent) and answer the callbacks the return covers. A
+    /// picture of an older lending (the window was unmapped since) is
+    /// dropped.
     pub(super) fn frame_done_with_callbacks(
         &mut self,
         window: WindowId,
         picture: Option<Picture>,
-        callbacks: Option<Vec<WlCallback>>,
+        callbacks: Vec<WlCallback>,
     ) {
         let Some(index) = self.windows.iter().position(|w| w.id == window) else {
             return;
@@ -88,28 +74,12 @@ impl ServerState {
             self.show(index, &buffer, damage);
             buffer.release();
         }
-        let Some(surface) = self.windows[index].surface.clone() else {
-            return;
-        };
-        let time = self.time();
-        if let Some(callbacks) = callbacks {
-            for callback in callbacks {
-                callback.done(time);
-            }
+        if self.windows[index].surface.is_none() {
             return;
         }
-        if !walk_surface_tree_bounded(&surface, |surface| {
-            with_states(surface, |states| {
-                let mut attributes = states.cached_state.get::<SurfaceAttributes>();
-                for callback in attributes.current().frame_callbacks.drain(..) {
-                    callback.done(time);
-                }
-            });
-        }) {
-            tracing::warn!(
-                limit = MAX_SURFACE_TREE_NODES,
-                "floor: frame callback walk truncated"
-            );
+        let time = self.time();
+        for callback in callbacks {
+            callback.done(time);
         }
     }
 
@@ -601,7 +571,6 @@ impl ServerState {
                 "floor: a surface frame came back after a newer one or twice"
             );
         }
-        let callbacks = Some(callbacks);
         if frame.validate().is_err() {
             tracing::warn!(window = ?window, "floor: ignoring invalid returned surface frame");
         }

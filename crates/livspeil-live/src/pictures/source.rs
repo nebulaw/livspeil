@@ -331,7 +331,7 @@ impl Pictures {
             self.store.borrow().shown_frame(window, frame);
         }
         if consumed.picture.is_none() && !frame_returned {
-            self.store.borrow().shown(window, None);
+            self.store.borrow().repainted(window);
         }
     }
 

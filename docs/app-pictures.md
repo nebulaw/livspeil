@@ -31,9 +31,11 @@ resident-storage and end-to-end frame-timing measurements.
    converted.
 3. The picture is lent to Live (in a root-only `FromFloor::Frame`, with the `changed`
    area). Live uploads only `changed` into the window's `Bgra8Unorm`
-   texture and gives the picture back with `ToFloor::FrameDone` when a
-   frame showed the window. That frame also answers the app's frame
-   callback, so it may draw again.
+   texture and gives the frame back, picture included, with
+   `ToFloor::SurfaceFrameDone` when a frame showed the window. That
+   return also answers the frame callbacks committed with the picture,
+   so the app may draw again; a host frame that shows the window with no
+   new frame sends `ToFloor::Repainted`.
 4. While Live has the picture, the newest buffer waits unread (older ones
    are released) and the damage adds up. A window on a hidden workspace is
    never drawn, so its app gets no frame callbacks and stops drawing.

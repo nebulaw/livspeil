@@ -98,10 +98,10 @@ impl Area {
 /// One picture per window goes back and forth: the server reads what a
 /// commit changed into it and lends it to Live ([`FromFloor::Frame`]);
 /// Live uploads the `changed` part and gives it back with
-/// [`ToFloor::FrameDone`].
+/// the frame it came in ([`ToFloor::SurfaceFrameDone`]).
 ///
 /// [`FromFloor::Frame`]: super::FromFloor::Frame
-/// [`ToFloor::FrameDone`]: super::ToFloor::FrameDone
+/// [`ToFloor::SurfaceFrameDone`]: super::ToFloor::SurfaceFrameDone
 #[derive(Clone, PartialEq, Eq)]
 pub struct Picture {
     /// Width in pixels.
