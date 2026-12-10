@@ -31,14 +31,15 @@ Shell                      the screen; never scaled or moved by a mode
 │   ├── Slot: right
 │   ├── Slot: bottom
 │   ├── Slot: left
-│   └── Stage              the window-manager layer stack, one space
-│       ├── Scene          the authored room (Charms): the backdrop
-│       ├── Below          layer-shell background and bottom
-│       ├── Workspaces     windows, tiled and floating; the slide
-│       ├── Fullscreen     a fullscreen window
-│       ├── Above          layer-shell top (client bars and docks)
-│       ├── Popups         client menus and popups
-│       └── Overlay        layer-shell overlay, X11 menus
+│   └── Stage              shows one workspace; a switch swaps them
+│       └── Workspace      a whole window-manager layer stack, one space
+│           ├── Scene      the authored room (Charms): the backdrop
+│           ├── Below      layer-shell background and bottom
+│           ├── Windows    tiled and floating
+│           ├── Fullscreen a fullscreen window
+│           ├── Above      layer-shell top (client bars and docks)
+│           ├── Popups     client menus and popups
+│           └── Overlay    layer-shell overlay, X11 menus
 └── System                 Livspeil's own UI: launcher, toasts, its
                            menus, the cursor, later the lock screen
 ```
@@ -63,18 +64,27 @@ are modes (their panels) and, later, docked bars the person adds. An
 empty slot draws nothing and costs nothing. Slots at the corners: top and
 bottom span the full width; left and right fill between them.
 
-### Stage
+### Stage and workspaces
 
-The window-manager layer stack. All its layers share one coordinate
-space, the Stage's logical space, so hit-testing, popup placement,
-constraints and drags have one source of truth. Hit-testing runs from
-the top layer down; each layer says whether it takes the pointer.
+The Stage is the middle ground: it shows one workspace at a time, and a
+workspace is a whole window-manager layer stack (owner, December 11).
+Switching workspaces swaps the stack in the Stage (the slide moves whole
+stacks); nothing outside the Stage moves. Every workspace's layers share
+one coordinate space, the Stage's logical space, so hit-testing, popup
+placement, constraints and drags have one source of truth. Hit-testing
+runs from the top layer down; each layer says whether it takes the
+pointer.
+
+A workspace has its own Scene, so each workspace can be its own room.
+Surfaces that must not change with the workspace (a layer-shell bar,
+a client's notification) are pinned: present at their layer in every
+workspace's stack, and they stay still while the stacks slide.
 
 | Layer | Purpose | Capabilities and rules |
 | --- | --- | --- |
 | Scene | The authored room (Charms), Live Mode's identity | Drawn by Live; takes the pointer only where the scene has interactive nodes |
 | Below | Layer-shell `background` and `bottom` surfaces | Client pictures; ordered by the layer-shell contract |
-| Workspaces | Windows, tiled and floating; workspace slides | Desk owns layout and policy; Live draws frames, motion and focus |
+| Windows | Windows, tiled and floating | Desk owns layout and policy; Live draws frames, motion and focus |
 | Fullscreen | A fullscreen window | Eligible for direct scanout only when nothing is drawn above it and the Stage is unscaled |
 | Above | Layer-shell `top` surfaces (client bars, docks) | Exclusive zones shrink the Workspaces area, as today |
 | Popups | Client menus and popups (xdg-popup) | Positioned in Stage space from their parent's place; constrained to the Stage, not clipped to the parent window (A15); hit-tested on their own |
@@ -138,8 +148,9 @@ then fit that Stage into what is left.
 
 ## 7. Open questions for the owner
 
-1. Is the workspace strip a top-slot item (shrinks the Stage) or part of
-   the Above layer (drawn over the Stage, as today)?
+1. Answered (December 11): a workspace is a whole layer stack and the
+   Stage switches between them. Still open: where the workspace strip
+   (the dots) is drawn, in the top slot or pinned in the Above layer.
 2. Debug's extents: a fixed fraction of the screen (the desktop keeps
    90%) or fixed sizes per slot?
 3. Do docked bars arrive in v0, or only modes?
