@@ -129,6 +129,13 @@ fn drive<T: Animatable>(
         Some(Transition::Motion(class)) => {
             anim.animate_to(target, motion.resolve(scope, class, kind))
         }
+        Some(Transition::Settled(class)) => {
+            let spec = match motion.resolve(scope, class, kind) {
+                MotionSpec::Spring(spring) => MotionSpec::Spring(spring.without_overshoot()),
+                MotionSpec::Instant => MotionSpec::Instant,
+            };
+            anim.animate_to(target, spec)
+        }
         Some(Transition::Tween(duration, easing)) => {
             // Tweens obey speed and Reduce Motion too (via the micro class).
             match motion.resolve(scope, MotionClass::Micro, kind) {
@@ -207,7 +214,14 @@ impl NodeAnims {
         let any = a || b || c || d || e;
         Started {
             any,
-            large: any && tr == Some(Transition::Motion(MotionClass::Large)),
+            large: any
+                && matches!(
+                    tr,
+                    Some(
+                        Transition::Motion(MotionClass::Large)
+                            | Transition::Settled(MotionClass::Large)
+                    )
+                ),
         }
     }
 
