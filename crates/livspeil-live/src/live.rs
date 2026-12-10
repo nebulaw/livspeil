@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 
 use livspeil_desk::{
     Actor, ClientId, Command, Desktop, Event, Launch, Rect, Refused, Size, Surface, SurfaceId,
@@ -46,6 +47,19 @@ pub struct Live {
     quit: bool,
     /// The seat's cursor plane shows the pointer.
     hardware_pointer: bool,
+    /// Where the desktop's places are kept between sessions, and the
+    /// generation last written there.
+    places_file: Option<(PathBuf, u64)>,
+}
+
+/// The largest places file read.
+const MAX_PLACES_FILE: u64 = 256 * 1024;
+
+/// Where Live keeps where each app's windows last floated:
+/// `livspeil/places.toml` under `$XDG_STATE_HOME` (default
+/// `~/.local/state`). `env` reads an environment variable.
+pub fn places_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    crate::state_file::state_path(env, "places.toml")
 }
 
 /// The compositor layer used by an unframed client surface.
@@ -211,6 +225,38 @@ impl Live {
             focus: None,
             quit: false,
             hardware_pointer: false,
+            places_file: None,
+        }
+    }
+
+    /// Start from the places kept at `path` (none if it is missing or
+    /// cannot be read), and keep them there: they are written when a
+    /// window closes and they changed.
+    pub fn keep_places(&mut self, path: PathBuf) {
+        let places = crate::state_file::read_bounded(&path, MAX_PLACES_FILE)
+            .map(|text| livspeil_desk::Places::parse(&text))
+            .unwrap_or_default();
+        let generation = places.generation();
+        self.desktop.set_places(places);
+        self.places_file = Some((path, generation));
+    }
+
+    /// Write the places if they changed since they were last written.
+    fn save_places(&mut self) {
+        let Some((path, saved)) = &mut self.places_file else {
+            return;
+        };
+        let places = self.desktop.places();
+        if places.generation() == *saved {
+            return;
+        }
+        match crate::state_file::write_atomically(path, &places.to_toml()) {
+            Ok(()) => *saved = places.generation(),
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "could not keep window places");
+                // Not tried again until they change again.
+                *saved = places.generation();
+            }
         }
     }
 
@@ -665,6 +711,7 @@ impl Live {
             }
             Event::Closed { surface, .. } => {
                 self.configured.remove(&surface);
+                self.save_places();
             }
             _ => {}
         }
@@ -803,5 +850,36 @@ mod overlay_tests {
     fn drag_icons_are_topmost_and_pointer_transparent() {
         assert!(OverlayLayer::DragIcon > OverlayLayer::InputMethod);
         assert!(!OverlayLayer::DragIcon.hit_testable());
+    }
+
+    #[test]
+    fn where_an_apps_window_floated_is_kept_for_the_next_session() {
+        use crate::client::Blank;
+        use livspeil_desk::{Command, Launch};
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("livspeil").join("places.toml");
+        let place = Rect::new(40.0, 30.0, 500.0, 400.0);
+
+        let mut live = Live::new(Rect::new(0.0, 0.0, 1200.0, 800.0));
+        live.keep_places(path.clone());
+        live.launch(Launch::User, Box::new(Blank::new("a")))
+            .expect("launch");
+        let id = live.desktop().focus().expect("the window");
+        live.command(Command::Place {
+            surface: id,
+            rect: place,
+        })
+        .expect("place");
+        assert!(!path.exists(), "written when a window closes, not per move");
+        live.command(Command::Close(id)).expect("close");
+        assert!(path.exists(), "the places were not written");
+
+        let mut next = Live::new(Rect::new(0.0, 0.0, 1200.0, 800.0));
+        next.keep_places(path);
+        next.launch(Launch::User, Box::new(Blank::new("b")))
+            .expect("launch");
+        let id = next.desktop().focus().expect("the window");
+        let rect = next.desktop().surface(id).expect("surface").rect();
+        assert_eq!(rect.size(), place.size());
     }
 }

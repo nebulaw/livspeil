@@ -239,11 +239,22 @@ How motion behaves (owner's decisions, 2026-12-03):
   anchored to its sides, and one command places them at the end. A
   cancelled resize springs back.
 
-A window remembers where it last floated. When it stops being a tile (its
-workspace goes back to floating, it is floated, a rule floats it, it moves
-to a floating workspace), it returns there; one that never floated stays
-where its tile was, or lifts off at 80%. Wherever a window ends up
-floating, its size fits the area and it stays within reach.
+Every window has a floating place from the moment it opens, a tile or
+not: where it would have opened floating, and later where it last
+floated. When it stops being a tile (its workspace goes back to floating,
+it is floated, a rule floats it, it moves to a floating workspace), it
+goes there, never where its tile was (owner, December 10). Wherever a
+window ends up floating, its size fits the area and it stays within
+reach.
+
+A window opens (floating, or as its floating place) at, in order: the
+size a rule gives; its app's last floating size, when `remember_size` is
+on (the default); the size its app asks for, unless that is smaller than a
+sixteenth of the area (a quarter of its width by a quarter of its height), when it opens at 60% of the area's width and height.
+It is centred, each next window a step down and right, or, with
+`open_position = "remembered"`, where its app's last window floated. Each
+app's last floating place (by app id, at most 256 apps) is kept in
+`~/.local/state/livspeil/places.toml`, written when a window closes.
 
 ## 7. Window rules
 
@@ -253,6 +264,8 @@ column; the last good rules stay), hot-reloaded:
 
 ```toml
 arrange_menu_delay = 0.7    # seconds resting on arrange before its menu
+remember_size = true        # open at the app's last floating size
+open_position = "centre"    # or "remembered": where the app's last floated
 
 [[rule]]
 match = { app_id = "terminal" }

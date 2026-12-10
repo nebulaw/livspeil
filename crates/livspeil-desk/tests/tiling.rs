@@ -98,7 +98,7 @@ fn g06_a_nudge_trades_places_with_the_tile_that_way() {
 }
 
 #[test]
-fn g07_a_tile_that_never_floated_lifts_off_and_tiles_back() {
+fn g07_a_tile_that_never_floated_floats_where_it_would_have_opened() {
     let mut d = desk();
     tile(&mut d);
     let a = window(&mut d, "a", 400.0, 300.0);
@@ -106,8 +106,9 @@ fn g07_a_tile_that_never_floated_lifts_off_and_tiles_back() {
     user(&mut d, Command::Focus(a));
     user(&mut d, Command::ToggleFloat(b));
     assert_eq!(state(&d, b), WindowState::Floating);
-    // 80% of its tile, centred where it was, and in front.
-    assert_rect(&d, b, Rect::new(662.8, 86.4, 470.4, 627.2));
+    // At its opening size, centred a cascade step down and right (it was
+    // the second window), and in front: not where its tile was.
+    assert_rect(&d, b, Rect::new(428.0, 278.0, 400.0, 300.0));
     assert_eq!(shown(&d).last(), Some(&b));
     assert_rect(&d, a, FULL);
     user(&mut d, Command::ToggleFloat(b));
@@ -236,14 +237,15 @@ fn g12_back_to_floating_returns_windows_where_they_floated() {
     assert_rect(&d, a, ra);
     assert_rect(&d, b, rb);
 
-    // Windows that never floated stay where their tiles were.
+    // Windows that never floated float where they would have opened, not
+    // where their tiles were (the owner's report, December 10).
     let mut d = desk();
     tile(&mut d);
     let a = window(&mut d, "a", 400.0, 300.0);
     let b = window(&mut d, "b", 400.0, 300.0);
     user(&mut d, Command::SetLayout(Layout::Floating));
-    assert_rect(&d, a, LEFT);
-    assert_rect(&d, b, RIGHT);
+    assert_rect(&d, a, Rect::new(400.0, 250.0, 400.0, 300.0));
+    assert_rect(&d, b, Rect::new(428.0, 278.0, 400.0, 300.0));
 }
 
 #[test]
@@ -494,8 +496,7 @@ fn h12_tiles_moved_to_a_floating_workspace_float_where_they_were() {
     assert_eq!(state(&d, a), WindowState::Floating);
     assert_rect(&d, b, rb);
 
-    // Windows born as tiles keep their tiles' places: none closes up as
-    // the others leave.
+    // Windows born as tiles float where they would have opened.
     let mut d = desk();
     window(&mut d, "a", 400.0, 300.0);
     user(&mut d, Command::AddWorkspace);
@@ -506,8 +507,8 @@ fn h12_tiles_moved_to_a_floating_workspace_float_where_they_were() {
     for w in [b, c] {
         assert_eq!(state(&d, w), WindowState::Floating);
     }
-    assert_rect(&d, b, LEFT);
-    assert_rect(&d, c, RIGHT);
+    assert_rect(&d, b, Rect::new(400.0, 250.0, 400.0, 300.0));
+    assert_rect(&d, c, Rect::new(428.0, 278.0, 400.0, 300.0));
 }
 
 #[test]
