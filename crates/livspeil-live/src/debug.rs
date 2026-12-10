@@ -307,6 +307,9 @@ pub(crate) enum DamageState {
 pub(crate) enum CoverageState {
     /// No later opaque item is known to cover the surface.
     Uncovered,
+    /// A later item overlaps, but its shape/source/opacity is insufficient
+    /// to prove whether it covers the queried pixels.
+    Unknown,
     /// Later opaque items cover part, but not all, of the surface.
     PartiallyCovered,
     /// Later opaque items cover the complete visible surface bounds.
@@ -329,6 +332,9 @@ pub(crate) struct SceneEvidence {
     pub(crate) physical_damage_rects: Vec<u32>,
     pub(crate) coverage: CoverageState,
     pub(crate) covered_by: Option<u32>,
+    /// Later non-rectangular, translucent or unknown content that prevents a
+    /// stronger coverage conclusion.
+    pub(crate) coverage_uncertain_by: Option<u32>,
 }
 
 /// Bounded host/Floor telemetry joined to the Live snapshot.
@@ -654,6 +660,7 @@ pub(crate) fn trace_scene_with_output(
     let mut clips = Vec::with_capacity(STACK_CAPACITY);
     let mut pending = Vec::with_capacity(CAPACITY);
     let mut covers = Vec::with_capacity(CAPACITY);
+    let mut uncertain = Vec::with_capacity(CAPACITY);
 
     for (command, item) in scene.commands.iter().enumerate() {
         if pending.len() == CAPACITY {
@@ -701,14 +708,23 @@ pub(crate) fn trace_scene_with_output(
                     .map_or(Some(transformed), |clip| clip.intersection(&transformed));
                 let command = u32::try_from(command).unwrap_or(u32::MAX);
                 let opaque = source_opaque(surface.surface.0).unwrap_or(false);
-                if state.opacity >= 0.999
-                    && opaque
-                    && surface.radii.is_zero()
-                    && axis_aligned_positive(state.transform)
-                    && covers.len() < CAPACITY
-                    && let Some(rect) = visible
-                {
-                    covers.push(CoverCandidate { command, rect });
+                if let Some(rect) = visible {
+                    if state.opacity >= 0.999
+                        && opaque
+                        && surface.radii.is_zero()
+                        && axis_aligned_positive(state.transform)
+                        && covers.len() < CAPACITY
+                    {
+                        covers.push(CoverCandidate { command, rect });
+                    } else if surface_may_affect(
+                        state.opacity,
+                        opaque,
+                        surface.radii.is_zero(),
+                        axis_aligned_positive(state.transform),
+                    ) && uncertain.len() < CAPACITY
+                    {
+                        uncertain.push(UncertainCandidate { command, rect });
+                    }
                 }
                 let (physical_damage, physical_damage_rects) =
                     physical_damage_attribution(visible, physical_damage, scale, physical_size);
@@ -725,35 +741,82 @@ pub(crate) fn trace_scene_with_output(
                         physical_damage_rects,
                         coverage: CoverageState::Uncovered,
                         covered_by: None,
+                        coverage_uncertain_by: None,
                     },
                     visible,
                 });
             }
             PaintCmd::Quad(quad) => {
-                if state.opacity >= 0.999
-                    && matches!(quad.fill, Some(Fill::Solid(color)) if color.alpha >= 0.999)
-                    && quad.radii.is_zero()
-                    && axis_aligned_positive(state.transform)
-                    && covers.len() < CAPACITY
-                    && let Some(rect) = visible_rect(state.transform, state.clip, quad.rect)
+                if let Some(rect) = visible_rect(state.transform, state.clip, quad.rect) {
+                    let command = u32::try_from(command).unwrap_or(u32::MAX);
+                    if state.opacity >= 0.999
+                        && matches!(quad.fill, Some(Fill::Solid(color)) if color.alpha >= 0.999)
+                        && quad.radii.is_zero()
+                        && axis_aligned_positive(state.transform)
+                        && covers.len() < CAPACITY
+                    {
+                        covers.push(CoverCandidate { command, rect });
+                    } else if quad_may_affect(quad, state.opacity) && uncertain.len() < CAPACITY {
+                        uncertain.push(UncertainCandidate { command, rect });
+                    }
+                }
+            }
+            PaintCmd::Text(text) => {
+                if let Some(rect) = visible_rect(state.transform, state.clip, text.rect)
+                    && state.opacity > 0.001
+                    && text.color.alpha > 0.001
+                    && uncertain.len() < CAPACITY
                 {
-                    covers.push(CoverCandidate {
+                    uncertain.push(UncertainCandidate {
                         command: u32::try_from(command).unwrap_or(u32::MAX),
                         rect,
                     });
                 }
             }
-            PaintCmd::Text(_) | PaintCmd::Icon(_) | PaintCmd::Wire(_) => {}
+            PaintCmd::Icon(icon) => {
+                if let Some(rect) = visible_rect(state.transform, state.clip, icon.rect)
+                    && state.opacity > 0.001
+                    && icon.color.alpha > 0.001
+                    && uncertain.len() < CAPACITY
+                {
+                    uncertain.push(UncertainCandidate {
+                        command: u32::try_from(command).unwrap_or(u32::MAX),
+                        rect,
+                    });
+                }
+            }
+            PaintCmd::Wire(wire) => {
+                let rect = UiRect::new(
+                    wire.from.x.min(wire.c1.x).min(wire.c2.x).min(wire.to.x),
+                    wire.from.y.min(wire.c1.y).min(wire.c2.y).min(wire.to.y),
+                    wire.from.x.max(wire.c1.x).max(wire.c2.x).max(wire.to.x)
+                        - wire.from.x.min(wire.c1.x).min(wire.c2.x).min(wire.to.x),
+                    wire.from.y.max(wire.c1.y).max(wire.c2.y).max(wire.to.y)
+                        - wire.from.y.min(wire.c1.y).min(wire.c2.y).min(wire.to.y),
+                );
+                if let Some(rect) = visible_rect(state.transform, state.clip, rect)
+                    && state.opacity > 0.001
+                    && wire.width > 0.0
+                    && wire.color.alpha > 0.001
+                    && uncertain.len() < CAPACITY
+                {
+                    uncertain.push(UncertainCandidate {
+                        command: u32::try_from(command).unwrap_or(u32::MAX),
+                        rect,
+                    });
+                }
+            }
         }
     }
 
     pending
         .into_iter()
         .map(|mut item| {
-            let (coverage, covered_by) =
-                coverage_state(item.visible, &covers, item.evidence.command);
+            let (coverage, covered_by, coverage_uncertain_by) =
+                coverage_state(item.visible, &covers, &uncertain, item.evidence.command);
             item.evidence.coverage = coverage;
             item.evidence.covered_by = covered_by;
+            item.evidence.coverage_uncertain_by = coverage_uncertain_by;
             item.evidence
         })
         .collect()
@@ -761,6 +824,12 @@ pub(crate) fn trace_scene_with_output(
 
 #[derive(Clone, Copy)]
 struct CoverCandidate {
+    command: u32,
+    rect: UiRect,
+}
+
+#[derive(Clone, Copy)]
+struct UncertainCandidate {
     command: u32,
     rect: UiRect,
 }
@@ -777,22 +846,43 @@ fn axis_aligned_positive(transform: Transform2D) -> bool {
         && transform.d > 0.0
 }
 
+fn surface_may_affect(opacity: f32, opaque: bool, rectangular: bool, axis_aligned: bool) -> bool {
+    opacity > 0.001 && (!opaque || opacity < 0.999 || !rectangular || !axis_aligned)
+}
+
+fn quad_may_affect(quad: &livspeil_ui_core::Quad, opacity: f32) -> bool {
+    let fill = matches!(quad.fill, Some(Fill::Solid(color)) if color.alpha > 0.001)
+        || matches!(quad.fill, Some(Fill::LinearGradient { from, to, .. }) if from.alpha > 0.001 || to.alpha > 0.001);
+    let border = quad
+        .border
+        .is_some_and(|border| border.width > 0.0 && border.color.alpha > 0.001);
+    let shadow = quad.shadow.is_some();
+    let material = quad.material.is_some();
+    opacity > 0.001 && (fill || border || shadow || material)
+}
+
 fn coverage_state(
     bounds: Option<UiRect>,
     covers: &[CoverCandidate],
+    uncertain: &[UncertainCandidate],
     command: u32,
-) -> (CoverageState, Option<u32>) {
+) -> (CoverageState, Option<u32>, Option<u32>) {
     let Some(bounds) = bounds.filter(|bounds| bounds.width > 0.0 && bounds.height > 0.0) else {
-        return (CoverageState::Uncovered, None);
+        return (CoverageState::Uncovered, None, None);
     };
     let relevant: Vec<_> = covers
         .iter()
         .copied()
         .filter(|cover| cover.command > command && cover.rect.intersects(&bounds))
         .collect();
-    let Some(first) = relevant.first() else {
-        return (CoverageState::Uncovered, None);
-    };
+    let relevant_uncertain: Vec<_> = uncertain
+        .iter()
+        .copied()
+        .filter(|candidate| candidate.command > command && candidate.rect.intersects(&bounds))
+        .collect();
+    if relevant.is_empty() && relevant_uncertain.is_empty() {
+        return (CoverageState::Uncovered, None, None);
+    }
 
     let mut xs = Vec::with_capacity(relevant.len() * 2 + 2);
     let mut ys = Vec::with_capacity(relevant.len() * 2 + 2);
@@ -811,6 +901,7 @@ fn coverage_state(
 
     let mut any = false;
     let mut complete = true;
+    let mut unresolved = false;
     for x in xs.windows(2) {
         for y in ys.windows(2) {
             if x[1] - x[0] <= 0.0 || y[1] - y[0] <= 0.0 {
@@ -821,17 +912,33 @@ fn coverage_state(
                 any = true;
             } else {
                 complete = false;
+                if relevant_uncertain
+                    .iter()
+                    .any(|candidate| candidate.rect.contains(point))
+                {
+                    unresolved = true;
+                }
             }
         }
     }
     let state = if complete {
         CoverageState::FullyCovered
+    } else if unresolved {
+        CoverageState::Unknown
     } else if any {
         CoverageState::PartiallyCovered
     } else {
         CoverageState::Uncovered
     };
-    (state, Some(first.command))
+    let covered_by = relevant.first().map(|candidate| candidate.command);
+    let uncertain_by = unresolved
+        .then(|| {
+            relevant_uncertain
+                .first()
+                .map(|candidate| candidate.command)
+        })
+        .flatten();
+    (state, covered_by, uncertain_by)
 }
 
 fn damage_state(bounds: Option<UiRect>, damage: &Damage) -> DamageState {
@@ -1083,7 +1190,7 @@ pub(crate) fn export_snapshot_text(snapshot: &Snapshot, ui: &UiInspection) -> St
         for scene in host.scene.iter().take(EXPORT_ITEM_CAPACITY) {
             let _ = writeln!(
                 out,
-                "scene host_id={} command={} opacity_per_mille={} bounds={} clip={:?} damage={} physical_damage={} physical_rects={:?} coverage={} covered_by={:?}",
+                "scene host_id={} command={} opacity_per_mille={} bounds={} clip={:?} damage={} physical_damage={} physical_rects={:?} coverage={} covered_by={:?} coverage_uncertain_by={:?}",
                 scene.host_id,
                 scene.command,
                 scene.opacity_per_mille,
@@ -1094,6 +1201,7 @@ pub(crate) fn export_snapshot_text(snapshot: &Snapshot, ui: &UiInspection) -> St
                 scene.physical_damage_rects,
                 coverage_name(scene.coverage),
                 scene.covered_by,
+                scene.coverage_uncertain_by,
             );
         }
     } else {
@@ -1276,6 +1384,7 @@ fn scene_value(scene: &SceneEvidence) -> Value {
         "physical_damage_rects": scene.physical_damage_rects,
         "coverage": coverage_name(scene.coverage),
         "covered_by": scene.covered_by,
+        "coverage_uncertain_by": scene.coverage_uncertain_by,
     })
 }
 
@@ -1600,6 +1709,7 @@ fn damage_state_name(state: DamageState) -> &'static str {
 fn coverage_name(coverage: CoverageState) -> &'static str {
     match coverage {
         CoverageState::Uncovered => "uncovered",
+        CoverageState::Unknown => "unknown",
         CoverageState::PartiallyCovered => "partially-covered",
         CoverageState::FullyCovered => "fully-covered",
     }
@@ -1750,6 +1860,18 @@ mod tests {
             evidence.first().expect("surface evidence").coverage,
             CoverageState::PartiallyCovered
         );
+
+        let mut rounded = scene;
+        let PaintCmd::Quad(quad) = &mut rounded.commands[1] else {
+            panic!("coverage command");
+        };
+        quad.radii = Corners::all(2.0);
+        let evidence =
+            trace_scene_with_output(&rounded, &damage, Some(&physical), 1.0, (100, 100), &opaque);
+        let evidence = evidence.first().expect("surface evidence");
+        assert_eq!(evidence.coverage, CoverageState::Unknown);
+        assert_eq!(evidence.covered_by, None);
+        assert_eq!(evidence.coverage_uncertain_by, Some(1));
     }
 
     #[test]
@@ -2023,6 +2145,7 @@ mod tests {
             },
             coverage,
             covered_by: None,
+            coverage_uncertain_by: None,
         }
     }
 

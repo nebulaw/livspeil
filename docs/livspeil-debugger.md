@@ -56,7 +56,8 @@ The first production surface provides:
   damage set (bounded to 64 rectangles), plus each external picture's
   effective scene transform, opacity, clip, bounds, logical and physical
   damage attribution (including submitted physical-rectangle indices), and
-  conservative stacked-layer coverage state.
+  conservative stacked-layer coverage state, including an explicit
+  `unknown` result when overlapping content cannot be proven opaque.
 
 The system trace reports missing host data as `waiting` rather than inventing
 healthy values. Floor source/UV, bounded pixel-alpha samples, composition,
@@ -116,11 +117,12 @@ popup lifecycle / input region
 The connected adapter now populates source selection, generation, crop and
 normalized UV, logical/rendered geometry, per-part opacity/alpha evidence,
 composition counters, final scene transform/clip/opacity, logical damage
-attribution, conservative coverage/occlusion attribution, physical damage and
-session output identity. A popup that accepts hover and clicks but has no
-visible pixels can therefore distinguish a pending frame, stale geometry,
-transparent source, wrong UV, refused import, composition failure, withheld
-source, absent damage, later opaque coverage or missing physical presentation.
+attribution, conservative coverage/occlusion attribution (including unknown
+shape/source uncertainty), physical damage and session output identity. A
+popup that accepts hover and clicks but has no visible pixels can therefore
+distinguish a pending frame, stale geometry, transparent source, wrong UV,
+refused import, composition failure, withheld source, absent damage, later
+opaque coverage, uncertain overlap or missing physical presentation.
 
 ## Invariants
 
@@ -142,10 +144,12 @@ The debugger must preserve these properties as it grows:
 
 ## Next implementation slices
 
-1. Extend conservative occlusion attribution beyond axis-aligned opaque
-   rectangles. The current slice reports opaque coverage/covered-by command,
-   preserves both logical and physical damage spaces, and maps each traced
-   layer to the submitted physical-damage rectangle indices.
+1. Correlate `unknown` occlusion commands with physical-seat captures and add
+   shape-aware coverage where a renderer-proven contract exists. The current
+   slice reports opaque coverage/covered-by command, explicit uncertainty for
+   rounded/transformed/translucent/text/icon/wire/unknown overlaps, preserves
+   both logical and physical damage spaces, and maps each traced layer to the
+   submitted physical-damage rectangle indices.
 2. Extend the checked-in fixtures with physical-seat correlation and
    non-rectangular/per-rectangle attribution once those producer facts exist.
 
