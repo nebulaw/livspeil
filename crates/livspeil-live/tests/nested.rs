@@ -3586,3 +3586,341 @@ fn n105_a_menu_stays_over_a_page_inside_a_shadowed_shared_memory_root() {
         );
     }
 }
+
+/// R04: a client may rewrite a buffer once it is released. A root kept
+/// after that must still show the snapshot Live took, not the new pixels.
+#[test]
+fn n106_a_released_gpu_root_rewritten_by_its_client_stays_as_it_was_shown() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    use std::os::fd::AsFd;
+    const ARGB: u32 = 0x3432_5241;
+    const ROOT: (u32, u32) = (480, 300);
+    const CHILD: (u32, u32) = (120, 80);
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx_without_xwayland();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("root-with-child");
+    let window = WindowId(1);
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let buffer = |size: (u32, u32)| {
+        gbm.create_buffer_object::<()>(
+            size.0,
+            size.1,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer")
+    };
+    let mut root = buffer(ROOT);
+    let mut child = buffer(CHILD);
+    fill_dmabuf(&mut root, ROOT, [0, 0, 255, 255]);
+    // Premultiplied half-alpha green over the opaque red root. This catches
+    // treating an ARGB8888 alpha byte as opaque or blending straight-alpha
+    // color values through the GPU layer contract.
+    fill_dmabuf(&mut child, CHILD, [0, 128, 0, 128]);
+    let root_fd = root.fd().expect("root fd");
+    let qh = fx.clients[i].queue.handle();
+    let root_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf(
+            &qh,
+            root_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            root.stride(),
+            ARGB,
+            u64::from(root.modifier()),
+        )
+        .expect("root dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.nested.store().borrow().shows_gpu(window).is_none() {
+        assert!(Instant::now() < deadline, "root was never shown");
+        frame(&mut fx, &mut pictures);
+    }
+    let child_surface = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("subsurface");
+    let child_fd = child.fd().expect("child fd");
+    let child_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &child_surface,
+            child_fd.as_fd(),
+            CHILD.0 as i32,
+            CHILD.1 as i32,
+            child.stride(),
+            ARGB,
+            u64::from(child.modifier()),
+        )
+        .expect("child dmabuf");
+    assert!(
+        pictures
+            .scanout(livspeil_ui_core::SurfaceId(1), ROOT)
+            .is_none(),
+        "an active multi-part tree must never enter direct scanout"
+    );
+    let before = fx.nested.store().borrow().counts().gpu_snapshot_bytes;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut composed = None;
+    while fx.nested.store().borrow().counts().gpu_compositions == 0
+        || fx.nested.store().borrow().counts().gpu_snapshot_bytes == before
+    {
+        assert!(
+            Instant::now() < deadline,
+            "root and child were not composed"
+        );
+        composed = frame(&mut fx, &mut pictures);
+    }
+    let output = composed.expect("composed surface texture");
+    assert_eq!(
+        read_surface_pixel(&device, &queue, &output.view, ROOT, 8, 8),
+        [0, 0, 255, 255]
+    );
+    assert_eq!(
+        read_surface_pixel(
+            &device,
+            &queue,
+            &output.view,
+            ROOT,
+            24 + CHILD.0 / 2,
+            18 + CHILD.1 / 2
+        ),
+        [0, 128, 127, 255]
+    );
+    assert_eq!(
+        fx.nested.store().borrow().shows_gpu(window),
+        None,
+        "tree composition retires the standalone scanout source"
+    );
+    let snapshots = fx.nested.store().borrow().counts().gpu_snapshot_bytes - before;
+    assert_eq!(
+        snapshots,
+        u64::from(ROOT.0 * ROOT.1 + CHILD.0 * CHILD.1) * 4
+    );
+    let root_buffer_id = wayland_client::Proxy::id(&root_buffer);
+    let child_id = wayland_client::Proxy::id(&child_buffer);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(fx.client(i).released.contains(&root_buffer_id)
+        && fx.client(i).released.contains(&child_id))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "GPU tree buffers were not released"
+        );
+        frame(&mut fx, &mut pictures);
+    }
+    // The client may reuse a released buffer. It paints the root green
+    // without committing it, then commits only a new child: the root is
+    // kept, and must come from Live's snapshot, still red.
+    fill_dmabuf(&mut root, ROOT, [0, 255, 0, 255]);
+    let mut child2 = buffer(CHILD);
+    fill_dmabuf(&mut child2, CHILD, [255, 0, 0, 255]);
+    let child2_fd = child2.fd().expect("second child fd");
+    let _child2_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &child_surface,
+            child2_fd.as_fd(),
+            CHILD.0 as i32,
+            CHILD.1 as i32,
+            child2.stride(),
+            ARGB,
+            u64::from(child2.modifier()),
+        )
+        .expect("second child dmabuf");
+    let centre = (24 + CHILD.0 / 2, 18 + CHILD.1 / 2);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let shown = loop {
+        if let Some(shown) = frame(&mut fx, &mut pictures)
+            && read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1)
+                == [255, 0, 0, 255]
+        {
+            break shown;
+        }
+        assert!(Instant::now() < deadline, "the new child was never shown");
+    };
+    assert_eq!(
+        read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8),
+        [0, 0, 255, 255],
+        "a kept root sampled the client's reused buffer instead of the snapshot"
+    );
+}
+
+/// R02/R03/R05: Live draws late. Child commits made while it does not
+/// draw coalesce: the newest is shown over the kept root and every
+/// superseded buffer is released.
+#[test]
+fn n107_child_commits_made_while_live_does_not_draw_show_the_newest_and_release_the_rest() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    use std::os::fd::AsFd;
+    const ARGB: u32 = 0x3432_5241;
+    const ROOT: (u32, u32) = (480, 300);
+    const CHILD: (u32, u32) = (120, 80);
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx_without_xwayland();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("root-with-child");
+    let window = WindowId(1);
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let buffer = |size: (u32, u32)| {
+        gbm.create_buffer_object::<()>(
+            size.0,
+            size.1,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer")
+    };
+    let mut root = buffer(ROOT);
+    fill_dmabuf(&mut root, ROOT, [0, 0, 255, 255]);
+    let root_fd = root.fd().expect("root fd");
+    let qh = fx.clients[i].queue.handle();
+    let _root_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf(
+            &qh,
+            root_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            root.stride(),
+            ARGB,
+            u64::from(root.modifier()),
+        )
+        .expect("root dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.nested.store().borrow().shows_gpu(window).is_none() {
+        assert!(Instant::now() < deadline, "root was never shown");
+        frame(&mut fx, &mut pictures);
+    }
+    let child_surface = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (24, 18))
+        .expect("subsurface");
+    // Live does not draw while the child commits three buffers.
+    let colours = [[255, 0, 0, 255], [0, 255, 0, 255], [255, 255, 0, 255]];
+    let mut children = Vec::new();
+    for colour in colours {
+        let mut bo = buffer(CHILD);
+        fill_dmabuf(&mut bo, CHILD, colour);
+        let fd = bo.fd().expect("child fd");
+        let wl = fx.clients[i]
+            .client
+            .attach_dmabuf_to(
+                &qh,
+                &child_surface,
+                fd.as_fd(),
+                CHILD.0 as i32,
+                CHILD.1 as i32,
+                bo.stride(),
+                ARGB,
+                u64::from(bo.modifier()),
+            )
+            .expect("child dmabuf");
+        for _ in 0..3 {
+            fx.step();
+        }
+        children.push((bo, fd, wl));
+    }
+    let centre = (24 + CHILD.0 / 2, 18 + CHILD.1 / 2);
+    let newest = colours[2];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut seen = None;
+    let shown = loop {
+        if let Some(shown) = frame(&mut fx, &mut pictures) {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel == newest {
+                break shown;
+            }
+            seen = Some(pixel);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the newest child never showed (last {seen:?}, counts {:?})",
+            fx.nested.store().borrow().counts()
+        );
+    };
+    assert_eq!(
+        read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8),
+        [0, 0, 255, 255],
+        "the root left the picture"
+    );
+    // Every buffer, superseded or shown, is given back.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !children.iter().all(|(_, _, wl)| {
+        fx.client(i)
+            .released
+            .contains(&wayland_client::Proxy::id(wl))
+    }) {
+        assert!(
+            Instant::now() < deadline,
+            "a child buffer was never released (released {:?})",
+            fx.client(i).released
+        );
+        frame(&mut fx, &mut pictures);
+    }
+}
