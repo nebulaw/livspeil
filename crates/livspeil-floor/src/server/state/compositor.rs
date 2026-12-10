@@ -340,16 +340,19 @@ impl ServerState {
     /// it applies, the first configure and a configure it acknowledges, and
     /// its own content.
     fn commit_window_root(&mut self, index: usize, root: &WlSurface) {
-        let children: Vec<WlSurface> = self
-            .surfaces
-            .values()
-            .filter(|candidate| {
-                candidate.id() != root.id()
-                    && root_of(candidate)
-                        .is_some_and(|candidate_root| candidate_root.id() == root.id())
-            })
-            .cloned()
-            .collect();
+        // Its synchronized children apply with it: the root's own subtree
+        // (bounded), not every surface of every client.
+        let mut children = Vec::new();
+        if !walk_surface_tree_bounded(root, |surface| {
+            if surface != root {
+                children.push(surface.clone());
+            }
+        }) {
+            tracing::warn!(
+                limit = MAX_SURFACE_TREE_NODES,
+                "floor: synchronized subsurface walk truncated"
+            );
+        }
         if !children.is_empty() {
             self.pending_surface_frames.insert(self.windows[index].id);
         }
