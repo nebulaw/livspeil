@@ -245,6 +245,9 @@ impl Blank {
 ## `floor_report`
 
 ```rust
+/// How long an ask goes unanswered before the report says so.
+pub const NO_ANSWER: Duration = Duration::from_secs(1);
+
 /// The Debug mode's handle on the Floor: asking it asks the Floor (once in flight) and shows its latest answer.
 #[derive(Debug, Clone)]
 pub struct FloorReport { /* private fields */ }
@@ -822,6 +825,7 @@ pub struct Shown {
     /// Its time on the monotonic clock, when the driver gives it.
     pub time: Option<Duration>,
 }
+// impl Inspect
 
 /// Failure while acquiring/releasing a scanout target or drawing into it.
 #[derive(Debug, PartialEq, Eq)]

@@ -656,3 +656,21 @@ fn t42_the_border_goes_over_an_apps_content() {
     f.h.run_until_idle(2000);
     f.golden("window-border-over-content");
 }
+
+/// A27 and A28: the Debug mode, the desktop shrunk to the bottom-left with
+/// the top panel over it and the side panel's Desktop report beside it.
+#[test]
+fn a28_debug_mode() {
+    let mut f = fx(1280.0, 800.0, 0.0, |live| {
+        live.launch(Launch::User, Box::new(Blank::new("Window 1")))
+            .unwrap();
+    });
+    f.place("Window 1", Rect::new(80.0, 80.0, 640.0, 400.0));
+    assert!(
+        f.h.app.dispatch_action("mode.debug"),
+        "the mode's key is heard"
+    );
+    f.h.advance(Duration::from_millis(1500));
+    assert!(f.h.app.find("debug-side").is_some());
+    f.golden("debug-mode");
+}
