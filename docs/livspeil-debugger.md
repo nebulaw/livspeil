@@ -55,7 +55,8 @@ The first production surface provides:
   direct scanout count, missed vblank observations and the last physical
   damage set (bounded to 64 rectangles), plus each external picture's
   effective scene transform, opacity, clip, bounds, logical and physical
-  damage attribution, and conservative stacked-layer coverage state.
+  damage attribution (including submitted physical-rectangle indices), and
+  conservative stacked-layer coverage state.
 
 The system trace reports missing host data as `waiting` rather than inventing
 healthy values. Floor source/UV, bounded pixel-alpha samples, composition,
@@ -142,10 +143,9 @@ The debugger must preserve these properties as it grows:
 ## Next implementation slices
 
 1. Extend conservative occlusion attribution beyond axis-aligned opaque
-   rectangles, and attribute individual physical damage rectangles back to
-   layers rather than only reporting physical intersection. The current slice
-   reports opaque coverage/covered-by command and preserves both logical and
-   physical damage spaces.
+   rectangles. The current slice reports opaque coverage/covered-by command,
+   preserves both logical and physical damage spaces, and maps each traced
+   layer to the submitted physical-damage rectangle indices.
 2. Extend the checked-in fixtures with physical-seat correlation and
    non-rectangular/per-rectangle attribution once those producer facts exist.
 
