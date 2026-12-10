@@ -2146,7 +2146,9 @@ fn n02b_c_child_buffer_type_transition_preserves_tree_ownership() {
         .attach_dmabuf_to(&qh, &child, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
         .expect("child dmabuf buffer");
     let gpu_id = wayland_client::Proxy::id(&gpu_buffer);
-    let second = fx.take_frame(window);
+    // The client may repaint its root meanwhile (a frame callback was
+    // answered): such a frame carries no buffer and is given back.
+    let second = frame_with_buffer(&mut fx, window);
     let kinds = content_kinds(&second);
     assert_eq!(kinds, "KB", "root kept, child the new DMA-BUF");
     fx.server.send(ToFloor::SurfaceFrameDone {
@@ -4039,6 +4041,24 @@ fn n64_a_held_release_point_still_comes_after_the_render_node_is_opened_again() 
     let buffer = wayland_client::Proxy::id(&buffer);
     fx.until(|c| c.released.contains(&buffer));
     assert!(gpu.reached(handle) >= 2, "the release point is signalled");
+}
+
+/// The next frame of `window` that carries a GPU buffer; frames before it
+/// (a root repainted, a picture) are given back. A frame with a buffer
+/// other than the next one fails here, through the caller's assertion.
+fn frame_with_buffer(fx: &mut Fx, window: WindowId) -> SurfaceFrame {
+    for _ in 0..8 {
+        let frame = fx.take_frame(window);
+        if frame
+            .parts
+            .iter()
+            .any(|p| matches!(p.content, SurfaceContent::Buffer(_)))
+        {
+            return frame;
+        }
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    }
+    panic!("no frame of {window:?} carried a GPU buffer");
 }
 
 /// A client that sends `bad` is cut off, and the server takes the next.
