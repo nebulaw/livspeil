@@ -100,130 +100,198 @@ impl SurfaceSource for Pictures {
             }
             store.take_frame(window)
         };
-        let keep_only = frame.as_ref().is_some_and(|frame| {
-            frame.is_root_only()
-                && matches!(
-                    frame.parts.first().map(|part| &part.content),
-                    Some(SurfaceContent::Keep)
-                )
-        });
-        let frame_logical_size = frame.as_ref().and_then(|frame| {
-            frame
-                .parts
-                .iter()
-                .find(|part| part.id == frame.root)
-                .map(|part| part.layout.logical)
-        });
-        let frame_root = frame.as_ref().map(|frame| frame.root);
-        // A window that was a tree keeps its root as a retained part: a
-        // root-only frame keeping it is composed from that part, so parts
-        // that left the window (a closed popup) leave the picture too.
-        let compose_kept = keep_only
-            && self.gpu.is_some()
-            && frame_root.is_some_and(|root| self.cached_parts.contains_key(&(window, root)));
-        let frame_root_layout = frame.as_ref().and_then(|frame| {
-            frame
-                .parts
-                .iter()
-                .find(|part| part.id == frame.root)
-                .map(|part| part.layout)
-        });
-        if let Some(frame) = frame.as_ref() {
-            let changed_parts = changed_surface_parts(frame);
-            if changed_parts != 0 {
-                let mut store = self.store.borrow_mut();
-                store.counts.changed_surface_frames =
-                    store.counts.changed_surface_frames.saturating_add(1);
-                store.counts.changed_surface_parts = store
-                    .counts
-                    .changed_surface_parts
-                    .saturating_add(changed_parts);
-            }
-        }
-        let mut frame_returned = false;
-        let mut frame_composed = false;
-        let mut control_frame = None;
-        let composed = if let Some(frame) = frame {
-            frame_returned = true;
-            if keep_only && !compose_kept {
-                if let Some(layout) = frame_root_layout
-                    && self
-                        .rendered_layouts
-                        .get(&window)
-                        .is_some_and(|rendered| *rendered != layout)
-                    && self.store.borrow().shows_gpu(window).is_some()
-                {
-                    let _ = self.refresh_showing_gpu_layout(window, layout);
-                }
-                control_frame = Some(frame);
-                None
-            } else if self.gpu.is_some() || self.frame_requires_gpu(window, &frame) {
-                // With a GPU every tree is composed there: shared-memory
-                // parts are uploaded where they changed into retained
-                // per-part textures, nothing is blended on the CPU.
-                let samples_client_buffers = self.frame_requires_gpu(window, &frame);
-                let started = Instant::now();
-                match self.compose_gpu_frame(window, &frame) {
-                    Ok(()) => {
-                        frame_composed = true;
-                        let mut store = self.store.borrow_mut();
-                        store.counts.gpu_compositions += 1;
-                        store.counts.gpu_composition_cpu_ns = store
-                            .counts
-                            .gpu_composition_cpu_ns
-                            .saturating_add(elapsed_nanos(started));
-                    }
-                    Err(error) => {
-                        self.store.borrow_mut().counts.composition_failures += 1;
-                        self.log_composition_failure(window, frame.generation, "gpu", error);
-                        if matches!(error, CompositionError::MissingPart) {
-                            self.request_resend(window);
-                        }
-                    }
-                }
-                if samples_client_buffers {
-                    self.store.borrow().shown_frame_after_gpu(window, frame);
-                } else {
-                    // `write_texture` copied the pictures already: they can
-                    // go back to their clients now.
-                    self.store.borrow().shown_frame(window, frame);
-                }
-                None
-            } else {
-                let started = Instant::now();
-                let composition = {
-                    let mut store = self.store.borrow_mut();
-                    store.compose_shm_frame(window, &frame)
-                };
-                let composed = match composition {
-                    Ok(picture) => {
-                        frame_composed = true;
-                        let mut store = self.store.borrow_mut();
-                        store.counts.shm_compositions += 1;
-                        store.counts.shm_composition_cpu_ns = store
-                            .counts
-                            .shm_composition_cpu_ns
-                            .saturating_add(elapsed_nanos(started));
-                        Some(picture)
-                    }
-                    Err(error) => {
-                        self.store.borrow_mut().counts.composition_failures += 1;
-                        self.log_composition_failure(window, frame.generation, "shm", error);
-                        None
-                    }
-                };
-                self.store.borrow().shown_frame(window, frame);
-                composed
-            }
-        } else {
-            None
+        let facts = self.frame_facts(window, frame.as_ref());
+        let frame_returned = frame.is_some();
+        let consumed = match frame {
+            Some(frame) => self.consume_frame(window, frame, facts),
+            None => Consumed::default(),
         };
-        if frame_composed {
+        if consumed.composed_frame {
             // Only a tree that composed replaces the source shown so far: a
             // failed one keeps the last good picture on screen.
             self.retire_standalone(window);
             self.resend_pending.remove(&window);
         }
+        self.show_root_content(window, consumed.picture, consumed.control, frame_returned);
+        if consumed.composed_frame {
+            self.note_rendered(window, facts);
+        }
+        self.refresh_resident_storage();
+        self.current_texture(window, facts.root_layout)
+    }
+
+    fn end_frame(&mut self) {
+        self.release_sampled_frame();
+    }
+
+    fn maintain(&mut self) {
+        self.tidy();
+    }
+}
+
+/// What a frame taken for a window says, read once before it is consumed.
+#[derive(Clone, Copy, Debug, Default)]
+struct FrameFacts {
+    /// A root-only frame that keeps the root: no new content.
+    keep_only: bool,
+    /// A kept root Live retains as a tree part: composed from that part,
+    /// so parts that left the window (a closed popup) leave the picture.
+    compose_kept: bool,
+    /// The frame's root part and its layout.
+    root: Option<SurfacePartId>,
+    root_layout: Option<SurfaceLayout>,
+}
+
+/// What consuming a frame produced.
+#[derive(Debug, Default)]
+struct Consumed {
+    /// The CPU compositor's picture of the tree, to upload.
+    picture: Option<Picture>,
+    /// The tree composed (on the GPU or the CPU).
+    composed_frame: bool,
+    /// A keep-only frame, returned after the root content is settled.
+    control: Option<SurfaceFrame>,
+}
+
+impl Pictures {
+    fn frame_facts(&self, window: WindowId, frame: Option<&SurfaceFrame>) -> FrameFacts {
+        let Some(frame) = frame else {
+            return FrameFacts::default();
+        };
+        let changed_parts = changed_surface_parts(frame);
+        if changed_parts != 0 {
+            let mut store = self.store.borrow_mut();
+            store.counts.changed_surface_frames =
+                store.counts.changed_surface_frames.saturating_add(1);
+            store.counts.changed_surface_parts = store
+                .counts
+                .changed_surface_parts
+                .saturating_add(changed_parts);
+        }
+        let keep_only = frame.is_root_only()
+            && matches!(
+                frame.parts.first().map(|part| &part.content),
+                Some(SurfaceContent::Keep)
+            );
+        FrameFacts {
+            keep_only,
+            compose_kept: keep_only
+                && self.gpu.is_some()
+                && self.cached_parts.contains_key(&(window, frame.root)),
+            root: Some(frame.root),
+            root_layout: frame
+                .parts
+                .iter()
+                .find(|part| part.id == frame.root)
+                .map(|part| part.layout),
+        }
+    }
+
+    /// Compose or set aside the frame taken for `window`, returning it to
+    /// the Floor when its content has been read.
+    fn consume_frame(
+        &mut self,
+        window: WindowId,
+        frame: SurfaceFrame,
+        facts: FrameFacts,
+    ) -> Consumed {
+        if facts.keep_only && !facts.compose_kept {
+            if let Some(layout) = facts.root_layout
+                && self
+                    .rendered_layouts
+                    .get(&window)
+                    .is_some_and(|rendered| *rendered != layout)
+                && self.store.borrow().shows_gpu(window).is_some()
+            {
+                let _ = self.refresh_showing_gpu_layout(window, layout);
+            }
+            return Consumed {
+                control: Some(frame),
+                ..Consumed::default()
+            };
+        }
+        if self.gpu.is_some() || self.frame_requires_gpu(window, &frame) {
+            return Consumed {
+                composed_frame: self.compose_frame_on_gpu(window, frame),
+                ..Consumed::default()
+            };
+        }
+        let picture = self.compose_frame_on_cpu(window, &frame);
+        self.store.borrow().shown_frame(window, frame);
+        Consumed {
+            composed_frame: picture.is_some(),
+            picture,
+            control: None,
+        }
+    }
+
+    /// With a GPU every tree is composed there: shared-memory parts are
+    /// uploaded where they changed into retained per-part textures,
+    /// nothing is blended on the CPU. Returns whether it composed.
+    fn compose_frame_on_gpu(&mut self, window: WindowId, frame: SurfaceFrame) -> bool {
+        let samples_client_buffers = self.frame_requires_gpu(window, &frame);
+        let started = Instant::now();
+        let composed = match self.compose_gpu_frame(window, &frame) {
+            Ok(()) => {
+                let mut store = self.store.borrow_mut();
+                store.counts.gpu_compositions += 1;
+                store.counts.gpu_composition_cpu_ns = store
+                    .counts
+                    .gpu_composition_cpu_ns
+                    .saturating_add(elapsed_nanos(started));
+                true
+            }
+            Err(error) => {
+                self.store.borrow_mut().counts.composition_failures += 1;
+                self.log_composition_failure(window, frame.generation, "gpu", error);
+                if matches!(error, CompositionError::MissingPart) {
+                    self.request_resend(window);
+                }
+                false
+            }
+        };
+        if samples_client_buffers {
+            self.store.borrow().shown_frame_after_gpu(window, frame);
+        } else {
+            // `write_texture` copied the pictures already: they can go back
+            // to their clients now.
+            self.store.borrow().shown_frame(window, frame);
+        }
+        composed
+    }
+
+    /// Hosts without a GPU blend the tree on the CPU.
+    fn compose_frame_on_cpu(&mut self, window: WindowId, frame: &SurfaceFrame) -> Option<Picture> {
+        let started = Instant::now();
+        let composition = self.store.borrow_mut().compose_shm_frame(window, frame);
+        match composition {
+            Ok(picture) => {
+                let mut store = self.store.borrow_mut();
+                store.counts.shm_compositions += 1;
+                store.counts.shm_composition_cpu_ns = store
+                    .counts
+                    .shm_composition_cpu_ns
+                    .saturating_add(elapsed_nanos(started));
+                Some(picture)
+            }
+            Err(error) => {
+                self.store.borrow_mut().counts.composition_failures += 1;
+                self.log_composition_failure(window, frame.generation, "shm", error);
+                None
+            }
+        }
+    }
+
+    /// Show the root content waiting for `window` (a picture or a GPU
+    /// buffer shown alone, or the CPU compositor's `composed` picture), and
+    /// give back what this host frame is done with.
+    fn show_root_content(
+        &mut self,
+        window: WindowId,
+        composed: Option<Picture>,
+        control: Option<SurfaceFrame>,
+        frame_returned: bool,
+    ) {
         let (fresh, gpu) = {
             let mut store = self.store.borrow_mut();
             let fresh = composed.is_none().then(|| store.take(window)).flatten();
@@ -249,11 +317,9 @@ impl SurfaceSource for Pictures {
                 self.release_after_gpu(id, commit);
             }
         }
-
-        if let Some(frame) = control_frame {
+        if let Some(frame) = control {
             self.store.borrow().shown_frame(window, frame);
         }
-
         // A picture taken goes back exactly once, whatever else this frame
         // returned: it is the Floor's lease, and its frame callbacks are
         // answered with it. Without one, a host frame that returned no
@@ -261,22 +327,37 @@ impl SurfaceSource for Pictures {
         if fresh.is_some() || (composed.is_none() && !frame_returned) {
             self.store.borrow().shown(window, fresh);
         }
-        if frame_composed && let Some(size) = frame_logical_size {
-            self.rendered_sizes.insert(window, size);
+    }
+
+    /// A tree composed: its root's size and, for a GPU root, the crop Live
+    /// applied are what the window's texture now shows.
+    fn note_rendered(&mut self, window: WindowId, facts: FrameFacts) {
+        let Some(layout) = facts.root_layout else {
+            return;
+        };
+        self.rendered_sizes.insert(window, layout.logical);
+        if facts
+            .root
+            .is_some_and(|root| self.root_is_gpu_backed(window, root))
+        {
+            self.rendered_layouts.insert(window, layout);
+        } else {
+            self.rendered_layouts.remove(&window);
         }
-        if frame_composed && let Some(layout) = frame_root_layout {
-            if frame_root.is_some_and(|root| self.root_is_gpu_backed(window, root)) {
-                self.rendered_layouts.insert(window, layout);
-            } else {
-                self.rendered_layouts.remove(&window);
-            }
-        }
-        self.refresh_resident_storage();
+    }
+
+    /// The texture to draw `window` from this host frame, or none (the
+    /// placeholder) while what Live has is not what the window now is.
+    fn current_texture(
+        &mut self,
+        window: WindowId,
+        root_layout: Option<SurfaceLayout>,
+    ) -> Option<SurfaceTexture> {
         let rendered_layout = self.rendered_layouts.get(&window).copied();
-        if !rendered_layout_is_current(frame_root_layout, rendered_layout) {
+        if !rendered_layout_is_current(root_layout, rendered_layout) {
             tracing::trace!(
                 window = window.0,
-                ?frame_root_layout,
+                ?root_layout,
                 ?rendered_layout,
                 "withholding stale surface crop during geometry transition"
             );
@@ -309,13 +390,5 @@ impl SurfaceSource for Pictures {
             view: t.view.clone(),
             opaque: t.opaque,
         })
-    }
-
-    fn end_frame(&mut self) {
-        self.release_sampled_frame();
-    }
-
-    fn maintain(&mut self) {
-        self.tidy();
     }
 }
