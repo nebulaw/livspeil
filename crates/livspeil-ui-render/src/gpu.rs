@@ -377,6 +377,59 @@ fn create_level(device: &wgpu::Device, w: u32, h: u32) -> wgpu::Texture {
     })
 }
 
+/// The uniforms of every blur pass of a frame, in order, one
+/// [`PASS_STRIDE`] apart; `None` when the frame blurs nothing.
+fn pass_uniforms(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    passes: &[Vec<(bool, u32, PassParams)>],
+) -> Option<wgpu::Buffer> {
+    let total: usize = passes.iter().map(Vec::len).sum();
+    if total > 0 {
+        let mut data = vec![0u8; total * PASS_STRIDE as usize];
+        for (i, (_, _, p)) in passes.iter().flatten().enumerate() {
+            let vals = [
+                p.src_uv_scale[0],
+                p.src_uv_scale[1],
+                p.half_texel[0],
+                p.half_texel[1],
+                p.dst_scale,
+                0.0,
+                0.0,
+                0.0,
+            ];
+            for (k, v) in vals.iter().enumerate() {
+                let at = i * PASS_STRIDE as usize + k * 4;
+                data[at..at + 4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("blur passes"),
+            size: data.len() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&buf, 0, &data);
+        Some(buf)
+    } else {
+        None
+    }
+}
+
+/// The damage rectangles clipped to a `w` by `h` target, empty ones
+/// dropped; one unclipped `None` without damage.
+fn clips(scissors: Option<&[[u32; 4]]>, w: u32, h: u32) -> Vec<Option<[u32; 4]>> {
+    match scissors {
+        None => vec![None],
+        Some(list) => list
+            .iter()
+            .map(|&[x0, y0, x1, y1]| [x0.min(w), y0.min(h), x1.min(w), y1.min(h)])
+            .filter(|&[x0, y0, x1, y1]| x1 > x0 && y1 > y0)
+            .map(Some)
+            .collect(),
+    }
+}
+
 /// The linear, edge-clamped sampler the backdrop and blur passes read
 /// with.
 fn linear_clamp_sampler(device: &wgpu::Device) -> wgpu::Sampler {
@@ -811,20 +864,7 @@ impl Renderer {
             // The same picture as last frame keeps its binding.
             let kept = before.remove(&id).filter(|s| s.view == view);
             let surface = kept.unwrap_or_else(|| GpuSurface {
-                bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("surface"),
-                    layout: &self.texture_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&self.sampler),
-                        },
-                    ],
-                }),
+                bind_group: self.texture_bind_group(device, "surface", &view),
                 view,
                 opaque,
             });
@@ -1020,27 +1060,21 @@ impl Renderer {
         queue.submit([enc.finish()]);
     }
 
-    fn render_direct(
+    /// Upload the frame's globals, instances, records and properties;
+    /// the globals' bind group and the instance buffer.
+    fn upload_frame(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         frame: &Frame,
-        target: &wgpu::Texture,
-        scissors: Option<&[[u32; 4]]>,
-    ) -> Result<(), RenderError> {
-        let (w, h) = (frame.options.width, frame.options.height);
-        let has_backdrops = frame.ops.iter().any(|op| matches!(op, Op::Backdrop { .. }));
-        if has_backdrops
-            && !target
-                .usage()
-                .contains(wgpu::TextureUsages::TEXTURE_BINDING)
-        {
-            return Err(RenderError::Target("backdrops need TEXTURE_BINDING usage"));
-        }
-
-        // Upload.
+    ) -> Result<(wgpu::BindGroup, wgpu::Buffer), RenderError> {
         let mut globals = Vec::with_capacity(16);
-        for v in [w as f32, h as f32, frame.options.scale, 0.0] {
+        for v in [
+            frame.options.width as f32,
+            frame.options.height as f32,
+            frame.options.scale,
+            0.0,
+        ] {
             globals.extend_from_slice(&v.to_le_bytes());
         }
         queue.write_buffer(&self.globals, 0, &globals);
@@ -1071,7 +1105,114 @@ impl Renderer {
                 },
             ],
         });
-        let instances = instances.clone();
+        Ok((globals_bg, instances.clone()))
+    }
+
+    /// A bind group of the texture `view` and the renderer's sampler.
+    fn texture_bind_group(
+        &self,
+        device: &wgpu::Device,
+        label: &str,
+        view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout: &self.texture_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        })
+    }
+
+    /// Record a backdrop's Kawase blur `passes` between the target and
+    /// the blur levels, their uniforms in `buf` from `pass_index` on.
+    fn blur_levels(
+        &self,
+        device: &wgpu::Device,
+        enc: &mut wgpu::CommandEncoder,
+        (buf, pass_index): (&wgpu::Buffer, &mut usize),
+        passes: &[(bool, u32, PassParams)],
+        target_view: &wgpu::TextureView,
+        level_views: &[wgpu::TextureView],
+    ) -> Result<(), RenderError> {
+        for (down, dst, p) in passes {
+            let src_view = if *down && *dst == 1 {
+                target_view
+            } else {
+                let src = if *down { dst - 1 } else { dst + 1 };
+                level_view(level_views, src)?
+            };
+            let dst_view = level_view(level_views, *dst)?;
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("blur pass"),
+                layout: &self.pass_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: buf,
+                            offset: *pass_index as u64 * PASS_STRIDE,
+                            size: wgpu::BufferSize::new(32),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(src_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+            *pass_index += 1;
+            let level_load = if *down {
+                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+            } else {
+                wgpu::LoadOp::Load
+            };
+            let mut pass = target_pass(enc, dst_view, level_load, "kawase");
+            let [x0, y0, x1, y1] = p.region;
+            if x1 > x0 && y1 > y0 {
+                pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+                pass.set_pipeline(if *down {
+                    &self.down_pipeline
+                } else {
+                    &self.up_pipeline
+                });
+                pass.set_bind_group(0, &bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        Ok(())
+    }
+
+    fn render_direct(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame,
+        target: &wgpu::Texture,
+        scissors: Option<&[[u32; 4]]>,
+    ) -> Result<(), RenderError> {
+        let (w, h) = (frame.options.width, frame.options.height);
+        let has_backdrops = frame.ops.iter().any(|op| matches!(op, Op::Backdrop { .. }));
+        if has_backdrops
+            && !target
+                .usage()
+                .contains(wgpu::TextureUsages::TEXTURE_BINDING)
+        {
+            return Err(RenderError::Target("backdrops need TEXTURE_BINDING usage"));
+        }
+
+        let (globals_bg, instances) = self.upload_frame(device, queue, frame)?;
 
         // Blur passes and their uniforms.
         let mut passes: Vec<Vec<(bool, u32, PassParams)>> = Vec::new();
@@ -1083,36 +1224,7 @@ impl Renderer {
                 passes.push(blur_passes(w, h, *plan));
             }
         }
-        let total: usize = passes.iter().map(Vec::len).sum();
-        let pass_buffer = if total > 0 {
-            let mut data = vec![0u8; total * PASS_STRIDE as usize];
-            for (i, (_, _, p)) in passes.iter().flatten().enumerate() {
-                let vals = [
-                    p.src_uv_scale[0],
-                    p.src_uv_scale[1],
-                    p.half_texel[0],
-                    p.half_texel[1],
-                    p.dst_scale,
-                    0.0,
-                    0.0,
-                    0.0,
-                ];
-                for (k, v) in vals.iter().enumerate() {
-                    let at = i * PASS_STRIDE as usize + k * 4;
-                    data[at..at + 4].copy_from_slice(&v.to_le_bytes());
-                }
-            }
-            let buf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("blur passes"),
-                size: data.len() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            queue.write_buffer(&buf, 0, &data);
-            Some(buf)
-        } else {
-            None
-        };
+        let pass_buffer = pass_uniforms(device, queue, &passes);
         if has_backdrops {
             self.ensure_levels(device, w, h);
         }
@@ -1123,22 +1235,9 @@ impl Renderer {
             .iter()
             .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()))
             .collect();
-        let level1_bg = level_views.first().map(|v| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("level 1"),
-                layout: &self.texture_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(v),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-            })
-        });
+        let level1_bg = level_views
+            .first()
+            .map(|v| self.texture_bind_group(device, "level 1", v));
 
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("frame"),
@@ -1155,17 +1254,10 @@ impl Renderer {
         });
         // Damage: draw only inside the scissors, over what is there. Each
         // pass draws once per scissor (`None`: once, unclipped).
-        let clips: Vec<Option<[u32; 4]>> = match scissors {
-            None => vec![None],
-            Some(list) => {
-                load = wgpu::LoadOp::Load;
-                list.iter()
-                    .map(|&[x0, y0, x1, y1]| [x0.min(w), y0.min(h), x1.min(w), y1.min(h)])
-                    .filter(|&[x0, y0, x1, y1]| x1 > x0 && y1 > y0)
-                    .map(Some)
-                    .collect()
-            }
-        };
+        if scissors.is_some() {
+            load = wgpu::LoadOp::Load;
+        }
+        let clips = clips(scissors, w, h);
         let clip = |pass: &mut wgpu::RenderPass<'_>, c: Option<[u32; 4]>| {
             if let Some([x0, y0, x1, y1]) = c {
                 pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
@@ -1243,57 +1335,14 @@ impl Renderer {
                             return Err(RenderError::Device("blur passes missing".into()));
                         };
                         blur_index += 1;
-                        for (down, dst, p) in plan_passes {
-                            let src_view = if *down && *dst == 1 {
-                                &target_view
-                            } else {
-                                let src = if *down { dst - 1 } else { dst + 1 };
-                                level_view(&level_views, src)?
-                            };
-                            let dst_view = level_view(&level_views, *dst)?;
-                            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                                label: Some("blur pass"),
-                                layout: &self.pass_layout,
-                                entries: &[
-                                    wgpu::BindGroupEntry {
-                                        binding: 0,
-                                        resource: wgpu::BindingResource::Buffer(
-                                            wgpu::BufferBinding {
-                                                buffer: buf,
-                                                offset: pass_index as u64 * PASS_STRIDE,
-                                                size: wgpu::BufferSize::new(32),
-                                            },
-                                        ),
-                                    },
-                                    wgpu::BindGroupEntry {
-                                        binding: 1,
-                                        resource: wgpu::BindingResource::TextureView(src_view),
-                                    },
-                                    wgpu::BindGroupEntry {
-                                        binding: 2,
-                                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                                    },
-                                ],
-                            });
-                            pass_index += 1;
-                            let level_load = if *down {
-                                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-                            } else {
-                                wgpu::LoadOp::Load
-                            };
-                            let mut pass = target_pass(&mut enc, dst_view, level_load, "kawase");
-                            let [x0, y0, x1, y1] = p.region;
-                            if x1 > x0 && y1 > y0 {
-                                pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
-                                pass.set_pipeline(if *down {
-                                    &self.down_pipeline
-                                } else {
-                                    &self.up_pipeline
-                                });
-                                pass.set_bind_group(0, &bg, &[]);
-                                pass.draw(0..3, 0..1);
-                            }
-                        }
+                        self.blur_levels(
+                            device,
+                            &mut enc,
+                            (buf, &mut pass_index),
+                            plan_passes,
+                            &target_view,
+                            &level_views,
+                        )?;
                     }
                     let Some(level1_bg) = &level1_bg else {
                         return Err(RenderError::Device("blur levels missing".into()));
