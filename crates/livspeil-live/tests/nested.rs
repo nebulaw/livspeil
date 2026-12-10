@@ -2299,3 +2299,276 @@ fn x01_x11_windows_their_menus_and_their_size_requests_in_live() {
     });
     assert!(fx.window("xone").is_some());
 }
+
+/// A menu (an XDG popup) opened over a window is drawn in the window's
+/// picture where the Floor placed it, on this machine's GPU.
+#[test]
+fn n95_a_menu_is_drawn_over_its_window() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("menu");
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    let mut first = None;
+    for _ in 0..5 {
+        first = frame(&mut fx, &mut pictures).or(first);
+    }
+    let first = first.expect("the window's first picture");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = frame(&mut fx, &mut pictures);
+        if let Some(shown) = shown {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel != root_centre {
+                assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu never appeared in the window's picture (configured: {}, counts: {:?})",
+            fx.clients[i].client.popup_configured,
+            fx.nested.store().borrow().counts()
+        );
+    }
+}
+
+/// A menu drawn on the GPU (as Firefox draws its menus) over a window drawn
+/// on the GPU is drawn in the window's picture where the Floor placed it.
+#[test]
+fn n96_a_gpu_menu_is_drawn_over_a_gpu_window() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    use std::os::fd::AsFd;
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    const ARGB: u32 = 0x3432_5241;
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx_without_xwayland();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("gpu-menu");
+    let window = WindowId(1);
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let buffer = |size: (u32, u32)| {
+        gbm.create_buffer_object::<()>(
+            size.0,
+            size.1,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer")
+    };
+    let mut root = buffer(ROOT);
+    let mut menu = buffer(MENU);
+    fill_dmabuf(&mut root, ROOT, [0, 0, 255, 255]);
+    fill_dmabuf(&mut menu, MENU, [0, 255, 0, 255]);
+    let root_fd = root.fd().expect("root fd");
+    let qh = fx.clients[i].queue.handle();
+    let _root_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf(
+            &qh,
+            root_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            root.stride(),
+            ARGB,
+            u64::from(root.modifier()),
+        )
+        .expect("root dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.nested.store().borrow().shows_gpu(window).is_none() {
+        assert!(Instant::now() < deadline, "root was never shown");
+        frame(&mut fx, &mut pictures);
+    }
+    let menu_surface = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !fx.clients[i].client.popup_configured {
+        assert!(Instant::now() < deadline, "the menu was never configured");
+        frame(&mut fx, &mut pictures);
+    }
+    let menu_fd = menu.fd().expect("menu fd");
+    let _menu_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &menu_surface,
+            menu_fd.as_fd(),
+            MENU.0 as i32,
+            MENU.1 as i32,
+            menu.stride(),
+            ARGB,
+            u64::from(menu.modifier()),
+        )
+        .expect("menu dmabuf");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last = None;
+    loop {
+        if let Some(shown) = frame(&mut fx, &mut pictures) {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel == [0, 255, 0, 255] {
+                break;
+            }
+            last = Some(pixel);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the GPU menu never appeared (last pixel {last:?}, popup done: {}, counts: {:?})",
+            fx.clients[i].client.popup_done,
+            fx.nested.store().borrow().counts()
+        );
+    }
+    assert!(!fx.clients[i].client.popup_done, "the menu was dismissed");
+}
+
+/// A menu opened after a VT switch away and back is drawn: the pause
+/// leaves nothing behind that stops a new part.
+#[test]
+fn n97_a_menu_opened_after_a_pause_is_drawn() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("menu");
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    let mut first = None;
+    for _ in 0..5 {
+        first = frame(&mut fx, &mut pictures).or(first);
+    }
+    let first = first.expect("the window's first picture");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+
+    // A VT switch away and back.
+    pictures.pause();
+    fx.nested.set_paused(true);
+    for _ in 0..5 {
+        fx.step();
+    }
+    fx.nested.set_paused(false);
+    pictures.resume();
+    for _ in 0..5 {
+        frame(&mut fx, &mut pictures);
+    }
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = frame(&mut fx, &mut pictures);
+        if let Some(shown) = shown {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel != root_centre {
+                assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu never appeared in the window's picture (configured: {}, counts: {:?})",
+            fx.clients[i].client.popup_configured,
+            fx.nested.store().borrow().counts()
+        );
+    }
+}

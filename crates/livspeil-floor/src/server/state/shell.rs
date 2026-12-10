@@ -470,6 +470,7 @@ impl XdgShellHandler for ServerState {
                 keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
             }
             self.popup_grab = Some(grab);
+            tracing::debug!(serial = ?serial, "floor server: popup grab accepted");
         } else {
             tracing::warn!(
                 serial = ?serial,
