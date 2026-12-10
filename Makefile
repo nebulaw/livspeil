@@ -53,7 +53,9 @@ session: ## (owner, from a console) Live on the seat with real apps: SPAWN=..., 
 	@test -n "$(SESSION_LOG)" || { echo "session: set HOME, absolute XDG_STATE_HOME, or SESSION_LOG" >&2; exit 2; }
 	$(MAKE) build
 	@mkdir -p $(dir $(SESSION_LOG))
-	@echo "session log: $(SESSION_LOG)"
+	@# The last session's log is kept: a crash's evidence survives a restart.
+	@if [ -f "$(SESSION_LOG)" ]; then mv -f "$(SESSION_LOG)" "$(SESSION_LOG:.log=.previous.log)"; fi
+	@echo "session log: $(SESSION_LOG) (the last one: $(SESSION_LOG:.log=.previous.log))"
 	set -o pipefail; target/release/livspeil wake --session $(foreach app,$(SPAWN),--spawn $(app)) $(ARGS) 2>&1 | tee $(SESSION_LOG)
 
 dream: ## (owner) Dream Mode on ROOM=examples/sun-and-lamp.room
