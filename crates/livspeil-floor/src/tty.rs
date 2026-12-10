@@ -30,7 +30,7 @@ use smithay::{
             Fourcc,
             gbm::{GbmAllocator, GbmBufferFlags},
         },
-        drm::{DrmDevice, DrmDeviceFd, DrmEvent, GbmBufferedSurface},
+        drm::{DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmEvent, GbmBufferedSurface},
         egl::EGLDevice,
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{
@@ -38,12 +38,15 @@ use smithay::{
             gles::GlesRenderer,
             multigpu::{GpuManager, gbm::GbmGlesBackend},
         },
-        session::{Event as SessionEvent, Session, libseat::LibSeatSession},
+        session::{
+            Event as SessionEvent, Session,
+            libseat::{LibSeatSession, LibSeatSessionNotifier},
+        },
         udev::{all_gpus, primary_gpu},
     },
     output::Mode as OutputMode,
     reexports::{
-        calloop::EventLoop,
+        calloop::{EventLoop, LoopHandle},
         drm::control::{Device as ControlDevice, ModeTypeFlags, connector, crtc},
         gbm::Device as GbmDevice,
         input::Libinput,
@@ -189,28 +192,12 @@ pub fn run(opts: Options) -> Result<(), BackendError> {
         )
     })?;
     let seat = session.seat();
-    let gpu_path = match primary_gpu(&seat).map_err(|e| ctx("udev", e))? {
-        Some(p) => p,
-        None => all_gpus(&seat)
-            .map_err(|e| ctx("udev", e))?
-            .into_iter()
-            .next()
-            .ok_or_else(|| BackendError(format!("no GPU on seat {seat}")))?,
-    };
-    println!("seat {seat}, GPU {}", gpu_path.display());
-    let node = DrmNode::from_path(&gpu_path).map_err(|e| ctx("drm node", e))?;
-
-    let mut session_for_open = session.clone();
-    let fd = session_for_open
-        .open(
-            &gpu_path,
-            OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
-        )
-        .map_err(|e| ctx("open GPU through the session", e))?;
-    let drm_fd = DrmDeviceFd::new(DeviceFd::from(fd));
-    let (drm, drm_notifier) =
-        DrmDevice::new(drm_fd.clone(), true).map_err(|e| ctx("drm device", e))?;
-    let gbm = GbmDevice::new(drm_fd.clone()).map_err(|e| ctx("gbm device", e))?;
+    let Gpu {
+        node,
+        drm,
+        notifier: drm_notifier,
+        gbm,
+    } = open_gpu(&session, &seat)?;
 
     let pick = pick_output(&drm, opts.list_only)?;
     println!(
@@ -224,53 +211,7 @@ pub fn run(opts: Options) -> Result<(), BackendError> {
         return Ok(());
     }
 
-    // Renderer: Smithay's multi-GPU API creates the EGL display and GLES
-    // context for the GBM device without us writing `unsafe`.
-    let mut gpus = GpuManager::new(GbmGlesBackend::<GlesRenderer, DrmDeviceFd>::default())
-        .map_err(|e| ctx("gpu manager", e))?;
-    gpus.as_mut()
-        .add_node(node, gbm.clone())
-        .map_err(|e| ctx("EGL on the GBM device", e))?;
-    let (render_formats, mut floor_renderer) = {
-        let mut r = gpus
-            .single_renderer(&node)
-            .map_err(|e| ctx("renderer", e))?;
-        let gles: &mut GlesRenderer = r.as_mut();
-        let formats = gles.dmabuf_formats();
-        (
-            formats,
-            FloorRenderer::new(gles).map_err(|e| ctx("shader compile", e))?,
-        )
-    };
-    if let Ok(dev) = EGLDevice::device_for_display(
-        gpus.single_renderer(&node)
-            .map_err(|e| ctx("renderer", e))?
-            .as_mut()
-            .egl_context()
-            .display(),
-    ) {
-        println!("EGL device: {:?}", dev.try_get_render_node());
-    }
-
-    let crtc_surface = {
-        let mut drm = drm;
-        let surface = drm
-            .create_surface(pick.crtc, pick.mode, &[pick.connector])
-            .map_err(|e| ctx("drm surface", e))?;
-        let allocator = GbmAllocator::new(
-            gbm.clone(),
-            GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
-        );
-        let gbm_surface = GbmBufferedSurface::new(
-            surface,
-            allocator,
-            &[Fourcc::Xrgb8888, Fourcc::Argb8888],
-            render_formats.iter().copied(),
-        )
-        .map_err(|e| ctx("scanout swapchain", e))?;
-        (drm, gbm_surface)
-    };
-    let (drm, surface) = crtc_surface;
+    let (gpus, mut floor_renderer, drm, surface) = output_on(node, drm, &gbm, &pick)?;
 
     // libinput on the same seat, with device access through the session.
     let mut libinput =
@@ -314,55 +255,8 @@ pub fn run(opts: Options) -> Result<(), BackendError> {
         })
         .map_err(|e| ctx("libinput source", e))?;
 
-    // VT switch away (pause) and back (activate).
-    {
-        let backend = backend.clone();
-        handle
-            .insert_source(session_notifier, move |event, _, data| {
-                let mut b = backend.borrow_mut();
-                match event {
-                    SessionEvent::PauseSession => {
-                        tracing::info!("session paused (VT switched away)");
-                        b.libinput.suspend();
-                        b.drm.pause();
-                        b.active = false;
-                    }
-                    SessionEvent::ActivateSession => {
-                        tracing::info!("session activated");
-                        if b.libinput.resume().is_err() {
-                            tracing::warn!("libinput resume failed");
-                        }
-                        if let Err(e) = b.drm.activate(true) {
-                            tracing::warn!("drm activate failed: {e}");
-                        }
-                        b.surface.reset_buffers();
-                        b.pending = false;
-                        b.active = true;
-                        data.state.needs_redraw = true;
-                    }
-                }
-            })
-            .map_err(|e| ctx("session source", e))?;
-    }
-
-    // Page-flip completion.
-    {
-        let backend = backend.clone();
-        handle
-            .insert_source(drm_notifier, move |event, _, data| match event {
-                DrmEvent::VBlank(_) => {
-                    let mut b = backend.borrow_mut();
-                    if let Err(e) = b.surface.frame_submitted() {
-                        tracing::warn!("frame_submitted: {e}");
-                    }
-                    b.pending = false;
-                    // Keep animating only while something asks for it.
-                    let _ = data;
-                }
-                DrmEvent::Error(e) => tracing::error!("drm: {e}"),
-            })
-            .map_err(|e| ctx("drm source", e))?;
-    }
+    insert_session_events(&handle, backend.clone(), session_notifier)?;
+    insert_page_flips(&handle, backend.clone(), drm_notifier)?;
 
     println!("WAYLAND_DISPLAY={socket_name}");
     println!("Ctrl+Alt+Q quits, Ctrl+Alt+F1..F12 switch VT");
@@ -400,52 +294,229 @@ pub fn run(opts: Options) -> Result<(), BackendError> {
 
         let mut b = backend.borrow_mut();
         if b.active && !b.pending && data.state.needs_redraw {
-            data.state.needs_redraw = false;
-            let t0 = Instant::now();
-            let node = b.node;
-            let (mut dmabuf, _age) = b.surface.next_buffer().map_err(|e| ctx("next buffer", e))?;
-            let sync = {
-                let mut r = b
-                    .gpus
-                    .single_renderer(&node)
-                    .map_err(|e| ctx("renderer", e))?;
-                let gles: &mut GlesRenderer = r.as_mut();
-                let mut target = gles
-                    .bind(&mut dmabuf)
-                    .map_err(|e| ctx("bind scanout buffer", e))?;
-                floor_renderer
-                    .render(
-                        gles,
-                        &mut target,
-                        (i32::from(size.0), i32::from(size.1)),
-                        Transform::Normal,
-                        &data.state,
-                        panel,
-                        opts.fx,
-                    )
-                    .map_err(|e| ctx("render", e))?
-            };
-            b.surface
-                .queue_buffer(Some(sync), None, ())
-                .map_err(|e| ctx("queue buffer", e))?;
-            b.pending = true;
-            tracing::debug!("frame {:?}", t0.elapsed());
-
-            let time = data.state.time_ms();
-            let output = data.state.output.clone();
-            for w in &data.state.windows {
-                w.window.send_frame(
-                    &output,
-                    Duration::from_millis(u64::from(time)),
-                    Some(Duration::ZERO),
-                    |_, _| Some(output.clone()),
-                );
-            }
-            data.state.popups.cleanup();
-            if let Err(e) = data.display.flush_clients() {
-                tracing::warn!("flush: {e}");
-            }
+            let size = (i32::from(size.0), i32::from(size.1));
+            draw(
+                &mut b,
+                &mut floor_renderer,
+                &mut data,
+                size,
+                (panel, opts.fx),
+            )?;
         }
+    }
+    Ok(())
+}
+
+/// The GPU a seat session lights its output with.
+struct Gpu {
+    node: DrmNode,
+    drm: DrmDevice,
+    notifier: DrmDeviceNotifier,
+    gbm: GbmDevice<DrmDeviceFd>,
+}
+
+/// Open the seat's primary GPU (or its first) through the session.
+fn open_gpu(session: &LibSeatSession, seat: &str) -> Result<Gpu, BackendError> {
+    let gpu_path = match primary_gpu(seat).map_err(|e| ctx("udev", e))? {
+        Some(p) => p,
+        None => all_gpus(seat)
+            .map_err(|e| ctx("udev", e))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| BackendError(format!("no GPU on seat {seat}")))?,
+    };
+    println!("seat {seat}, GPU {}", gpu_path.display());
+    let node = DrmNode::from_path(&gpu_path).map_err(|e| ctx("drm node", e))?;
+    let mut session = session.clone();
+    let fd = session
+        .open(
+            &gpu_path,
+            OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
+        )
+        .map_err(|e| ctx("open GPU through the session", e))?;
+    let drm_fd = DrmDeviceFd::new(DeviceFd::from(fd));
+    let (drm, notifier) = DrmDevice::new(drm_fd.clone(), true).map_err(|e| ctx("drm device", e))?;
+    let gbm = GbmDevice::new(drm_fd).map_err(|e| ctx("gbm device", e))?;
+    Ok(Gpu {
+        node,
+        drm,
+        notifier,
+        gbm,
+    })
+}
+
+/// The renderer on `node` and the scanout swapchain of `pick`: Smithay's
+/// multi-GPU API creates the EGL display and GLES context for the GBM
+/// device without us writing `unsafe`.
+#[allow(clippy::type_complexity)]
+fn output_on(
+    node: DrmNode,
+    mut drm: DrmDevice,
+    gbm: &GbmDevice<DrmDeviceFd>,
+    pick: &Pick,
+) -> Result<
+    (
+        GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
+        FloorRenderer,
+        DrmDevice,
+        GbmSurface,
+    ),
+    BackendError,
+> {
+    let mut gpus = GpuManager::new(GbmGlesBackend::<GlesRenderer, DrmDeviceFd>::default())
+        .map_err(|e| ctx("gpu manager", e))?;
+    gpus.as_mut()
+        .add_node(node, gbm.clone())
+        .map_err(|e| ctx("EGL on the GBM device", e))?;
+    let (render_formats, floor_renderer) = {
+        let mut r = gpus
+            .single_renderer(&node)
+            .map_err(|e| ctx("renderer", e))?;
+        let gles: &mut GlesRenderer = r.as_mut();
+        let formats = gles.dmabuf_formats();
+        (
+            formats,
+            FloorRenderer::new(gles).map_err(|e| ctx("shader compile", e))?,
+        )
+    };
+    if let Ok(dev) = EGLDevice::device_for_display(
+        gpus.single_renderer(&node)
+            .map_err(|e| ctx("renderer", e))?
+            .as_mut()
+            .egl_context()
+            .display(),
+    ) {
+        println!("EGL device: {:?}", dev.try_get_render_node());
+    }
+
+    let surface = drm
+        .create_surface(pick.crtc, pick.mode, &[pick.connector])
+        .map_err(|e| ctx("drm surface", e))?;
+    let allocator = GbmAllocator::new(
+        gbm.clone(),
+        GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
+    );
+    let surface = GbmBufferedSurface::new(
+        surface,
+        allocator,
+        &[Fourcc::Xrgb8888, Fourcc::Argb8888],
+        render_formats.iter().copied(),
+    )
+    .map_err(|e| ctx("scanout swapchain", e))?;
+    Ok((gpus, floor_renderer, drm, surface))
+}
+
+/// VT switch away (pause) and back (activate).
+fn insert_session_events(
+    handle: &LoopHandle<'_, Data>,
+    backend: Rc<RefCell<Backend>>,
+    notifier: LibSeatSessionNotifier,
+) -> Result<(), BackendError> {
+    handle
+        .insert_source(notifier, move |event, _, data| {
+            let mut b = backend.borrow_mut();
+            match event {
+                SessionEvent::PauseSession => {
+                    tracing::info!("session paused (VT switched away)");
+                    b.libinput.suspend();
+                    b.drm.pause();
+                    b.active = false;
+                }
+                SessionEvent::ActivateSession => {
+                    tracing::info!("session activated");
+                    if b.libinput.resume().is_err() {
+                        tracing::warn!("libinput resume failed");
+                    }
+                    if let Err(e) = b.drm.activate(true) {
+                        tracing::warn!("drm activate failed: {e}");
+                    }
+                    b.surface.reset_buffers();
+                    b.pending = false;
+                    b.active = true;
+                    data.state.needs_redraw = true;
+                }
+            }
+        })
+        .map_err(|e| ctx("session source", e))?;
+    Ok(())
+}
+
+/// Page-flip completion.
+fn insert_page_flips(
+    handle: &LoopHandle<'_, Data>,
+    backend: Rc<RefCell<Backend>>,
+    notifier: DrmDeviceNotifier,
+) -> Result<(), BackendError> {
+    handle
+        .insert_source(notifier, move |event, _, data| match event {
+            DrmEvent::VBlank(_) => {
+                let mut b = backend.borrow_mut();
+                if let Err(e) = b.surface.frame_submitted() {
+                    tracing::warn!("frame_submitted: {e}");
+                }
+                b.pending = false;
+                // Keep animating only while something asks for it.
+                let _ = data;
+            }
+            DrmEvent::Error(e) => tracing::error!("drm: {e}"),
+        })
+        .map_err(|e| ctx("drm source", e))?;
+    Ok(())
+}
+
+/// Draw the Floor into the swapchain's next buffer, queue it for the next
+/// vblank, and send the windows their frame callbacks.
+fn draw(
+    b: &mut Backend,
+    floor_renderer: &mut FloorRenderer,
+    data: &mut Data,
+    size: (i32, i32),
+    (panel, fx): (Option<Panel>, Effects),
+) -> Result<(), BackendError> {
+    data.state.needs_redraw = false;
+    let t0 = Instant::now();
+    let node = b.node;
+    let (mut dmabuf, _age) = b.surface.next_buffer().map_err(|e| ctx("next buffer", e))?;
+    let sync = {
+        let mut r = b
+            .gpus
+            .single_renderer(&node)
+            .map_err(|e| ctx("renderer", e))?;
+        let gles: &mut GlesRenderer = r.as_mut();
+        let mut target = gles
+            .bind(&mut dmabuf)
+            .map_err(|e| ctx("bind scanout buffer", e))?;
+        floor_renderer
+            .render(
+                gles,
+                &mut target,
+                size,
+                Transform::Normal,
+                &data.state,
+                panel,
+                fx,
+            )
+            .map_err(|e| ctx("render", e))?
+    };
+    b.surface
+        .queue_buffer(Some(sync), None, ())
+        .map_err(|e| ctx("queue buffer", e))?;
+    b.pending = true;
+    tracing::debug!("frame {:?}", t0.elapsed());
+
+    let time = data.state.time_ms();
+    let output = data.state.output.clone();
+    for w in &data.state.windows {
+        w.window.send_frame(
+            &output,
+            Duration::from_millis(u64::from(time)),
+            Some(Duration::ZERO),
+            |_, _| Some(output.clone()),
+        );
+    }
+    data.state.popups.cleanup();
+    if let Err(e) = data.display.flush_clients() {
+        tracing::warn!("flush: {e}");
     }
     Ok(())
 }
