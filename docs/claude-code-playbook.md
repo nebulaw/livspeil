@@ -57,6 +57,10 @@ Disk: each worktree has its own `target/` (several GB for the UI crates).
 Keep about 30 GB free when three agents run at once. Agents export
 `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0`, which cuts this roughly
 in half; delete a worktree's `target/` as soon as its PR is open.
+Cargo never removes a compiled unit whose hash went stale (new flags,
+features, dependencies or toolchain), so `cargo xtask check` first sweeps
+units no build has written for 7 days (`cargo xtask sweep [--days N]` by
+hand); dev builds keep line tables only, dependencies no debug info.
 
 ## 2. The roles
 

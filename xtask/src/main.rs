@@ -9,14 +9,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use livspeil_release::{Install, Manifest, Store, command_link, release_id, utc_date};
 
 mod api;
+mod sweep;
 
 const HELP: &str = "\
 cargo xtask <task>
 
 TASKS:
-    check    fmt --check, the API indexes are up to date, clippy -D
-             warnings, serialized tests, then license checks when the tools are
-             installed (cargo-deny, reuse)
+    check    sweep the build cache (units unused for 7 days), fmt --check,
+             the API indexes are up to date, clippy -D warnings, serialized
+             tests, then license checks when the tools are installed
+             (cargo-deny, reuse)
+    sweep [--days N]
+             Delete the build cache's compiled units no build has written
+             for N days (default 7); Cargo never removes old ones
     api      Write docs/api/<crate>.md, an index of each library crate's
              public API (signatures and first doc sentences); `api --check`
              only reports what is out of date
@@ -50,6 +55,7 @@ fn main() -> ExitCode {
     let task = std::env::args().nth(1);
     let ok = match task.as_deref() {
         Some("check") => check(),
+        Some("sweep") => sweep_args(),
         Some("api") => api::run(std::env::args().nth(2).as_deref() == Some("--check")),
         Some("fmt") => run("cargo", &["fmt", "--all"]),
         Some("test") => run("cargo", &["test", "--workspace", "--", "--test-threads=1"]),
@@ -219,7 +225,27 @@ fn git_lines(args: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// `sweep [--days N]`.
+fn sweep_args() -> bool {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let days = match args.as_slice() {
+        [] => Some(sweep::CHECK_DAYS),
+        [flag, n] if flag == "--days" => n.parse().ok(),
+        _ => None,
+    };
+    match days {
+        Some(days) => sweep::run(days),
+        None => {
+            eprintln!("usage: cargo xtask sweep [--days N]");
+            false
+        }
+    }
+}
+
 fn check() -> bool {
+    // The cache only grows otherwise (see `sweep`); a failed sweep does
+    // not fail the check.
+    sweep::run(sweep::CHECK_DAYS);
     run("cargo", &["fmt", "--all", "--", "--check"])
         && api::run(true)
         && run(

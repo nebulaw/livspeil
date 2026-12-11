@@ -16,8 +16,16 @@ publish = false
 
 # Debug builds stay usable: dependencies (shaping, rasterizing, layout, the
 # GPU layer) are optimized; only this workspace's code is unoptimized.
+# Line tables keep file and line in backtraces at a fraction of the size
+# of full debug info (test binaries were over 500 MB each); dependencies
+# carry none. For a debugger session with local variables, build with
+# CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
