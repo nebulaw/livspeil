@@ -904,8 +904,10 @@ impl<R: SceneRenderer> Host<R> {
                 screen.forget(id);
             }
         }
+        // From here on the frame goes to the screen.
+        let composing = Instant::now();
         if self.scan_out_directly(&frame.scene, viewport) {
-            self.mark(began, dt, Drawn::Scanout, damaged);
+            self.mark(began, composing, dt, Drawn::Scanout, damaged);
             return Ok(());
         }
         // The tint goes on top for this frame only.
@@ -919,6 +921,7 @@ impl<R: SceneRenderer> Host<R> {
         let drawn = drawn?;
         self.mark(
             began,
+            composing,
             dt,
             if drawn { Drawn::Composed } else { Drawn::Kept },
             damaged,
@@ -928,7 +931,7 @@ impl<R: SceneRenderer> Host<R> {
 
     /// The Debug mode's timeline: this frame, begun at `began` `dt` seconds
     /// after the last, while the mode records.
-    fn mark(&mut self, began: Instant, dt: f32, drawn: Drawn, damaged: f32) {
+    fn mark(&mut self, began: Instant, composing: Instant, dt: f32, drawn: Drawn, damaged: f32) {
         let timeline = &self.st.timeline;
         if !timeline.recording() {
             return;
@@ -939,6 +942,7 @@ impl<R: SceneRenderer> Host<R> {
         timeline.push(FrameMark {
             interval: Duration::from_secs_f32(dt.max(0.0)),
             work: Some(began.elapsed()),
+            compose: Some(composing.elapsed()),
             drawn: Some(drawn),
             damaged: Some(damaged),
             missed: u32::try_from(missed).unwrap_or(u32::MAX),
