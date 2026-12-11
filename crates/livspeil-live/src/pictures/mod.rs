@@ -183,8 +183,6 @@ pub struct Store {
     /// Windows whose latest protocol state is represented by a complete
     /// surface-tree frame rather than the legacy root-only path.
     tree_windows: HashSet<WindowId>,
-    /// How many parts each window's last frame had (for the debug log).
-    part_counts: HashMap<WindowId, usize>,
     /// Last composed SHM content for parts that may be kept by a later frame.
     frame_parts: HashMap<WindowId, HashMap<SurfacePartId, Picture>>,
     /// Last layout metadata used to invalidate moved or removed parts.
