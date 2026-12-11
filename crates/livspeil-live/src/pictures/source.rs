@@ -293,6 +293,10 @@ impl Pictures {
         if !tracing::enabled!(tracing::Level::DEBUG) {
             return;
         }
+        // A part that left the window (a menu closed) is forgotten: every
+        // menu is a new part, so the count would otherwise grow with each.
+        self.traced_pictures
+            .retain(|(w, id), _| *w != window || frame.parts.iter().any(|part| part.id == *id));
         for part in &frame.parts {
             let SurfaceContent::Picture(picture) = &part.content else {
                 continue;
