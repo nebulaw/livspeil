@@ -170,6 +170,12 @@ pub struct DockView { /* private fields */ }
 impl DockView {
     /// A dock with only a center.
     pub fn new(center: impl Fn(&App) -> Element + 'static) -> Self;
+    /// Stand panels and the center `gap` apart; each panel's splitter is the gap beside it, a short grip shown while hovered or dragged.
+    pub fn gap(mut self, gap: f32) -> Self;
+    /// Draw each panel as a card: rounded by `radius`, on the [`Material::Pane`] surface.
+    pub fn cards(mut self, radius: f32) -> Self;
+    /// The panel at `edge` keeps its size: no splitter, no drag.
+    pub fn fixed(mut self, edge: DockEdge) -> Self;
     /// Add a panel at `edge` with an initial `size` and a minimum.
     pub fn panel(
         mut self,

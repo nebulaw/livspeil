@@ -261,6 +261,8 @@ impl DockEdge {
         DockEdge::Top,
         DockEdge::Bottom,
     ];
+    /// The edge across the center.
+    pub fn opposite(self) -> DockEdge;
     /// Whether the panel's size is a width.
     pub fn is_horizontal(self) -> bool;
 }
@@ -274,6 +276,8 @@ pub struct DockSide {
     pub min: f32,
     /// Hidden panels take no space and have no splitter.
     pub visible: bool,
+    /// The person may resize it (it has a splitter).
+    pub resizable: bool,
 }
 impl DockSide {
     /// A visible side.
@@ -331,6 +335,8 @@ pub struct Dock {
     pub splitter: f32,
     /// Extra hit area on each side of a splitter.
     pub hit_slop: f32,
+    /// Space between each visible panel and the center (0: they touch).
+    pub gap: f32,
 }
 impl Dock {
     /// The side at `edge`.

@@ -312,6 +312,10 @@ pub enum Material {
     Frost,
     /// Tooltips, menus.
     Glass,
+    /// Panes docked on a ground, apart by a gap (the Debug mode's stage
+    /// and panels): opaque, no backdrop, with the menus' rim, so they
+    /// read as cards on the ground at no backdrop cost.
+    Pane,
     /// Text over the scene: no surface.
     Ink,
 }
@@ -546,6 +550,16 @@ pub fn material_recipe(
             rim: 0.12,
             hairline: 0.06,
             elevation: Some(Elevation::E3),
+            text_shadow: false,
+        },
+        Material::Pane => MaterialRecipe {
+            blur: 0.0,
+            tint: colors.surface[1],
+            saturate: 1.0,
+            highlight: 0.0,
+            rim: 0.12,
+            hairline: 0.06,
+            elevation: None,
             text_shadow: false,
         },
         Material::Ink => MaterialRecipe {

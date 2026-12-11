@@ -236,6 +236,74 @@ fn col_style() -> Style {
     }
 }
 
+/// With a gap, panels and the center stand apart by it, a panel's
+/// splitter is the gap beside it, the maximum leaves room for the gaps,
+/// and a side that is not resizable has no splitter and no drag.
+#[test]
+fn dock_gaps_are_the_grips_and_fixed_sides_have_none() {
+    let mut top = DockSide::new(40.0, 40.0);
+    top.resizable = false;
+    let mut dock = Dock {
+        right: Some(DockSide::new(300.0, 200.0)),
+        top: Some(top),
+        bottom: Some(DockSide::new(160.0, 100.0)),
+        gap: 8.0,
+        ..Dock::default()
+    };
+    let bounds = Rect::new(0.0, 0.0, 1200.0, 800.0);
+    let l = dock.layout(bounds);
+    assert_eq!(
+        l.panel(DockEdge::Right),
+        Some(Rect::new(900.0, 0.0, 300.0, 800.0))
+    );
+    assert_eq!(
+        l.panel(DockEdge::Top),
+        Some(Rect::new(0.0, 0.0, 892.0, 40.0))
+    );
+    assert_eq!(
+        l.panel(DockEdge::Bottom),
+        Some(Rect::new(0.0, 640.0, 892.0, 160.0))
+    );
+    assert_eq!(l.center, Rect::new(0.0, 48.0, 892.0, 584.0));
+    let edges: Vec<DockEdge> = l.splitters.iter().map(|s| s.edge).collect();
+    assert_eq!(
+        edges,
+        vec![DockEdge::Right, DockEdge::Bottom],
+        "the top is fixed"
+    );
+    // The right one: a line down the gap's middle, the whole gap a grip.
+    let right = l.splitters[0];
+    assert_eq!(right.rect, Rect::new(895.5, 0.0, 1.0, 800.0));
+    for x in [892.5, 896.0, 899.5] {
+        assert_eq!(
+            dock.splitter_at(bounds, Vec2::new(x, 300.0)),
+            Some(DockEdge::Right),
+            "{x}"
+        );
+    }
+    assert_eq!(
+        dock.splitter_at(bounds, Vec2::new(880.0, 300.0)),
+        None,
+        "inside the center"
+    );
+    assert_eq!(
+        dock.splitter_at(bounds, Vec2::new(400.0, 44.0)),
+        None,
+        "the top's gap"
+    );
+    assert_eq!(
+        dock.splitter_at(bounds, Vec2::new(400.0, 636.0)),
+        Some(DockEdge::Bottom)
+    );
+    assert!(dock.begin_drag(DockEdge::Top).is_none());
+    // The bottom's maximum: 800 - 40 (top) - 80 (center min) - 8 - 8.
+    let drag = dock.begin_drag(DockEdge::Bottom).unwrap();
+    assert_eq!(dock.drag(drag, -2000.0, bounds.size()), 664.0);
+    let l = dock.layout(bounds);
+    assert_eq!(l.center.height, 80.0);
+    assert_eq!(l.center.y, 48.0);
+}
+
 #[test]
 fn dock_layout_and_splitter_drags() {
     let mut dock = Dock {
