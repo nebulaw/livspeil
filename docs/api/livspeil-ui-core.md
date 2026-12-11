@@ -569,6 +569,8 @@ impl Element {
     pub fn tab_index(mut self, index: i32) -> Self;
     /// Tab traversal stays inside this subtree while focus is in it.
     pub fn focus_scope(mut self) -> Self;
+    /// The window's home for keys: with nothing focused (a press on something that takes no focus, the focused element removed), keys, text and actions go here as if it were focused, instead of to the window alone, so an app's shortcuts are never ...
+    pub fn focus_home(mut self) -> Self;
     /// Key context for keymap bindings (`[contexts.<name>]`).
     pub fn key_context(mut self, name: impl Into<SharedString>) -> Self;
     /// Pointer handler for `filter` events in `phase`.

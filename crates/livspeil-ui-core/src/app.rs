@@ -1358,13 +1358,30 @@ impl App {
 
     fn focus_path(&self) -> Vec<ElementId> {
         let mut path = Vec::new();
-        let mut cur = self.focus.or(self.tree.root);
+        // Nothing focused: the window's home for keys, if it has one.
+        let mut cur = self.focus.or_else(|| self.focus_home()).or(self.tree.root);
         while let Some(id) = cur {
             path.push(id);
             cur = self.tree.nodes.get(&id).and_then(|n| n.parent);
         }
         path.reverse();
         path
+    }
+
+    /// The window's home for keys (`Element::focus_home`): the first in
+    /// tree order. Looked up only while nothing is focused.
+    fn focus_home(&self) -> Option<ElementId> {
+        let mut stack: Vec<ElementId> = self.tree.root.into_iter().collect();
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.tree.nodes.get(&id) else {
+                continue;
+            };
+            if node.focus_home {
+                return Some(id);
+            }
+            stack.extend(node.children.iter().rev().copied());
+        }
+        None
     }
 
     // ---- input ---------------------------------------------------------
