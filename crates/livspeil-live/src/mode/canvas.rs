@@ -11,7 +11,7 @@
 //! to the screen.
 
 use livspeil_ui_core::{App, Model, View};
-use livspeil_ui_layout::{Canvas, DockEdge, Point, Rect, Size, Vec2};
+use livspeil_ui_layout::{Canvas, Point, Rect, Size, Vec2};
 use livspeil_ui_widgets::DockView;
 
 /// Space kept around a fitted frame.
@@ -43,23 +43,11 @@ pub(super) struct Look {
     pub(super) instant: bool,
 }
 
-/// The canvas on a screen of `viewport` beside `dock`'s panels, under the
-/// header and the bar.
+/// The canvas on a screen of `viewport` beside `dock`'s panels (see
+/// [`super::frame`]).
 #[must_use]
 pub(super) fn area(app: &App, dock: View<DockView>, viewport: Size) -> Rect {
-    let dock = dock.read(app);
-    let (right, bottom) = (
-        dock.shown_size(DockEdge::Right),
-        dock.shown_size(DockEdge::Bottom),
-    );
-    // Under the header and the bar.
-    let top = super::DEBUG_TOP + super::viewport::VIEWPORT_BAR;
-    Rect::new(
-        0.0,
-        top,
-        (viewport.width - right).max(1.0),
-        (viewport.height - top - bottom).max(1.0),
-    )
+    super::frame::frame(dock.read(app).dock(), viewport).canvas
 }
 
 /// Change the view of a frame of `stage`: `f` gets the framing, the

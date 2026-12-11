@@ -13,8 +13,11 @@
 
 mod canvas;
 mod debug;
+mod frame;
 mod input;
 mod report;
+mod shell;
+mod status;
 mod switches;
 mod timeline;
 mod viewport;
@@ -40,8 +43,6 @@ use crate::Live;
 use crate::keys;
 use crate::view::DesktopView;
 
-/// Height of the Debug mode's top panel.
-pub const DEBUG_TOP: f32 = 40.0;
 /// Corner radius of the shrunk desktop, on screen.
 const STAGE_RADIUS: f32 = 12.0;
 /// How often open panels read their facts again, in seconds.
@@ -375,13 +376,20 @@ impl Render for ModeView {
             .key("canvas")
             .name("debug-canvas")
             .absolute(clip)
-            .clip()
-            .child(
-                div()
-                    .key("canvas-space")
-                    .absolute(Rect::new(-clip.x, -clip.y, viewport.width, viewport.height))
-                    .child(desktop),
-            );
+            .clip();
+        // Open, the canvas is the stage card's well: darker than the card,
+        // so the frame stands on it.
+        let room = if open {
+            room.bg(cx.theme().colors().surface[0])
+        } else {
+            room
+        };
+        let room = room.child(
+            div()
+                .key("canvas-space")
+                .absolute(Rect::new(-clip.x, -clip.y, viewport.width, viewport.height))
+                .child(desktop),
+        );
         root.child(if open {
             gestures(room, &self.debug, self.modifier, self.panning.clone())
         } else {
