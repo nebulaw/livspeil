@@ -1,0 +1,145 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The Floor's own X11 connection to its XWayland (A34): it reads what
+//! Smithay's window manager leaves to the window manager's owner.
+//!
+//! EWMH lets a client set `_NET_WM_STATE` before it maps a window, as the
+//! state it starts in (`feh -F`, mpv, SDL and Wine games start fullscreen
+//! this way). Smithay keeps its own copy of the state and never reads the
+//! client's, and its connection is private, so the Floor reads it here,
+//! once a window maps. It also tells which X11 client (app) a window is
+//! of: XWayland is one Wayland client for every X11 app, and the desktop
+//! needs to know an app's first window from its others.
+//!
+//! The connection goes to the Floor's own display by number, never to
+//! `DISPLAY`. Its requests are synchronous on the Floor's thread, as
+//! Smithay's window manager's are: XWayland answers them without waiting
+//! for the compositor.
+
+use std::fmt;
+
+use x11rb::connection::Connection as _;
+use x11rb::errors::{ConnectError, ConnectionError, ReplyError};
+use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, Window};
+use x11rb::rust_connection::RustConnection;
+
+/// At most this many atoms of a window's `_NET_WM_STATE` are read: EWMH
+/// defines thirteen states, so a longer list is a client's mistake.
+const STATE_ATOMS: u32 = 32;
+
+/// What a window asked for before it was mapped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::server::state) struct Initial {
+    /// `_NET_WM_STATE_FULLSCREEN`.
+    pub(in crate::server::state) fullscreen: bool,
+}
+
+/// An X11 app: the resource base of its client's ids, which every window
+/// it creates shares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::server::state) struct App(u32);
+
+/// Why the connection could not be made.
+#[derive(Debug)]
+pub(in crate::server::state) enum ReaderError {
+    /// The display did not take the connection.
+    Connect(ConnectError),
+    /// A request at setup failed.
+    Request(ReplyError),
+}
+
+impl fmt::Display for ReaderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ReaderError::Connect(e) => write!(f, "cannot connect: {e}"),
+            ReaderError::Request(e) => write!(f, "setup request failed: {e}"),
+        }
+    }
+}
+
+impl From<ConnectionError> for ReaderError {
+    fn from(e: ConnectionError) -> Self {
+        ReaderError::Request(ReplyError::ConnectionError(e))
+    }
+}
+
+impl From<ReplyError> for ReaderError {
+    fn from(e: ReplyError) -> Self {
+        ReaderError::Request(e)
+    }
+}
+
+/// The Floor's connection to its XWayland, and the atoms it reads.
+pub(in crate::server::state) struct Reader {
+    conn: RustConnection,
+    /// The server's split of an id into client and resource (the same
+    /// for every client of a server).
+    resource_mask: u32,
+    net_wm_state: Atom,
+    fullscreen: Atom,
+}
+
+impl fmt::Debug for Reader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reader")
+            .field("resource_mask", &self.resource_mask)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Reader {
+    /// Connect to the Floor's XWayland on display `display`.
+    pub(in crate::server::state) fn connect(display: u32) -> Result<Reader, ReaderError> {
+        let (conn, _) =
+            x11rb::connect(Some(&format!(":{display}"))).map_err(ReaderError::Connect)?;
+        let resource_mask = conn.setup().resource_id_mask;
+        let atom = |name: &[u8]| -> Result<Atom, ReaderError> {
+            Ok(conn.intern_atom(false, name)?.reply()?.atom)
+        };
+        let net_wm_state = atom(b"_NET_WM_STATE")?;
+        let fullscreen = atom(b"_NET_WM_STATE_FULLSCREEN")?;
+        Ok(Reader {
+            conn,
+            resource_mask,
+            net_wm_state,
+            fullscreen,
+        })
+    }
+
+    /// What `window` asked for before it was mapped. A window that is gone,
+    /// a property of the wrong type or a failed request reads as nothing
+    /// asked: the window opens as any other.
+    pub(in crate::server::state) fn initial(&self, window: Window) -> Initial {
+        let reply = self
+            .conn
+            .get_property(
+                false,
+                window,
+                self.net_wm_state,
+                AtomEnum::ATOM,
+                0,
+                STATE_ATOMS,
+            )
+            .map_err(ReplyError::from)
+            .and_then(x11rb::cookie::Cookie::reply);
+        let fullscreen = match reply {
+            Ok(reply) => reply
+                .value32()
+                .is_some_and(|mut atoms| atoms.any(|atom| atom == self.fullscreen)),
+            Err(e) => {
+                tracing::debug!(
+                    window,
+                    "floor server: cannot read an X11 window's state: {e}"
+                );
+                false
+            }
+        };
+        Initial { fullscreen }
+    }
+
+    /// The app `window` is of.
+    pub(in crate::server::state) fn app(&self, window: Window) -> App {
+        App(window & !self.resource_mask)
+    }
+}

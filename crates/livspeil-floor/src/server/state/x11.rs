@@ -33,6 +33,9 @@ use smithay::{
     },
 };
 
+mod reader;
+
+use self::reader::Reader;
 use super::super::bounded_server_diagnostic;
 use super::super::picture::Area;
 use super::{
@@ -440,6 +443,9 @@ pub(super) struct Xwayland {
     /// the Wayland client is disconnected. Reversing this order can leave
     /// XWayland alive while the Floor server is shutting down.
     wm: Option<X11Wm>,
+    /// The Floor's own connection, once XWayland is ready: a window's
+    /// initial state and its app. Dropped before the client, as the WM.
+    reader: Option<Reader>,
     /// Its Wayland client. Dropped after the WM above.
     client: Client,
 }
@@ -515,6 +521,7 @@ pub(super) fn opened_x11(
     client: ClientKey,
     x: &X11Surface,
     size: (u32, u32),
+    new_app: bool,
 ) -> FromFloor {
     let side = |s: Option<smithay::utils::Size<i32, Logical>>| {
         s.map_or((0, 0), |s| {
@@ -529,6 +536,7 @@ pub(super) fn opened_x11(
         size,
         min: side(x.min_size()),
         max: side(x.max_size()),
+        new_app,
     }
 }
 
@@ -572,6 +580,7 @@ impl ServerState {
             key,
             client,
             wm: None,
+            reader: None,
         });
     }
 
@@ -582,8 +591,17 @@ impl ServerState {
         };
         match X11Wm::start_wm(self.handle.clone(), socket, client) {
             Ok(wm) => {
+                // Without it X11 windows still open, as before A34: none
+                // starts fullscreen, and only XWayland's first takes the
+                // focus.
+                let reader = Reader::connect(number)
+                    .inspect_err(|e| {
+                        tracing::warn!("floor server: X11 window states not read: {e}");
+                    })
+                    .ok();
                 if let Some(x) = self.xwayland.as_mut() {
                     x.wm = Some(wm);
+                    x.reader = reader;
                 }
                 tracing::info!("floor server: X11 on DISPLAY=:{number}");
                 self.out.send(FromFloor::Xwayland(Ok(number)));
@@ -609,6 +627,44 @@ impl ServerState {
             stop_private_xwayland(display);
         }
         self.out.send(FromFloor::Xwayland(Err(why)));
+    }
+
+    /// What a mapping X11 window asked for before (EWMH's initial
+    /// `_NET_WM_STATE`): a fullscreen wish is Live's once the window is
+    /// open, as an xdg window's from before its first commit is.
+    fn read_initial_state(&mut self, window: &X11Surface) {
+        let Some(reader) = self.xwayland.as_ref().and_then(|x| x.reader.as_ref()) else {
+            return;
+        };
+        if !reader.initial(window.window_id()).fullscreen {
+            return;
+        }
+        // Smithay's copy of the state follows the client's property, so
+        // Live's answer (fullscreen or refused) rewrites it.
+        if let Err(e) = window.set_fullscreen(true) {
+            tracing::debug!("floor server: cannot note an X11 window's state: {e}");
+        }
+        if let Some(index) = self.x11_index(window) {
+            self.windows[index].wants_fullscreen = Some(true);
+        }
+    }
+
+    /// Whether X11 window `index` is the only shown window of its app: the
+    /// app's first, as a Wayland client's first window is. False without
+    /// the Floor's connection (every X11 window is XWayland's then).
+    pub(super) fn x11_new_app(&self, index: usize) -> bool {
+        let Some(reader) = self.xwayland.as_ref().and_then(|x| x.reader.as_ref()) else {
+            return false;
+        };
+        let app = |w: &Window| w.x11().map(|x| reader.app(x.window_id()));
+        let Some(this) = self.windows.get(index).and_then(app) else {
+            return false;
+        };
+        !self
+            .windows
+            .iter()
+            .enumerate()
+            .any(|(i, w)| i != index && w.mapped && !w.overlay && app(w) == Some(this))
     }
 
     fn x11_index(&self, x: &X11Surface) -> Option<usize> {
@@ -819,6 +875,7 @@ impl XwmHandler for ServerState {
             Some(index) => self.windows[index].overlay = false,
             None => self.new_x11(window.clone(), false),
         }
+        self.read_initial_state(&window);
         let geometry = window.geometry();
         let done = window
             .set_mapped(true)

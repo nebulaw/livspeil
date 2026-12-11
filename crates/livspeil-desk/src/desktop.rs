@@ -41,6 +41,9 @@ pub mod limits {
     pub const JOURNAL: usize = 1024;
     /// Workspaces at once.
     pub const WORKSPACES: usize = 32;
+    /// Windows of one client that may still take the focus as they open
+    /// (launches not yet spent: see [`super::Desktop::launched`]).
+    pub const FOCUS_GRANTS: u8 = 8;
 }
 
 /// How far one nudge moves a floating window.
@@ -58,9 +61,10 @@ const TINY: f32 = 1.0 / 16.0;
 const DEFAULT_OPEN: f32 = 0.6;
 
 struct Client {
-    /// Whether its next window may take the focus (it was started by the
-    /// person and has not used that yet).
-    may_focus: bool,
+    /// How many of its next windows may take the focus: one for each
+    /// launch (the person started it, or a new app behind it) not spent
+    /// by a window yet. At most [`limits::FOCUS_GRANTS`].
+    focus_grants: u8,
     surfaces: Vec<SurfaceId>,
 }
 
@@ -333,10 +337,23 @@ impl Desktop {
         }
         self.clients
             .insert(Client {
-                may_focus: launch == Launch::User,
+                focus_grants: u8::from(launch == Launch::User),
                 surfaces: Vec::new(),
             })
             .ok_or(Refused::TooManyClients)
+    }
+
+    /// A new app started behind `client`, a client that hosts several
+    /// (XWayland is one client for every X11 app): its first window may
+    /// take the focus, as a launched client's does. Only the backend calls
+    /// this, so no client can grant itself the focus.
+    pub fn launched(&mut self, client: ClientId) -> Result<(), Refused> {
+        let c = self
+            .clients
+            .get_mut(client)
+            .ok_or(Refused::UnknownClient(client))?;
+        c.focus_grants = (c.focus_grants + 1).min(limits::FOCUS_GRANTS);
+        Ok(())
     }
 
     /// Disconnect a client (it quit or failed): its surfaces go with it.
@@ -690,7 +707,7 @@ impl Desktop {
         if c.surfaces.len() >= limits::SURFACES_PER_CLIENT {
             return Err(Refused::TooManySurfaces(client));
         }
-        let may_focus = c.may_focus || self.focus.is_none();
+        let may_focus = c.focus_grants > 0 || self.focus.is_none();
         let layer = self
             .layers
             .iter()
@@ -748,7 +765,7 @@ impl Desktop {
         self.layers[layer].surfaces.push(id);
         if let Some(c) = self.clients.get_mut(client) {
             c.surfaces.push(id);
-            c.may_focus = false;
+            c.focus_grants = c.focus_grants.saturating_sub(1);
         }
         if tile_here {
             self.add_tile(self.shown, id);

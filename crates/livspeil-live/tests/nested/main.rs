@@ -96,13 +96,16 @@ fn fx_with_xwayland_and_scale(xwayland: bool, scale: f64) -> Fx {
 impl Fx {
     /// Connect another client titled `title`; returns its index.
     fn connect(&mut self, title: &str) -> usize {
+        self.connect_with(ClientConfig {
+            title: title.to_owned(),
+            ..ClientConfig::default()
+        })
+    }
+
+    fn connect_with(&mut self, cfg: ClientConfig) -> usize {
         let (ours, theirs) = UnixStream::pair().expect("socket pair");
         self.nested.sender().send(ToFloor::AddClient(ours));
         let conn = Connection::from_socket(theirs).expect("connection");
-        let cfg = ClientConfig {
-            title: title.to_owned(),
-            ..ClientConfig::default()
-        };
         let (client, queue) = TestClient::new(&conn, cfg).expect("client");
         self.clients.push(App1 {
             client,
@@ -2532,4 +2535,5 @@ fn n110_the_floor_reports_its_windows_over_the_message_boundary() {
     }
 }
 
+mod fullscreen;
 mod menus;

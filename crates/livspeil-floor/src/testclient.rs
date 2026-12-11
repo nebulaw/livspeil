@@ -98,6 +98,9 @@ pub struct ClientConfig {
     pub decorations: bool,
     /// Draw XRGB buffers (no alpha) instead of ARGB.
     pub opaque: bool,
+    /// Ask to be fullscreen before the first commit, as an app that starts
+    /// fullscreen does (mpv --fs, games).
+    pub fullscreen: bool,
 }
 
 /// Configuration for [`LayerTestClient`].
@@ -139,6 +142,7 @@ impl Default for ClientConfig {
             grey: 40,
             decorations: true,
             opaque: false,
+            fullscreen: false,
         }
     }
 }
@@ -374,6 +378,9 @@ impl TestClient {
         let window = xdg_shell.create_window(surface, decorations, &qh);
         window.set_title(cfg.title.clone());
         window.set_app_id("org.livspeil.floor-test-client");
+        if cfg.fullscreen {
+            window.set_fullscreen(None);
+        }
         window.commit();
         let pool = SlotPool::new((cfg.size.0 * cfg.size.1 * 4) as usize, &shm).map_err(err)?;
         let seat = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=5, ()).ok();

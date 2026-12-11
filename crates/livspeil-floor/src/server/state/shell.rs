@@ -221,7 +221,9 @@ impl ServerState {
         let w = &self.windows[index];
         let toplevel = match &w.shell {
             Shell::Xdg(t) => t,
-            Shell::X11(x) => return Some(opened_x11(w.id, w.client, x, size)),
+            Shell::X11(x) => {
+                return Some(opened_x11(w.id, w.client, x, size, self.x11_new_app(index)));
+            }
             Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => return None,
         };
         let surface = toplevel.wl_surface();
@@ -252,6 +254,8 @@ impl ServerState {
             size,
             min,
             max,
+            // A Wayland client's first window is the desktop's to tell.
+            new_app: false,
         })
     }
 

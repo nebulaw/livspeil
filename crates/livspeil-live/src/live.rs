@@ -407,6 +407,15 @@ impl Live {
         problems
     }
 
+    /// A new app started behind `client`, which hosts several (XWayland):
+    /// its first window may take the focus (see
+    /// [`livspeil_desk::Desktop::launched`]).
+    pub fn launched(&mut self, client: ClientId) {
+        if let Err(e) = self.desktop.launched(client) {
+            self.refused("a new app could not take the focus", &e);
+        }
+    }
+
     /// Connect `client` and start it.
     pub fn launch(&mut self, launch: Launch, client: Box<dyn Client>) -> Result<ClientId, Refused> {
         let id = match self.desktop.connect(launch) {

@@ -348,6 +348,8 @@ impl Desktop {
     pub fn take_events(&mut self) -> Vec<Event>;
     /// Connect a client.
     pub fn connect(&mut self, launch: Launch) -> Result<ClientId, Refused>;
+    /// A new app started behind `client`, a client that hosts several (XWayland is one client for every X11 app): its first window may take the focus, as a launched client's does.
+    pub fn launched(&mut self, client: ClientId) -> Result<(), Refused>;
     /// Disconnect a client (it quit or failed): its surfaces go with it.
     pub fn disconnect(&mut self, client: ClientId);
     /// Where a floating window's corner ends up if moved to `to`: the position [`Command::Move`] would give it.
@@ -784,4 +786,7 @@ pub const JOURNAL: usize = 1024;
 
 /// Workspaces at once.
 pub const WORKSPACES: usize = 32;
+
+/// Windows of one client that may still take the focus as they open (launches not yet spent: see [`super::Desktop::launched`]).
+pub const FOCUS_GRANTS: u8 = 8;
 ```

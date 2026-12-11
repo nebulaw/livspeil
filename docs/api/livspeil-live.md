@@ -355,6 +355,8 @@ impl Live {
     pub fn set_output(&mut self, output: Rect);
     /// Replace the window rules; returns what in them cannot apply.
     pub fn set_rules(&mut self, rules: livspeil_desk::Rules) -> Vec<String>;
+    /// A new app started behind `client`, which hosts several (XWayland): its first window may take the focus (see [`livspeil_desk::Desktop::launched`]).
+    pub fn launched(&mut self, client: ClientId);
     /// Connect `client` and start it.
     pub fn launch(
         &mut self,

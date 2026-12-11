@@ -133,7 +133,14 @@ the Floor.
 
 **Focus.** At most one window has the keyboard. Focus changes only by a
 user action, a rule, or the desktop closing the focused window. A client
-asking for focus gets an attention marker instead, never the focus.
+asking for focus gets an attention marker instead, never the focus. The
+one exception is a launch: a client the person started may focus its
+first window. A client may host several apps (XWayland hosts every X11
+app); the backend, never a client, tells the desktop each time a new one
+starts behind it (`Desktop::launched`), and that app's first window may
+take the focus too. A client holds at most 8 such grants, each spent by a
+window that opens. Only a focused window may become fullscreen, so a
+window that opens behind the person and asks for it is refused.
 
 ## 5. Commands and policy
 
@@ -692,8 +699,15 @@ One piece of work each, on `main` when the checks pass.
   (`Live::set_overlay`, `Live::overlays`): outside the desk model, drawn
   by their client (`Client::overlay`) at their X11 position on the output,
   unframed, above everything, not focusable, taking the pointer, gone
-  when unmapped or when their client goes. Not yet: the clipboard between
-  X11 and Wayland apps, X11 apps at scales above 1.
+  when unmapped or when their client goes. An X11 window's initial
+  `_NET_WM_STATE` (fullscreen, set before it maps) is read by the
+  Floor's own connection to its XWayland and asked of the desk once the
+  window opens, as an xdg window's from before its first commit is; the
+  first shown window of an X11 client (the resource base of its window
+  ids) is marked `new_app` in `FromFloor::Opened`, and Live tells the desk
+  it is a launch (A34). Not yet: the clipboard between X11 and Wayland
+  apps, X11 apps at scales above 1, an X11 window's initial maximized
+  state, legacy fullscreen without EWMH.
 
 - **T3: the seat's screen (D94).** Built (2026-12-05), tested headless,
   not run on a real seat yet.

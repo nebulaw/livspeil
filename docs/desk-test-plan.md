@@ -71,6 +71,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | B12 | 256 bytes of line breaks; 257 bytes that would clean to less   | An empty title; refused (the limit counts the text as sent)                    |
 | B13 | Spaces or controls at either end                              | Trimmed                                                                        |
 | B14 | A window opens on a tiled workspace whose tiles have no room  | Refused (`TilesFull`), nothing is made, nothing journaled, no events            |
+| B15 | A client that hosts several apps (XWayland): the backend says two apps started behind it, then 100 more | Each of the first two apps' windows takes the focus, the next asks for attention; at most 8 grants pile up; an unknown client is refused |
 
 ## C. Apps that misbehave
 
@@ -427,6 +428,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N113 | The Floor: a menu and its submenu, opened without a grab as Firefox opens them; a press in their window, then one on another client's window (`n113_a_press_closes_every_menu_but_those_of_the_window_it_lands_in`) | The press in their own window leaves both open (the client's to handle); the press on the other window closes both, and that window still gets the press (A37) |
 | N114 | The Floor: the pointer leaves the menu's window, then Live reports a press on no client window (`n114_a_press_outside_every_window_closes_every_menu`) | Leaving closes nothing; the press closes every level (A37) |
 | N115 | Live: a menu and its submenu, then a press on the window's content, then one on its resize edge (`menus::n115_a_press_on_lives_own_interface_closes_the_clients_menus`) | The content press reaches the client and closes nothing; the edge press (Live's own interface) closes every level (A37) |
+| N116 | A Wayland app asks to be fullscreen before its first commit, over a window already open (`fullscreen::n116_a_wayland_app_asking_fullscreen_from_the_start_opens_fullscreen`) | It opens fullscreen and focused, told the whole output (A34) |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
@@ -442,6 +444,9 @@ without the Xwayland binary.
 | Id | Case | Expected |
 | --- | --- | --- |
 | X01 | An X11 toplevel with a title; it asks for 420 by 260; an override-redirect window at (50, 60), 120 by 40, mapped then unmapped | A Live window with the title and its size plus the title bar; floating, it takes the asked size; the menu is a Live overlay at (50, 60), 120 by 40, drawn in the view, gone when unmapped, the window stays |
+| X02 | Two X11 apps (two X11 clients behind the one XWayland), then a second window of the second (`fullscreen::x02_every_x11_app_takes_the_focus_as_it_opens`) | Each app's window takes the focus as it opens; the second window asks for attention (A34) |
+| X03 | An X11 app with `_NET_WM_STATE_FULLSCREEN` set before it maps (`feh -F`), over another app's window; then a second window of it set the same (`fullscreen::x03_an_x11_app_that_starts_fullscreen_opens_fullscreen`) | It opens fullscreen, focused, sized to the output, in front, drawn without a frame; the second is refused and its state no longer says fullscreen (A34) |
+| X04 | An X11 window sends the fullscreen message: add, remove, toggle, toggle (`fullscreen::x04_an_x11_window_follows_the_fullscreen_message`) | The desktop and the window's state follow each (A34) |
 
 
 ## R. Local releases (D93)
