@@ -430,6 +430,18 @@ impl ServerState {
         part
     }
 
+    /// The popup `surface` committed: it is in its window's tree.
+    pub(super) fn set_popup_committed(&mut self, surface: &WlSurface) {
+        if let Some(popup) = self
+            .windows
+            .iter_mut()
+            .flat_map(|window| window.popups.iter_mut())
+            .find(|popup| popup.surface.wl_surface() == surface)
+        {
+            popup.committed = true;
+        }
+    }
+
     pub(super) fn set_popup_mapped(&mut self, surface: &WlSurface, mapped: bool) {
         for window in &mut self.windows {
             if let Some(popup) = window

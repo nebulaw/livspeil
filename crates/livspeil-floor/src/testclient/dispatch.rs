@@ -191,11 +191,17 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for TestClient {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            wl_keyboard::Event::Enter { serial, .. } => {
+            wl_keyboard::Event::Enter {
+                serial, surface, ..
+            } => {
                 state.keyboard_focus = true;
+                state.keyboard_surface = Some(surface.id());
                 state.serial = serial;
             }
-            wl_keyboard::Event::Leave { .. } => state.keyboard_focus = false,
+            wl_keyboard::Event::Leave { .. } => {
+                state.keyboard_focus = false;
+                state.keyboard_surface = None;
+            }
             wl_keyboard::Event::Key {
                 key,
                 state: WEnum::Value(s),

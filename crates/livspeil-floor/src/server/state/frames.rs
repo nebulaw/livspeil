@@ -1023,7 +1023,7 @@ pub(super) fn collect_popups(
     let mapped = window
         .popups
         .iter()
-        .filter(|popup| popup.surface.alive() && popup.mapped);
+        .filter(|popup| popup.surface.alive() && popup.committed);
     for popup in mapped {
         let room = MAX_SURFACE_TREE_NODES.saturating_sub(tree.len());
         let Some(origin) = popup_surface_origin(window, parts, popup)

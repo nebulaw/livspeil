@@ -189,7 +189,11 @@ impl Window {
                                     popup.relative.1,
                                     popup.size.0,
                                     popup.size.1,
-                                    if popup.mapped { "" } else { ", not mapped" }
+                                    match (popup.committed, popup.mapped) {
+                                        (_, true) => "",
+                                        (true, false) => ", no buffer yet",
+                                        (false, false) => ", not committed",
+                                    }
                                 ),
                             );
                         }

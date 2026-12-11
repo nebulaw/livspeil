@@ -47,6 +47,7 @@ impl ServerState {
             ToFloor::PointerMotion { window, x, y } => self.pointer_motion(window, x, y),
             ToFloor::PointerPosition { x, y } => self.pointer_position(x, y),
             ToFloor::PointerLeave => self.pointer_leave(),
+            ToFloor::PressedOutside => self.press_closes_menus(None),
             ToFloor::RelativeMotion {
                 dx,
                 dy,

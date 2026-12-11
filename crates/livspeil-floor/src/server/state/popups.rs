@@ -128,6 +128,7 @@ impl ServerState {
             relative: (geometry.loc.x, geometry.loc.y),
             offset: (0, 0),
             size: (geometry.size.w, geometry.size.h),
+            committed: false,
             mapped: false,
         });
         self.recompute_popup_offsets(index);

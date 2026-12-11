@@ -112,6 +112,12 @@ pub trait Client {
     /// because the physical seat paused for a VT switch).
     fn pointer_left(&mut self) {}
 
+    /// The pointer pressed on the stage, after the content under it saw the
+    /// press. A press that landed on none of this client's windows closes
+    /// their menus (a press closes every menu but those of the window it
+    /// lands in).
+    fn pointer_pressed(&mut self) {}
+
     /// While the host holds the pointer (a client of the focused window
     /// `surface` locked or confined it): raw motion, or the end of the
     /// hold.

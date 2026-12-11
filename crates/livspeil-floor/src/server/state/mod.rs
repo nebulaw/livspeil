@@ -721,7 +721,13 @@ struct Popup {
     offset: (i32, i32),
     /// Configured popup extent in logical coordinates, used for hit-testing.
     size: (i32, i32),
-    /// Whether the popup has committed a buffer and is currently mapped.
+    /// It committed since its configure: it is in its window's tree, so
+    /// its frame callbacks are answered and its subsurfaces collected, even
+    /// before its first buffer (a menu that waits for a callback to draw).
+    committed: bool,
+    /// It has a buffer (the protocol's mapped): it is drawn and takes the
+    /// pointer, and a grab it asks for now is refused (xdg_popup.grab must
+    /// come before the popup is mapped).
     mapped: bool,
 }
 

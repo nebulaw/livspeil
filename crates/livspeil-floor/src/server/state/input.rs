@@ -432,6 +432,41 @@ impl ServerState {
         Some((root, root_origin))
     }
 
+    /// A press closes every menu but those of the window it lands in (`on`,
+    /// a window index; None for a press on no client window). That
+    /// window's client handles presses in it and its menus itself. Every
+    /// other window's menus close, each tree deepest first and once (the
+    /// popup manager forgets what it dismissed, so a grab ended after it
+    /// sends nothing again), whether or not they hold a grab; the press then
+    /// goes on as it would.
+    pub(super) fn press_closes_menus(&mut self, on: Option<usize>) {
+        let grabbed = self
+            .popup_grab
+            .as_ref()
+            .and_then(|grab| grab.current_grab())
+            .and_then(|focus| focus.wl_surface().map(std::borrow::Cow::into_owned))
+            .and_then(|surface| self.window_of(&surface));
+        for (index, window) in self.windows.iter().enumerate() {
+            if Some(index) == on {
+                continue;
+            }
+            let Some(root) = window.surface.as_ref() else {
+                continue;
+            };
+            for popup in &window.popups {
+                if popup.surface.alive()
+                    && popup.surface.get_parent_surface().as_ref() == Some(root)
+                {
+                    let _ =
+                        PopupManager::dismiss_popup(root, &PopupKind::Xdg(popup.surface.clone()));
+                }
+            }
+        }
+        if grabbed.is_some() && grabbed != on {
+            self.dismiss_popup_grab();
+        }
+    }
+
     pub(super) fn dismiss_popup_grab(&mut self) {
         let Some(mut grab) = self.popup_grab.take() else {
             return;
@@ -646,7 +681,8 @@ impl ServerState {
     }
 
     pub(super) fn pointer_leave(&mut self) {
-        self.dismiss_popup_grab();
+        // A menu stays open while the pointer is away (it may be moving to a
+        // submenu past the window's edge); a press outside it closes it.
         if self.paused {
             self.clear_pointer_focus();
             return;
@@ -672,8 +708,13 @@ impl ServerState {
             return;
         };
         let serial = SERIALS.next_serial();
+        let focus = pointer.current_focus();
+        if pressed {
+            let on = focus.as_ref().and_then(|surface| self.window_of(surface));
+            self.press_closes_menus(on);
+        }
         if pressed
-            && let Some(surface) = pointer.current_focus()
+            && let Some(surface) = focus
             && let Some(client) = self.client_key(&surface)
         {
             self.last_pointer_press = Some((serial, client));
