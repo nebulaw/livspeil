@@ -23,7 +23,7 @@ fn sizes_are_the_design_system_sizes() {
             let mut row = div().flex_row().p(8.0).gap(8.0).items_center();
             for s in IconSize::ALL {
                 row = row.child(
-                    IconButton::new("bx-star", format!("Star {}", s.px()))
+                    IconButton::new("filled/bx-star", format!("Star {}", s.px()))
                         .size(s)
                         .render(&theme),
                 );
@@ -38,7 +38,7 @@ fn sizes_are_the_design_system_sizes() {
         let b = b.unwrap();
         assert_eq!((b.width, b.height), (s.button(), s.button()));
     }
-    let icon = h.app.bounds(find(&h, "icon:bx-star")).unwrap();
+    let icon = h.app.bounds(find(&h, "icon:filled/bx-star")).unwrap();
     assert_eq!(icon.width, 14.0, "first match is the 14 px icon");
 }
 
@@ -116,7 +116,7 @@ fn tooltip_is_optional_and_uses_the_label() {
                 .p(16.0)
                 .gap(16.0)
                 .child(
-                    IconButton::new("bx-copy", "Copy")
+                    IconButton::new("filled/bx-copy", "Copy")
                         .tooltip(&env)
                         .render(&theme),
                 )
@@ -172,35 +172,35 @@ fn styles_render_distinct_fills_in_both_themes() {
                     .into_iter()
                     .fold(row, |r, s| {
                         r.child(
-                            IconButton::new("bx-star", format!("S{}", s.px()))
+                            IconButton::new("filled/bx-star", format!("S{}", s.px()))
                                 .size(s)
                                 .tooltip(&env)
                                 .render(&theme),
                         )
                     })
                     .child(
-                        IconButton::new("bx-grid-plus", "Add")
+                        IconButton::new("filled/bx-grid-plus", "Add")
                             .filled()
                             .render(&theme),
                     )
                     .child(
-                        IconButton::new("bx-copy", "Remove")
+                        IconButton::new("filled/bx-copy", "Remove")
                             .style(IconButtonStyle::Filled)
                             .variant(ButtonVariant::Destructive)
                             .render(&theme),
                     )
                     .child(
-                        IconButton::new("bx-bookmark-alt", "Pinned")
+                        IconButton::new("filled/bx-bookmark-alt", "Pinned")
                             .toggle(true)
                             .render(&theme),
                     )
                     .child(
-                        IconButton::new("bx-bookmark-alt", "Unpinned")
+                        IconButton::new("filled/bx-bookmark-alt", "Unpinned")
                             .toggle(false)
                             .render(&theme),
                     )
                     .child(
-                        IconButton::new("bx-unlink", "Off")
+                        IconButton::new("filled/bx-unlink", "Off")
                             .disabled(true)
                             .render(&theme),
                     )
@@ -236,14 +236,25 @@ fn the_icon_is_painted_in_the_foreground_color() {
                 .flex_row()
                 .p(8.0)
                 .gap(8.0)
-                .child(IconButton::new("bx-copy", "Plain").render(&theme))
-                .child(IconButton::new("bx-gear", "On").toggle(true).render(&theme))
-                .child(IconButton::new("bx-star", "Filled").filled().render(&theme))
+                .child(IconButton::new("filled/bx-copy", "Plain").render(&theme))
+                .child(
+                    IconButton::new("filled/bx-gear", "On")
+                        .toggle(true)
+                        .render(&theme),
+                )
+                .child(
+                    IconButton::new("filled/bx-star", "Filled")
+                        .filled()
+                        .render(&theme),
+                )
         })
     });
     let drawn = icons_drawn(&h);
     let names: Vec<&str> = drawn.iter().map(|i| &*i.name).collect();
-    assert_eq!(names, ["bx-copy", "bx-gear", "bx-star"]);
+    assert_eq!(
+        names,
+        ["filled/bx-copy", "filled/bx-gear", "filled/bx-star"]
+    );
     let theme = Theme::default();
     assert_eq!(drawn[0].color, theme.colors().text_primary);
     assert_eq!(drawn[1].color, theme.accent(), "an on toggle is accented");

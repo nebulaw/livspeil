@@ -65,7 +65,7 @@ fn icons_are_snapped_and_map_texels_to_pixels() {
     for scale in [1.0, 1.25, 2.0] {
         let (list, _) = paint(
             &mut bridge,
-            vec![run("bx-copy", Rect::new(10.3, 20.6, 16.0, 16.0))],
+            vec![run("filled/bx-copy", Rect::new(10.3, 20.6, 16.0, 16.0))],
             scale,
         );
         let (g, s) = sprites(&list)[0];
@@ -89,7 +89,7 @@ fn icons_move_with_their_parent_transform_like_quads() {
     let inside = |t: Transform2D| {
         vec![
             PaintCmd::PushTransform(t),
-            run("bx-copy", at),
+            run("filled/bx-copy", at),
             PaintCmd::PopTransform,
         ]
     };
@@ -130,8 +130,8 @@ fn icons_move_with_their_parent_transform_like_quads() {
 fn icons_are_cached_per_physical_size_and_inherit_opacity_and_clip() {
     let mut bridge = PaintBridge::new(FontSystem::test());
     let two = vec![
-        run("bx-copy", Rect::new(0.0, 0.0, 16.0, 16.0)),
-        run("bx-copy", Rect::new(20.0, 0.0, 16.0, 16.0)),
+        run("filled/bx-copy", Rect::new(0.0, 0.0, 16.0, 16.0)),
+        run("filled/bx-copy", Rect::new(20.0, 0.0, 16.0, 16.0)),
     ];
     let (list, updates) = paint(&mut bridge, two.clone(), 1.0);
     assert_eq!(bridge.text.stats().atlas_glyphs, 1);
@@ -150,7 +150,7 @@ fn icons_are_cached_per_physical_size_and_inherit_opacity_and_clip() {
                 rect: Rect::new(0.0, 0.0, 8.0, 8.0),
                 radii: Corners::default(),
             },
-            run("bx-gear", Rect::new(0.0, 0.0, 16.0, 16.0)),
+            run("filled/bx-gear", Rect::new(0.0, 0.0, 16.0, 16.0)),
             PaintCmd::PopClip,
             PaintCmd::PopOpacity,
         ],
@@ -166,8 +166,8 @@ fn a_full_atlas_is_cleared_and_the_icons_drawn_again() {
     let mut bridge = PaintBridge::new(FontSystem::test());
     bridge.text = livspeil_ui_paint::TextContext::with_atlas(FontSystem::test(), 0, 64);
     let one = |name: &str| vec![run(name, Rect::new(0.0, 0.0, 40.0, 40.0))];
-    paint(&mut bridge, one("bx-copy"), 1.0);
-    let (list, updates) = paint(&mut bridge, one("bx-gear"), 1.0);
+    paint(&mut bridge, one("filled/bx-copy"), 1.0);
+    let (list, updates) = paint(&mut bridge, one("filled/bx-gear"), 1.0);
     assert_eq!(sprites(&list).len(), 1);
     assert_eq!(updates[0].region[2..], updates[0].size);
 }
@@ -198,8 +198,8 @@ impl Render for Row {
             .flex_row()
             .items_center()
             .w(40.0)
-            .child(icon("bx-copy"))
-            .child(icon("bx-gear").size(24.0, 24.0).text_color(accent))
+            .child(icon("filled/bx-copy"))
+            .child(icon("filled/bx-gear").size(24.0, 24.0).text_color(accent))
     }
 }
 
@@ -235,7 +235,7 @@ fn cpu_pixels_match_the_mask() {
     let mut bridge = PaintBridge::new(FontSystem::test());
     let (list, updates) = paint(
         &mut bridge,
-        vec![run("bx-copy", Rect::new(5.0, 3.0, 16.0, 16.0))],
+        vec![run("filled/bx-copy", Rect::new(5.0, 3.0, 16.0, 16.0))],
         2.0,
     );
     let frame = encode(
@@ -252,7 +252,7 @@ fn cpu_pixels_match_the_mask() {
     atlases.apply_all(&updates).unwrap();
     let img: RgbaImage = render_cpu_with(&frame, &atlases);
     let mask = IconRasterizer::new()
-        .rasterize(IconId::from_name("bx-copy").unwrap(), 32.0)
+        .rasterize(IconId::from_name("filled/bx-copy").unwrap(), 32.0)
         .unwrap();
     for y in 0..48u32 {
         for x in 0..64u32 {

@@ -426,8 +426,8 @@ fn items_show_their_icon_in_the_mark_column_unless_checkable() {
         Box::new(|_| div().size(100.0, 100.0))
     });
     let menu = Menu::new()
-        .item(MenuItem::new("Copy").icon("bx-copy"))
-        .item(MenuItem::new("Grid").icon("bx-gear").checked(true))
+        .item(MenuItem::new("Copy").icon("filled/bx-copy"))
+        .item(MenuItem::new("Grid").icon("filled/bx-gear").checked(true))
         .item(MenuItem::new("Plain"));
     open_menu(
         &env,
@@ -447,7 +447,7 @@ fn items_show_their_icon_in_the_mark_column_unless_checkable() {
         })
         .collect();
     assert_eq!(icons.len(), 1, "{icons:?}");
-    assert_eq!(&*icons[0].name, "bx-copy");
+    assert_eq!(&*icons[0].name, "filled/bx-copy");
     assert_eq!((icons[0].rect.width, icons[0].rect.height), (14.0, 14.0));
     // It sits in the row, left of where the label starts.
     let row = h.app.bounds(find(&h, "menuitem:Copy")).unwrap();

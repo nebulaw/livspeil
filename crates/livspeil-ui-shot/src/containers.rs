@@ -175,7 +175,11 @@ fn edit_menu() -> Menu {
         )
         .separator()
         .item(MenuItem::new("Cut").shortcut("Ctrl+X"))
-        .item(MenuItem::new("Copy").icon("bx-copy").shortcut("Ctrl+C"))
+        .item(
+            MenuItem::new("Copy")
+                .icon("filled/bx-copy")
+                .shortcut("Ctrl+C"),
+        )
         .item(MenuItem::new("Paste").shortcut("Ctrl+V"))
         .separator()
         .item(MenuItem::new("Snap to Grid").checked(true))
@@ -240,7 +244,7 @@ fn context_menu(scale: f32) -> Result<Shot, ShotError> {
                     Menu::new()
                         .item(
                             MenuItem::new("Add Node…")
-                                .icon("bx-grid-plus")
+                                .icon("filled/bx-grid-plus")
                                 .shortcut("Shift+A"),
                         )
                         .item(MenuItem::new("Paste").shortcut("Ctrl+V"))

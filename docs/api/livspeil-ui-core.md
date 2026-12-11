@@ -728,7 +728,7 @@ pub enum Transition {
 /// A container element.
 pub fn div() -> Element;
 
-/// An icon element: the renderer's icon `name` (a Boxicons name such as `bx-copy`), tinted with [`Element::text_color`].
+/// An icon element: the renderer's icon `name` (a Boxicons name such as `filled/bx-copy`), tinted with [`Element::text_color`].
 pub fn icon(name: impl Into<SharedString>) -> Element;
 
 /// A text element, sized by the installed [`TextMeasurer`](crate::TextMeasurer).

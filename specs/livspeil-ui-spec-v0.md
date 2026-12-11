@@ -157,7 +157,7 @@ The original M1.1–M1.6 plan was re-cut into smaller PRs:
 
 Not built yet: Tree, Table, ColorPicker, CurveEditor, Viewport, auto-generated inspector; `Image` drawing (icons do not use it); layout animations; adaptive accent from the scene (the accent is only contrast-clamped); drag and drop between elements; Bevy and layer-shell hosts; damage tracking and blur caching; high contrast and text scale; NodeCanvas node delete, unlink-by-drag and keyboard navigation.
 
-Icons (M1.12): the 49 Boxicons free icons of `assets/icons/boxicons/` are embedded in `livspeil-ui-icons`, parsed by a strict SVG-subset parser and rasterized with zeno. `PaintCmd::Icon` becomes one sprite in the glyph atlas, so the CPU and wgpu renderers draw it with the glyph pipeline (including its coverage gamma), snapped to physical pixels under translation and uniform scale (sizes in quarter-pixel steps). `IconButton` and `MenuItem` use them.
+Icons (M1.12): the Boxicons icons named in its registry, from the whole core set vendored in `assets/icons/boxicons-core/` (MIT; until the A29 slice 7 commits, 49 icons of the website's 3.0.8 set under CC BY 4.0), are embedded in `livspeil-ui-icons`, parsed by a strict SVG-subset parser and rasterized with zeno. `PaintCmd::Icon` becomes one sprite in the glyph atlas, so the CPU and wgpu renderers draw it with the glyph pipeline (including its coverage gamma), snapped to physical pixels under translation and uniform scale (sizes in quarter-pixel steps). `IconButton` and `MenuItem` use them.
 
 Checked in a real window by the owner on 2026-11-26 (Hyprland, Wayland, NVIDIA RTX 5070 Ti): the gallery works. The visual design is not yet at the target; polish comes late (D66).
 

@@ -11,9 +11,8 @@ use livspeil_ui_icons::{Command, IconId, IconRasterizer, VIEW_BOX, parse_svg};
 #[test]
 fn registry_matches_the_vendored_directory() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons");
-    let on_disk: BTreeSet<String> = ["boxicons", "livspeil"]
-        .iter()
-        .flat_map(|dir| std::fs::read_dir(root.join(dir)).unwrap())
+    let on_disk: BTreeSet<String> = std::fs::read_dir(root.join("livspeil"))
+        .unwrap()
         .filter_map(|e| {
             let name = e.unwrap().file_name().into_string().unwrap();
             name.strip_suffix(".svg").map(str::to_owned)
@@ -23,7 +22,7 @@ fn registry_matches_the_vendored_directory() {
     assert_eq!(names.len(), 57);
     // Sorted (name lookup is a binary search).
     assert!(names.windows(2).all(|w| w[0] < w[1]));
-    // Every icon of the two small sets is embedded; of the core set, the
+    // Every one of Livspeil's own is embedded; of the Boxicons set, the
     // names chosen, each a file there.
     let (core, rest): (Vec<&str>, Vec<&str>) = names.iter().partition(|n| n.contains('/'));
     assert_eq!(on_disk, rest.iter().map(|n| (*n).to_owned()).collect());
@@ -87,7 +86,7 @@ fn every_icon_rasterizes_at_every_size_and_scale() {
 #[test]
 fn odd_sizes_are_rounded_up_and_clamped() {
     let mut r = IconRasterizer::new();
-    let id = IconId::from_name("bx-copy").unwrap();
+    let id = IconId::from_name("filled/bx-copy").unwrap();
     assert_eq!(r.rasterize(id, 17.5).unwrap().side, 18);
     assert_eq!(r.rasterize(id, 0.0).unwrap().side, 1);
     assert_eq!(r.rasterize(id, f32::NAN).unwrap().side, 1);
@@ -96,9 +95,9 @@ fn odd_sizes_are_rounded_up_and_clamped() {
 
 #[test]
 fn rect_and_path_are_both_drawn() {
-    // bx-copy is a rounded rect (8..22 x 2..16) and a path below and left.
+    // filled/bx-copy is a rounded rect (8..22 x 2..16) and a path below and left.
     let mask = IconRasterizer::new()
-        .rasterize(IconId::from_name("bx-copy").unwrap(), 24.0)
+        .rasterize(IconId::from_name("filled/bx-copy").unwrap(), 24.0)
         .unwrap();
     let at = |x: u32, y: u32| mask.data[(y * mask.side + x) as usize];
     assert_eq!(at(15, 9), 255, "inside the rect");

@@ -15,7 +15,7 @@ Livspeil is free software in the sense of the four freedoms (run, study and chan
 | Future server components (store, sync) | AGPL-3.0 (not yet used) |
 | Docs and specs | CC BY 4.0 |
 | Inter font | SIL OFL 1.1 |
-| Boxicons Free icons | CC BY 4.0 (kept in `assets/icons/boxicons/` with its license) |
+| Boxicons icons (`@boxicons/core` 3.0.0) | MIT (kept in `assets/icons/boxicons-core/` with its license) |
 | Sample assets | CC0 preferred; provenance recorded in `assets.lock` |
 | Names and logos | Not licensed; see `TRADEMARKS.md` |
 
@@ -23,7 +23,7 @@ MPL-2.0 is file-level copyleft: changes to MPL files stay open, but larger works
 
 ## Third-party attribution
 
-**Boxicons** (free set), Copyright 2025 Boxicons, <https://boxicons.com>, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The 49 SVG files in [`assets/icons/boxicons/`](../assets/icons/boxicons/README.md) are unmodified (only their directory layout was flattened) and are embedded in Livspeil UI binaries, which rasterize them and tint them at draw time. Anything that ships those binaries must carry this attribution; an in-app credits screen does not exist yet.
+**Boxicons** (the core set, npm `@boxicons/core` 3.0.0), Copyright 2026 Boxicons, <https://boxicons.com>, licensed under the MIT License. The 4,063 SVG files in [`assets/icons/boxicons-core/`](../assets/icons/boxicons-core/README.md) are byte-for-byte as published; the ones named in `livspeil-ui-icons`' registry are embedded in Livspeil UI binaries, which rasterize them and tint them at draw time. Anything that ships those binaries must include the MIT copyright notice and permission notice (`assets/icons/boxicons-core/LICENSE`); an in-app credits screen does not exist yet. Brand logos in `brands/` are trademarks of their owners.
 
 ## Scenes, Rooms and Charms (published by others)
 A Room package (`*.room`) can ship its own Charms, assets and scripts, and authors choose their licenses. Rules:

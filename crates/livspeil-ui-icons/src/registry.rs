@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The embedded icon set, by name: Boxicons (`bx-`, the 3.0.8 filled
-//! set), the Boxicons core set by style (`basic/bx-`, `filled/bx-`;
-//! `assets/icons/boxicons-core` holds all of it, only the names here are
-//! embedded) and Livspeil's own (`lv-`). Names stay sorted: `basic/` sorts
-//! before `bx-`, `filled/` after it.
+//! The embedded icon set, by name: Boxicons by style (`basic/bx-lock`,
+//! `filled/bx-lock`, `brands/bx-...`; `assets/icons/boxicons-core` holds
+//! the whole set, only the names here are embedded) and Livspeil's own
+//! (`lv-`). Names stay sorted.
 
 macro_rules! icons {
     ($($dir:literal: [$($name:literal),* $(,)?]),* $(,)?) => {
@@ -18,60 +17,65 @@ macro_rules! icons {
 }
 
 icons![
-    // Toggles show the outline while off and the filled icon while on.
-    "boxicons-core": ["basic/bx-cursor-click", "basic/bx-lock", "basic/bx-pin"],
-    "boxicons": [
-        "bx-bar-chart-big",
-        "bx-bell",
-        "bx-blob",
-        "bx-blocks",
-        "bx-bolt-alt",
-        "bx-book-content",
-        "bx-bookmark-alt",
-        "bx-bookmarks",
-        "bx-brick",
-        "bx-brush-sparkles",
-        "bx-bullseye",
-        "bx-circuit-board",
-        "bx-clover",
-        "bx-cognition",
-        "bx-columns-4",
-        "bx-copy",
-        "bx-core",
-        "bx-dock-bottom-arrow",
-        "bx-dock-left-arrow",
-        "bx-dock-right-arrow",
-        "bx-enter",
-        "bx-envelope",
-        "bx-fire-alt",
-        "bx-flag",
-        "bx-flower",
-        "bx-folder",
-        "bx-gear",
-        "bx-grid-plus",
-        "bx-groceries",
-        "bx-group-alt",
-        "bx-heart",
-        "bx-home-alt-2",
-        "bx-inbox",
-        "bx-layers-down-left",
-        "bx-medical-flask",
-        "bx-message-circle-dots-2",
-        "bx-message-circle-notification",
-        "bx-meteor",
-        "bx-path",
-        "bx-pencil-sparkles",
-        "bx-route",
-        "bx-scribble",
-        "bx-sidebar-right",
-        "bx-sparkles-alt",
-        "bx-star",
-        "bx-task",
-        "bx-ticket",
-        "bx-ticket-star",
-        "bx-unlink",
+    // Boxicons core, by style; toggles show the outline (`basic/`) off
+    // and the filled icon on.
+    "boxicons-core": [
+        "basic/bx-cursor-click",
+        "basic/bx-lock",
+        "basic/bx-pin",
+        "filled/bx-bar-chart-big",
+        "filled/bx-bell",
+        "filled/bx-blob",
+        "filled/bx-blocks",
+        "filled/bx-bolt-alt",
+        "filled/bx-book-content",
+        "filled/bx-bookmark-alt",
+        "filled/bx-bookmarks",
+        "filled/bx-brick",
+        "filled/bx-brush-sparkles",
+        "filled/bx-bullseye",
+        "filled/bx-circuit-board",
+        "filled/bx-clover",
+        "filled/bx-cognition",
+        "filled/bx-columns-4",
+        "filled/bx-copy",
+        "filled/bx-core",
+        "filled/bx-cursor-click",
+        "filled/bx-dock-bottom-arrow",
+        "filled/bx-dock-left-arrow",
+        "filled/bx-dock-right-arrow",
+        "filled/bx-enter",
+        "filled/bx-envelope",
+        "filled/bx-fire-alt",
+        "filled/bx-flag",
+        "filled/bx-flower",
+        "filled/bx-folder",
+        "filled/bx-gear",
+        "filled/bx-grid-plus",
+        "filled/bx-groceries",
+        "filled/bx-group-alt",
+        "filled/bx-heart",
+        "filled/bx-home-alt-2",
+        "filled/bx-inbox",
+        "filled/bx-layers-down-left",
+        "filled/bx-lock",
+        "filled/bx-medical-flask",
+        "filled/bx-message-circle-dots-2",
+        "filled/bx-message-circle-notification",
+        "filled/bx-meteor",
+        "filled/bx-path",
+        "filled/bx-pencil-sparkles",
+        "filled/bx-pin",
+        "filled/bx-route",
+        "filled/bx-scribble",
+        "filled/bx-sidebar-right",
+        "filled/bx-sparkles-alt",
+        "filled/bx-star",
+        "filled/bx-task",
+        "filled/bx-ticket",
+        "filled/bx-ticket-star",
+        "filled/bx-unlink",
     ],
-    "boxicons-core": ["filled/bx-cursor-click", "filled/bx-lock", "filled/bx-pin"],
     // Live's pointer on the seat: the edge drawn dark, the arrow light
     // inside it.
     "livspeil": ["lv-pointer", "lv-pointer-edge"],
@@ -82,7 +86,7 @@ icons![
 pub struct IconId(u16);
 
 impl IconId {
-    /// The icon with this name (`bx-copy`, `lv-pointer`), or `None` if the
+    /// The icon with this name (`filled/bx-copy`, `lv-pointer`), or `None` if the
     /// set has no such icon.
     #[must_use]
     pub fn from_name(name: &str) -> Option<IconId> {

@@ -176,23 +176,27 @@ border) animate with the micro spring. Primary uses the accent, destructive
 the danger color, secondary a raised surface with a hairline, ghost has no
 surface until hovered.
 
-`IconButton` icons are Boxicons names (`bx-copy`) from the embedded set (see
+`IconButton` icons are Boxicons names (`filled/bx-copy`, `basic/bx-lock`) from the embedded set (see
 [Icons](#icons)), drawn in the button's foreground color; the icon element is
 named `icon:<name>`. Sizes are `IconSize`
 14/16/20/24 (the button is the icon plus 5 px each side; without `size` the
 icon and button follow the density). Styles (`IconButtonStyle`): plain,
 `filled()` (accent, or the `ButtonVariant` color) and `toggle(on)`, which
 sits on the same raised pill as the selected segment while on and is
-exposed as a toggle button. `tooltip(&env)` shows the label as a tooltip.
+exposed as a toggle button; `toggled_icon(name)` shows another icon while
+on (the rule: the outline `basic/` icon off, the `filled/` one on).
+`tooltip(&env)` shows the label as a tooltip.
 
 ### Icons
 
 `livspeil_ui_core::icon(name)` is a 16x16 element (set another size with
-`size`, a color with `text_color`; default: primary text color). The set is
-the 49 [Boxicons](../assets/icons/boxicons/README.md) files in
-`assets/icons/boxicons/` (CC BY 4.0); `livspeil_ui_icons::IconId::all` lists
-the names, and the `icons-*` screenshot scenes show them. It is a small set:
-there is no trash, plus, lock, pin or cross icon, for example.
+`size`, a color with `text_color`; default: primary text color). Names are
+Boxicons by style (`basic/bx-lock`, `filled/bx-lock`, `brands/bx-...`) and
+Livspeil's own (`lv-pointer`). The whole Boxicons core set (4,063 SVGs, MIT)
+is vendored in [`assets/icons/boxicons-core/`](../assets/icons/boxicons-core/README.md);
+only the names listed in `livspeil-ui-icons`' registry are embedded, so to use
+another icon add its name there. `livspeil_ui_icons::IconId::all` lists the
+embedded names, and the `icons-*` screenshot scenes show them.
 
 A name outside the set is not an error: it draws an outlined, rounded box of
 the icon's size in the icon's color, so the mistake is visible. Icons are
@@ -452,7 +456,7 @@ Not yet: dragging panes elsewhere, tabs, saved layouts.
 
 `Menu::new().item(MenuItem::new("Save").action("app.save"))
 .separator().submenu("Arrange", sub)`. Items have a label, an optional icon
-(`icon("bx-copy")`, 14 px in the check-mark column; check-mark items show only
+(`icon("filled/bx-copy")`, 14 px in the check-mark column; check-mark items show only
 the check mark, and submenu entries have no icon), shortcut text
 (`shortcut(...)`, or the action's last global binding in the keymap,
 written in the app's `KeyLabels`: `Ctrl+Alt+Shift+Super+Z` in words, or on
