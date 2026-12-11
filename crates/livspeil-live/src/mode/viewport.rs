@@ -19,6 +19,7 @@ use livspeil_ui_widgets::{Button, DockView, Env, IconButton, Select};
 
 use super::canvas::{self, Framing, Look};
 use crate::Live;
+use crate::drawing::{Drawing, Windows};
 
 /// The viewport bar's height.
 pub const VIEWPORT_BAR: f32 = 36.0;
@@ -131,6 +132,10 @@ impl Setting {
 /// The bar's state and the views it shows.
 pub(super) struct ViewportBar {
     options: Model<ViewportOptions>,
+    /// How the windows are drawn while the mode is open, as last chosen
+    /// (kept between openings), and the stage's drawing it is applied to.
+    chosen: Model<Drawing>,
+    drawing: Model<Drawing>,
     /// For the options' tooltips.
     env: Env,
     look: Model<Look>,
@@ -148,6 +153,7 @@ impl ViewportBar {
         live: Model<Live>,
         look: Model<Look>,
         dock: View<DockView>,
+        drawing: Model<Drawing>,
     ) -> Self {
         let emulate = [app.new_model(Some(0_usize)), app.new_model(Some(0_usize))];
         let resolutions = std::iter::once("This screen".to_owned()).chain(
@@ -176,6 +182,8 @@ impl ViewportBar {
         }
         ViewportBar {
             options: app.new_model(ViewportOptions::default()),
+            chosen: app.new_model(Drawing::default()),
+            drawing,
             env: env.clone(),
             look,
             dock,
@@ -190,8 +198,16 @@ impl ViewportBar {
         self.options
     }
 
-    /// The mode closed: every option and lock off, the real screen back.
+    /// The mode opened: the windows drawn as last chosen.
+    pub(super) fn opened(&self, app: &mut App) {
+        let chosen = *self.chosen.read(app);
+        set_drawing(app, self.drawing, chosen);
+    }
+
+    /// The mode closed: every option and lock off, the real screen back,
+    /// the windows drawn in full (the choice is kept for the next opening).
     pub(super) fn closed(&self, app: &mut App) {
+        set_drawing(app, self.drawing, Drawing::default());
         self.options.update(app, |options, cx| {
             if *options != ViewportOptions::default() {
                 *options = ViewportOptions::default();
@@ -219,12 +235,55 @@ impl ViewportBar {
     /// a lighter pill while on; its label is the tooltip.
     fn toggle(&self, setting: Setting, on: bool, theme: &Theme) -> Element {
         let (options, live) = (self.options, self.live);
-        IconButton::new(format!("basic/{}", setting.icon()), setting.label())
-            .toggled_icon(format!("filled/{}", setting.icon()))
-            .toggle(on)
-            .tooltip(&self.env)
+        self.icon_toggle(setting.icon(), setting.label(), on)
             .on_click(move |_, cx| setting.flip(cx, options, live))
             .render(theme)
+    }
+
+    /// How windows are drawn: one of four, and labels on or off.
+    fn drawing_toggles(&self, chosen: Drawing, theme: &Theme) -> Vec<Element> {
+        let (store, shown) = (self.chosen, self.drawing);
+        let choose = move |app: &mut App, f: &dyn Fn(&mut Drawing)| {
+            let mut next = *store.read(app);
+            f(&mut next);
+            tracing::info!(drawing = ?next, "debug window drawing changed");
+            store.update(app, |d, cx| {
+                *d = next;
+                cx.notify();
+            });
+            set_drawing(app, shown, next);
+        };
+        let choose = std::rc::Rc::new(choose);
+        let mut toggles: Vec<Element> = Windows::ALL
+            .into_iter()
+            .map(|windows| {
+                let (icon, label) = match windows {
+                    Windows::Full => ("bx-window", "Windows in full"),
+                    Windows::Content => ("bx-image", "Window content only"),
+                    Windows::Outlines => ("bx-border-outer", "Window outlines"),
+                    Windows::Hidden => ("bx-eye-slash", "Windows hidden"),
+                };
+                let choose = choose.clone();
+                self.icon_toggle(icon, label, chosen.windows == windows)
+                    .on_click(move |_, cx| choose(cx, &|d| d.windows = windows))
+                    .render(theme)
+            })
+            .collect();
+        toggles.push(
+            self.icon_toggle("bx-tag", "Window labels", chosen.labels)
+                .on_click(move |_, cx| choose(cx, &|d| d.labels = !d.labels))
+                .render(theme),
+        );
+        toggles
+    }
+
+    /// An icon toggle: the outline icon off, the filled one on, its label
+    /// the tooltip.
+    fn icon_toggle(&self, icon: &str, label: &'static str, on: bool) -> IconButton {
+        IconButton::new(format!("basic/{icon}"), label)
+            .toggled_icon(format!("filled/{icon}"))
+            .toggle(on)
+            .tooltip(&self.env)
     }
 
     /// How far the canvas is zoomed, with Fit and 100%.
@@ -277,6 +336,7 @@ impl Render for ViewportBar {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let theme = cx.theme().clone();
         let options = *self.options.read(cx);
+        let chosen = *self.chosen.read(cx);
         let colors = *theme.colors();
         let divider = || div().w(1.0).h(18.0).bg(colors.edge_unfocused);
         let live = self.live.read(cx);
@@ -290,6 +350,8 @@ impl Render for ViewportBar {
             .gap(4.0)
             .px(12.0)
             .children(on.map(|(s, on)| self.toggle(s, on, &theme)))
+            .child(divider())
+            .children(self.drawing_toggles(chosen, &theme))
             .child(divider())
             .child(Element::view(&self.screen[0]))
             .child(Element::view(&self.screen[1]))
@@ -317,6 +379,16 @@ fn emulate_screen(app: &mut App, live: Model<Live>, chosen: [Model<Option<usize>
         let before = live.emulated();
         live.set_emulated(Some(emulated));
         if live.emulated() != before {
+            cx.notify();
+        }
+    });
+}
+
+/// Draw the stage's windows as `drawing` says (unchanged: no redraw).
+fn set_drawing(app: &mut App, model: Model<Drawing>, drawing: Drawing) {
+    model.update(app, |d, cx| {
+        if *d != drawing {
+            *d = drawing;
             cx.notify();
         }
     });

@@ -199,7 +199,8 @@ impl ModeView {
         modes: Modes,
         modifier: &'static str,
     ) -> Self {
-        let debug = debug::Panels::new(app, env, live, modes.clone());
+        let drawing = desktop.read(app).drawing();
+        let debug = debug::Panels::new(app, env, live, modes.clone(), drawing);
         ModeView {
             live,
             desktop,
@@ -225,6 +226,7 @@ impl ModeView {
         }
         if self.mode != Mode::Live {
             self.panels = true;
+            self.debug.opened(cx);
             // Facts at once, not a refresh period later.
             self.debug.refresh(cx, self.live, &self.modes);
         }

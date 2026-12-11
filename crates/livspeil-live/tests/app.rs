@@ -2212,6 +2212,47 @@ fn j65_the_layout_and_key_locks_hold_until_the_mode_ends() {
     assert_ne!(f.rect("Window 1"), before, "unlocked: mod+F fills");
 }
 
+/// A29 slice 7c: window drawing. Outlines draw each window's parts as
+/// rectangles and no frame; content only drops the frame; hidden draws
+/// nothing; labels name every window. The desktop's windows stay where
+/// they are. Closing the mode draws them in full again; the next opening
+/// draws them as last chosen.
+#[test]
+fn j66_window_drawing_changes_only_how_the_stage_is_drawn() {
+    let mut f = fx();
+    let before = f.rect("Window 1");
+    f.key("shift-d");
+    let choose = |f: &mut Fx, name: &str| {
+        let toggle = f.el(&format!("icon-button:{name}"));
+        f.press(toggle);
+    };
+    let has = |f: &Fx, name: &str| f.h.app.find(name).is_some();
+    assert!(has(&f, "title") && !has(&f, "outline-window"), "in full");
+    choose(&mut f, "Window outlines");
+    assert!(has(&f, "outline-window") && has(&f, "outline-title-bar"));
+    assert!(has(&f, "window-label"), "outlines are labelled");
+    assert!(!has(&f, "title"), "no frame");
+    choose(&mut f, "Window content only");
+    assert!(has(&f, "content-only") && !has(&f, "title") && !has(&f, "outline-window"));
+    choose(&mut f, "Window labels");
+    assert!(has(&f, "window-label"));
+    choose(&mut f, "Windows hidden");
+    for name in ["content-only", "title", "window-label", "outline-window"] {
+        assert!(!has(&f, name), "hidden: {name}");
+    }
+    assert_eq!(f.rect("Window 1"), before, "the desktop is unchanged");
+    choose(&mut f, "Window outlines");
+    f.key("shift-d");
+    f.h.advance(std::time::Duration::from_millis(1500));
+    assert!(
+        has(&f, "title") && !has(&f, "outline-window"),
+        "closed: in full"
+    );
+    assert!(!has(&f, "window-label"));
+    f.key("shift-d");
+    assert!(has(&f, "outline-window"), "reopened: as last chosen");
+}
+
 /// A28: the Debug mode's tabs. Only the visible tab is asked; a host's
 /// source gets its own tab; a row about a subject is selected by a click,
 /// and the selection goes when its subject does.

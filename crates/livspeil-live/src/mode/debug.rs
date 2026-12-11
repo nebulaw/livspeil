@@ -157,7 +157,13 @@ pub(super) struct Panels {
 }
 
 impl Panels {
-    pub(super) fn new(app: &mut App, env: &Env, live: Model<Live>, modes: Modes) -> Self {
+    pub(super) fn new(
+        app: &mut App,
+        env: &Env,
+        live: Model<Live>,
+        modes: Modes,
+        drawing: Model<crate::drawing::Drawing>,
+    ) -> Self {
         let state = app.new_model(DebugState::default());
         let tab = app.new_model(0_usize);
         let input = Rc::new(RefCell::new(InputLog::default()));
@@ -206,7 +212,7 @@ impl Panels {
                 cx.notify();
             });
         });
-        let bar = ViewportBar::new(app, env, live, look, dock);
+        let bar = ViewportBar::new(app, env, live, look, dock, drawing);
         let options = bar.options();
         let bar = app.new_view(bar);
         let top = app.new_view(TopPanel {
@@ -264,6 +270,12 @@ impl Panels {
     pub(super) fn record_pointer(&self, app: &App, event: &PointerEvent) {
         let under = app.hit_test(event.position).and_then(|id| app.label(id));
         self.input.borrow_mut().pointer(event, under);
+    }
+
+    /// The mode opened: the stage drawn as the bar last chose.
+    pub(super) fn opened(&self, app: &mut App) {
+        let bar = self.bar;
+        bar.update(app, |bar, cx| bar.opened(cx));
     }
 
     /// The mode closed: a freeze ends with it, and what it saw is

@@ -10,6 +10,7 @@
 //! closes or is sent away leaves as a still copy, a view too, drawn on top
 //! of its group until it has faded.
 
+use crate::drawing::{self, Drawing};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -71,6 +72,8 @@ struct Leaving {
 pub(crate) struct DesktopView {
     live: Model<Live>,
     env: Env,
+    /// How the windows are drawn (the Debug mode changes it).
+    drawing: Model<Drawing>,
     /// Space kept free at the top for the host window's own buttons.
     inset: f32,
     hover: Rc<Cell<Hover>>,
@@ -101,10 +104,16 @@ pub(crate) struct DesktopView {
 }
 
 impl DesktopView {
-    pub(crate) fn new(live: Model<Live>, env: Env, inset: f32) -> Self {
+    /// How the windows are drawn.
+    pub(crate) fn drawing(&self) -> Model<Drawing> {
+        self.drawing
+    }
+
+    pub(crate) fn new(live: Model<Live>, env: Env, inset: f32, drawing: Model<Drawing>) -> Self {
         DesktopView {
             live,
             env,
+            drawing,
             inset,
             hover: Rc::default(),
             stage: Rc::default(),
@@ -231,16 +240,20 @@ impl Render for WindowView {
                 (self.surface.rect(), content)
             }
         };
-        frame::window(
-            &self.surface,
-            rect,
-            self.focused,
-            self.copy.is_none(),
-            layers,
-            &self.shared,
-            content,
-            &theme,
-        )
+        let drawing = *self.shared.drawing.read(cx);
+        let (surface, focused, interactive) = (&self.surface, self.focused, self.copy.is_none());
+        drawing::window(drawing, surface, rect, layers, content, &theme, |content| {
+            frame::window(
+                surface,
+                rect,
+                focused,
+                interactive,
+                layers,
+                &self.shared,
+                content,
+                &theme,
+            )
+        })
     }
 }
 
@@ -395,6 +408,7 @@ impl DesktopView {
             hover: self.hover.clone(),
             target: self.target.clone(),
             stage: self.stage.clone(),
+            drawing: self.drawing,
         };
         // In a fixed order, so copies are stacked the same way every time.
         let mut candidates: Vec<SurfaceId> = candidates.into_iter().collect();
