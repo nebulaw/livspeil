@@ -1,0 +1,1190 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Menus (XDG popups) drawn over their windows, on this machine's GPU:
+//! shared memory and DMA-BUF menus over every kind of page, shadows, a
+//! pause, frame callbacks, redraws, direct scanout, the picture store's
+//! report, and a menu drawn as Firefox and GTK draw theirs, in a
+//! subsurface of the popup surface (A22). Case ids are those of
+//! `docs/desk-test-plan.md`, section N.
+
+use super::*;
+
+/// A menu (an XDG popup) opened over a window is drawn in the window's
+/// picture where the Floor placed it, on this machine's GPU.
+#[test]
+fn n95_a_menu_is_drawn_over_its_window() {
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut rig = Rig::new(
+        &fx,
+        (&instance, &adapter, &device, &queue),
+        (ROOT.0, ROOT.1),
+    );
+    let i = fx.open("menu");
+    let mut first = None;
+    for _ in 0..5 {
+        first = rig.frame(&mut fx).or(first);
+    }
+    let first = first.expect("the window's first picture");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = rig.frame(&mut fx);
+        if let Some(shown) = shown {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel != root_centre {
+                assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu never appeared in the window's picture (configured: {}, counts: {:?})",
+            fx.clients[i].client.popup_configured,
+            fx.nested.store().borrow().counts()
+        );
+    }
+}
+
+/// A menu drawn on the GPU over a window drawn on the GPU is drawn in the window's picture where the Floor placed it.
+#[test]
+fn n96_a_gpu_menu_is_drawn_over_a_gpu_window() {
+    use std::os::fd::AsFd;
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    const ARGB: u32 = 0x3432_5241;
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx_without_xwayland();
+    let mut rig = Rig::new(
+        &fx,
+        (&instance, &adapter, &device, &queue),
+        (ROOT.0, ROOT.1),
+    );
+    let i = fx.open("gpu-menu");
+    let window = WindowId(1);
+    for _ in 0..5 {
+        rig.frame(&mut fx);
+    }
+    let buffer = |size: (u32, u32)| {
+        gbm.create_buffer_object::<()>(
+            size.0,
+            size.1,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer")
+    };
+    let mut root = buffer(ROOT);
+    let mut menu = buffer(MENU);
+    fill_dmabuf(&mut root, ROOT, [0, 0, 255, 255]);
+    fill_dmabuf(&mut menu, MENU, [0, 255, 0, 255]);
+    let root_fd = root.fd().expect("root fd");
+    let qh = fx.clients[i].queue.handle();
+    let _root_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf(
+            &qh,
+            root_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            root.stride(),
+            ARGB,
+            u64::from(root.modifier()),
+        )
+        .expect("root dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.nested.store().borrow().shows_gpu(window).is_none() {
+        assert!(Instant::now() < deadline, "root was never shown");
+        rig.frame(&mut fx);
+    }
+    let menu_surface = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !fx.clients[i].client.popup_configured {
+        assert!(Instant::now() < deadline, "the menu was never configured");
+        rig.frame(&mut fx);
+    }
+    let menu_fd = menu.fd().expect("menu fd");
+    let _menu_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &menu_surface,
+            menu_fd.as_fd(),
+            MENU.0 as i32,
+            MENU.1 as i32,
+            menu.stride(),
+            ARGB,
+            u64::from(menu.modifier()),
+        )
+        .expect("menu dmabuf");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last = None;
+    loop {
+        if let Some(shown) = rig.frame(&mut fx) {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel == [0, 255, 0, 255] {
+                break;
+            }
+            last = Some(pixel);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the GPU menu never appeared (last pixel {last:?}, popup done: {}, counts: {:?})",
+            fx.clients[i].client.popup_done,
+            fx.nested.store().borrow().counts()
+        );
+    }
+    assert!(!fx.clients[i].client.popup_done, "the menu was dismissed");
+}
+
+/// A menu opened after a VT switch away and back is drawn: the pause
+/// leaves nothing behind that stops a new part.
+#[test]
+fn n97_a_menu_opened_after_a_pause_is_drawn() {
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut rig = Rig::new(
+        &fx,
+        (&instance, &adapter, &device, &queue),
+        (ROOT.0, ROOT.1),
+    );
+    let i = fx.open("menu");
+    let mut first = None;
+    for _ in 0..5 {
+        first = rig.frame(&mut fx).or(first);
+    }
+    let first = first.expect("the window's first picture");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+
+    // A VT switch away and back.
+    rig.pause();
+    fx.nested.set_paused(true);
+    for _ in 0..5 {
+        fx.step();
+    }
+    fx.nested.set_paused(false);
+    rig.resume();
+    for _ in 0..5 {
+        rig.frame(&mut fx);
+    }
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = rig.frame(&mut fx);
+        if let Some(shown) = shown {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel != root_centre {
+                assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu never appeared in the window's picture (configured: {}, counts: {:?})",
+            fx.clients[i].client.popup_configured,
+            fx.nested.store().borrow().counts()
+        );
+    }
+}
+
+/// A menu with its own shadow over a window whose shadow lies outside its
+/// geometry (as Firefox draws both) is drawn where the Floor placed it.
+#[test]
+fn n98_a_menu_with_its_own_shadow_over_a_window_with_a_shadow_is_drawn() {
+    const ROOT: (u32, u32) = (440, 276);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut rig = Rig::new(
+        &fx,
+        (&instance, &adapter, &device, &queue),
+        (ROOT.0, ROOT.1),
+    );
+    let i = fx.open("menu");
+    // As Firefox draws: the window's shadow is outside its geometry, and
+    // its menus draw their own.
+    fx.clients[i].client.set_geometry(20, 12, 440, 276);
+    fx.clients[i].client.commit_surface_state();
+    fx.clients[i].client.popup_shadow((8, 8));
+    let mut first = None;
+    for _ in 0..5 {
+        first = rig.frame(&mut fx).or(first);
+    }
+    let first = first.expect("the window's first picture");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = rig.frame(&mut fx);
+        if let Some(shown) = shown {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel != root_centre {
+                assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu never appeared in the window's picture (configured: {}, counts: {:?})",
+            fx.clients[i].client.popup_configured,
+            fx.nested.store().borrow().counts()
+        );
+    }
+}
+
+/// A menu that first commits empty with a frame callback, and draws only
+/// when it is answered (as Firefox's do), is drawn: the callback of a menu
+/// with no picture yet is answered.
+#[test]
+fn n99_a_menu_that_waits_for_a_frame_callback_is_drawn() {
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut rig = Rig::new(
+        &fx,
+        (&instance, &adapter, &device, &queue),
+        (ROOT.0, ROOT.1),
+    );
+    let i = fx.open("menu");
+    // As Firefox: the menu commits empty with a frame callback and draws
+    // only when that is answered.
+    fx.clients[i].client.popup_waits_for_frame(true);
+    let mut first = None;
+    for _ in 0..5 {
+        first = rig.frame(&mut fx).or(first);
+    }
+    let first = first.expect("the window's first picture");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = rig.frame(&mut fx);
+        if let Some(shown) = shown {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel != root_centre {
+                assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu never appeared in the window's picture (configured: {}, counts: {:?})",
+            fx.clients[i].client.popup_configured,
+            fx.nested.store().borrow().counts()
+        );
+    }
+}
+
+/// A GPU menu over a window whose page is a subsurface covering it all
+/// (as Firefox draws) is drawn above the page.
+#[test]
+fn n100_a_gpu_menu_is_drawn_over_a_window_whose_page_is_a_subsurface() {
+    use std::os::fd::AsFd;
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    const ARGB: u32 = 0x3432_5241;
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx_without_xwayland();
+    let mut rig = Rig::new(
+        &fx,
+        (&instance, &adapter, &device, &queue),
+        (ROOT.0, ROOT.1),
+    );
+    let i = fx.open("gpu-menu");
+    let window = WindowId(1);
+    for _ in 0..5 {
+        rig.frame(&mut fx);
+    }
+    let buffer = |size: (u32, u32)| {
+        gbm.create_buffer_object::<()>(
+            size.0,
+            size.1,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer")
+    };
+    let mut root = buffer(ROOT);
+    let mut menu = buffer(MENU);
+    fill_dmabuf(&mut root, ROOT, [0, 0, 255, 255]);
+    fill_dmabuf(&mut menu, MENU, [0, 255, 0, 255]);
+    let root_fd = root.fd().expect("root fd");
+    let qh = fx.clients[i].queue.handle();
+    let _root_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf(
+            &qh,
+            root_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            root.stride(),
+            ARGB,
+            u64::from(root.modifier()),
+        )
+        .expect("root dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.nested.store().borrow().shows_gpu(window).is_none() {
+        assert!(Instant::now() < deadline, "root was never shown");
+        rig.frame(&mut fx);
+    }
+    // As Firefox: the page is a subsurface covering the whole window.
+    let mut page = buffer(ROOT);
+    fill_dmabuf(&mut page, ROOT, [255, 0, 0, 255]);
+    let page_surface = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (0, 0))
+        .expect("subsurface");
+    let page_fd = page.fd().expect("page fd");
+    let _page_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &page_surface,
+            page_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            page.stride(),
+            ARGB,
+            u64::from(page.modifier()),
+        )
+        .expect("page dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(shown) = rig.frame(&mut fx)
+            && read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8) == [255, 0, 0, 255]
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the page was never drawn");
+    }
+    let menu_surface = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !fx.clients[i].client.popup_configured {
+        assert!(Instant::now() < deadline, "the menu was never configured");
+        rig.frame(&mut fx);
+    }
+    let menu_fd = menu.fd().expect("menu fd");
+    let _menu_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &menu_surface,
+            menu_fd.as_fd(),
+            MENU.0 as i32,
+            MENU.1 as i32,
+            menu.stride(),
+            ARGB,
+            u64::from(menu.modifier()),
+        )
+        .expect("menu dmabuf");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last = None;
+    loop {
+        if let Some(shown) = rig.frame(&mut fx) {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel == [0, 255, 0, 255] {
+                break;
+            }
+            last = Some(pixel);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the GPU menu never appeared (last pixel {last:?}, popup done: {}, counts: {:?})",
+            fx.clients[i].client.popup_done,
+            fx.nested.store().borrow().counts()
+        );
+    }
+    assert!(!fx.clients[i].client.popup_done, "the menu was dismissed");
+}
+
+/// A GPU menu over a window and page drawn opaque (XRGB, as Firefox's
+/// are) is drawn above the page.
+#[test]
+fn n102_a_gpu_menu_is_drawn_over_an_opaque_page() {
+    use std::os::fd::AsFd;
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    const ARGB: u32 = 0x3432_5241;
+    const XRGB: u32 = 0x3432_5258;
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx_without_xwayland();
+    let mut rig = Rig::new(
+        &fx,
+        (&instance, &adapter, &device, &queue),
+        (ROOT.0, ROOT.1),
+    );
+    let i = fx.open("gpu-menu");
+    let window = WindowId(1);
+    for _ in 0..5 {
+        rig.frame(&mut fx);
+    }
+    let buffer = |size: (u32, u32)| {
+        gbm.create_buffer_object::<()>(
+            size.0,
+            size.1,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer")
+    };
+    let mut root = buffer(ROOT);
+    let mut menu = buffer(MENU);
+    fill_dmabuf(&mut root, ROOT, [0, 0, 255, 255]);
+    fill_dmabuf(&mut menu, MENU, [0, 255, 0, 255]);
+    let root_fd = root.fd().expect("root fd");
+    let qh = fx.clients[i].queue.handle();
+    let _root_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf(
+            &qh,
+            root_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            root.stride(),
+            XRGB,
+            u64::from(root.modifier()),
+        )
+        .expect("root dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.nested.store().borrow().shows_gpu(window).is_none() {
+        assert!(Instant::now() < deadline, "root was never shown");
+        rig.frame(&mut fx);
+    }
+    // As Firefox: the page is a subsurface covering the whole window.
+    let mut page = buffer(ROOT);
+    fill_dmabuf(&mut page, ROOT, [255, 0, 0, 255]);
+    let page_surface = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (0, 0))
+        .expect("subsurface");
+    let page_fd = page.fd().expect("page fd");
+    let _page_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &page_surface,
+            page_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            page.stride(),
+            XRGB,
+            u64::from(page.modifier()),
+        )
+        .expect("page dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(shown) = rig.frame(&mut fx)
+            && read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8) == [255, 0, 0, 255]
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the page was never drawn");
+    }
+    let menu_surface = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !fx.clients[i].client.popup_configured {
+        assert!(Instant::now() < deadline, "the menu was never configured");
+        rig.frame(&mut fx);
+    }
+    let menu_fd = menu.fd().expect("menu fd");
+    let _menu_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &menu_surface,
+            menu_fd.as_fd(),
+            MENU.0 as i32,
+            MENU.1 as i32,
+            menu.stride(),
+            ARGB,
+            u64::from(menu.modifier()),
+        )
+        .expect("menu dmabuf");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last = None;
+    loop {
+        if let Some(shown) = rig.frame(&mut fx) {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel == [0, 255, 0, 255] {
+                break;
+            }
+            last = Some(pixel);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the GPU menu never appeared (last pixel {last:?}, popup done: {}, counts: {:?})",
+            fx.clients[i].client.popup_done,
+            fx.nested.store().borrow().counts()
+        );
+    }
+    assert!(!fx.clients[i].client.popup_done, "the menu was dismissed");
+}
+
+/// A menu that draws its popup surface again (new content after a first
+/// frame) shows its new content.
+#[test]
+fn n103_a_menu_drawn_again_shows_its_new_content() {
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut rig = Rig::new(
+        &fx,
+        (&instance, &adapter, &device, &queue),
+        (ROOT.0, ROOT.1),
+    );
+    let i = fx.open("menu");
+    let mut first = None;
+    for _ in 0..5 {
+        first = rig.frame(&mut fx).or(first);
+    }
+    let first = first.expect("the window's first picture");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = rig.frame(&mut fx);
+        if let Some(shown) = shown {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel != root_centre {
+                assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu never appeared in the window's picture (configured: {}, counts: {:?})",
+            fx.clients[i].client.popup_configured,
+            fx.nested.store().borrow().counts()
+        );
+    }
+    // The menu draws again after its first frame, and the picture must
+    // follow.
+    assert!(fx.clients[i].client.redraw_popup(&qh, [20, 200, 90, 255]));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last = None;
+    loop {
+        if let Some(shown) = rig.frame(&mut fx) {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel == [20, 200, 90, 255] {
+                break;
+            }
+            last = Some(pixel);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu's new content never showed (last {last:?}, counts {:?})",
+            fx.nested.store().borrow().counts()
+        );
+    }
+}
+
+/// A shared-memory menu stays over a GPU page placed inside a shared-memory
+/// root whose shadow lies outside its geometry, while the page commits
+/// every frame: the window Firefox had on the seat (December 10). Its menu
+/// draws into the popup surface itself; Firefox's own menus draw into a
+/// subsurface of it (n111).
+#[test]
+fn n105_a_menu_stays_over_a_page_inside_a_shadowed_shared_memory_root() {
+    use std::os::fd::AsFd;
+    const ROOT: (u32, u32) = (440, 276);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    const ARGB: u32 = 0x3432_5241;
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx_without_xwayland();
+    let mut rig = Rig::new(
+        &fx,
+        (&instance, &adapter, &device, &queue),
+        (ROOT.0, ROOT.1),
+    );
+    let i = fx.open("gpu-menu");
+    // As Firefox: the root is shared memory with its shadow outside its
+    // geometry (set before its first picture), and the page a GPU
+    // subsurface inside that geometry.
+    fx.clients[i].client.set_geometry(20, 12, ROOT.0, ROOT.1);
+    fx.clients[i].client.commit_surface_state();
+    for _ in 0..5 {
+        rig.frame(&mut fx);
+    }
+    let buffer = |size: (u32, u32)| {
+        gbm.create_buffer_object::<()>(
+            size.0,
+            size.1,
+            gbm::Format::Argb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer")
+    };
+    let qh = fx.clients[i].queue.handle();
+    // As Firefox: the page is a subsurface covering the whole window.
+    let mut page = buffer(ROOT);
+    fill_dmabuf(&mut page, ROOT, [255, 0, 0, 255]);
+    let page_surface = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (20, 12))
+        .expect("subsurface");
+    let page_fd = page.fd().expect("page fd");
+    let _page_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_to(
+            &qh,
+            &page_surface,
+            page_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            page.stride(),
+            ARGB,
+            u64::from(page.modifier()),
+        )
+        .expect("page dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut seen = None;
+    loop {
+        if let Some(shown) = rig.frame(&mut fx) {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8);
+            if pixel == [255, 0, 0, 255] {
+                break;
+            }
+            seen = Some(pixel);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the page was never drawn (pixel {seen:?}, counts {:?})",
+            fx.nested.store().borrow().counts()
+        );
+    }
+    let _menu_surface = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last = None;
+    loop {
+        if let Some(shown) = rig.frame(&mut fx) {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel == [180, 120, 40, 255] {
+                break;
+            }
+            last = Some(pixel);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the GPU menu never appeared (last pixel {last:?}, popup done: {}, counts: {:?})",
+            fx.clients[i].client.popup_done,
+            fx.nested.store().borrow().counts()
+        );
+    }
+    assert!(!fx.clients[i].client.popup_done, "the menu was dismissed");
+    // As Firefox: the page commits every frame while the menu, unchanged,
+    // is kept. The menu must stay in every picture.
+    for step in 0..20 {
+        let _again = fx.clients[i]
+            .client
+            .attach_dmabuf_to(
+                &qh,
+                &page_surface,
+                page_fd.as_fd(),
+                ROOT.0 as i32,
+                ROOT.1 as i32,
+                page.stride(),
+                ARGB,
+                u64::from(page.modifier()),
+            )
+            .expect("page dmabuf");
+        let before = fx.nested.store().borrow().counts().gpu_compositions;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let shown = loop {
+            let shown = rig.frame(&mut fx);
+            if fx.nested.store().borrow().counts().gpu_compositions > before {
+                break shown.expect("a composed picture");
+            }
+            assert!(
+                Instant::now() < deadline,
+                "step {step}: the page was not composed"
+            );
+        };
+        let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+        assert_eq!(
+            pixel,
+            [180, 120, 40, 255],
+            "step {step}: the menu left the picture while the page drew (counts {:?})",
+            fx.nested.store().borrow().counts()
+        );
+    }
+}
+
+/// R06: a full-screen-sized window shown straight from its buffer (direct
+/// scanout) leaves scanout the moment a menu opens over it, is composed with
+/// the menu, and may return to scanout once the menu is gone.
+#[test]
+fn n108_a_menu_over_a_directly_shown_window_ends_direct_scanout_until_it_closes() {
+    use std::os::fd::AsFd;
+    const XRGB: u32 = 0x3432_5258;
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (120, 80);
+    const MENU_OFFSET: (i32, i32) = (60, 50);
+    let Some((instance, adapter, device, queue, render_node_dev)) = gpu() else {
+        return;
+    };
+    let Some(node) = render_node(render_node_dev) else {
+        eprintln!("SKIPPING: no render node");
+        return;
+    };
+    let Ok(gbm) = gbm::Device::new(node) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx_without_xwayland();
+    let mut rig = Rig::new(
+        &fx,
+        (&instance, &adapter, &device, &queue),
+        (ROOT.0, ROOT.1),
+    );
+    let i = fx.open("scanout-menu");
+    let window = WindowId(1);
+    let surface = livspeil_ui_core::SurfaceId(1);
+    for _ in 0..5 {
+        rig.frame(&mut fx);
+    }
+    let mut root = gbm
+        .create_buffer_object::<()>(
+            ROOT.0,
+            ROOT.1,
+            gbm::Format::Xrgb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer");
+    fill_dmabuf(&mut root, ROOT, [0, 0, 255, 255]);
+    let root_fd = root.fd().expect("root fd");
+    let qh = fx.clients[i].queue.handle();
+    let _root_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_with_frame(
+            &qh,
+            root_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            root.stride(),
+            XRGB,
+            u64::from(root.modifier()),
+        )
+        .expect("root dmabuf");
+    let store = fx.nested.store();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while store.borrow().gpu_waiting(window).is_none() {
+        assert!(Instant::now() < deadline, "the root never waited");
+        fx.step();
+    }
+    assert!(
+        rig.scanout(surface, ROOT).is_some(),
+        "an opaque window-sized buffer is shown directly"
+    );
+    // A menu opens over it.
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut seen = None;
+    let mut direct_frames = 0;
+    loop {
+        // As the session host: a frame is shown directly when it may be,
+        // and composed otherwise. Direct frames are allowed only until the
+        // menu's frame arrives; after that the menu must be composed.
+        if rig.scanout(surface, ROOT).is_some() {
+            direct_frames += 1;
+            fx.step();
+            assert!(
+                Instant::now() < deadline,
+                "the window stayed in direct scanout with a menu open ({direct_frames} direct frames, counts {:?})",
+                store.borrow().counts()
+            );
+            continue;
+        }
+        if let Some(shown) = rig.frame(&mut fx) {
+            let menu = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if menu == [180, 120, 40, 255] {
+                assert_eq!(
+                    read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8),
+                    [0, 0, 255, 255],
+                    "the window under the menu"
+                );
+                break;
+            }
+            seen = Some(menu);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu was never composed over the window (last {seen:?}, counts {:?})",
+            store.borrow().counts()
+        );
+    }
+    // The menu closes; the next buffer may be shown directly again.
+    fx.clients[i].client.destroy_popup();
+    for _ in 0..5 {
+        rig.frame(&mut fx);
+    }
+    let mut again = gbm
+        .create_buffer_object::<()>(
+            ROOT.0,
+            ROOT.1,
+            gbm::Format::Xrgb8888,
+            gbm::BufferObjectFlags::LINEAR,
+        )
+        .expect("gbm buffer");
+    fill_dmabuf(&mut again, ROOT, [0, 255, 0, 255]);
+    let again_fd = again.fd().expect("fd");
+    let _again_buffer = fx.clients[i]
+        .client
+        .attach_dmabuf_with_frame(
+            &qh,
+            again_fd.as_fd(),
+            ROOT.0 as i32,
+            ROOT.1 as i32,
+            again.stride(),
+            XRGB,
+            u64::from(again.modifier()),
+        )
+        .expect("dmabuf");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while store.borrow().gpu_waiting(window).is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "after the menu closed, the next buffer never waited as a single surface (counts {:?})",
+            store.borrow().counts()
+        );
+        fx.step();
+    }
+    assert!(
+        rig.scanout(surface, ROOT).is_some(),
+        "with the menu gone the window is shown directly again"
+    );
+}
+
+/// A28c: the picture store's inspection reports a window with a menu: the
+/// window's desktop surface and both parts, the menu where it is.
+#[test]
+fn n109_the_picture_store_reports_a_windows_parts_with_its_menu() {
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut rig = Rig::new(
+        &fx,
+        (&instance, &adapter, &device, &queue),
+        (ROOT.0, ROOT.1),
+    );
+    let i = fx.open("menu");
+    let mut first = None;
+    for _ in 0..5 {
+        first = rig.frame(&mut fx).or(first);
+    }
+    let first = first.expect("the window's first picture");
+    let centre = (
+        MENU_OFFSET.0 as u32 + MENU.0 / 2,
+        MENU_OFFSET.1 as u32 + MENU.1 / 2,
+    );
+    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = rig.frame(&mut fx);
+        if let Some(shown) = shown {
+            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            if pixel != root_centre {
+                assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the menu never appeared in the window's picture (configured: {}, counts: {:?})",
+            fx.clients[i].client.popup_configured,
+            fx.nested.store().borrow().counts()
+        );
+    }
+    // The Debug mode's Pictures inspection: asked, the renderer answers
+    // at its next frame. It names the window's desktop surface and its two
+    // composed parts, the menu where it was placed.
+    let report = livspeil_live::nested::PicturesReport::new(fx.nested.store());
+    let _ = livspeil_inspect::Inspection::of(&report);
+    rig.begin_frame();
+    let inspection = livspeil_inspect::Inspection::of(&report);
+    let rows = inspection.rows();
+    let window = rows
+        .iter()
+        .find(|r| r.label == "window 1")
+        .unwrap_or_else(|| panic!("the window is reported: {rows:#?}"));
+    let Some(livspeil_inspect::Subject::Window(_)) = window.subject else {
+        panic!("the window row is about its desktop surface: {window:?}");
+    };
+    let parts = rows
+        .iter()
+        .find(|r| r.label == "composed parts")
+        .unwrap_or_else(|| panic!("its composed parts are reported: {rows:#?}"));
+    assert_eq!(parts.value, "2", "root and menu");
+    assert!(
+        rows.iter().any(|r| r.label.starts_with("part ")
+            && r.value.starts_with("at 30,20, crop 0,0 80x40")
+            && matches!(r.subject, Some(livspeil_inspect::Subject::Part { .. }))),
+        "the menu's part at its place: {rows:#?}"
+    );
+    // The Debug mode outlines a selected part where the window shows it.
+    use livspeil_live::mode::Locate;
+    let menu = rows
+        .iter()
+        .find_map(|r| match r.subject {
+            Some(livspeil_inspect::Subject::Part { window, part })
+                if part != 0 && r.value.starts_with("at 30,20") =>
+            {
+                Some(livspeil_inspect::Subject::Part { window, part })
+            }
+            _ => None,
+        })
+        .expect("the menu's subject");
+    let located = report.locate(menu).expect("the menu is located");
+    assert_eq!(
+        located.within,
+        Some(livspeil_desk::Rect::new(30.0, 20.0, 80.0, 40.0)),
+        "in the window's content, where the Floor placed it"
+    );
+}
+
+/// A22, from the owner's seat: Firefox's menus were clickable but never
+/// drawn. GTK and Firefox draw a menu's content in a subsurface of the
+/// popup surface, and the Floor took a popup for one surface: a commit to
+/// its subsurface found no window and its buffer went back unshown, and
+/// the window's frame carried the popup's own (transparent) surface only.
+/// A popup is a surface tree, like a window: its desynchronized
+/// subsurfaces show on their own commits, its synchronized ones with the
+/// popup's.
+#[test]
+fn n111_a_menu_drawn_in_a_subsurface_of_its_popup_is_drawn() {
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut rig = Rig::new(
+        &fx,
+        (&instance, &adapter, &device, &queue),
+        (ROOT.0, ROOT.1),
+    );
+    let i = fx.open("menu");
+    let at = |x: u32, y: u32| (MENU_OFFSET.0 as u32 + x, MENU_OFFSET.1 as u32 + y);
+    // Wait until the window's picture shows `bgra` at `pixel`.
+    let wait_for =
+        |fx: &mut Fx, rig: &mut Rig<'_>, pixel: (u32, u32), bgra: [u8; 4], what: &str| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut last = None;
+            loop {
+                if let Some(shown) = rig.frame(fx) {
+                    let seen =
+                        read_surface_pixel(&device, &queue, &shown.view, ROOT, pixel.0, pixel.1);
+                    if seen == bgra {
+                        return;
+                    }
+                    last = Some(seen);
+                }
+                assert!(Instant::now() < deadline, "{what}: last seen {last:?}");
+            }
+        };
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let menu = [180, 120, 40, 255];
+    wait_for(&mut fx, &mut rig, at(10, 10), menu, "the popup surface");
+
+    // The content, in a desynchronized subsurface of the popup.
+    let popup = fx.clients[i]
+        .client
+        .popup_surface()
+        .expect("the popup's surface");
+    let content = fx.clients[i]
+        .client
+        .create_subsurface_of(&qh, &popup, (0, 0))
+        .expect("a subsurface of the popup");
+    fx.clients[i]
+        .client
+        .draw_subsurface(&content, &qh, (40, 40), 200);
+    wait_for(
+        &mut fx,
+        &mut rig,
+        at(10, 10),
+        [200, 200, 200, 255],
+        "the menu's content",
+    );
+    // The popup is still drawn where the subsurface is not.
+    wait_for(&mut fx, &mut rig, at(60, 10), menu, "the popup beside it");
+
+    // A synchronized one shows when the popup commits.
+    let sync = fx.clients[i]
+        .client
+        .create_synchronized_subsurface_of(&qh, &popup, (40, 0))
+        .expect("a synchronized subsurface of the popup");
+    fx.clients[i]
+        .client
+        .draw_subsurface(&sync, &qh, (40, 40), 90);
+    assert!(
+        fx.clients[i].client.redraw_popup(&qh, menu),
+        "the popup commits"
+    );
+    wait_for(
+        &mut fx,
+        &mut rig,
+        at(60, 10),
+        [90, 90, 90, 255],
+        "the synchronized content",
+    );
+}
