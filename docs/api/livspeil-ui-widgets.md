@@ -303,6 +303,8 @@ impl IconButton {
     pub fn filled(mut self) -> Self;
     /// A toggle button in state `on`.
     pub fn toggle(mut self, on: bool) -> Self;
+    /// The icon shown while the toggle is on (by default the same icon).
+    pub fn toggled_icon(mut self, name: impl Into<SharedString>) -> Self;
     /// Icon size (the button grows with it).
     pub fn size(mut self, size: IconSize) -> Self;
     /// Show the label as a [`Tooltip`] (needs [`Env::root`]).

@@ -658,7 +658,8 @@ fn t42_the_border_goes_over_an_apps_content() {
 }
 
 /// A27 and A28: the Debug mode, the desktop shrunk to the bottom-left with
-/// the top panel over it and the side panel's Desktop report beside it.
+/// the top panel over it and the side panel's Desktop report beside it;
+/// then a window selected and the viewport bar's Pick on (A29 slice 7).
 #[test]
 fn a28_debug_mode() {
     let mut f = fx(1280.0, 800.0, 0.0, |live| {
@@ -680,5 +681,11 @@ fn a28_debug_mode() {
     f.h.click(c.x, c.y);
     f.h.advance(Duration::from_millis(500));
     assert!(f.h.app.find("debug-selection").is_some());
+    // And Pick on: its filled icon on the lighter pill.
+    let pick = f.h.app.find("icon-button:Pick").unwrap();
+    let c = f.h.app.visual_bounds(pick).unwrap().center();
+    f.h.click(c.x, c.y);
+    f.h.advance(Duration::from_millis(500));
+    assert!(f.h.app.find("icon:filled/bx-cursor-click").is_some());
     f.golden("debug-mode-selected");
 }

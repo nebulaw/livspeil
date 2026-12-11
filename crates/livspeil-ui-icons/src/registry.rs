@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The embedded icon set, by name: Boxicons (`bx-`) and Livspeil's own
-//! (`lv-`).
+//! The embedded icon set, by name: Boxicons (`bx-`, the 3.0.8 filled
+//! set), the Boxicons core set by style (`basic/bx-`, `filled/bx-`;
+//! `assets/icons/boxicons-core` holds all of it, only the names here are
+//! embedded) and Livspeil's own (`lv-`). Names stay sorted: `basic/` sorts
+//! before `bx-`, `filled/` after it.
 
 macro_rules! icons {
     ($($dir:literal: [$($name:literal),* $(,)?]),* $(,)?) => {
@@ -15,6 +18,8 @@ macro_rules! icons {
 }
 
 icons![
+    // Toggles show the outline while off and the filled icon while on.
+    "boxicons-core": ["basic/bx-cursor-click", "basic/bx-lock", "basic/bx-pin"],
     "boxicons": [
         "bx-bar-chart-big",
         "bx-bell",
@@ -66,6 +71,7 @@ icons![
         "bx-ticket-star",
         "bx-unlink",
     ],
+    "boxicons-core": ["filled/bx-cursor-click", "filled/bx-lock", "filled/bx-pin"],
     // Live's pointer on the seat: the edge drawn dark, the arrow light
     // inside it.
     "livspeil": ["lv-pointer", "lv-pointer-edge"],

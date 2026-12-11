@@ -73,11 +73,15 @@ pub enum IconButtonStyle {
 /// text.
 ///
 /// Styles ([`IconButtonStyle`]): plain (default), filled, and toggle
-/// (`toggled(bool)`; the caller owns the state and flips it in
-/// `on_click`).
+/// (`toggle(bool)`; the caller owns the state and flips it in
+/// `on_click`). A toggle can show another icon while on
+/// ([`IconButton::toggled_icon`]): the Boxicons convention is the outline
+/// (`basic/`) off and the filled one on.
 #[derive(Clone)]
 pub struct IconButton {
     icon: SharedString,
+    /// The icon while toggled on, if it differs.
+    toggled_icon: Option<SharedString>,
     /// Drawn as text in place of the icon.
     character: Option<&'static str>,
     label: SharedString,
@@ -109,6 +113,7 @@ impl IconButton {
     pub fn new(name: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
         IconButton {
             icon: name.into(),
+            toggled_icon: None,
             character: None,
             label: label.into(),
             variant: ButtonVariant::Ghost,
@@ -158,6 +163,13 @@ impl IconButton {
     pub fn toggle(mut self, on: bool) -> Self {
         self.style = IconButtonStyle::Toggle;
         self.toggled = on;
+        self
+    }
+
+    /// The icon shown while the toggle is on (by default the same icon).
+    #[must_use]
+    pub fn toggled_icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.toggled_icon = Some(name.into());
         self
     }
 
@@ -244,9 +256,13 @@ impl IconButton {
                 fg = theme.accent();
             }
         }
+        let shown = match self.toggled_icon {
+            Some(on) if self.style == IconButtonStyle::Toggle && self.toggled => on,
+            _ => self.icon,
+        };
         let content = match self.character {
             Some(c) => text(c).font_size(glyph + 2.0),
-            None => icon(self.icon.clone()).size(glyph, glyph),
+            None => icon(shown.clone()).size(glyph, glyph),
         };
         el = el
             .name(format!("icon-button:{}", self.label))
@@ -259,7 +275,7 @@ impl IconButton {
             .transition(MotionClass::Micro)
             .child(
                 content
-                    .name(format!("icon:{}", self.icon))
+                    .name(format!("icon:{shown}"))
                     .text_color(fg)
                     .hit_test(false),
             );

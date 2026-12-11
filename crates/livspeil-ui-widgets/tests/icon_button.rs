@@ -52,7 +52,8 @@ fn toggle_reports_state_and_flips_on_click_and_keyboard() {
             let theme = cx.theme().clone();
             let v = *m.read(cx);
             div().p(8.0).child(
-                IconButton::new("bx-lock", "Lock")
+                IconButton::new("basic/bx-lock", "Lock")
+                    .toggled_icon("filled/bx-lock")
                     .toggle(v)
                     .on_click(move |_, cx| {
                         m.update(cx, |x, cx| {
@@ -75,6 +76,10 @@ fn toggle_reports_state_and_flips_on_click_and_keyboard() {
             .and_then(|s| s.get_checked())
     };
     assert_eq!(state(&h), Some(Toggled::Off));
+    assert!(
+        h.app.find("icon:basic/bx-lock").is_some(),
+        "the outline off"
+    );
     let p = center(&h, "icon-button:Lock");
     h.click(p.x, p.y);
     h.run_until_idle(200);
@@ -84,6 +89,11 @@ fn toggle_reports_state_and_flips_on_click_and_keyboard() {
         h.app.background(b).unwrap().alpha > off_bg.alpha,
         "the pill appears when on"
     );
+    assert!(
+        h.app.find("icon:filled/bx-lock").is_some(),
+        "the filled icon on"
+    );
+    assert!(h.app.find("icon:basic/bx-lock").is_none());
     h.key("tab");
     assert_eq!(h.app.focused(), Some(b));
     h.key("space");
