@@ -116,6 +116,7 @@ only re-recorded counts, hashes or evidence in docs.
 | A26 | Done (December 11) | The forensic debugger added after the December 10 hand-off (`de73197` to `579c4b2`, about 5,200 lines: `debug.rs` 2,276, `debug_view.rs` 1,490, hooks in `pictures`, `session_host`, `live`, `view`, `keys`, and `ui-core::App::ui_inspection`) did not fit Livspeil's vision (owner, December 11). It was a second evidence model beside the session log and `Counts`; it did per-frame work while closed (`note_part_evidence` built a `Vec` per window per frame, `publish_scene_evidence` a `HashMap` per draw) although its entry said it did none; `debug.rs` was past the 1,500-line limit; and it did not find A22's cause. | Removed in one commit (all eleven debugger commits reverted; the board kept its current text). Kept: the composition tests N95 to N108 and the debug-level part and picture trace in the session log. The replacement is A27. |
 | A27 | P1 · Prototype (seat look and feel pending) | Owner's direction (December 11): the debugger is a mode, like Live, not a layer drawn over it. Entering it does not stack a second surface: the desktop itself shrinks (like an overview opening) and the debugger's panels take the space freed on the top and right. The same mode transition is the one Dream Mode will use later. | Plan first (`livspeil:plan`): the mode model shared by Live, Debug and later Dream (who owns the desktop's scene, how the shrunken desktop keeps live input and pictures), the transition, what the panels show (only facts Live already owns: `Counts`, window and part state, the session log's events), its cost when closed (none) and when open, then a prototype. Prototype (December 11): `mode.rs` (`Mode`, `stage`, `ModeView`, `HostFacts`), mod+Shift+D, the top panel (output, workspace, window count) and the side panel (windows; the picture store's counters in nested and session Live), `Transition::Settled` in ui-core. Found and fixed on the way: title-bar and resize drags used screen distances, so a window under any desktop transform did not follow the pointer; they now map through the desktop element (`DesktopDrag`). Tests: j54, j55, `stage` unit tests, the settled-spring test. |
 | A28 | P0 · Built (slices a to j); seat verification and the follow-ups below | Owner's rule: build Livspeil's debugging tool completely now, a full suite, so every part of the codebase can be investigated with it step by step as work continues, instead of adding ad hoc traces per bug. | The Debug mode (A27) is its home. Plan it (`livspeil:plan`, research how existing inspectors and compositor debug tools do it, judge, fit) as one evidence model with an inspector per subsystem: Floor protocol objects (clients, surfaces, roles, buffers, popups, grabs, sync points), Live's pictures (each window's parts, sources, crops, textures, what was composed and why), the scene and damage (what is drawn where, what changed), input (where the pointer and keys went and who took them), Desk policy (layout, rules, places), output and timing (frames, presentation, scanout), the session log (structured events, filterable), and later the kernel graph and Dream. Rules: zero cost while closed; bounded memory; facts are read from their owners on demand, never kept as a second copy; selecting a window highlights it on the shrunk desktop; snapshots can be frozen and saved for a bug report. Slices a and b (December 11): the `livspeil-inspect` crate (headless, no dependencies: `Inspection`, `Row`, `Subject`, `Inspect`, `Inspector`; bounded rows, depth and text, client text escaped), Desk's inspector (output, area, focus, places, each workspace and its windows), and the Debug panel drawing any inspection (Desk's and the host's picture counters). Slice c: the renderer answers the Debug mode's ask at its next frame (`PicturesReport`, one flag read per frame): each window's desktop surface, generation, size, tree or single surface, waiting frame and each composed part's place, crop, logical size and source; `Pictures` keeps each window's last composed parts (allocation reused), which replaces the debug-only part trace's state. Test N109. Slice d: `ToFloor::Inspect` / `FromFloor::Inspection`; the Floor answers on its thread with the output, seat (focus, pointer, popup grab, constraint, drag), memory held per client, buffers in flight, XWayland, and each window's shell, client, configure handshake, content ledger per part and popups. Live's `FloorReport` keeps one ask in flight and shows the latest answer; `Modes::add` takes titled sources (Pictures, Floor). Subjects split into `Surface` (Desk) and `Window` (the Floor's id). Test N110. The rest of slice a: the side panel is tabbed (Desktop, then each host source; `Tabs` bound to a model) and scrolls; only the visible tab is asked, and the panels re-render only when its answer changed; a row about a subject is selected by a click and the selection goes when the tab changes or the subject leaves the answer; a silent Floor is marked "no answer" after a second; pressing the panels leaves keyboard focus with the desktop (it had stranded focus on the widget root, cutting off every desktop key, shift-d included); the shrunk desktop has rounded corners and a hairline edge. Tests j56, `floor_report` and `mode::debug` units, golden `debug-mode`. Not yet: rows are not virtualized (up to 2,048 elements, rebuilt only on change), no keyboard navigation in the panels. Slice e, first part: the selected subject is outlined on the shrunk desktop in the focus-ring colour, under the desktop's transform and out of the pointer's way: a desk surface by its frame (its corners from `frame::frame_radius`), a Floor window or part through the host's `Locate` (the pictures know each window's desk surface and each part's place in its content, from `live::content_rect`, the rule configures already used). The composed-parts record moved from the renderer to the store and is written for the CPU path too (it was GPU only), which removed the inspector's fallback to `frame_layouts`. Tests j57, N109 (the menu part located), golden `debug-mode-selected`. Slice h: `log_ring`, a tracing layer beside the session log's writer (each with its own filter now) keeps the last 512 events from every thread, the Floor's included: INFO and above always, DEBUG from Livspeil's crates only while the Debug mode is open (`Modes::on_debug`; its filter is asked per event, never cached), each line cut to 400 characters; the Log tab shows them newest first with UTC time, level and module. With it A22's part and picture trace reads on the seat without restarting at debug level. Tests: `log_ring` units, j54 (the hook). Next: the damage overlay and the switches together (j: the host draws the overlay after damage is computed and adds the last overlay to the next damage), input (f), timing (g). Slice i: Freeze (top panel) stops the refresh of the visible report until Resume or the mode closes; Save writes every report (the visible one as shown when frozen) and the recent log in full to `$XDG_STATE_HOME/livspeil/debug/<UUIDv7>.toml`, whole or not at all (`state_file::write_atomically`), off the UI thread, keeping the newest 50 saves and leaving other files alone; `mode::save::load` reads one back with a typed error. Tests: `mode::save` units (round trip, pruning, a non-save refused), j58 (freeze), goldens `debug-mode*` (the buttons). Not yet: a viewer for saves in the panel. Slice f: a built-in Input tab after Desktop: the pointer and its hold, the element keys go to, the focus ring, Desk's focused window, and the last 32 key, button and scroll events seen by the mode's root on their way down while the panels are up (moves counted; forgotten when the mode closes). Typing stays private: a character or Space without a modifier other than Shift is recorded as "a character". The refresh and Save share one rule for a tab's report (`debug::ask`). Tests: `mode::input` unit, j59 (a click and a hidden character), goldens `debug-mode*` (the tab). Slice g: on the seat a Timing tab reads the frame and presentation facts the session host keeps (and logs at exit): frames drawn, refresh interval, direct scanout, variable refresh, the frame in flight, vblanks shown and missed, the presentation ledger, input-to-present percentiles; answered at the host's next frame through `mode::HostReport`, the one asked-and-answered slot, which the Pictures report now uses too (the store's two ad hoc fields went). `session_host.rs` (1,742 lines) became `session_host/` with `timing.rs` beside it. Tests: `HostReport` and `session_host::timing` units. Slice j: `mode::Switches`: a host offers the switches it implements and the panel shows those as toggles; each change is logged and every switch turns off when the mode closes. Live offers Slow motion (the app's motion speed at a fifth, given back unless the motion configuration changed meanwhile); the seat offers No scanout (always compose; variable refresh still follows what covers the screen) and Show damage (each frame's damage tinted neutral on top, from the desktop's own scene so it never feeds itself; last frame's tint is in the next damage, which also erases it when off; the quads are appended and truncated like the HUD's, nothing copied; `session_host/overlay.rs`). Tests: `switches` and `overlay` units, j60, goldens `debug-mode*`. Follow-ups: opaque-region overlay, a viewer for saves, keyboard navigation and virtualized rows in the panels, Debug's extents (D95 question 2). Not verified on the seat: every tab's content, the switches' effect on a real screen, legibility. |
+| A29 | P1 · In progress (slice 1) | Owner (December 12): in the Debug mode the uniform shrink of the stage left a band at the top as tall as the screen's shape made it, wasted space; the owner wants the desktop on a canvas instead, zoomed and panned freely, an emulated screen of any resolution, resizable panels, and a bottom panel for the tools that show time. | The design and slices are in "A29 plan" below; D95 question 2 is answered by it (`specs/livspeil-desktop-layers-spec-v0.md`, section 3a). |
 
 ### Work order
 
@@ -378,6 +379,91 @@ protocol open to any client.
    Timing; (h) Log ring; (i) freeze and save; (j) switches.
 9. **Not verified.** Everything the seat shows: legibility, the overlays'
    alignment on a real output, and the cost on the real GPU.
+
+### A29 plan: the Debug canvas (December 12)
+
+The owner's direction: the Debug mode is a canvas. The window manager's
+stack is a frame on it, zoomed and panned freely; the screen the desktop
+lays out for can be any resolution; the panels are docked and resizable;
+a bottom panel holds the tools that show time. Ideas taken: browser
+developer tools' device mode (a screen of any size and scale, apart from
+the real one), Figma's artboards (a frame on an infinite canvas, zoom
+about the pointer, fit and 100%), Dream's own `Canvas` and `DockView`.
+Rejected: scaling the stage by one factor fixed to the screen's shape
+(A27's prototype: it frees height in proportion to width, which left a
+band of about 213 px on 2560x1440 for a 56 px header), and resizing the
+real windows to make room (a mode is transient; D95 keeps resize for
+docked bars).
+
+1. **Invariant.** Three things are independent and each has one owner:
+   the *emulated screen* (size and scale the Desk lays out for and the
+   apps are told; owned by the Stage, the real output until changed),
+   the *view* (pan and zoom: how the frame is looked at; owned by the
+   Debug mode, never told to an app, never makes an app redraw) and the
+   *panels* (docked, sized by the person; owned by the dock). The frame
+   shows the truth: the Scene and every layer as they would be on a
+   screen of the emulated size. Outside the frame the Scene continues,
+   dimmed, as context (slice 6). Leaving the mode undoes the emulated
+   screen and the view; the panels keep their sizes.
+2. **Design.** The panels are `livspeil-ui-widgets::DockView` (splitters,
+   minimums, collapse, double-press reset) under a fixed header across
+   the top: the inspector on the right, the timeline at the bottom
+   (between the left and right panels, so under the canvas only). The
+   dock's centre is the canvas. The view is `Framing::{Fit, Free(Canvas)}`
+   with `livspeil-ui-layout::Canvas`: Fit follows the centre (splitter
+   drags, screen changes) with a margin; any zoom or pan makes it Free.
+   The stage element keeps its place in the tree (so the open and close
+   animate) and gets the canvas's scale and translation; it is clipped to
+   the canvas while the panels show, through a wrapper that keeps screen
+   coordinates so the close never jumps. Input reaches the desktop
+   through the same transform as today. The emulated screen (slice 3) is
+   the Stage's own size apart from the output: a pretend output given to
+   the Desk (the hotplug path: tiled windows re-tile, floating ones are
+   kept inside) and to the Floor (`wl_output` mode and scale, fractional
+   scale), never a second layout path.
+3. **Controls.** Mod is the desktop's modifier (Alt in a window, Super on
+   the seat). Mod+scroll anywhere on the canvas zooms about the pointer;
+   scroll or drag on the canvas outside the frame pans; mod+0 fits,
+   mod+minus and mod+equal zoom out and in; the header shows the zoom
+   with Fit and 100% buttons. Inside the frame, without mod, the pointer
+   and keys belong to the desktop and its apps. Above 100% window
+   pictures are sampled by nearest pixel (slice 6) to inspect real pixels.
+4. **Adversarial.** Zoom is clamped (10% to 800%); a pan keeps at least
+   48 px of the frame in the canvas, so it cannot be lost; emulated sizes
+   are clamped (320 to 7680 px a side) and the scale is one of the
+   supported steps; a custom size applies when the drag ends, not per
+   step (no resize storm). A slow app keeps its old size until it
+   answers; the Floor tab shows windows owing a configure. Direct
+   scanout stays off while the mode is open.
+5. **Cost.** Closed: three wrapper elements and no handlers. Open: the
+   stage is drawn through one transform as before; the view never makes
+   an app redraw; an emulated 4K screen costs the apps' larger buffers
+   (shown in the Pictures tab).
+6. **Future.** Dream Mode is the second canvas mode on the same pieces;
+   more screens (multi-output) become more frames on the canvas.
+7. **Removal.** `stage()`'s fixed shrink, `DEBUG_SIDE`, `MIN_SCALE` and
+   the bottom-left anchoring; the edge panels' own placement (`edge()`);
+   D95 question 2.
+8. **Tests.** The framing (fit in a centre, zoom about a point, the pan
+   limit, 100%) as units; through the real tree: the frame fits the
+   canvas, a splitter drag refits it, mod+scroll zooms, a drag outside
+   the frame pans, clicks inside still reach the desktop, closing gives
+   the screen back; goldens.
+9. **Slices.** (1) the canvas view and the docked, resizable panels;
+   (2) the bottom panel's frame timeline (per frame: time against the
+   refresh budget, missed vblanks, scanout or composed, damaged share;
+   a bounded record kept only while open); (3) the emulated screen
+   (presets 1366x768, 1920x1080, 2560x1440, 3840x2160, 1080x1920,
+   1280x800; scales 1, 1.25, 1.5, 1.75, 2; custom), undone on close;
+   (4) the monitor's own modes, from the session; (5) event lanes in
+   the timeline (input, commits, configures sent and acknowledged,
+   frames shown, from the Floor's timestamps over the message channel;
+   a tick selects its window); (6) nearest-pixel sampling above 100%,
+   the Scene outside the frame and a log tail; the panels' sizes
+   remembered between sessions.
+10. **Not verified.** Everything on the seat: legibility, the feel of
+    zoom and pan on a real touchpad, apps resizing to an emulated
+    screen, the cost on the real GPU.
 
 ### A13 plan (seat run, December 10)
 

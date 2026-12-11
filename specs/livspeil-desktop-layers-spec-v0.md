@@ -110,6 +110,20 @@ or leaving a mode animates the slot extents; the Stage follows. A mode
 draws only inside its slots and, for inspector outlines and overlays, in
 an annotation layer the Desktop places over the Stage in Stage space.
 
+### 3a. The Debug mode is a canvas (December 12)
+
+Debug claims a fixed header across the top and docks its panels around a
+canvas: the inspector on the right and the timeline at the bottom, each
+resizable and collapsible. The Stage is a frame on the canvas, zoomed and
+panned freely (fit by default) and outlined; the frame shows the Scene
+and every layer as the screen would. The Stage's size may differ from
+the output's while the mode is open (an emulated screen: a preset, a
+scale, the monitor's own modes or a custom size), given to the Desk and
+the clients as a pretend output and undone when the mode closes. The
+view never reaches a client. This answers question 2: the panels are
+sized by the person, not by the Stage's shape. Plan and slices: the
+stabilization board, A29.
+
 ## 4. How the Stage fits: scale or resize
 
 When slots take space, the Stage can fit the smaller rectangle in two
@@ -122,7 +136,9 @@ ways, chosen per claim:
   clients are configured to new sizes. For persistent claims: a bar the
   person docks and keeps.
 
-Both go through the one Stage rectangle, so there is one path. When both
+Debug uses both: its canvas zoom is the scale path, and its emulated
+screen (section 3a) is the resize path, transient because the mode undoes
+it on close. Both go through the one Stage rectangle, so there is one path. When both
 kinds are present, resize claims shape the Stage's area and scale claims
 then fit that Stage into what is left.
 
@@ -156,6 +172,6 @@ then fit that Stage into what is left.
 1. Answered (December 11): a workspace is a whole layer stack and the
    Stage switches between them. Still open: where the workspace strip
    (the dots) is drawn, in the top slot or pinned in the Above layer.
-2. Debug's extents: a fixed fraction of the screen (the desktop keeps
-   90%) or fixed sizes per slot?
+2. Answered (December 12): Debug's panels are docked around a canvas
+   and sized by the person (section 3a).
 3. Do docked bars arrive in v0, or only modes?
