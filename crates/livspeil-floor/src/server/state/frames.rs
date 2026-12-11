@@ -1008,9 +1008,9 @@ pub(super) fn collect_surface_tree(
     }
 }
 
-/// Add the XDG popups owned by a toplevel to its frame snapshot. Popups are
-/// separate shell roles rather than subsurfaces, so Smithay's surface-tree
-/// traversal intentionally does not visit them.
+/// Add the XDG popups owned by a toplevel to its frame snapshot, each with
+/// its own subsurface tree. Popups are separate shell roles rather than
+/// subsurfaces, so the walk of the root's tree does not visit them.
 ///
 /// Offsets are surface origins in root-surface coordinates, like the
 /// subsurface walk's: a popup's is its visible surface origin
@@ -1020,21 +1020,31 @@ pub(super) fn collect_popups(
     parts: &HashMap<ObjectId, SurfacePartId>,
     tree: &mut Vec<(WlSurface, (i32, i32))>,
 ) {
-    let room = MAX_SURFACE_TREE_NODES.saturating_sub(tree.len());
-    let mut mapped = window
+    let mapped = window
         .popups
         .iter()
         .filter(|popup| popup.surface.alive() && popup.mapped);
-    tree.extend(mapped.by_ref().take(room).filter_map(|popup| {
-        let origin = popup_surface_origin(window, parts, popup)?;
-        let origin = checked_point_add(origin, window.content.offset)?;
-        Some((popup.surface.wl_surface().clone(), origin))
-    }));
-    if mapped.next().is_some() {
-        tracing::warn!(
-            limit = MAX_SURFACE_TREE_NODES,
-            "floor: popup snapshot truncated"
-        );
+    for popup in mapped {
+        let room = MAX_SURFACE_TREE_NODES.saturating_sub(tree.len());
+        let Some(origin) = popup_surface_origin(window, parts, popup)
+            .and_then(|origin| checked_point_add(origin, window.content.offset))
+        else {
+            continue;
+        };
+        // A popup is a surface tree: its subsurfaces (where GTK and Firefox
+        // draw a menu's content) are placed from its origin, in its painter
+        // order.
+        let mut popup_tree = Vec::new();
+        collect_surface_tree(popup.surface.wl_surface(), origin, &mut popup_tree);
+        if popup_tree.len() > room {
+            tree.extend(popup_tree.into_iter().take(room));
+            tracing::warn!(
+                limit = MAX_SURFACE_TREE_NODES,
+                "floor: popup snapshot truncated"
+            );
+            return;
+        }
+        tree.extend(popup_tree);
     }
 }
 
