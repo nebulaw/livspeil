@@ -236,26 +236,14 @@ impl ServerState {
         false
     }
 
-    /// The root surface of the window `surface` belongs to. XDG popups are
-    /// shell children, not compositor-tree children: the server's popup
-    /// registry finds their toplevel before Smithay's subsurface parent
-    /// chain is followed. A chain past the work limit is a protocol error.
+    /// The root surface of the window `surface` belongs to. A popup is a
+    /// surface tree like a window (GTK and Firefox draw a menu's content in
+    /// a subsurface of the popup surface): the subsurface parent chain is
+    /// followed to the top of the tree, and a tree topped by an XDG popup (a
+    /// shell child, not a compositor-tree child) belongs to the popup's
+    /// toplevel. A chain past the work limit is a protocol error.
     fn commit_root(&self, surface: &WlSurface) -> Option<WlSurface> {
-        let popup_root = self
-            .windows
-            .iter()
-            .find(|window| {
-                window
-                    .popups
-                    .iter()
-                    .any(|popup| popup.surface.wl_surface() == surface)
-            })
-            .and_then(|window| window.surface.clone());
-        if popup_root.is_some() {
-            return popup_root;
-        }
-        let root = root_of(surface);
-        if root.is_none() {
+        let Some(top) = root_of(surface) else {
             tracing::warn!(
                 limit = MAX_SURFACE_TREE_NODES,
                 "floor: rejecting surface request with an over-deep parent chain"
@@ -264,8 +252,19 @@ impl ServerState {
                 wl_surface::Error::InvalidSize,
                 "surface tree exceeds the compositor work limit",
             );
-        }
-        root
+            return None;
+        };
+        let popup_root = self
+            .windows
+            .iter()
+            .find(|window| {
+                window
+                    .popups
+                    .iter()
+                    .any(|popup| popup.surface.wl_surface() == &top)
+            })
+            .and_then(|window| window.surface.clone());
+        Some(popup_root.unwrap_or(top))
     }
 
     /// A commit to a surface tree that is no window (yet): its buffers go
@@ -334,6 +333,11 @@ impl ServerState {
         }
         self.set_popup_mapped(surface, true);
         self.collect_child(index, surface);
+        // Its synchronized subsurfaces apply with it (a popup's, as a
+        // window root's do).
+        for child in subtree_below(surface) {
+            self.collect_child(index, &child);
+        }
         self.pending_surface_frames.insert(self.windows[index].id);
     }
 
@@ -343,17 +347,7 @@ impl ServerState {
     fn commit_window_root(&mut self, index: usize, root: &WlSurface) {
         // Its synchronized children apply with it: the root's own subtree
         // (bounded), not every surface of every client.
-        let mut children = Vec::new();
-        if !walk_surface_tree_bounded(root, |surface| {
-            if surface != root {
-                children.push(surface.clone());
-            }
-        }) {
-            tracing::warn!(
-                limit = MAX_SURFACE_TREE_NODES,
-                "floor: synchronized subsurface walk truncated"
-            );
-        }
+        let children = subtree_below(root);
         if !children.is_empty() {
             self.pending_surface_frames.insert(self.windows[index].id);
         }
@@ -557,4 +551,21 @@ impl ServerState {
             }
         }
     }
+}
+
+/// The surfaces below `parent` in its subsurface tree (bounded), whose
+/// synchronized state applies with `parent`'s commit.
+fn subtree_below(parent: &WlSurface) -> Vec<WlSurface> {
+    let mut children = Vec::new();
+    if !walk_surface_tree_bounded(parent, |surface| {
+        if surface != parent {
+            children.push(surface.clone());
+        }
+    }) {
+        tracing::warn!(
+            limit = MAX_SURFACE_TREE_NODES,
+            "floor: synchronized subsurface walk truncated"
+        );
+    }
+    children
 }

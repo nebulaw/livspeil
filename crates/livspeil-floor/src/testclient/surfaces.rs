@@ -46,6 +46,13 @@ impl TestClient {
         self.eager = eager;
     }
 
+    /// The fixture's popup surface, to give it subsurfaces (GTK and
+    /// Firefox draw a menu's content in one).
+    #[must_use]
+    pub fn popup_surface(&self) -> Option<wl_surface::WlSurface> {
+        self.popup.as_ref().map(|popup| popup.wl_surface().clone())
+    }
+
     /// Another surface, with no role (its pictures are not shown).
     pub fn create_surface(&self, qh: &QueueHandle<TestClient>) -> wl_surface::WlSurface {
         self.compositor.create_surface(qh)

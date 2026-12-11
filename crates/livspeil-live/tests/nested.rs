@@ -4242,3 +4242,125 @@ fn n110_the_floor_reports_its_windows_over_the_message_boundary() {
         );
     }
 }
+
+/// A22, from the owner's seat: Firefox's menus were clickable but never
+/// drawn. GTK and Firefox draw a menu's content in a subsurface of the
+/// popup surface, and the Floor took a popup for one surface: a commit to
+/// its subsurface found no window and its buffer went back unshown, and
+/// the window's frame carried the popup's own (transparent) surface only.
+/// A popup is a surface tree, like a window: its desynchronized
+/// subsurfaces show on their own commits, its synchronized ones with the
+/// popup's.
+#[test]
+fn n110_a_menu_drawn_in_a_subsurface_of_its_popup_is_drawn() {
+    use livspeil_ui_host_winit::{SurfaceGpu, SurfaceRequest, SurfaceSource};
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut pictures = fx.nested.pictures();
+    pictures.attach(&SurfaceGpu {
+        instance: &instance,
+        adapter: &adapter,
+        device: &device,
+        queue: &queue,
+    });
+    let i = fx.open("menu");
+    let request = SurfaceRequest {
+        id: 1,
+        width: ROOT.0,
+        height: ROOT.1,
+    };
+    let frame = |fx: &mut Fx, pictures: &mut livspeil_live::nested::Pictures| {
+        let shown = pictures.picture(&mut fx.h.app, request);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        fx.step();
+        shown
+    };
+    let at = |x: u32, y: u32| (MENU_OFFSET.0 as u32 + x, MENU_OFFSET.1 as u32 + y);
+    // Wait until the window's picture shows `bgra` at `pixel`.
+    let wait_for = |fx: &mut Fx,
+                    pictures: &mut livspeil_live::nested::Pictures,
+                    pixel: (u32, u32),
+                    bgra: [u8; 4],
+                    what: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut last = None;
+        loop {
+            if let Some(shown) = frame(fx, pictures) {
+                let seen = read_surface_pixel(&device, &queue, &shown.view, ROOT, pixel.0, pixel.1);
+                if seen == bgra {
+                    return;
+                }
+                last = Some(seen);
+            }
+            assert!(Instant::now() < deadline, "{what}: last seen {last:?}");
+        }
+    };
+    let qh = fx.clients[i].queue.handle();
+    let _menu = fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    let menu = [180, 120, 40, 255];
+    wait_for(
+        &mut fx,
+        &mut pictures,
+        at(10, 10),
+        menu,
+        "the popup surface",
+    );
+
+    // The content, in a desynchronized subsurface of the popup.
+    let popup = fx.clients[i]
+        .client
+        .popup_surface()
+        .expect("the popup's surface");
+    let content = fx.clients[i]
+        .client
+        .create_subsurface_of(&qh, &popup, (0, 0))
+        .expect("a subsurface of the popup");
+    fx.clients[i]
+        .client
+        .draw_subsurface(&content, &qh, (40, 40), 200);
+    wait_for(
+        &mut fx,
+        &mut pictures,
+        at(10, 10),
+        [200, 200, 200, 255],
+        "the menu's content",
+    );
+    // The popup is still drawn where the subsurface is not.
+    wait_for(
+        &mut fx,
+        &mut pictures,
+        at(60, 10),
+        menu,
+        "the popup beside it",
+    );
+
+    // A synchronized one shows when the popup commits.
+    let sync = fx.clients[i]
+        .client
+        .create_synchronized_subsurface_of(&qh, &popup, (40, 0))
+        .expect("a synchronized subsurface of the popup");
+    fx.clients[i]
+        .client
+        .draw_subsurface(&sync, &qh, (40, 40), 90);
+    assert!(
+        fx.clients[i].client.redraw_popup(&qh, menu),
+        "the popup commits"
+    );
+    wait_for(
+        &mut fx,
+        &mut pictures,
+        at(60, 10),
+        [90, 90, 90, 255],
+        "the synchronized content",
+    );
+}

@@ -741,6 +741,8 @@ impl TestClient {
     pub fn redraw_popup(&mut self, qh: &QueueHandle<TestClient>, bgra: [u8; 4]) -> bool;
     /// Redraw at once on a configure when no frame is waiting for its callback, as GTK and Firefox do, instead of on the next callback.
     pub fn redraw_on_configure(&mut self, eager: bool);
+    /// The fixture's popup surface, to give it subsurfaces (GTK and Firefox draw a menu's content in one).
+    pub fn popup_surface(&self) -> Option<wl_surface::WlSurface>;
     /// Another surface, with no role (its pictures are not shown).
     pub fn create_surface(&self, qh: &QueueHandle<TestClient>) -> wl_surface::WlSurface;
     /// Create an XDG popup anchored to the window and draw a small SHM menu when its initial configure arrives.
