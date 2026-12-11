@@ -58,6 +58,8 @@ use livspeil_ui_core::{
     covering_surface,
 };
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource, wgpu};
+
+use crate::mode::{Drawn, FrameMark};
 use livspeil_ui_layout::Size;
 
 use crate::Live;
@@ -645,6 +647,8 @@ pub fn run<R: SceneRenderer>(
     let mut st = State::new(nested.sender(), Size::new(size.0, size.1), seat, session_id);
     modes.add("Timing", std::rc::Rc::new(st.timing.clone()));
     st.switches = modes.switches();
+    st.timeline = modes.timeline();
+    st.timeline.claim();
     st.switches.offer(crate::mode::Switch::NoScanout);
     st.switches.offer(crate::mode::Switch::ShowDamage);
     let mut host = Host {
@@ -842,6 +846,7 @@ impl<R: SceneRenderer> Host<R> {
             });
             self.st.timing.answer(answer);
         }
+        let began = Instant::now();
         let dt = self.st.scheduler.begin(self.start.elapsed());
         let mut frame = self.app.draw_frame(dt);
         self.st.scheduler.end(frame.needs_next_frame);
@@ -855,6 +860,7 @@ impl<R: SceneRenderer> Host<R> {
             .damage(&frame.scene, viewport, |s| pictures.changed(s));
         let show = self.st.switches.is_on(crate::mode::Switch::ShowDamage);
         let (changed, tint) = overlay::damage_with_tint(changed, &self.st.tint, show, viewport);
+        let damaged = crate::mode::damaged_share(&changed, viewport);
         self.st.tint = tint;
         self.st.history.push(changed);
         let now = self.st.frames;
@@ -865,6 +871,7 @@ impl<R: SceneRenderer> Host<R> {
             }
         }
         if self.scan_out_directly(&frame.scene, viewport) {
+            self.mark(began, dt, Drawn::Scanout, damaged);
             return Ok(());
         }
         // The tint goes on top for this frame only.
@@ -875,7 +882,33 @@ impl<R: SceneRenderer> Host<R> {
             .extend(overlay::tint_commands(&self.st.tint));
         let drawn = self.draw_damage(&frame.scene, viewport, now);
         frame.scene.commands.truncate(own);
-        drawn
+        let drawn = drawn?;
+        self.mark(
+            began,
+            dt,
+            if drawn { Drawn::Composed } else { Drawn::Kept },
+            damaged,
+        );
+        Ok(())
+    }
+
+    /// The Debug mode's timeline: this frame, begun at `began` `dt` seconds
+    /// after the last, while the mode records.
+    fn mark(&mut self, began: Instant, dt: f32, drawn: Drawn, damaged: f32) {
+        let timeline = &self.st.timeline;
+        if !timeline.recording() {
+            return;
+        }
+        let missed = self.st.vblank.missed.saturating_sub(self.st.missed_marked);
+        self.st.missed_marked = self.st.vblank.missed;
+        timeline.set_budget(self.st.scheduler.interval());
+        timeline.push(FrameMark {
+            interval: Duration::from_secs_f32(dt.max(0.0)),
+            work: Some(began.elapsed()),
+            drawn: Some(drawn),
+            damaged: Some(damaged),
+            missed: u32::try_from(missed).unwrap_or(u32::MAX),
+        });
     }
 
     /// One opaque app picture over the whole screen and nothing on it (the
@@ -948,17 +981,19 @@ impl<R: SceneRenderer> Host<R> {
     /// Draw what the free buffer missed since it was last drawn (frame
     /// `now`) into it, and queue the windows it shows for presentation
     /// feedback.
+    /// Compose the damaged part of the frame into a free buffer and submit
+    /// it; true when a frame was submitted.
     fn draw_damage(
         &mut self,
         scene: &livspeil_ui_core::Scene,
         viewport: Size,
         now: u64,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let (Some(gpu), Some(screen)) = (self.st.gpu.as_ref(), self.st.screen.as_mut()) else {
-            return Ok(());
+            return Ok(false);
         };
         let Some(buffer) = screen.free_buffer() else {
-            return Ok(());
+            return Ok(false);
         };
         let age = self
             .st
@@ -970,7 +1005,7 @@ impl<R: SceneRenderer> Host<R> {
         let damage = self.st.history.since(age, viewport);
         if damage.is_empty() {
             // Nothing visible changed: the screen keeps what it shows.
-            return Ok(());
+            return Ok(false);
         }
         let output_damage = physical_damage(&damage, self.st.scale, screen.size());
         let mut presented_windows = Vec::new();
@@ -1000,7 +1035,7 @@ impl<R: SceneRenderer> Host<R> {
         pictures.end_frame();
         let drawn = drawn_result.map_err(|e| format!("session frame failed: {e}"))?;
         let Some(buffer) = drawn else {
-            return Ok(());
+            return Ok(false);
         };
         if let Some(slot) = self.st.drawn_at.get_mut(buffer) {
             *slot = Some(now);
@@ -1014,7 +1049,7 @@ impl<R: SceneRenderer> Host<R> {
         if let Some(poller) = &self.gpu_poller {
             poller.submitted();
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -1108,6 +1143,10 @@ struct State {
     switches: crate::mode::Switches,
     /// The damage tint drawn last frame (Show damage), drawn over next.
     tint: Vec<livspeil_ui_layout::Rect>,
+    /// The Debug mode's timeline, and the missed vblanks counted by the
+    /// last mark.
+    timeline: crate::mode::Timeline,
+    missed_marked: u64,
 }
 
 impl Drop for State {
@@ -1145,6 +1184,8 @@ impl State {
             timing: crate::mode::HostReport::default(),
             switches: crate::mode::Switches::default(),
             tint: Vec::new(),
+            timeline: crate::mode::Timeline::default(),
+            missed_marked: 0,
         }
     }
 

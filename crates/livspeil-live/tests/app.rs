@@ -1869,17 +1869,21 @@ fn j54_debug_mode_puts_the_desktop_on_a_canvas_beside_its_panels_and_gives_it_ba
     let frame = f.seen(f.el("desktop"));
     let side = f.seen(f.el("debug-side"));
     let top = f.seen(f.el("debug-top"));
+    let bottom = f.seen(f.el("debug-bottom"));
     // Fit: the whole frame on the canvas, the screen's shape kept,
     // centred with the same margin on both sides of its tighter axis.
     assert!(frame.y >= top.y + top.height, "under the header: {frame:?}");
     assert!(frame.x + frame.width <= side.x, "left of the side panel");
-    assert!(frame.y + frame.height <= H, "on the screen");
+    assert!(frame.y + frame.height <= bottom.y, "above the bottom panel");
     assert!(
         near(frame.width / frame.height * H, W),
         "the screen's shape"
     );
     let (left, right) = (frame.x, side.x - (frame.x + frame.width));
-    let (above, below) = (frame.y - (top.y + top.height), H - (frame.y + frame.height));
+    let (above, below) = (
+        frame.y - (top.y + top.height),
+        bottom.y - (frame.y + frame.height),
+    );
     assert!(
         near(left, right) && near(above, below),
         "centred: {left} {right} {above} {below}"
@@ -2022,6 +2026,51 @@ fn j61_the_debug_canvas_zooms_pans_and_fits() {
     f.key("shift-d");
     f.key("shift-d");
     assert_eq!(f.seen(f.el("desktop")), refit);
+}
+
+/// A29 slice 2: the bottom panel's frame timeline. Recorded only while the
+/// mode is open (here by the mode's own tick: no host claimed it), shown
+/// under the canvas, held still by Freeze, forgotten on close.
+#[test]
+fn j62_the_debug_timeline_records_frames_only_while_open() {
+    let mut f = fx();
+    let timeline = f.m.modes.timeline();
+    f.frames(30);
+    assert!(timeline.is_empty(), "closed: nothing recorded");
+    f.key("shift-d");
+    f.frames(30);
+    let recorded = timeline.len();
+    assert!(recorded >= 30, "{recorded}");
+    let bottom = f.seen(f.el("debug-bottom"));
+    let canvas = f.seen(f.el("desktop"));
+    let side = f.seen(f.el("debug-side"));
+    assert!(
+        near(bottom.y + bottom.height, H),
+        "at the bottom: {bottom:?}"
+    );
+    assert!(
+        bottom.x + bottom.width <= side.x + 0.5,
+        "under the canvas only"
+    );
+    assert!(
+        canvas.y + canvas.height <= bottom.y,
+        "the frame fits above it"
+    );
+    let summary = f.h.app.dump_tree();
+    assert!(
+        summary.contains("frames   interval p50"),
+        "the summary is shown"
+    );
+    // Freeze holds the record still.
+    let freeze = f.el("debug-freeze");
+    f.press(freeze);
+    let held = timeline.len();
+    f.frames(30);
+    assert_eq!(timeline.len(), held, "frozen");
+    f.key("shift-d");
+    assert!(timeline.is_empty(), "closing forgets");
+    f.frames(30);
+    assert!(timeline.is_empty(), "and records nothing");
 }
 
 /// A28: the Debug mode's tabs. Only the visible tab is asked; a host's
