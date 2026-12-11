@@ -578,3 +578,43 @@ fn c11_a_retitle_or_new_app_id_is_cleaned_the_same_way() {
     let s = d.surface(w).unwrap();
     assert_eq!((s.title(), s.app_id()), ("Bank login", "bank"));
 }
+
+/// B15: a client that hosts several apps (XWayland) gets one focus grant
+/// for each app the backend says started behind it; each opening window
+/// spends one, grants pile up to a bound, and a client the desktop does
+/// not know is refused.
+#[test]
+fn b15_each_app_launched_behind_a_client_may_focus_its_first_window() {
+    let mut d = desk();
+    let host = client(&mut d);
+    let first = open(&mut d, host, "first", 400.0, 300.0);
+    let other = window(&mut d, "other", 400.0, 300.0);
+    // The host's own launch is spent: its next window asks for attention.
+    let behind = open(&mut d, host, "behind", 400.0, 300.0);
+    assert_eq!(d.focus(), Some(other));
+    assert!(d.surface(behind).unwrap().wants_attention());
+    // Two apps start behind it before either window opens: both focus.
+    d.launched(host).unwrap();
+    d.launched(host).unwrap();
+    let a = open(&mut d, host, "a", 400.0, 300.0);
+    assert_eq!(d.focus(), Some(a));
+    let b = open(&mut d, host, "b", 400.0, 300.0);
+    assert_eq!(d.focus(), Some(b));
+    let after = open(&mut d, host, "after", 400.0, 300.0);
+    assert_eq!(d.focus(), Some(b), "every grant was spent");
+    assert!(d.surface(after).unwrap().wants_attention());
+    // Grants are bounded.
+    for _ in 0..100 {
+        d.launched(host).unwrap();
+    }
+    let mut took = 0;
+    for n in 0..20 {
+        let w = open(&mut d, host, &format!("w{n}"), 400.0, 300.0);
+        took += usize::from(d.focus() == Some(w));
+        user(&mut d, Command::Focus(first));
+    }
+    assert_eq!(took, usize::from(limits::FOCUS_GRANTS));
+    // A client it does not know.
+    d.disconnect(host);
+    assert_eq!(d.launched(host), Err(Refused::UnknownClient(host)));
+}

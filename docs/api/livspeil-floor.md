@@ -456,6 +456,8 @@ pub struct ClientConfig {
     pub decorations: bool,
     /// Draw XRGB buffers (no alpha) instead of ARGB.
     pub opaque: bool,
+    /// Ask to be fullscreen before the first commit, as an app that starts fullscreen does (mpv --fs, games).
+    pub fullscreen: bool,
 }
 // impl Default
 
@@ -1103,6 +1105,8 @@ pub enum FromFloor {
         min: (u32, u32),
         /// Largest size it accepts.
         max: (u32, u32),
+        /// The first shown window of an app that shares its client with others (an X11 app: XWayland is one client for all of them).
+        new_app: bool,
     },
     /// A mapped window has a new title.
     Retitled {

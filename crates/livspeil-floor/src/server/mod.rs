@@ -217,6 +217,11 @@ pub enum FromFloor {
         min: (u32, u32),
         /// Largest size it accepts.
         max: (u32, u32),
+        /// The first shown window of an app that shares its client with
+        /// others (an X11 app: XWayland is one client for all of them).
+        /// The desktop takes it as that app's launch, as it takes a
+        /// client's first window; always false for a Wayland client's.
+        new_app: bool,
     },
     /// A mapped window has a new title.
     Retitled {

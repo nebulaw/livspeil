@@ -74,6 +74,11 @@ smithay = { version = "0.7", default-features = false, features = [
 ] }
 rustix = { version = "1.1", features = ["process"] }
 tracing = "0.1"
+# The Floor's own X11 connection to its XWayland (A34): it reads what
+# Smithay's window manager leaves to it (a window's initial
+# `_NET_WM_STATE`). Already built for Smithay's `xwayland`; the tests use
+# it as an X11 client of the display their server started.
+x11rb = "0.13"
 livspeil-inspect = { path = "../livspeil-inspect" }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 
@@ -94,9 +99,6 @@ drm = "0.14"
 # The protocol fixture uses the client side of the opt-in input-method
 # protocol; production Floor only needs Smithay's server-side implementation.
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
-# An X11 client for the XWayland tests (section X), connected only to the
-# display of the Xwayland the test's server started.
-x11rb = "0.13"
 
 [lints]
 workspace = true

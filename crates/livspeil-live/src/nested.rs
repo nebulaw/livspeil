@@ -454,12 +454,23 @@ impl Nested {
     fn handle(&mut self, app: &mut App, message: FromFloor) {
         match message {
             FromFloor::Frame { window, frame } => self.frame(app, window, frame),
-            FromFloor::Opened { window, client, .. } => {
+            FromFloor::Opened {
+                window,
+                client,
+                new_app,
+                ..
+            } => {
                 self.owners.insert(window, client);
-                if self.route(app, client).is_none() {
+                // A client's connection is its first launch; a new app
+                // behind a client already here (an X11 app) is another.
+                let launch = new_app && self.routes.get(&client).is_some_and(|r| r.id.is_some());
+                let Some(id) = self.route(app, client) else {
                     // Refused (too many apps): it is asked to go.
                     self.server.send(ToFloor::Close(window));
                     return;
+                };
+                if launch {
+                    self.live.update(app, |l, _| l.launched(id));
                 }
                 self.deliver(app, client, message);
             }
