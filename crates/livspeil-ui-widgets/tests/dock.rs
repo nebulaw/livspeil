@@ -176,3 +176,87 @@ fn a_gap_between_cards_is_the_splitter_and_fixed_sides_have_none() {
     h.run_until_idle(100);
     assert_eq!(dock.read(&h.app).size(DockEdge::Right), Some(592.0));
 }
+
+/// Presence (a mode switch, a focus mode): set_present(false) closes every
+/// panel toward its own edge, the gaps and the margin with them, and the
+/// center grows to the whole dock, all on one spring; mid-way the panels
+/// are where shown_dock says; set_present(true) brings the same layout
+/// back. No splitter while they come or go.
+#[test]
+fn panels_leave_together_and_the_center_takes_the_dock() {
+    let mut out = None;
+    let (mut h, _) = host_sized(Size::new(800.0, 500.0), |app, _| {
+        let dock = app.new_view(
+            DockView::new(|_| div().name("stage").w_full().h_full())
+                .panel(DockEdge::Right, 240.0, 160.0, |_| {
+                    div().name("side").w_full().h_full()
+                })
+                .panel(DockEdge::Bottom, 120.0, 60.0, |_| {
+                    div().name("timeline").w_full().h_full()
+                })
+                .gap(8.0)
+                .margin(8.0)
+                .cards(10.0)
+                .center_card(),
+        );
+        out = Some(dock);
+        Box::new(move |_| div().size(800.0, 500.0).child(Element::view(&dock)))
+    });
+    let dock = out.unwrap();
+    let open = h.app.bounds(find(&h, "stage")).unwrap();
+    assert_eq!((open.x, open.y), (8.0, 8.0), "inside the margin");
+    assert_eq!(open.width, 800.0 - 8.0 - 240.0 - 8.0 - 8.0);
+    DockView::set_present(dock, &mut h.app, false);
+    // Mid-way: every part moved by the same share, where shown_dock says.
+    let mut shares = Vec::new();
+    for _ in 0..6 {
+        h.step();
+        let d = dock.read(&h.app);
+        let p = d.presence();
+        let m = d.shown_margin();
+        let layout = d.shown_dock().layout(livspeil_ui_layout::Rect::new(
+            m,
+            m,
+            800.0 - 2.0 * m,
+            500.0 - 2.0 * m,
+        ));
+        let stage = h.app.bounds(find(&h, "stage")).unwrap();
+        // Element edges are snapped to whole pixels.
+        let near = |a: f32, b: f32| (a - b).abs() <= 1.0;
+        let c = layout.center;
+        assert!(
+            near(stage.x, c.x)
+                && near(stage.y, c.y)
+                && near(stage.width, c.width)
+                && near(stage.height, c.height),
+            "{stage:?} {c:?} at {p}"
+        );
+        assert!(
+            h.app.find("splitter:right").is_none(),
+            "no splitter mid-way"
+        );
+        shares.push(p);
+    }
+    assert!(
+        shares.windows(2).all(|w| w[1] <= w[0]),
+        "it only closes: {shares:?}"
+    );
+    assert!(shares[0] < 1.0 && shares[5] > 0.0, "moving: {shares:?}");
+    h.run_until_idle(300);
+    assert_eq!(dock.read(&h.app).presence(), 0.0);
+    let closed = h.app.bounds(find(&h, "stage")).unwrap();
+    assert_eq!(
+        (closed.x, closed.y, closed.width, closed.height),
+        (0.0, 0.0, 800.0, 500.0),
+        "the center takes the dock"
+    );
+    assert!(h.app.find("side").is_none() && h.app.find("timeline").is_none());
+    DockView::set_present(dock, &mut h.app, true);
+    h.run_until_idle(300);
+    assert_eq!(
+        h.app.bounds(find(&h, "stage")).unwrap(),
+        open,
+        "the same layout back"
+    );
+    assert!(h.app.find("splitter:right").is_some());
+}

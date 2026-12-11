@@ -15,7 +15,7 @@ use livspeil_ui_core::{
 };
 use livspeil_ui_layout::style::{Dimension, LengthPercentageAuto, Position};
 use livspeil_ui_layout::{Dock, DockEdge, DockSide, SplitterDrag, Vec2};
-use livspeil_ui_theme::{Material, MotionClass, PropertyKind, Theme};
+use livspeil_ui_theme::{Material, MotionClass, MotionSpec, PropertyKind, Theme};
 
 use crate::semantics::{Role, Semantics};
 use crate::style::{self, metrics};
@@ -209,6 +209,12 @@ pub struct DockView {
     name: Option<SharedString>,
     /// Panels drawn as cards of this radius ([`DockView::cards`]).
     cards: Option<f32>,
+    /// The center drawn as a card too ([`DockView::center_card`]).
+    center_card: bool,
+    /// Around the cards ([`DockView::margin`]).
+    margin: f32,
+    /// How present the panels are ([`DockView::set_present`]).
+    presence: Animated<f32>,
 }
 
 impl fmt::Debug for DockView {
@@ -239,7 +245,34 @@ impl DockView {
             last_press: None,
             name: None,
             cards: None,
+            center_card: false,
+            margin: 0.0,
+            presence: Animated::new(1.0),
         }
+    }
+
+    /// Space between the cards and the dock's edges, closing with the
+    /// panels (see [`DockView::set_present`]).
+    #[must_use]
+    pub fn margin(mut self, margin: f32) -> Self {
+        self.margin = margin.max(0.0);
+        self
+    }
+
+    /// Start with the panels away (presence 0), to come in with
+    /// [`DockView::set_present`].
+    #[must_use]
+    pub fn absent(mut self) -> Self {
+        self.presence = Animated::new(0.0);
+        self
+    }
+
+    /// Draw the center as a card too (with [`DockView::cards`]' radius,
+    /// squaring off as the panels leave), for a stage among the panels.
+    #[must_use]
+    pub fn center_card(mut self) -> Self {
+        self.center_card = true;
+        self
     }
 
     /// Stand panels and the center `gap` apart; each panel's splitter is
@@ -321,7 +354,80 @@ impl DockView {
     /// The size currently shown (animating while collapsing).
     #[must_use]
     pub fn shown_size(&self, edge: DockEdge) -> f32 {
-        self.shown[index(edge)].value()
+        self.extent(edge)
+    }
+
+    /// The panel at `edge` as drawn: its own size (animating while it
+    /// collapses) times the dock's presence.
+    fn extent(&self, edge: DockEdge) -> f32 {
+        self.shown[index(edge)].value() * self.presence.value()
+    }
+
+    /// How present the panels are, 0 to 1 (see [`DockView::set_present`]).
+    #[must_use]
+    pub fn presence(&self) -> f32 {
+        self.presence.value()
+    }
+
+    /// The layout model as drawn now: each side's shown size, the gaps
+    /// and margins as they are, so a host can place what it draws over the
+    /// dock (`layout` of the dock's bounds inset by [`Self::shown_margin`])
+    /// exactly where the panels are.
+    #[must_use]
+    pub fn shown_dock(&self) -> Dock {
+        let mut dock = self.dock.clone();
+        dock.gap = self.dock.gap * self.presence.value();
+        for edge in DockEdge::ALL {
+            let extent = self.extent(edge);
+            if let Some(side) = dock.side_mut(edge) {
+                side.size = extent;
+                side.visible = extent > 0.01;
+                side.min = 0.0;
+            }
+        }
+        dock
+    }
+
+    /// The margin around the cards now ([`Self::margin`] times the
+    /// presence).
+    #[must_use]
+    pub fn shown_margin(&self) -> f32 {
+        self.margin * self.presence.value()
+    }
+
+    /// Show or hide every panel together: each closes toward its own edge
+    /// (its content sliding out), the gaps, the margin and the center's
+    /// corners close with them and the center grows to the whole dock, all
+    /// on one spring (the large one, without overshoot: a key or a button
+    /// starts it; instant under Reduce Motion). Read [`Self::presence`]
+    /// to move other things in step. A change mid-way retargets from where
+    /// it is.
+    pub fn set_present(view: View<DockView>, app: &mut App, present: bool) {
+        let spec = match app.motion().resolve(
+            Some(PANEL_SCOPE),
+            MotionClass::Large,
+            PropertyKind::Movement,
+        ) {
+            MotionSpec::Spring(spring) => MotionSpec::Spring(spring.without_overshoot()),
+            MotionSpec::Instant => MotionSpec::Instant,
+        };
+        let target = if present { 1.0 } else { 0.0 };
+        let moving = view.update(app, |d, cx| {
+            let moving = d.presence.animate_to(target, spec);
+            cx.notify();
+            moving
+        });
+        if moving {
+            // Stepped at the frame's start, so everything drawn in a frame
+            // reads the same presence.
+            app.animate(view.id(), "presence", move |app, dt| {
+                view.update(app, |d, cx| {
+                    let moving = d.presence.step(dt);
+                    cx.notify();
+                    moving
+                })
+            });
+        }
     }
 
     /// Whether a side is collapsed.
@@ -351,8 +457,7 @@ impl DockView {
     }
 
     fn splitter(&self, view: View<DockView>, edge: DockEdge, theme: &Theme) -> Element {
-        let i = index(edge);
-        let at = self.shown[i].value();
+        let at = self.extent(edge);
         let slop = self.dock.hit_slop;
         let t = self.dock.splitter;
         let size = self.dock.side(edge).map_or(0.0, |s| s.size);
@@ -363,17 +468,19 @@ impl DockView {
         let gap = self.dock.gap;
         // Top and bottom run between the left and right panels and their
         // gaps.
+        // Everything sits inside the margin.
+        let m = self.shown_margin();
         let (inset_l, inset_r) = (
-            self.shown[0].value() + self.gap_shown(DockEdge::Left),
-            self.shown[1].value() + self.gap_shown(DockEdge::Right),
+            m + self.extent(DockEdge::Left) + self.gap_shown(DockEdge::Left),
+            m + self.extent(DockEdge::Right) + self.gap_shown(DockEdge::Right),
         );
         // From the dock's outer edge: the hit area and its thickness. With
         // a gap it is the gap (and the slop); without, a line on the
         // panel's inner edge.
         let (start, thickness) = if gap > 0.0 {
-            (at - slop, self.gap_shown(edge) + 2.0 * slop)
+            (m + at - slop, self.gap_shown(edge) + 2.0 * slop)
         } else {
-            (at - t - slop, t + 2.0 * slop)
+            (m + at - t - slop, t + 2.0 * slop)
         };
         let line = if gap > 0.0 {
             Self::grip(horizontal, slop, self.gap_shown(edge), active, theme)
@@ -390,14 +497,14 @@ impl DockView {
                 match edge {
                     DockEdge::Left => {
                         s.inset.left = len(start);
-                        s.inset.top = len(0.0);
-                        s.inset.bottom = len(0.0);
+                        s.inset.top = len(m);
+                        s.inset.bottom = len(m);
                         s.size.width = thick;
                     }
                     DockEdge::Right => {
                         s.inset.right = len(start);
-                        s.inset.top = len(0.0);
-                        s.inset.bottom = len(0.0);
+                        s.inset.top = len(m);
+                        s.inset.bottom = len(m);
                         s.size.width = thick;
                     }
                     DockEdge::Top => {
@@ -464,7 +571,7 @@ impl DockView {
         if self.dock.side(edge).is_none() {
             return 0.0;
         }
-        self.dock.gap.min(self.shown[index(edge)].value())
+        (self.dock.gap * self.presence.value()).min(self.extent(edge))
     }
 
     /// A splitter's line on a panel's inner edge (no gap).
@@ -580,8 +687,8 @@ impl Render for DockView {
             let i = index(edge);
             let f = d.slots[i].as_ref()?;
             let side = d.dock.side(edge)?;
-            let shown = d.shown[i].value();
-            if shown <= 0.01 && d.collapsed[i] {
+            let shown = d.extent(edge);
+            if shown <= 0.01 && (d.collapsed[i] || d.presence.value() <= 0.001) {
                 return None;
             }
             let full = side.size.max(shown);
@@ -652,6 +759,12 @@ impl Render for DockView {
                 s.min_size.width = LengthPercentageAuto::length(0.0);
             })
             .child((self.center)(cx));
+        let center = match self.cards.filter(|_| self.center_card) {
+            Some(radius) => center
+                .rounded(radius * self.presence.value())
+                .material(Material::Pane),
+            None => center,
+        };
         let mut middle = div()
             .key("middle")
             .grow()
@@ -668,7 +781,8 @@ impl Render for DockView {
             .name(self.name.clone().unwrap_or_else(|| "dock".into()))
             .w_full()
             .h_full()
-            .flex_row();
+            .flex_row()
+            .p(self.shown_margin());
         if let Some(l) = slot(self, DockEdge::Left, cx) {
             root = root.child(l);
         }
@@ -682,6 +796,8 @@ impl Render for DockView {
                 .side(edge)
                 .is_some_and(|s| s.visible && s.resizable)
                 && !self.collapsed[index(edge)]
+                // Not while the panels come or go.
+                && self.presence.value() >= 1.0
             {
                 root = root.child(self.splitter(view, edge, &theme));
             }
