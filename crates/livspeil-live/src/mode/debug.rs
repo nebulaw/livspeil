@@ -194,22 +194,18 @@ impl Panels {
             // and the status strip are drawn over it.
             DockView::new(|_| div().name("debug-stage").w_full().h_full())
                 .panel(DockEdge::Right, SIDE.0, SIDE.1, move |_| {
-                    keep_desktop_focus(
-                        div()
-                            .name("debug-side")
-                            .w_full()
-                            .h_full()
-                            .child(Element::view(&side)),
-                    )
+                    div()
+                        .name("debug-side")
+                        .w_full()
+                        .h_full()
+                        .child(Element::view(&side))
                 })
                 .panel(DockEdge::Bottom, BOTTOM.0, BOTTOM.1, move |_| {
-                    keep_desktop_focus(
-                        div()
-                            .name("debug-bottom")
-                            .w_full()
-                            .h_full()
-                            .child(Element::view(&timeline)),
-                    )
+                    div()
+                        .name("debug-bottom")
+                        .w_full()
+                        .h_full()
+                        .child(Element::view(&timeline))
                 })
                 .center_min(CANVAS_MIN.width, CANVAS_MIN.height + VIEWPORT_BAR + STATUS)
                 .gap(GAP)
@@ -424,41 +420,44 @@ impl Panels {
     /// by the mode's view.
     pub(super) fn render(&self, app: &App, root: Element, viewport: Size) -> Element {
         let f = frame::frame(self.dock.read(app), viewport);
-        root.child(
-            keep_desktop_focus(
+        // All the mode's chrome in one place, so one rule keeps the
+        // desktop's keys whatever in it is pressed: gaps, bars, panels.
+        let chrome = div()
+            .key("debug-chrome")
+            .name("debug-chrome")
+            .absolute(Rect::new(0.0, 0.0, viewport.width, viewport.height))
+            .child(
                 div()
                     .key("debug-top")
                     .name("debug-top")
                     .absolute(f.shell)
-                    .clip(),
+                    .clip()
+                    .child(Element::view(&self.shell)),
             )
-            .child(Element::view(&self.shell)),
-        )
-        .child(
-            div()
-                .key("debug-panels")
-                .absolute(f.body)
-                .child(Element::view(&self.dock)),
-        )
-        .child(
-            keep_desktop_focus(
+            .child(
+                div()
+                    .key("debug-panels")
+                    .absolute(f.body)
+                    .child(Element::view(&self.dock)),
+            )
+            .child(
                 div()
                     .key("debug-viewport")
                     .absolute(f.bar)
                     .opacity(f.presence)
-                    .clip(),
+                    .clip()
+                    .child(Element::view(&self.bar)),
             )
-            .child(Element::view(&self.bar)),
-        )
-        .child(
-            div()
-                .key("debug-status")
-                .absolute(f.status)
-                .opacity(f.presence)
-                .clip()
-                .hit_test(false)
-                .child(Element::view(&self.strip)),
-        )
+            .child(
+                div()
+                    .key("debug-status")
+                    .absolute(f.status)
+                    .opacity(f.presence)
+                    .clip()
+                    .hit_test(false)
+                    .child(Element::view(&self.strip)),
+            );
+        root.child(keep_desktop_focus(chrome))
     }
 
     /// The canvas on a screen of `viewport`.
@@ -522,10 +521,11 @@ impl Panels {
     }
 }
 
-/// Using a panel with the pointer leaves keyboard focus with the desktop:
-/// nothing in the panels takes keys yet, and focus left on the widget root
-/// (above the mode) would cut the desktop's keys off, this mode's own key
-/// among them.
+/// Using the mode's chrome with the pointer leaves keyboard focus with
+/// the desktop: nothing in it takes keys yet, so a control pressed there
+/// (a tab, a toggle) gives focus back. A press on something that takes no
+/// focus at all already leaves keys with the desktop, the window's home for
+/// keys (`Element::focus_home`).
 pub(super) fn keep_desktop_focus(el: Element) -> Element {
     el.on_pointer(PointerFilter::Down, Phase::Bubble, |_, cx| {
         if let Some(desktop) = cx.find("desktop") {

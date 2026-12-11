@@ -782,8 +782,11 @@ impl DesktopView {
             .w_full()
             .h_full()
             .bg(Color::BLACK)
-            // Desktop keys reach here from whatever is focused inside.
+            // Desktop keys reach here from whatever is focused inside, and
+            // with nothing focused (a press on what takes no focus): it is
+            // the window's home for keys.
             .focusable()
+            .focus_home()
             .on_key(Phase::Capture, move |ev, _| {
                 if ev.pressed {
                     repeat.set(ev.repeat);

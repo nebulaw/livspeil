@@ -2672,3 +2672,37 @@ fn j69_the_mode_change_is_one_motion() {
         (0.0, 0.0, W, H)
     );
 }
+
+/// The owner, on the seat: after dragging a panel's gap, Super+Shift+D no
+/// longer left the Debug mode, until something else was clicked. A press
+/// on anything that does not take focus (a gap, a strip, empty chrome)
+/// must not cut Live's keys off.
+#[test]
+fn j70_live_keys_still_work_after_dragging_a_gap() {
+    let mut f = fx();
+    f.key("shift-d");
+    let s = f.seen(f.el("splitter:right")).center();
+    f.h.drag(
+        livspeil_ui_layout::Point::new(s.x, s.y),
+        livspeil_ui_layout::Point::new(s.x - 40.0, s.y),
+        4,
+    );
+    f.settle();
+    f.key("shift-d");
+    f.h.advance(std::time::Duration::from_millis(1500));
+    assert!(
+        f.h.app.find("debug-side").is_none(),
+        "the mode key still heard"
+    );
+    // And a press on the status strip (nothing focusable) too.
+    f.key("shift-d");
+    let strip = f.seen(f.el("debug-status")).center();
+    f.h.click(strip.x, strip.y);
+    f.settle();
+    f.key("shift-d");
+    f.h.advance(std::time::Duration::from_millis(1500));
+    assert!(
+        f.h.app.find("debug-side").is_none(),
+        "after a press on the strip"
+    );
+}
