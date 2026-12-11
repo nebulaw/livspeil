@@ -96,13 +96,21 @@ const MAX_PENDING_INPUTS: usize = 256;
 const MAX_INPUT_LATENCY_SAMPLES: usize = 1024;
 
 /// Whether a frame may be drawn now: one frame on its way to the screen
-/// at most.
+/// at most, and none sooner than a refresh after one that showed nothing.
+///
+/// A presented frame is released by its vblank. A frame that presents
+/// nothing (it changed nothing, or the screen already shows what it would)
+/// has no vblank to wait for: without a rest, an animation that keeps
+/// asking for frames would draw them back to back as fast as the CPU
+/// goes. So it rests one refresh interval instead.
 #[derive(Debug, Default)]
 pub struct Pacing {
     /// A frame was presented and its vblank not seen yet.
     in_flight: bool,
     /// The screen generation whose events may release `in_flight`.
     screen: Option<u64>,
+    /// After a frame that presented nothing: the next not before this.
+    not_before: Option<Instant>,
 }
 
 #[derive(Debug, Default)]
@@ -521,16 +529,32 @@ impl Drop for GpuPoller {
 }
 
 impl Pacing {
-    /// Whether to draw: the app needs a frame, Live holds a buffer and no
-    /// frame is on its way.
+    /// Whether to draw at `now`: the app needs a frame, Live holds a
+    /// buffer, no frame is on its way and none is resting.
     #[must_use]
-    pub fn may_draw(&self, needs_frame: bool, buffer_free: bool) -> bool {
-        needs_frame && buffer_free && !self.in_flight
+    pub fn may_draw(&self, needs_frame: bool, buffer_free: bool, now: Instant) -> bool {
+        needs_frame && buffer_free && !self.in_flight && self.rest(now).is_none()
+    }
+
+    /// How long the next frame still rests after one that presented
+    /// nothing, if it does.
+    #[must_use]
+    pub fn rest(&self, now: Instant) -> Option<Duration> {
+        self.not_before.filter(|&at| at > now).map(|at| at - now)
     }
 
     /// A frame was presented.
     pub fn presented(&mut self) {
         self.in_flight = true;
+        self.not_before = None;
+    }
+
+    /// A frame was drawn at `now`; if it presented nothing, the next waits
+    /// `interval` (one refresh).
+    pub fn drew(&mut self, now: Instant, interval: Duration) {
+        if !self.in_flight {
+            self.not_before = Some(now + interval);
+        }
     }
 
     /// The Floor showed a frame, replaced the screen, refused a submission,
@@ -543,6 +567,7 @@ impl Pacing {
             {
                 self.screen = Some(screen.serial);
                 self.in_flight = false;
+                self.not_before = None;
             }
             FromSession::Shown { screen, .. } | FromSession::Refused { screen, .. }
                 if self.screen == Some(*screen) =>
@@ -551,6 +576,7 @@ impl Pacing {
             }
             FromSession::Paused | FromSession::Resumed => {
                 self.in_flight = false;
+                self.not_before = None;
             }
             _ => {}
         }
@@ -727,16 +753,19 @@ impl<R: SceneRenderer> Host<R> {
             .screen
             .as_ref()
             .is_some_and(|s| s.free_buffer().is_some());
-        if self
-            .pacing
-            .may_draw(self.st.scheduler.should_draw(&self.app), buffer_free)
-        {
+        let now = Instant::now();
+        let needs = self.st.scheduler.should_draw(&self.app);
+        if self.pacing.may_draw(needs, buffer_free, now) {
             return Duration::ZERO;
         }
-        self.st
+        let repeat = self
+            .st
             .input
             .next_repeat()
-            .map_or(IDLE, |at| at.saturating_sub(self.start.elapsed()).min(IDLE))
+            .map_or(IDLE, |at| at.saturating_sub(self.start.elapsed()).min(IDLE));
+        // A resting frame is due when its rest ends.
+        let rest = self.pacing.rest(now).filter(|_| needs && buffer_free);
+        rest.map_or(repeat, |rest| rest.min(repeat))
     }
 
     /// Take in one of the session's messages: the apps' buffers the screen
@@ -832,13 +861,18 @@ impl<R: SceneRenderer> Host<R> {
             return Ok(());
         };
         let buffer_free = screen.free_buffer().is_some();
-        if self.st.gpu.is_none()
-            || !self
-                .pacing
-                .may_draw(self.st.scheduler.should_draw(&self.app), buffer_free)
-        {
+        let needs = self.st.scheduler.should_draw(&self.app);
+        if self.st.gpu.is_none() || !self.pacing.may_draw(needs, buffer_free, Instant::now()) {
             return Ok(());
         }
+        let drawn = self.draw_now();
+        let interval = self.st.scheduler.interval();
+        self.pacing.drew(Instant::now(), interval);
+        drawn
+    }
+
+    /// Draw the due frame: see [`Self::draw`].
+    fn draw_now(&mut self) -> Result<(), String> {
         if self.st.timing.wanted() {
             let answer = livspeil_inspect::Inspection::of(&timing::Timing {
                 st: &self.st,
@@ -1647,37 +1681,79 @@ mod tests {
 
     #[test]
     fn one_frame_on_its_way_at_most_and_only_when_needed() {
+        let t0 = Instant::now();
         let mut p = Pacing::default();
         p.message(&FromSession::Screen(screen(1)));
-        assert!(!p.may_draw(false, true), "nothing to draw");
-        assert!(!p.may_draw(true, false), "no buffer");
-        assert!(p.may_draw(true, true));
+        assert!(!p.may_draw(false, true, t0), "nothing to draw");
+        assert!(!p.may_draw(true, false, t0), "no buffer");
+        assert!(p.may_draw(true, true, t0));
         p.presented();
-        assert!(!p.may_draw(true, true), "waits for the vblank");
+        assert!(!p.may_draw(true, true, t0), "waits for the vblank");
         p.message(&FromSession::Shown {
             screen: 1,
             frame: Frame::Buffer(0),
             sequence: 1,
             time: None,
         });
-        assert!(p.may_draw(true, true), "shown: the next may go");
+        assert!(p.may_draw(true, true, t0), "shown: the next may go");
         p.presented();
         p.message(&FromSession::Free {
             screen: 1,
             frame: Frame::Buffer(1),
         });
-        assert!(!p.may_draw(true, true), "a queued release is not a vblank");
+        assert!(
+            !p.may_draw(true, true, t0),
+            "a queued release is not a vblank"
+        );
         p.message(&FromSession::Paused);
-        assert!(p.may_draw(true, true), "a pause frees it");
+        assert!(p.may_draw(true, true, t0), "a pause frees it");
+    }
+
+    /// A frame that presents nothing has no vblank to wait for: the next
+    /// rests one refresh instead of following at once (the busy loop the
+    /// Debug mode's endless tick ran into on the seat).
+    #[test]
+    fn a_frame_that_presents_nothing_rests_a_refresh() {
+        let t0 = Instant::now();
+        let interval = Duration::from_millis(7);
+        let mut p = Pacing::default();
+        p.message(&FromSession::Screen(screen(1)));
+        assert!(p.may_draw(true, true, t0));
+        p.drew(t0, interval);
+        assert!(!p.may_draw(true, true, t0), "kept: no frame at once");
+        assert_eq!(p.rest(t0), Some(interval));
+        let half = t0 + interval / 2;
+        assert!(!p.may_draw(true, true, half));
+        assert_eq!(p.rest(half), Some(interval / 2));
+        let later = t0 + interval;
+        assert!(p.may_draw(true, true, later), "a refresh later it may go");
+        assert_eq!(p.rest(later), None);
+        // A presented frame waits for its vblank, not for a rest.
+        p.presented();
+        p.drew(later, interval);
+        assert_eq!(p.rest(later), None);
+        assert!(!p.may_draw(true, true, later + interval * 3), "the vblank");
+        p.message(&FromSession::Shown {
+            screen: 1,
+            frame: Frame::Buffer(0),
+            sequence: 1,
+            time: None,
+        });
+        assert!(p.may_draw(true, true, later));
+        // A pause ends a rest.
+        p.drew(later, interval);
+        p.message(&FromSession::Paused);
+        assert!(p.may_draw(true, true, later));
     }
 
     #[test]
     fn stale_screen_events_cannot_release_new_screen_pacing() {
+        let t0 = Instant::now();
         let mut p = Pacing::default();
         p.message(&FromSession::Screen(screen(1)));
         p.presented();
         p.message(&FromSession::Screen(screen(2)));
-        assert!(p.may_draw(true, true), "the new screen starts clean");
+        assert!(p.may_draw(true, true, t0), "the new screen starts clean");
 
         p.presented();
         p.message(&FromSession::Shown {
@@ -1686,14 +1762,14 @@ mod tests {
             sequence: 1,
             time: None,
         });
-        assert!(!p.may_draw(true, true), "an old vblank is ignored");
+        assert!(!p.may_draw(true, true, t0), "an old vblank is ignored");
         p.message(&FromSession::Shown {
             screen: 2,
             frame: Frame::Buffer(0),
             sequence: 2,
             time: None,
         });
-        assert!(p.may_draw(true, true), "the current vblank releases it");
+        assert!(p.may_draw(true, true, t0), "the current vblank releases it");
     }
 
     #[test]

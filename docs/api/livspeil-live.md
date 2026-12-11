@@ -1186,14 +1186,18 @@ impl SessionGpu {
 ## `session_host`
 
 ```rust
-/// Whether a frame may be drawn now: one frame on its way to the screen at most.
+/// Whether a frame may be drawn now: one frame on its way to the screen at most, and none sooner than a refresh after one that showed nothing.
 #[derive(Debug, Default)]
 pub struct Pacing { /* private fields */ }
 impl Pacing {
-    /// Whether to draw: the app needs a frame, Live holds a buffer and no frame is on its way.
-    pub fn may_draw(&self, needs_frame: bool, buffer_free: bool) -> bool;
+    /// Whether to draw at `now`: the app needs a frame, Live holds a buffer, no frame is on its way and none is resting.
+    pub fn may_draw(&self, needs_frame: bool, buffer_free: bool, now: Instant) -> bool;
+    /// How long the next frame still rests after one that presented nothing, if it does.
+    pub fn rest(&self, now: Instant) -> Option<Duration>;
     /// A frame was presented.
     pub fn presented(&mut self);
+    /// A frame was drawn at `now`; if it presented nothing, the next waits `interval` (one refresh).
+    pub fn drew(&mut self, now: Instant, interval: Duration);
     /// The Floor showed a frame, replaced the screen, refused a submission, or the seat paused or came back: the next frame may go.
     pub fn message(&mut self, message: &FromSession);
 }
