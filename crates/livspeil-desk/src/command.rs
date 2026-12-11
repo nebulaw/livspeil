@@ -128,6 +128,41 @@ pub enum Command {
     ForceClose(SurfaceId),
 }
 
+impl Command {
+    /// Whether it changes where windows are: their place, size, state,
+    /// tiling or workspace. Focus, stacking, showing a workspace and
+    /// closing do not. Refused while the layout is locked
+    /// ([`crate::Desktop::set_layout_locked`]).
+    #[must_use]
+    pub fn changes_layout(&self) -> bool {
+        match self {
+            Command::Move { .. }
+            | Command::Place { .. }
+            | Command::Arrange { .. }
+            | Command::Resize { .. }
+            | Command::Nudge { .. }
+            | Command::Swap(..)
+            | Command::ToggleFloat(_)
+            | Command::SetLayout(_)
+            | Command::RemoveWorkspace
+            | Command::ToWorkspace { .. }
+            | Command::Fill(_)
+            | Command::Restore(_)
+            | Command::ToggleFill(_)
+            | Command::ToggleFullscreen(_) => true,
+            Command::Focus(_)
+            | Command::Raise(_)
+            | Command::FocusToward(_)
+            | Command::Cycle { .. }
+            | Command::AddWorkspace
+            | Command::ShowWorkspace(_)
+            | Command::StepWorkspace { .. }
+            | Command::Close(_)
+            | Command::ForceClose(_) => false,
+        }
+    }
+}
+
 /// A change a client asks for, about itself only.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {

@@ -54,6 +54,9 @@ pub enum Refused {
     /// No tile of the workspace has room to be split in two tiles of at
     /// least [`limits::MIN_WINDOW`](crate::limits::MIN_WINDOW).
     TilesFull,
+    /// The layout is locked (a debugging aid): windows stay where they
+    /// are until it is unlocked.
+    LayoutLocked,
 }
 
 impl fmt::Display for Refused {
@@ -79,6 +82,7 @@ impl fmt::Display for Refused {
             Refused::TooManyWorkspaces => write!(f, "too many workspaces"),
             Refused::NoWindowLayer => write!(f, "no layer takes windows"),
             Refused::TilesFull => write!(f, "no room for another tile on this workspace"),
+            Refused::LayoutLocked => write!(f, "the layout is locked"),
         }
     }
 }

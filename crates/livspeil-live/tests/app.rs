@@ -2175,6 +2175,43 @@ fn j64_viewport_options_pick_and_lock_and_end_with_the_mode() {
     assert_ne!(f.rect("Window 1"), before, "and the window moves again");
 }
 
+/// A29 slice 7b: Live's locks in the viewport bar. Lock layout: the title
+/// bar does not move the window and mod+F does not fill it (the desktop
+/// refuses). Lock desktop keys: mod+F goes past Live (nothing fills) while
+/// the Debug mode's own keys (zoom, leave) still work. Leaving the mode
+/// unlocks both.
+#[test]
+fn j65_the_layout_and_key_locks_hold_until_the_mode_ends() {
+    let mut f = fx();
+    let before = f.rect("Window 1");
+    f.key("shift-d");
+    let option = |f: &mut Fx, name: &str| {
+        let toggle = f.el(&format!("icon-button:{name}"));
+        f.press(toggle);
+    };
+    option(&mut f, "Lock layout");
+    assert!(
+        f.h.app.find("icon:filled/bx-layout").is_some(),
+        "on: filled"
+    );
+    let frame = f.seen(f.el("desktop"));
+    let from = staged(frame, f.title_bar("Window 1"));
+    f.drag(from, Point::new(from.x + 80.0, from.y + 40.0));
+    f.key("f");
+    assert_eq!(f.rect("Window 1"), before, "neither moved nor filled");
+    option(&mut f, "Lock layout");
+    option(&mut f, "Lock desktop keys");
+    f.key("f");
+    assert_eq!(f.rect("Window 1"), before, "mod+F went past Live");
+    f.key("=");
+    assert_ne!(f.seen(f.el("desktop")), frame, "the Debug zoom still works");
+    f.key("shift-d");
+    f.h.advance(std::time::Duration::from_millis(1500));
+    assert!(f.h.app.find("debug-side").is_none(), "and so does leaving");
+    f.key("f");
+    assert_ne!(f.rect("Window 1"), before, "unlocked: mod+F fills");
+}
+
 /// A28: the Debug mode's tabs. Only the visible tab is asked; a host's
 /// source gets its own tab; a row about a subject is selected by a click,
 /// and the selection goes when its subject does.

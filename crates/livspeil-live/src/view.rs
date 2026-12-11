@@ -778,10 +778,14 @@ impl DesktopView {
             // A key Live's own bindings do not take goes to the focused
             // window's client, if it reads keys (a Wayland client).
             .on_key(Phase::Bubble, move |ev, cx| {
-                if keys::is_live_key(cx, ev) {
+                let locked = live.read(cx).keys_locked();
+                if keys::is_live_key(cx, ev, locked) {
                     return;
                 }
-                if live.update(cx, |l, _| l.key(ev)) {
+                // A locked desktop key does not run its action even when
+                // no client takes it.
+                let held = locked && keys::live_action(cx, ev).is_some();
+                if live.update(cx, |l, _| l.key(ev)) || held {
                     cx.stop_propagation();
                 }
             })

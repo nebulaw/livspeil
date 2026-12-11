@@ -325,6 +325,12 @@ impl Live {
     pub fn set_emulated(&mut self, emulated: Option<crate::screen::Emulated>);
     /// The screen emulated, if any.
     pub fn emulated(&self) -> Option<crate::screen::Emulated>;
+    /// Lock or unlock the layout (the Debug mode's lock): while locked the desktop refuses the person's layout changes and frames cannot be dragged or resized.
+    pub fn set_layout_locked(&mut self, locked: bool);
+    /// Lock or unlock Live's own keys (the Debug mode's lock): while locked they reach the focused app, all but the Debug mode's own.
+    pub fn set_keys_locked(&mut self, locked: bool);
+    /// Whether Live's own keys are locked.
+    pub fn keys_locked(&self) -> bool;
     /// The desktop's screen, logical size and scale, given the real one's: the one rule ([`crate::screen::screen`]).
     pub fn screen(
         &self,

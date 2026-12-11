@@ -222,14 +222,30 @@ pub(crate) fn actions() -> impl Iterator<Item = &'static str> {
     ])
 }
 
-/// Whether `key` is one of Live's own (a desktop binding): those are never
-/// passed on to a client.
-pub(crate) fn is_live_key(app: &livspeil_ui_core::App, key: &livspeil_ui_core::KeyEvent) -> bool {
-    key.pressed
-        && app
-            .keymap()
-            .action_for(&key.keystroke(), &[])
-            .is_some_and(|action| actions().any(|a| a == &*action))
+/// The desktop action `key` is bound to, if any.
+pub(crate) fn live_action(
+    app: &livspeil_ui_core::App,
+    key: &livspeil_ui_core::KeyEvent,
+) -> Option<&'static str> {
+    let action = app.keymap().action_for(&key.keystroke(), &[])?;
+    actions().find(|a| *a == &*action)
+}
+
+/// Whether `action` is the Debug mode's own: it keeps working while the
+/// mode locks input or Live's keys, so the mode can always be left.
+pub(crate) fn is_debug_action(action: &str) -> bool {
+    action == DEBUG || action.starts_with("mode.debug.")
+}
+
+/// Whether `key` is one of Live's own (a desktop binding) and Live takes
+/// it: those are never passed on to a client. While Live's keys are
+/// locked (`locked`) only the Debug mode's own are.
+pub(crate) fn is_live_key(
+    app: &livspeil_ui_core::App,
+    key: &livspeil_ui_core::KeyEvent,
+    locked: bool,
+) -> bool {
+    key.pressed && live_action(app, key).is_some_and(|a| !locked || is_debug_action(a))
 }
 
 /// The desktop's bindings, on `modifier` (Alt in a window, Super on the

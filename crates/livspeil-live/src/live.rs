@@ -52,6 +52,9 @@ pub struct Live {
     places_file: Option<(PathBuf, u64)>,
     /// The screen emulated instead of the real one (the Debug mode).
     emulated: Option<crate::screen::Emulated>,
+    /// While set, Live's own keys go to the focused app instead (the Debug
+    /// mode's lock; its own keys still work).
+    keys_locked: bool,
 }
 
 /// The largest places file read.
@@ -244,6 +247,7 @@ impl Live {
             hardware_pointer: false,
             places_file: None,
             emulated: None,
+            keys_locked: false,
         }
     }
 
@@ -261,6 +265,31 @@ impl Live {
     #[must_use]
     pub fn emulated(&self) -> Option<crate::screen::Emulated> {
         self.emulated
+    }
+
+    /// Lock or unlock the layout (the Debug mode's lock): while locked the
+    /// desktop refuses the person's layout changes and frames cannot be
+    /// dragged or resized.
+    pub fn set_layout_locked(&mut self, locked: bool) {
+        if locked != self.desktop.layout_locked() {
+            tracing::info!(locked, "layout lock changed");
+            self.desktop.set_layout_locked(locked);
+        }
+    }
+
+    /// Lock or unlock Live's own keys (the Debug mode's lock): while
+    /// locked they reach the focused app, all but the Debug mode's own.
+    pub fn set_keys_locked(&mut self, locked: bool) {
+        if locked != self.keys_locked {
+            tracing::info!(locked, "desktop keys lock changed");
+            self.keys_locked = locked;
+        }
+    }
+
+    /// Whether Live's own keys are locked.
+    #[must_use]
+    pub fn keys_locked(&self) -> bool {
+        self.keys_locked
     }
 
     /// The desktop's screen, logical size and scale, given the real one's:
