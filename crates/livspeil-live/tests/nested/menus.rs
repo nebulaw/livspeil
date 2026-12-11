@@ -1188,3 +1188,93 @@ fn n111_a_menu_drawn_in_a_subsurface_of_its_popup_is_drawn() {
         "the synchronized content",
     );
 }
+
+/// From the owner's seat: Firefox's submenus (a menu item that opens
+/// another menu) were never drawn. A submenu is a popup whose parent is a
+/// popup, and the Floor found a popup's window only through the parent's
+/// subsurface chain, which a popup is not part of, so it dismissed every
+/// submenu ("popup parent is not a managed window"). One rule now finds
+/// the window of any surface, through subsurfaces and popups, at any
+/// depth: here a menu with three submenus, each opened from the last.
+#[test]
+fn n112_submenus_opened_from_a_menu_at_any_depth_are_drawn() {
+    use livspeil_floor::testclient::submenu_colour;
+    const ROOT: (u32, u32) = (480, 300);
+    const MENU: (u32, u32) = (80, 40);
+    const MENU_OFFSET: (i32, i32) = (30, 20);
+    const SUBMENU: (u32, u32) = (60, 40);
+    // From its parent's origin: each overlaps the last by 10 pixels.
+    const STEP: (i32, i32) = (50, 8);
+    const DEPTH: usize = 3;
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut rig = Rig::new(&fx, (&instance, &adapter, &device, &queue), ROOT);
+    let i = fx.open("submenus");
+    let wait_for =
+        |fx: &mut Fx, rig: &mut Rig<'_>, pixel: (u32, u32), bgra: [u8; 4], what: &str| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut last = None;
+            loop {
+                if let Some(shown) = rig.frame(fx) {
+                    let seen =
+                        read_surface_pixel(&device, &queue, &shown.view, ROOT, pixel.0, pixel.1);
+                    if seen == bgra {
+                        return;
+                    }
+                    last = Some(seen);
+                }
+                let client = &fx.clients[0].client;
+                assert!(
+                    Instant::now() < deadline,
+                    "{what}: last seen {last:?}, submenus configured {}, dismissed {}",
+                    client.submenus_configured,
+                    client.submenus_done
+                );
+            }
+        };
+    // Where the menu at `depth` (None: the menu) shows, clear of the next.
+    let inside = |depth: Option<usize>| {
+        let n = depth.map_or(0, |d| d as i32 + 1);
+        (
+            (MENU_OFFSET.0 + STEP.0 * n) as u32 + 20,
+            (MENU_OFFSET.1 + STEP.1 * n) as u32 + 20,
+        )
+    };
+    let menu = [180, 120, 40, 255];
+    let qh = fx.clients[i].queue.handle();
+    fx.clients[i]
+        .client
+        .create_popup(&qh, MENU, MENU_OFFSET)
+        .expect("xdg popup");
+    wait_for(&mut fx, &mut rig, inside(None), menu, "the menu");
+    for depth in 0..DEPTH {
+        fx.clients[i]
+            .client
+            .create_submenu(&qh, SUBMENU, STEP)
+            .expect("a popup of the last popup");
+        wait_for(
+            &mut fx,
+            &mut rig,
+            inside(Some(depth)),
+            submenu_colour(depth),
+            &format!("submenu {depth}"),
+        );
+    }
+    assert_eq!(
+        fx.clients[i].client.submenus_done, 0,
+        "a submenu was dismissed"
+    );
+    // Every level is still drawn where the one above it is not.
+    wait_for(&mut fx, &mut rig, inside(None), menu, "the menu under them");
+    for depth in 0..DEPTH {
+        wait_for(
+            &mut fx,
+            &mut rig,
+            inside(Some(depth)),
+            submenu_colour(depth),
+            &format!("submenu {depth} under the next"),
+        );
+    }
+}

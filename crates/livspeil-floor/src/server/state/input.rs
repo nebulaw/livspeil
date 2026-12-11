@@ -133,25 +133,10 @@ impl ServerState {
     /// subsurface; all three are resolved through the same server-owned
     /// geometry records before an IME popup is placed.
     pub(super) fn surface_output_origin(&self, surface: &WlSurface) -> Option<(i32, i32)> {
-        for window in &self.windows {
-            if window.surface.as_ref() == Some(surface) {
-                return root_surface_origin(window);
-            }
-            if let Some(popup) = window
-                .popups
-                .iter()
-                .find(|popup| popup.surface.wl_surface() == surface)
-            {
-                let origin = popup_surface_origin(window, &self.surface_parts, popup)?;
-                return checked_point_add(window.position, origin);
-            }
-        }
-
+        // The top of its tree (a window's root or a popup) is placed by the
+        // server; the subsurfaces below it by their positions.
         let root = root_of(surface)?;
-        let window = self
-            .windows
-            .iter()
-            .find(|window| window.surface.as_ref() == Some(&root))?;
+        let top = self.tree_output_origin(&root)?;
         let mut chain = Vec::new();
         let mut current = surface.clone();
         while current.id() != root.id() {
@@ -169,12 +154,24 @@ impl ServerState {
                 return None;
             }
         }
-        chain
-            .into_iter()
-            .rev()
-            .try_fold(root_surface_origin(window)?, |origin, location| {
-                checked_point_add(origin, (location.x, location.y))
-            })
+        chain.into_iter().rev().try_fold(top, |origin, location| {
+            checked_point_add(origin, (location.x, location.y))
+        })
+    }
+
+    /// Where a surface tree's top (a window's root or one of its popups)
+    /// starts on the output.
+    fn tree_output_origin(&self, top: &WlSurface) -> Option<(i32, i32)> {
+        let window = &self.windows[self.index_of_tree(top)?];
+        if window.is(top) {
+            return root_surface_origin(window);
+        }
+        let popup = window
+            .popups
+            .iter()
+            .find(|popup| popup.surface.wl_surface() == top)?;
+        let origin = popup_surface_origin(window, &self.surface_parts, popup)?;
+        checked_point_add(window.position, origin)
     }
 
     /// Compute the output origin of an input-method popup from its current

@@ -423,6 +423,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N109 | A28c: the picture store's inspection of a window with a menu (`menus::n109_the_picture_store_reports_a_windows_parts_with_its_menu`) | It lists the window's desktop surface and both parts, the menu where it is |
 | N110 | A28d: the Debug mode's Floor report (`n110_the_floor_reports_its_windows_over_the_message_boundary`) | It asks the Floor over the message boundary and shows the open window, its shell, its client and its configure handshake |
 | N111 | On this machine's GPU: a menu draws its content in a subsurface of the popup surface, as GTK and Firefox do: a desynchronized one, then a synchronized one (`menus::n111_a_menu_drawn_in_a_subsurface_of_its_popup_is_drawn`) | The content is drawn over the popup on its own commit, the popup beside it; the synchronized one with the popup's commit (A22) |
+| N112 | On this machine's GPU: a menu, then three submenus, each a popup of the one before (`menus::n112_submenus_opened_from_a_menu_at_any_depth_are_drawn`) | Every level is drawn where it was placed, above its parent, none dismissed (A36) |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

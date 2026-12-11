@@ -398,7 +398,8 @@ impl XdgShellHandler for ServerState {
             surface.send_popup_done();
             return;
         };
-        let Some(index) = self.windows.iter().position(|window| window.is(&root)) else {
+        // The parent is a window or one of its popups (a submenu).
+        let Some(index) = self.index_of_tree(&root) else {
             tracing::warn!("floor server: popup parent is not a managed window");
             surface.send_popup_done();
             return;
@@ -422,11 +423,10 @@ impl XdgShellHandler for ServerState {
                 .iter()
                 .any(|popup| popup.surface == surface && popup.mapped)
         });
-        let root_focus = root_of(&popup_surface).and_then(|root| {
-            self.windows
-                .iter()
-                .find(|window| window.surface.as_ref().is_some_and(|s| s == &root))
-                .and_then(|window| match &window.shell {
+        // The keyboard stays with the popup's toplevel (a submenu's too).
+        let root_focus =
+            self.window_of(&popup_surface)
+                .and_then(|index| match &self.windows[index].shell {
                     Shell::Xdg(toplevel) => Some(Focus::Surface(toplevel.wl_surface().clone())),
                     Shell::X11(x11) => Some(Focus::X11(x11.clone())),
                     Shell::Layer(layer)
@@ -437,8 +437,7 @@ impl XdgShellHandler for ServerState {
                     }
                     Shell::Layer(_) => None,
                     Shell::InputMethod(_) | Shell::DndIcon(_) => None,
-                })
-        });
+                });
         let grab = if tracked && valid_serial && !mapped {
             root_focus.and_then(|root_focus| {
                 match self.popup_manager.grab_popup::<ServerState>(

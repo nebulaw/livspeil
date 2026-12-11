@@ -392,6 +392,25 @@ impl ServerState {
         self.windows.iter().position(|w| w.is(surface))
     }
 
+    /// The window whose surface tree `top` tops: the window's root, or one
+    /// of its popups. A popup is a surface tree of its toplevel's (GTK and
+    /// Firefox draw a menu's content in a subsurface of it), and a submenu,
+    /// a popup of a popup, is tracked in the same window's list.
+    pub(super) fn index_of_tree(&self, top: &WlSurface) -> Option<usize> {
+        self.windows.iter().position(|w| {
+            w.is(top)
+                || w.popups
+                    .iter()
+                    .any(|popup| popup.surface.wl_surface() == top)
+        })
+    }
+
+    /// The window `surface` is part of, through its subsurface parents and
+    /// popups. None for a surface of no window, or past the work limit.
+    pub(super) fn window_of(&self, surface: &WlSurface) -> Option<usize> {
+        self.index_of_tree(&root_of(surface)?)
+    }
+
     /// Return the stable identity of `surface`, allocating it once if this
     /// is the first time the compositor has seen the surface.
     pub(super) fn surface_part_id(&mut self, surface: &WlSurface) -> SurfacePartId {
