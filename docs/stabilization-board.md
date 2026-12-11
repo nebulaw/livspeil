@@ -495,8 +495,19 @@ groups, each toggle owned in one place:
 4. *Navigation*: the zoom readout, Fit, 100%, zoom to the selection, and
    the Screen picker (slice 3), moved from the header.
 
+5. *Grids* (the owner, December 12): off, lines or dots; a size of 8,
+   16, 32 or 64 stage pixels, or adaptive (it subdivides as the zoom
+   grows and merges as it shrinks, like Blender's); on the canvas behind
+   the frame, and optionally over the frame to check alignment. A grid
+   is one quad with a pattern fill drawn by the GPU (a new `Fill` case in
+   ui-core and ui-render), never thousands of elements; the timeline's
+   bars want the same kind of primitive.
+
 Every toggle has a tooltip, and a key where it earns one; closed, the
-toolbar costs nothing.
+toolbar costs nothing. Its icons are Boxicons (D22): the ones missing
+from `assets/icons/boxicons/` (grids, dots, locks, eye, pointer, zoom,
+layers, border) are added from the published v3.0.8 free set,
+byte-for-byte, with their names in `livspeil-ui-icons`.
 
 ### A13 plan (seat run, December 10)
 
