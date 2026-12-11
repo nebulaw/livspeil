@@ -47,7 +47,7 @@ pub(super) struct Look {
 /// [`super::frame`]).
 #[must_use]
 pub(super) fn area(app: &App, dock: View<DockView>, viewport: Size) -> Rect {
-    super::frame::frame(dock.read(app).dock(), viewport).canvas
+    super::frame::frame(dock.read(app), viewport).canvas
 }
 
 /// Change the view of a frame of `stage`: `f` gets the framing, the

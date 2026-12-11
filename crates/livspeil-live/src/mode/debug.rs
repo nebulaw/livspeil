@@ -32,7 +32,6 @@ use livspeil_ui_core::{
     ViewContext, div, text,
 };
 use livspeil_ui_layout::{DockEdge, Rect, Size};
-use livspeil_ui_theme::Material;
 use livspeil_ui_widgets::{Button, DockView, Env, ScrollView, Tabs, Toggle};
 
 use super::canvas::{self, Framing, Look};
@@ -193,36 +192,33 @@ impl Panels {
         let dock = app.new_view(
             // The center is the stage card: the viewport bar, the canvas
             // and the status strip are drawn over it.
-            DockView::new(|_| {
-                div()
-                    .name("debug-stage")
-                    .w_full()
-                    .h_full()
-                    .rounded(RADIUS)
-                    .material(Material::Pane)
-            })
-            .panel(DockEdge::Right, SIDE.0, SIDE.1, move |_| {
-                keep_desktop_focus(
-                    div()
-                        .name("debug-side")
-                        .w_full()
-                        .h_full()
-                        .child(Element::view(&side)),
-                )
-            })
-            .panel(DockEdge::Bottom, BOTTOM.0, BOTTOM.1, move |_| {
-                keep_desktop_focus(
-                    div()
-                        .name("debug-bottom")
-                        .w_full()
-                        .h_full()
-                        .child(Element::view(&timeline)),
-                )
-            })
-            .center_min(CANVAS_MIN.width, CANVAS_MIN.height + VIEWPORT_BAR + STATUS)
-            .gap(GAP)
-            .cards(RADIUS)
-            .name("debug-dock"),
+            DockView::new(|_| div().name("debug-stage").w_full().h_full())
+                .panel(DockEdge::Right, SIDE.0, SIDE.1, move |_| {
+                    keep_desktop_focus(
+                        div()
+                            .name("debug-side")
+                            .w_full()
+                            .h_full()
+                            .child(Element::view(&side)),
+                    )
+                })
+                .panel(DockEdge::Bottom, BOTTOM.0, BOTTOM.1, move |_| {
+                    keep_desktop_focus(
+                        div()
+                            .name("debug-bottom")
+                            .w_full()
+                            .h_full()
+                            .child(Element::view(&timeline)),
+                    )
+                })
+                .center_min(CANVAS_MIN.width, CANVAS_MIN.height + VIEWPORT_BAR + STATUS)
+                .gap(GAP)
+                .margin(GAP)
+                .cards(RADIUS)
+                .center_card()
+                // In with the mode, out with it (see `opened`, `closed`).
+                .absent()
+                .name("debug-dock"),
         );
         let look = app.new_model(Look::default());
         // A splitter drag (or a panel sliding) moves the canvas's edge: the
@@ -359,6 +355,19 @@ impl Panels {
     pub(super) fn opened(&self, app: &mut App) {
         let bar = self.bar;
         bar.update(app, |bar, cx| bar.opened(cx));
+        // The panels come in from their edges as the canvas shrinks.
+        DockView::set_present(self.dock, app, true);
+    }
+
+    /// How present the panels are (0: gone, 1: in place), read so a view
+    /// drawing in step with them redraws as they move.
+    pub(super) fn presence(&self, app: &App) -> f32 {
+        self.dock.read(app).presence()
+    }
+
+    /// The canvas once the panels are in place: where opening goes.
+    pub(super) fn settled_area(&self, app: &App, viewport: Size) -> Rect {
+        frame::settled(self.dock.read(app), viewport).canvas
     }
 
     /// The mode closed: a freeze ends with it, and what it saw is
@@ -371,6 +380,8 @@ impl Panels {
         let bar = self.bar;
         bar.update(app, |bar, cx| bar.closed(cx));
         self.change_view(app, false, |framing, _, _| *framing = Framing::Fit);
+        // The panels go to their edges as the canvas grows to the screen.
+        DockView::set_present(self.dock, app, false);
         let switches = modes.switches();
         for switch in Switch::ALL {
             apply(app, &switches, self.state, switch, false);
@@ -412,7 +423,7 @@ impl Panels {
     /// `viewport` (see [`frame`]); the canvas is drawn over the stage card
     /// by the mode's view.
     pub(super) fn render(&self, app: &App, root: Element, viewport: Size) -> Element {
-        let f = frame::frame(self.dock.read(app).dock(), viewport);
+        let f = frame::frame(self.dock.read(app), viewport);
         root.child(
             keep_desktop_focus(
                 div()
@@ -430,13 +441,20 @@ impl Panels {
                 .child(Element::view(&self.dock)),
         )
         .child(
-            keep_desktop_focus(div().key("debug-viewport").absolute(f.bar).clip())
-                .child(Element::view(&self.bar)),
+            keep_desktop_focus(
+                div()
+                    .key("debug-viewport")
+                    .absolute(f.bar)
+                    .opacity(f.presence)
+                    .clip(),
+            )
+            .child(Element::view(&self.bar)),
         )
         .child(
             div()
                 .key("debug-status")
                 .absolute(f.status)
+                .opacity(f.presence)
                 .clip()
                 .hit_test(false)
                 .child(Element::view(&self.strip)),
