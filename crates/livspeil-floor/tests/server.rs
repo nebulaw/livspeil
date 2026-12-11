@@ -1157,7 +1157,7 @@ fn n02b_l_popup_constraints_follow_an_output_resize() {
 }
 
 #[test]
-fn n02b_m_xdg_popup_grab_routes_pointer_and_dismisses_on_leave() {
+fn n02b_m_xdg_popup_grab_routes_pointer_and_keys_and_ends_on_a_press_outside() {
     let mut fx = fx();
     let window = fx.opened();
     fx.until(TestClient::has_seat);
@@ -1185,10 +1185,12 @@ fn n02b_m_xdg_popup_grab_routes_pointer_and_dismisses_on_leave() {
     let qh = fx.queue.handle();
     let popup = fx
         .client
-        .create_popup(&qh, (80, 40), (30, 20))
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), grab_serial)
         .expect("xdg popup");
-    assert!(fx.client.grab_popup_on_configure(grab_serial));
     fx.until(|client| client.popup_configured);
+    // One roundtrip more: the Floor has the menu's buffer (it takes the
+    // pointer once drawn).
+    fx.step();
     assert!(!fx.client.popup_done);
 
     // The popup is the hit target and receives coordinates in its own
@@ -1204,9 +1206,138 @@ fn n02b_m_xdg_popup_grab_routes_pointer_and_dismisses_on_leave() {
     assert_eq!(fx.client.pointer_surface, Some(popup.id()));
     assert_eq!(fx.client.pointer_at, (5.0, 5.0));
 
-    // Leaving the window dismisses the explicit grab and sends popup_done.
+    // Under the grab a key goes to the menu (arrow keys, typing).
+    fx.server.send(ToFloor::Key {
+        code: 108,
+        pressed: true,
+        mods: Mods::default(),
+    });
+    fx.until(|client| client.keys.contains(&(108, true)));
+    assert_eq!(
+        fx.client.keyboard_surface,
+        Some(popup.id()),
+        "the key went to the menu"
+    );
+    fx.server.send(ToFloor::Key {
+        code: 108,
+        pressed: false,
+        mods: Mods::default(),
+    });
+
+    // The pointer leaving the window keeps the menu open (it may be on its
+    // way to a submenu past the window's edge): no desktop closes a menu on
+    // a move.
     fx.server.send(ToFloor::PointerLeave);
+    for _ in 0..10 {
+        fx.step();
+    }
+    assert!(!fx.client.popup_done, "a move closed the menu");
+
+    // A press where no client window is (Live's own UI) closes it.
+    fx.server.send(ToFloor::PressedOutside);
     fx.until(|client| client.popup_done);
+}
+
+/// A menu and its submenu, opened without a grab (as Firefox does).
+fn menu_chain(fx: &mut Fx) {
+    let qh = fx.queue.handle();
+    fx.client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    fx.until(|client| client.popup_configured);
+    fx.client
+        .create_submenu(&qh, (60, 30), (70, 10))
+        .expect("submenu");
+    fx.until(|client| client.submenus_configured == 1);
+    fx.step();
+}
+
+/// N113: a press closes every menu but those of the window it lands in, at
+/// every level and with or without a grab. A press in the menu's own window
+/// is its client's to handle (a click on the menu's parent item, or one
+/// that closes the menu itself); a press on another window closes it, and
+/// that press still reaches the window.
+#[test]
+fn n113_a_press_closes_every_menu_but_those_of_the_window_it_lands_in() {
+    let mut fx = fx();
+    let (mut other, second) = fx.other();
+    let first = fx.opened();
+    menu_chain(&mut fx);
+
+    let press = |fx: &mut Fx, window, x| {
+        fx.server.send(ToFloor::PointerMotion { window, x, y: 5.0 });
+        for pressed in [true, false] {
+            fx.server.send(ToFloor::PointerButton {
+                button: 0x110,
+                pressed,
+            });
+        }
+    };
+    press(&mut fx, first, 5.0);
+    fx.until(|client| client.buttons.contains(&(0x110, false)));
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert!(
+        !fx.client.popup_done && fx.client.submenus_done == 0,
+        "a press in the menu's own window closed it"
+    );
+
+    press(&mut fx, second, 5.0);
+    fx.until(|client| client.popup_done && client.submenus_done == 1);
+    fx.until_other(&mut other, |client| client.buttons.contains(&(0x110, true)));
+}
+
+/// N114: a press where no client window is (Live's own interface, the
+/// empty desktop) closes every menu at every level, and the pointer leaving
+/// a window closes none.
+#[test]
+fn n114_a_press_outside_every_window_closes_every_menu() {
+    let mut fx = fx();
+    fx.opened();
+    menu_chain(&mut fx);
+    fx.server.send(ToFloor::PointerLeave);
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert!(!fx.client.popup_done, "the pointer leaving closed a menu");
+    fx.server.send(ToFloor::PressedOutside);
+    fx.until(|client| client.popup_done && client.submenus_done == 1);
+}
+
+/// A grab asked for after the popup's initial commit is too late for
+/// xdg-shell: the menu is closed (popup_done) and its client stays
+/// connected, instead of being ended with a protocol error.
+#[test]
+fn n02b_m_a_late_popup_grab_is_refused_without_ending_the_client() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(TestClient::has_seat);
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 10.0,
+        y: 10.0,
+    });
+    fx.until(|client| client.pointer_focus);
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: true,
+    });
+    fx.until(|client| client.buttons == [(0x110, true)]);
+    let grab_serial = fx.client.pointer_serial;
+    let qh = fx.queue.handle();
+    fx.client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    assert!(fx.client.grab_popup_on_configure(grab_serial));
+    fx.until(|client| client.popup_done);
+    // Still connected: the window answers a title change.
+    fx.client.set_title("still here");
+    let title = fx.expect(|m| match m {
+        FromFloor::Retitled { window: w, title } if *w == window => Some(title.clone()),
+        _ => None,
+    });
+    assert_eq!(title, "still here");
 }
 
 #[test]
@@ -1248,10 +1379,12 @@ fn n02b_m_a_window_geometry_translates_pointer_and_popup_coordinates() {
     let qh = fx.queue.handle();
     let popup = fx
         .client
-        .create_popup(&qh, (80, 40), (30, 20))
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), grab_serial)
         .expect("xdg popup");
-    assert!(fx.client.grab_popup_on_configure(grab_serial));
     fx.until(|client| client.popup_configured);
+    // One roundtrip more: the Floor has the menu's buffer (it takes the
+    // pointer once drawn).
+    fx.step();
 
     // xdg-shell places the popup's window geometry at the parent's window
     // geometry plus the positioner location: (30,20) in the visible
@@ -1304,10 +1437,12 @@ fn n02b_m_a_popup_with_its_own_shadow_is_drawn_and_hit_where_it_is() {
     fx.client.popup_shadow((6, 4));
     let popup = fx
         .client
-        .create_popup(&qh, (80, 40), (30, 20))
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), grab_serial)
         .expect("xdg popup");
-    assert!(fx.client.grab_popup_on_configure(grab_serial));
     fx.until(|client| client.popup_configured);
+    // One roundtrip more: the Floor has the menu's buffer (it takes the
+    // pointer once drawn).
+    fx.step();
 
     // Drawn at its window geometry, (30,20) in the visible rectangle.
     let framed = frame_of(&mut fx, window, 2);

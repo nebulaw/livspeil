@@ -740,6 +740,16 @@ impl PointerState {
         }
     }
 
+    /// A press on the stage, after the content under it saw it: one on no
+    /// client window (Live's own UI, the empty desktop) is the Floor's to
+    /// close every menu with. A press in a window reached the Floor as a
+    /// button, which closes the other windows' menus there.
+    fn pressed(&self) {
+        if self.inside.get().is_none() {
+            self.floor.send(ToFloor::PressedOutside);
+        }
+    }
+
     /// Force the protocol-side pointer focus to end without a motion event.
     fn left(&self) {
         self.claimed.set(false);
@@ -1055,6 +1065,10 @@ impl Client for Wayland {
 
     fn pointer_left(&mut self) {
         self.pointer.left();
+    }
+
+    fn pointer_pressed(&mut self) {
+        self.pointer.pressed();
     }
 
     fn grab(&mut self, _surface: SurfaceId, event: &GrabEvent) {

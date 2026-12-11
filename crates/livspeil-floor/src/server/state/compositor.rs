@@ -324,7 +324,7 @@ impl ServerState {
         if is_sync_subsurface(surface) {
             return;
         }
-        self.set_popup_mapped(surface, true);
+        self.set_popup_committed(surface);
         self.collect_child(index, surface);
         // Its synchronized subsurfaces apply with it (a popup's, as a
         // window root's do).

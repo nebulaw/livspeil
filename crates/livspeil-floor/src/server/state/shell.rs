@@ -417,11 +417,14 @@ impl XdgShellHandler for ServerState {
         let valid_serial = self
             .last_pointer_press
             .is_some_and(|(last, owner)| last == serial && Some(owner) == client);
-        let mapped = self.windows.iter().any(|window| {
+        // xdg-shell takes a grab only before the popup's initial commit;
+        // refused here with popup_done, a later one never reaches the popup
+        // manager, which would end the client with a protocol error.
+        let committed = self.windows.iter().any(|window| {
             window
                 .popups
                 .iter()
-                .any(|popup| popup.surface == surface && popup.mapped)
+                .any(|popup| popup.surface == surface && popup.committed)
         });
         // The keyboard stays with the popup's toplevel (a submenu's too).
         let root_focus =
@@ -438,7 +441,7 @@ impl XdgShellHandler for ServerState {
                     Shell::Layer(_) => None,
                     Shell::InputMethod(_) | Shell::DndIcon(_) => None,
                 });
-        let grab = if tracked && valid_serial && !mapped {
+        let grab = if tracked && valid_serial && !committed {
             root_focus.and_then(|root_focus| {
                 match self.popup_manager.grab_popup::<ServerState>(
                     root_focus,
@@ -475,7 +478,7 @@ impl XdgShellHandler for ServerState {
                 serial = ?serial,
                 tracked,
                 valid_serial,
-                mapped,
+                committed,
                 "floor server: rejected invalid popup grab"
             );
             surface.send_popup_done();

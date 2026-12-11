@@ -504,8 +504,12 @@ pub enum ToFloor {
         /// Down the logical output.
         y: f64,
     },
-    /// The pointer left every window. An active pointer constraint ends.
+    /// The pointer left every window. An active pointer constraint ends; a
+    /// menu stays open (a press outside it closes it).
     PointerLeave,
+    /// The pointer pressed where no client window is (Live's own UI, the
+    /// empty desktop): every menu closes.
+    PressedOutside,
     /// The pointer moved by (`dx`, `dy`) logical pixels, as the device
     /// reported it (raw motion while Live holds the pointer for a
     /// constraint): sent to the client with the pointer as relative

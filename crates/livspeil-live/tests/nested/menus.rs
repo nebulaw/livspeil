@@ -1278,3 +1278,54 @@ fn n112_submenus_opened_from_a_menu_at_any_depth_are_drawn() {
         );
     }
 }
+
+/// N115: a press on Live's own interface (a window's resize edge, the
+/// stage around the windows) closes the client's menus at every level,
+/// as a press on another window does; a press on the window's content
+/// leaves them to the client. No GPU: what is checked is the protocol.
+#[test]
+fn n115_a_press_on_lives_own_interface_closes_the_clients_menus() {
+    let mut fx = fx();
+    let i = fx.open("menus");
+    fx.until("drawn", |fx| fx.client(i).frames_drawn > 0);
+    let qh = fx.clients[i].queue.handle();
+    fx.clients[i]
+        .client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    fx.until("the menu", |fx| fx.client(i).popup_configured);
+    fx.clients[i]
+        .client
+        .create_submenu(&qh, (60, 30), (70, 10))
+        .expect("submenu");
+    fx.until("the submenu", |fx| fx.client(i).submenus_configured == 1);
+
+    // On the window's content, away from the menus: the client's to handle.
+    let content = part(&fx, "menus", &["content", "wayland"]);
+    let (x, y) = (
+        content.x + content.width - 40.0,
+        content.y + content.height - 30.0,
+    );
+    fx.h.pointer_move(x, y);
+    fx.step();
+    fx.h.pointer_down(x, y);
+    fx.step();
+    fx.h.pointer_up(x, y);
+    fx.until("the press reached the client", |fx| {
+        fx.client(i).buttons.contains(&(0x110, false))
+    });
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert!(
+        !fx.client(i).popup_done && fx.client(i).submenus_done == 0,
+        "a press on the window's own content closed its menus"
+    );
+
+    // On the window's resize edge, Live's own: every level closes.
+    let edge = part(&fx, "menus", &["right"]).center();
+    fx.h.click(edge.x, edge.y);
+    fx.until("every menu closed", |fx| {
+        fx.client(i).popup_done && fx.client(i).submenus_done == 1
+    });
+}

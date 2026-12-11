@@ -194,6 +194,8 @@ pub struct TestClient {
     /// pressed), the depressed modifier mask each key came with, and the
     /// mask now.
     pub keyboard_focus: bool,
+    /// The surface the keyboard is on (a menu's, under its grab).
+    pub keyboard_surface: Option<wayland_client::backend::ObjectId>,
     pub keys: Vec<(u32, bool)>,
     pub key_mods: Vec<u32>,
     pub mods_depressed: u32,
@@ -461,6 +463,7 @@ impl TestClient {
             submenus_configured: 0,
             submenus_done: 0,
             popup_geometry: None,
+            keyboard_surface: None,
             keyboard_focus: false,
             keys: Vec::new(),
             key_mods: Vec::new(),

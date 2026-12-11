@@ -651,15 +651,7 @@ impl Live {
     /// The pointer moved on the desktop: every client hears of it before
     /// (`before`) and after the content under it saw the move.
     pub fn pointer_moved(&mut self, before: bool) {
-        for slot in self.clients.values_mut() {
-            if slot.failed.is_some() {
-                continue;
-            }
-            let client = slot.client.as_mut();
-            if catch_unwind(AssertUnwindSafe(|| client.pointer_moved(before))).is_err() {
-                slot.failed = Some("it stopped while following the pointer".to_owned());
-            }
-        }
+        self.tell_clients("following the pointer", |c| c.pointer_moved(before));
     }
 
     /// Tell clients the host's absolute logical pointer position. This is a
@@ -667,28 +659,34 @@ impl Live {
     /// visual-only protocol surface must follow the pointer over the whole
     /// desktop without becoming an input target.
     pub fn pointer_position(&mut self, x: f32, y: f32) {
-        for slot in self.clients.values_mut() {
-            if slot.failed.is_some() {
-                continue;
-            }
-            let client = slot.client.as_mut();
-            if catch_unwind(AssertUnwindSafe(|| client.pointer_position(x, y))).is_err() {
-                slot.failed = Some("it stopped while following the pointer position".to_owned());
-            }
-        }
+        self.tell_clients("following the pointer position", |c| {
+            c.pointer_position(x, y);
+        });
     }
 
     /// The host lost the pointer without a final motion event. Forward the
     /// boundary to every client so protocol-backed clients can send their
     /// `wl_pointer.leave` through the Floor.
     pub fn pointer_left(&mut self) {
+        self.tell_clients("following the pointer", |c| c.pointer_left());
+    }
+
+    /// The pointer pressed on the stage, after the content under it saw
+    /// the press: a client whose windows it missed closes their menus.
+    pub fn pointer_pressed(&mut self) {
+        self.tell_clients("following a press", |c| c.pointer_pressed());
+    }
+
+    /// Tell every working client something about the pointer; one that
+    /// panics is marked failed (`while` says what it was doing).
+    fn tell_clients(&mut self, while_: &str, mut tell: impl FnMut(&mut dyn Client)) {
         for slot in self.clients.values_mut() {
             if slot.failed.is_some() {
                 continue;
             }
             let client = slot.client.as_mut();
-            if catch_unwind(AssertUnwindSafe(|| client.pointer_left())).is_err() {
-                slot.failed = Some("it stopped while following the pointer".to_owned());
+            if catch_unwind(AssertUnwindSafe(|| tell(client))).is_err() {
+                slot.failed = Some(format!("it stopped while {while_}"));
             }
         }
     }

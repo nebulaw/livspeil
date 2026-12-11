@@ -228,6 +228,8 @@ pub trait Client {
     fn pointer_position(&mut self, _x: f32, _y: f32);
     /// The host lost the pointer without another motion event (for example, because the physical seat paused for a VT switch).
     fn pointer_left(&mut self);
+    /// The pointer pressed on the stage, after the content under it saw the press.
+    fn pointer_pressed(&mut self);
     /// While the host holds the pointer (a client of the focused window `surface` locked or confined it): raw motion, or the end of the hold.
     fn grab(&mut self, _surface: SurfaceId, _event: &GrabEvent);
 }
@@ -393,6 +395,8 @@ impl Live {
     pub fn pointer_position(&mut self, x: f32, y: f32);
     /// The host lost the pointer without a final motion event.
     pub fn pointer_left(&mut self);
+    /// The pointer pressed on the stage, after the content under it saw the press: a client whose windows it missed closes their menus.
+    pub fn pointer_pressed(&mut self);
     /// While `surface` is resized by hand, tell its client the size the pointer gives it (`rect`, its frame included, in whole pixels), so it draws at that size before the desktop places it there.
     pub fn resizing(&mut self, surface: SurfaceId, rect: Rect);
     /// The content of `surface` changed shape (a client's picture of another size): its window builds it again on the next frame.

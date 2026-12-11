@@ -508,6 +508,8 @@ pub struct TestClient {
     pub popup_geometry: Option<((i32, i32), (i32, i32))>,
     /// The keyboard: whether it is focused here, keys (evdev code, pressed), the depressed modifier mask each key came with, and the mask now.
     pub keyboard_focus: bool,
+    /// The surface the keyboard is on (a menu's, under its grab).
+    pub keyboard_surface: Option<wayland_client::backend::ObjectId>,
     pub keys: Vec<(u32, bool)>,
     pub key_mods: Vec<u32>,
     pub mods_depressed: u32,
@@ -774,6 +776,14 @@ impl TestClient {
         offset: (i32, i32),
         adjustment: xdg_positioner::ConstraintAdjustment,
     ) -> Option<wl_surface::WlSurface>;
+    /// Create a popup that takes an explicit grab with the press `serial` before its initial commit, in the order xdg-shell requires and GTK uses (a grab after the popup committed is refused).
+    pub fn create_grabbing_popup(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        size: (u32, u32),
+        offset: (i32, i32),
+        serial: u32,
+    ) -> Option<wl_surface::WlSurface>;
     /// Create a popup that asks to be reconfigured when its constraint target changes, such as after an output resize.
     pub fn create_reactive_popup_with_constraints(
         &mut self,
@@ -786,7 +796,7 @@ impl TestClient {
     pub fn destroy_popup(&mut self);
     /// Request an explicit grab for the fixture's popup.
     pub fn grab_popup(&self, serial: u32) -> bool;
-    /// Request an explicit grab from the popup's configure callback, before its first buffer commit maps it.
+    /// Request an explicit grab from the popup's configure callback, after its initial commit: too late for xdg-shell (a hostile or sloppy client), so the compositor refuses it.
     pub fn grab_popup_on_configure(&mut self, serial: u32) -> bool;
     /// Request a reactive popup reposition.
     pub fn reposition_popup(&mut self, offset: (i32, i32), token: u32) -> bool;
@@ -1333,6 +1343,8 @@ pub enum ToFloor {
     },
     /// The pointer left every window.
     PointerLeave,
+    /// The pointer pressed where no client window is (Live's own UI, the empty desktop): every menu closes.
+    PressedOutside,
     /// The pointer moved by (`dx`, `dy`) logical pixels, as the device reported it (raw motion while Live holds the pointer for a constraint): sent to the client with the pointer as relative motion.
     RelativeMotion {
         /// Across.

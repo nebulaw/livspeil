@@ -736,7 +736,16 @@ impl DesktopView {
         viewport: livspeil_ui_layout::Size,
     ) -> Element {
         let full = livspeil_ui_layout::Rect::new(0.0, 0.0, viewport.width, viewport.height);
-        let mut stage = div().key("stage").name("stage").absolute(full);
+        let live = self.live;
+        let mut stage = div()
+            .key("stage")
+            .name("stage")
+            .absolute(full)
+            // After the content under it: a press on no client window
+            // closes the clients' menus.
+            .on_pointer(PointerFilter::Down, Phase::Bubble, move |_, cx| {
+                live.update(cx, |l, _| l.pointer_pressed());
+            });
         let switching: Option<(livspeil_ui_core::Layer, livspeil_ui_core::Layer)> =
             self.stage.borrow().switch.as_ref().map(|s| (s.from, s.to));
         let bumping = self.stage.borrow().bump.as_ref().map(|b| b.layer);

@@ -141,7 +141,27 @@ impl TestClient {
         offset: (i32, i32),
         adjustment: xdg_positioner::ConstraintAdjustment,
     ) -> Option<wl_surface::WlSurface> {
-        self.create_popup_with_constraints_inner(qh, size, offset, adjustment, false)
+        self.create_popup_with_constraints_inner(qh, size, offset, adjustment, false, None)
+    }
+
+    /// Create a popup that takes an explicit grab with the press `serial`
+    /// before its initial commit, in the order xdg-shell requires and GTK
+    /// uses (a grab after the popup committed is refused).
+    pub fn create_grabbing_popup(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        size: (u32, u32),
+        offset: (i32, i32),
+        serial: u32,
+    ) -> Option<wl_surface::WlSurface> {
+        self.create_popup_with_constraints_inner(
+            qh,
+            size,
+            offset,
+            xdg_positioner::ConstraintAdjustment::empty(),
+            false,
+            Some(serial),
+        )
     }
 
     /// Create a popup that asks to be reconfigured when its constraint target
@@ -153,7 +173,7 @@ impl TestClient {
         offset: (i32, i32),
         adjustment: xdg_positioner::ConstraintAdjustment,
     ) -> Option<wl_surface::WlSurface> {
-        self.create_popup_with_constraints_inner(qh, size, offset, adjustment, true)
+        self.create_popup_with_constraints_inner(qh, size, offset, adjustment, true, None)
     }
 
     pub(super) fn create_popup_with_constraints_inner(
@@ -163,6 +183,7 @@ impl TestClient {
         offset: (i32, i32),
         adjustment: xdg_positioner::ConstraintAdjustment,
         reactive: bool,
+        grab: Option<u32>,
     ) -> Option<wl_surface::WlSurface> {
         let positioner = XdgPositioner::new(&self.xdg_shell).ok()?;
         positioner.set_size(size.0 as i32, size.1 as i32);
@@ -174,14 +195,19 @@ impl TestClient {
         if reactive {
             positioner.set_reactive();
         }
-        let popup = Popup::new(
-            self.window.xdg_surface(),
+        // The initial commit comes after the grab, if any.
+        let popup = Popup::from_surface(
+            Some(self.window.xdg_surface()),
             &positioner,
             qh,
-            &self.compositor,
+            self.compositor.create_surface(qh),
             &self.xdg_shell,
         )
         .ok()?;
+        if let (Some(serial), Some(seat)) = (grab, self.seat.as_ref()) {
+            popup.xdg_popup().grab(seat, serial);
+        }
+        popup.wl_surface().commit();
         let surface = popup.wl_surface().clone();
         self.popup = Some(popup);
         Some(surface)
@@ -201,9 +227,10 @@ impl TestClient {
         true
     }
 
-    /// Request an explicit grab from the popup's configure callback, before
-    /// its first buffer commit maps it. This models the protocol ordering
-    /// required by xdg-shell while retaining the initiating press serial.
+    /// Request an explicit grab from the popup's configure callback, after
+    /// its initial commit: too late for xdg-shell (a hostile or sloppy
+    /// client), so the compositor refuses it. Grab in time with
+    /// [`TestClient::create_grabbing_popup`].
     pub fn grab_popup_on_configure(&mut self, serial: u32) -> bool {
         if self.popup.is_none() {
             return false;
