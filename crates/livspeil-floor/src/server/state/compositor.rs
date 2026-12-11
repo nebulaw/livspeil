@@ -254,17 +254,10 @@ impl ServerState {
             );
             return None;
         };
-        let popup_root = self
-            .windows
-            .iter()
-            .find(|window| {
-                window
-                    .popups
-                    .iter()
-                    .any(|popup| popup.surface.wl_surface() == &top)
-            })
-            .and_then(|window| window.surface.clone());
-        Some(popup_root.unwrap_or(top))
+        let window_root = self
+            .index_of_tree(&top)
+            .and_then(|index| self.windows[index].surface.clone());
+        Some(window_root.unwrap_or(top))
     }
 
     /// A commit to a surface tree that is no window (yet): its buffers go

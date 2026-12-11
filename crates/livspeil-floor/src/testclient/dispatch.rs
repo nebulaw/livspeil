@@ -678,10 +678,14 @@ impl PopupHandler for TestClient {
         popup: &Popup,
         config: PopupConfigure,
     ) {
-        self.popup_geometry = Some((config.position, (config.width, config.height)));
         if config.width <= 0 || config.height <= 0 {
             return;
         }
+        if let Some(depth) = self.submenu_depth(popup) {
+            self.draw_submenu(qh, popup, depth, (config.width, config.height));
+            return;
+        }
+        self.popup_geometry = Some((config.position, (config.width, config.height)));
         if self.popup_waits_for_frame {
             // As Firefox: an empty commit asking for a callback, and the
             // menu drawn when it is answered.
@@ -694,8 +698,12 @@ impl PopupHandler for TestClient {
         self.draw_popup(qh, popup, (config.width, config.height));
     }
 
-    fn done(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _popup: &Popup) {
-        self.popup_done = true;
+    fn done(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, popup: &Popup) {
+        if self.submenu_depth(popup).is_some() {
+            self.submenus_done += 1;
+        } else {
+            self.popup_done = true;
+        }
     }
 }
 

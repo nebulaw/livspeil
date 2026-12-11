@@ -290,10 +290,10 @@ impl XdgActivationHandler for ServerState {
         surface: WlSurface,
     ) {
         // A window never takes the focus by itself: it asks for attention.
-        if let Some(root) = root_of(&surface)
-            && let Some(w) = self.windows.iter().find(|w| w.is(&root) && w.mapped)
+        if let Some(index) = self.window_of(&surface)
+            && self.windows[index].mapped
         {
-            self.out.send(FromFloor::Attention(w.id));
+            self.out.send(FromFloor::Attention(self.windows[index].id));
         }
     }
 }

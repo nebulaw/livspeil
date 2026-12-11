@@ -143,6 +143,14 @@ impl Default for ClientConfig {
     }
 }
 
+/// The colour the submenu at `depth` is drawn in (BGRA; 0 is the first
+/// submenu, `TestClient::create_submenu`): one of its own at each depth.
+#[must_use]
+pub fn submenu_colour(depth: usize) -> [u8; 4] {
+    let step = u8::try_from(depth % 6).unwrap_or(0) * 30;
+    [40, 160 - step, 220, 255]
+}
+
 /// Fixture client state; inspect it from tests.
 pub struct TestClient {
     registry_state: RegistryState,
@@ -175,6 +183,11 @@ pub struct TestClient {
     popup_grab_on_configure: Option<u32>,
     /// The compositor dismissed the popup.
     pub popup_done: bool,
+    /// How many submenus got their initial configure and committed their
+    /// content ([`TestClient::create_submenu`]).
+    pub submenus_configured: usize,
+    /// How many submenus the compositor dismissed.
+    pub submenus_done: usize,
     /// The popup configure's logical position and size.
     pub popup_geometry: Option<((i32, i32), (i32, i32))>,
     /// The keyboard: whether it is focused here, keys (evdev code,
@@ -254,6 +267,9 @@ pub struct TestClient {
     pub cancelled: u32,
     pointer: Option<wl_pointer::WlPointer>,
     popup: Option<Popup>,
+    /// Submenus: the first a popup of the popup, each next one a popup of
+    /// the one before.
+    submenus: Vec<Popup>,
     subsurfaces: Vec<(wl_surface::WlSurface, wl_subsurface::WlSubsurface)>,
     constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
     relative_manager: Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
@@ -442,6 +458,8 @@ impl TestClient {
             popup_configured: false,
             popup_grab_on_configure: None,
             popup_done: false,
+            submenus_configured: 0,
+            submenus_done: 0,
             popup_geometry: None,
             keyboard_focus: false,
             keys: Vec::new(),
@@ -485,6 +503,7 @@ impl TestClient {
             cancelled: 0,
             pointer: None,
             popup: None,
+            submenus: Vec::new(),
             subsurfaces: Vec::new(),
             constraints,
             relative_manager,

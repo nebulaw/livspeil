@@ -46,6 +46,65 @@ impl TestClient {
         self.eager = eager;
     }
 
+    /// Create a submenu: an XDG popup whose parent is the last submenu (the
+    /// fixture's popup for the first), placed at `offset` from its parent's
+    /// geometry, drawn in shared memory in its depth's colour
+    /// ([`super::submenu_colour`]) when its initial configure arrives. None
+    /// without a popup.
+    pub fn create_submenu(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        size: (u32, u32),
+        offset: (i32, i32),
+    ) -> Option<wl_surface::WlSurface> {
+        let parent = match self.submenus.last() {
+            Some(last) => last.xdg_surface().clone(),
+            None => self.popup.as_ref()?.xdg_surface().clone(),
+        };
+        let positioner = XdgPositioner::new(&self.xdg_shell).ok()?;
+        positioner.set_size(size.0 as i32, size.1 as i32);
+        positioner.set_anchor_rect(0, 0, 1, 1);
+        positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+        positioner.set_offset(offset.0, offset.1);
+        let submenu =
+            Popup::new(&parent, &positioner, qh, &self.compositor, &self.xdg_shell).ok()?;
+        let surface = submenu.wl_surface().clone();
+        self.submenus.push(submenu);
+        Some(surface)
+    }
+
+    pub(super) fn submenu_depth(&self, popup: &Popup) -> Option<usize> {
+        self.submenus
+            .iter()
+            .position(|submenu| submenu.wl_surface() == popup.wl_surface())
+    }
+
+    pub(super) fn draw_submenu(
+        &mut self,
+        qh: &QueueHandle<Self>,
+        popup: &Popup,
+        depth: usize,
+        size: (i32, i32),
+    ) {
+        let Ok((buffer, canvas)) =
+            self.pool
+                .create_buffer(size.0, size.1, size.0 * 4, wl_shm::Format::Argb8888)
+        else {
+            return;
+        };
+        for px in canvas.as_chunks_mut::<4>().0 {
+            *px = super::submenu_colour(depth);
+        }
+        let surface = popup.wl_surface();
+        surface.damage_buffer(0, 0, size.0, size.1);
+        if buffer.attach_to(surface).is_ok() {
+            surface.frame(qh, surface.clone());
+            surface.commit();
+            self.submenus_configured += 1;
+        }
+    }
+
     /// The fixture's popup surface, to give it subsurfaces (GTK and
     /// Firefox draw a menu's content in one).
     #[must_use]

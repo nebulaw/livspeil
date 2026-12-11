@@ -477,6 +477,9 @@ pub struct LayerClientConfig {
 }
 // impl Default
 
+/// The colour the submenu at `depth` is drawn in (BGRA; 0 is the first submenu, `TestClient::create_submenu`): one of its own at each depth.
+pub fn submenu_colour(depth: usize) -> [u8; 4];
+
 /// Fixture client state; inspect it from tests.
 pub struct TestClient {
     pub size: (u32, u32),
@@ -497,6 +500,10 @@ pub struct TestClient {
     pub popup_configured: bool,
     /// The compositor dismissed the popup.
     pub popup_done: bool,
+    /// How many submenus got their initial configure and committed their content ([`TestClient::create_submenu`]).
+    pub submenus_configured: usize,
+    /// How many submenus the compositor dismissed.
+    pub submenus_done: usize,
     /// The popup configure's logical position and size.
     pub popup_geometry: Option<((i32, i32), (i32, i32))>,
     /// The keyboard: whether it is focused here, keys (evdev code, pressed), the depressed modifier mask each key came with, and the mask now.
@@ -741,6 +748,13 @@ impl TestClient {
     pub fn redraw_popup(&mut self, qh: &QueueHandle<TestClient>, bgra: [u8; 4]) -> bool;
     /// Redraw at once on a configure when no frame is waiting for its callback, as GTK and Firefox do, instead of on the next callback.
     pub fn redraw_on_configure(&mut self, eager: bool);
+    /// Create a submenu: an XDG popup whose parent is the last submenu (the fixture's popup for the first), placed at `offset` from its parent's geometry, drawn in shared memory in its depth's colour ([`super::submenu_colour`]) when its initial co...
+    pub fn create_submenu(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        size: (u32, u32),
+        offset: (i32, i32),
+    ) -> Option<wl_surface::WlSurface>;
     /// The fixture's popup surface, to give it subsurfaces (GTK and Firefox draw a menu's content in one).
     pub fn popup_surface(&self) -> Option<wl_surface::WlSurface>;
     /// Another surface, with no role (its pictures are not shown).
