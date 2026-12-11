@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Livspeil contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Vendored files stay byte-for-byte as published (some use CRLF).
+assets/icons/boxicons-core/** -text

@@ -2128,10 +2128,18 @@ fn j64_viewport_options_pick_and_lock_and_end_with_the_mode() {
     let before = f.rect("Window 1");
     f.key("shift-d");
     let option = |f: &mut Fx, name: &str| {
-        let toggle = f.el(&format!("viewport:{name}"));
+        let toggle = f.el(&format!("icon-button:{name}"));
         f.press(toggle);
     };
+    assert!(
+        f.h.app.find("icon:basic/bx-cursor-click").is_some(),
+        "off: the outline"
+    );
     option(&mut f, "Pick");
+    assert!(
+        f.h.app.find("icon:filled/bx-cursor-click").is_some(),
+        "on: filled"
+    );
     let frame = f.seen(f.el("desktop"));
     let close = f.seen(f.part("Window 1", &["buttons", "Close"])).center();
     f.h.click(close.x, close.y);

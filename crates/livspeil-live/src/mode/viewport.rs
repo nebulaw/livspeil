@@ -15,7 +15,7 @@
 
 use livspeil_ui_core::{App, Element, Model, Render, View, ViewContext, div, text};
 use livspeil_ui_theme::Theme;
-use livspeil_ui_widgets::{Button, DockView, Env, Select};
+use livspeil_ui_widgets::{Button, DockView, Env, IconButton, Select};
 
 use super::canvas::{self, Framing, Look};
 use crate::Live;
@@ -48,6 +48,15 @@ enum Setting {
 
 impl Setting {
     const ALL: [Setting; 3] = [Setting::Pick, Setting::LockInput, Setting::LockView];
+
+    /// Its Boxicons name in the core set (`basic/` off, `filled/` on).
+    fn icon(self) -> &'static str {
+        match self {
+            Setting::Pick => "bx-cursor-click",
+            Setting::LockInput => "bx-lock",
+            Setting::LockView => "bx-pin",
+        }
+    }
 
     fn label(self) -> &'static str {
         match self {
@@ -83,6 +92,8 @@ impl Setting {
 /// The bar's state and the views it shows.
 pub(super) struct ViewportBar {
     options: Model<ViewportOptions>,
+    /// For the options' tooltips.
+    env: Env,
     look: Model<Look>,
     dock: View<DockView>,
     live: Model<Live>,
@@ -126,6 +137,7 @@ impl ViewportBar {
         }
         ViewportBar {
             options: app.new_model(ViewportOptions::default()),
+            env: env.clone(),
             look,
             dock,
             live,
@@ -157,19 +169,21 @@ impl ViewportBar {
         }
     }
 
-    /// An option's toggle: filled while on.
+    /// An option's toggle: the outline icon while off, the filled one on
+    /// a lighter pill while on; its label is the tooltip.
     fn toggle(&self, setting: Setting, on: bool, theme: &Theme) -> Element {
         let options = self.options;
-        let button = Button::new(setting.label()).on_click(move |_, cx| {
-            options.update(cx, |options, cx| {
-                setting.flip(options);
-                cx.notify();
-            });
-        });
-        let button = if on { button.primary() } else { button.ghost() };
-        button
+        IconButton::new(format!("basic/{}", setting.icon()), setting.label())
+            .toggled_icon(format!("filled/{}", setting.icon()))
+            .toggle(on)
+            .tooltip(&self.env)
+            .on_click(move |_, cx| {
+                options.update(cx, |options, cx| {
+                    setting.flip(options);
+                    cx.notify();
+                });
+            })
             .render(theme)
-            .name(format!("viewport:{}", setting.label()))
     }
 
     /// How far the canvas is zoomed, with Fit and 100%.

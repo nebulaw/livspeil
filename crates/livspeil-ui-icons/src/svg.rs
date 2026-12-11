@@ -110,14 +110,15 @@ impl<'a> Tag<'a> {
     /// The outline of a shape element.
     fn shape(&self) -> Result<Vec<Command>, SvgError> {
         if self.name == "path" {
-            // `class` has no effect: no stylesheet is accepted.
+            // `class` has no effect on a path or a rect: no stylesheet is
+            // accepted.
             self.check(&["d", "fill", "class"])?;
             let Some(d) = self.get("d") else {
                 return err("<path> without d");
             };
             return parse_path(d).or_else(err);
         }
-        self.check(&["x", "y", "width", "height", "rx", "ry", "fill"])?;
+        self.check(&["x", "y", "width", "height", "rx", "ry", "fill", "class"])?;
         let x = self.number("x")?.unwrap_or(0.0);
         let y = self.number("y")?.unwrap_or(0.0);
         let (Some(w), Some(h)) = (self.number("width")?, self.number("height")?) else {
@@ -180,9 +181,33 @@ pub fn parse_svg(source: &str) -> Result<Vec<Vec<Command>>, SvgError> {
         let in_container = matches!(open.last(), Some(&("svg" | "g")));
         match tag.name {
             "svg" if open.is_empty() && !seen_root => {
-                tag.check(&["xmlns", "viewBox", "width", "height", "fill"])?;
-                if tag.get("viewBox").is_none() {
-                    return err("<svg> without viewBox");
+                // `version`, `xmlns:xlink` and `xml:space` say nothing
+                // about the drawing, nor does a zero `x` or `y` on the
+                // outermost element.
+                tag.check(&[
+                    "xmlns",
+                    "viewBox",
+                    "width",
+                    "height",
+                    "fill",
+                    "version",
+                    "xmlns:xlink",
+                    "xml:space",
+                    "x",
+                    "y",
+                ])?;
+                for key in ["x", "y"] {
+                    if let Some(v) = tag.get(key)
+                        && !matches!(v, "0" | "0px")
+                    {
+                        return err(format!("{key}=\"{v}\" on <svg>"));
+                    }
+                }
+                // The grid is 24 units either way: a 24 by 24 document
+                // without a viewBox has the 0 0 24 24 one.
+                let sized = tag.get("width").is_some() && tag.get("height").is_some();
+                if tag.get("viewBox").is_none() && !sized {
+                    return err("<svg> without viewBox or size");
                 }
                 seen_root = true;
             }
@@ -250,8 +275,25 @@ mod tests {
             r#"<svg><path d="M0 0h2z"/></svg>"#,
             r#"<svg viewBox="0 0 24 24"><path d="M0 0h2z"/>"#,
             r#"<path d="M0 0h2z"/>"#,
+            r#"<svg width="16" height="16"><path d="M0 0h2z"/></svg>"#,
+            r#"<svg width="24"><path d="M0 0h2z"/></svg>"#,
+            r#"<svg width="24" height="24" x="2px"><path d="M0 0h2z"/></svg>"#,
         ] {
             assert!(parse_svg(doc).is_err(), "{doc} was accepted");
+        }
+    }
+
+    /// The forms the Boxicons core package uses: a size instead of a
+    /// viewBox, header attributes with no effect, `class` with no
+    /// stylesheet.
+    #[test]
+    fn accepts_the_core_packages_forms() {
+        for doc in [
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="M0 0h2z"/></svg>"#,
+            r#"<svg version="1.1" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0" viewBox="0 0 24 24" xml:space="preserve"><path class="st0" d="M0 0h2z"/></svg>"#,
+            r#"<svg viewBox="0 0 24 24"><rect class="b" width="4" height="4"/></svg>"#,
+        ] {
+            assert!(parse_svg(doc).is_ok(), "{doc} was rejected");
         }
     }
 }

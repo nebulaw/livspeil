@@ -20,10 +20,19 @@ fn registry_matches_the_vendored_directory() {
         })
         .collect();
     let names: Vec<&str> = IconId::all().map(IconId::name).collect();
-    assert_eq!(names.len(), 51);
-    // Sorted (name lookup is a binary search) and the same set.
+    assert_eq!(names.len(), 57);
+    // Sorted (name lookup is a binary search).
     assert!(names.windows(2).all(|w| w[0] < w[1]));
-    assert_eq!(on_disk, names.iter().map(|n| (*n).to_owned()).collect());
+    // Every icon of the two small sets is embedded; of the core set, the
+    // names chosen, each a file there.
+    let (core, rest): (Vec<&str>, Vec<&str>) = names.iter().partition(|n| n.contains('/'));
+    assert_eq!(on_disk, rest.iter().map(|n| (*n).to_owned()).collect());
+    for name in core {
+        assert!(
+            root.join(format!("boxicons-core/{name}.svg")).is_file(),
+            "{name}"
+        );
+    }
     for id in IconId::all() {
         assert_eq!(IconId::from_name(id.name()), Some(id));
     }
@@ -97,4 +106,35 @@ fn rect_and_path_are_both_drawn() {
     assert_eq!(at(3, 3), 0, "empty top left");
     assert_eq!(at(21, 21), 0, "empty bottom right");
     assert!(at(8, 2) < 128, "the rect's corner is rounded");
+}
+
+/// The two vendored icons the SVG subset cannot draw: they need the
+/// even-odd fill rule.
+const UNDRAWABLE: [&str; 2] = ["brands/bx-github", "brands/bx-whatsapp"];
+
+/// Every icon of the full Boxicons core set parses, so any of them can be
+/// registered without touching the parser; the exceptions are known.
+#[test]
+fn the_whole_core_set_parses_but_the_known_exceptions() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/boxicons-core");
+    let mut failed = Vec::new();
+    let mut count = 0;
+    for style in ["basic", "filled", "brands"] {
+        for entry in std::fs::read_dir(root.join(style)).unwrap() {
+            let path = entry.unwrap().path();
+            let source = std::fs::read_to_string(&path).unwrap();
+            count += 1;
+            if let Err(e) = parse_svg(&source) {
+                let stem = path.file_stem().unwrap().to_string_lossy();
+                failed.push(format!("{style}/{stem}: {e}"));
+            }
+        }
+    }
+    assert_eq!(count, 4063);
+    failed.sort();
+    let names: Vec<&str> = failed
+        .iter()
+        .map(|f| f.split(':').next().unwrap())
+        .collect();
+    assert_eq!(names, UNDRAWABLE, "{failed:#?}");
 }
