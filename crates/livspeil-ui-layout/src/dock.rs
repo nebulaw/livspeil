@@ -5,9 +5,11 @@
 //! minimum sizes and draggable splitters.
 //!
 //! Left and right panels span the full height; top and bottom span the
-//! space between them. A splitter sits on each visible panel's inner edge,
-//! overlaying it (it takes no space); its hit area extends `hit_slop` px to
-//! both sides.
+//! space between them. With no `gap`, a splitter sits on each visible
+//! panel's inner edge, overlaying it (it takes no space); its hit area
+//! extends `hit_slop` px to both sides. With a `gap`, panels and the center
+//! stand apart by it and a panel's splitter is the gap beside it (plus the
+//! slop). A side that is not `resizable` has no splitter.
 
 use crate::geometry::{Point, Rect, Size};
 
@@ -33,6 +35,17 @@ impl DockEdge {
         DockEdge::Bottom,
     ];
 
+    /// The edge across the center.
+    #[must_use]
+    pub fn opposite(self) -> DockEdge {
+        match self {
+            DockEdge::Left => DockEdge::Right,
+            DockEdge::Right => DockEdge::Left,
+            DockEdge::Top => DockEdge::Bottom,
+            DockEdge::Bottom => DockEdge::Top,
+        }
+    }
+
     /// Whether the panel's size is a width.
     #[must_use]
     pub fn is_horizontal(self) -> bool {
@@ -49,6 +62,8 @@ pub struct DockSide {
     pub min: f32,
     /// Hidden panels take no space and have no splitter.
     pub visible: bool,
+    /// The person may resize it (it has a splitter).
+    pub resizable: bool,
 }
 
 impl DockSide {
@@ -59,6 +74,7 @@ impl DockSide {
             size,
             min,
             visible: true,
+            resizable: true,
         }
     }
 }
@@ -123,6 +139,8 @@ pub struct Dock {
     pub splitter: f32,
     /// Extra hit area on each side of a splitter.
     pub hit_slop: f32,
+    /// Space between each visible panel and the center (0: they touch).
+    pub gap: f32,
 }
 
 impl Default for Dock {
@@ -135,6 +153,7 @@ impl Default for Dock {
             center_min: Size::new(120.0, 80.0),
             splitter: 1.0,
             hit_slop: 4.0,
+            gap: 0.0,
         }
     }
 }
@@ -167,6 +186,15 @@ impl Dock {
             .map_or(0.0, |s| s.size)
     }
 
+    /// The gap beside `edge`'s panel: none when it is hidden or absent.
+    fn gap_of(&self, edge: DockEdge) -> f32 {
+        if self.side(edge).is_some_and(|s| s.visible) {
+            self.gap
+        } else {
+            0.0
+        }
+    }
+
     /// The largest size `edge` may have in `bounds` given the opposite
     /// panel and the minimum center size.
     #[must_use]
@@ -193,7 +221,9 @@ impl Dock {
                 self.center_min.height,
             ),
         };
-        (extent - opposite - center_min).max(0.0)
+        // Its own gap (it is being sized, so shown) and the opposite's.
+        let gaps = self.gap + self.gap_of(edge.opposite());
+        (extent - opposite - center_min - gaps).max(0.0)
     }
 
     /// Lay out panels, center and splitters in `bounds`. Sizes too large
@@ -214,21 +244,45 @@ impl Dock {
             } else {
                 self.center_min.height
             };
-            side.size.min(extent - first - center_min).max(0.0)
+            side.size
+                .min(extent - first - center_min - self.gap_of(edge) - self.gap_of(edge.opposite()))
+                .max(0.0)
         };
         let left = clamp(DockEdge::Left, 0.0);
         let right = clamp(DockEdge::Right, left);
         let top = clamp(DockEdge::Top, 0.0);
         let bottom = clamp(DockEdge::Bottom, top);
+        let g = |edge| self.gap_of(edge);
+        // Each panel with the gap beside it.
+        let (left_g, right_g) = (left + g(DockEdge::Left), right + g(DockEdge::Right));
+        let (top_g, bottom_g) = (top + g(DockEdge::Top), bottom + g(DockEdge::Bottom));
 
-        let inner_x = bounds.x + left;
-        let inner_w = (bounds.width - left - right).max(0.0);
+        let inner_x = bounds.x + left_g;
+        let inner_w = (bounds.width - left_g - right_g).max(0.0);
         let mut panels = Vec::new();
         let mut splitters = Vec::new();
         let t = self.splitter;
         let slop = self.hit_slop;
+        let gap = self.gap;
         let mut push = |edge: DockEdge, rect: Rect, line: Rect| {
             panels.push((edge, rect));
+            if !self.side(edge).is_some_and(|s| s.resizable) {
+                return;
+            }
+            // With a gap, the line runs down its middle and the gap is
+            // the grip.
+            let line = if gap > 0.0 {
+                let mid = gap / 2.0 - t / 2.0;
+                match edge {
+                    DockEdge::Left => Rect::new(rect.right() + mid, line.y, t, line.height),
+                    DockEdge::Right => Rect::new(rect.x - gap + mid, line.y, t, line.height),
+                    DockEdge::Top => Rect::new(line.x, rect.bottom() + mid, line.width, t),
+                    DockEdge::Bottom => Rect::new(line.x, rect.y - gap + mid, line.width, t),
+                }
+            } else {
+                line
+            };
+            let slop = slop + (gap - t).max(0.0) / 2.0;
             let hit = if edge.is_horizontal() {
                 Rect::new(line.x - slop, line.y, line.width + 2.0 * slop, line.height)
             } else {
@@ -262,9 +316,9 @@ impl Dock {
         }
         let center = Rect::new(
             inner_x,
-            bounds.y + top,
+            bounds.y + top_g,
             inner_w,
-            (bounds.height - top - bottom).max(0.0),
+            (bounds.height - top_g - bottom_g).max(0.0),
         );
         DockLayout {
             center,
@@ -287,10 +341,12 @@ impl Dock {
     /// Start dragging the splitter of `edge`.
     #[must_use]
     pub fn begin_drag(&self, edge: DockEdge) -> Option<SplitterDrag> {
-        self.side(edge).filter(|s| s.visible).map(|s| SplitterDrag {
-            edge,
-            start_size: s.size,
-        })
+        self.side(edge)
+            .filter(|s| s.visible && s.resizable)
+            .map(|s| SplitterDrag {
+                edge,
+                start_size: s.size,
+            })
     }
 
     /// Update a drag with the pointer's total travel since it began

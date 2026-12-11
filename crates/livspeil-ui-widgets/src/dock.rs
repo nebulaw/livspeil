@@ -157,6 +157,12 @@ impl Panel {
     }
 }
 
+/// A gap's grip: its length along the gap and its thickness.
+const GRIP: (f32, f32) = (28.0, 3.0);
+
+/// How strongly a hovered gap fills (the primary text colour's alpha).
+const GRIP_FILL: f32 = 0.06;
+
 /// Builds a dock slot's content.
 pub type SlotFn = Rc<dyn Fn(&App) -> Element>;
 
@@ -201,6 +207,8 @@ pub struct DockView {
     pressed: Option<DockEdge>,
     last_press: Option<(DockEdge, Duration)>,
     name: Option<SharedString>,
+    /// Panels drawn as cards of this radius ([`DockView::cards`]).
+    cards: Option<f32>,
 }
 
 impl fmt::Debug for DockView {
@@ -230,7 +238,35 @@ impl DockView {
             pressed: None,
             last_press: None,
             name: None,
+            cards: None,
         }
+    }
+
+    /// Stand panels and the center `gap` apart; each panel's splitter is
+    /// the gap beside it, a short grip shown while hovered or dragged.
+    #[must_use]
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.dock.gap = gap.max(0.0);
+        self
+    }
+
+    /// Draw each panel as a card: rounded by `radius`, on the
+    /// [`Material::Pane`] surface. With a [`DockView::gap`], the cards
+    /// stand on whatever is behind the dock.
+    #[must_use]
+    pub fn cards(mut self, radius: f32) -> Self {
+        self.cards = Some(radius.max(0.0));
+        self
+    }
+
+    /// The panel at `edge` keeps its size: no splitter, no drag. Call
+    /// after [`DockView::panel`] for that edge.
+    #[must_use]
+    pub fn fixed(mut self, edge: DockEdge) -> Self {
+        if let Some(side) = self.dock.side_mut(edge) {
+            side.resizable = false;
+        }
+        self
     }
 
     /// Add a panel at `edge` with an initial `size` and a minimum.
@@ -324,60 +360,62 @@ impl DockView {
         let line_color = style::hairline(theme);
         let active = self.drag.is_some_and(|d| d.edge == edge);
         let horizontal = edge.is_horizontal();
-        let (inset_l, inset_r) = (self.shown[0].value(), self.shown[1].value());
-        let line = div()
-            .key("line")
-            .bg(if active { theme.accent() } else { line_color })
-            .hit_test(false)
-            .style(move |s| {
-                s.position = Position::Absolute;
-                if horizontal {
-                    s.inset.left = LengthPercentageAuto::length(slop);
-                    s.inset.top = LengthPercentageAuto::length(0.0);
-                    s.size.width = Dimension::length(t);
-                    s.size.height = Dimension::percent(1.0);
-                } else {
-                    s.inset.top = LengthPercentageAuto::length(slop);
-                    s.inset.left = LengthPercentageAuto::length(0.0);
-                    s.size.height = Dimension::length(t);
-                    s.size.width = Dimension::percent(1.0);
-                }
-            });
+        let gap = self.dock.gap;
+        // Top and bottom run between the left and right panels and their
+        // gaps.
+        let (inset_l, inset_r) = (
+            self.shown[0].value() + self.gap_shown(DockEdge::Left),
+            self.shown[1].value() + self.gap_shown(DockEdge::Right),
+        );
+        // From the dock's outer edge: the hit area and its thickness. With
+        // a gap it is the gap (and the slop); without, a line on the
+        // panel's inner edge.
+        let (start, thickness) = if gap > 0.0 {
+            (at - slop, self.gap_shown(edge) + 2.0 * slop)
+        } else {
+            (at - t - slop, t + 2.0 * slop)
+        };
+        let line = if gap > 0.0 {
+            Self::grip(horizontal, slop, self.gap_shown(edge), active, theme)
+        } else {
+            Self::line(horizontal, slop, t, active, line_color, theme)
+        };
         let el = div()
             .key(format!("splitter-{}", edge_name(edge)))
             .name(format!("splitter:{}", edge_name(edge)))
             .style(move |s| {
                 s.position = Position::Absolute;
                 let len = LengthPercentageAuto::length;
-                let thick = Dimension::length(t + 2.0 * slop);
+                let thick = Dimension::length(thickness);
                 match edge {
                     DockEdge::Left => {
-                        s.inset.left = len(at - t - slop);
+                        s.inset.left = len(start);
                         s.inset.top = len(0.0);
                         s.inset.bottom = len(0.0);
                         s.size.width = thick;
                     }
                     DockEdge::Right => {
-                        s.inset.right = len(at - t - slop);
+                        s.inset.right = len(start);
                         s.inset.top = len(0.0);
                         s.inset.bottom = len(0.0);
                         s.size.width = thick;
                     }
                     DockEdge::Top => {
-                        s.inset.top = len(at - t - slop);
+                        s.inset.top = len(start);
                         s.inset.left = len(inset_l);
                         s.inset.right = len(inset_r);
                         s.size.height = thick;
                     }
                     DockEdge::Bottom => {
-                        s.inset.bottom = len(at - t - slop);
+                        s.inset.bottom = len(start);
                         s.inset.left = len(inset_l);
                         s.inset.right = len(inset_r);
                         s.size.height = thick;
                     }
                 }
             })
-            .child(line)
+            .child(line);
+        let el = el
             .cursor(if horizontal {
                 CursorShape::ResizeEw
             } else {
@@ -418,6 +456,90 @@ impl DockView {
                 1.0,
             );
         sem.apply(el)
+    }
+
+    /// The gap shown beside `edge`'s panel: the dock's gap, narrowing with
+    /// the panel as it collapses (so nothing jumps when it is gone).
+    fn gap_shown(&self, edge: DockEdge) -> f32 {
+        if self.dock.side(edge).is_none() {
+            return 0.0;
+        }
+        self.dock.gap.min(self.shown[index(edge)].value())
+    }
+
+    /// A splitter's line on a panel's inner edge (no gap).
+    fn line(
+        horizontal: bool,
+        slop: f32,
+        t: f32,
+        active: bool,
+        color: livspeil_ui_theme::Color,
+        theme: &Theme,
+    ) -> Element {
+        div()
+            .key("line")
+            .bg(if active { theme.accent() } else { color })
+            .hit_test(false)
+            .style(move |s| {
+                s.position = Position::Absolute;
+                if horizontal {
+                    s.inset.left = LengthPercentageAuto::length(slop);
+                    s.inset.top = LengthPercentageAuto::length(0.0);
+                    s.size.width = Dimension::length(t);
+                    s.size.height = Dimension::percent(1.0);
+                } else {
+                    s.inset.top = LengthPercentageAuto::length(slop);
+                    s.inset.left = LengthPercentageAuto::length(0.0);
+                    s.size.height = Dimension::length(t);
+                    s.size.width = Dimension::percent(1.0);
+                }
+            })
+    }
+
+    /// A gap as a grip: it fills faintly while hovered (it is the hover
+    /// target, so its parent's slop does not light the cards' edges), and
+    /// shows a short rounded bar across its middle while dragged.
+    fn grip(horizontal: bool, slop: f32, gap: f32, active: bool, theme: &Theme) -> Element {
+        let c = theme.colors();
+        let (w, h) = if horizontal {
+            (GRIP.1, GRIP.0)
+        } else {
+            (GRIP.0, GRIP.1)
+        };
+        let fill = c.text_primary.with_alpha(GRIP_FILL);
+        let mut strip = div()
+            .key("line")
+            .rounded(gap / 2.0)
+            .bg(if active { fill } else { fill.with_alpha(0.0) })
+            .hover(move |r| r.bg(fill))
+            .items_center()
+            .justify_center()
+            .style(move |s| {
+                s.position = Position::Absolute;
+                let len = LengthPercentageAuto::length;
+                if horizontal {
+                    s.inset.left = len(slop);
+                    s.size.width = Dimension::length(gap);
+                    s.inset.top = len(0.0);
+                    s.size.height = Dimension::percent(1.0);
+                } else {
+                    s.inset.top = len(slop);
+                    s.size.height = Dimension::length(gap);
+                    s.inset.left = len(0.0);
+                    s.size.width = Dimension::percent(1.0);
+                }
+            });
+        if active {
+            strip = strip.child(
+                div()
+                    .key("grip")
+                    .size(w, h)
+                    .rounded(GRIP.1 / 2.0)
+                    .bg(c.text_secondary)
+                    .hit_test(false),
+            );
+        }
+        strip
     }
 }
 
@@ -489,11 +611,20 @@ impl Render for DockView {
                     }
                 })
                 .child(inner);
+            let gap = d.gap_shown(edge);
             let wrap = div()
                 .key(format!("panel-{}", edge_name(edge)))
                 .clip()
                 .style(move |s| {
                     s.flex_shrink = 0.0;
+                    // The gap on the center's side.
+                    let m = LengthPercentageAuto::length(gap);
+                    match edge {
+                        DockEdge::Left => s.margin.right = m,
+                        DockEdge::Right => s.margin.left = m,
+                        DockEdge::Top => s.margin.bottom = m,
+                        DockEdge::Bottom => s.margin.top = m,
+                    }
                     if horizontal {
                         s.size.width = Dimension::length(shown);
                         s.size.height = Dimension::percent(1.0);
@@ -503,6 +634,10 @@ impl Render for DockView {
                     }
                 })
                 .child(inner);
+            let wrap = match d.cards {
+                Some(radius) => wrap.rounded(radius).material(Material::Pane),
+                None => wrap,
+            };
             Some(wrap)
         };
 
@@ -542,7 +677,12 @@ impl Render for DockView {
             root = root.child(r);
         }
         for edge in DockEdge::ALL {
-            if self.dock.side(edge).is_some_and(|s| s.visible) && !self.collapsed[index(edge)] {
+            if self
+                .dock
+                .side(edge)
+                .is_some_and(|s| s.visible && s.resizable)
+                && !self.collapsed[index(edge)]
+            {
                 root = root.child(self.splitter(view, edge, &theme));
             }
         }
