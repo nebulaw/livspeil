@@ -2535,3 +2535,69 @@ fn j67_the_mode_bar_switches_modes_and_the_status_strip_follows_the_pointer() {
     assert!(f.h.app.find("debug-side").is_none(), "back in Live mode");
     assert_eq!(f.rect("Window 1"), window, "the desktop is unchanged");
 }
+
+/// The timeline's plot fills its panel (A33; the owner saw it take half
+/// the width and run into the summary): a full record spans the plot's
+/// width, the plot sits under the summary and inside the panel, and a
+/// slow frame's bar stands taller than a steady one's.
+#[test]
+fn j68_the_timeline_fills_its_panel() {
+    use livspeil_live::mode::{Drawn, FrameMark};
+    use std::time::Duration;
+    let mut f = fx();
+    f.key("shift-d");
+    let timeline = f.m.modes.timeline();
+    timeline.set_budget(Duration::from_micros(6_061));
+    for i in 0..700u32 {
+        let slow = i % 50 == 0;
+        timeline.push(FrameMark {
+            interval: Duration::from_micros(if slow { 30_000 } else { 6_100 }),
+            work: Some(Duration::from_micros(1_000)),
+            compose: Some(Duration::from_micros(300)),
+            drawn: Some(Drawn::Composed),
+            damaged: Some(0.01),
+            missed: 0,
+        });
+    }
+    f.h.advance(Duration::from_millis(400));
+    let panel = f.seen(f.el("debug-bottom"));
+    let summary = f.seen(f.el("debug-timeline-summary"));
+    let plot_id = f.el("debug-timeline-plot");
+    let plot = f.seen(plot_id);
+    assert!(
+        plot.y >= summary.y + summary.height,
+        "under the summary: {plot:?} {summary:?}"
+    );
+    assert!(
+        plot.y + plot.height <= panel.y + panel.height + 0.5,
+        "inside the panel"
+    );
+    assert!(
+        plot.width > panel.width - 40.0,
+        "about the panel's width: {plot:?} {panel:?}"
+    );
+    let bars: Vec<_> =
+        f.h.app
+            .children_of(plot_id)
+            .into_iter()
+            .filter_map(|id| f.h.app.visual_bounds(id))
+            .filter(|r| r.height > 0.0 && r.width < 10.0)
+            .collect();
+    let left = bars.iter().map(|r| r.x).fold(f32::MAX, f32::min);
+    let right = bars.iter().map(|r| r.x + r.width).fold(0.0, f32::max);
+    assert!(
+        left - plot.x < 2.0,
+        "the oldest frame at the left edge: {left} {plot:?}"
+    );
+    assert!(
+        (plot.x + plot.width - right).abs() < 2.0,
+        "the newest at the right edge"
+    );
+    let tallest = bars.iter().map(|r| r.height).fold(0.0, f32::max);
+    let shortest = bars.iter().map(|r| r.height).fold(f32::MAX, f32::min);
+    assert!(
+        tallest > 1.5 * shortest,
+        "slow frames stand out (a steady one is half the plot): {tallest} {shortest}"
+    );
+    assert!(tallest <= plot.height + 0.5, "no bar leaves the plot");
+}

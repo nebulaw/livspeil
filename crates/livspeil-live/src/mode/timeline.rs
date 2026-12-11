@@ -17,17 +17,12 @@ use std::time::Duration;
 
 use livspeil_ui_core::{Damage, Element, Render, ViewContext, div, text};
 use livspeil_ui_layout::Size;
-use livspeil_ui_layout::style::{AlignItems, JustifyContent};
-use livspeil_ui_theme::Color;
+use livspeil_ui_layout::style::{
+    AlignItems, Dimension, JustifyContent, LengthPercentageAuto, Position,
+};
 
 /// Frames kept: ten seconds at 60 Hz.
 const CAPACITY: usize = 600;
-/// Frames drawn as bars (the panel clips the oldest when narrow).
-const BARS: usize = 300;
-/// A bar's width and the gap after it.
-const BAR: (f32, f32) = (2.0, 1.0);
-/// The plot's height; the refresh budget is drawn at half of it.
-const PLOT: f32 = 96.0;
 /// A frame longer than this many budgets is slow.
 const SLOW: f64 = 1.5;
 /// The budget when no host said (60 Hz).
@@ -213,41 +208,54 @@ fn is_slow(frame: &FrameMark, budget: Duration) -> bool {
     frame.interval.as_secs_f64() > budget.as_secs_f64() * SLOW
 }
 
-/// The bottom panel: the summary over the bars, newest at the right. A
-/// bar's height is the frame's interval (the line is the budget); its
-/// inner part is the work, when known. Slow frames are bright, scanned
-/// out ones hollow, kept ones low; a missed vblank marks the bar's top.
+/// The bottom panel: the summary over the plot. The plot fills what the
+/// panel leaves under the summary, and its width holds the whole record,
+/// one slot a frame, newest at the right (an emptier record fills from
+/// the right). A bar's height is the frame's interval, as a share of the
+/// plot (the line is the budget, at half); its lower part is the work,
+/// when known. Slow frames are bright, scanned out ones hollow, kept ones
+/// low, and one that missed a vblank is the danger colour. Sizes are
+/// shares, so the plot fits any panel without measuring it.
 pub(super) struct TimelinePanel {
     pub(super) timeline: Timeline,
 }
+
+/// The plot's least height.
+const PLOT_MIN: f32 = 24.0;
+
+/// A kept frame's height: a mark on the floor, as a share of the plot.
+const KEPT: f32 = 0.02;
 
 impl Render for TimelinePanel {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let colors = *cx.theme().colors();
         let inner = self.timeline.0.borrow();
         let budget = inner.budget.unwrap_or(DEFAULT_BUDGET);
-        let scale = PLOT / 2.0 / budget.as_secs_f32();
-        let height = |d: Duration| (d.as_secs_f32() * scale).clamp(1.0, PLOT);
-        let bars = inner
-            .frames
-            .iter()
-            .skip(inner.frames.len().saturating_sub(BARS));
-        let bars = bars.map(|f| {
+        // Twice the budget fills the plot.
+        let share = |d: Duration| (d.as_secs_f32() / (2.0 * budget.as_secs_f32())).clamp(0.0, 1.0);
+        #[allow(clippy::cast_precision_loss)]
+        let slot = 1.0 / CAPACITY as f32;
+        let bars = inner.frames.iter().map(|f| {
             let slow = is_slow(f, budget);
             let h = if f.drawn == Some(Drawn::Kept) {
-                1.0
+                KEPT
             } else {
-                height(f.interval)
+                share(f.interval).max(KEPT)
             };
             // Steady frames stay quiet; slow ones stand out.
-            let (tone, alpha) = if slow {
+            let (tone, alpha) = if f.missed > 0 {
+                (colors.danger, 1.0)
+            } else if slow {
                 (colors.text_primary, 1.0)
             } else {
                 (colors.text_tertiary, 0.5)
             };
-            // One element a bar; the work (bottom-aligned) and a missed
-            // vblank (on top) are children only when known.
-            let mut bar = div().w(BAR.0).h(h).style(|s| s.flex_shrink = 0.0);
+            let mut bar = div().flex_col().style(move |s| {
+                s.flex_shrink = 0.0;
+                s.size.width = Dimension::percent(slot);
+                s.size.height = Dimension::percent(h);
+                s.justify_content = JustifyContent::FLEX_END;
+            });
             bar = if f.drawn == Some(Drawn::Scanout) {
                 bar.border(1.0, tone.with_alpha(alpha))
             } else {
@@ -255,34 +263,24 @@ impl Render for TimelinePanel {
                 // fainter.
                 bar.bg(tone.with_alpha(alpha * if f.work.is_some() { 0.45 } else { 1.0 }))
             };
-            if f.work.is_some() || f.missed > 0 {
-                bar = bar
-                    .flex_col()
-                    .style(|s| s.justify_content = JustifyContent::SPACE_BETWEEN);
-                bar = bar.child(div().w(BAR.0).h(2.0).bg(if f.missed > 0 {
-                    colors.danger
-                } else {
-                    Color::TRANSPARENT
+            // The work, as a share of the bar.
+            if let Some(work) = f.work.filter(|_| f.drawn != Some(Drawn::Kept)) {
+                let w = (share(work) / h).clamp(0.0, 1.0);
+                bar = bar.child(div().bg(tone.with_alpha(alpha)).style(move |s| {
+                    s.size.width = Dimension::percent(1.0);
+                    s.size.height = Dimension::percent(w);
                 }));
-            }
-            if let Some(work) = f.work {
-                bar = bar.child(
-                    div()
-                        .w(BAR.0)
-                        .h(height(work).min(h))
-                        .bg(tone.with_alpha(alpha)),
-                );
             }
             bar
         });
         let plot = div()
             .name("debug-timeline-plot")
-            .h(PLOT)
             .w_full()
+            .grow()
             .clip()
             .flex_row()
-            .gap(BAR.1)
             .style(|s| {
+                s.min_size.height = LengthPercentageAuto::length(PLOT_MIN);
                 s.align_items = AlignItems::FLEX_END;
                 s.justify_content = JustifyContent::FLEX_END;
             })
@@ -290,9 +288,16 @@ impl Render for TimelinePanel {
             .child(
                 div()
                     .key("budget")
-                    .absolute(livspeil_ui_layout::Rect::new(0.0, PLOT / 2.0, 1.0e5, 1.0))
+                    .name("debug-timeline-budget")
                     .bg(colors.edge_unfocused)
-                    .hit_test(false),
+                    .hit_test(false)
+                    .style(|s| {
+                        s.position = Position::Absolute;
+                        s.inset.left = LengthPercentageAuto::length(0.0);
+                        s.inset.top = LengthPercentageAuto::percent(0.5);
+                        s.size.width = Dimension::percent(1.0);
+                        s.size.height = Dimension::length(1.0);
+                    }),
             );
         div()
             .name("debug-timeline")
