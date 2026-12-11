@@ -369,11 +369,11 @@ fn buttons(theme: &Theme, state: &State, env: &Env, cx: &App) -> Element {
             columns(
                 card(theme, "Icon buttons").child(
                     row()
-                        .child(icon("bx-bookmarks", "Bookmarks"))
-                        .child(icon("bx-copy", "Duplicate"))
-                        .child(icon("bx-folder", "Open folder"))
+                        .child(icon("filled/bx-bookmarks", "Bookmarks"))
+                        .child(icon("filled/bx-copy", "Duplicate"))
+                        .child(icon("filled/bx-folder", "Open folder"))
                         .child(
-                            IconButton::new("bx-unlink", "Unlink")
+                            IconButton::new("filled/bx-unlink", "Unlink")
                                 .disabled(true)
                                 .render(theme),
                         ),
@@ -628,12 +628,15 @@ fn selects(theme: &Theme, state: &State, env: &Env) -> Element {
                     .child(tip("Hover me", "Tooltips appear after 500 ms"))
                     .child(tip("Another", "And hide when you leave")),
             )
-            .child(row().child(
-                Tooltip::new("Icon buttons are named by their tooltip").attach(
-                    env,
-                    IconButton::new("bx-message-circle-notification", "Information").render(theme),
+            .child(
+                row().child(
+                    Tooltip::new("Icon buttons are named by their tooltip").attach(
+                        env,
+                        IconButton::new("filled/bx-message-circle-notification", "Information")
+                            .render(theme),
+                    ),
                 ),
-            ))
+            )
             .child(caption(theme, "Rest the pointer on a control.")),
     )
 }

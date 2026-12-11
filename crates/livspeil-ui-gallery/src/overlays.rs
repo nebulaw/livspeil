@@ -104,7 +104,7 @@ impl Overlays {
                         )
                 })
                 .trigger(move |theme| {
-                    IconButton::new("bx-gear", label)
+                    IconButton::new("filled/bx-gear", label)
                         .toggle(false)
                         .size(IconSize::S20)
                         .render(theme)
@@ -185,7 +185,7 @@ pub(crate) fn page(theme: &Theme, st: &Overlays, cx: &App) -> Element {
             row()
                 .child(caption(theme, "Sizes"))
                 .children(IconSize::ALL.map(|s| {
-                    IconButton::new("bx-star", format!("Star {} px", s.px()))
+                    IconButton::new("filled/bx-star", format!("Star {} px", s.px()))
                         .size(s)
                         .render(theme)
                 })),
@@ -193,20 +193,20 @@ pub(crate) fn page(theme: &Theme, st: &Overlays, cx: &App) -> Element {
         .child(
             row()
                 .child(caption(theme, "Styles"))
-                .child(IconButton::new("bx-grid-plus", "Add").render(theme))
+                .child(IconButton::new("filled/bx-grid-plus", "Add").render(theme))
                 .child(
-                    IconButton::new("bx-grid-plus", "Add (filled)")
+                    IconButton::new("filled/bx-grid-plus", "Add (filled)")
                         .filled()
                         .render(theme),
                 )
                 .child(
-                    IconButton::new("bx-bookmark-alt", "Pin")
+                    IconButton::new("filled/bx-bookmark-alt", "Pin")
                         .toggle(on)
                         .on_click(move |_, cx| set(pinned, cx, !on))
                         .render(theme),
                 )
                 .child(
-                    IconButton::new("bx-unlink", "Unlink")
+                    IconButton::new("filled/bx-unlink", "Unlink")
                         .disabled(true)
                         .render(theme),
                 ),

@@ -24,8 +24,8 @@ None. The SVG files and `LICENSE` are byte-for-byte as in the package's
 `package/svg/` and `package/LICENSE`; the package's fonts, `index.js`,
 `icons.json` and `SKILL.md` are not included.
 
-`../boxicons/` holds the 49 icons vendored earlier from the Boxicons
-website (v3.0.8, CC BY 4.0); same shapes, different source and license.
+This is Livspeil's single Boxicons source: it replaced the 49 icons
+vendored earlier from the Boxicons website (v3.0.8, CC BY 4.0).
 
 ## Using them
 

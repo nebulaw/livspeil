@@ -65,7 +65,7 @@ pub enum IconButtonStyle {
 
 /// A square button showing an icon.
 ///
-/// The icon is a Boxicons name from the embedded set (`bx-copy`; the list
+/// The icon is a Boxicons name from the embedded set (`filled/bx-copy`; the list
 /// is `livspeil_ui_icons::IconId::all`), drawn in the button's foreground
 /// color. A name the set does not have draws an outlined box. Sizes are
 /// 14, 16, 20 and 24 px ([`IconSize`]). The label is required: it is the

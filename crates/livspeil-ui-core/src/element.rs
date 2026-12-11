@@ -324,7 +324,7 @@ pub fn text(text: impl Into<SharedString>) -> Element {
 const ICON_SIZE: f32 = 16.0;
 
 /// An icon element: the renderer's icon `name` (a Boxicons name such as
-/// `bx-copy`), tinted with [`Element::text_color`]. It is 16x16 and does
+/// `filled/bx-copy`), tinted with [`Element::text_color`]. It is 16x16 and does
 /// not shrink; set another size with [`Element::size`]. The icon is drawn
 /// square and centered in the element. The core does not know which names
 /// exist; the renderer draws a placeholder for unknown ones.
