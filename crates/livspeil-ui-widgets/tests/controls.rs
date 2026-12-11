@@ -285,6 +285,45 @@ fn segmented_host() -> (livspeil_ui_core::TestHost, Model<usize>) {
     (h, model.unwrap())
 }
 
+/// A disabled segment is shown but never chosen: not by a click, not
+/// by the arrow keys (they step over it), and it is disabled to
+/// assistive technology. The others still work.
+#[test]
+fn a_disabled_segment_is_shown_but_never_chosen() {
+    let mut model = None;
+    let (mut h, _) = host(|app, _| {
+        let sel = app.new_model(0usize);
+        model = Some(sel);
+        Box::new(move |cx| {
+            let theme = cx.theme().clone();
+            div().p(16.0).child(
+                SegmentedControl::new(["Live", "Debug", "Dream"], *sel.read(cx))
+                    .segment_disabled(1)
+                    .on_change(move |i, cx| {
+                        sel.update(cx, |x, cx| {
+                            *x = i;
+                            cx.notify();
+                        });
+                    })
+                    .render(&theme),
+            )
+        })
+    });
+    let sel = model.unwrap();
+    click(&mut h, "segment:Debug");
+    assert_eq!(*sel.read(&h.app), 0, "a click does nothing");
+    let control = find(&h, "segmented");
+    h.app.focus(control);
+    h.key("right");
+    h.run_until_idle(100);
+    assert_eq!(*sel.read(&h.app), 2, "the arrow steps over it");
+    h.key("left");
+    h.run_until_idle(100);
+    assert_eq!(*sel.read(&h.app), 0);
+    click(&mut h, "segment:Dream");
+    assert_eq!(*sel.read(&h.app), 2, "the others still work");
+}
+
 #[test]
 fn segmented_pill_springs_and_settles() {
     let (mut h, sel) = segmented_host();
