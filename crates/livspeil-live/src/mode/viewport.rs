@@ -38,16 +38,27 @@ impl ViewportOptions {
     }
 }
 
-/// One viewport option.
+/// One viewport option. Pick and the input and view locks are the
+/// canvas's ([`ViewportOptions`]); the layout and key locks are Live's,
+/// which enforces them (the desktop refuses layout changes, the key
+/// routing passes Live's keys on).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Setting {
     Pick,
     LockInput,
     LockView,
+    LockLayout,
+    LockKeys,
 }
 
 impl Setting {
-    const ALL: [Setting; 3] = [Setting::Pick, Setting::LockInput, Setting::LockView];
+    const ALL: [Setting; 5] = [
+        Setting::Pick,
+        Setting::LockInput,
+        Setting::LockView,
+        Setting::LockLayout,
+        Setting::LockKeys,
+    ];
 
     /// Its Boxicons name in the core set (`basic/` off, `filled/` on).
     fn icon(self) -> &'static str {
@@ -55,6 +66,8 @@ impl Setting {
             Setting::Pick => "bx-cursor-click",
             Setting::LockInput => "bx-lock",
             Setting::LockView => "bx-pin",
+            Setting::LockLayout => "bx-layout",
+            Setting::LockKeys => "bx-keyboard",
         }
     }
 
@@ -63,29 +76,55 @@ impl Setting {
             Setting::Pick => "Pick",
             Setting::LockInput => "Lock input",
             Setting::LockView => "Lock view",
+            Setting::LockLayout => "Lock layout",
+            Setting::LockKeys => "Lock desktop keys",
         }
     }
 
-    fn get(self, options: ViewportOptions) -> bool {
+    fn get(self, options: ViewportOptions, live: &Live) -> bool {
         match self {
             Setting::Pick => options.pick,
             Setting::LockInput => options.lock_input,
             Setting::LockView => options.lock_view,
+            Setting::LockLayout => live.desktop().layout_locked(),
+            Setting::LockKeys => live.keys_locked(),
         }
     }
 
-    fn flip(self, options: &mut ViewportOptions) {
-        let flag = match self {
-            Setting::Pick => &mut options.pick,
-            Setting::LockInput => &mut options.lock_input,
-            Setting::LockView => &mut options.lock_view,
-        };
-        *flag = !*flag;
-        tracing::info!(
-            option = self.label(),
-            on = *flag,
-            "debug viewport option changed"
-        );
+    /// The canvas's flag for this option; `None` for Live's locks.
+    fn flag(self, options: &mut ViewportOptions) -> Option<&mut bool> {
+        match self {
+            Setting::Pick => Some(&mut options.pick),
+            Setting::LockInput => Some(&mut options.lock_input),
+            Setting::LockView => Some(&mut options.lock_view),
+            Setting::LockLayout | Setting::LockKeys => None,
+        }
+    }
+
+    fn flip(self, app: &mut App, options: Model<ViewportOptions>, live: Model<Live>) {
+        match self {
+            Setting::LockLayout => live.update(app, |live, cx| {
+                let on = !live.desktop().layout_locked();
+                live.set_layout_locked(on);
+                cx.notify();
+            }),
+            Setting::LockKeys => live.update(app, |live, cx| {
+                let on = !live.keys_locked();
+                live.set_keys_locked(on);
+                cx.notify();
+            }),
+            _ => options.update(app, |options, cx| {
+                if let Some(flag) = self.flag(options) {
+                    *flag = !*flag;
+                    tracing::info!(
+                        option = self.label(),
+                        on = *flag,
+                        "debug viewport option changed"
+                    );
+                    cx.notify();
+                }
+            }),
+        }
     }
 }
 
@@ -151,11 +190,18 @@ impl ViewportBar {
         self.options
     }
 
-    /// The mode closed: every option off, the real screen back.
+    /// The mode closed: every option and lock off, the real screen back.
     pub(super) fn closed(&self, app: &mut App) {
         self.options.update(app, |options, cx| {
             if *options != ViewportOptions::default() {
                 *options = ViewportOptions::default();
+                cx.notify();
+            }
+        });
+        self.live.update(app, |live, cx| {
+            if live.desktop().layout_locked() || live.keys_locked() {
+                live.set_layout_locked(false);
+                live.set_keys_locked(false);
                 cx.notify();
             }
         });
@@ -172,17 +218,12 @@ impl ViewportBar {
     /// An option's toggle: the outline icon while off, the filled one on
     /// a lighter pill while on; its label is the tooltip.
     fn toggle(&self, setting: Setting, on: bool, theme: &Theme) -> Element {
-        let options = self.options;
+        let (options, live) = (self.options, self.live);
         IconButton::new(format!("basic/{}", setting.icon()), setting.label())
             .toggled_icon(format!("filled/{}", setting.icon()))
             .toggle(on)
             .tooltip(&self.env)
-            .on_click(move |_, cx| {
-                options.update(cx, |options, cx| {
-                    setting.flip(options);
-                    cx.notify();
-                });
-            })
+            .on_click(move |_, cx| setting.flip(cx, options, live))
             .render(theme)
     }
 
@@ -238,6 +279,8 @@ impl Render for ViewportBar {
         let options = *self.options.read(cx);
         let colors = *theme.colors();
         let divider = || div().w(1.0).h(18.0).bg(colors.edge_unfocused);
+        let live = self.live.read(cx);
+        let on = Setting::ALL.map(|s| (s, s.get(options, live)));
         div()
             .name("debug-viewport-bar")
             .w_full()
@@ -246,7 +289,7 @@ impl Render for ViewportBar {
             .items_center()
             .gap(4.0)
             .px(12.0)
-            .children(Setting::ALL.map(|s| self.toggle(s, s.get(options), &theme)))
+            .children(on.map(|(s, on)| self.toggle(s, on, &theme)))
             .child(divider())
             .child(Element::view(&self.screen[0]))
             .child(Element::view(&self.screen[1]))

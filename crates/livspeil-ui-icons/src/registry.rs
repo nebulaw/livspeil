@@ -21,6 +21,8 @@ icons![
     // and the filled icon on.
     "boxicons-core": [
         "basic/bx-cursor-click",
+        "basic/bx-keyboard",
+        "basic/bx-layout",
         "basic/bx-lock",
         "basic/bx-pin",
         "filled/bx-bar-chart-big",
@@ -57,7 +59,9 @@ icons![
         "filled/bx-heart",
         "filled/bx-home-alt-2",
         "filled/bx-inbox",
+        "filled/bx-keyboard",
         "filled/bx-layers-down-left",
+        "filled/bx-layout",
         "filled/bx-lock",
         "filled/bx-medical-flask",
         "filled/bx-message-circle-dots-2",

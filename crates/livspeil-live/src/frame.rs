@@ -121,6 +121,13 @@ fn shown(live: Model<Live>, app: &App, id: SurfaceId) -> bool {
         .is_some_and(|s| shown.is_some_and(|w| w.id() == s.workspace()))
 }
 
+/// Whether window `id` can be dragged or resized: shown, and the layout
+/// not locked (the desktop would refuse the change anyway; this keeps the
+/// frame from following the pointer first).
+fn movable(live: Model<Live>, app: &App, id: SurfaceId) -> bool {
+    shown(live, app, id) && !live.read(app).desktop().layout_locked()
+}
+
 /// The name a window is known by: its title, else its app id, else
 /// "Untitled window".
 pub(crate) fn window_name(surface: &Surface) -> String {
@@ -515,7 +522,7 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
     let live = shared.live;
     let drag = DesktopDrag::of(ev, cx);
     if ev.phase == DragPhase::Start {
-        if !shown(live, cx, id) {
+        if !movable(live, cx, id) {
             return;
         }
         shared.stage.borrow_mut().motion.grab(cx, id, tiled);
@@ -700,7 +707,7 @@ fn handle(edge: Edge, id: SurfaceId, shared: &Shared) -> Element {
 fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut EventCx<'_>) {
     let live = shared.live;
     if ev.phase == DragPhase::Start {
-        if !shown(live, cx, id) {
+        if !movable(live, cx, id) {
             return;
         }
         shared.stage.borrow_mut().motion.grab(cx, id, false);

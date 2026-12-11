@@ -542,10 +542,7 @@ fn locked_keys(root: Element, debug: &debug::Panels) -> Element {
         if !debug.options(cx).lock_input {
             return;
         }
-        let own = cx
-            .keymap()
-            .action_for(&ev.keystroke(), &[])
-            .is_some_and(|action| action.starts_with("mode.debug"));
+        let own = keys::live_action(cx, ev).is_some_and(keys::is_debug_action);
         if !own {
             cx.stop_propagation();
         }

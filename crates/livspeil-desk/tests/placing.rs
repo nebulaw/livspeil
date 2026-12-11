@@ -748,3 +748,57 @@ fn p05_places_carry_over_to_another_desktop() {
 fn rules(text: &str) -> livspeil_desk::Rules {
     livspeil_desk::Rules::parse(text).unwrap_or_else(|e| panic!("{e}"))
 }
+
+/// While the layout is locked the person's layout commands are refused
+/// and change nothing; focus and stacking still work, and a client's own
+/// request for a size still applies. Unlocked, the same command works.
+#[test]
+fn d10_a_locked_layout_refuses_the_persons_layout_commands() {
+    let mut d = desk();
+    let c = client(&mut d);
+    let a = open(&mut d, c, "a", 400.0, 300.0);
+    let b = open(&mut d, c, "b", 400.0, 300.0);
+    let before = (rect(&d, a), rect(&d, b));
+    d.set_layout_locked(true);
+    assert!(d.layout_locked());
+    let refused = [
+        Command::Move {
+            surface: a,
+            to: Point::new(10.0, 10.0),
+        },
+        Command::Place {
+            surface: a,
+            rect: Rect::new(0.0, 0.0, 500.0, 500.0),
+        },
+        Command::Nudge {
+            surface: a,
+            direction: Direction::Right,
+        },
+        Command::Fill(a),
+        Command::ToggleFloat(a),
+        Command::Swap(a, b),
+    ];
+    for command in refused {
+        assert_eq!(
+            d.command(Actor::User, command),
+            Err(Refused::LayoutLocked),
+            "{command:?}"
+        );
+    }
+    assert_eq!((rect(&d, a), rect(&d, b)), before, "nothing moved");
+    assert_eq!(state(&d, a), WindowState::Floating);
+    user(&mut d, Command::Focus(a));
+    assert_eq!(d.focus(), Some(a));
+    d.request(
+        c,
+        livspeil_desk::Request::AskSize {
+            surface: b,
+            size: livspeil_desk::Size::new(600.0, 400.0),
+        },
+    )
+    .unwrap();
+    assert_eq!(rect(&d, b).size(), livspeil_desk::Size::new(600.0, 400.0));
+    d.set_layout_locked(false);
+    user(&mut d, Command::Fill(a));
+    assert!(matches!(state(&d, a), WindowState::Filled { .. }));
+}

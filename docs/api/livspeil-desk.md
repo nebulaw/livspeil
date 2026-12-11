@@ -185,6 +185,10 @@ pub enum Command {
     /// Remove the window without asking its client.
     ForceClose(SurfaceId),
 }
+impl Command {
+    /// Whether it changes where windows are: their place, size, state, tiling or workspace.
+    pub fn changes_layout(&self) -> bool;
+}
 
 /// One applied change and where it came from.
 #[derive(Clone, Debug, PartialEq)]
@@ -306,6 +310,10 @@ impl Desktop {
     pub fn set_places(&mut self, places: Places);
     /// The area windows are placed in.
     pub fn area(&self) -> Rect;
+    /// Lock or unlock the layout: while locked, a person's commands that change it ([`Command::changes_layout`]) are refused with [`Refused::LayoutLocked`].
+    pub fn set_layout_locked(&mut self, locked: bool);
+    /// Whether the layout is locked.
+    pub fn layout_locked(&self) -> bool;
     /// Change the area (the output was resized).
     pub fn set_area(&mut self, area: Rect) -> Result<(), Refused>;
     /// The whole output, the area and what the backend keeps around it (a strip at the top): what a fullscreen window covers.
@@ -418,6 +426,8 @@ pub enum Refused {
     NoWindowLayer,
     /// No tile of the workspace has room to be split in two tiles of at least [`limits::MIN_WINDOW`](crate::limits::MIN_WINDOW).
     TilesFull,
+    /// The layout is locked (a debugging aid): windows stay where they are until it is unlocked.
+    LayoutLocked,
 }
 // impl Display, Error
 
