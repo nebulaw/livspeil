@@ -106,7 +106,7 @@ pub use node_canvas::{
     GraphChange, LOD_COMPACT, LOD_FULL, Link, Lod, MINIMAP, NODE_WIDTH, NodeCanvas, NodeGeom,
     NodeGraphModel, NodeId, PORT_DOT, ParamInfo, ParamValue, PortInfo, PortRef, PortSide,
     SNAP_RADIUS, WIRE_WIDTH, find_snap, graph_bounds, minimap_mapping, oriented, palette_color,
-    rect_from, rubber_select,
+    rect_from, rubber_select, scroll_zoom,
 };
 pub use number_field::{NumberField, Scrub, scrub_precision};
 pub use panes::{Pane, PaneView};

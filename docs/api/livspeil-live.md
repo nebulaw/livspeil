@@ -529,9 +529,6 @@ impl Switches {
 /// Height of the Debug mode's top panel.
 pub const DEBUG_TOP: f32 = 56.0;
 
-/// Width of the Debug mode's side panel.
-pub const DEBUG_SIDE: f32 = 380.0;
-
 /// Which mode the desktop is in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -540,22 +537,6 @@ pub enum Mode {
     /// The desktop shrunk, with what Live knows of it beside.
     Debug,
 }
-
-/// Where a mode puts the desktop and its panels on a screen.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Stage {
-    /// The desktop's scale (1 in Live mode).
-    pub scale: f32,
-    /// The desktop's move after scaling about its centre, keeping its bottom-left corner in place.
-    pub translate: Vec2,
-    /// The top panel, across the screen.
-    pub top: Option<Rect>,
-    /// The side panel, right of the shrunk desktop.
-    pub side: Option<Rect>,
-}
-
-/// The geometry of `mode` on a screen of `viewport`: the one place it is decided.
-pub fn stage(mode: Mode, viewport: Size) -> Stage;
 
 /// The mode view's handle for hosts: what they report to the Debug mode (the pictures, the Floor), each under its title, asked only while the mode is open.
 #[derive(Clone, Default)]

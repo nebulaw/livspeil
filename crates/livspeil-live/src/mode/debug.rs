@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The Debug mode's panels (A28). The top panel says what the screen and
-//! the desktop are; the side panel has one tab per report (Desktop first,
+//! The Debug mode's panels (A28). The header across the top says what the
+//! screen and the desktop are and how the canvas is zoomed; below it the
+//! panels dock around the canvas (A29), resizable: the side panel has one
+//! tab per report (Desktop first,
 //! then each source a host added: Pictures, Floor) and shows the visible
 //! tab's inspection, scrollable, with rows about a subject selectable.
 //!
@@ -29,12 +31,18 @@ use livspeil_ui_core::{
     App, Element, KeyEvent, Model, Phase, PointerEvent, PointerFilter, Render, Role, View,
     ViewContext, div, text,
 };
-use livspeil_ui_layout::Rect;
-use livspeil_ui_widgets::{Button, Env, ScrollView, Tabs, Toggle};
+use livspeil_ui_layout::{DockEdge, Rect, Size};
+use livspeil_ui_widgets::{Button, DockView, Env, ScrollView, Tabs, Toggle};
 
+use super::canvas::{self, Framing, Look};
 use super::input::InputLog;
-use super::{Modes, Stage, Switch, Switches};
+use super::{DEBUG_TOP, Modes, Switch, Switches};
 use crate::Live;
+
+/// The side panel's width when first shown, and its narrowest.
+const SIDE: (f32, f32) = (380.0, 240.0);
+/// The canvas is never squeezed below this by the panels.
+const CANVAS_MIN: Size = Size::new(320.0, 200.0);
 
 /// Indent per level of an inspection.
 const INDENT: f32 = 12.0;
@@ -129,7 +137,10 @@ pub(super) struct Panels {
     tab: Model<usize>,
     tabs: View<Tabs>,
     top: View<TopPanel>,
-    side: View<SidePanel>,
+    /// The panels around the canvas.
+    dock: View<DockView>,
+    /// How the canvas is looked at.
+    look: Model<Look>,
     input: Rc<RefCell<InputLog>>,
 }
 
@@ -147,19 +158,45 @@ impl Panels {
                 .label("Report")
                 .focusable(false),
         );
+        let side = app.new_view(SidePanel { tabs, scroll });
+        let dock = app.new_view(
+            DockView::new(|_| div().name("debug-canvas-room"))
+                .panel(DockEdge::Right, SIDE.0, SIDE.1, move |_| {
+                    keep_desktop_focus(
+                        div()
+                            .name("debug-side")
+                            .w_full()
+                            .h_full()
+                            .child(Element::view(&side)),
+                    )
+                })
+                .center_min(CANVAS_MIN.width, CANVAS_MIN.height)
+                .name("debug-dock"),
+        );
+        let look = app.new_model(Look::default());
+        // A splitter drag (or a panel sliding) moves the canvas's edge: the
+        // frame follows it at once.
+        app.observe(dock.id(), move |app| {
+            look.update(app, |look, cx| {
+                look.instant = true;
+                cx.notify();
+            });
+        });
         let top = app.new_view(TopPanel {
             live,
             modes: modes.clone(),
             state,
             input: input.clone(),
+            dock,
+            look,
         });
-        let side = app.new_view(SidePanel { tabs, scroll });
         let panels = Panels {
             state,
             tab,
             tabs,
             top,
-            side,
+            dock,
+            look,
             input,
         };
         // A tab chosen is answered at once, not a refresh period later.
@@ -198,6 +235,8 @@ impl Panels {
     /// forgotten.
     pub(super) fn closed(&self, app: &mut App, modes: &Modes) {
         self.input.borrow_mut().clear();
+        // The view is the mode's: the next opening fits again.
+        self.change_view(app, false, |framing, _, _| *framing = Framing::Fit);
         let switches = modes.switches();
         for switch in Switch::ALL {
             apply(app, &switches, self.state, switch, false);
@@ -235,32 +274,65 @@ impl Panels {
         self.state.read(app).selected
     }
 
-    /// Place the panels in the edges `open` frees.
-    pub(super) fn render(&self, mut root: Element, open: &Stage) -> Element {
-        if let Some(top) = open.top {
-            root = root.child(edge("debug-top", top).child(Element::view(&self.top)));
-        }
-        if let Some(side) = open.side {
-            root = root.child(edge("debug-side", side).child(Element::view(&self.side)));
-        }
-        root
+    /// The header across the top and the dock below it, on a screen of
+    /// `viewport`.
+    pub(super) fn render(&self, root: Element, viewport: Size) -> Element {
+        let header = Rect::new(0.0, 0.0, viewport.width, DEBUG_TOP);
+        let below = Rect::new(
+            0.0,
+            DEBUG_TOP,
+            viewport.width,
+            (viewport.height - DEBUG_TOP).max(0.0),
+        );
+        root.child(
+            keep_desktop_focus(
+                div()
+                    .key("debug-top")
+                    .name("debug-top")
+                    .absolute(header)
+                    .clip(),
+            )
+            .child(Element::view(&self.top)),
+        )
+        .child(
+            div()
+                .key("debug-panels")
+                .absolute(below)
+                .child(Element::view(&self.dock)),
+        )
+    }
+
+    /// The canvas on a screen of `viewport`.
+    pub(super) fn area(&self, app: &App, viewport: Size) -> Rect {
+        canvas::area(app, self.dock, viewport)
+    }
+
+    /// The view (read, so a view drawing it redraws when it changes).
+    pub(super) fn look(&self, app: &App) -> Look {
+        *self.look.read(app)
+    }
+
+    /// Change the view; `instant` when a gesture drives it.
+    pub(super) fn change_view(
+        &self,
+        app: &mut App,
+        instant: bool,
+        f: impl FnOnce(&mut Framing, Rect, Size),
+    ) {
+        canvas::change(app, self.look, self.dock, instant, f);
     }
 }
 
-/// One edge's panel. Using it with the pointer leaves keyboard focus with
-/// the desktop: nothing in the panels takes keys yet, and focus left on
-/// the widget root (above the mode) would cut the desktop's keys off,
-/// this mode's own key among them.
-fn edge(name: &'static str, rect: Rect) -> Element {
-    div().key(name).name(name).absolute(rect).clip().on_pointer(
-        PointerFilter::Down,
-        Phase::Bubble,
-        |_, cx| {
-            if let Some(desktop) = cx.find("desktop") {
-                cx.focus(desktop);
-            }
-        },
-    )
+/// Using a panel with the pointer leaves keyboard focus with the desktop:
+/// nothing in the panels takes keys yet, and focus left on the widget root
+/// (above the mode) would cut the desktop's keys off, this mode's own key
+/// among them.
+pub(super) fn keep_desktop_focus(el: Element) -> Element {
+    el.on_pointer(PointerFilter::Down, Phase::Bubble, |_, cx| {
+        if let Some(desktop) = cx.find("desktop") {
+            cx.focus(desktop);
+        }
+    })
 }
 
 /// What the screen and the desktop are, in one line, and the Freeze and
@@ -270,6 +342,51 @@ struct TopPanel {
     modes: Modes,
     state: Model<DebugState>,
     input: Rc<RefCell<InputLog>>,
+    dock: View<DockView>,
+    look: Model<Look>,
+}
+
+impl TopPanel {
+    /// How far the canvas is zoomed, with Fit and 100%.
+    fn zoom(&self, cx: &mut ViewContext<'_, Self>, theme: &livspeil_ui_theme::Theme) -> Element {
+        let viewport = cx.viewport();
+        let framing = self.look.read(cx).framing;
+        let area = canvas::area(cx, self.dock, viewport);
+        let percent = (framing.zoom(area, viewport) * 100.0).round();
+        let (look, dock) = (self.look, self.dock);
+        div()
+            .name("debug-zoom")
+            .flex_row()
+            .items_center()
+            .gap(4.0)
+            .child(
+                text(format!("{percent}%"))
+                    .name("debug-zoom-level")
+                    .font_size(12.0)
+                    .text_color(theme.colors().text_secondary),
+            )
+            .child(
+                Button::new("Fit")
+                    .ghost()
+                    .disabled(framing == Framing::Fit)
+                    .on_click(move |_, cx| {
+                        canvas::change(cx, look, dock, false, |f, _, _| *f = Framing::Fit);
+                    })
+                    .render(theme)
+                    .name("debug-fit"),
+            )
+            .child(
+                Button::new("100%")
+                    .ghost()
+                    .on_click(move |_, cx| {
+                        canvas::change(cx, look, dock, false, |f, area, stage| {
+                            f.actual_size(area, stage);
+                        });
+                    })
+                    .render(theme)
+                    .name("debug-actual"),
+            )
+    }
 }
 
 /// Save every report (the visible one as shown, if frozen) and the log,
@@ -364,6 +481,7 @@ impl Render for TopPanel {
                     .truncate()
                     .grow(),
             )
+            .child(self.zoom(cx, &theme))
             .children(saved.map(|saved| {
                 text(saved)
                     .font_size(12.0)

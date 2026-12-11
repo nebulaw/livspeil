@@ -3,14 +3,15 @@
 
 //! The desktop's modes (A27). Live is the desktop itself. Another mode
 //! (Debug now, Dream later) does not stack a surface over it: the desktop's
-//! tree is shrunk toward its bottom-left corner and the mode's panels take
-//! the edges this frees, on the top and the right. Window layout, client
-//! sizes and input are untouched: the desktop is drawn, and reached by the
-//! pointer, through one transform.
+//! tree becomes a frame on a canvas, zoomed and panned freely and fit by
+//! default ([`canvas`], A29), and the mode's panels dock around the canvas
+//! under a header. Window layout, client sizes and input are untouched:
+//! the desktop is drawn, and reached by the pointer, through one transform.
 //!
-//! In Live mode this costs one wrapper element: no panels, no per-frame
-//! callback and no facts gathered.
+//! In Live mode this costs three wrapper elements: no panels, no handlers,
+//! no per-frame callback and no facts gathered.
 
+mod canvas;
 mod debug;
 mod input;
 mod report;
@@ -24,11 +25,13 @@ use std::rc::Rc;
 
 use livspeil_inspect::{Inspect, Inspection, Subject};
 use livspeil_ui_core::{
-    App, Element, Model, Phase, PointerFilter, Render, Transition, View, ViewContext, div,
+    App, DragPhase, Element, Model, Modifiers, Phase, PointerFilter, PointerKind, Render,
+    Transition, View, ViewContext, div,
 };
-use livspeil_ui_layout::{Rect, Size, Vec2};
+use livspeil_ui_layout::{Point, Rect, Size, Vec2};
 use livspeil_ui_theme::{Color, MotionClass};
 use livspeil_ui_widgets::Env;
+use livspeil_ui_widgets::scroll_zoom;
 
 use crate::Live;
 use crate::keys;
@@ -36,10 +39,6 @@ use crate::view::DesktopView;
 
 /// Height of the Debug mode's top panel.
 pub const DEBUG_TOP: f32 = 56.0;
-/// Width of the Debug mode's side panel.
-pub const DEBUG_SIDE: f32 = 380.0;
-/// The desktop is never shrunk below this, however small the screen.
-const MIN_SCALE: f32 = 0.25;
 /// Corner radius of the shrunk desktop, on screen.
 const STAGE_RADIUS: f32 = 12.0;
 /// How often open panels read their facts again, in seconds.
@@ -53,47 +52,6 @@ pub enum Mode {
     Live,
     /// The desktop shrunk, with what Live knows of it beside.
     Debug,
-}
-
-/// Where a mode puts the desktop and its panels on a screen.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Stage {
-    /// The desktop's scale (1 in Live mode).
-    pub scale: f32,
-    /// The desktop's move after scaling about its centre, keeping its
-    /// bottom-left corner in place.
-    pub translate: Vec2,
-    /// The top panel, across the screen.
-    pub top: Option<Rect>,
-    /// The side panel, right of the shrunk desktop.
-    pub side: Option<Rect>,
-}
-
-/// The geometry of `mode` on a screen of `viewport`: the one place it is
-/// decided.
-#[must_use]
-pub fn stage(mode: Mode, viewport: Size) -> Stage {
-    match mode {
-        Mode::Live => Stage {
-            scale: 1.0,
-            translate: Vec2::ZERO,
-            top: None,
-            side: None,
-        },
-        Mode::Debug => {
-            let (w, h) = (viewport.width.max(1.0), viewport.height.max(1.0));
-            let scale = ((w - DEBUG_SIDE) / w)
-                .min((h - DEBUG_TOP) / h)
-                .clamp(MIN_SCALE, 1.0);
-            let (shown_w, shown_h) = (w * scale, h * scale);
-            Stage {
-                scale,
-                translate: Vec2::new((scale - 1.0) * w / 2.0, (1.0 - scale) * h / 2.0),
-                top: Some(Rect::new(0.0, 0.0, w, h - shown_h)),
-                side: Some(Rect::new(shown_w, h - shown_h, w - shown_w, shown_h)),
-            }
-        }
-    }
 }
 
 /// The mode view's handle for hosts: what they report to the Debug mode
@@ -212,6 +170,12 @@ pub(crate) struct ModeView {
     panels: bool,
     /// The per-frame refresh is running.
     ticking: bool,
+    /// The desktop's modifier, as the keymap writes it (the canvas zooms
+    /// with it held).
+    modifier: &'static str,
+    /// The drag in progress pans the canvas (it began outside the frame);
+    /// kept here, as the handlers are rebuilt with every render.
+    panning: Rc<std::cell::Cell<bool>>,
 }
 
 impl ModeView {
@@ -221,6 +185,7 @@ impl ModeView {
         live: Model<Live>,
         desktop: View<DesktopView>,
         modes: Modes,
+        modifier: &'static str,
     ) -> Self {
         let debug = debug::Panels::new(app, env, live, modes.clone());
         ModeView {
@@ -231,6 +196,8 @@ impl ModeView {
             mode: Mode::Live,
             panels: false,
             ticking: false,
+            modifier,
+            panning: Rc::default(),
         }
     }
 
@@ -332,7 +299,8 @@ fn tick(app: &mut App, view: View<ModeView>, since: &mut f32) -> bool {
 impl Render for ModeView {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let viewport = cx.viewport();
-        let shown = stage(self.mode, viewport);
+        let full = Rect::new(0.0, 0.0, viewport.width, viewport.height);
+        let open = self.mode == Mode::Debug;
         let view = cx.view();
         let mut root = div()
             .name("modes")
@@ -340,133 +308,203 @@ impl Render for ModeView {
             .h_full()
             .bg(Color::BLACK)
             .on_action(keys::DEBUG, move |cx| view.update(cx, |m, cx| m.toggle(cx)));
+        // Where the frame is on the canvas (the whole screen in Live mode).
+        let (area, look) = if self.panels {
+            (self.debug.area(cx, viewport), self.debug.look(cx))
+        } else {
+            (full, canvas::Look::default())
+        };
+        let shown = look.framing.canvas(area, viewport);
+        let (scale, translate) = if open {
+            canvas::transform(shown, viewport)
+        } else {
+            (1.0, Vec2::ZERO)
+        };
         // Beneath the desktop, so leaving the mode grows it back over them.
         if self.panels {
-            let open = stage(Mode::Debug, viewport);
-            root = self.debug.render(root, &open);
-            // What reaches the desktop and the panels, for the Input tab;
-            // seen on the way down, never taken.
-            let keys = self.debug.clone();
-            root = root.on_key(Phase::Capture, move |ev, _| keys.record_key(ev));
-            for filter in [
-                PointerFilter::Down,
-                PointerFilter::Up,
-                PointerFilter::Move,
-                PointerFilter::Scroll,
-            ] {
-                let pointer = self.debug.clone();
-                root = root.on_pointer(filter, Phase::Capture, move |ev, cx| {
-                    pointer.record_pointer(cx, ev);
-                });
-            }
+            root = self.debug.render(root, viewport);
+            root = self.recorded(root);
         }
+        if open {
+            root = zoom_keys(root, &self.debug);
+        }
+        // A gesture moves the frame at once; a command or the mode
+        // changing animates it, with the large spring, without overshoot.
+        let transition =
+            (!(open && look.instant)).then_some(Transition::Settled(MotionClass::Large));
         let mut desktop = div()
             .key("stage")
             .name("desktop-stage")
-            .absolute(Rect::new(0.0, 0.0, viewport.width, viewport.height))
-            .scale(shown.scale)
-            .translate(shown.translate)
-            // A key starts it: the large spring, without overshoot.
-            .transition_with(Some(Transition::Settled(MotionClass::Large)))
+            .absolute(full)
+            .scale(scale)
+            .translate(translate)
+            .transition_with(transition)
             .child(Element::view(&self.desktop));
         if self.panels {
-            // Beside the panels, the desktop shows where it ends: rounded
-            // corners and a hairline edge drawn over it (the desktop is
-            // opaque), the same on screen at any scale (drawn in the
-            // desktop's space, so divided by its scale), never in the
-            // pointer's way.
-            let open = stage(Mode::Debug, viewport).scale;
-            let edge = cx.theme().colors().edge_unfocused;
-            let radius = STAGE_RADIUS / open;
-            desktop = desktop.rounded(radius).clip().child(
-                div()
-                    .key("stage-edge")
-                    .absolute(Rect::new(0.0, 0.0, viewport.width, viewport.height))
-                    .rounded(radius)
-                    .border(1.0 / open, edge)
-                    .hit_test(false),
-            );
-            // The selected subject, outlined where it is on the desktop.
-            if let Some((rect, radius)) = self.debug.selected(cx).and_then(|s| self.outline(cx, s))
-            {
-                let ring = cx.theme().colors().focus_ring;
-                desktop = desktop.child(
-                    div()
-                        .key("selection")
-                        .name("debug-selection")
-                        .absolute(rect)
-                        .rounded(radius)
-                        .border(2.0 / open, ring)
-                        .hit_test(false),
-                );
-            }
+            desktop = self.annotated(cx, desktop, shown.zoom, viewport);
         }
-        root.child(desktop)
+        // The canvas clips the frame while the mode is open; inside it,
+        // coordinates stay the screen's, so opening and closing never jump.
+        let clip = if open { area } else { full };
+        let room = div()
+            .key("canvas")
+            .name("debug-canvas")
+            .absolute(clip)
+            .clip()
+            .child(
+                div()
+                    .key("canvas-space")
+                    .absolute(Rect::new(-clip.x, -clip.y, viewport.width, viewport.height))
+                    .child(desktop),
+            );
+        root.child(if open {
+            gestures(room, &self.debug, self.modifier, self.panning.clone())
+        } else {
+            room
+        })
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn near(a: f32, b: f32) -> bool {
-        (a - b).abs() < 1e-3
-    }
-
-    #[test]
-    fn live_mode_is_the_desktop_whole() {
-        let s = stage(Mode::Live, Size::new(1920.0, 1080.0));
-        assert_eq!(s.scale, 1.0);
-        assert_eq!(s.translate, Vec2::ZERO);
-        assert!(s.top.is_none() && s.side.is_none());
-    }
-
-    /// The shrunk desktop's corners, as drawn: scaled about the centre,
-    /// then moved.
-    fn shown(s: &Stage, viewport: Size) -> Rect {
-        let (cx, cy) = (viewport.width / 2.0, viewport.height / 2.0);
-        let x = cx - cx * s.scale + s.translate.x;
-        let y = cy - cy * s.scale + s.translate.y;
-        Rect::new(x, y, viewport.width * s.scale, viewport.height * s.scale)
-    }
-
-    #[test]
-    fn debug_keeps_the_bottom_left_corner_and_frees_the_top_and_right() {
-        for viewport in [
-            Size::new(1920.0, 1080.0),
-            Size::new(1080.0, 1920.0),
-            Size::new(3840.0, 2160.0),
+impl ModeView {
+    /// What reaches the desktop and the panels, for the Input tab; seen on
+    /// the way down, never taken.
+    fn recorded(&self, mut root: Element) -> Element {
+        let keys = self.debug.clone();
+        root = root.on_key(Phase::Capture, move |ev, _| keys.record_key(ev));
+        for filter in [
+            PointerFilter::Down,
+            PointerFilter::Up,
+            PointerFilter::Move,
+            PointerFilter::Scroll,
         ] {
-            let s = stage(Mode::Debug, viewport);
-            let desk = shown(&s, viewport);
-            assert!(near(desk.x, 0.0), "{viewport:?}: left {}", desk.x);
-            assert!(
-                near(desk.y + desk.height, viewport.height),
-                "{viewport:?}: bottom"
-            );
-            let (top, side) = (s.top.unwrap(), s.side.unwrap());
-            assert!(top.height >= DEBUG_TOP - 1e-3, "{viewport:?}: top {top:?}");
-            assert!(
-                side.width >= DEBUG_SIDE - 1e-3,
-                "{viewport:?}: side {side:?}"
-            );
-            assert!(
-                near(top.y + top.height, desk.y),
-                "the top panel ends where the desktop starts"
-            );
-            assert!(
-                near(side.x, desk.x + desk.width),
-                "the side panel starts where it ends"
-            );
+            let pointer = self.debug.clone();
+            root = root.on_pointer(filter, Phase::Capture, move |ev, cx| {
+                pointer.record_pointer(cx, ev);
+            });
         }
+        root
     }
 
-    #[test]
-    fn a_screen_too_small_for_the_panels_keeps_a_visible_desktop() {
-        for viewport in [Size::new(300.0, 200.0), Size::new(0.0, 0.0)] {
-            let s = stage(Mode::Debug, viewport);
-            assert!(near(s.scale, MIN_SCALE), "{viewport:?}: {}", s.scale);
-            assert!(s.translate.x.is_finite() && s.translate.y.is_finite());
+    /// The frame's edge and the selected subject, drawn over the desktop in
+    /// its own space (so divided by `zoom` to be the same on screen at any
+    /// zoom), never in the pointer's way.
+    fn annotated(
+        &self,
+        cx: &ViewContext<'_, Self>,
+        desktop: Element,
+        zoom: f32,
+        viewport: Size,
+    ) -> Element {
+        let colors = cx.theme().colors();
+        let radius = STAGE_RADIUS / zoom;
+        let mut desktop = desktop.rounded(radius).clip().child(
+            div()
+                .key("stage-edge")
+                .absolute(Rect::new(0.0, 0.0, viewport.width, viewport.height))
+                .rounded(radius)
+                .border(1.0 / zoom, colors.edge_unfocused)
+                .hit_test(false),
+        );
+        if let Some((rect, radius)) = self.debug.selected(cx).and_then(|s| self.outline(cx, s)) {
+            desktop = desktop.child(
+                div()
+                    .key("selection")
+                    .name("debug-selection")
+                    .absolute(rect)
+                    .rounded(radius)
+                    .border(2.0 / zoom, colors.focus_ring)
+                    .hit_test(false),
+            );
         }
+        desktop
     }
+}
+
+/// Whether the desktop's `modifier` (as the keymap writes it) is held.
+fn held(modifier: &str, m: Modifiers) -> bool {
+    match modifier {
+        "super" | "cmd" | "meta" => m.cmd,
+        "alt" => m.alt,
+        "ctrl" => m.ctrl,
+        _ => false,
+    }
+}
+
+/// How far a wheel line pans the canvas.
+const LINE: f32 = 40.0;
+
+/// The canvas's own gestures. Mod+scroll anywhere zooms about the pointer;
+/// outside the frame, scroll and drag pan and ctrl+scroll zooms too; a
+/// press there leaves the keyboard with the desktop. Inside the frame,
+/// without mod, the pointer belongs to the desktop and its apps.
+fn gestures(
+    room: Element,
+    debug: &debug::Panels,
+    modifier: &'static str,
+    panning: Rc<std::cell::Cell<bool>>,
+) -> Element {
+    let frame = |app: &App, debug: &debug::Panels| {
+        let viewport = app.viewport();
+        let area = debug.area(app, viewport);
+        canvas::frame(debug.look(app).framing.canvas(area, viewport), viewport)
+    };
+    let (scroll, drag, press) = (debug.clone(), debug.clone(), debug.clone());
+    room.on_pointer(PointerFilter::Scroll, Phase::Capture, move |ev, cx| {
+        let PointerKind::Scroll(delta) = ev.kind else {
+            return;
+        };
+        let outside = !frame(cx, &scroll).contains(ev.position);
+        let at = ev.position;
+        if held(modifier, ev.modifiers) || (outside && ev.modifiers.ctrl) {
+            let factor = scroll_zoom(delta);
+            scroll.change_view(cx, true, |f, area, stage| {
+                f.zoom_at(area, stage, at, factor)
+            });
+        } else if outside {
+            let by = delta.pixels(LINE);
+            scroll.change_view(cx, true, |f, area, stage| f.pan_by(area, stage, by));
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+    })
+    .on_pointer(PointerFilter::Down, Phase::Bubble, move |ev, cx| {
+        if !frame(cx, &press).contains(ev.position)
+            && let Some(desktop) = cx.find("desktop")
+        {
+            cx.focus(desktop);
+        }
+    })
+    .on_drag(move |ev, cx| {
+        if ev.phase == DragPhase::Start {
+            panning.set(!frame(cx, &drag).contains(ev.start));
+        }
+        if panning.get() {
+            let by = ev.delta;
+            drag.change_view(cx, true, |f, area, stage| f.pan_by(area, stage, by));
+        }
+        if matches!(ev.phase, DragPhase::End | DragPhase::Cancel) {
+            panning.set(false);
+        }
+    })
+}
+
+/// Mod+0 fits the frame, mod+equal and mod+minus zoom in and out about the
+/// canvas's centre.
+fn zoom_keys(root: Element, debug: &debug::Panels) -> Element {
+    let centre = |area: Rect| Point::new(area.x + area.width / 2.0, area.y + area.height / 2.0);
+    let (fit, zoom_in, zoom_out) = (debug.clone(), debug.clone(), debug.clone());
+    root.on_action(keys::DEBUG_FIT, move |cx| {
+        fit.change_view(cx, false, |f, _, _| *f = canvas::Framing::Fit);
+    })
+    .on_action(keys::DEBUG_ZOOM_IN, move |cx| {
+        zoom_in.change_view(cx, false, |f, area, stage| {
+            f.zoom_at(area, stage, centre(area), canvas::STEP);
+        });
+    })
+    .on_action(keys::DEBUG_ZOOM_OUT, move |cx| {
+        zoom_out.change_view(cx, false, |f, area, stage| {
+            f.zoom_at(area, stage, centre(area), 1.0 / canvas::STEP);
+        });
+    })
 }
