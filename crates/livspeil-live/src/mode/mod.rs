@@ -326,9 +326,17 @@ impl Render for ModeView {
         } else {
             (full, canvas::Look::default())
         };
-        let shown = look.framing.canvas(area, viewport);
+        // The frame is the desktop's screen: emulated only while the panels
+        // are up (closing gives the real one back). Read only then: Live
+        // mode's view never redraws with the desktop.
+        let stage = if self.panels {
+            self.debug.stage(cx)
+        } else {
+            viewport
+        };
+        let shown = look.framing.canvas(area, stage);
         let (scale, translate) = if open {
-            canvas::transform(shown, viewport)
+            canvas::transform(shown, stage)
         } else {
             (1.0, Vec2::ZERO)
         };
@@ -347,13 +355,13 @@ impl Render for ModeView {
         let mut desktop = div()
             .key("stage")
             .name("desktop-stage")
-            .absolute(full)
+            .absolute(Rect::new(0.0, 0.0, stage.width, stage.height))
             .scale(scale)
             .translate(translate)
             .transition_with(transition)
             .child(Element::view(&self.desktop));
         if self.panels {
-            desktop = self.annotated(cx, desktop, shown.zoom, viewport);
+            desktop = self.annotated(cx, desktop, shown.zoom, stage);
         }
         // The canvas clips the frame while the mode is open; inside it,
         // coordinates stay the screen's, so opening and closing never jump.
@@ -405,14 +413,14 @@ impl ModeView {
         cx: &ViewContext<'_, Self>,
         desktop: Element,
         zoom: f32,
-        viewport: Size,
+        stage: Size,
     ) -> Element {
         let colors = cx.theme().colors();
         let radius = STAGE_RADIUS / zoom;
         let mut desktop = desktop.rounded(radius).clip().child(
             div()
                 .key("stage-edge")
-                .absolute(Rect::new(0.0, 0.0, viewport.width, viewport.height))
+                .absolute(Rect::new(0.0, 0.0, stage.width, stage.height))
                 .rounded(radius)
                 .border(1.0 / zoom, colors.edge_unfocused)
                 .hit_test(false),
@@ -456,9 +464,8 @@ fn gestures(
     panning: Rc<std::cell::Cell<bool>>,
 ) -> Element {
     let frame = |app: &App, debug: &debug::Panels| {
-        let viewport = app.viewport();
-        let area = debug.area(app, viewport);
-        canvas::frame(debug.look(app).framing.canvas(area, viewport), viewport)
+        let (area, stage) = (debug.area(app, app.viewport()), debug.stage(app));
+        canvas::frame(debug.look(app).framing.canvas(area, stage), stage)
     };
     let (scroll, drag, press) = (debug.clone(), debug.clone(), debug.clone());
     room.on_pointer(PointerFilter::Scroll, Phase::Capture, move |ev, cx| {

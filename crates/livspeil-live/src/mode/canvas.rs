@@ -61,20 +61,20 @@ pub(super) fn area(app: &App, dock: View<DockView>, viewport: Size) -> Rect {
     )
 }
 
-/// Change the view: `f` gets the framing, the canvas's area and the
-/// frame's size. `instant` when a gesture drives it.
+/// Change the view of a frame of `stage`: `f` gets the framing, the
+/// canvas's area and the frame's size. `instant` when a gesture drives it.
 pub(super) fn change(
     app: &mut App,
     look: Model<Look>,
     dock: View<DockView>,
+    stage: Size,
     instant: bool,
     f: impl FnOnce(&mut Framing, Rect, Size),
 ) {
-    let viewport = app.viewport();
-    let area = area(app, dock, viewport);
+    let area = area(app, dock, app.viewport());
     look.update(app, |look, cx| {
         let before = *look;
-        f(&mut look.framing, area, viewport);
+        f(&mut look.framing, area, stage);
         look.instant = instant;
         if *look != before {
             cx.notify();

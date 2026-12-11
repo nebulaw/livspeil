@@ -65,6 +65,7 @@ pub mod nested;
 mod pictures;
 pub mod pointer;
 pub mod releases;
+pub mod screen;
 pub mod seat;
 #[cfg(target_os = "linux")]
 pub mod session;

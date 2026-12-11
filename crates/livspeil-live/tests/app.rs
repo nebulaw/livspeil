@@ -2073,6 +2073,47 @@ fn j62_the_debug_timeline_records_frames_only_while_open() {
     assert!(timeline.is_empty(), "and records nothing");
 }
 
+/// A29 slice 3: the emulated screen. Choosing a resolution lays the
+/// desktop out for it (Desk's output) and the frame takes its shape; a
+/// scale changes the logical size; closing gives the real screen back.
+#[test]
+fn j63_the_debug_mode_emulates_another_screen_and_gives_the_real_one_back() {
+    let mut f = fx();
+    let real = f.desktop().output();
+    f.key("shift-d");
+    let pick = |f: &mut Fx, select: &str, option: &str| {
+        let select = f.el(select);
+        f.press(select);
+        let option = f.el(&format!("option:{option}"));
+        f.press(option);
+    };
+    pick(&mut f, "debug-resolution", "1080 x 1920");
+    let output = f.desktop().output();
+    assert_eq!((output.width, output.height), (1080.0, 1920.0), "portrait");
+    let frame = f.seen(f.el("desktop"));
+    assert!(
+        (frame.width / frame.height - 1080.0 / 1920.0).abs() < 0.01,
+        "the frame takes its shape: {frame:?}"
+    );
+    let area_bottom = f.seen(f.el("debug-bottom")).y;
+    assert!(frame.y + frame.height <= area_bottom, "and fits the canvas");
+    pick(&mut f, "debug-scale", "2x");
+    let output = f.desktop().output();
+    assert_eq!((output.width, output.height), (540.0, 960.0), "at 2x");
+    assert!(
+        f.text().contains("540 x 960 at 2x (emulated)"),
+        "the header says so"
+    );
+    f.key("shift-d");
+    assert_eq!(f.desktop().output(), real, "the real screen again");
+    f.key("shift-d");
+    assert_eq!(
+        f.desktop().output(),
+        real,
+        "and the next opening starts from it"
+    );
+}
+
 /// A28: the Debug mode's tabs. Only the visible tab is asked; a host's
 /// source gets its own tab; a row about a subject is selected by a click,
 /// and the selection goes when its subject does.

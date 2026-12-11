@@ -50,6 +50,8 @@ pub struct Live {
     /// Where the desktop's places are kept between sessions, and the
     /// generation last written there.
     places_file: Option<(PathBuf, u64)>,
+    /// The screen emulated instead of the real one (the Debug mode).
+    emulated: Option<crate::screen::Emulated>,
 }
 
 /// The largest places file read.
@@ -241,7 +243,35 @@ impl Live {
             quit: false,
             hardware_pointer: false,
             places_file: None,
+            emulated: None,
         }
+    }
+
+    /// Lay the desktop out for `emulated` instead of the real screen, or
+    /// for the real one again (`None`); bounded (see [`crate::screen`]).
+    pub fn set_emulated(&mut self, emulated: Option<crate::screen::Emulated>) {
+        let emulated = emulated.and_then(crate::screen::Emulated::bounded);
+        if emulated != self.emulated {
+            tracing::info!(?emulated, "emulated screen changed");
+            self.emulated = emulated;
+        }
+    }
+
+    /// The screen emulated, if any.
+    #[must_use]
+    pub fn emulated(&self) -> Option<crate::screen::Emulated> {
+        self.emulated
+    }
+
+    /// The desktop's screen, logical size and scale, given the real one's:
+    /// the one rule ([`crate::screen::screen`]).
+    #[must_use]
+    pub fn screen(
+        &self,
+        viewport: livspeil_ui_layout::Size,
+        scale: f32,
+    ) -> (livspeil_ui_layout::Size, f32) {
+        crate::screen::screen(self.emulated, viewport, scale)
     }
 
     /// Start from the places kept at `path` (none if it is missing or
