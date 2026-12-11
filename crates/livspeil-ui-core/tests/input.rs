@@ -557,3 +557,61 @@ fn a_press_stopped_in_capture_neither_clicks_nor_drags_below() {
         assert_eq!(*log.borrow(), want, "claimed: {claim}");
     }
 }
+
+/// A window's home for keys: a press on something that takes no focus
+/// leaves nothing focused, and keys (with the home's key contexts), text
+/// and actions then go to the home instead of to the window alone, so the
+/// app's shortcuts are never cut off. A focused element still comes first.
+#[test]
+fn with_nothing_focused_keys_go_home() {
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let l = log.clone();
+    let mut h = host(move || {
+        let (a, b, c) = (l.clone(), l.clone(), l.clone());
+        div()
+            .name("window-content")
+            .size(400.0, 400.0)
+            .flex_row()
+            .child(
+                div()
+                    .name("desk")
+                    .size(200.0, 400.0)
+                    .key_context("Desk")
+                    .focusable()
+                    .focus_home()
+                    .on_action("desk.switch", move |_| a.borrow_mut().push("home".into()))
+                    .on_text_input(move |t, _| b.borrow_mut().push(format!("text {t}"))),
+            )
+            .child(div().name("chrome").size(100.0, 400.0).on_click(|_, _| {}))
+            .child(
+                div()
+                    .name("field")
+                    .size(100.0, 400.0)
+                    .key_context("Field")
+                    .focusable()
+                    .on_action("desk.switch", move |_| c.borrow_mut().push("field".into())),
+            )
+    });
+    let mut keymap = Keymap::defaults();
+    keymap.extend(
+        &Keymap::parse(
+            r#"
+[contexts.Desk]
+"super-shift-d" = "desk.switch"
+[contexts.Field]
+"super-shift-d" = "desk.switch"
+"#,
+        )
+        .unwrap(),
+    );
+    h.app.set_keymap(keymap);
+    // A press on the chrome (not focusable): nothing focused, keys go home.
+    h.click(250.0, 200.0);
+    assert!(h.app.focused().is_none());
+    h.key("super-shift-d");
+    h.type_text("x");
+    // A focused element comes first.
+    h.click(350.0, 200.0);
+    h.key("super-shift-d");
+    assert_eq!(*log.borrow(), ["home", "text x", "field"]);
+}

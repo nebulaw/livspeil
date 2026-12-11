@@ -290,6 +290,7 @@ pub struct Element {
     pub(crate) handlers: Option<Box<Handlers>>,
     pub(crate) tab_index: Option<i32>,
     pub(crate) focus_scope: bool,
+    pub(crate) focus_home: bool,
     pub(crate) key_context: Option<SharedString>,
     pub(crate) layer: Option<Layer>,
     pub(crate) cull: bool,
@@ -369,6 +370,7 @@ impl Element {
             handlers: None,
             tab_index: None,
             focus_scope: false,
+            focus_home: false,
             key_context: None,
             layer: None,
             cull: false,
@@ -805,6 +807,17 @@ impl Element {
     #[must_use]
     pub fn focus_scope(mut self) -> Self {
         self.focus_scope = true;
+        self
+    }
+
+    /// The window's home for keys: with nothing focused (a press on
+    /// something that takes no focus, the focused element removed), keys,
+    /// text and actions go here as if it were focused, instead of to the
+    /// window alone, so an app's shortcuts are never cut off. It need not
+    /// be focusable. With several, the first in tree order.
+    #[must_use]
+    pub fn focus_home(mut self) -> Self {
+        self.focus_home = true;
         self
     }
 
