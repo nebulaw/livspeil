@@ -19,7 +19,7 @@ fn registry_matches_the_vendored_directory() {
         })
         .collect();
     let names: Vec<&str> = IconId::all().map(IconId::name).collect();
-    assert_eq!(names.len(), 61);
+    assert_eq!(names.len(), 71);
     // Sorted (name lookup is a binary search).
     assert!(names.windows(2).all(|w| w[0] < w[1]));
     // Every one of Livspeil's own is embedded; of the Boxicons set, the

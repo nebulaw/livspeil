@@ -20,11 +20,16 @@ icons![
     // Boxicons core, by style; toggles show the outline (`basic/`) off
     // and the filled icon on.
     "boxicons-core": [
+        "basic/bx-border-outer",
         "basic/bx-cursor-click",
+        "basic/bx-eye-slash",
+        "basic/bx-image",
         "basic/bx-keyboard",
         "basic/bx-layout",
         "basic/bx-lock",
         "basic/bx-pin",
+        "basic/bx-tag",
+        "basic/bx-window",
         "filled/bx-bar-chart-big",
         "filled/bx-bell",
         "filled/bx-blob",
@@ -33,6 +38,7 @@ icons![
         "filled/bx-book-content",
         "filled/bx-bookmark-alt",
         "filled/bx-bookmarks",
+        "filled/bx-border-outer",
         "filled/bx-brick",
         "filled/bx-brush-sparkles",
         "filled/bx-bullseye",
@@ -48,6 +54,7 @@ icons![
         "filled/bx-dock-right-arrow",
         "filled/bx-enter",
         "filled/bx-envelope",
+        "filled/bx-eye-slash",
         "filled/bx-fire-alt",
         "filled/bx-flag",
         "filled/bx-flower",
@@ -58,6 +65,7 @@ icons![
         "filled/bx-group-alt",
         "filled/bx-heart",
         "filled/bx-home-alt-2",
+        "filled/bx-image",
         "filled/bx-inbox",
         "filled/bx-keyboard",
         "filled/bx-layers-down-left",
@@ -75,10 +83,12 @@ icons![
         "filled/bx-sidebar-right",
         "filled/bx-sparkles-alt",
         "filled/bx-star",
+        "filled/bx-tag",
         "filled/bx-task",
         "filled/bx-ticket",
         "filled/bx-ticket-star",
         "filled/bx-unlink",
+        "filled/bx-window",
     ],
     // Live's pointer on the seat: the edge drawn dark, the arrow light
     // inside it.

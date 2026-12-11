@@ -688,4 +688,18 @@ fn a28_debug_mode() {
     f.h.advance(Duration::from_millis(500));
     assert!(f.h.app.find("icon:filled/bx-cursor-click").is_some());
     f.golden("debug-mode-selected");
+    // Window drawing (A29 slice 7c): outlines, then content only with
+    // labels.
+    let choose = |f: &mut Fx, name: &str| {
+        let toggle = f.h.app.find(&format!("icon-button:{name}")).unwrap();
+        let c = f.h.app.visual_bounds(toggle).unwrap().center();
+        f.h.click(c.x, c.y);
+        f.h.advance(Duration::from_millis(500));
+    };
+    choose(&mut f, "Pick");
+    choose(&mut f, "Window outlines");
+    f.golden("debug-outlines");
+    choose(&mut f, "Window content only");
+    choose(&mut f, "Window labels");
+    f.golden("debug-content-labelled");
 }

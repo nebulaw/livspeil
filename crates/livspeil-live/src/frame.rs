@@ -88,6 +88,8 @@ pub(crate) struct Shared {
     pub(crate) hover: Rc<Cell<Hover>>,
     pub(crate) target: Rc<Cell<Option<SurfaceId>>>,
     pub(crate) stage: Rc<RefCell<Stage>>,
+    /// How windows are drawn.
+    pub(crate) drawing: Model<crate::drawing::Drawing>,
 }
 
 impl Shared {

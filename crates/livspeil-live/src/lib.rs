@@ -50,6 +50,7 @@
 
 pub mod apps;
 pub mod client;
+mod drawing;
 #[cfg(target_os = "linux")]
 pub mod floor_report;
 mod frame;
@@ -162,7 +163,8 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
     }
     let live = app.new_model(live);
     let launcher = Launcher::new(app, env, live);
-    let desktop = app.new_view(view::DesktopView::new(live, env.clone(), inset));
+    let drawing = app.new_model(drawing::Drawing::default());
+    let desktop = app.new_view(view::DesktopView::new(live, env.clone(), inset, drawing));
     // The modes draw the desktop, whole or shrunk beside their panels; the
     // widget root above adds the overlay layer menus open in.
     let modes = mode::Modes::default();
