@@ -17,6 +17,7 @@ mod input;
 mod report;
 mod switches;
 mod timeline;
+mod viewport;
 pub use report::HostReport;
 pub use switches::{Switch, Switches};
 pub use timeline::{Drawn, FrameMark, Timeline, damaged_share};
@@ -40,7 +41,7 @@ use crate::keys;
 use crate::view::DesktopView;
 
 /// Height of the Debug mode's top panel.
-pub const DEBUG_TOP: f32 = 56.0;
+pub const DEBUG_TOP: f32 = 40.0;
 /// Corner radius of the shrunk desktop, on screen.
 const STAGE_RADIUS: f32 = 12.0;
 /// How often open panels read their facts again, in seconds.
@@ -342,11 +343,11 @@ impl Render for ModeView {
         };
         // Beneath the desktop, so leaving the mode grows it back over them.
         if self.panels {
-            root = self.debug.render(root, viewport);
+            root = self.debug.render(cx, root, viewport);
             root = self.recorded(root);
         }
         if open {
-            root = zoom_keys(root, &self.debug);
+            root = locked_keys(zoom_keys(root, &self.debug), &self.debug);
         }
         // A gesture moves the frame at once; a command or the mode
         // changing animates it, with the large spring, without overshoot.
@@ -453,10 +454,16 @@ fn held(modifier: &str, m: Modifiers) -> bool {
 /// How far a wheel line pans the canvas.
 const LINE: f32 = 40.0;
 
-/// The canvas's own gestures. Mod+scroll anywhere zooms about the pointer;
-/// outside the frame, scroll and drag pan and ctrl+scroll zooms too; a
-/// press there leaves the keyboard with the desktop. Inside the frame,
-/// without mod, the pointer belongs to the desktop and its apps.
+/// The canvas's input filter: its own gestures and the viewport options, in
+/// one place, before the desktop sees an event (A29 slices 1 and 7).
+///
+/// Mod+scroll anywhere zooms about the pointer; outside the frame, scroll
+/// and drag pan and ctrl+scroll zooms too (none of it while the view is
+/// locked); a press there leaves the keyboard with the desktop. On the
+/// frame, the pointer belongs to the desktop and its apps unless Pick
+/// (a press selects the window under it) or Lock input holds it: then
+/// the press is claimed here, so nothing below is pressed, dragged or
+/// clicked by it.
 fn gestures(
     room: Element,
     debug: &debug::Panels,
@@ -468,35 +475,55 @@ fn gestures(
         canvas::frame(debug.look(app).framing.canvas(area, stage), stage)
     };
     let (scroll, drag, press) = (debug.clone(), debug.clone(), debug.clone());
-    room.on_pointer(PointerFilter::Scroll, Phase::Capture, move |ev, cx| {
-        let PointerKind::Scroll(delta) = ev.kind else {
-            return;
-        };
-        let outside = !frame(cx, &scroll).contains(ev.position);
-        let at = ev.position;
-        if held(modifier, ev.modifiers) || (outside && ev.modifiers.ctrl) {
-            let factor = scroll_zoom(delta);
-            scroll.change_view(cx, true, |f, area, stage| {
-                f.zoom_at(area, stage, at, factor)
-            });
-        } else if outside {
-            let by = delta.pixels(LINE);
-            scroll.change_view(cx, true, |f, area, stage| f.pan_by(area, stage, by));
-        } else {
-            return;
-        }
-        cx.stop_propagation();
-    })
-    .on_pointer(PointerFilter::Down, Phase::Bubble, move |ev, cx| {
-        if !frame(cx, &press).contains(ev.position)
-            && let Some(desktop) = cx.find("desktop")
-        {
-            cx.focus(desktop);
-        }
-    })
-    .on_drag(move |ev, cx| {
+    let mut room = room
+        .on_pointer(PointerFilter::Scroll, Phase::Capture, move |ev, cx| {
+            let PointerKind::Scroll(delta) = ev.kind else {
+                return;
+            };
+            let options = scroll.options(cx);
+            let outside = !frame(cx, &scroll).contains(ev.position);
+            let at = ev.position;
+            if !options.lock_view
+                && (held(modifier, ev.modifiers) || (outside && ev.modifiers.ctrl))
+            {
+                let factor = scroll_zoom(delta);
+                scroll.change_view(cx, true, |f, area, stage| {
+                    f.zoom_at(area, stage, at, factor);
+                });
+            } else if !options.lock_view && outside {
+                let by = delta.pixels(LINE);
+                scroll.change_view(cx, true, |f, area, stage| f.pan_by(area, stage, by));
+            } else if outside || !options.holds_pointer() {
+                return;
+            }
+            cx.stop_propagation();
+        })
+        .on_pointer(PointerFilter::Down, Phase::Capture, move |ev, cx| {
+            if !frame(cx, &press).contains(ev.position) {
+                if let Some(desktop) = cx.find("desktop") {
+                    cx.focus(desktop);
+                }
+                return;
+            }
+            let options = press.options(cx);
+            if options.pick {
+                press.pick(cx, ev.position);
+            }
+            if options.holds_pointer() {
+                cx.stop_propagation();
+            }
+        });
+    for filter in [PointerFilter::Up, PointerFilter::Move] {
+        let held_by = debug.clone();
+        room = room.on_pointer(filter, Phase::Capture, move |ev, cx| {
+            if held_by.options(cx).holds_pointer() && frame(cx, &held_by).contains(ev.position) {
+                cx.stop_propagation();
+            }
+        });
+    }
+    room.on_drag(move |ev, cx| {
         if ev.phase == DragPhase::Start {
-            panning.set(!frame(cx, &drag).contains(ev.start));
+            panning.set(!drag.options(cx).lock_view && !frame(cx, &drag).contains(ev.start));
         }
         if panning.get() {
             let by = ev.delta;
@@ -504,6 +531,23 @@ fn gestures(
         }
         if matches!(ev.phase, DragPhase::End | DragPhase::Cancel) {
             panning.set(false);
+        }
+    })
+}
+
+/// While Lock input holds, keys reach nothing but the Debug mode's own.
+fn locked_keys(root: Element, debug: &debug::Panels) -> Element {
+    let debug = debug.clone();
+    root.on_key(Phase::Capture, move |ev, cx| {
+        if !debug.options(cx).lock_input {
+            return;
+        }
+        let own = cx
+            .keymap()
+            .action_for(&ev.keystroke(), &[])
+            .is_some_and(|action| action.starts_with("mode.debug"));
+        if !own {
+            cx.stop_propagation();
         }
     })
 }

@@ -1868,11 +1868,14 @@ fn j54_debug_mode_puts_the_desktop_on_a_canvas_beside_its_panels_and_gives_it_ba
     f.key("shift-d");
     let frame = f.seen(f.el("desktop"));
     let side = f.seen(f.el("debug-side"));
-    let top = f.seen(f.el("debug-top"));
+    let top = f.seen(f.el("debug-viewport-bar"));
     let bottom = f.seen(f.el("debug-bottom"));
-    // Fit: the whole frame on the canvas, the screen's shape kept,
+    // Fit: the whole frame on the canvas, under the viewport bar, the screen's shape kept,
     // centred with the same margin on both sides of its tighter axis.
-    assert!(frame.y >= top.y + top.height, "under the header: {frame:?}");
+    assert!(
+        frame.y >= top.y + top.height,
+        "under the viewport bar: {frame:?}"
+    );
     assert!(frame.x + frame.width <= side.x, "left of the side panel");
     assert!(frame.y + frame.height <= bottom.y, "above the bottom panel");
     assert!(
@@ -2112,6 +2115,56 @@ fn j63_the_debug_mode_emulates_another_screen_and_gives_the_real_one_back() {
         real,
         "and the next opening starts from it"
     );
+}
+
+/// A29 slice 7: the viewport options. Pick selects the window pressed
+/// instead of reaching it (its close button does not close it, its title
+/// bar does not move it); Lock input holds the pointer on the frame and
+/// every key but the Debug mode's own; Lock view stops zoom by gesture;
+/// closing turns every option off.
+#[test]
+fn j64_viewport_options_pick_and_lock_and_end_with_the_mode() {
+    let mut f = fx();
+    let before = f.rect("Window 1");
+    f.key("shift-d");
+    let option = |f: &mut Fx, name: &str| {
+        let toggle = f.el(&format!("viewport:{name}"));
+        f.press(toggle);
+    };
+    option(&mut f, "Pick");
+    let frame = f.seen(f.el("desktop"));
+    let close = f.seen(f.part("Window 1", &["buttons", "Close"])).center();
+    f.h.click(close.x, close.y);
+    f.settle();
+    assert_eq!(f.windows(), ["Window 1"], "picked, not closed");
+    assert!(
+        f.h.app.find("debug-selection").is_some(),
+        "selected and outlined"
+    );
+    let from = staged(frame, f.title_bar("Window 1"));
+    f.drag(from, Point::new(from.x + 80.0, from.y + 40.0));
+    assert_eq!(f.rect("Window 1"), before, "not moved");
+    option(&mut f, "Pick");
+    // Lock input: the title bar does not move it and mod+F does not fill.
+    option(&mut f, "Lock input");
+    f.drag(from, Point::new(from.x + 80.0, from.y + 40.0));
+    f.key("f");
+    assert_eq!(f.rect("Window 1"), before, "neither moved nor filled");
+    option(&mut f, "Lock input");
+    // Lock view: mod+scroll leaves the zoom.
+    option(&mut f, "Lock view");
+    let at = Point::new(frame.x + 40.0, frame.y + 40.0);
+    scroll(&mut f, at, Vec2::new(0.0, 40.0), true);
+    assert_eq!(f.seen(f.el("desktop")), frame, "the view held");
+    // Closing turns every option off; the next opening has none.
+    f.key("shift-d");
+    f.key("shift-d");
+    let frame = f.seen(f.el("desktop"));
+    scroll(&mut f, at, Vec2::new(0.0, 40.0), true);
+    assert_ne!(f.seen(f.el("desktop")), frame, "the view moves again");
+    let from = staged(f.seen(f.el("desktop")), f.title_bar("Window 1"));
+    f.drag(from, Point::new(from.x + 80.0, from.y + 40.0));
+    assert_ne!(f.rect("Window 1"), before, "and the window moves again");
 }
 
 /// A28: the Debug mode's tabs. Only the visible tab is asked; a host's

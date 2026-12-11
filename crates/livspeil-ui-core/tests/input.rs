@@ -519,3 +519,41 @@ fn a_shortcut_that_moves_focus_does_not_type_into_the_new_target() {
     h.type_text("b");
     assert_eq!(*typed.borrow(), "b");
 }
+
+/// A press stopped on its way down (capture phase) belongs to the element
+/// that stopped it: the element below gets no click and no drag from it.
+/// Not stopped, the same press clicks and drags as ever.
+#[test]
+fn a_press_stopped_in_capture_neither_clicks_nor_drags_below() {
+    for claim in [false, true] {
+        let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+        let (clicks, drags) = (log.clone(), log.clone());
+        let mut h = host(move || {
+            let (clicks, drags) = (clicks.clone(), drags.clone());
+            div()
+                .name("outer")
+                .size(300.0, 300.0)
+                .on_pointer(PointerFilter::Down, Phase::Capture, move |_, cx| {
+                    if claim {
+                        cx.stop_propagation();
+                    }
+                })
+                .child(
+                    div()
+                        .name("inner")
+                        .size(200.0, 200.0)
+                        .on_click(move |_, _| clicks.borrow_mut().push("click"))
+                        .on_drag(move |ev, _| {
+                            if ev.phase == livspeil_ui_core::DragPhase::Start {
+                                drags.borrow_mut().push("drag");
+                            }
+                        }),
+                )
+        });
+        h.click(50.0, 50.0);
+        h.drag(Point::new(50.0, 50.0), Point::new(150.0, 150.0), 8);
+        h.run_until_idle(20);
+        let want: &[&str] = if claim { &[] } else { &["click", "drag"] };
+        assert_eq!(*log.borrow(), want, "claimed: {claim}");
+    }
+}
