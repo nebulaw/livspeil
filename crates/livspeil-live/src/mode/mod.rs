@@ -286,10 +286,8 @@ fn tick(app: &mut App, view: View<ModeView>, dt: f32, since: &mut f32) -> bool {
         (m.mode, m.panels)
     };
     if mode == Mode::Live {
-        let settled = app
-            .find("desktop-stage")
-            .and_then(|stage| app.scale_of(stage))
-            .is_none_or(|scale| (scale - 1.0).abs() < 1e-4);
+        // Closed once the panels are gone: the canvas is the screen again.
+        let settled = view.read(app).debug.presence(app) <= 0.0;
         if settled || !panels {
             view.update(app, |m, cx| {
                 m.panels = false;
@@ -341,7 +339,25 @@ impl Render for ModeView {
             viewport
         };
         let shown = look.framing.canvas(area, stage);
-        let (scale, translate) = if open {
+        // The panels' presence moves the frame in step with them: between
+        // the whole screen (0) and where the view puts it on the settled
+        // canvas (1). The canvas grows and shrinks on the same presence,
+        // so the frame never leaves it.
+        let presence = if self.panels {
+            self.debug.presence(cx)
+        } else {
+            0.0
+        };
+        let moving = presence > 0.0 && presence < 1.0;
+        let (scale, translate) = if !self.panels {
+            (1.0, Vec2::ZERO)
+        } else if moving {
+            let settled = look
+                .framing
+                .canvas(self.debug.settled_area(cx, viewport), stage);
+            let (s, t) = canvas::transform(settled, stage);
+            (1.0 + (s - 1.0) * presence, t * presence)
+        } else if open {
             canvas::transform(shown, stage)
         } else {
             (1.0, Vec2::ZERO)
@@ -356,8 +372,9 @@ impl Render for ModeView {
         }
         // A gesture moves the frame at once; a command or the mode
         // changing animates it, with the large spring, without overshoot.
+        // While the panels come or go, the presence moves it.
         let transition =
-            (!(open && look.instant)).then_some(Transition::Settled(MotionClass::Large));
+            (!(open && look.instant) && !moving).then_some(Transition::Settled(MotionClass::Large));
         let mut desktop = div()
             .key("stage")
             .name("desktop-stage")
@@ -367,11 +384,12 @@ impl Render for ModeView {
             .transition_with(transition)
             .child(Element::view(&self.desktop));
         if self.panels {
-            desktop = self.annotated(cx, desktop, shown.zoom, stage);
+            // The scale drawn (mid-change it is not the view's zoom).
+            desktop = self.annotated(cx, desktop, scale.max(1e-3), stage, presence);
         }
         // The canvas clips the frame while the mode is open; inside it,
         // coordinates stay the screen's, so opening and closing never jump.
-        let clip = if open { area } else { full };
+        let clip = if self.panels { area } else { full };
         let room = div()
             .key("canvas")
             .name("debug-canvas")
@@ -379,8 +397,8 @@ impl Render for ModeView {
             .clip();
         // Open, the canvas is the stage card's well: darker than the card,
         // so the frame stands on it.
-        let room = if open {
-            room.bg(cx.theme().colors().surface[0])
+        let room = if self.panels {
+            room.bg(cx.theme().colors().surface[0].with_alpha(presence))
         } else {
             room
         };
@@ -420,22 +438,29 @@ impl ModeView {
 
     /// The frame's edge and the selected subject, drawn over the desktop in
     /// its own space (so divided by `zoom` to be the same on screen at any
-    /// zoom), never in the pointer's way.
+    /// zoom), never in the pointer's way. The edge's corners and line come
+    /// and go with the panels' `presence`, so Live mode's screen is square.
     fn annotated(
         &self,
         cx: &ViewContext<'_, Self>,
         desktop: Element,
         zoom: f32,
         stage: Size,
+        presence: f32,
     ) -> Element {
         let colors = cx.theme().colors();
-        let radius = STAGE_RADIUS / zoom;
+        let radius = STAGE_RADIUS * presence / zoom;
         let mut desktop = desktop.rounded(radius).clip().child(
             div()
                 .key("stage-edge")
                 .absolute(Rect::new(0.0, 0.0, stage.width, stage.height))
                 .rounded(radius)
-                .border(1.0 / zoom, colors.edge_unfocused)
+                .border(
+                    1.0 / zoom,
+                    colors
+                        .edge_unfocused
+                        .with_alpha(colors.edge_unfocused.a * presence),
+                )
                 .hit_test(false),
         );
         if let Some((rect, radius)) = self.debug.selected(cx).and_then(|s| self.outline(cx, s)) {

@@ -2601,3 +2601,74 @@ fn j68_the_timeline_fills_its_panel() {
     );
     assert!(tallest <= plot.height + 0.5, "no bar leaves the plot");
 }
+
+/// Opening and leaving the Debug mode is one motion (A33, the owner: the
+/// panels close toward their sides while the stage grows, all in step):
+/// mid-way the mode bar, the side and bottom panels and the desktop's
+/// frame have all moved part of the way, the frame inside the canvas; a
+/// key mid-way turns it around from where it is; at the end Live mode's
+/// desktop fills the screen with no panels.
+#[test]
+fn j69_the_mode_change_is_one_motion() {
+    let mut f = fx();
+    let open_key = format!("{MOD}-shift-d");
+    // Settled open, for reference.
+    f.key("shift-d");
+    let side_in = f.seen(f.el("debug-side"));
+    let bottom_in = f.seen(f.el("debug-bottom"));
+    let frame_in = f.seen(f.el("desktop"));
+    // Leave, and look mid-way.
+    f.h.key(&open_key);
+    for _ in 0..6 {
+        f.h.step();
+    }
+    let bar = f.seen(f.el("shell-bar"));
+    let side = f.seen(f.el("debug-side"));
+    let bottom = f.seen(f.el("debug-bottom"));
+    let frame = f.seen(f.el("desktop"));
+    let canvas = f.seen(f.el("debug-canvas"));
+    assert!(bar.y < 0.0 && bar.y > -44.0, "the bar part way up: {bar:?}");
+    assert!(
+        side.x > side_in.x && side.x < W,
+        "the side part way out: {side:?}"
+    );
+    assert!(
+        bottom.y > bottom_in.y && bottom.y < H,
+        "the bottom part way down: {bottom:?}"
+    );
+    assert!(
+        frame.width > frame_in.width && frame.width < W,
+        "the frame part way to the screen: {frame:?}"
+    );
+    let inside = |r: livspeil_ui_layout::Rect| {
+        r.x >= canvas.x - 0.5
+            && r.y >= canvas.y - 0.5
+            && r.x + r.width <= canvas.x + canvas.width + 0.5
+            && r.y + r.height <= canvas.y + canvas.height + 0.5
+    };
+    assert!(
+        inside(frame),
+        "the frame inside the canvas: {frame:?} {canvas:?}"
+    );
+    // Turned around mid-way: it goes back from where it is, no jump.
+    f.h.key(&open_key);
+    f.h.step();
+    let back = f.seen(f.el("debug-side"));
+    assert!(
+        (back.x - side.x).abs() < 0.25 * side_in.width,
+        "from where it was: {} -> {}",
+        side.x,
+        back.x
+    );
+    f.h.advance(std::time::Duration::from_millis(1500));
+    assert_eq!(f.seen(f.el("debug-side")), side_in, "back in place");
+    // Leave to the end: Live mode, the frame the screen.
+    f.h.key(&open_key);
+    f.h.advance(std::time::Duration::from_millis(1500));
+    assert!(f.h.app.find("debug-side").is_none(), "no panels");
+    let whole = f.seen(f.el("desktop"));
+    assert_eq!(
+        (whole.x, whole.y, whole.width, whole.height),
+        (0.0, 0.0, W, H)
+    );
+}
