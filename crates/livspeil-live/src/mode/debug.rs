@@ -22,7 +22,7 @@
 //! ([`super::Switches`]) are toggles in the top panel; they turn off when
 //! the mode closes.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 use std::rc::Rc;
 
@@ -36,11 +36,14 @@ use livspeil_ui_widgets::{Button, DockView, Env, ScrollView, Tabs, Toggle};
 
 use super::canvas::{self, Framing, Look};
 use super::input::InputLog;
+use super::timeline::TimelinePanel;
 use super::{DEBUG_TOP, Modes, Switch, Switches};
 use crate::Live;
 
 /// The side panel's width when first shown, and its narrowest.
 const SIDE: (f32, f32) = (380.0, 240.0);
+/// The bottom panel's height when first shown, and its lowest.
+const BOTTOM: (f32, f32) = (160.0, 96.0);
 /// The canvas is never squeezed below this by the panels.
 const CANVAS_MIN: Size = Size::new(320.0, 200.0);
 
@@ -141,6 +144,9 @@ pub(super) struct Panels {
     dock: View<DockView>,
     /// How the canvas is looked at.
     look: Model<Look>,
+    /// The bottom panel, and the timeline's revision it last drew.
+    timeline: View<TimelinePanel>,
+    drawn: Rc<Cell<u64>>,
     input: Rc<RefCell<InputLog>>,
 }
 
@@ -159,6 +165,9 @@ impl Panels {
                 .focusable(false),
         );
         let side = app.new_view(SidePanel { tabs, scroll });
+        let timeline = app.new_view(TimelinePanel {
+            timeline: modes.timeline(),
+        });
         let dock = app.new_view(
             DockView::new(|_| div().name("debug-canvas-room"))
                 .panel(DockEdge::Right, SIDE.0, SIDE.1, move |_| {
@@ -168,6 +177,15 @@ impl Panels {
                             .w_full()
                             .h_full()
                             .child(Element::view(&side)),
+                    )
+                })
+                .panel(DockEdge::Bottom, BOTTOM.0, BOTTOM.1, move |_| {
+                    keep_desktop_focus(
+                        div()
+                            .name("debug-bottom")
+                            .w_full()
+                            .h_full()
+                            .child(Element::view(&timeline)),
                     )
                 })
                 .center_min(CANVAS_MIN.width, CANVAS_MIN.height)
@@ -197,6 +215,8 @@ impl Panels {
             top,
             dock,
             look,
+            timeline,
+            drawn: Rc::default(),
             input,
         };
         // A tab chosen is answered at once, not a refresh period later.
@@ -208,6 +228,10 @@ impl Panels {
     /// Ask the visible tab for its report now, and redraw if it changed.
     pub(super) fn refresh(&self, app: &mut App, live: Model<Live>, modes: &Modes) {
         self.sync_tabs(app, modes);
+        let revision = modes.timeline().revision();
+        if self.drawn.replace(revision) != revision {
+            self.timeline.update(app, |_, cx| cx.notify());
+        }
         if self.state.read(app).frozen && *self.tab.read(app) == self.state.read(app).tab {
             return;
         }
@@ -505,14 +529,16 @@ impl Render for TopPanel {
                     }),
             )
             .child({
-                let state = self.state;
+                let (state, timeline) = (self.state, self.modes.timeline());
                 Button::new(if frozen { "Resume" } else { "Freeze" })
                     .ghost()
                     .on_click(move |_, cx| {
-                        state.update(cx, |state, cx| {
+                        let frozen = state.update(cx, |state, cx| {
                             state.frozen = !state.frozen;
                             cx.notify();
+                            state.frozen
                         });
+                        timeline.pause(frozen);
                     })
                     .render(&theme)
                     .name("debug-freeze")

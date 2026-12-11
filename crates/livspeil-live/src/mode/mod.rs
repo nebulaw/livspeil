@@ -16,8 +16,10 @@ mod debug;
 mod input;
 mod report;
 mod switches;
+mod timeline;
 pub use report::HostReport;
 pub use switches::{Switch, Switches};
+pub use timeline::{Drawn, FrameMark, Timeline, damaged_share};
 pub mod save;
 
 use std::cell::RefCell;
@@ -64,6 +66,7 @@ pub struct Modes {
     /// Told when the Debug mode opens (true) and closes (false).
     on_debug: Rc<RefCell<Vec<DebugHook>>>,
     switches: Switches,
+    timeline: Timeline,
 }
 
 /// Where a subject of a host's report is on the desktop, so the Debug mode
@@ -121,6 +124,13 @@ impl Modes {
         self.switches.clone()
     }
 
+    /// The Debug mode's frame timeline: the host that owns the frame loop
+    /// records into it while the mode is open.
+    #[must_use]
+    pub fn timeline(&self) -> Timeline {
+        self.timeline.clone()
+    }
+
     /// Call `f` with true when the Debug mode opens and false when it
     /// closes (a report that keeps more while it is open).
     pub fn on_debug(&self, f: impl Fn(bool) + 'static) {
@@ -128,6 +138,7 @@ impl Modes {
     }
 
     fn debug_changed(&self, open: bool) {
+        self.timeline.set_recording(open);
         let hooks: Vec<_> = self.on_debug.borrow().clone();
         for hook in hooks {
             hook(open);
@@ -221,8 +232,7 @@ impl ModeView {
             let view = cx.view();
             let mut since = 0.0_f32;
             cx.animate(view.id(), "mode", move |app, dt| {
-                since += dt;
-                tick(app, view, &mut since)
+                tick(app, view, dt, &mut since)
             });
         }
         cx.notify();
@@ -265,7 +275,8 @@ impl ModeView {
 
 /// One frame of an open (or closing) mode: refresh the panels now and then,
 /// and once Live mode's desktop has grown back, drop them and stop.
-fn tick(app: &mut App, view: View<ModeView>, since: &mut f32) -> bool {
+fn tick(app: &mut App, view: View<ModeView>, dt: f32, since: &mut f32) -> bool {
+    *since += dt;
     let (mode, panels) = {
         let m = view.read(app);
         (m.mode, m.panels)
@@ -285,6 +296,7 @@ fn tick(app: &mut App, view: View<ModeView>, since: &mut f32) -> bool {
         }
         return true;
     }
+    view.read(app).modes.timeline.tick(dt);
     if *since >= REFRESH {
         *since = 0.0;
         let (debug, live, modes) = {

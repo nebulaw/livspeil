@@ -526,6 +526,58 @@ impl Switches {
     pub fn clear(&self);
 }
 
+/// How a frame reached the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drawn {
+    /// Live composed it.
+    Composed,
+    /// An app's buffer was shown as it is.
+    Scanout,
+    /// Nothing visible changed: the screen kept what it showed.
+    Kept,
+}
+
+/// One frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameMark {
+    /// Since the previous frame.
+    pub interval: Duration,
+    /// Spent on the UI thread building and submitting it, when known.
+    pub work: Option<Duration>,
+    /// How it reached the screen, when known.
+    pub drawn: Option<Drawn>,
+    /// The share of the screen it redrew (0 to 1), when known.
+    pub damaged: Option<f32>,
+    /// Vblanks missed since the previous frame.
+    pub missed: u32,
+}
+impl FrameMark {
+    /// A frame known only by its interval.
+    pub fn interval(interval: Duration) -> Self;
+}
+
+/// The frame record, shared by the mode and the host: cheap to clone.
+#[derive(Clone, Debug, Default)]
+pub struct Timeline(_);
+// (and private fields)
+impl Timeline {
+    /// The host records the frames itself: the mode's own tick does not.
+    pub fn claim(&self);
+    /// The refresh interval frames are measured against.
+    pub fn set_budget(&self, budget: Duration);
+    /// Whether marks are wanted (the Debug mode is open).
+    pub fn recording(&self) -> bool;
+    /// Record a frame; ignored while the mode is closed.
+    pub fn push(&self, mark: FrameMark);
+    /// Frames recorded.
+    pub fn len(&self) -> usize;
+    /// Whether none are.
+    pub fn is_empty(&self) -> bool;
+}
+
+/// The share of a `viewport` that `damage` covers (overlaps counted once each, so an upper bound), 0 to 1.
+pub fn damaged_share(damage: &Damage, viewport: Size) -> f32;
+
 /// Height of the Debug mode's top panel.
 pub const DEBUG_TOP: f32 = 56.0;
 
@@ -548,6 +600,8 @@ impl Modes {
     pub fn set_locator(&self, locator: Rc<dyn Locate>);
     /// The Debug mode's switches: hosts offer the ones they implement and read them where the behaviour is decided.
     pub fn switches(&self) -> Switches;
+    /// The Debug mode's frame timeline: the host that owns the frame loop records into it while the mode is open.
+    pub fn timeline(&self) -> Timeline;
     /// Call `f` with true when the Debug mode opens and false when it closes (a report that keeps more while it is open).
     pub fn on_debug(&self, f: impl Fn(bool) + 'static);
 }
