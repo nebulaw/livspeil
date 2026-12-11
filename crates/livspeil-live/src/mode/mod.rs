@@ -300,6 +300,8 @@ fn tick(app: &mut App, view: View<ModeView>, dt: f32, since: &mut f32) -> bool {
         return true;
     }
     view.read(app).modes.timeline.tick(dt);
+    let debug = view.read(app).debug.clone();
+    debug.tick(app, dt);
     if *since >= REFRESH {
         *since = 0.0;
         let (debug, live, modes) = {

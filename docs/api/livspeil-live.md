@@ -560,6 +560,8 @@ pub struct FrameMark {
     pub interval: Duration,
     /// Spent on the UI thread building and submitting it, when known.
     pub work: Option<Duration>,
+    /// Of `work`, the part spent composing and submitting it to the screen (the rest built the UI and found the damage), when known.
+    pub compose: Option<Duration>,
     /// How it reached the screen, when known.
     pub drawn: Option<Drawn>,
     /// The share of the screen it redrew (0 to 1), when known.
@@ -590,6 +592,7 @@ impl Timeline {
     /// Whether none are.
     pub fn is_empty(&self) -> bool;
 }
+// impl Inspect
 
 /// The share of a `viewport` that `damage` covers (overlaps counted once each, so an upper bound), 0 to 1.
 pub fn damaged_share(damage: &Damage, viewport: Size) -> f32;

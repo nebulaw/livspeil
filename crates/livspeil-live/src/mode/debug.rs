@@ -140,6 +140,8 @@ pub(super) struct Panels {
     live: Model<Live>,
     modes: Modes,
     state: Model<DebugState>,
+    /// A save waiting for its reports.
+    saving: Saving,
     /// The canvas's viewport bar, and its options.
     bar: View<ViewportBar>,
     options: Model<ViewportOptions>,
@@ -215,16 +217,19 @@ impl Panels {
         let bar = ViewportBar::new(app, env, live, look, dock, drawing);
         let options = bar.options();
         let bar = app.new_view(bar);
+        let saving = Saving::default();
         let top = app.new_view(TopPanel {
             live,
             modes: modes.clone(),
             state,
             input: input.clone(),
+            saving: saving.clone(),
         });
         let panels = Panels {
             live,
             modes: modes.clone(),
             state,
+            saving,
             bar,
             options,
             tab,
@@ -243,6 +248,27 @@ impl Panels {
     }
 
     /// Ask the visible tab for its report now, and redraw if it changed.
+    /// A frame `dt` seconds after the last: a save waiting for its
+    /// reports is written once they had time to answer.
+    pub(super) fn tick(&self, app: &mut App, dt: f32) {
+        let Some(waited) = self.saving.0.get() else {
+            return;
+        };
+        let waited = waited + dt;
+        if waited < SAVE_WAIT {
+            self.saving.0.set(Some(waited));
+            return;
+        }
+        self.saving.0.set(None);
+        save(
+            app,
+            self.live,
+            &self.modes,
+            self.state,
+            &self.input.borrow(),
+        );
+    }
+
     pub(super) fn refresh(&self, app: &mut App, live: Model<Live>, modes: &Modes) {
         self.sync_tabs(app, modes);
         let revision = modes.timeline().revision();
@@ -439,6 +465,36 @@ struct TopPanel {
     modes: Modes,
     state: Model<DebugState>,
     input: Rc<RefCell<InputLog>>,
+    saving: Saving,
+}
+
+/// A save under way: how long since every report was asked for. The
+/// host's reports (timing, pictures) are answered at its next frame and
+/// the Floor's over its channel, so the save is written [`SAVE_WAIT`]
+/// later, with their answers.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Saving(Rc<std::cell::Cell<Option<f32>>>);
+
+/// How long a save waits for the reports it asked for.
+const SAVE_WAIT: f32 = 0.3;
+
+/// Ask every report for an answer, so the hosts answer before the save is
+/// written (see [`Saving`]).
+fn ask_all(
+    app: &App,
+    live: Model<Live>,
+    modes: &Modes,
+    state: Model<DebugState>,
+    input: &InputLog,
+) {
+    let tabs = BUILT_IN.len() + modes.titles().len();
+    let frozen = {
+        let current = state.read(app);
+        current.frozen.then_some(current.tab)
+    };
+    for tab in (0..tabs).filter(|&t| Some(t) != frozen) {
+        let _ = ask(app, live, modes, input, tab);
+    }
 }
 
 /// Save every report (the visible one as shown, if frozen) and the log,
@@ -467,6 +523,9 @@ fn save(
             })
             .collect()
     };
+    let mut reports = reports;
+    let frames = Inspection::of(&modes.timeline());
+    reports.push(("Frames", frames));
     let saved = super::save::snapshot(&reports, crate::log_ring::LogRing::installed().as_ref());
     let status = match super::save::dir() {
         None => "Not saved: no state directory".to_owned(),
@@ -575,10 +634,18 @@ impl Render for TopPanel {
             })
             .child({
                 let (live, modes, state) = (self.live, self.modes.clone(), self.state);
-                let input = self.input.clone();
+                let (input, saving) = (self.input.clone(), self.saving.clone());
                 Button::new("Save")
                     .ghost()
-                    .on_click(move |_, cx| save(cx, live, &modes, state, &input.borrow()))
+                    .disabled(saving.0.get().is_some())
+                    .on_click(move |_, cx| {
+                        ask_all(cx, live, &modes, state, &input.borrow());
+                        saving.0.set(Some(0.0));
+                        state.update(cx, |state, cx| {
+                            state.saved = Some("Saving...".to_owned());
+                            cx.notify();
+                        });
+                    })
                     .render(&theme)
                     .name("debug-save")
             })

@@ -51,6 +51,9 @@ pub struct FrameMark {
     pub interval: Duration,
     /// Spent on the UI thread building and submitting it, when known.
     pub work: Option<Duration>,
+    /// Of `work`, the part spent composing and submitting it to the screen
+    /// (the rest built the UI and found the damage), when known.
+    pub compose: Option<Duration>,
     /// How it reached the screen, when known.
     pub drawn: Option<Drawn>,
     /// The share of the screen it redrew (0 to 1), when known.
@@ -66,6 +69,7 @@ impl FrameMark {
         FrameMark {
             interval,
             work: None,
+            compose: None,
             drawn: None,
             damaged: None,
             missed: 0,
@@ -309,10 +313,82 @@ impl Render for TimelinePanel {
     }
 }
 
+/// The record for a saved report (the Debug mode's Save): the summary,
+/// then every frame, oldest first, in milliseconds.
+impl livspeil_inspect::Inspect for Timeline {
+    fn inspect(&self, out: &mut livspeil_inspect::Inspector<'_>) {
+        let inner = self.0.borrow();
+        let budget = inner.budget.unwrap_or(DEFAULT_BUDGET);
+        out.row("summary", summary(&inner.frames, budget));
+        let ms = |d: Duration| d.as_secs_f64() * 1e3;
+        for (i, f) in inner.frames.iter().enumerate() {
+            let mut line = format!("interval {:.2}", ms(f.interval));
+            if let Some(work) = f.work {
+                line.push_str(&format!("  work {:.2}", ms(work)));
+            }
+            if let Some(compose) = f.compose {
+                line.push_str(&format!("  compose {:.2}", ms(compose)));
+            }
+            if let Some(drawn) = f.drawn {
+                line.push_str(&format!("  {drawn:?}"));
+            }
+            if let Some(damaged) = f.damaged {
+                line.push_str(&format!("  damaged {:.1}%", damaged * 100.0));
+            }
+            if f.missed > 0 {
+                line.push_str(&format!("  missed {}", f.missed));
+            }
+            out.row(&format!("frame {i}"), line);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use livspeil_ui_layout::Rect;
+
+    /// The saved record: a summary row, then one row per frame with what
+    /// the host measured (where the time went: building or composing).
+    #[test]
+    fn the_saved_record_lists_every_frame_with_its_costs() {
+        let t = Timeline::default();
+        t.set_recording(true);
+        t.push(FrameMark::interval(Duration::from_millis(16)));
+        t.push(FrameMark {
+            interval: Duration::from_micros(6_061),
+            work: Some(Duration::from_micros(4_500)),
+            compose: Some(Duration::from_micros(4_000)),
+            drawn: Some(Drawn::Composed),
+            damaged: Some(0.25),
+            missed: 2,
+        });
+        let saved = livspeil_inspect::Inspection::of(&t);
+        let lines: Vec<String> = saved
+            .rows()
+            .iter()
+            .map(|r| format!("{} {}", r.label, r.value))
+            .collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].starts_with("summary 2 frames"), "{}", lines[0]);
+        assert!(
+            lines[1].starts_with("frame 0 interval 16.00"),
+            "{}",
+            lines[1]
+        );
+        let last = &lines[2];
+        for part in [
+            "frame 1",
+            "interval 6.06",
+            "work 4.50",
+            "compose 4.00",
+            "Composed",
+            "damaged 25.0%",
+            "missed 2",
+        ] {
+            assert!(last.contains(part), "{part} in {last}");
+        }
+    }
 
     #[test]
     fn records_only_while_open_and_keeps_a_bounded_record() {
