@@ -44,7 +44,7 @@ pub(super) struct Look {
 }
 
 /// The canvas on a screen of `viewport` beside `dock`'s panels, under the
-/// header.
+/// header and the bar.
 #[must_use]
 pub(super) fn area(app: &App, dock: View<DockView>, viewport: Size) -> Rect {
     let dock = dock.read(app);
@@ -52,7 +52,8 @@ pub(super) fn area(app: &App, dock: View<DockView>, viewport: Size) -> Rect {
         dock.shown_size(DockEdge::Right),
         dock.shown_size(DockEdge::Bottom),
     );
-    let top = super::DEBUG_TOP;
+    // Under the header and the bar.
+    let top = super::DEBUG_TOP + super::viewport::VIEWPORT_BAR;
     Rect::new(
         0.0,
         top,

@@ -1482,29 +1482,19 @@ impl App {
                     })
                     .copied();
                 self.set_focus(focusable, false);
-                self.set_flag(&path, true, false);
                 self.input.cancelled = false;
-                self.input.pressed.clone_from(&path);
-                self.input.capture = Some(path.clone());
-                self.input.drag = path
-                    .iter()
-                    .rev()
-                    .find(|id| {
-                        self.tree
-                            .nodes
-                            .get(id)
-                            .and_then(|n| n.handlers.as_ref())
-                            .is_some_and(|h| h.drag.is_some())
-                    })
-                    .map(|&target| DragState {
-                        target,
-                        start: pos,
-                        last: pos,
-                        active: false,
-                    });
+                self.press(&path, pos);
                 self.input.tracker.reset();
                 self.input.tracker.push(ev.time, pos);
-                self.dispatch_pointer_path(&path, PointerFilter::Down, &ev);
+                // A press stopped on its way down belongs to the element
+                // that stopped it: nothing below it is pressed, dragged or
+                // clicked by it (an inspector's picker, an input lock).
+                if let Some(claimed) = self.dispatch_pointer_path(&path, PointerFilter::Down, &ev)
+                    && let Some(at) = path.iter().position(|id| *id == claimed)
+                {
+                    self.set_flag(&path[at + 1..], false, false);
+                    self.press(&path[..=at], pos);
+                }
             }
             PointerKind::Up(_) => {
                 let path = self
@@ -1555,15 +1545,40 @@ impl App {
         Some((n.bounds, n.handlers.clone()?))
     }
 
+    /// `path` is pressed at `pos`: it gets the press's flags, moves and
+    /// release, and its deepest drag handler the drag.
+    fn press(&mut self, path: &[ElementId], pos: Point) {
+        self.set_flag(path, true, false);
+        self.input.pressed = path.to_vec();
+        self.input.capture = Some(path.to_vec());
+        self.input.drag = path
+            .iter()
+            .rev()
+            .find(|id| {
+                self.tree
+                    .nodes
+                    .get(id)
+                    .and_then(|n| n.handlers.as_ref())
+                    .is_some_and(|h| h.drag.is_some())
+            })
+            .map(|&target| DragState {
+                target,
+                start: pos,
+                last: pos,
+                active: false,
+            });
+    }
+
+    /// Run the pointer handlers of `path`, capture then bubble, until one
+    /// stops the event; returns the element that stopped it in the capture
+    /// phase, if one did.
     fn dispatch_pointer_path(
         &mut self,
         path: &[ElementId],
         filter: PointerFilter,
         ev: &PointerEvent,
-    ) {
-        let Some(&target) = path.last() else {
-            return;
-        };
+    ) -> Option<ElementId> {
+        let &target = path.last()?;
         let mut calls = Vec::new();
         for phase in [Phase::Capture, Phase::Bubble] {
             let ids: Vec<ElementId> = if phase == Phase::Capture {
@@ -1585,9 +1600,10 @@ impl App {
             let mut cx = EventCx::new(self, target, id, bounds, phase);
             handler(ev, &mut cx);
             if cx.stopped {
-                break;
+                return (phase == Phase::Capture).then_some(id);
             }
         }
+        None
     }
 
     /// Escape during an active drag: the drag gets [`DragPhase::Cancel`]

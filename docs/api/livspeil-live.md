@@ -589,7 +589,7 @@ impl Timeline {
 pub fn damaged_share(damage: &Damage, viewport: Size) -> f32;
 
 /// Height of the Debug mode's top panel.
-pub const DEBUG_TOP: f32 = 56.0;
+pub const DEBUG_TOP: f32 = 40.0;
 
 /// Which mode the desktop is in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

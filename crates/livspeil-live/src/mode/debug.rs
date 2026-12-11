@@ -32,11 +32,12 @@ use livspeil_ui_core::{
     ViewContext, div, text,
 };
 use livspeil_ui_layout::{DockEdge, Rect, Size};
-use livspeil_ui_widgets::{Button, DockView, Env, ScrollView, Select, Tabs, Toggle};
+use livspeil_ui_widgets::{Button, DockView, Env, ScrollView, Tabs, Toggle};
 
 use super::canvas::{self, Framing, Look};
 use super::input::InputLog;
 use super::timeline::TimelinePanel;
+use super::viewport::{VIEWPORT_BAR, ViewportBar, ViewportOptions};
 use super::{DEBUG_TOP, Modes, Switch, Switches};
 use crate::Live;
 
@@ -137,10 +138,11 @@ impl DebugState {
 #[derive(Clone)]
 pub(super) struct Panels {
     live: Model<Live>,
+    modes: Modes,
     state: Model<DebugState>,
-    /// The emulated screen's resolution and scale, as chosen (0: the real
-    /// screen's).
-    emulate: [Model<Option<usize>>; 2],
+    /// The canvas's viewport bar, and its options.
+    bar: View<ViewportBar>,
+    options: Model<ViewportOptions>,
     tab: Model<usize>,
     tabs: View<Tabs>,
     top: View<TopPanel>,
@@ -204,44 +206,21 @@ impl Panels {
                 cx.notify();
             });
         });
-        let emulate = [app.new_model(Some(0_usize)), app.new_model(Some(0_usize))];
-        let resolutions = std::iter::once("This screen".to_owned()).chain(
-            crate::screen::PRESETS
-                .iter()
-                .map(|(w, h)| format!("{w} x {h}")),
-        );
-        let scales = std::iter::once("Its scale".to_owned())
-            .chain(crate::screen::SCALES.iter().map(|s| format!("{s}x")));
-        let screen = [
-            app.new_view(
-                Select::new(env, emulate[0], resolutions)
-                    .label("Emulated resolution")
-                    .width(132.0)
-                    .name("debug-resolution"),
-            ),
-            app.new_view(
-                Select::new(env, emulate[1], scales)
-                    .label("Emulated scale")
-                    .width(104.0)
-                    .name("debug-scale"),
-            ),
-        ];
-        for model in emulate {
-            app.observe(model.id(), move |app| emulate_screen(app, live, emulate));
-        }
+        let bar = ViewportBar::new(app, env, live, look, dock);
+        let options = bar.options();
+        let bar = app.new_view(bar);
         let top = app.new_view(TopPanel {
             live,
             modes: modes.clone(),
             state,
             input: input.clone(),
-            dock,
-            look,
-            screen,
         });
         let panels = Panels {
             live,
+            modes: modes.clone(),
             state,
-            emulate,
+            bar,
+            options,
             tab,
             tabs,
             top,
@@ -291,16 +270,11 @@ impl Panels {
     /// forgotten.
     pub(super) fn closed(&self, app: &mut App, modes: &Modes) {
         self.input.borrow_mut().clear();
-        // The view and the emulated screen are the mode's: the next
-        // opening fits the real screen again.
-        for model in self.emulate {
-            model.update(app, |chosen, cx| {
-                if *chosen != Some(0) {
-                    *chosen = Some(0);
-                    cx.notify();
-                }
-            });
-        }
+        // The viewport options, the view and the emulated screen are the
+        // mode's: the next opening fits the real screen again, every
+        // option off.
+        let bar = self.bar;
+        bar.update(app, |bar, cx| bar.closed(cx));
         self.change_view(app, false, |framing, _, _| *framing = Framing::Fit);
         let switches = modes.switches();
         for switch in Switch::ALL {
@@ -341,7 +315,7 @@ impl Panels {
 
     /// The header across the top and the dock below it, on a screen of
     /// `viewport`.
-    pub(super) fn render(&self, root: Element, viewport: Size) -> Element {
+    pub(super) fn render(&self, app: &App, root: Element, viewport: Size) -> Element {
         let header = Rect::new(0.0, 0.0, viewport.width, DEBUG_TOP);
         let below = Rect::new(
             0.0,
@@ -349,6 +323,8 @@ impl Panels {
             viewport.width,
             (viewport.height - DEBUG_TOP).max(0.0),
         );
+        let canvas = canvas::area(app, self.dock, viewport);
+        let strip = Rect::new(0.0, DEBUG_TOP, canvas.width, VIEWPORT_BAR);
         root.child(
             keep_desktop_focus(
                 div()
@@ -364,6 +340,10 @@ impl Panels {
                 .key("debug-panels")
                 .absolute(below)
                 .child(Element::view(&self.dock)),
+        )
+        .child(
+            keep_desktop_focus(div().key("debug-viewport").absolute(strip).clip())
+                .child(Element::view(&self.bar)),
         )
     }
 
@@ -390,13 +370,42 @@ impl Panels {
 
     /// The frame's size: the desktop's screen.
     pub(super) fn stage(&self, app: &App) -> Size {
-        stage(app, self.live)
+        super::viewport::stage(app, self.live)
     }
-}
 
-/// The desktop's screen, logical: the stage's size on the canvas.
-fn stage(app: &App, live: Model<Live>) -> Size {
-    live.read(app).screen(app.viewport(), app.scale_factor()).0
+    /// What the viewport options are set to (read, so a view drawing them
+    /// redraws when they change).
+    pub(super) fn options(&self, app: &App) -> ViewportOptions {
+        *self.options.read(app)
+    }
+
+    /// Pick the window drawn at `at` (a screen point): select it in the
+    /// Desktop tab.
+    pub(super) fn pick(&self, app: &mut App, at: livspeil_ui_layout::Point) {
+        let (area, stage) = (self.area(app, app.viewport()), self.stage(app));
+        let p = self.look(app).framing.canvas(area, stage).to_canvas(at);
+        let Some(id) = self
+            .live
+            .read(app)
+            .desktop()
+            .window_at(livspeil_desk::Point::new(p.x, p.y))
+        else {
+            return;
+        };
+        tracing::info!(window = %id, "debug pick");
+        self.tab.update(app, |tab, cx| {
+            if *tab != 0 {
+                *tab = 0;
+                cx.notify();
+            }
+        });
+        let modes = self.modes.clone();
+        self.refresh(app, self.live, &modes);
+        self.state.update(app, |state, cx| {
+            state.selected = Some(Subject::Surface(id.bits()));
+            cx.notify();
+        });
+    }
 }
 
 /// Using a panel with the pointer leaves keyboard focus with the desktop:
@@ -418,76 +427,6 @@ struct TopPanel {
     modes: Modes,
     state: Model<DebugState>,
     input: Rc<RefCell<InputLog>>,
-    dock: View<DockView>,
-    look: Model<Look>,
-    /// The emulated resolution and scale.
-    screen: [View<Select>; 2],
-}
-
-/// Lay the desktop out for the resolution and scale chosen (index 0 of
-/// each: the real screen's).
-fn emulate_screen(app: &mut App, live: Model<Live>, chosen: [Model<Option<usize>>; 2]) {
-    let pick = |model: Model<Option<usize>>, app: &App| {
-        (*model.read(app)).filter(|&i| i > 0).map(|i| i - 1)
-    };
-    let emulated = crate::screen::Emulated {
-        resolution: pick(chosen[0], app).and_then(|i| crate::screen::PRESETS.get(i).copied()),
-        scale: pick(chosen[1], app).and_then(|i| crate::screen::SCALES.get(i).copied()),
-    };
-    live.update(app, |live, cx| {
-        let before = live.emulated();
-        live.set_emulated(Some(emulated));
-        if live.emulated() != before {
-            cx.notify();
-        }
-    });
-}
-
-impl TopPanel {
-    /// How far the canvas is zoomed, with Fit and 100%.
-    fn zoom(&self, cx: &mut ViewContext<'_, Self>, theme: &livspeil_ui_theme::Theme) -> Element {
-        let framing = self.look.read(cx).framing;
-        let viewport = cx.viewport();
-        let area = canvas::area(cx, self.dock, viewport);
-        let percent = (framing.zoom(area, stage(cx, self.live)) * 100.0).round();
-        let (look, dock, live) = (self.look, self.dock, self.live);
-        div()
-            .name("debug-zoom")
-            .flex_row()
-            .items_center()
-            .gap(4.0)
-            .child(
-                text(format!("{percent}%"))
-                    .name("debug-zoom-level")
-                    .font_size(12.0)
-                    .text_color(theme.colors().text_secondary),
-            )
-            .child(
-                Button::new("Fit")
-                    .ghost()
-                    .disabled(framing == Framing::Fit)
-                    .on_click(move |_, cx| {
-                        let stage = stage(cx, live);
-                        canvas::change(cx, look, dock, stage, false, |f, _, _| {
-                            *f = Framing::Fit;
-                        });
-                    })
-                    .render(theme)
-                    .name("debug-fit"),
-            )
-            .child(
-                Button::new("100%")
-                    .ghost()
-                    .on_click(move |_, cx| {
-                        let stage = stage(cx, live);
-                        canvas::change(cx, look, dock, stage, false, |f, area, stage| {
-                            f.actual_size(area, stage);
-                        });
-                    })
-                    .render(theme)
-                    .name("debug-actual"),
-            )
-    }
 }
 
 /// Save every report (the visible one as shown, if frozen) and the log,
@@ -585,9 +524,6 @@ impl Render for TopPanel {
                     .truncate()
                     .grow(),
             )
-            .child(Element::view(&self.screen[0]))
-            .child(Element::view(&self.screen[1]))
-            .child(self.zoom(cx, &theme))
             .children(saved.map(|saved| {
                 text(saved)
                     .font_size(12.0)

@@ -1,0 +1,266 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The Debug canvas's viewport bar (A29 slice 7): a strip at the top of
+//! the canvas, like a 3D viewport's header, with the viewport options
+//! (how the canvas is used and drawn), the emulated screen and the view.
+//! "Tools" are kept for the real tools Livspeil will have later.
+//!
+//! The options so far: **Pick** (a press on the frame selects the window
+//! under it in the inspector instead of reaching it), **Lock input**
+//! (nothing reaches the desktop or its apps: the pointer on the frame,
+//! every key but the Debug mode's own) and **Lock view** (no zoom or pan
+//! by gesture). They act in one place, the canvas's input filter
+//! (`super::gestures`), and all turn off when the mode closes.
+
+use livspeil_ui_core::{App, Element, Model, Render, View, ViewContext, div, text};
+use livspeil_ui_theme::Theme;
+use livspeil_ui_widgets::{Button, DockView, Env, Select};
+
+use super::canvas::{self, Framing, Look};
+use crate::Live;
+
+/// The viewport bar's height.
+pub const VIEWPORT_BAR: f32 = 36.0;
+
+/// What the viewport options are set to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ViewportOptions {
+    pub(super) pick: bool,
+    pub(super) lock_input: bool,
+    pub(super) lock_view: bool,
+}
+
+impl ViewportOptions {
+    /// Whether a press, a move or a scroll on the frame stops at the canvas.
+    pub(super) fn holds_pointer(self) -> bool {
+        self.pick || self.lock_input
+    }
+}
+
+/// One viewport option.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Setting {
+    Pick,
+    LockInput,
+    LockView,
+}
+
+impl Setting {
+    const ALL: [Setting; 3] = [Setting::Pick, Setting::LockInput, Setting::LockView];
+
+    fn label(self) -> &'static str {
+        match self {
+            Setting::Pick => "Pick",
+            Setting::LockInput => "Lock input",
+            Setting::LockView => "Lock view",
+        }
+    }
+
+    fn get(self, options: ViewportOptions) -> bool {
+        match self {
+            Setting::Pick => options.pick,
+            Setting::LockInput => options.lock_input,
+            Setting::LockView => options.lock_view,
+        }
+    }
+
+    fn flip(self, options: &mut ViewportOptions) {
+        let flag = match self {
+            Setting::Pick => &mut options.pick,
+            Setting::LockInput => &mut options.lock_input,
+            Setting::LockView => &mut options.lock_view,
+        };
+        *flag = !*flag;
+        tracing::info!(
+            option = self.label(),
+            on = *flag,
+            "debug viewport option changed"
+        );
+    }
+}
+
+/// The bar's state and the views it shows.
+pub(super) struct ViewportBar {
+    options: Model<ViewportOptions>,
+    look: Model<Look>,
+    dock: View<DockView>,
+    live: Model<Live>,
+    /// The emulated resolution and scale, as chosen (0: the real one's).
+    emulate: [Model<Option<usize>>; 2],
+    screen: [View<Select>; 2],
+}
+
+impl ViewportBar {
+    pub(super) fn new(
+        app: &mut App,
+        env: &Env,
+        live: Model<Live>,
+        look: Model<Look>,
+        dock: View<DockView>,
+    ) -> Self {
+        let emulate = [app.new_model(Some(0_usize)), app.new_model(Some(0_usize))];
+        let resolutions = std::iter::once("This screen".to_owned()).chain(
+            crate::screen::PRESETS
+                .iter()
+                .map(|(w, h)| format!("{w} x {h}")),
+        );
+        let scales = std::iter::once("Its scale".to_owned())
+            .chain(crate::screen::SCALES.iter().map(|s| format!("{s}x")));
+        let screen = [
+            app.new_view(
+                Select::new(env, emulate[0], resolutions)
+                    .label("Emulated resolution")
+                    .width(132.0)
+                    .name("debug-resolution"),
+            ),
+            app.new_view(
+                Select::new(env, emulate[1], scales)
+                    .label("Emulated scale")
+                    .width(104.0)
+                    .name("debug-scale"),
+            ),
+        ];
+        for model in emulate {
+            app.observe(model.id(), move |app| emulate_screen(app, live, emulate));
+        }
+        ViewportBar {
+            options: app.new_model(ViewportOptions::default()),
+            look,
+            dock,
+            live,
+            emulate,
+            screen,
+        }
+    }
+
+    /// The options' model.
+    pub(super) fn options(&self) -> Model<ViewportOptions> {
+        self.options
+    }
+
+    /// The mode closed: every option off, the real screen back.
+    pub(super) fn closed(&self, app: &mut App) {
+        self.options.update(app, |options, cx| {
+            if *options != ViewportOptions::default() {
+                *options = ViewportOptions::default();
+                cx.notify();
+            }
+        });
+        for model in self.emulate {
+            model.update(app, |chosen, cx| {
+                if *chosen != Some(0) {
+                    *chosen = Some(0);
+                    cx.notify();
+                }
+            });
+        }
+    }
+
+    /// An option's toggle: filled while on.
+    fn toggle(&self, setting: Setting, on: bool, theme: &Theme) -> Element {
+        let options = self.options;
+        let button = Button::new(setting.label()).on_click(move |_, cx| {
+            options.update(cx, |options, cx| {
+                setting.flip(options);
+                cx.notify();
+            });
+        });
+        let button = if on { button.primary() } else { button.ghost() };
+        button
+            .render(theme)
+            .name(format!("viewport:{}", setting.label()))
+    }
+
+    /// How far the canvas is zoomed, with Fit and 100%.
+    fn zoom(&self, cx: &mut ViewContext<'_, Self>, theme: &Theme) -> Element {
+        let framing = self.look.read(cx).framing;
+        let viewport = cx.viewport();
+        let area = canvas::area(cx, self.dock, viewport);
+        let percent = (framing.zoom(area, stage(cx, self.live)) * 100.0).round();
+        let (look, dock, live) = (self.look, self.dock, self.live);
+        div()
+            .name("debug-zoom")
+            .flex_row()
+            .items_center()
+            .gap(4.0)
+            .child(
+                text(format!("{percent}%"))
+                    .name("debug-zoom-level")
+                    .font_size(12.0)
+                    .text_color(theme.colors().text_secondary),
+            )
+            .child(
+                Button::new("Fit")
+                    .ghost()
+                    .disabled(framing == Framing::Fit)
+                    .on_click(move |_, cx| {
+                        let stage = stage(cx, live);
+                        canvas::change(cx, look, dock, stage, false, |f, _, _| {
+                            *f = Framing::Fit;
+                        });
+                    })
+                    .render(theme)
+                    .name("debug-fit"),
+            )
+            .child(
+                Button::new("100%")
+                    .ghost()
+                    .on_click(move |_, cx| {
+                        let stage = stage(cx, live);
+                        canvas::change(cx, look, dock, stage, false, |f, area, stage| {
+                            f.actual_size(area, stage);
+                        });
+                    })
+                    .render(theme)
+                    .name("debug-actual"),
+            )
+    }
+}
+
+impl Render for ViewportBar {
+    fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
+        let theme = cx.theme().clone();
+        let options = *self.options.read(cx);
+        let colors = *theme.colors();
+        let divider = || div().w(1.0).h(18.0).bg(colors.edge_unfocused);
+        div()
+            .name("debug-viewport-bar")
+            .w_full()
+            .h_full()
+            .flex_row()
+            .items_center()
+            .gap(4.0)
+            .px(12.0)
+            .children(Setting::ALL.map(|s| self.toggle(s, s.get(options), &theme)))
+            .child(divider())
+            .child(Element::view(&self.screen[0]))
+            .child(Element::view(&self.screen[1]))
+            .child(div().grow())
+            .child(self.zoom(cx, &theme))
+    }
+}
+
+/// The desktop's screen, logical: the stage's size on the canvas.
+pub(super) fn stage(app: &App, live: Model<Live>) -> livspeil_ui_layout::Size {
+    live.read(app).screen(app.viewport(), app.scale_factor()).0
+}
+
+/// Lay the desktop out for the resolution and scale chosen (index 0 of
+/// each: the real screen's).
+fn emulate_screen(app: &mut App, live: Model<Live>, chosen: [Model<Option<usize>>; 2]) {
+    let pick = |model: Model<Option<usize>>, app: &App| {
+        (*model.read(app)).filter(|&i| i > 0).map(|i| i - 1)
+    };
+    let emulated = crate::screen::Emulated {
+        resolution: pick(chosen[0], app).and_then(|i| crate::screen::PRESETS.get(i).copied()),
+        scale: pick(chosen[1], app).and_then(|i| crate::screen::SCALES.get(i).copied()),
+    };
+    live.update(app, |live, cx| {
+        let before = live.emulated();
+        live.set_emulated(Some(emulated));
+        if live.emulated() != before {
+            cx.notify();
+        }
+    });
+}
