@@ -15,13 +15,13 @@ const HELP: &str = "\
 cargo xtask <task>
 
 TASKS:
-    check    sweep the build cache (units unused for 7 days), fmt --check,
+    check    sweep the build cache (units unused for 3 days), fmt --check,
              the API indexes are up to date, clippy -D warnings, serialized
              tests, then license checks when the tools are installed
              (cargo-deny, reuse)
     sweep [--days N]
              Delete the build cache's compiled units no build has written
-             for N days (default 7); Cargo never removes old ones
+             for N days (default 3); Cargo never removes old ones
     api      Write docs/api/<crate>.md, an index of each library crate's
              public API (signatures and first doc sentences); `api --check`
              only reports what is out of date

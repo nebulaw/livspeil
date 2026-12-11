@@ -21,8 +21,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// What `cargo xtask check` sweeps: a week of disuse.
-pub const CHECK_DAYS: u64 = 7;
+/// What `cargo xtask check` sweeps: three days of disuse.
+pub const CHECK_DAYS: u64 = 3;
 
 /// What one sweep removed.
 #[derive(Debug, Default, PartialEq, Eq)]
