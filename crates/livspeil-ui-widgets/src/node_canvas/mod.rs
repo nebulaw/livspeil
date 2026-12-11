@@ -66,6 +66,17 @@ const WHEEL_ZOOM: f32 = 1.15;
 /// Zoom exponent per pixel of a ctrl/pinch scroll.
 const PIXEL_ZOOM: f32 = 0.01;
 
+/// The zoom factor a zooming scroll gives a canvas: a wheel steps by 15%
+/// a line, a touchpad zooms smoothly with its pixels. Every canvas (the
+/// node canvas, Live's Debug canvas) zooms by this one rule.
+#[must_use]
+pub fn scroll_zoom(delta: ScrollDelta) -> f32 {
+    match delta {
+        ScrollDelta::Pixels(d) => (d.y * PIXEL_ZOOM).exp(),
+        ScrollDelta::Lines(l) => WHEEL_ZOOM.powf(l.y),
+    }
+}
+
 /// Card detail level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Lod {
@@ -755,12 +766,7 @@ fn on_scroll<M: NodeGraphModel>(
     let zoom_mod = ev.modifiers.ctrl || ev.modifiers.cmd;
     match delta {
         ScrollDelta::Pixels(d) if !zoom_mod => NodeCanvas::pan_by(view, cx, d),
-        ScrollDelta::Pixels(d) => {
-            NodeCanvas::zoom_about(view, cx, ev.position, (d.y * PIXEL_ZOOM).exp());
-        }
-        ScrollDelta::Lines(l) => {
-            NodeCanvas::zoom_about(view, cx, ev.position, WHEEL_ZOOM.powf(l.y));
-        }
+        _ => NodeCanvas::zoom_about(view, cx, ev.position, scroll_zoom(delta)),
     }
 }
 

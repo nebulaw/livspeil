@@ -25,6 +25,12 @@ pub(crate) const LAUNCHER: &str = "desk.launcher";
 pub(crate) const QUIT: &str = "desk.quit";
 /// Enter the Debug mode, or leave it (A27).
 pub(crate) const DEBUG: &str = "mode.debug";
+/// In the Debug mode, fit the desktop's frame to the canvas (A29).
+pub(crate) const DEBUG_FIT: &str = "mode.debug.fit";
+/// In the Debug mode, zoom the canvas in a step.
+pub(crate) const DEBUG_ZOOM_IN: &str = "mode.debug.zoom_in";
+/// In the Debug mode, zoom the canvas out a step.
+pub(crate) const DEBUG_ZOOM_OUT: &str = "mode.debug.zoom_out";
 
 /// The desktop modifier, as `keymap.toml` writes it: `alt` (Option on a
 /// Mac keyboard), on every system the app runs on.
@@ -197,15 +203,23 @@ pub(crate) fn repeats(action: &str) -> bool {
     ["desk.focus.", "desk.move.", "desk.resize."]
         .iter()
         .any(|p| action.starts_with(p))
-        || matches!(action, "desk.workspace.next" | "desk.workspace.prev")
+        || matches!(
+            action,
+            "desk.workspace.next" | "desk.workspace.prev" | DEBUG_ZOOM_IN | DEBUG_ZOOM_OUT
+        )
 }
 
 /// Every action the desktop binds, the launch and launcher keys included.
 pub(crate) fn actions() -> impl Iterator<Item = &'static str> {
-    ACTIONS
-        .iter()
-        .map(|&(a, _, _)| a)
-        .chain([LAUNCH, LAUNCHER, QUIT, DEBUG])
+    ACTIONS.iter().map(|&(a, _, _)| a).chain([
+        LAUNCH,
+        LAUNCHER,
+        QUIT,
+        DEBUG,
+        DEBUG_FIT,
+        DEBUG_ZOOM_IN,
+        DEBUG_ZOOM_OUT,
+    ])
 }
 
 /// Whether `key` is one of Live's own (a desktop binding): those are never
@@ -228,6 +242,9 @@ pub(crate) fn keymap(modifier: &str, sample: bool, on_seat: bool) -> Keymap {
         (LAUNCHER, "space"),
         (QUIT, "shift-q"),
         (DEBUG, "shift-d"),
+        (DEBUG_FIT, "0"),
+        (DEBUG_ZOOM_IN, "="),
+        (DEBUG_ZOOM_OUT, "-"),
     ];
     let bound = ACTIONS.iter().map(|&(a, k, _)| (a, k)).chain(launch);
     for (action, keys) in bound {

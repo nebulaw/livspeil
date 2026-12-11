@@ -650,6 +650,9 @@ impl<M: NodeGraphModel> NodeCanvas<M> {
 }
 // impl Debug, Render
 
+/// The zoom factor a zooming scroll gives a canvas: a wheel steps by 15% a line, a touchpad zooms smoothly with its pixels.
+pub fn scroll_zoom(delta: ScrollDelta) -> f32;
+
 /// A numeric field.
 pub struct NumberField {
     /// The value.

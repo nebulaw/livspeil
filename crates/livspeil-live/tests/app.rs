@@ -14,7 +14,7 @@ use livspeil_live::{
     Blank, Client, ClientEvent, Live, MOD, Mounted, Outbox, RULES_TAG, mount, rules_changed,
 };
 use livspeil_ui_core::{App, Element, ElementId, InputEvent, KeyEvent, Keystroke, TestHost, div};
-use livspeil_ui_layout::{Point, Size as ViewSize};
+use livspeil_ui_layout::{Point, Size as ViewSize, Vec2};
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
 use livspeil_ui_text::FontSystem;
 use livspeil_ui_theme::{ConfigEvent, MotionConfig, Theme};
@@ -1842,19 +1842,19 @@ fn j53_fullscreen_covers_the_strip_without_a_frame_and_restores() {
     f.part("Window 1", &["title-bar"]);
 }
 
-/// Where a desktop point is drawn while `stage` holds: scaled about the
-/// centre of the screen, then moved.
-fn staged(stage: &livspeil_live::mode::Stage, p: Point) -> Point {
-    let (cx, cy) = (W / 2.0, H / 2.0);
-    Point::new(
-        cx + (p.x - cx) * stage.scale + stage.translate.x,
-        cy + (p.y - cy) * stage.scale + stage.translate.y,
-    )
+/// Where a desktop point is drawn while the desktop is drawn at `frame`
+/// (its rectangle on screen; the canvas scales it uniformly).
+fn staged(frame: livspeil_ui_layout::Rect, p: Point) -> Point {
+    let scale = frame.width / W;
+    Point::new(frame.x + p.x * scale, frame.y + p.y * scale)
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.5
 }
 
 #[test]
-fn j54_debug_mode_shrinks_the_desktop_beside_its_panels_and_gives_it_back() {
-    use livspeil_live::mode::{Mode, stage};
+fn j54_debug_mode_puts_the_desktop_on_a_canvas_beside_its_panels_and_gives_it_back() {
     let mut f = fx();
     let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let hook = told.clone();
@@ -1866,21 +1866,32 @@ fn j54_debug_mode_shrinks_the_desktop_beside_its_panels_and_gives_it_back() {
         "Live mode has no panels"
     );
     f.key("shift-d");
-    let s = stage(Mode::Debug, ViewSize::new(W, H));
-    let shrunk = f.seen(f.el("desktop"));
-    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
-    assert!(
-        near(shrunk.x, 0.0)
-            && near(shrunk.y + shrunk.height, H)
-            && near(shrunk.width, W * s.scale)
-            && near(shrunk.height, H * s.scale),
-        "shrunk toward the bottom-left: {shrunk:?} at scale {}",
-        s.scale
-    );
+    let frame = f.seen(f.el("desktop"));
     let side = f.seen(f.el("debug-side"));
     let top = f.seen(f.el("debug-top"));
-    assert!(near(side.x, shrunk.x + shrunk.width), "side panel {side:?}");
-    assert!(near(top.y + top.height, shrunk.y), "top panel {top:?}");
+    // Fit: the whole frame on the canvas, the screen's shape kept,
+    // centred with the same margin on both sides of its tighter axis.
+    assert!(frame.y >= top.y + top.height, "under the header: {frame:?}");
+    assert!(frame.x + frame.width <= side.x, "left of the side panel");
+    assert!(frame.y + frame.height <= H, "on the screen");
+    assert!(
+        near(frame.width / frame.height * H, W),
+        "the screen's shape"
+    );
+    let (left, right) = (frame.x, side.x - (frame.x + frame.width));
+    let (above, below) = (frame.y - (top.y + top.height), H - (frame.y + frame.height));
+    assert!(
+        near(left, right) && near(above, below),
+        "centred: {left} {right} {above} {below}"
+    );
+    assert!(
+        left.min(above) >= 23.5,
+        "a margin on the tighter axis: {left} {above}"
+    );
+    assert!(
+        f.h.app.find("debug-zoom").is_some(),
+        "the header shows the zoom"
+    );
     assert_eq!(
         f.rect("Window 1"),
         window,
@@ -1888,9 +1899,9 @@ fn j54_debug_mode_shrinks_the_desktop_beside_its_panels_and_gives_it_back() {
     );
     // The side panel shows the desktop's inspection: the window is in it.
     let tree = f.h.app.dump_tree();
-    let side = tree.find("debug-side").expect("the side panel");
+    let at = tree.find("debug-side").expect("the side panel");
     assert!(
-        tree[side..].contains("\"Window 1\""),
+        tree[at..].contains("\"Window 1\""),
         "the window's row is in the side panel"
     );
     // Leaving: the desktop grows back and the panels go once it has.
@@ -1911,24 +1922,106 @@ fn j54_debug_mode_shrinks_the_desktop_beside_its_panels_and_gives_it_back() {
 
 #[test]
 fn j55_in_debug_mode_a_drag_on_the_shrunk_window_moves_it_by_what_the_pointer_did() {
-    use livspeil_live::mode::{Mode, stage};
     let mut f = fx();
     let before = f.rect("Window 1");
     f.key("shift-d");
-    let s = stage(Mode::Debug, ViewSize::new(W, H));
+    let frame = f.seen(f.el("desktop"));
+    let scale = frame.width / W;
     // Press the title bar where it is drawn now, and move 100 by 50 on
     // screen: in the desktop's own space that is 1/scale as far.
-    let from = staged(&s, f.title_bar("Window 1"));
+    let from = staged(frame, f.title_bar("Window 1"));
     f.drag(from, Point::new(from.x + 100.0, from.y + 50.0));
     let after = f.rect("Window 1");
     let (dx, dy) = (after.x - before.x, after.y - before.y);
     assert!(
-        (dx - 100.0 / s.scale).abs() < 1.5 && (dy - 50.0 / s.scale).abs() < 1.5,
+        (dx - 100.0 / scale).abs() < 1.5 && (dy - 50.0 / scale).abs() < 1.5,
         "moved by {dx},{dy}, expected {},{}",
-        100.0 / s.scale,
-        50.0 / s.scale
+        100.0 / scale,
+        50.0 / scale
     );
     assert_eq!((after.width, after.height), (before.width, before.height));
+}
+
+/// A scroll at `at` with the desktop modifier held or not.
+fn scroll(f: &mut Fx, at: Point, by: Vec2, held: bool) {
+    let mut ev = livspeil_ui_core::pointer(
+        livspeil_ui_core::PointerKind::Scroll(livspeil_ui_core::ScrollDelta::Pixels(by)),
+        at.x,
+        at.y,
+        f.h.now(),
+    );
+    ev.modifiers.alt = held;
+    f.h.app.dispatch(InputEvent::Pointer(ev));
+    f.settle();
+}
+
+/// A29: the canvas. Mod+scroll zooms about the pointer, inside the frame
+/// too; plain scroll inside the frame is the desktop's; scroll and drag
+/// outside the frame pan; mod+0 and Fit fit again; a splitter drag refits
+/// a fitted frame; leaving and opening again starts fitted.
+#[test]
+fn j61_the_debug_canvas_zooms_pans_and_fits() {
+    let mut f = fx();
+    f.key("shift-d");
+    let fitted = f.seen(f.el("desktop"));
+    // Mod+scroll over the window zooms in about the pointer.
+    let at = Point::new(
+        fitted.x + fitted.width * 0.25,
+        fitted.y + fitted.height * 0.25,
+    );
+    let desk = |r: livspeil_ui_layout::Rect, p: Point| {
+        Point::new((p.x - r.x) / (r.width / W), (p.y - r.y) / (r.width / W))
+    };
+    let under = desk(fitted, at);
+    scroll(&mut f, at, Vec2::new(0.0, 40.0), true);
+    let zoomed = f.seen(f.el("desktop"));
+    assert!(zoomed.width > fitted.width * 1.3, "{zoomed:?}");
+    let still = desk(zoomed, at);
+    assert!(
+        near(still.x, under.x) && near(still.y, under.y),
+        "the point under the pointer stays: {under:?} {still:?}"
+    );
+    // Plain scroll over the frame does not move it.
+    scroll(&mut f, at, Vec2::new(0.0, 40.0), false);
+    assert_eq!(f.seen(f.el("desktop")), zoomed);
+    // Mod+0 fits again; zoom out a step with mod+minus.
+    f.key("0");
+    assert_eq!(f.seen(f.el("desktop")), fitted);
+    f.key("-");
+    let smaller = f.seen(f.el("desktop"));
+    assert!(near(smaller.width, fitted.width / 1.25), "{smaller:?}");
+    // Outside the frame, a scroll pans and so does a drag.
+    let empty = Point::new(smaller.x - 10.0, smaller.y + smaller.height / 2.0);
+    scroll(&mut f, empty, Vec2::new(30.0, 0.0), false);
+    let panned = f.seen(f.el("desktop"));
+    assert!(near(panned.x, smaller.x + 30.0), "{panned:?}");
+    let empty = Point::new(panned.x - 10.0, panned.y + panned.height / 2.0);
+    f.drag(empty, Point::new(empty.x - 40.0, empty.y + 20.0));
+    let dragged = f.seen(f.el("desktop"));
+    assert!(
+        near(dragged.x, panned.x - 40.0) && near(dragged.y, panned.y + 20.0),
+        "{dragged:?}"
+    );
+    assert!(f.focused().is_some(), "the desktop keeps the keyboard");
+    // The Fit button fits again.
+    let fit = f.el("debug-fit");
+    f.press(fit);
+    assert_eq!(f.seen(f.el("desktop")), fitted);
+    // A splitter drag widens the side panel: the fitted frame follows.
+    let splitter = f.seen(f.el("splitter:right")).center();
+    f.drag(splitter, Point::new(splitter.x - 120.0, splitter.y));
+    let side = f.seen(f.el("debug-side"));
+    let refit = f.seen(f.el("desktop"));
+    assert!(side.width > 440.0, "{side:?}");
+    assert!(
+        refit.x + refit.width <= side.x && refit.width < fitted.width,
+        "{refit:?}"
+    );
+    // Leaving and coming back starts fitted, with the panel as left.
+    f.key("=");
+    f.key("shift-d");
+    f.key("shift-d");
+    assert_eq!(f.seen(f.el("desktop")), refit);
 }
 
 /// A28: the Debug mode's tabs. Only the visible tab is asked; a host's

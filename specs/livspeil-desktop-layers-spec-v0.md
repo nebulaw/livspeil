@@ -161,9 +161,9 @@ then fit that Stage into what is left.
 - `DesktopView` splits into `DesktopView` (slots and the Stage frame) and
   `StageView` (the layers); the workspace strip becomes content of the
   top slot or of the Above layer (to decide).
-- `ModeView` and `stage()` (A27) become "a mode claims slots"; the panel
-  size problem (the owner, December 11: Debug takes too much) becomes the
-  claim's extents.
+- `ModeView` (A27) becomes "a mode claims slots"; the panel size problem
+  (the owner, December 11: Debug takes too much) is solved by the canvas
+  (section 3a; A27's fixed `stage()` is gone).
 - Client popups leave their window's picture for the Popups layer
   (A15, and it removes one cause candidate for A22).
 

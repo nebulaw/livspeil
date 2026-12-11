@@ -165,7 +165,7 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
     // The modes draw the desktop, whole or shrunk beside their panels; the
     // widget root above adds the overlay layer menus open in.
     let modes = mode::Modes::default();
-    let staged = mode::ModeView::new(app, env, live, desktop, modes.clone());
+    let staged = mode::ModeView::new(app, env, live, desktop, modes.clone(), mode.modifier());
     let staged = app.new_view(staged);
     let root = env.root(app, staged);
     app.set_root(root);
