@@ -445,16 +445,52 @@ fn longest_increasing(seq: &[usize]) -> Vec<bool> {
     keep
 }
 
+/// Merge rectangles with their neighbours until at most `limit` are left:
+/// sorted in reading order by bands ([`BAND`] high, by their centres),
+/// each pass joins consecutive pairs, so a pass halves them and joins
+/// what is close on the screen. O(n log n); the result covers the input.
+fn coarsen(mut rects: Vec<Rect>, limit: usize) -> Vec<Rect> {
+    if rects.len() <= limit {
+        return rects;
+    }
+    let key = |r: &Rect| {
+        let (cx, cy) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        ((cy / BAND).floor(), cx)
+    };
+    rects.sort_by(|a, b| {
+        let (a, b) = (key(a), key(b));
+        a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
+    });
+    while rects.len() > limit.max(1) {
+        rects = rects
+            .chunks(2)
+            .filter_map(|pair| pair.iter().copied().reduce(|a, b| a.union(&b)))
+            .collect();
+    }
+    rects
+}
+
+/// The height of [`coarsen`]'s reading-order bands, in logical pixels.
+const BAND: f32 = 64.0;
+
+/// The most rectangles [`simplify`] merges pair by pair. Its search is
+/// cubic in their number, so more are first merged with their neighbours
+/// (see [`coarsen`]): a frame where hundreds of items change at once costs
+/// about as much as it has items (A32).
+const PAIRWISE: usize = 32;
+
 /// Rects within `viewport`, empty ones dropped, overlapping ones joined,
 /// then the pair whose union adds least merged until at most
-/// [`MAX_DAMAGE_RECTS`] are left.
+/// [`MAX_DAMAGE_RECTS`] are left. Past [`PAIRWISE`] rectangles,
+/// neighbours are merged first.
 fn simplify(rects: Vec<Rect>, viewport: Size) -> Vec<Rect> {
     let screen = Rect::new(0.0, 0.0, viewport.width, viewport.height);
-    let mut out: Vec<Rect> = rects
+    let out: Vec<Rect> = rects
         .into_iter()
         .filter_map(|r| r.intersection(&screen))
         .filter(|r| r.width > 0.0 && r.height > 0.0)
         .collect();
+    let mut out = coarsen(out, PAIRWISE);
     let area = |r: &Rect| r.width * r.height;
     loop {
         let mut best: Option<(usize, usize, f32)> = None;
@@ -691,6 +727,47 @@ mod tests {
             t.damage(&scene(faded), VIEW, |s| s == SurfaceId(9))
                 .is_empty()
         );
+    }
+
+    /// A scene where hundreds of items change at once (a chart whose
+    /// bars all move) costs about as much as it has items, not their
+    /// cube (A32: 600 bars took 35 to 165 ms a frame), and the damage
+    /// still covers every change.
+    #[test]
+    fn many_changes_at_once_cost_about_their_count() {
+        let bars = |shift: f32| {
+            scene(
+                (0..600u64)
+                    .map(|i| {
+                        let h = 10.0 + ((i as f32 + shift) * 7.0) % 80.0;
+                        quad(i + 1, Rect::new(i as f32 * 1.5, 700.0 - h, 1.0, h), 0.5)
+                    })
+                    .collect(),
+            )
+        };
+        let mut t = DamageTracker::new();
+        let _ = t.damage(&bars(0.0), VIEW, |_| false);
+        let before = bars(0.0);
+        let after = bars(1.0);
+        let started = std::time::Instant::now();
+        let d = t.damage(&after, VIEW, |_| false);
+        let took = started.elapsed();
+        assert!(
+            took < std::time::Duration::from_millis(200),
+            "took {took:?}"
+        );
+        let r = rects(d);
+        assert!(!r.is_empty() && r.len() <= MAX_DAMAGE_RECTS, "{r:?}");
+        for cmd in before.commands.iter().chain(&after.commands) {
+            let PaintCmd::Quad(q) = cmd else { continue };
+            let inside = r.iter().any(|d| {
+                d.x <= q.rect.x
+                    && d.y <= q.rect.y
+                    && d.x + d.width >= q.rect.x + q.rect.width
+                    && d.y + d.height >= q.rect.y + q.rect.height
+            });
+            assert!(inside, "{:?} not covered by {r:?}", q.rect);
+        }
     }
 
     #[test]
