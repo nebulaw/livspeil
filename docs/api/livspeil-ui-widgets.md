@@ -170,6 +170,12 @@ pub struct DockView { /* private fields */ }
 impl DockView {
     /// A dock with only a center.
     pub fn new(center: impl Fn(&App) -> Element + 'static) -> Self;
+    /// Space between the cards and the dock's edges, closing with the panels (see [`DockView::set_present`]).
+    pub fn margin(mut self, margin: f32) -> Self;
+    /// Start with the panels away (presence 0), to come in with [`DockView::set_present`].
+    pub fn absent(mut self) -> Self;
+    /// Draw the center as a card too (with [`DockView::cards`]' radius, squaring off as the panels leave), for a stage among the panels.
+    pub fn center_card(mut self) -> Self;
     /// Stand panels and the center `gap` apart; each panel's splitter is the gap beside it, a short grip shown while hovered or dragged.
     pub fn gap(mut self, gap: f32) -> Self;
     /// Draw each panel as a card: rounded by `radius`, on the [`Material::Pane`] surface.
@@ -194,6 +200,14 @@ impl DockView {
     pub fn size(&self, edge: DockEdge) -> Option<f32>;
     /// The size currently shown (animating while collapsing).
     pub fn shown_size(&self, edge: DockEdge) -> f32;
+    /// How present the panels are, 0 to 1 (see [`DockView::set_present`]).
+    pub fn presence(&self) -> f32;
+    /// The layout model as drawn now: each side's shown size, the gaps and margins as they are, so a host can place what it draws over the dock (`layout` of the dock's bounds inset by [`Self::shown_margin`]) exactly where the panels are.
+    pub fn shown_dock(&self) -> Dock;
+    /// The margin around the cards now ([`Self::margin`] times the presence).
+    pub fn shown_margin(&self) -> f32;
+    /// Show or hide every panel together: each closes toward its own edge (its content sliding out), the gaps, the margin and the center's corners close with them and the center grows to the whole dock, all on one spring (the large one, without ov...
+    pub fn set_present(view: View<DockView>, app: &mut App, present: bool);
     /// Whether a side is collapsed.
     pub fn is_collapsed(&self, edge: DockEdge) -> bool;
     /// Collapse or expand a side (animated).

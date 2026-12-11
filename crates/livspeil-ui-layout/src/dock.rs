@@ -186,13 +186,13 @@ impl Dock {
             .map_or(0.0, |s| s.size)
     }
 
-    /// The gap beside `edge`'s panel: none when it is hidden or absent.
+    /// The gap beside `edge`'s panel: none when it is hidden or absent,
+    /// and never wider than the panel (a panel closing takes its gap with
+    /// it, so nothing jumps when it is gone).
     fn gap_of(&self, edge: DockEdge) -> f32 {
-        if self.side(edge).is_some_and(|s| s.visible) {
-            self.gap
-        } else {
-            0.0
-        }
+        self.side(edge)
+            .filter(|s| s.visible)
+            .map_or(0.0, |s| self.gap.min(s.size))
     }
 
     /// The largest size `edge` may have in `bounds` given the opposite
