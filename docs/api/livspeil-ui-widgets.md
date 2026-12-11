@@ -1070,6 +1070,8 @@ impl SegmentedControl {
         options: impl IntoIterator<Item = S>,
         selected: usize,
     ) -> Self;
+    /// Segment `index` is shown but cannot be chosen: dimmed, not clickable, skipped by the arrow keys, and disabled to assistive technology.
+    pub fn segment_disabled(mut self, index: usize) -> Self;
     /// Fixed segment width (default 80 in Simple density, 64 in Pro).
     pub fn segment_width(mut self, w: f32) -> Self;
     /// Accessible name.

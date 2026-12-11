@@ -30,6 +30,8 @@ pub struct SegmentedControl {
     segment_width: Option<f32>,
     label: Option<SharedString>,
     disabled: bool,
+    /// Segments that cannot be chosen (shown dimmed, skipped by keys).
+    off: Vec<usize>,
     on_change: Option<ChangeFn>,
 }
 
@@ -55,8 +57,24 @@ impl SegmentedControl {
             segment_width: None,
             label: None,
             disabled: false,
+            off: Vec::new(),
             on_change: None,
         }
+    }
+
+    /// Segment `index` is shown but cannot be chosen: dimmed, not
+    /// clickable, skipped by the arrow keys, and disabled to assistive
+    /// technology.
+    #[must_use]
+    pub fn segment_disabled(mut self, index: usize) -> Self {
+        if !self.off.contains(&index) {
+            self.off.push(index);
+        }
+        self
+    }
+
+    fn segment_on(&self, index: usize) -> bool {
+        !self.disabled && !self.off.contains(&index)
     }
 
     /// Fixed segment width (default 80 in Simple density, 64 in Pro).
@@ -110,7 +128,7 @@ impl SegmentedControl {
                 Semantics::new(Role::Segment)
                     .label(&**o)
                     .selected(i == self.selected)
-                    .interactive(self.disabled, &[SemanticAction::Click]),
+                    .interactive(!self.segment_on(i), &[SemanticAction::Click]),
             );
         }
         s
@@ -180,7 +198,11 @@ impl SegmentedControl {
                         .text_color(color)
                         .hit_test(false),
                 );
-            if !self.disabled {
+            let on = self.segment_on(i);
+            if !on {
+                seg = style::disabled(seg, true);
+            }
+            if on {
                 if i != sel {
                     seg = seg.hover(|r| r.bg(c.surface[2].with_alpha(0.6)));
                 }
@@ -200,8 +222,9 @@ impl SegmentedControl {
         el = el
             .focusable()
             .focus_visual(|r| r.border_color(c.focus_ring));
+        let enabled: Vec<bool> = (0..n).map(|i| self.segment_on(i)).collect();
         if let Some(f) = self.on_change {
-            let enabled = Rc::new(vec![true; n]);
+            let enabled = Rc::new(enabled);
             let nav = |dir: isize, edge: bool| {
                 let f = f.clone();
                 let enabled = enabled.clone();
