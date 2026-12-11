@@ -377,7 +377,8 @@ impl DesktopView {
             .then(|| self.shown_at.map(|a| removed_side(a, shown)))
             .flatten()
             .zip(before);
-        let width = cx.viewport().width;
+        let (viewport, scale) = (cx.viewport(), cx.scale_factor());
+        let width = live.read(cx).screen(viewport, scale).0.width;
         self.carried.clear();
 
         let mut candidates = changed;
@@ -598,7 +599,10 @@ impl Render for DesktopView {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let theme = cx.theme().clone();
         let live = self.live;
-        let viewport = cx.viewport();
+        // The screen the desktop lays out for: the real one, or the Debug
+        // mode's emulated one.
+        let (real, scale) = (cx.viewport(), cx.scale_factor());
+        let viewport = live.read(cx).screen(real, scale).0;
         let (workspaces, shown) = self.sync(cx, viewport);
         let shown_id = workspaces[shown].0;
         self.drop_finished_copies(cx, &workspaces);

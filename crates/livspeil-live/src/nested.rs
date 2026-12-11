@@ -428,8 +428,12 @@ impl Nested {
         while let Ok(message) = self.rx.try_recv() {
             self.handle(app, message);
         }
-        let output = self.live.read(app).desktop().output();
-        self.sync_output(area_size(output), app.scale_factor());
+        let live = self.live.read(app);
+        let output = live.desktop().output();
+        // Clients draw at the desktop's scale: the emulated one in the
+        // Debug mode.
+        let scale = live.screen(app.viewport(), app.scale_factor()).1;
+        self.sync_output(area_size(output), scale);
     }
 
     /// Tell the Floor the output's size (all of Live's window, what a

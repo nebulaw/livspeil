@@ -321,6 +321,16 @@ pub struct Live { /* private fields */ }
 impl Live {
     /// An empty desktop over `area`.
     pub fn new(area: Rect) -> Self;
+    /// Lay the desktop out for `emulated` instead of the real screen, or for the real one again (`None`); bounded (see [`crate::screen`]).
+    pub fn set_emulated(&mut self, emulated: Option<crate::screen::Emulated>);
+    /// The screen emulated, if any.
+    pub fn emulated(&self) -> Option<crate::screen::Emulated>;
+    /// The desktop's screen, logical size and scale, given the real one's: the one rule ([`crate::screen::screen`]).
+    pub fn screen(
+        &self,
+        viewport: livspeil_ui_layout::Size,
+        scale: f32,
+    ) -> (livspeil_ui_layout::Size, f32);
     /// Start from the places kept at `path` (none if it is missing or cannot be read), and keep them there: they are written when a window closes and they changed.
     pub fn keep_places(&mut self, path: PathBuf);
     /// The seat's cursor plane shows the pointer: Live draws no arrow.
@@ -951,6 +961,38 @@ pub fn check(
     nested: bool,
     restart: &Restart,
 );
+```
+
+## `screen`
+
+```rust
+/// The narrowest and widest an emulated resolution may be, a side, in physical pixels.
+pub const SIDE: (u32, u32) = (320, 7680);
+
+/// The smallest and largest emulated scale.
+pub const SCALE: (f32, f32) = (0.5, 4.0);
+
+/// The resolutions the Debug mode offers, in physical pixels.
+pub const PRESETS: [(u32, u32); 6] = _;
+
+/// The scales it offers.
+pub const SCALES: [f32; 5] = [1.0, 1.25, 1.5, 1.75, 2.0];
+
+/// A screen emulated instead of the real one; a part left `None` is the real screen's.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Emulated {
+    /// Width and height in physical pixels.
+    pub resolution: Option<(u32, u32)>,
+    /// Physical pixels per logical pixel.
+    pub scale: Option<f32>,
+}
+impl Emulated {
+    /// Within bounds: sides clamped, a scale that is not finite dropped and the rest clamped; `None` when it emulates nothing.
+    pub fn bounded(self) -> Option<Emulated>;
+}
+
+/// The desktop's screen: its logical size and scale, given the real one's (`viewport` logical pixels at `scale`) and what is emulated.
+pub fn screen(emulated: Option<Emulated>, viewport: Size, scale: f32) -> (Size, f32);
 ```
 
 ## `seat`
