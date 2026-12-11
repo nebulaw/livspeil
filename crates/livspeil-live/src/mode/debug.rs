@@ -32,13 +32,17 @@ use livspeil_ui_core::{
     ViewContext, div, text,
 };
 use livspeil_ui_layout::{DockEdge, Rect, Size};
+use livspeil_ui_theme::Material;
 use livspeil_ui_widgets::{Button, DockView, Env, ScrollView, Tabs, Toggle};
 
 use super::canvas::{self, Framing, Look};
+use super::frame::{self, GAP, RADIUS, STATUS};
 use super::input::InputLog;
+use super::shell::ShellBar;
+use super::status::{Status, StatusStrip};
 use super::timeline::TimelinePanel;
 use super::viewport::{VIEWPORT_BAR, ViewportBar, ViewportOptions};
-use super::{DEBUG_TOP, Modes, Switch, Switches};
+use super::{Modes, Switch, Switches};
 use crate::Live;
 
 /// The side panel's width when first shown, and its narrowest.
@@ -147,7 +151,11 @@ pub(super) struct Panels {
     options: Model<ViewportOptions>,
     tab: Model<usize>,
     tabs: View<Tabs>,
-    top: View<TopPanel>,
+    /// The Shell's mode bar, holding the mode's top panel.
+    shell: View<ShellBar<TopPanel>>,
+    /// The stage card's status strip and what it says.
+    strip: View<StatusStrip>,
+    status: Model<Status>,
     /// The panels around the canvas.
     dock: View<DockView>,
     /// How the canvas is looked at.
@@ -183,27 +191,38 @@ impl Panels {
             timeline: modes.timeline(),
         });
         let dock = app.new_view(
-            DockView::new(|_| div().name("debug-canvas-room"))
-                .panel(DockEdge::Right, SIDE.0, SIDE.1, move |_| {
-                    keep_desktop_focus(
-                        div()
-                            .name("debug-side")
-                            .w_full()
-                            .h_full()
-                            .child(Element::view(&side)),
-                    )
-                })
-                .panel(DockEdge::Bottom, BOTTOM.0, BOTTOM.1, move |_| {
-                    keep_desktop_focus(
-                        div()
-                            .name("debug-bottom")
-                            .w_full()
-                            .h_full()
-                            .child(Element::view(&timeline)),
-                    )
-                })
-                .center_min(CANVAS_MIN.width, CANVAS_MIN.height)
-                .name("debug-dock"),
+            // The center is the stage card: the viewport bar, the canvas
+            // and the status strip are drawn over it.
+            DockView::new(|_| {
+                div()
+                    .name("debug-stage")
+                    .w_full()
+                    .h_full()
+                    .rounded(RADIUS)
+                    .material(Material::Pane)
+            })
+            .panel(DockEdge::Right, SIDE.0, SIDE.1, move |_| {
+                keep_desktop_focus(
+                    div()
+                        .name("debug-side")
+                        .w_full()
+                        .h_full()
+                        .child(Element::view(&side)),
+                )
+            })
+            .panel(DockEdge::Bottom, BOTTOM.0, BOTTOM.1, move |_| {
+                keep_desktop_focus(
+                    div()
+                        .name("debug-bottom")
+                        .w_full()
+                        .h_full()
+                        .child(Element::view(&timeline)),
+                )
+            })
+            .center_min(CANVAS_MIN.width, CANVAS_MIN.height + VIEWPORT_BAR + STATUS)
+            .gap(GAP)
+            .cards(RADIUS)
+            .name("debug-dock"),
         );
         let look = app.new_model(Look::default());
         // A splitter drag (or a panel sliding) moves the canvas's edge: the
@@ -225,6 +244,12 @@ impl Panels {
             input: input.clone(),
             saving: saving.clone(),
         });
+        let shell = app.new_view(ShellBar {
+            mode: 1,
+            claim: top,
+        });
+        let status = app.new_model(Status::default());
+        let strip = app.new_view(StatusStrip { status });
         let panels = Panels {
             live,
             modes: modes.clone(),
@@ -234,7 +259,9 @@ impl Panels {
             options,
             tab,
             tabs,
-            top,
+            shell,
+            strip,
+            status,
             dock,
             look,
             timeline,
@@ -292,10 +319,40 @@ impl Panels {
         self.input.borrow_mut().key(event);
     }
 
-    /// A pointer event while the panels are up, with the element under it.
-    pub(super) fn record_pointer(&self, app: &App, event: &PointerEvent) {
+    /// A pointer event while the panels are up, with the element under it;
+    /// the status strip follows it on the canvas.
+    pub(super) fn record_pointer(&self, app: &mut App, event: &PointerEvent) {
         let under = app.hit_test(event.position).and_then(|id| app.label(id));
         self.input.borrow_mut().pointer(event, under);
+        let now = self.status_at(app, event.position);
+        self.status.update(app, |status, cx| {
+            if *status != now {
+                *status = now;
+                cx.notify();
+            }
+        });
+    }
+
+    /// What the status strip says with the pointer at `at` (a screen
+    /// point): where that is on the frame, and the window there.
+    fn status_at(&self, app: &App, at: livspeil_ui_layout::Point) -> Status {
+        let area = self.area(app, app.viewport());
+        if !area.contains(at) {
+            return Status::default();
+        }
+        let stage = self.stage(app);
+        let p = self.look(app).framing.canvas(area, stage).to_canvas(at);
+        if p.x < 0.0 || p.y < 0.0 || p.x >= stage.width || p.y >= stage.height {
+            return Status::default();
+        }
+        let desktop = self.live.read(app).desktop();
+        let window = desktop
+            .window_at(livspeil_desk::Point::new(p.x, p.y))
+            .and_then(|id| desktop.surface(id))
+            .map(|s| s.title().to_owned());
+        #[allow(clippy::cast_possible_truncation)]
+        let at = Some((p.x.floor() as i32, p.y.floor() as i32));
+        Status { at, window }
     }
 
     /// The mode opened: the stage drawn as the bar last chose.
@@ -351,37 +408,38 @@ impl Panels {
         self.state.read(app).selected
     }
 
-    /// The header across the top and the dock below it, on a screen of
-    /// `viewport`.
+    /// The mode bar across the top and the cards below it, on a screen of
+    /// `viewport` (see [`frame`]); the canvas is drawn over the stage card
+    /// by the mode's view.
     pub(super) fn render(&self, app: &App, root: Element, viewport: Size) -> Element {
-        let header = Rect::new(0.0, 0.0, viewport.width, DEBUG_TOP);
-        let below = Rect::new(
-            0.0,
-            DEBUG_TOP,
-            viewport.width,
-            (viewport.height - DEBUG_TOP).max(0.0),
-        );
-        let canvas = canvas::area(app, self.dock, viewport);
-        let strip = Rect::new(0.0, DEBUG_TOP, canvas.width, VIEWPORT_BAR);
+        let f = frame::frame(self.dock.read(app).dock(), viewport);
         root.child(
             keep_desktop_focus(
                 div()
                     .key("debug-top")
                     .name("debug-top")
-                    .absolute(header)
+                    .absolute(f.shell)
                     .clip(),
             )
-            .child(Element::view(&self.top)),
+            .child(Element::view(&self.shell)),
         )
         .child(
             div()
                 .key("debug-panels")
-                .absolute(below)
+                .absolute(f.body)
                 .child(Element::view(&self.dock)),
         )
         .child(
-            keep_desktop_focus(div().key("debug-viewport").absolute(strip).clip())
+            keep_desktop_focus(div().key("debug-viewport").absolute(f.bar).clip())
                 .child(Element::view(&self.bar)),
+        )
+        .child(
+            div()
+                .key("debug-status")
+                .absolute(f.status)
+                .clip()
+                .hit_test(false)
+                .child(Element::view(&self.strip)),
         )
     }
 
@@ -580,14 +638,7 @@ impl Render for TopPanel {
             .flex_row()
             .items_center()
             .gap(24.0)
-            .px(20.0)
-            .child(
-                text("Debug")
-                    .font_size(15.0)
-                    .font_weight(600.0)
-                    .text_color(colors.text_primary)
-                    .role(Role::Heading),
-            )
+            .px(16.0)
             .child(
                 text(summary)
                     .font_size(13.0)

@@ -597,9 +597,6 @@ impl Timeline {
 /// The share of a `viewport` that `damage` covers (overlaps counted once each, so an upper bound), 0 to 1.
 pub fn damaged_share(damage: &Damage, viewport: Size) -> f32;
 
-/// Height of the Debug mode's top panel.
-pub const DEBUG_TOP: f32 = 40.0;
-
 /// Which mode the desktop is in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {

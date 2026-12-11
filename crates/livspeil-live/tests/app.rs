@@ -1870,8 +1870,19 @@ fn j54_debug_mode_puts_the_desktop_on_a_canvas_beside_its_panels_and_gives_it_ba
     let side = f.seen(f.el("debug-side"));
     let top = f.seen(f.el("debug-viewport-bar"));
     let bottom = f.seen(f.el("debug-bottom"));
-    // Fit: the whole frame on the canvas, under the viewport bar, the screen's shape kept,
-    // centred with the same margin on both sides of its tighter axis.
+    let canvas = f.seen(f.el("debug-canvas"));
+    let status = f.seen(f.el("debug-status"));
+    // Fit: the whole frame on the canvas, under the viewport bar and over
+    // the status strip, the screen's shape kept, centred in the canvas with
+    // the same margin on both sides of its tighter axis.
+    assert!(
+        near(canvas.y, top.y + top.height) && near(canvas.y + canvas.height, status.y),
+        "the canvas between the bar and the status strip: {canvas:?}"
+    );
+    assert!(
+        status.y + status.height < bottom.y && canvas.x + canvas.width < side.x,
+        "the stage card stands apart from the panels"
+    );
     assert!(
         frame.y >= top.y + top.height,
         "under the viewport bar: {frame:?}"
@@ -1882,10 +1893,13 @@ fn j54_debug_mode_puts_the_desktop_on_a_canvas_beside_its_panels_and_gives_it_ba
         near(frame.width / frame.height * H, W),
         "the screen's shape"
     );
-    let (left, right) = (frame.x, side.x - (frame.x + frame.width));
+    let (left, right) = (
+        frame.x - canvas.x,
+        canvas.x + canvas.width - (frame.x + frame.width),
+    );
     let (above, below) = (
-        frame.y - (top.y + top.height),
-        bottom.y - (frame.y + frame.height),
+        frame.y - canvas.y,
+        canvas.y + canvas.height - (frame.y + frame.height),
     );
     assert!(
         near(left, right) && near(above, below),
@@ -2048,8 +2062,8 @@ fn j62_the_debug_timeline_records_frames_only_while_open() {
     let canvas = f.seen(f.el("desktop"));
     let side = f.seen(f.el("debug-side"));
     assert!(
-        near(bottom.y + bottom.height, H),
-        "at the bottom: {bottom:?}"
+        near(bottom.y + bottom.height, H - 8.0),
+        "at the bottom, the margin under it: {bottom:?}"
     );
     assert!(
         bottom.x + bottom.width <= side.x + 0.5,
@@ -2451,4 +2465,73 @@ fn j60_slow_motion_is_a_switch_that_ends_with_the_mode() {
         (f.h.app.motion().speed - speed).abs() < 1e-6,
         "off when reopened"
     );
+}
+
+/// The Debug mode's layout (A33): the Shell's mode bar across the top with
+/// the mode switch (Live leaves the mode, Dream is not offered yet), the
+/// stage and the panels as cards whose gaps resize the right and bottom
+/// panels (the top bar is fixed), and a status strip that follows the
+/// pointer on the frame in the desktop's own coordinates.
+#[test]
+fn j67_the_mode_bar_switches_modes_and_the_status_strip_follows_the_pointer() {
+    let mut f = fx();
+    f.key("shift-d");
+    for name in [
+        "shell-bar",
+        "segment:Live",
+        "segment:Debug",
+        "segment:Dream",
+    ] {
+        assert!(f.h.app.find(name).is_some(), "{name}");
+    }
+    assert!(f.h.app.find("splitter:right").is_some());
+    assert!(f.h.app.find("splitter:bottom").is_some());
+    assert!(f.h.app.find("splitter:top").is_none(), "the top is fixed");
+    // Dream is shown, not offered: a click leaves the mode as it is.
+    let dream = f.el("segment:Dream");
+    f.press(dream);
+    assert!(
+        f.h.app.find("debug-side").is_some(),
+        "still in the Debug mode"
+    );
+    // The pointer over the window's middle: the strip says where that is
+    // on the desktop and which window it is.
+    let window = f.rect("Window 1");
+    // The frame is the whole desktop, scaled onto the canvas.
+    let frame = f.seen(f.el("desktop"));
+    let scale = frame.width / W;
+    let (wx, wy) = (
+        window.x + window.width / 2.0,
+        window.y + window.height / 2.0,
+    );
+    f.h.pointer_move(frame.x + wx * scale, frame.y + wy * scale);
+    f.settle();
+    let tree = f.h.app.dump_tree();
+    let (x, y) = (wx as i32, wy as i32);
+    let said = tree
+        .lines()
+        .find(|l| l.contains("status-pointer"))
+        .unwrap_or_default()
+        .to_owned();
+    let near = |s: &str, v: i32| {
+        s.split(|ch: char| !ch.is_ascii_digit())
+            .filter_map(|n| n.parse::<i32>().ok())
+            .any(|n| (n - v).abs() <= 2)
+    };
+    assert!(near(&said, x) && near(&said, y), "{said} near {x}, {y}");
+    assert!(
+        tree.contains("status-window"),
+        "the window under it is named"
+    );
+    // Off the canvas: the strip says so.
+    let side = f.seen(f.el("debug-side")).center();
+    f.h.pointer_move(side.x, side.y);
+    f.settle();
+    assert!(f.h.app.find("status-window").is_none());
+    // Live leaves the mode.
+    let live = f.el("segment:Live");
+    f.press(live);
+    f.h.advance(std::time::Duration::from_millis(1500));
+    assert!(f.h.app.find("debug-side").is_none(), "back in Live mode");
+    assert_eq!(f.rect("Window 1"), window, "the desktop is unchanged");
 }
