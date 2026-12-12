@@ -50,6 +50,7 @@
 
 pub mod apps;
 pub mod client;
+pub mod config;
 mod drawing;
 #[cfg(target_os = "linux")]
 pub mod floor_report;

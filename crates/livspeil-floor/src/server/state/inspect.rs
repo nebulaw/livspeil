@@ -262,9 +262,10 @@ fn inspect_content(
     if part.held.is_some() {
         held.push("a client buffer".to_owned());
     }
-    if let Some((_, id)) = &part.gpu {
+    if let Some((_, commit)) = &part.gpu {
+        // The commit's number, not the buffer's (A48: read as the buffer's).
         held.push(format!(
-            "GPU buffer {id}{}",
+            "a GPU buffer at commit {commit}{}",
             if part.gpu_unsent { " (not sent)" } else { "" }
         ));
     }

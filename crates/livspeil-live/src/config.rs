@@ -1,0 +1,173 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Livspeil's settings files, watched and applied the same way by every
+//! host (D100, A39).
+//!
+//! The files live under `$XDG_CONFIG_HOME/livspeil/`: the UI kit's
+//! `theme.toml`, `motion.toml` and `keymap.toml` in `ui/`, the desk's
+//! `rules.toml` and `seat.toml` in `desk/`. [`ConfigFiles::watcher`] watches
+//! all of them; its first poll reports each one that exists, so the same
+//! path loads them at start and applies every later save. A mistake keeps
+//! the last good settings and shows a notice naming the file, cleared when
+//! the file is right again ([`settings_changed`]). The UI kit's files are
+//! applied by the host's `apply_config_event`, `seat.toml` by the seat's
+//! host (the session host), the rest here.
+
+use std::path::PathBuf;
+
+use livspeil_ui_core::{App, KEYMAP_FILE, Keymap, Model};
+use livspeil_ui_theme::{ConfigEvent, ConfigKind, ConfigWatcher, config_dir};
+
+use crate::live::{Live, Notice, Topic};
+use crate::seat::{SEAT_FILE, seat_path};
+use crate::{RULES_TAG, rules_path};
+
+/// The tag `seat.toml` is watched under.
+pub const SEAT_TAG: &str = "desk-seat";
+
+/// Where the settings files are. A path that is `None` is not watched.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConfigFiles {
+    /// The UI kit's folder (`theme.toml`, `motion.toml`, `keymap.toml`).
+    pub ui: Option<PathBuf>,
+    /// `rules.toml`.
+    pub rules: Option<PathBuf>,
+    /// `seat.toml`.
+    pub seat: Option<PathBuf>,
+}
+
+impl ConfigFiles {
+    /// The files of this user (`$XDG_CONFIG_HOME`, else `~/.config`).
+    #[must_use]
+    pub fn from_env() -> Self {
+        ConfigFiles {
+            ui: config_dir(),
+            rules: rules_path(),
+            seat: seat_path(),
+        }
+    }
+
+    /// A watcher on every file; a host applies the events it is given (a
+    /// window has no seat, so its host leaves `seat.toml`'s alone). A
+    /// folder that does not exist yet is watched too: a file made in it
+    /// later is applied when it appears.
+    #[must_use]
+    pub fn watcher(&self) -> ConfigWatcher {
+        let mut watcher = ConfigWatcher::new();
+        if let Some(ui) = &self.ui {
+            watcher.watch_dir(ui);
+            watcher.watch(ui.join(KEYMAP_FILE), ConfigKind::Raw("keymap"));
+        }
+        if let Some(rules) = &self.rules {
+            tracing::info!(path = %rules.display(), "watching window rules");
+            watcher.watch(rules.clone(), ConfigKind::Raw(RULES_TAG));
+        }
+        if let Some(seat) = &self.seat {
+            tracing::info!(path = %seat.display(), "watching the seat's settings");
+            watcher.watch(seat.clone(), ConfigKind::Raw(SEAT_TAG));
+        }
+        watcher
+    }
+}
+
+/// The part of a settings change that is the desktop's, the same in every
+/// host: `rules.toml` is applied, and a file that cannot apply is shown in
+/// a notice (cleared by its next good version). Called with every event
+/// before the host applies the UI kit's files itself.
+pub fn settings_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent) {
+    crate::rules_changed(app, live, event);
+    let notice = match event {
+        ConfigEvent::Error { kind, error } => {
+            let Some(file) = file_of(kind) else {
+                return;
+            };
+            tracing::warn!(file, error = %error, "settings could not be applied");
+            Some(settings_notice(file, &error.to_string()))
+        }
+        ConfigEvent::Raw {
+            tag: "keymap",
+            contents,
+        } => match contents.as_deref().map(Keymap::parse) {
+            Some(Err(error)) => {
+                tracing::warn!(file = KEYMAP_FILE, error = %error, "keymap could not be applied");
+                Some(settings_notice(KEYMAP_FILE, &error.to_string()))
+            }
+            _ => Some(Notice::Clear(Topic::Settings(KEYMAP_FILE))),
+        },
+        ConfigEvent::Motion(_) => Some(Notice::Clear(Topic::Settings("motion.toml"))),
+        ConfigEvent::Theme(_) => Some(Notice::Clear(Topic::Settings("theme.toml"))),
+        ConfigEvent::Raw { .. } => None,
+    };
+    if let Some(notice) = notice {
+        notify(app, live, notice);
+    }
+}
+
+/// Show `notice` on the desktop.
+pub(crate) fn notify(app: &mut App, live: Model<Live>, notice: Notice) {
+    live.update(app, |l, cx| {
+        l.notify(notice);
+        cx.notify();
+    });
+}
+
+/// The notice for `file` that could not be applied: the last good
+/// settings stay.
+pub(crate) fn settings_notice(file: &'static str, error: &str) -> Notice {
+    Notice::Show {
+        topic: Topic::Settings(file),
+        title: Some("Settings not applied"),
+        text: format!("{file}: {error}"),
+        sticky: true,
+    }
+}
+
+/// The file an error event is about; `None` for the rules, which notice
+/// their own.
+fn file_of(kind: &ConfigKind) -> Option<&'static str> {
+    match kind {
+        ConfigKind::Motion => Some("motion.toml"),
+        ConfigKind::Theme => Some("theme.toml"),
+        ConfigKind::Raw("keymap") => Some(KEYMAP_FILE),
+        ConfigKind::Raw(SEAT_TAG) => Some(SEAT_FILE),
+        ConfigKind::Raw(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_file_is_watched_under_its_tag() {
+        let files = ConfigFiles {
+            ui: Some("/c/livspeil/ui".into()),
+            rules: Some("/c/livspeil/desk/rules.toml".into()),
+            seat: Some("/c/livspeil/desk/seat.toml".into()),
+        };
+        // Nothing exists: the first poll reports nothing (defaults).
+        assert!(files.watcher().poll_now().is_empty());
+        assert_eq!(file_of(&ConfigKind::Raw(SEAT_TAG)), Some(SEAT_FILE));
+        assert_eq!(file_of(&ConfigKind::Raw(RULES_TAG)), None);
+    }
+
+    #[test]
+    fn a_mistake_names_its_file_and_stays_until_cleared() {
+        let Notice::Show {
+            topic,
+            text,
+            sticky,
+            ..
+        } = settings_notice(
+            SEAT_FILE,
+            "vrr \"sometimes\": \"auto\", \"fullscreen\" or \"off\"",
+        )
+        else {
+            panic!("a notice to show");
+        };
+        assert_eq!(topic, Topic::Settings(SEAT_FILE));
+        assert!(text.starts_with("seat.toml: vrr"));
+        assert!(sticky);
+    }
+}

@@ -244,6 +244,33 @@ impl Blank {
 // impl Client
 ```
 
+## `config`
+
+```rust
+/// The tag `seat.toml` is watched under.
+pub const SEAT_TAG: &str = "desk-seat";
+
+/// Where the settings files are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConfigFiles {
+    /// The UI kit's folder (`theme.toml`, `motion.toml`, `keymap.toml`).
+    pub ui: Option<PathBuf>,
+    /// `rules.toml`.
+    pub rules: Option<PathBuf>,
+    /// `seat.toml`.
+    pub seat: Option<PathBuf>,
+}
+impl ConfigFiles {
+    /// The files of this user (`$XDG_CONFIG_HOME`, else `~/.config`).
+    pub fn from_env() -> Self;
+    /// A watcher on every file; a host applies the events it is given (a window has no seat, so its host leaves `seat.toml`'s alone).
+    pub fn watcher(&self) -> ConfigWatcher;
+}
+
+/// The part of a settings change that is the desktop's, the same in every host: `rules.toml` is applied, and a file that cannot apply is shown in a notice (cleared by its next good version).
+pub fn settings_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent);
+```
+
 ## `floor_report`
 
 ```rust
@@ -1108,9 +1135,6 @@ pub fn parse_seat(text: &str) -> Result<SeatOptions, String>;
 
 /// Where `seat.toml` is: `~/.config/livspeil/desk/seat.toml`.
 pub fn seat_path() -> Option<PathBuf>;
-
-/// The options in the file at `path`; a missing file is the defaults.
-pub fn load_seat(path: &Path) -> Result<SeatOptions, String>;
 ```
 
 ## `session`
@@ -1210,6 +1234,15 @@ impl SessionGpu {
 ## `session_host`
 
 ```rust
+/// What the session's settings come from.
+#[derive(Clone, Debug, Default)]
+pub struct Settings {
+    /// The settings files, watched while the session runs.
+    pub files: ConfigFiles,
+    /// `--scale`, which wins over `seat.toml`'s (`Some(None)`: automatic).
+    pub scale: Option<Option<f32>>,
+}
+
 /// Whether a frame may be drawn now: one frame on its way to the screen at most, and none sooner than a refresh after one that showed nothing.
 #[derive(Debug, Default)]
 pub struct Pacing { /* private fields */ }
@@ -1233,7 +1266,7 @@ pub fn run<R: SceneRenderer>(
     size: (f32, f32),
     mounted: crate::Mounted,
     spawn: &[String],
-    seat: SeatOptions,
+    settings: Settings,
     output: Output,
 ) -> Result<(), String>;
 

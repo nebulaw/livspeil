@@ -35,8 +35,8 @@ use std::time::Duration;
 
 use livspeil_desk::Rect;
 use livspeil_floor::session::{Frame, HeadlessOptions, HeadlessRecord, PointerInput, Vblank};
-use livspeil_live::seat::SeatOptions;
-use livspeil_live::session_host::{Output, run};
+use livspeil_live::config::ConfigFiles;
+use livspeil_live::session_host::{Output, Settings, run};
 use livspeil_live::{HostMode, Live, mount_for_mode};
 use livspeil_ui_core::App;
 use livspeil_ui_host_winit::PaintRenderer;
@@ -139,6 +139,16 @@ fn read_played(out: &Path) -> Option<Played> {
 /// its only app and `input` sent at its times, until the screen's time
 /// runs out: every vblank, or `None` (said) without a GPU.
 fn host(command: &str, input: Vec<(Duration, PointerInput)>) -> Option<Vec<Vblank>> {
+    host_with(command, input, Settings::default())
+}
+
+/// [`host`] with `settings`: by default no settings file is watched, so a
+/// probe never reads the owner's.
+fn host_with(
+    command: &str,
+    input: Vec<(Duration, PointerInput)>,
+    settings: Settings,
+) -> Option<Vec<Vblank>> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     if !installed("dbus-run-session") {
         eprintln!("SKIPPING: dbus-run-session is not installed");
@@ -180,7 +190,7 @@ fn host(command: &str, input: Vec<(Duration, PointerInput)>) -> Option<Vec<Vblan
         size,
         mounted,
         &[command],
-        SeatOptions::default(),
+        settings,
         Output::Headless(options),
     );
     match &ended {
@@ -644,6 +654,91 @@ fn t79_electron_fullscreen_shows_its_frames_cleanly() {
             "Live composed {composed} frames between the app's own"
         );
     }
+}
+
+/// T80 (A39, D100): `seat.toml` applies while the session runs. With feh
+/// in fullscreen, `vrr = "off"` keeps variable refresh off; saved as
+/// `"fullscreen"` it comes on; saved again with a mistake, its notice is
+/// shown over feh (so Live draws the screen again, and variable refresh
+/// ends as feh no longer covers it).
+#[test]
+#[ignore = "a probe: needs a GPU, XWayland and feh"]
+fn t80_seat_toml_applies_while_the_session_runs() {
+    if !installed("feh") || !installed("Xwayland") {
+        eprintln!("SKIPPING: feh or XWayland is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    let image = images(dir.path(), 1).remove(0);
+    let seat = dir.path().join("seat.toml");
+    std::fs::write(&seat, "vrr = \"off\"\n").expect("seat.toml");
+    let settings = Settings {
+        files: ConfigFiles {
+            seat: Some(seat.clone()),
+            ..ConfigFiles::default()
+        },
+        scale: None,
+    };
+    let edits = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(6));
+        std::fs::write(&seat, "vrr = \"fullscreen\"\n").expect("seat.toml");
+        std::thread::sleep(Duration::from_secs(4));
+        std::fs::write(&seat, "vrr = \"sometimes\"\n").expect("seat.toml");
+    });
+    let command = format!(
+        "env HOME={home} XDG_CONFIG_HOME={home} feh --fullscreen --hide-pointer --no-menus {image}",
+        home = home.display(),
+        image = image.display(),
+    );
+    let vblanks = host_with(&command, Vec::new(), settings);
+    edits.join().expect("the edits");
+    let Some(vblanks) = vblanks else {
+        return;
+    };
+    // 60 Hz: vblank n is about n / 60 s into the run.
+    let on = |range: std::ops::Range<usize>| {
+        vblanks
+            .get(range)
+            .unwrap_or_default()
+            .iter()
+            .filter(|v| v.vrr)
+            .count()
+    };
+    let changes: Vec<(usize, bool)> = vblanks
+        .iter()
+        .enumerate()
+        .filter(|(i, v)| *i == 0 || vblanks[i - 1].vrr != v.vrr)
+        .map(|(i, v)| (i, v.vrr))
+        .collect();
+    eprintln!(
+        "seat.toml: vrr changes at vblanks {changes:?}; flips {}",
+        flips(
+            &vblanks
+                .iter()
+                .copied()
+                .filter(|v| v.flipped.is_some())
+                .collect::<Vec<_>>()
+        )
+    );
+    let (before, after) = (on(60..330), on(450..570));
+    let composed_after_mistake = vblanks
+        .get(620..)
+        .unwrap_or_default()
+        .iter()
+        .filter(|v| matches!(v.flipped, Some(Frame::Buffer(_))))
+        .count();
+    eprintln!(
+        "seat.toml: {} vblanks; with vrr on: {before} of 270 before the save, {after} of 120 after it; frames of Live's after the mistake: {composed_after_mistake}",
+        vblanks.len()
+    );
+    assert_eq!(before, 0, "vrr = \"off\" kept it off");
+    assert_eq!(after, 120, "saved as \"fullscreen\", it came on");
+    assert!(
+        composed_after_mistake > 0,
+        "the mistake's notice was not drawn"
+    );
 }
 
 /// T78 (F2 invariant 1): a Wayland client that commits only frame callbacks

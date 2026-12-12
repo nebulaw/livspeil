@@ -65,6 +65,11 @@ impl Refresh {
         }
     }
 
+    /// `seat.toml`'s mode changed (D100): the next decision follows it.
+    pub(super) fn set_mode(&mut self, mode: Vrr) {
+        self.mode = mode;
+    }
+
     /// A frame drawn at `now`: `covering` is the window that is the whole
     /// screen, if one is, with what it says it shows, and `new_frame`
     /// whether it brought a new frame (not a redraw of something else).

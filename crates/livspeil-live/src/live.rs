@@ -131,6 +131,8 @@ pub(crate) enum Topic {
     Rules,
     /// The launcher could not start an app.
     Launcher,
+    /// A settings file (named) could not be applied (D100).
+    Settings(&'static str),
 }
 
 /// A system notice for the person, shown by the view.
