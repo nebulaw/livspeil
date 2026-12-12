@@ -249,7 +249,8 @@ a driver update or GPU reset does not lose the session.
 - F3.2 Hardware-decoded video is shown with no copy (NV12; 10-bit later).
 - F3.3 A GPU reset or device loss is survived (with F7.1).
 - F3.4 Hybrid laptops render on the right GPU (Later).
-- Today: NVIDIA only; AMD and Intel untested (risk 7); T04, T05; tiled,
+- Today: NVIDIA only; AMD and Intel untested (risk 7) and skipped for now
+  (owner, December 13); T04, T05; tiled,
   disjoint and higher-bit-depth multi-plane layouts unsupported.
 
 **F4 Displays.** Each monitor at its best mode, scaled for its density,
