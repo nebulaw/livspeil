@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Work budgets per frame for every [`Scenario`]
-//! (`specs/livspeil-ui-frame-pipeline.md`, section 5). Counts, not times, so
+//! (`specs/ui-frame-pipeline.md`, section 5). Counts, not times, so
 //! they are the same on every machine. Lower a budget when a change earns
 //! it; raise one only with a reason in the commit.
 

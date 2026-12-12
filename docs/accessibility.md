@@ -222,7 +222,7 @@ On Linux the AccessKit adapter (`accesskit_unix`) talks AT-SPI over D-Bus throug
 AccessKit crates are on their current releases (`accesskit` 0.25,
 `accesskit_winit` 0.34, `accesskit_unix` 0.24), which use `zbus` 5.19.
 `cargo deny check` passes with three "unmaintained" advisories for `zbus`'s
-old helper crates ignored (see `known-issues.md`).
+old helper crates ignored (see `upstream-issues.md`).
 `livspeil-ui-host-winit` exposes the stack as the default-on feature `atspi`.
 Build with `default-features = false, features = ["widgets"]` to leave out zbus,
 atspi and async-io entirely (the Linux window then has no screen-reader support).

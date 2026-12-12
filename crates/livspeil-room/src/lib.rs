@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Document model, KDL serialization and migrations (milestone M0.4; see
-//! `specs/livspeil-kernel-spec-v0.md`, section 10).
+//! `specs/kernel.md`, section 10).
 //!
 //! A document is a directory package `Name.room/` holding `room.kdl`,
 //! optionally `assets/` with `assets.lock` (see the [`assets`] module:

@@ -3,7 +3,7 @@
 
 //! Networks, nodes, links, type checking and the cook scheduler.
 //!
-//! Milestone M0.2; see `specs/livspeil-kernel-spec-v0.md`, sections 3 to 5.
+//! Milestone M0.2; see `specs/kernel.md`, sections 3 to 5.
 //!
 //! - [`Graph`] holds nodes and links and enforces the structural rules at
 //!   edit time: known node types, unique names, type-checked links, one link

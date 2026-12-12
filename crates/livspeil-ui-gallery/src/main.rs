@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! `cargo run -p livspeil-ui-gallery [page] [--hud] [--present-mode=MODE]`:
-//! the component gallery in a window (see `README.md`, "Try the gallery").
+//! the component gallery in a window (see `docs/usage.md`, "Try the gallery").
 //! `--gpu-info` prints the GPU stack and the chosen blur path instead (see
 //! `docs/ui-host.md`).
 //!

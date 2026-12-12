@@ -1,7 +1,7 @@
 # Kernel benchmarks
 
 Measurements of the Phase 0 headless kernel against the performance
-hypotheses in `specs/livspeil-kernel-spec-v0.md`, section 5:
+hypotheses in `specs/kernel.md`, section 5:
 
 > change one parameter in a 10,000-node graph and mark the affected subgraph
 > dirty in < 0.2 ms; cook 10,000 trivial nodes in < 5 ms single-threaded.
@@ -426,7 +426,7 @@ holds the graphics report, the run summary and a CSV line per frame
 
 ## Compact instances and curves (frame pipeline P1)
 
-Stage P1 of `specs/livspeil-ui-frame-pipeline.md`: one record format per
+Stage P1 of `specs/ui-frame-pipeline.md`: one record format per
 primitive family (section 4.5) instead of one 320-byte instance, and a wire
 as one curve instead of many rotated quads. Measured 2026-11-27, before
 (commit `4793319`) and after back to back, release profile.
@@ -497,7 +497,7 @@ costs far more.
 2026-11-28, release build, RTX 5070 Ti, driver 620.73.04, Hyprland, 144 Hz,
 Vulkan, FIFO, 1600x1000 at scale 1, gallery scenarios, 7 s each, medians
 without the first 30 frames. One run per scenario. "Before" is the P0 table of
-`specs/livspeil-ui-frame-pipeline.md` section 2, taken a day earlier; "after"
+`specs/ui-frame-pipeline.md` section 2, taken a day earlier; "after"
 is P1 and P2 together. P1 alone was not measured on screen. CPU = build +
 paint + encode.
 

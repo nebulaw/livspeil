@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Live Mode as an app (`specs/livspeil-desk-spec-v0.md`): the model of
+//! Live Mode as an app (`specs/desk.md`): the model of
 //! `livspeil-desk` shown over a black backdrop, with its window frames,
 //! keys, motion and rules.
 //!

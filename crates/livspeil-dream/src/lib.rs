@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The Dream Mode app (`specs/livspeil-dream-spec-v0.md`), first slice:
+//! The Dream Mode app (`specs/dream.md`), first slice:
 //! build or open a room, edit its graph and watch it run.
 //!
 //! - [`session`]: the open room, its graph, edits, files and frame clock.

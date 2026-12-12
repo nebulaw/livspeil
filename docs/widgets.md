@@ -97,7 +97,7 @@ left-to-right gradient (used by the tab fades).
 ## Layers: moving without rendering
 
 Positions that change every frame (pan, zoom, scroll) are compositor
-properties, not element attributes (`specs/livspeil-ui-frame-pipeline.md`,
+properties, not element attributes (`specs/ui-frame-pipeline.md`,
 4.1). A view owns a `Layer` and attaches it to an element:
 
 ```rust

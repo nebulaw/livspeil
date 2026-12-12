@@ -10,7 +10,7 @@ Linux only): it speaks to apps, owns their buffers, and in session mode
 owns the monitor and input devices. This spec is how it is built: the
 protocols and modes, how a window's surfaces become one frame, how app
 pictures reach Live, and the session screen. The desk spec
-([`livspeil-desk-spec-v0.md`](livspeil-desk-spec-v0.md)) is what Live and
+([`desk.md`](desk.md)) is what Live and
 the Desk do with them; open work is on the [board](../docs/board.md).
 
 Merged on 2026-12-12 from five documents written between December 4 and 9

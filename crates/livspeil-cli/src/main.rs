@@ -122,7 +122,7 @@ COOK OPTIONS:
 
 DIFF OPTIONS:
     --format text|jsonl     One line per change (default) or one JSON
-                            object per change (schema in the README)
+                            object per change (schema in docs/usage.md)
     --meta                  Also report editor positions (meta), which are
                             hidden by default
 

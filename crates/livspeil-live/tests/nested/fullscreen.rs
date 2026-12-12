@@ -3,7 +3,7 @@
 
 //! Apps that start fullscreen or toggle it, X11 (through the Floor's own
 //! XWayland) and Wayland, and the focus an X11 app takes as it opens
-//! (A34). Case ids are those of `docs/desk-test-plan.md`, sections N
+//! (A34). Case ids are those of `docs/test-plan.md`, sections N
 //! and X.
 
 use x11rb::connection::Connection as _;

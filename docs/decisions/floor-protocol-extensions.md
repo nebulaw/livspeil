@@ -19,7 +19,7 @@ detached-popup bridge, but remains disabled by default until protocol and
 real-IME acceptance. DnD icons now have a detached Floor/Live bridge with
 real protocol lifecycle fixtures; toolkit and physical acceptance remain open.
 The current advertised-global matrix remains the source of truth in
-[`specs/livspeil-floor-spec-v0.md` (part 1)](../../specs/livspeil-floor-spec-v0.md).
+[`specs/floor.md` (part 1)](../../specs/floor.md).
 
 ## Invariants
 

@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 The owner's taste, as rules with their reasons. Read this before building or
 changing UI. Numbered decisions (D...) are in
-`docs/livspeil-vision-and-decisions.md`; this file holds what applies across
+`docs/decisions/README.md`; this file holds what applies across
 components.
 
 ## Color
@@ -34,7 +34,7 @@ components.
   the motion jumps to the new state, or retargets from where it is seen.
   Nothing is queued behind an animation in progress.** Which of the two
   (jump, or continue from the current position) is one setting for all
-  motion, "Motion Jump", planned in `specs/livspeil-desk-spec-v0.md`
+  motion, "Motion Jump", planned in `specs/desk.md`
   ("Later"); until it exists, a workspace switch during a slide jumps.
   Why: fast input is a power-user tool; animations must adapt to the keys,
   not hold them up.

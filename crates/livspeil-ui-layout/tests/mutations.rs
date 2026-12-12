@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Tree mutations between layout passes: regression tests for Taffy 0.16's
-//! stale hoisted-children lists (see `docs/known-issues.md`) and a
+//! stale hoisted-children lists (see `docs/upstream-issues.md`) and a
 //! randomized test comparing incremental relayout with a from-scratch one.
 
 use livspeil_ui_layout::style::{Dimension, Display, LengthPercentageAuto, Position};

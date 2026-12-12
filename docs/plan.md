@@ -3,13 +3,13 @@ SPDX-FileCopyrightText: 2026 Livspeil contributors
 SPDX-License-Identifier: CC-BY-4.0
 -->
 
-# Livspeil: vision, decisions and the plan (hub)
+# Livspeil: vision and plan (the hub)
 
 Status: living doc. Rev 22 (2026-12-12). This file is the source of truth
-for where Livspeil is going (the thesis), what was decided (the decisions)
-and how we get there (the plan: two tracks, their areas and deliverables,
-and the order). Open work against the plan, with its evidence, is on the
-[board](board.md).
+for where Livspeil is going (the thesis) and how we get there (the plan:
+two tracks, their areas and deliverables, and the order). The numbered
+decisions are in [`decisions/README.md`](decisions/README.md); open work
+against the plan, with its evidence, is on the [board](board.md).
 
 ## Where things are
 
@@ -18,13 +18,60 @@ document (`CLAUDE.md`, "Working together").
 
 | Kind | Where |
 |---|---|
-| Vision, decisions, the plan, risks, open questions | this hub |
+| Vision, the plan, architecture, risks, open questions | this hub |
+| Numbered decisions (D1 onwards) and their records | [`docs/decisions/`](decisions/README.md) |
 | Open work by plan area, evidence, seat checks waiting, done log | [`docs/board.md`](board.md) |
 | How each component is built | `specs/` (index in [`specs/README.md`](../specs/README.md)) |
-| Test ids and what each test proves | [`docs/desk-test-plan.md`](desk-test-plan.md) (the desktop); `*.node.toml` (nodes) |
-| References | `README.md` (commands), `docs/nodes.md`, `docs/widgets.md`, `docs/ui-host.md`, `docs/ui-config.md`, `docs/accessibility.md`, `docs/script-protocol.md`, `docs/wasm-nodes.md`, `docs/benchmarks.md`, `docs/known-issues.md` (upstream bugs), `docs/api/` (generated) |
-| Decision records with their evidence | `docs/decisions/` |
-| How we work | `CLAUDE.md`, `CONTRIBUTING.md`, `docs/claude-code-playbook.md`, `DESIGN.md`, `docs/licensing.md`, `docs/free-software-pledge.md` |
+| Test ids and what each test proves | [`docs/test-plan.md`](test-plan.md) (the desktop); `*.node.toml` (nodes) |
+| References | `README.md` (start here), `docs/usage.md` (commands and how-tos), `docs/nodes.md`, `docs/widgets.md`, `docs/ui-host.md`, `docs/ui-config.md`, `docs/accessibility.md`, `docs/script-protocol.md`, `docs/wasm-nodes.md`, `docs/benchmarks.md`, `docs/upstream-issues.md`, `docs/api/` (generated) |
+| How we work | `CLAUDE.md` (the owner and the agents), `CONTRIBUTING.md` (setup, checks, contributing), `DESIGN.md` (design rules), `docs/licensing.md` (licenses and the pledge) |
+
+### Ids
+
+Each kind of id has its own shape, so an id names one thing:
+
+| Shape | Kind | Where |
+|---|---|---|
+| D96 | A decision | `docs/decisions/README.md` |
+| F2, L3 | An area of the plan (Foundation, Livspeil) | this hub |
+| F2.1 | A deliverable of an area, with its check | this hub |
+| A38 | A board row (open work; the done log keeps closed ones). New rows take the next A number; R, S, T and V rows are from the December 5 audit and keep their ids | `docs/board.md` |
+| U01 | A design-critique row for the UI kit | `docs/board.md` |
+| N118, T65, M42 | A test-plan row; test functions carry it (`n118_...`) | `docs/test-plan.md` |
+| T1, N2, S1 | A slice of the desk spec | `specs/desk.md` |
+| M1.13, DM4 | A milestone of the UI kit or Dream | the specs |
+
+Write the kind with a bare id where two could be read: "row T07", "test
+T07", "slice T1".
+
+### Words
+
+- **Live** (Live Mode): using the desktop; also the `livspeil-live`
+  program that draws it, started with `livspeil wake` (D86). It runs in a
+  window (augmented, D87), inside another desktop (`--nested`) or as the
+  session on the machine (`--session`).
+- **Dream** (Dream Mode): editing the desktop in place (D8); today the
+  `livspeil-dream` app, a 2D editor of a room's graph.
+- **Floor**: the Wayland server, XWayland and, in a session, the owner of
+  the seat (`livspeil-floor`, D89).
+- **Seat**: the screen, input devices and GPU a session owns; "on the
+  seat" means on the owner's real machine.
+- **Desk**: the desktop's headless model: commands, policy, layers,
+  layouts (`livspeil-desk`, D79).
+- **Shell, Desktop, Stage** (D95): the Shell is the screen and holds the
+  Desktop and the System layer (Livspeil's own UI); the Desktop splits the
+  screen into edge slots and the Stage; the Stage holds the Scene and one
+  workspace's layers.
+- **Room**: a document package `Name.room/` (`room.kdl`, assets,
+  `assets.lock`), kept in `~/Livspeil` (D70); the `livspeil-room` crate.
+- **Scene**: what a room shows, made by nodes (D72); the authored desktop.
+- **Node, Charm**: a node is a typed function in a room's graph; a Charm
+  is a graph packaged with an interface, shareable and publishable (D9,
+  D33).
+- **World**: the runtime that shows a scene behind and in front of the
+  windows (L5; not built).
+- **Debug mode**: Live's mode for inspecting any part of the desktop
+  (A28).
 
 ## Thesis
 Livspeil is an Arch-based OS with a creative platform built in. The desktop is whatever the user authors: from a plain, polished, macOS-like setup out of the box up to a procedural 2D/3D world. Two modes: **Live** (use) and **Dream** (edit, in place).
@@ -306,7 +353,7 @@ are written when it starts, the same way as the Foundation's.
 - **L1 The UI kit** (Livspeil UI): built and in daily use. Open: the
   screen-reader pass (F11.1), a real-window check on macOS, the Intel iGPU
   measurement, the frame pipeline's P3 and P5 (D67), design polish late
-  (D66; board C01 to C15).
+  (D66; board U01 to U15).
 - **L2 The desktop**: Live Mode's Desk and Shell (desk spec, desktop
   layers spec, D79 to D85, D95): floating and tiling, frames, workspaces,
   the launcher, the menubar (D20), modes (A27). Open: the launcher's look
@@ -322,7 +369,7 @@ are written when it starts, the same way as the Foundation's.
 - **L5 Scenes and the world**: the authored desktop itself: a back layer
   under the windows and a front layer over them with input holes, window
   tokens (D14), 2D first and 3D later (Bevy set aside by D78;
-  `specs/livspeil-viewport-spec-v0.md` is the design record); tiers T0 to
+  `specs/viewport.md` is the design record); tiers T0 to
   T2 with fallbacks; a crashed world falls back to a static backdrop and
   the Safe scene; the calm governor.
 - **L6 Publishing**: Room packages with their Charms and `assets.lock`,
@@ -348,124 +395,6 @@ once F2 and F6 meet their checks.
 The phases of earlier roadmaps, for old references: P0 is L4 (done), P1 is
 L1, P2 is L3, P3 is the Foundation with L2, P4 is L5, L6 and the tiers, P5
 is The Room, the ISO, the installer and the store.
-
-## Decisions log
-Round 1
-- D1 Audience: everyone; simple UI and presets for newcomers, graphs/scripts/full control for power users (Houdini-grade, approachable).
-- D2 2D and 3D scenes; defaults look like a normal polished desktop.
-- D3 Rust + Smithay core.
-- D4 App windows stay flat; they interact with the world and vice versa.
-- D5 Scripting: Python first, then TypeScript/JS, Lua.
-- D6 No hardware floor imposed.
-- D7 Solo dev with parallel Claude Code agents: thin kernel, small isolated tasks, strong tests, written specs.
-- D8 Dream Mode edits in place.
-- D9 Vocabulary: Charms, Dream Mode, Live Mode.
-- D10 First demo: "Black Room" (minimal black setup, Dream Mode, Affinity-like feel).
-Round 2
-- D11 World runtime base: Bevy (pinned, behind our interface).
-- D12 Own UI toolkit (no Qt/QML, no Bevy UI).
-- D13 Scripts out-of-process (Python/TS/Lua); WASM and native nodes in-process.
-- D14 Dream Mode windows: dim, or collapse to scalable icon rectangles ("window tokens").
-- D15 Visual first; audio deferred (third clock reserved).
-- D16 ~~Dev on macOS~~ superseded by D51; Intel iGPU Linux laptops are the baseline; NVIDIA later.
-- D17 Open source, GNU license.
-Round 3
-- D18 Dream Mode first as a cross-platform app; OS pieces after.
-- D19 Broad hardware compatibility, graceful degradation by tiers.
-- D20 Dark-first; macOS-style titlebar; app menu actions in the system menubar; macOS feel but faster; configurable speeds.
-- D21 GPL-3.0-or-later (DCO part superseded by D42).
-- D22 Inter font; Boxicons (free licensed set) icons.
-- D23 UI toolkit + design system (originally named Livkit; renamed in D34).
-- D24 Flagship showcase: the owner's own room ("The Room").
-Round 4
-- D25 ~~Charm SDK under LGPL~~ superseded by D33.
-- D26 Contributions require a CLA (DCO part superseded by D42).
-- D27 First-party apps in v1: Dream Mode, Settings, Launcher. Everything else reuses existing apps, themed.
-- D28 Motion is configured with exact numeric config files plus profiles. A system-wide settings UI is a future project.
-- D29 CSD (GTK/libadwaita) apps accepted as they are; Floor applies uniform rounded masks, shadows, blur.
-- D30 The Room's contents are deferred; simple placeholder builds are fine for now.
-Round 5
-- D31 Document format: KDL v2 (adopted).
-- D32 Repo is `nebulaw/livspeil` (public) and Claude may modify it.
-Round 6
-- D33 MPL-2.0 for the SDK (`livspeil-node-api`, Python module, interface files) and Livspeil UI; core GPL-3.0-or-later.
-- D34 "Livkit" renamed **Livspeil UI** (crates `livspeil-ui-*`, npm scope `@livspeil/ui`). "Charms" stays.
-- D35 Open source is the key value: Stallman tradition with modern improvements.
-- D36 CLA with an open-source lock; GPLv3 section 7 Charm exception approved in principle.
-Round 7
-- D37 Official store accepts free licenses only.
-- D38 Charm UI in v1 is node graphs only.
-- D39 The owner archives `nebulaw/livtk` personally.
-- D40 M0.2 graph model built next (done).
-Round 8
-- D41 Work is parallelized: agents in separate git worktrees per track; the orchestrating session reviews, test-merges all open branches together, and opens one PR per track.
-- D42 DCO sign-off dropped; the CLA remains the contribution agreement once its text is final.
-Round 9
-- D43 `core.sky.sun_direction` rejects `day_of_year` outside 1..=366.
-- D44 Room files stay `format=1` when syntax is purely additive.
-- D45 `ch()` reads another node's resolved *inputs* (parameters), Houdini-style.
-- D46 Sinks for `livspeil cook`: root `core.output` nodes if any, else nodes without outgoing links.
-Round 10
-- D47 Finish Phase 0 before starting Phase 1 (done, including the deferred items).
-- D48 `out("node/port")` reads computed outputs in expressions (built, PR #19); references are hidden edges; the editor will draw them as dashed wires (`Graph::expression_refs()`).
-Round 11
-- D49 Events use stateful nodes: events change per-cooker runtime state, exposed as value outputs; deterministic tick order; per-tick cap with overflow reporting; state is never saved in room files.
-- D50 Node specs: Rust `NodeSpec` is the source of truth, mirrored by `specs/<id>.node.toml` (generated header + hand-written description and `[[tests]]`), verified by a test, refreshed with `cargo xtask node-specs`.
-Round 12
-- D51 The owner now develops on Linux (moved back from macOS). macOS stays a supported, CI-tested platform; the desktop host must be first-class on Linux (Wayland and X11) as well as macOS.
-- D52 MSRV is Rust 1.95 (raised to 1.97.1 by D73); CI runs latest stable plus an exact-MSRV job. wasmtime stays on the 48.x LTS line.
-- D53 BSL-1.0 is an allowed dependency license in `deny.toml` (needed by arboard's platform crates). Accepted by default; revisit if a policy reason appears.
-- D54 Text stack: Parley 0.13 with skrifa/zeno rasterization; layout on Taffy 0.16 with our own workarounds for two upstream bugs (`docs/known-issues.md`); accessibility via AccessKit 0.25; desktop host on winit 0.30.
-- D55 The repo ships a shared Claude Code setup (`.claude/`: permissions, `implementer` and `reviewer` agents, `/start-round`, `/land-branch`, `/fix-ci`) and `docs/claude-code-playbook.md`, so any Claude Code session reproduces the workflow.
-D56–D64 were recorded outside this repository and still need to be copied
-here. As cited by merged code and docs: D58 Floor window chrome and DMA-BUF,
-and (with D64) the Floor spike; D59 neutral colours; D60 softer shadows and a
-raised selection pill; D61 popups fade without scaling; D62 #FAFAFA light
-surface; D63 blur fallback is never silent; D64 Floor spike.
-
-Answers given in a local session (2026-11-26), numbers not yet assigned:
-- Finish P1 polish before starting P2: the visual design is not there yet.
-- The Floor spike is part of this round, as D64 records (confirmed
-  2026-11-26). This replaces the earlier "not yet" answer from the same day.
-- From 2026-11-26 the project is run from local Claude Code sessions and this
-  document is the only decision log. New decisions start at D65.
-- The hub doc, kernel spec and repository conventions are published in the
-  repository (`docs/`, `specs/`).
-
-Frame pipeline (2026-11-27)
-- D65 Retained frame pipeline (`specs/livspeil-ui-frame-pipeline.md`): frame cost is proportional to what changed. Stages P0–P5, one PR each; damage tracking and blur caching (P5) wait for the Intel iGPU laptop.
-Round 15 (2026-11-28)
-- D66 Experience and features come first. Visual design polish is one of the last stages, after what is needed for the OS's features exists. The colours (D59) stay as they are. This replaces "finish P1 polish before starting P2" from 2026-11-26.
-- D67 Frame pipeline P3 is recorded and postponed; it is looked at again with P5, once the Intel iGPU laptop is measured. Next is the Dream Mode app (`specs/livspeil-dream-spec-v0.md`).
-- D68 When the Floor is built, it has to be good enough to replace Hyprland: the owner will run it instead and keep working from it.
-- D69 The Dream Mode first slice is accepted. Node positions are kernel data edited by commands (undo, journal), not app state. Live values appear in the inspector only; the app is `livspeil-dream`.
-- D70 Rooms are kept in `~/Livspeil` by default (`LIVSPEIL_ROOMS` moves it).
-- D71 The 3D viewport is Bevy (D11) rendering off screen on the UI's GPU device; the app keeps its window and loop (`specs/livspeil-viewport-spec-v0.md`). A spike with a pass mark comes first; the fallback is a renderer of our own on wgpu.
-- D72 Rooms describe their 3D scene with `Scene` values made by nodes.
-- D73 The workspace minimum Rust version rises to 1.97.1 when Bevy comes in.
-- D74 The viewport starts with simple shapes; glTF import comes later.
-- D75 Dream Mode is laid out in panes after Houdini: scene view large, parameters and network stacked on the right, playbar below.
-- D76 The viewport spike passed (viewport spec, section 7.1): the viewport is Bevy. MIT-0 is allowed for dependencies.
-- D77 While the product is in development, work goes straight to `main`: no pull requests, and the `CI` and `Licenses` workflows are disabled on GitHub (they delayed every change). The local checks are the gate. Only the waiting is dropped: the quality bar is unchanged. REUSE is not checked meanwhile (new files still get SPDX headers). This lasts until the owner says to bring it back; see "Before production".
-- D78 Bevy is set aside for now: the work is a 2D editor of the workspace, not 3D rendering. `livspeil-world` and Dream's scene view are removed (last in commit `9cbd384`); Dream keeps the network, parameters and playbar. The `Scene` values and `core.scene.*` nodes stay in the kernel. Live Mode starts as its own app, `livspeil-live`, whose desktop is a black window and nothing else; what comes next is decided step by step by the owner.
-- D79 The desktop (`specs/livspeil-desk-spec-v0.md`) is system code, not a mock: a headless model (`livspeil-desk`) with commands, policy, layers and layouts, shown by `livspeil-live` now and by the Floor later. Clients are adversarial: they own their content and only ask.
-- D80 Floating (macOS-like) by default, Dwindle tiling (Hyprland) as an option, keyboard first. Layers, their order, grids and the Shell's placement and style are authorable; only the trusted band (lock screen, permission prompts, recording indicators) is fixed above everything.
-- D81 Window frames are drawn by the desktop, macOS-like, with two buttons on the right: arrange (click fills or restores, resting the pointer on it opens the arrange menu after 0.7 s; moving restarts the wait and a press cancels it, set by `arrange_menu_delay`) and close.
-- D82 The desktop modifier is Alt (Option on a Mac keyboard) in the app, on macOS and Linux alike, and Super on the Floor. The app runs inside another desktop, which keeps Cmd (macOS) and Super (Linux compositors such as Hyprland) for itself.
-- D83 One workspace by default, as on macOS; the person adds and removes more.
-- D84 Default colours are black or near black and never tinted: surfaces, windows, frames and the desktop use chroma 0 (D59), from pure black up only a few small steps. This rejects the lighter grey ramp proposed in `docs/design-critique.md`, item 1. The accent and the focus ring are neutral too: near white in dark, near black in light. Colour stays only for danger, warning and success, for port types in the node canvas, and for what authors choose.
-- D85 A tile split keeps the direction it was made with (across the longer side of the box it split); closing tiles or resizing the area never turns it. This is Hyprland's `preserve_split` behaviour, not its default. It keeps tiles from being pushed below the smallest window when a neighbour closes. A new tile splits the largest tile with room; when none has room for two tiles of at least 200 by 120, the window is refused and the person is told (spec section on tiling).
-- D86 Live Mode is started with `livspeil wake [OPTIONS]`. The names stay Live (Live Mode, the `livspeil-live` crate and program); only the command says wake. The headless `livspeil` tool hands off to the `livspeil-live` program, so it never links the UI. The modes to come are options of that command: a window (macOS and Linux), `--nested` (a compositor in a window, Linux) and `--session` (the real session, Linux).
-- D87 Augmented is Live as it runs today: a window on macOS or Linux with sample clients in process and Live's own layers. It stays the quick way to design and test the desktop, beside nested and session.
-- D88 One small, isolated crate may use `unsafe`, only for GPU interop the safe APIs cannot do: importing client DMA-BUFs into wgpu and presenting to DRM/KMS. Everything else keeps `unsafe` forbidden. The crate is made when the first of these is built, reviewed on its own, and named in CLAUDE.md's hard rules then.
-- D89 The Floor (`livspeil-floor`, GPL, Linux only) becomes Live's Wayland backend for `--nested` and `--session`: it serves the protocol and hands Live windows, buffers and input; Live stays the desktop (model, Shell, frames, motion) in all three ways. The Floor's own GLES renderer stays as research until Live draws everything.
-- D90 App pictures from shared memory travel as one whole picture per window, lent between the Floor and Live: the Floor reads only the damaged rows with `pread` (never maps a client's memory), Live uploads only that part into a BGRA texture (XRGB drawn opaque) and gives the picture back with "frame done". New sizes are paced by the client's answers (ack and commit, 100 ms at most); focus and states go at once. Clients are told Live's scale (`preferred_buffer_scale`, `wp_fractional_scale_v1` with `wp_viewporter`). GPU clients get DMA-BUF next, through D88's crate. Why and how it compares with Hyprland: `specs/livspeil-floor-spec-v0.md` (part 3).
-- D91 GPU buffers (DMA-BUF) are shown with no copy. `livspeil-gpu-interop` is D88's crate: it lists the Vulkan device's supported RGB layouts and, when the native feature is present, linear non-disjoint NV12 with each format/modifier's maximum dimensions and explicit plane counts. RGB imports use wgpu-hal; NV12 uses the crate's isolated explicit Vulkan multi-plane binding and is sampled through luma/chroma views, while retained or cropped NV12 content is converted into compositor-owned RGBA storage. The Floor offers `linux-dmabuf-v1` with exactly those layouts and Live's render node once Live's device exists, and `--spawn` clients start after that. The internal capability carries the per-layout plane count and limits into both nested admission and session target selection, so a layout that fits by name but not by size or plane shape is rejected before ownership. Tiled, disjoint, higher-bit-depth, auxiliary and transformed layouts remain fail-closed until they have equivalent import paths. A commit waits for the client's GPU (implicit sync); a buffer goes back to its client only when nothing shows it and the GPU work that read it is done. Explicit sync (`linux-drm-syncobj-v1`) comes next if implicit sync proves unreliable on NVIDIA.
-- D92 Explicit sync (`linux-drm-syncobj-v1`) is offered by the Floor once Live has said what its GPU imports, if Live's render node supports syncobj eventfd (otherwise clients keep implicit sync). A commit with an acquire point waits until that point is signalled, instead of waiting on the buffer's implicit fence. Release points are kept with the buffer and signalled by the Floor from the CPU when Live gives the buffer back, which Live does only after its GPU work that read the buffer is done; they are also signalled when the client destroys the buffer, on purpose: once it is destroyed no commit can name it, and storage the client changes after an early destroy shows contents the protocol leaves undefined anyway. Exporting Live's own GPU fence into the release point, so the client can queue work without that wait, is later.
-- D93 Live runs from local releases, never from the development tree, and updates only when the owner confirms, like macOS. `make release` builds a release and installs it into `~/.local/share/livspeil/releases/<id>/` (id: date and short commit) with a manifest (commit, date, and the changes since the previous release, from git); `~/.local/bin/livspeil` runs the current release. A running Live notices a newer installed release and offers it, with its changes: restart now (open apps close, so it says so) or at the next start. The previous releases stay, so going back is one command. Nothing leaves the machine.
-- D94 The seat's screen (2026-12-05): the scale is automatic, from the monitor's density (pixels per inch over 110, to the nearest quarter, from 1 to 3; 1 when the monitor does not say its size), overridable with `scale` in `~/.config/livspeil/desk/seat.toml` or `--scale`. Variable refresh is on only while a fullscreen window is shown (games), off on the desktop. `vrr = "off"` in `seat.toml` turns it off altogether (2026-12-05, with the pointing devices' settings: natural scrolling, acceleration, speed, scroll speed, tapping). Several monitors wait until a second one can be plugged in here, so they are tried for real. In order: scale, a hardware cursor plane (direct scanout needs it), damage (redraw only what changed), direct scanout of a fullscreen app's buffer, VRR. Amended 2026-12-12 (A38, the owner's choice): variable refresh on for any fullscreen window made still content flicker (feh switching images; the panel idles at its lowest rate, then jumps). It is now on only while the fullscreen window draws steadily (no gap over 70 ms for a second: games and video, X11 games included) and off again after half a second without a frame; `vrr = "auto"` is this and the default, `"fullscreen"` keeps the first rule, `"off"` stays. A Wayland app that says it is a game or a video (`wp_content_type_v1`) turns it on with its first fullscreen frame, one that says photo never does (A38 slice 2b; X11 apps cannot say, and are judged by their frames).
-- D95 The desktop's structure (2026-12-11, `specs/livspeil-desktop-layers-spec-v0.md`): the Shell (the screen) holds the Desktop and the System layer (Livspeil's own UI: launcher, toasts, its menus, the cursor; never scaled or moved by a mode). The Desktop splits the screen into four slots (top, right, bottom, left; each an edge, an animated extent and content from a claimant) and the Stage, the window-manager layer stack, which gets what the slots leave. The Stage holds the Scene (by default the Desktop's one Scene, kept across workspaces; a workspace may have its own, shown in its place while that workspace is) and shows one workspace at a time over it; a workspace is a whole layer stack (Below, Windows, Fullscreen, Above, Popups, Overlay) in the Stage's one coordinate space and size, and switching workspaces swaps the stack; surfaces that must not change with the workspace (layer-shell bars, client notifications) are pinned in every stack and stay still during the slide. Client popups are a Stage layer, constrained to the Stage, not clipped to their window (settles A15). A mode (Live, Debug, later Dream) is a configuration, not a layer: the slots it claims and how the Stage fits. The Stage fits by scale for transient claims (modes: no client is reconfigured) and by resize for persistent ones (docked bars: windows re-tile), both through the one Stage rectangle. The Debug mode is a canvas (December 12): its panels dock around it, sized by the person, and the Stage is a frame on it, zoomed and panned freely, whose size may be an emulated screen while the mode is open (board, A29). Open in the spec: where the workspace strip is drawn, docked bars in v0.
-- D96 Logs are JSON lines (2026-12-12, owner): every line of a session's log is one JSON object of one schema (`ts` RFC 3339 UTC, `level` lowercase, `source` one of live, floor, app, stderr, `target`, `msg`, the event's own `fields`), written by one writer that owns the file; nothing writes raw bytes into it. Apps' output and stray stderr reach it through pipes and are wrapped as records. One crate, `livspeil-log`, gives every binary the same setup (the file, a readable console view, the Debug mode's ring, panics as records) and a viewer; the files read directly in Loki (`| json`) and jq. Plan: the stabilization board, A30.
 
 ## Architecture as built
 
@@ -519,7 +448,7 @@ All `crates/livspeil-ui-*` are MPL-2.0 and testable headlessly (CPU reference ra
 - Round 14 (#47, merged locally): frame HUD (F3) and frame log (F4), present-mode overrides, NodeCanvas CPU trims. The stutter cause is not yet identified and the 1 ms target is not met.
 - Floor spike (#46, merged locally): `crates/livspeil-floor` (GPL, Linux only), nested compositor and untested TTY skeleton; renderer recommendation in `docs/decisions/floor-renderer.md`.
 - M1.12: Boxicons free set in `livspeil-ui-icons`, icons in `IconButton` and menus. Since A29 slice 7 the single source is the whole Boxicons core set (npm `@boxicons/core` 3.0.0, MIT) in `assets/icons/boxicons-core/`; the 49 icons of the website's 3.0.8 set (CC BY 4.0) were replaced.
-- M1.13: tab overflow affordance, wrapped text measured at its real height, narrow and short gallery windows; ranked critique on the board (C01 to C15).
+- M1.13: tab overflow affordance, wrapped text measured at its real height, narrow and short gallery windows; ranked critique on the board (U01 to U15).
 - M1.14: text no longer trails the box it moves with (layout rounds each out-of-flow box in its own frame; text runs snap once).
 - First real-window check by the owner (2026-11-26, Hyprland on Wayland, NVIDIA RTX 5070 Ti): everything works; the design needs more work.
 - The stutter seen in that round came from the setup (a software adapter after a driver upgrade without a reboot; a debug build with Vulkan validation), and the real cost was rebuilding and re-uploading everything visible. Retained frame pipeline (D65):
@@ -534,7 +463,7 @@ All `crates/livspeil-ui-*` are MPL-2.0 and testable headlessly (CPU reference ra
 What D77 switched off, to be turned on again before going to production:
 
 1. `gh workflow enable CI -R nebulaw/livspeil` and `gh workflow enable Licenses -R nebulaw/livspeil`, then push and fix what they find. Until then nothing checks macOS, the minimum Rust version (1.97.1), the latest stable Rust, REUSE headers (`reuse` is not installed on the owner's machine) or `cargo deny` on a clean machine.
-2. Return to one pull request per change, merged by the owner (`docs/claude-code-playbook.md`).
+2. Return to one pull request per change, merged by the owner (`CLAUDE.md`, "How work is organised").
 3. Consider branch protection on `main` requiring those checks.
 
 The `CLA` workflow stayed on.
@@ -570,4 +499,4 @@ The `CLA` workflow stayed on.
 
 Round 15's first question (what the Floor must do before it can replace Hyprland, D68) is answered by Track F.
 
-Deferred by D66: the design critique (board, C01 to C15), the dark surface ramp, and the missing cross, trash, plus and lock icons.
+Deferred by D66: the design critique (board, U01 to U15), the dark surface ramp, and the missing cross, trash, plus and lock icons.

@@ -5,7 +5,7 @@
 //! Nested Live with real Wayland clients, headless: the Floor's server on
 //! its thread, real clients over socket pairs, and Live's desktop and
 //! views in a test host (no window, no GPU). Case ids are those of
-//! `docs/desk-test-plan.md`, section N.
+//! `docs/test-plan.md`, section N.
 
 use std::time::{Duration, Instant};
 use std::{

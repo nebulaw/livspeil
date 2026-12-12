@@ -12,17 +12,47 @@ Your contribution is licensed under the license of the part you modify: GPL-3.0-
 
 ## 3. AI-assisted contributions
 
-Using AI tools is welcome. You remain responsible: you must understand and have reviewed what you submit, and by submitting you confirm you have the right to submit it under the project's licenses. Say so in the pull request when a substantial part was generated. Tool-added `Co-Authored-By` trailers are kept for transparency. The repository ships a Claude Code setup (`.claude/`: shared permissions, `implementer` and `reviewer` agents, `/start-round`, `/land-branch` and `/fix-ci`); how it is used is in [docs/claude-code-playbook.md](docs/claude-code-playbook.md).
+Using AI tools is welcome. You remain responsible: you must understand and have reviewed what you submit, and by submitting you confirm you have the right to submit it under the project's licenses. Say so in the pull request when a substantial part was generated. Tool-added `Co-Authored-By` trailers are kept for transparency. The repository ships a Claude Code setup, and the project itself is built with it:
 
-## 4. Workflow
+| Path | What |
+|---|---|
+| `CLAUDE.md` | The rules every session and agent reads first, and how the owner and the agents work together |
+| `.claude/settings.json` | Shared permissions: cargo, read-only git and `gh`, and file edits run without asking; pushing, `gh api` writes, deleting files and destructive git always ask. Personal extras go in `.claude/settings.local.json` (ignored by git) |
+| `.claude/agents/implementer.md` | A subagent that builds one scoped change in its own worktree and commits, never pushes |
+| `.claude/agents/reviewer.md` | A read-only subagent that reviews a finished branch against its spec |
+| `.claude/skills/` | `/start-round`, `/land-branch`, `/fix-ci` |
+
+The roles: the **owner** decides product direction, open questions, licenses and what lands. The **lead session** (the Claude the owner talks to) places work in the plan, writes briefs, reviews, looks at real output, keeps the documents true and lands the work. **Implementer agents** each own one scoped change in one worktree. The **reviewer** reads high-stakes work cold, so the work does not grade itself. Start the lead from the main checkout (`cd livspeil && claude`) so it reads `.claude/settings.json`, `CLAUDE.md` and the skills.
+
+## 4. Development setup
+
+On Arch Linux:
+
+```sh
+sudo pacman -S --needed base-devel git github-cli rustup python \
+    fontconfig vulkan-icd-loader vulkan-tools reuse libxkbcommon
+# plus the Vulkan driver for your GPU: vulkan-radeon, vulkan-intel or nvidia-utils
+rustup default stable            # rust-toolchain.toml pins the channel
+cargo install cargo-deny --locked
+make check                       # the gate (section 7)
+```
+
+Disk: every git worktree has its own `target/` (several GB for the UI
+crates); keep about 30 GB free when three agents run at once. Exporting
+`CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0` roughly halves it. Cargo
+never removes a compiled unit whose hash went stale, so `cargo xtask check`
+first sweeps units no build has written for 3 days (`cargo xtask sweep
+[--days N]` by hand).
+
+## 5. Workflow
 
 1. Open an issue or discussion for anything non-trivial.
 2. Branch from `main`; keep pull requests small and focused (one node, one feature).
-3. Run `cargo xtask check` locally.
+3. Run `make check` locally.
 4. New nodes need a spec file, an implementation and a golden test (see [Adding a node](#adding-a-node)).
 5. Golden file changes are reviewed by hand; never accept them blindly.
 
-## 5. Repository layout
+## 6. Repository layout
 
 ```
 crates/        kernel (livspeil-*), SDK (livspeil-node-api), UI kit (livspeil-ui-*),
@@ -38,7 +68,42 @@ xtask/         cargo xtask check | api | node-specs | shot
 .claude/       Claude Code setup: permissions, agents, skills
 ```
 
-## 6. Checks
+The crates (each one's public API is indexed in [`docs/api/`](docs/api/README.md)):
+
+| Path | What |
+|---|---|
+| `crates/livspeil-node-api` | Public node/Charm API surface (MPL-2.0) |
+| `crates/livspeil-graph` | Networks, type checking, cook scheduler (M0.2) |
+| `crates/livspeil-params` | Parameters, animation, expressions (expression language done; parameters next, M0.5) |
+| `crates/livspeil-room` | The room document: KDL v2 `room.kdl` format, canonical form, migrations, `assets.lock` (M0.4) |
+| `crates/livspeil-cmd` | Command bus, undo/redo, journal (M0.3) |
+| `crates/livspeil-nodes-core` | Core nodes: math, logic, vector, time, sky, color, text (M0.6), subnet and output nodes (M0.7), tables, ramps and fs (M0.8), events (M0.10) |
+| `crates/livspeil-testkit` | Golden-file harness |
+| `crates/livspeil-script` | Script worker host: out-of-process scripts, capabilities, limits (M0.14) |
+| `crates/livspeil-wasm-host` | Sandboxed WebAssembly node packages (third-party Charms in process) |
+| `crates/livspeil-cli` | `livspeil` headless command line (`validate`, `fmt`, `cook`, `diff`, `assets`, `run`) |
+| `crates/livspeil-floor` | The Floor, Livspeil's Wayland compositor (Smithay), Linux only: the protocol-only server behind `livspeil wake --nested` (`server`), and the spike with a nested build and a bare-metal skeleton; see `docs/decisions/floor-renderer.md` (GPL-3.0-or-later) |
+| `crates/livspeil-ui-core` | UI core: models, views, element diffing, input and focus, animation driver, frame loop, paint list (MPL-2.0, like every UI crate) |
+| `crates/livspeil-ui-layout` | Geometry, Taffy flex/grid/block layout over a retained tree, dock and infinite-canvas layouts |
+| `crates/livspeil-ui-theme` | Design tokens, materials, motion profiles, theme/motion config loading and hot reload |
+| `crates/livspeil-ui-render` | Display list, wgpu renderer (quads, materials with backdrop blur, glyphs) and CPU reference rasterizer |
+| `crates/livspeil-ui-text` | Text shaping, layout, editing model and glyph atlas (on Parley) |
+| `crates/livspeil-ui-icons` | The embedded Boxicons set and its coverage rasterizer (MPL-2.0 code; the icons are CC BY 4.0) |
+| `crates/livspeil-ui-paint` | Paint bridge: core scenes to display lists, cached text shaping and glyph atlas uploads |
+| `crates/livspeil-ui-widgets` | Widgets: buttons, toggles, check boxes, radios, segmented control, slider, number and text fields, select, tooltip |
+| `crates/livspeil-ui-a11y` | Accessibility: incremental AccessKit trees from the UI core and action routing |
+| `crates/livspeil-ui-shot` | Headless screenshots of UI scenes and the golden-image diff harness |
+| `crates/livspeil-ui-host-winit` | Desktop host: winit window, wgpu surface and `PaintRenderer`, frame pacing, input, IME, cursors, clipboard and AccessKit (macOS first) |
+| `crates/livspeil-dream` | Dream Mode app, first slice: build or open a room, edit its graph and watch it run |
+| `crates/livspeil-desk` | The desktop as a headless model: layers, clients, surfaces, focus, commands and policy (`specs/desk.md`) |
+| `crates/livspeil-live` | Live Mode: the desktop, in a window, nested or as the session (D86) |
+| `crates/livspeil-gpu-interop` | GPU interop the safe APIs cannot do: DMA-BUF import, render targets, explicit sync; the one crate allowed `unsafe` (D88) |
+| `crates/livspeil-inspect` | What each part of Livspeil reports about itself to the Debug mode (A28) |
+| `crates/livspeil-release` | Local releases and updates (D93) |
+| `crates/livspeil-ui-gallery` | Component gallery: every widget, material, the type scale and motion settings, live (app and headless pages) |
+| `sdk/python` | Python SDK for scripts (MPL-2.0, standard library only) |
+
+## 7. Checks
 
 Until production (D77) the local checks are the gate: `make check` runs
 `cargo xtask check` (fmt, clippy, tests, and `cargo deny` and `reuse lint`
@@ -49,7 +114,7 @@ then; the hub's "Before production" says how they come back. Golden images
 render on the CPU reference rasterizer, so they match across machines; GPU
 and CPU renders are compared within a tolerance, serialized.
 
-## 7. Development machines
+## 8. Development machines
 
 The owner develops on Arch Linux (D51) with an NVIDIA RTX 5070 Ti; an
 Intel-iGPU laptop is the low-end baseline and a VM the install target.

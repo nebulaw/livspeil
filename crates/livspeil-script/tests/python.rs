@@ -414,7 +414,7 @@ s.log("%.6f" % r["/sun"]["elevation"])
         return;
     };
     result.unwrap();
-    // Same values as `livspeil cook` (README: frames 0 and 300).
+    // Same values as `livspeil cook` (docs/usage.md: frames 0 and 300).
     assert_eq!(
         messages(&session, LogLevel::Info),
         ["15.350625", "Color 0.876543", "15.350625"]

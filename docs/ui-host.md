@@ -13,7 +13,7 @@ backs the gallery and the Dream Mode app (UI spec, section 11).
 ## Running the gallery and the example
 
 The component gallery (`crates/livspeil-ui-gallery`) is the fully wired
-host app: `cargo run -p livspeil-ui-gallery` (see `README.md`, "Try the
+host app: `cargo run -p livspeil-ui-gallery` (see `docs/usage.md`, "Try the
 gallery").
 
 ```sh
@@ -26,7 +26,7 @@ and Slider on a Frost card over two colored shapes. It renders through
 Metal, through the library's `PaintRenderer`. On Linux it opens a
 decorated Wayland or X11 window and renders through Vulkan (OpenGL ES
 when no Vulkan driver is installed); packages and backend selection are
-in `README.md`, "On Linux".
+in `docs/usage.md`, "On Linux".
 
 Things to try: hover and click the button (the cursor becomes a pointing
 hand), click the toggle, drag the slider (east-west resize cursor), press
@@ -300,7 +300,7 @@ translator drops raw motion, so apps that never grab see nothing new. When
 the window loses the focus the translator emits `GrabEvent::Ended` first
 (before the key and button releases), the app's request goes back to
 `Free`, and the host releases the real pointer. Not verified in a real
-window yet (owner rows M46 and M47 of `docs/desk-test-plan.md`).
+window yet (owner rows M46 and M47 of `docs/test-plan.md`).
 
 ## Cursor and clipboard
 

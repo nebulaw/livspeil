@@ -4,7 +4,7 @@
 //! The release offer (D93, spec slice R1): Live run from an installed
 //! release offers a newer one in a sticky toast. Headless, with a release
 //! store in a temporary folder (never the owner's). Case ids are those of
-//! `docs/desk-test-plan.md`, section R.
+//! `docs/test-plan.md`, section R.
 
 use std::cell::{Cell, RefCell};
 use std::fs;

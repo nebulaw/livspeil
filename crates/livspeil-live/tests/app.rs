@@ -3,7 +3,7 @@
 
 //! Live Mode driven through its window, headless: pointer, keys, menus,
 //! motion and clients that fail (plan section J). Case ids are those of
-//! `docs/desk-test-plan.md`.
+//! `docs/test-plan.md`.
 
 use std::time::Duration;
 

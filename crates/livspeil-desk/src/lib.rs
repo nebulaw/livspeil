@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The Livspeil desktop as a headless model (`specs/livspeil-desk-spec-v0.md`).
+//! The Livspeil desktop as a headless model (`specs/desk.md`).
 //!
 //! The same model runs in `livspeil-live`, which shows it in a window, and
 //! later in the Floor, which shows it on outputs. It knows no UI, window

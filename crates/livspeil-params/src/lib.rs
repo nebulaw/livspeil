@@ -12,7 +12,7 @@
 //!
 //! How a graph input picks its value (link, expression, animation channel,
 //! static value, default) lives in `livspeil-graph`. See
-//! `specs/livspeil-kernel-spec-v0.md`, section 6.
+//! `specs/kernel.md`, section 6.
 //!
 //! Cargo feature `serde` (off by default) derives `Serialize` and
 //! `Deserialize` for the animation types; deserialized channels are

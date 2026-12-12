@@ -22,7 +22,7 @@
 //! and that list goes stale when a positioned box loses its last child (it
 //! is then laid out as a leaf, which never rewrites the list) or is hidden.
 //! Removing such a child made the next layout panic with "invalid SlotMap
-//! key"; see `docs/known-issues.md`. Our pass walks the real children and
+//! key"; see `docs/upstream-issues.md`. Our pass walks the real children and
 //! only uses the hoisted lists of live ancestors to find a box's containing
 //! block, so stale entries are never dereferenced. Edges snap to device
 //! pixels ([`LayoutTree::set_pixel_scale`]): whole logical pixels at 1x,
