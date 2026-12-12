@@ -13,7 +13,7 @@ pictures reach Live, and the session screen. The desk spec
 ([`desk.md`](desk.md)) is what Live and
 the Desk do with them; open work is on the [board](../docs/board.md).
 
-Merged on 2026-12-12 from five documents written between December 4 and 9
+Parts 1 to 5 were merged on 2026-12-12 from five documents written between December 4 and 9
 (`desktop-protocols`, `wayland-surface-tree`, `app-pictures`,
 `floor-tty-plan`, `floor-spike-checklist`); each part keeps its text as
 written then, and its status notes are as of that date.
@@ -25,6 +25,7 @@ Parts:
 3. [App pictures](#part-3-app-pictures): How an app's pixels travel from its memory to Live (D90 to D92), compared with Hyprland.
 4. [The session screen](#part-4-the-session-screen): Live on bare metal: who owns the monitor, the first seat run, the way back to the console.
 5. [Owner checklist: the Floor on real hardware](#part-5-owner-checklist-the-floor-on-real-hardware): The checklist the owner ran for the Floor spike (nested and TTY builds); kept for rerunning on a new machine or driver.
+6. [Presentation, the frame clock (F2)](#part-6-presentation-the-frame-clock-f2): How an app's frame reaches the screen and when the app may draw again; the F2 architecture review and its design (proposed).
 
 ## Part 1: Protocols and modes
 
@@ -876,3 +877,142 @@ Title text and button glyphs, window resize/maximise, layer-shell,
 XWayland, fractional scaling, hardware cursor, multi-monitor and hotplug,
 damage tracking (every frame redraws everything). See "Known gaps" in the
 decision doc.
+
+## Part 6: Presentation, the frame clock (F2)
+
+Status: **proposed 2026-12-12, for the owner's review.** The architecture
+review of the plan's F2 (rendering and frame pacing): how an app's frame
+reaches the screen and how the app learns it may draw the next, what that
+design cannot deliver, and the design that delivers F2.1 to F2.5 by
+construction. It is the contract the Floor and Live both follow, in the
+nested and the session modes. Slices and tests: the board's F2 plan.
+
+### 6.1 How a frame travels today
+
+As built at `a3c695e`:
+
+1. **The app commits** a buffer, or only a frame callback request.
+   `commit_window_root` (`server/state/compositor.rs:340`) marks the window
+   pending in both cases; `emit_surface_frame`
+   (`server/state/frames.rs:238`) sends `FromFloor::Frame` with a new
+   generation and files the commit's frame callbacks under it
+   (`frames.rs:300`). A callback-only commit sends a frame whose root is
+   `Keep`. While Live holds 16 of a client's buffers the frame waits
+   (`frames.rs:248`, `MAX_HELD`).
+2. **Live stores it** (`Nested::frame`, `nested.rs:592`): one frame waits
+   per window; a newer one sends the waiting one back at once
+   (`Store::set_frame`, `pictures/store.rs:269`), which answers its
+   callbacks although it was never shown. Then `app.request_frame()`.
+3. **The session host draws only when four things hold**
+   (`Pacing::may_draw`, `session_host/mod.rs:538`): the UI wants a frame,
+   one of Live's screen buffers is free, no flip is in flight, no rest is
+   due. A draw runs the whole UI frame (`app.draw_frame`) before anything
+   else (`mod.rs:913`).
+4. **Direct scanout** (`scan_out_directly`, `mod.rs:985`):
+   `Pictures::scanout` (`pictures/mod.rs:608`) takes the window's newest
+   buffer and returns its frame to the Floor at once, before the flip;
+   the Floor answers the callbacks then (`frames.rs:538`). A frame without
+   a new buffer cannot be scanned out, so the host composes a whole frame
+   instead (`mod.rs:1021`).
+5. **Composition** (`draw_damage`): the frame goes back once Live's GPU
+   work is done; a window drawn with no frame waiting gets
+   `ToFloor::Repainted` (`pictures/source.rs:382`), which answers the
+   callbacks committed without content (`frames.rs:12`).
+6. **The Floor flips.** `Shown` ends the flight (`Pacing`); `Free` lets
+   the replaced client buffer go back to its app (`pictures/mod.rs:694`).
+
+### 6.2 What the review found
+
+1. **An app's clock is Live's decision to draw, not the display.** Frame
+   callbacks are answered when Live takes or composes a frame (steps 4
+   and 5), and Live takes one only when its own loop draws (step 3). A
+   visible app whose frame Live does not take gets no callback until
+   something else makes Live draw. Xwayland uses frame callbacks as its
+   vblank for Present, with only a slow fallback timer (to confirm in
+   Xwayland's source): an X11 game then moves when input makes Live draw,
+   which is what A40 reports. Which of the conditions holds on the seat
+   is not proven (finding 7). F2.1 is not met by construction.
+2. **"Shown" has three meanings.** Taken (direct scanout, before the
+   flip), Live's GPU work done (composed), and the vblank (`Shown`, used
+   only for pacing and the unadvertised `wp_presentation`). Callbacks and
+   FIFO barriers follow the first two, buffer release the third; a
+   superseded frame answers its callbacks without being shown (step 2).
+3. **Anything but a new buffer leaves direct scanout.** A callback-only
+   commit, a UI redraw (A38) or a pointer drawn without its plane
+   composes a whole frame (step 4): the 34 switches a minute in session 30, a composition
+   each time (F2.5) and a refresh of latency.
+4. **The decision is spread over seven places**, reached in turn on each
+   draw: the UI scheduler, `Pacing`, `covering_surface` with the hardware
+   pointer, the Debug mode's No scanout switch, `Pictures::scanout`'s
+   checks, `Refresh` (variable refresh) and `draw_damage`. Each was fixed
+   locally; A38's two slices are the latest.
+5. **A window's content has no single state.** It is spread over
+   `Store::frames`, `showing`, `ScreenHolds`, `refused`, `offered`,
+   `sampled`, `sync_blocked`, `resend_pending`, the part caches (more than
+   15 maps and sets in `Pictures` and `Store`) and, in the Floor, the callback
+   batches and hold counts.
+6. **One thread does everything**: input, the UI frame, composition and
+   the Floor's messages. A slow UI frame delays every app's next frame
+   (F2.1) and the pointer (F5.1, board T01).
+7. **Nothing tests the host's decisions.** The nested tests hand frames
+   back at once (`Store::show_pending`), so F2.1 has no test and A40
+   cannot be reproduced without the seat.
+
+### 6.3 The design
+
+The reference: Smithay's `send_frames_surface_tree`, wlroots and KWin
+answer frame callbacks per output refresh for every surface shown on that
+output, whether or not its buffer was used, and throttle hidden surfaces;
+KWin and gamescope decide each refresh's plan (planes or composition) in
+one place.
+
+**Invariants**
+
+1. **The refresh is the clock.** At every refresh of the output, every
+   visible window's pending frame callbacks are answered, whatever
+   happened to its content (new, kept, composed, scanned out) and whether
+   or not Live drew. Hidden windows get theirs at most once a second.
+   Nothing else answers a frame callback.
+2. **"Shown" is the vblank that put the content on the screen.**
+   Presentation feedback, FIFO barriers and buffer release all follow from
+   that one event, keyed by window, generation and submission; a frame
+   that was superseded is reported discarded, as `wp_presentation` says.
+3. **One decision per refresh.** A pure `Presenter` takes the screen's
+   state (the UI's damage, each window's newest content and whether it
+   can go to a plane, what covers the screen, the pointer plane, content
+   kinds, the variable refresh policy, the Debug mode's switches) and
+   returns the refresh's plan: direct (one window's buffer), compose (the
+   damage), or nothing; variable refresh on or off; which windows' frames
+   this refresh answers. `Pacing`, `Refresh`, the covering test and the
+   No scanout switch become its inputs and rules.
+4. **One state per window's content**, in one ledger: waiting, submitted,
+   on screen, released, and held during a change of state (F6.1). The
+   maps of finding 5 become its fields or go.
+5. **An app's frame does not wait for the UI.** When only app content
+   changed, the presenter plans without running the UI frame: direct, or
+   composed from the last scene.
+6. **Every frame carries its identity** (window, generation, submission,
+   vblank) through each step, so the frame trace (F12.1) is a ring of
+   these records rather than added logging.
+
+**Owners.** The Floor owns callbacks, barriers and buffers, and answers
+them from one message Live sends per refresh (`Presented`: the vblank and,
+per window, the generation shown or kept); `Repainted` and callbacks
+riding on returned frames go. Live owns the presenter and the plan. The
+session backend owns flips and vblanks; in nested mode the outer
+compositor's frame callback is the refresh.
+
+**Hostile and failure cases.** A client that commits callbacks in a loop
+gets one answer per refresh. Hidden clients are throttled. While the seat
+is paused there are no refreshes and no answers, as now. A refused or
+failed flip composes at the next refresh. The presenter is pure, so it
+moves to an output thread when F5.1's tests need it; that move is not in
+this plan.
+
+**Cost.** Per refresh, work proportional to the visible windows with no
+allocation. A covering app shown directly with a still UI costs no
+composition. A callback-only commit costs nothing beyond its answer.
+
+**Deleted.** `ToFloor::Repainted`; callbacks answered by frame returns;
+`Pacing` and `Refresh` as separate rules; composing because a frame had no
+buffer; the loop's own scanout logic; `show_pending` as the test stand-in.
