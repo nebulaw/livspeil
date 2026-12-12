@@ -17,6 +17,8 @@ Livspeil is free software in the sense of the four freedoms (run, study and chan
 | Inter font | SIL OFL 1.1 |
 | Boxicons icons (`@boxicons/core` 3.0.0) | MIT (kept in `assets/icons/boxicons-core/` with its license) |
 | Sample assets | CC0 preferred; provenance recorded in `assets.lock` |
+| Examples' assets and config files in this repository | CC0-1.0, annotated in `REUSE.toml` |
+| Third-party Rust dependencies | MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0, Unicode, CC0, BSL-1.0 (D53); enforced by `cargo-deny` |
 | Names and logos | Not licensed; see `TRADEMARKS.md` |
 
 MPL-2.0 is file-level copyleft: changes to MPL files stay open, but larger works that use them may carry any license. It is FSF-approved and GPL-compatible, and it avoids the Rust static-linking problems of the LGPL. If a stronger or looser choice proves necessary later, the CLA's open-source lock allows relicensing within free licenses.
@@ -40,7 +42,7 @@ Each Room package records its assets in `assets.lock` (KDL, next to `room.kdl`):
 - Details in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Tooling
-`reuse lint` (SPDX compliance) and `cargo deny check` (dependency licenses and advisories) run in CI and in `cargo xtask check` when installed.
+`reuse lint` (SPDX headers, or annotations in `REUSE.toml`, and the texts in `LICENSES/`) and `cargo deny check` (dependency licenses, sources, advisories and bans) run in `cargo xtask check` when installed, and in CI once it is enabled again (D77). Advisories `deny.toml` ignores are listed there by id and explained in [known-issues.md](known-issues.md). Room assets carry their provenance in `assets.lock` (above).
 
 ## Open items
 1. Lawyer review of the CLA and the Charm exception.

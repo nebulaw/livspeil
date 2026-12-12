@@ -4,7 +4,7 @@
 //! The bare-metal Floor: DRM/KMS output through Smithay's session, udev,
 //! DRM, GBM and libinput backends. Compiles on Linux with the `tty`
 //! feature; it has NOT been run (no TTY, GPU or seat manager in the build
-//! sandbox). See `docs/floor-spike-checklist.md` for how to test it.
+//! sandbox). See `specs/livspeil-floor-spec-v0.md` (part 5) for how to test it.
 //!
 //! Flow: libseat session (logind or seatd) -> primary GPU from udev ->
 //! device fd opened through the session -> `DrmDevice` + GBM -> one

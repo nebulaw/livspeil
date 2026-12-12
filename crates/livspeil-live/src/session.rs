@@ -6,7 +6,7 @@
 //! targets, a frame drawn into one Live holds, and presented once the
 //! GPU is done with it.
 //!
-//! This is the piece the session host (Wave 2 of the hub's desktop plan)
+//! This is the piece the session host
 //! drives: it asks for [`targets`] when the Floor names the GPU, makes a
 //! [`SessionScreen`] from the Floor's [`FromSession::Screen`], hands it
 //! every later message ([`SessionScreen::message`], which says when a

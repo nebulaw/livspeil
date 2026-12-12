@@ -392,7 +392,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N75 | mod+Shift+F twice on a Wayland window                             | Fullscreen, then not; the client gets neither key                                         |
 | N76 | A window without the focus asks for fullscreen                    | Refused; the client is still answered with a configure, not fullscreen                    |
 | N77 | A client locks the pointer and the pointer is on its content; raw motion from the host; Alt+F; the host lets the pointer go; locked again, then another window takes the focus | Live asks its host to hold the pointer (locked); the client gets the motion as relative motion; Alt+F fills and the client gets no F; letting go frees the grab and unlocks the client; a focus change releases both |
-| N78 | The globals a client sees (`n78_the_globals_are_the_documented_ones`) against the `globals` block of `docs/desktop-protocols.md` ("What apps need") | The same interfaces and versions; those marked `gpu` or `xwayland` are not given to a plain client without a GPU |
+| N78 | The globals a client sees (`n78_the_globals_are_the_documented_ones`) against the `globals` block of `specs/livspeil-floor-spec-v0.md` (part 1) ("What apps need") | The same interfaces and versions; those marked `gpu` or `xwayland` are not given to a plain client without a GPU |
 | N79 | Set a FIFO barrier on one content commit, submit a later commit with `wait_barrier`, and return the first frame only after the wait is observed | The later commit remains blocked while the first frame is held by Live, then is emitted after the exact first frame is consumed and Smithay's transaction queue is awakened |
 | N80 | An exclusive layer maps, then the physical session pauses and resumes | The layer loses keyboard focus, queued keys are rejected without disconnecting it, and focus plus key delivery return after resume |
 | N81 | An on-demand layer maps, then Live explicitly focuses it | It remains unfocused until selected, then receives the keyboard and its keys |
@@ -470,7 +470,7 @@ owner's.
 ## T. The session's screen (Linux)
 
 Slice T1: the Floor drives the monitor and Live draws into its scanout
-buffers (`docs/floor-tty-plan.md`). T01 to T23 run headless: GPU cases
+buffers (`specs/livspeil-floor-spec-v0.md` (part 4)). T01 to T23 run headless: GPU cases
 use GBM buffers made on the render node as the Floor makes scanout
 buffers and skip (said) without a Vulkan device that imports DMA-BUFs;
 nothing takes the seat or sets a mode. T30 to T34 are the owner's, from a

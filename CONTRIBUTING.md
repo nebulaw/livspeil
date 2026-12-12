@@ -22,6 +22,39 @@ Using AI tools is welcome. You remain responsible: you must understand and have 
 4. New nodes need a spec file, an implementation and a golden test (see [Adding a node](#adding-a-node)).
 5. Golden file changes are reviewed by hand; never accept them blindly.
 
+## 5. Repository layout
+
+```
+crates/        kernel (livspeil-*), SDK (livspeil-node-api), UI kit (livspeil-ui-*),
+               Floor (livspeil-floor), Desk, Live, Dream, GPU interop, gallery
+sdk/python/    Python SDK for scripts
+wit/           WASM node interface
+examples/      *.room packages
+assets/        fonts, icons (with their licenses)
+specs/         how each component is built (one spec per component)
+docs/          the hub (vision, decisions, plan), the board (open work),
+               the test plan, component references, decision records
+xtask/         cargo xtask check | api | node-specs | shot
+.claude/       Claude Code setup: permissions, agents, skills
+```
+
+## 6. Checks
+
+Until production (D77) the local checks are the gate: `make check` runs
+`cargo xtask check` (fmt, clippy, tests, and `cargo deny` and `reuse lint`
+when installed), the Floor's `tty` clippy and the headless widgets build.
+The GitHub `CI` and `Licenses` workflows (Linux and macOS, latest stable and
+the minimum Rust version, lavapipe for GPU tests) are switched off until
+then; the hub's "Before production" says how they come back. Golden images
+render on the CPU reference rasterizer, so they match across machines; GPU
+and CPU renders are compared within a tolerance, serialized.
+
+## 7. Development machines
+
+The owner develops on Arch Linux (D51) with an NVIDIA RTX 5070 Ti; an
+Intel-iGPU laptop is the low-end baseline and a VM the install target.
+macOS stays supported for the UI kit and the kernel through CI.
+
 ## Adding a node
 
 A node is a spec file, a Rust implementation and tests. Keep it to one node per pull request. For a core node:

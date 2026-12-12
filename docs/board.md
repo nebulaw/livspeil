@@ -1,0 +1,578 @@
+<!--
+SPDX-FileCopyrightText: 2026 Livspeil contributors
+SPDX-License-Identifier: CC-BY-4.0
+-->
+
+# Board
+
+Open work, by area of the plan in the hub ([`livspeil-vision-and-decisions.md`](livspeil-vision-and-decisions.md), "The plan"). The hub says where Livspeil is going and what each area must deliver; this board says what is open against it and holds the evidence.
+
+How it is kept:
+
+- One row per finding, with an id that is never reused (A: audit and owner reports, R: rendering ownership, T: timing and GPU, S: session and apps, V: validation, C: design critique). The row says what is wrong, the cause where known, the evidence, and what comes next.
+- A row's evidence (the failing test, what it showed, what passes) goes in with the commit that changes it. No commit only refreshes a count or a hash.
+- A row that is done leaves the open tables for the done log, one line with where to find it. When the owner reports on the seat that something works, its rows go there in the next commit, marked seat-verified; what still fails becomes its own row.
+- Plans that are being carried out are kept below the tables until they are done; finished plans live in git.
+- History: before December 12 this file was `docs/stabilization-board.md`, with the December 5 audit, the hand-offs, work orders and the full evidence of closed rows. Read it with `git show aa993b4:docs/stabilization-board.md`.
+
+Priorities: P0 crash, ownership violation or unusable path; P1 visible correctness, responsiveness or missing coverage; P2 compatibility or production readiness; P3 cosmetic.
+
+## Open work by area
+
+### F1 Apps
+
+| ID | Priority · state | Finding | Next / evidence |
+|---|---|---|---|
+| S02 | P1 · Open / investigate | The supplied Minecraft log has OpenGL initialization failure after XWayland selection; Iris subsequently calls GL without a context. Notification/Discord errors are separate. That log was produced on 2026-12-06, before managed FIFO support landed in `51e41af` (2026-12-07), so its SDL3 fallback is not evidence about the current server. A fresh SDL 3.4.20 OpenGL probe against the current nested server selects `video=wayland` and creates an OpenGL context, confirming that the runtime `wp_fifo_manager_v1` global is visible. A bounded replay of the exact recorded Fabric/LWJGL 3.4.3/Minecraft 26.3 client, using a temporary game directory, now selects native Wayland, initializes NVIDIA OpenGL 3.3, creates the window, reaches the integrated server/world and renders before the probe stops cleanly. A forced `SDL_VIDEO_DRIVER=x11` replay reaches private XWayland and creates an X11 window, but Minecraft's bundled OpenGL backend fails to retrieve functions; it falls back to Vulkan and later times out acquiring a frame. A minimal system SDL 3.4.20 X11/OpenGL probe succeeds on the same private XWayland server, so this remaining forced-X11 failure is client-stack-specific rather than a generic compositor GL-context failure. The headless X01 acceptance test passes X11 windows, override-redirect menus and size requests. Isolated native Wayland and XWayland Alacritty OpenGL probes now pass on the NVIDIA RTX 5070 Ti: native reaches 122 direct GPU frames with three DMA-BUFs, XWayland reaches 119 with two, both have zero import refusals/protocol errors and return every buffer cleanly. A fresh post-policy native Alacritty probe reaches 120 host frames from two GPU buffers with no import refusals/protocol errors and clean release. Current bounded Firefox probes at `2fd5b22` also pass both generic routes: native Wayland opens a 1132×744 logical window, makes 373 surface commits and reaches 188 host frames with 179 GPU compositions; private XWayland opens a 1090×730 logical window, reaches 192 direct host frames from 192 imported commits and six GPU buffers. Both have no import refusals/protocol errors and clean teardown. Firefox's Wayland wire log correctly has no surface commits in the XWayland case because it is an X11 client; that is not a failure. | Keep the default SDL3/native Wayland path as the supported Minecraft path and validate it on the physical session. Separately investigate the bundled SDL/LWJGL X11 GL loader and Vulkan frame-acquire timeout if forced-X11 Minecraft remains a requirement; record DISPLAY, backend, renderer and driver. |
+| S03 | P1 · In progress | XWayland readiness gating, stale display-lock recovery and child environment setup changed recently. Real-client probes now snapshot the parent socket before startup, tolerate stale `WAYLAND_DISPLAY` names, and set the isolated Wayland session identity variables. A unit regression verifies that outer `DISPLAY`/`WAYLAND_SOCKET` are removed and only the owned X display is restored after readiness. Display recovery now treats any live lock PID as occupied, preserves an active socket with a stale lock, and reclaims lockless dead sockets only after a connection probe; the exact X11 protocol suite still passes. The private display-path helper now has an adversarial matrix covering live PID locks, active listeners, stale locks, lockless dead sockets and malformed locks without touching `/tmp`. Server shutdown now clears focus/grabs, disconnects protocol clients, drops retained X11 surfaces, and validates the display lock plus `/proc` command line before terminating only its own private XWayland process; isolated Alacritty, Firefox and vkcube XWayland probes leave no private process behind. Generic client shutdown now excludes the owned XWayland client so Smithay receives one child-process disconnect boundary; the full 26-case nested suite passes without the prior teardown panic. Fresh native Alacritty and private-XWayland Firefox probes after the shared environment refactor also pass with clean teardown. Floor startup/runtime and private-XWayland failure diagnostics now use one bounded UTF-8-safe error boundary, and the protocol module no longer claims popup placement is unimplemented. | Audit failed startup and restart, inherited environment and display isolation. Verify terminals and desktop-entry launches use Livspeil's own Wayland/X display; keep Firefox's successful XWayland compositor acceptance separate from the untested Minecraft GL path. The combined real-client harness still has a repeated GPU-setup stall after one XWayland case and is tracked as a validation limitation, not an acceptance pass. |
+| S04 | P2 · In progress | `livspeil_floor::common::configure_client_environment` owns the nested Floor/Live identity policy used by shell and argv launchers: `WAYLAND_DISPLAY`, `XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP` and `XDG_SESSION_DESKTOP` are set, inherited `WAYLAND_SOCKET` and `DISPLAY` are removed, and only the private XWayland display is restored after readiness. Focused regressions cover both native Wayland and XWayland launch environments. Physical `--session` now has a Linux-only activation synchronizer that waits until the first DRM/KMS screen is accepted before publishing the owned Wayland/XWayland identity to the user D-Bus/systemd environment, updates `DISPLAY` only after XWayland readiness, and clears/restores the owned keys on exit. A failed output startup therefore never advertises a dead socket; nested mode never invokes it. | Add a real portal/service capability boundary without overwriting an outer nested session. Verify file pickers, notifications, screen sharing and service exit behavior; the synchronizer has unit coverage but needs a real user-bus acceptance run. |
+| S07 | P2 · In progress | IME/text input, layer popups and several desktop services remain incomplete. The advertised data-device path delegates cross-client DnD negotiation to Smithay; structured lifecycle diagnostics cover start, target MIME/action, drop/cancel, transfer and finish without logging payloads. Client drag icons now cross the Floor/Live boundary as a distinct detached `DndIcon`/`DragIcon` surface: Floor retains the source/icon lifecycle, applies checked pointer-plus-`wl_surface.offset` placement, and reuses the normal content generation/release ledger; Live renders it above all client surfaces without hit-testing or focus. N86–N88 cover placement, drop, source destruction and pause teardown. The role-neutral surface boundary, ownership rules, and acceptance gates are recorded in [`floor-protocol-extensions.md`](decisions/floor-protocol-extensions.md). The layer-shell slice now has checked output arrangement, opposite-edge sizing, anchor/margin placement, ordered exclusive-zone work-area updates, an opt-in Floor handler, configure/ack/commit mapping, shared content ownership, ordered Live overlays, focus policy, layer-parented XDG popup admission/configure/frame ownership, and a pause-aware session boundary: mapped exclusive top/overlay layers preempt normal focus, on-demand layers can be selected through `ToFloor::KeyboardFocus`, unmapping restores the saved desktop target, layer popups use the bounded popup ledger and frame path, and `ToFloor::Pause`/`Resume` withdraws the seat, drains waiting content leases, and requests fresh content without disconnecting clients. The text-input/IME slice now has an explicitly opt-in paired `zwp_text_input_v3`/`zwp_input_method_v2` bridge: Smithay owns focus and serial state, Floor computes checked caret-relative popup placement, and Live renders detached candidate content in a dedicated topmost layer with idempotent teardown. The global remains disabled in production nested/session hosts; real protocol fixtures also cover paired text-input enter/leave and IME activate/deactivate/done across focus, pause/resume and duplicate-pause paths, stale-serial discard, and IME disconnect/replacement without disconnecting the application. | Run a real GTK/Qt/Firefox IME/DnD fixture and physical VT acceptance. Keep opt-in globals disabled in production until their complete nested, teardown, pause/resume, and adversarial acceptance paths are present; DnD visual plumbing is implemented but real toolkit and physical-seat acceptance remain open. |
+| S09 | P2 · In progress | Launcher desktop-file parsing, subprocess ownership, defaults, release notifications and desk placement/fullscreen rules changed. Shell-backed spawns now pass an explicit `$0` (`sh -c -- <command>`), so a desktop entry or user command beginning with `-` cannot be parsed as a shell option; both Floor and nested Live paths have adversarial argument coverage. Recents now use a same-directory `create_new` staging file with bounded collision retries, `sync_all`, atomic rename and Unix parent-directory synchronization, so concurrent launchers and stale/symlinked staging names cannot share the old fixed `.toml.tmp` path and a successful rename is crash-durable; oversized recents files are rejected instead of being parsed from a truncated prefix, while public in-memory recents normalize empty and duplicate IDs. Desktop-file scanning follows valid file links but does not recurse through linked directories, keeping the bounded XDG scan inside its configured roots; the regression covers an attempted directory escape. Both shell and argv launch paths reap exited children before retaining new processes, preventing repeated `--spawn` or launcher use from accumulating zombies. Launch failures and queued-client startup failures now use one bounded command formatter, so hostile desktop entries cannot create unbounded diagnostic records. Regressions cover the legacy temp-file collision, oversized input, symlinked-directory escape, shell-child cleanup and UTF-8/argument-count command-log bounds. | Continue auditing malformed desktop entries/arguments, failed spawns, modal focus, fullscreen policy and user configuration. Preserve no implicit terminal startup and Alacritty preference. |
+| V02 | P1 · In progress | Bounded real-client probes pass independently on the NVIDIA RTX 5070 Ti: Foot (SHM, 119 textured frames), Alacritty native Wayland (DMA-BUF, 119 direct frames), Alacritty through XWayland (DMA-BUF, 119 direct frames), Firefox native Wayland using a deterministic local animated page (373 surface commits, 188 host frames, 179 GPU compositions) and through XWayland (192 imported commits, 192 direct host frames across six GPU buffers), plus Firefox at output scale 1.50 (184 host frames, 170 GPU compositions with `wp_fractional_scale_manager_v1` bound and an asserted 1132×744 logical picture), vkcube native Wayland and XWayland, and software-decoded `ffplay` video have no protocol errors, import refusals or closed-window GPU retention. The current fractional-scale video probe reports output scale 1.50, binds `wp_fractional_scale_manager_v1`, makes 119 surface commits, completes 230 frame callbacks, reaches 227 direct host frames from four GPU buffers, and leaves no retained buffers; its window is 427×240 logical. The current XWayland video probe reaches 225 direct host frames from 117 imported-buffer commits and six shown GPU buffers. Native-only probe startup disables private XWayland explicitly, while production defaults retain it. The combined native Alacritty+vkcube run also passes, while a combined Alacritty→vkcube/Firefox run can stall during repeated GPU/nested setup and is not counted as acceptance. GTK/Qt fixtures are not installed on this host. The packaged mpv build independently hits its known pre-toplevel-size Wayland viewport bug before playback, so it is not counted as Livspeil evidence. | Add GTK/Qt cases with temporary profiles and deterministic local content. Keep pixel readback for scaled multi-part trees and video callback-progress evidence. Validate X11 GL/Vulkan clients such as Minecraft separately from compositor XWayland acceptance. Report hardware skips explicitly; do not count skipped GPU tests as acceptance. |
+
+### F2 Rendering and frame pacing
+
+| ID | Priority · state | Finding | Next / evidence |
+|---|---|---|---|
+| A40 | P0 · Open (December 12), cause not known | Owner, on the seat (session 30, after `e471426`, with `vrr = "off"`): Minecraft (X11) in fullscreen or borderless is unplayable; its picture updates only after a mouse click or similar input. The log shows direct scanout switching on and off every frame (34 changes in about a minute, often a millisecond apart). Variable refresh was off, so it is not the cause. | Not to be patched: the experience document's D1 (every frame shown by itself) and question 1 (who owns the frame clock for app content) come first, then a failing test of an X11 game drawing with no input. |
+| A38 | P1 · Fixed (December 12, slices 2a and 2b), seat check pending | Owner, on the seat after A34: feh fullscreen flickers while it switches images. The Floor to Live path is clean (one buffer per switch, probe with the real feh). Seat checks at `860ce2a`: with the Debug mode's No scanout switch on, the flicker stays; with `vrr = "off"` in `seat.toml`, it is gone. The cause is variable refresh, which D94 turns on for any app that covers the screen: a still picture lets the panel idle at its lowest rate and each switch is a burst of flips. Separately, a covering window drops out of direct scanout on every redraw it did not cause (proven headless, not the flicker). | Plan: "A38 plan" above. Slice 2 (variable refresh only for content that needs it) is the fix and waits for the owner's choice of policy; slice 1 stays as an efficiency fix (no composition or flip for redraws the covering window did not cause). Slice 2a done: the owner chose "steady frames"; `vrr = "auto"` (the default) turns variable refresh on only while the covering window has sent frames no more than 70 ms apart for a second, and off after 500 ms without one or when nothing covers the screen (`session_host::refresh`, T69: nine cases, six fail under the old rule). The loop wakes for the idle switch-off, and the Floor applies a change at once: its cursor-only commit became a state commit (`Step::State`) that carries the cursor plane and the CRTC's variable refresh, and one with no cursor plane is dropped instead of staying in flight. D94 amended. Slice 2b done: the Floor serves `wp_content_type_v1` and tells Live what an open window says it shows (`FromFloor::Content`, after `Opened` and on each change; N118, both call sites mutation-checked); Live's pictures keep it until the window closes (N119, mutation-checked) and the rule takes it at its word: a game or a video turns variable refresh on with its first frame, a photo never (T69, twelve cases). Left: slice 1. Not verified: the seat (feh with `vrr = "auto"`, a game, a video), the state commit on real DRM, and the host's wiring (no harness runs the session loop). |
+| A41 | P2 · Open (December 12) | Games cannot ask for tearing (`wp_tearing_control_v1`), which KDE and Windows offer for the lowest latency. | Plan with F2's architecture; not served yet. |
+| V05 | P1 · Open / investigate | Browser scaling/video/FPS are still failing in the owner's report. The isolated Firefox native-Wayland probe at `2fd5b22` loads a deterministic local animated page at 1132×744 logical content, makes 373 surface commits and reaches 188 host frames (179 GPU compositions; 589,672,384 GPU snapshot bytes; 10,486,848-byte peak retained texture storage) on the NVIDIA RTX 5070 Ti with no protocol errors or import refusals; this driver/device exposed no timestamp-query support. The isolated Firefox XWayland probe loads the same page at 1090×730 logical content and reaches 192 direct host frames from 192 imported commits and six GPU buffers, with no import refusals/protocol errors and clean teardown. The current fractional Firefox probe at `a0f8239` configures output scale 1.50, binds `wp_fractional_scale_manager_v1`, asserts the expected 1132×744 logical picture, reaches 184 host frames and 170 GPU compositions, and uses physical DMA-BUFs at least 1698×1116; it also has no protocol/import errors or retained buffers. The current fractional `ffplay` probe reports configured output scale 1.50, covers a real fractional scale and software-decoded RGB frame progress, but not hardware video decode or physical output presentation. A read-only `floor-tty --list` probe confirms `/dev/dri/card1` with `nvidia-drm`, DP-1 at 2560×1440/164.999 Hz, atomic/modifier support and compatible tiled scanout layouts; the current outer Wayland/Display environment correctly prevents taking DRM master. The exact Minecraft client now passes the nested native-Wayland OpenGL path; forced X11 reaches private XWayland but exposes a bundled client-stack OpenGL failure and later Vulkan frame-acquire timeout, while a minimal system SDL3 X11/GL probe passes. | Record revision, driver, mode, output scale, client backend and scenario. Validate browser scrolling, 30/60-fps local video, hardware-decoded video, fullscreen, popup menus and VT resume on the physical session; validate Minecraft's native path on the physical session and investigate the forced-X11 client-stack path separately. Repeat on NVIDIA and eventually Intel/AMD. |
+| R02 | P0 · In progress | `ServerState::apply` removed pending tree work for a GPU root and sent a standalone buffer. `emit_surface_frame` only obtained new root content from a SHM picture, so GPU-root trees could not reliably include children. Root DMA-BUF commits now enter the complete-frame ledger and root GPU parts are emitted with their release point; standalone GPU state is finalized so release retries cannot re-emit the current commit. | External Floor and nested Live suites pass standalone GPU replacement/close and Vulkan import/composition cases (`n35`–`n37`). Floor regressions cover GPU-root + SHM-child, GPU-root + GPU-child, child-only animation with a retained root, and SHM↔DMA-BUF child transitions with complete-frame lifetime and release. Disconnect is covered by `n05_c`/`n05_d`. N107 (December 11) covers Live drawing late: three child DMA-BUF commits made while Live does not draw show the newest over the kept root, and every superseded buffer is released. Render-node reopen on the seat remains. |
+| R03 | P0 · In progress | `Pictures::picture` previously chose GPU composition only when the current message had a `Buffer`. A `Keep` referring to a cached DMA-BUF, or an SHM-only update to a previously mixed tree, entered `compose_shm_frame` and lacked its cached sources. Failed composition was silently ignored. | Renderer selection now resolves retained DMA-BUF dependencies, GPU composition updates retained SHM state, and a complete frame receives one acknowledgement. `n38_a_gpu_root_kept_with_a_gpu_child_is_snapshotted_before_release` exercises the retained root plus new child path on Vulkan and reads back red-root/green-child pixels at the expected offset. N107 (December 11) covers Live drawing late: three child DMA-BUF commits made while Live does not draw show the newest over the kept root, and every superseded buffer is released. |
+| R05 | P0 · In progress | `Store::set_frame` replaced an unconsumed frame and returned it. The newer frame could say `Keep` for content that Live never cached. Coalescing now transfers matching SHM/DMA-BUF content from the replaced frame into the newer frame and returns the old slot with `Keep` markers. | `pending_frame_replacement_transfers_shm_and_gpu_dependencies_once` proves the pure transfer boundary for both a lent SHM picture and a DMA-BUF commit: the newer frame owns each content and the returned frame contains only `Keep`. `n02b_e_multiple_child_recommits_coalesce_behind_one_held_frame` now covers three child commits behind one held tree frame, verifies newest-content selection, and proves no extra SHM picture allocation. `n02b_c_root_only_and_tree_frames_transfer_the_root_once` covers root-only → complete-tree → root-only transitions, including the retained root picture and the final Keep control frame. `n02b_t_stale_surface_frame_return_cannot_complete_a_newer_callback` now proves an old generation cannot drain callbacks captured by a newer generation. N107 (December 11) covers Live drawing late: three child DMA-BUF commits made while Live does not draw show the newest over the kept root, and every superseded buffer is released. Malformed ownership remains before verification. |
+| R06 | P0 · In progress | `Pictures::scanout` checked standalone SHM/GPU state but did not reject a pending/retained multi-part tree. `showing` could also retain the old standalone root after GPU tree composition. Scanout now rejects active tree state, and rejects a wrong-sized, cropped or non-opaque GPU frame before taking ownership, so an ineligible frame remains available to the normal compositor path. Tree consumption retires standalone presentation, and root-only transitions clear retained part state. The scanout boundary now also reconciles any renderer-side part cache after the Floor has left tree state, avoiding a stale child cache blocking the first eligible root-only direct-scanout frame. Root-only frame delivery now prunes retained child textures immediately, before the compatibility frame is composed. Fresh direct-scanout candidates are imported before plane admission, so the first eligible DMA-BUF is not lost merely because it has no prior retained import. | The Live crate compiles with scene-aware scanout transitions, and the n36 regression proves a fresh opaque XRGB DMA-BUF enters direct scanout, answers its frame callback at the Floor→Live consumption boundary and is released after the plane lets it go; the cropped-buffer portion proves an ineligible frame remains pending while the normal copy path handles it. The n38 retained GPU-root/child regression asserts that an active tree cannot enter direct scanout before composition and that tree composition clears the standalone scanout source before source release. N108 (December 11) covers a menu opening over a directly shown window: once the menu's frame arrives the window is composed with it, and after the menu closes the next buffer is shown directly again. A video child, alpha or crop appearing while scanout is active remains for session verification. |
+| R08 | P1 · In progress | `collect_surface_tree` used `get_children`, which filters Smithay's parent sentinel and forced root-first ordering. The collector now uses Smithay's ordered traversal, preserves below-parent placement, sorts emitted parts by actual painter order, and validates the root by stable ID rather than position. | Floor and Live compile with the revised frame contract. The external protocol suite now covers both `place_above` and `place_below`, remapping and popup interaction; overlapping opaque/translucent visual acceptance remains before verification. |
+| R09 | P1 · In progress | GPU layers always used premultiplied alpha, but per-part opacity was not passed to the shader. XRGB's unused byte could be treated as alpha during composition. The layer uniform now carries opacity and forces alpha to 1 for opaque formats; fragment visibility is part of the pipeline contract. | CPU pixel coverage proves an opaque zero-alpha byte becomes alpha 255, and `n38_a_gpu_root_kept_with_a_gpu_child_is_snapshotted_before_release` now reads back a premultiplied half-alpha ARGB child over an opaque root (`[0, 128, 127, 255]` in BGRA order). RGBA/BGRA import and broader mixed-format coverage remain. |
+| R11 | P1 · In progress | Offset accumulation used plain `i32` addition; the explicit traversal stack prevented recursion overflow but did not bound node count or total work. Tree and popup snapshots now have a 4096-node budget and saturating coordinate accumulation, with structured truncation warnings. Smithay's remaining recursive effective-sync and callback/release paths are now guarded by an explicit 256-level commit ceiling and bounded iterative teardown walks; root, popup, grab and activation ownership lookups now have a finite 4096-node parent-chain budget. Floor now also accounts imported DMA-BUF objects with explicit 1 GiB global and 512 MiB per-client byte budgets, releases that accounting on buffer destruction or client disconnect, and emits `Forget` for dead-client imports. Detached frame validation now rejects malformed picture lengths/damage and zero or out-of-bounds DMA-BUF metadata before Live composition. | The Floor crate compiles with bounded traversal and resource work. `n02b_t_over_deep_surface_trees_are_rejected_before_recursive_traversal` builds a 300-level adversarial chain and verifies a fail-closed `wl_surface` protocol error before recursive sync lookup; `n02b_u_over_deep_tree_keeps_a_bounded_root_snapshot` verifies that a deep topology attached by a root-only commit keeps the client connected and emits only the valid root. Focused `GpuBudget` and detached-frame validation coverage prove fair resource admission and fail-closed metadata handling, and the 108-case server suite passes. Per-tree/render stress and real-seat recovery acceptance remain before verification. |
+| T02 | P1 · In progress | `Pictures::picture` acknowledges frames while resolving textures, before host presentation; mixed frames may additionally send `FrameDone`. The Floor callback path now captures callbacks into a bounded (256-entry) ledger keyed by the emitted surface-tree generation, and returns exactly that generation's callbacks when Live returns the frame; window teardown prunes abandoned ledger entries. Legacy root-only commits remain compatible, including callback-only commits: they are emitted as keep-only control frames without relending content. Real Wayland regressions prove callbacks queued while an older root or popup tree frame is held are not completed by that older generation, callback-only commits are returned as keep-only control frames, a hidden root callback is not completed while the root is unmapped, and a callback attached to a GPU-backed root waits for `FrameDone` rather than buffer emission. The n36 GPU regression now covers the direct-scanout path as well: it imports a fresh opaque DMA-BUF, answers the same-generation frame callback at Floor→Live consumption, then releases the source after scanout ends. | Separate content consumption, GPU completion and display presentation; associate callbacks with submitted generations and complete each once. Superseded-frame coverage, popup/scanout session behavior and the later-generation path across all content modes remain for validation. |
+| T03 | P1 · In progress | Managed `wp_fifo_manager_v1` is advertised and Floor releases its barriers after the corresponding tree frame crosses the Floor→Live consumption boundary. `commit-timing-v1` remains unadvertised. Session presentation feedback was found to misattribute callbacks when frame A is shown after frame B is queued for the same window. Commit `d867543` disables `wp_presentation` advertisement and removes Live's incomplete feedback report. Nested mode also keeps it disabled. The callback drain panic in `~/.local/state/livspeil/session.log` (`range end index 256 out of range for slice of length 0`) was fixed by `ccb94d9` with empty and short vector tests. Stale complete-frame returns now use an explicit empty callback list and do not signal FIFO barriers, so an old acknowledgement cannot advance a newer protocol boundary. The generation chain is now explicit: Floor assigns a monotonic generation to legacy pictures, DMA-BUF commits and complete surface frames; Live carries it through retained content, rendered/direct output submissions and the driver's `Shown`; Floor keeps callback batches in a bounded generation map and only supersedes generations at or below the reported one. Same-generation callback batches now merge instead of overwriting callbacks when a retained GPU generation is resent, while the 64-generation ledger remains bounded and zero-budget insertion fails closed. The session presentation ledger now assigns a bounded submission identity, traces `frame → submission_id → window/generation → shown/discarded`, samples per window at first-four/power-of-two intervals, and reports exact queued/submitted/shown/discarded/replaced totals at teardown. Its host-unit coverage now also proves duplicate window identities merge once per frame, exact-frame removal leaves other submissions intact, and teardown clearing is idempotent. The host-permission Floor protocol suite passes all 108 cases after the sandbox-only socket stall is isolated. | Complete adversarial coverage for delayed A/B submissions, root-only `Keep`, failed output render, direct scanout, pause/resume, stale screen events, bounded bookkeeping and teardown; then enable only after real-client acceptance. FIFO remains an earlier consumption boundary. |
+
+### F3 GPUs and drivers
+
+| ID | Priority · state | Finding | Next / evidence |
+|---|---|---|---|
+| T04 | P1 · In progress | The session render-target path records explicit `VK_QUEUE_FAMILY_FOREIGN_EXT` acquire/release barriers in the isolated GPU-interop crate. The session submits acquire before rendering, release before `Present`, and keeps the wgpu resource tracker aligned across target reuse. Sampled client DMA-BUFs now use the same explicit lifecycle: transfer acquire/release surrounds compositor-owned snapshots, fragment acquire/release surrounds direct composition, and a failed handoff quarantines the buffer until device rebuild instead of risking reuse. The RTX 5070 Ti host integration suites pass for imported client buffers and linear/tiled scanout targets; unit coverage checks the exact stage/access/layout contract. Nested Live GPU fixtures now open the Vulkan-reported render node rather than assuming `renderD128`, so test coverage follows dynamically assigned DRM minors. Shared `dev_major`/`dev_minor` helpers now keep render-node and `floor-tty` device decoding on one audited `dev_t` implementation. Direct scanout remains a DRM-owned path and is not acquired for GPU sampling. `17adfa1` now carries each Vulkan layout's maximum dimensions through the Floor↔Live capability messages, filters session candidates against the selected mode, and rejects oversized client imports before ownership admission. | Validate external layout/ownership behavior with Vulkan validation where available, add AMD/Intel coverage and physical-seat acceptance, and keep unsupported multi-plane/auxiliary layouts fail-closed. |
+| T05 | P2 · In progress | DMA-BUF feedback now advertises single-plane RGB plus feature-gated linear, non-disjoint two-plane NV12. Floor carries the complete plane vector through the protocol boundary; Live validates the shared DMA-BUF identity, imports NV12 through an isolated Vulkan path, samples luma/chroma through explicit plane views, and converts it into compositor-owned RGBA snapshots when retention or cropping requires a copy. Tiled, disjoint, higher-bit-depth, auxiliary and transformed layouts remain fail-closed. The NV12 integration probe is conditional: the current sandbox adapter is llvmpipe without the required external-memory/NV12 feature, and the NVIDIA host currently cannot allocate a linear NV12 GBM buffer, so no hardware NV12 acceptance is claimed. The current ignored `ffplay` Wayland probe verifies software-decoded RGB video through SDL at output scale 1.50 with 119 surface commits, 230 completed callbacks, 117 imported-buffer commits and 227 direct host frames; its XWayland counterpart reaches 225 direct host frames from 117 imported-buffer commits. | Validate an actual NV12 producer on NVIDIA, then add AMD/Intel coverage, color metadata, rotation and hardware-decoded video. Keep capability-derived feedback, fallback, plane-shape and ownership tests; do not advertise a format until its importer and compositor path are both available. |
+
+### F5 Input and devices
+
+| ID | Priority · state | Finding | Next / evidence |
+|---|---|---|---|
+| T01 | P1 · In progress | `session_host::run` called `device.poll(wait_indefinitely())` on the UI/input thread after each submitted frame. A slow GPU could stall input and serialize CPU/GPU progress. Completion callbacks now use a submission-triggered dedicated poller with bounded shutdown waits. Floor frame reports now expose p50/p95/p99 and max tail statistics. The session host now joins monotonic libinput event timestamps to later DRM vblank timestamps through a bounded pending ledger and percentile ring; pauses and output replacement clear events that cannot be presented, and future-dated events remain queued for the next vblank. Vblank sequence diagnostics now count forward DRM sequence gaps per screen epoch, handle counter wrap, ignore stale/out-of-order events, and report sequence-less synthetic events separately. The poller now retries bounded wait timeouts, but latches fatal poll failures and wgpu device-loss callbacks, wakes the host, and terminates the session with the first structured GPU failure. | The Live crate compiles with the non-blocking host path and bounded input-to-present telemetry. p50/p95/p99 input/frame latency and missed-vblank counts are measured and logged; GPU-loss propagation and fatal poll handling are covered by deterministic unit seams. VT epoch fault injection and real device-loss acceptance remain before verification. |
+| S06 | P1 · In progress | Seat scaling, cursor-plane positioning, relative motion, keyboard layouts, shortcuts, wheel normalization and repeat changed. Live's pause boundary now mirrors a window-host focus loss: it ends active grabs, clears pointer hover, emits bounded newest-first releases for keys still held by the UI, and resets repeat/modifier state without duplicate notifications; focused adapter coverage passes for locked/confined pointer state, neutral synthetic-release modifiers and idempotent repeated pauses. | Input matrix across scales, non-US layouts, HiDPI, pointer lock, acceleration, VT changes and popup grabs. Compare rendered landmarks with client-reported pointer coordinates on a physical seat. |
+
+### F6 Windows, focus and menus
+
+| ID | Priority · state | Finding | Next / evidence |
+|---|---|---|---|
+| A15 | P1 · Decided (D95: popups are a Stage layer, constrained to the Stage) | A menu can extend past its window, but Live composes a window's surface tree into a texture of the window's size and sends pointer input only while the pointer is over the window's content. The part of a menu outside the window is neither drawn nor clickable. The Floor constrains popups to the output (`popup_constraint_target`), so a context menu opened near a window's bottom or right edge can legitimately land partly outside it. | Options: (a) constrain popups to the window's visible rectangle (clipped to the output): clients flip or slide menus to fit, everything drawn is clickable, one small Floor change; a menu larger than its window is still cut. (b) Give popups their own scene element and input region outside the window: menus behave as on other desktops, but the Desk must draw and route input to an element that is not the window. Recommendation: (a) now, (b) when the Desk grows popup elements. |
+| S05 | P1 · In progress | Popup tracking/grabs are part of the Floor protocol boundary and popups are emitted in painter order with the same complete frame as their toplevel. Popup origins now retain positioner-relative coordinates and are recomputed through bounded parent resolution, so moving an ancestor also moves nested descendants; malformed/cyclic parent graphs fail closed, popup admission is capped at the scene snapshot budget, and destroying a popup removes its tracked descendant subtree rather than leaving stale popup geometry. Live now sends each window's logical content origin to Floor; Floor applies Smithay's protocol-defined flip/slide/resize adjustments against the logical output before configuring a popup, and reconstrains nested descendants after parent movement. Pointer hit-testing now rebases popup offsets against the root window geometry, covering the previously observed browser menu/input failure in the protocol fixture. The adversarial server suite now also proves a mapped reactive popup is reconstrained when the output shrinks, preserving edge placement and keeping rendered and hit-tested geometry inside the new logical output. End-to-end clipping, popup subsurfaces, toolkit menus and physical edge constraints remain unverified. | Test GTK/Qt/browser menus extending beyond the parent, nested menus, grabs, keyboard dismissal and edge constraints. Verify popup rendering bounds and input remain aligned after nonzero CSD geometry, focus changes, resize, fullscreen and fractional-scale transitions. Coordinate with R07/T02/V06. |
+| A02 | P2 · Open (SHM source-retention gap; no plain-resize withhold observed) | `Pictures::picture` retains the last SHM picture and its GPU-uploaded texture for callback-only and same-source `Keep` frames, so those frames no longer blank the window. But Floor's `Picture` is allocated at `view.crop` and its `SurfaceLayout` records that SHM pictures are already cropped. A geometry/viewport-only commit that changes the required crop without a new buffer therefore cannot derive pixels outside the last cropped picture. | Decided December 10 (work order item 5): one crop rule, not a Floor-side full-source cache. The Floor sends SHM pictures uncropped with their crop in `SurfaceLayout`, as it does for DMA-BUFs, and Live applies the crop for both; a state-only crop change becomes a `Keep` with a new layout. (The December 11 hand-off reopened the cache option; that reversed an owner decision and is withdrawn.) Keep the last good texture during the transition. N90 covers callback-only SHM control frames; the missing regression is a geometry-only SHM crop change with no new buffer. Seat evidence (December 10, `c69141d`): no withhold came from a plain resize. |
+| R12 | P1 · Verified locally for GPU/metadata paths (SHM source gap A02; seat pending) | Geometry/viewport/scale-only commits now refresh persistent root/child origins without taking or releasing content. Surface frames carry source crop/logical/opacity metadata independently of content; retained GPU parts use full-source compositor snapshots so crop-only `Keep` updates remain safe. Unsupported non-normal transforms fail closed with `wl_surface.invalid_transform`. | Floor regressions cover no-buffer root viewport, child buffer-scale changes with root/child `Keep` parts, and transform rejection. Nested Live coverage verifies retained GPU crop/logical metadata updates. A02 remains specifically for a different crop from a previously cropped SHM picture; external/seat acceptance remains open. |
+
+### F7 Session and resilience
+
+| ID | Priority · state | Finding | Next / evidence |
+|---|---|---|---|
+| S01 | P1 · In progress | Recent scanout ownership, retired screen generations, pause epochs, FB_DAMAGE_CLIPS and pacing fixes span Floor and Live. Fatal DRM events, failed VT reactivation and fatal event-loop dispatch errors now use one terminal recovery path: pause the current flip ledger, return waiting/shown frames, and emit one structured `Stopped` reason before ending the session loop. Terminal cleanup also pauses retired screen generations and returns their held scanout/client frames with the retired serial; ordinary shutdown and a closed message channel use the same ownership drain without inventing a fatal error. Retired-generation admission is bounded at four generations and fails closed through the same recovery path. The backend ignores duplicate terminal callbacks after stopping and deduplicates repeated libseat pause/activate callbacks with a bounded seat epoch and duplicate count; flip-ledger regressions cover shown, in-flight, queued and client-scanout frames plus late vblank/failure events. A rejected page flip returns only its failed frame, retries the newest queued frame, ignores duplicate late failure and preserves the modeset requirement after a failed modeset. A deterministic terminal-recovery regression now drives current and retired flip ledgers through fatal-output cleanup, verifies every held screen/client frame returns exactly once under its own serial, and proves late vblank/failure callbacks cannot revive ownership. The tty-feature session tests, 74 Floor library tests and clippy pass. The Alacritty panic in `~/.local/state/livspeil/session.log` is `range end index 256 out of range for slice of length 0`; the confirmed cause was an unbounded end index in Floor's presentation-callback vector drain. Fix `ccb94d9` drains only up to the number of callbacks available and adds empty/short-vector regressions. A cursor-plane `EPERM` is logged after libseat revocation; `d3baf14` (`fix(floor): handle cursor plane across seat handoff`) now makes seat activity authoritative and skips post-revocation DRM writes while retaining logical cursor state. Live now re-arms its hardware-cursor state on `Resumed`, causing the current pointer position to be sent again after Floor resets the kernel cursor plane; a focused regression covers hardware and software cursor paths. Runtime cursor/page-flip rejection now clears and retires the hardware plane before sending `CursorDisabled`, and Live switches to software cursor rendering instead of leaving a frozen hardware cursor or racing two pointers. On `Paused`, Live now ends an active pointer grab, sends protocol-side pointer leave to nested clients and clears pointer hover state exactly once before resume; it also synthesizes bounded newest-first key releases with a neutral modifier mask so nested clients cannot retain stale keyboard state. Focused session-input coverage verifies that boundary, host tests cover the surrounding pause/resume state machine and the serialized 26-case nested suite remains green. The latest full host-permission gate also passes the DMA-BUF admission and popup-lifecycle regressions. Physical cursor/VT visibility and the physical Hyprland handoff remain unverified. | Add backend-level fault injection for fatal DRM/session callbacks and hotplug/modeset transitions; the pure ownership seam now covers terminal cleanup, but production callback injection and physical verification are still required. Confirm Alacritty startup no longer triggers the callback-drain panic. On a physical VT, launch Alacritty, switch away and back repeatedly, and verify the session resumes with the cursor visible and positioned correctly, no stale/duplicate cursor, and rendering/input restored; record hardware, mode, revision and observed result. Exercise handoff to and from Hyprland on the physical seat. Physical cursor/VT and Hyprland handoff acceptance remain open. |
+| T07 | P0 · In progress | `ServerState::hold` previously signaled the oldest explicit release point when `MAX_HELD` was exceeded, before Live acknowledged GPU completion. Admission now stops new root/tree GPU frames at the bound, preserves deferred content, retries after matching releases, and never releases an older hold to make room. Adversarial regressions now hold 17 same-buffer commits, prove the seventeenth is deferred, cover explicit-sync acquire/release timeline ordering beyond the bound, and keep two windows' GPU ownership independent. | The Floor crate compiles with bounded backpressure. `n05_b_disconnect_reclaims_a_held_subsurface_frame`, `n05_c_disconnect_reclaims_a_held_dmabuf_subsurface_frame`, and `n54_after_lives_device_is_made_again_planes_are_sent_again` pass locally; disconnect and render-node reopen acceptance on the real session remain before verification. |
+| R04 | P0 · In progress | `cached_parts` retained imported DMA-BUF textures after `shown_frame_after_gpu` returned the frame and released its buffers. Later `Keep` frames could sample storage the client was allowed to reuse. Complete-frame DMA-BUF parts now snapshot into compositor-owned textures before the release callback. | The Live crate compiles with retained `Keep` frames sourcing snapshots. `n38` proves a retained 480×300 GPU root and 120×80 GPU child contribute both snapshot byte ranges before both client buffers are released, and its readback verifies the composition rather than only its counters; N106 (December 11) proves the snapshot holds when the client rewrites its released root buffer and then commits only a child. Disconnect is covered by `n05_c`/`n05_d`. Delayed GPU completion (a composition still running when the release is due) remains. |
+
+### F9 Settings
+
+| ID | Priority · state | Finding | Next / evidence |
+|---|---|---|---|
+| A39 | P2 · Planned (December 12) | Owner: `seat.toml` is read only when a session starts, while `rules.toml` is applied as it is edited (ui-core's config watch, with the last good rules kept and a notice on a mistake). No reason for the difference is recorded: `seat.toml` was built with the session host (spec slice T3) and read once in `main`. There is also no configuration reference; the keys are spread over the README, `seat.rs` and the spec. | Decide (a numbered decision) how Livspeil is configured: XDG locations, TOML, strict keys, every file applied live through the one config watch, the last good version kept with a notice on a mistake, and a setting that cannot change live (if any) says so in the notice. Then widen `docs/ui-config.md` into the one configuration reference (renamed `docs/configuration.md`, not a second page): every file, key, default, range and when it applies, with a test that fails when a key the parser accepts is missing from the page, so the page cannot drift. `seat.toml` then joins the live path (scale, pointer settings and variable refresh applied on change). |
+
+### F10 Updates and releases
+
+| ID | Priority · state | Finding | Next / evidence |
+|---|---|---|---|
+| S08 | P1 · In progress | Release code now requires clean tagged HEAD, validates manifests and durably publishes artifacts/current links. Per-operation staging/metadata names are isolated by process and nonce; same-ID install races are reported as `Exists` without leaving staging state; an advisory store lock serializes cross-process publication of `current`, `newest` and `skipped`; concurrent install/switch coverage is in the release suite. Atomic metadata writes now refuse pre-existing directories/symlinks before release publication, preserve parent-path errors, and have adversarial substitution coverage. `livspeil release` now prints the exact commit for each running Live manifest, or reports a missing manifest explicitly. Command-link decisions are serialized under the store lock, and dead-PID staging directories are reclaimed conservatively while live-PID staging is retained. An exact newest release with incomplete `newest`, `current` or command-link publication can now be resumed safely on retry; rollback records a durable `from → to` intent before switching `current`, and reconciles an already-committed switch before allowing another rollback. The `r08d` regression covers the post-rename retry state. A permission-injected command-link failure after the release directory rename now has a regression proving the exact install can resume after recovery. The `r08e` regression injects a directory-sync failure after the `current` rename and proves the next invocation reconciles the durable intent without a second rollback. | Retain those guarantees. The release suite now covers directory-sync failure recovery; no automatic tagging/publishing as part of this audit. |
+
+### F12 Observability
+
+| ID | Priority · state | Finding | Next / evidence |
+|---|---|---|---|
+| A42 | P1 · Open (December 12) | There is no single trace of a window's frames from the app's commit through the Floor and Live to the vblank, with the path each took (composed or direct, fixed or variable refresh) and why. Without it a stutter or a flicker can only be described, not shown (F12 deliverable). | Part of F2's architecture review: each frame carries its identity from commit to vblank, so the trace is a by-product. |
+| A27 | P1 · Prototype (seat look and feel pending) | Owner's direction (December 11): the debugger is a mode, like Live, not a layer drawn over it. Entering it does not stack a second surface: the desktop itself shrinks (like an overview opening) and the debugger's panels take the space freed on the top and right. The same mode transition is the one Dream Mode will use later. | Plan first (`livspeil:plan`): the mode model shared by Live, Debug and later Dream (who owns the desktop's scene, how the shrunken desktop keeps live input and pictures), the transition, what the panels show (only facts Live already owns: `Counts`, window and part state, the session log's events), its cost when closed (none) and when open, then a prototype. Prototype (December 11): `mode.rs` (`Mode`, `stage`, `ModeView`, `HostFacts`), mod+Shift+D, the top panel (output, workspace, window count) and the side panel (windows; the picture store's counters in nested and session Live), `Transition::Settled` in ui-core. Found and fixed on the way: title-bar and resize drags used screen distances, so a window under any desktop transform did not follow the pointer; they now map through the desktop element (`DesktopDrag`). Tests: j54, j55, `stage` unit tests, the settled-spring test. |
+| A28 | P0 · Built (slices a to j); seat verification and the follow-ups below | Owner's rule: build Livspeil's debugging tool completely now, a full suite, so every part of the codebase can be investigated with it step by step as work continues, instead of adding ad hoc traces per bug. | The Debug mode (A27) is its home. Plan it (`livspeil:plan`, research how existing inspectors and compositor debug tools do it, judge, fit) as one evidence model with an inspector per subsystem: Floor protocol objects (clients, surfaces, roles, buffers, popups, grabs, sync points), Live's pictures (each window's parts, sources, crops, textures, what was composed and why), the scene and damage (what is drawn where, what changed), input (where the pointer and keys went and who took them), Desk policy (layout, rules, places), output and timing (frames, presentation, scanout), the session log (structured events, filterable), and later the kernel graph and Dream. Rules: zero cost while closed; bounded memory; facts are read from their owners on demand, never kept as a second copy; selecting a window highlights it on the shrunk desktop; snapshots can be frozen and saved for a bug report. Slices a and b (December 11): the `livspeil-inspect` crate (headless, no dependencies: `Inspection`, `Row`, `Subject`, `Inspect`, `Inspector`; bounded rows, depth and text, client text escaped), Desk's inspector (output, area, focus, places, each workspace and its windows), and the Debug panel drawing any inspection (Desk's and the host's picture counters). Slice c: the renderer answers the Debug mode's ask at its next frame (`PicturesReport`, one flag read per frame): each window's desktop surface, generation, size, tree or single surface, waiting frame and each composed part's place, crop, logical size and source; `Pictures` keeps each window's last composed parts (allocation reused), which replaces the debug-only part trace's state. Test N109. Slice d: `ToFloor::Inspect` / `FromFloor::Inspection`; the Floor answers on its thread with the output, seat (focus, pointer, popup grab, constraint, drag), memory held per client, buffers in flight, XWayland, and each window's shell, client, configure handshake, content ledger per part and popups. Live's `FloorReport` keeps one ask in flight and shows the latest answer; `Modes::add` takes titled sources (Pictures, Floor). Subjects split into `Surface` (Desk) and `Window` (the Floor's id). Test N110. The rest of slice a: the side panel is tabbed (Desktop, then each host source; `Tabs` bound to a model) and scrolls; only the visible tab is asked, and the panels re-render only when its answer changed; a row about a subject is selected by a click and the selection goes when the tab changes or the subject leaves the answer; a silent Floor is marked "no answer" after a second; pressing the panels leaves keyboard focus with the desktop (it had stranded focus on the widget root, cutting off every desktop key, shift-d included); the shrunk desktop has rounded corners and a hairline edge. Tests j56, `floor_report` and `mode::debug` units, golden `debug-mode`. Not yet: rows are not virtualized (up to 2,048 elements, rebuilt only on change), no keyboard navigation in the panels. Slice e, first part: the selected subject is outlined on the shrunk desktop in the focus-ring colour, under the desktop's transform and out of the pointer's way: a desk surface by its frame (its corners from `frame::frame_radius`), a Floor window or part through the host's `Locate` (the pictures know each window's desk surface and each part's place in its content, from `live::content_rect`, the rule configures already used). The composed-parts record moved from the renderer to the store and is written for the CPU path too (it was GPU only), which removed the inspector's fallback to `frame_layouts`. Tests j57, N109 (the menu part located), golden `debug-mode-selected`. Slice h: `log_ring`, a tracing layer beside the session log's writer (each with its own filter now) keeps the last 512 events from every thread, the Floor's included: INFO and above always, DEBUG from Livspeil's crates only while the Debug mode is open (`Modes::on_debug`; its filter is asked per event, never cached), each line cut to 400 characters; the Log tab shows them newest first with UTC time, level and module. With it A22's part and picture trace reads on the seat without restarting at debug level. Tests: `log_ring` units, j54 (the hook). Next: the damage overlay and the switches together (j: the host draws the overlay after damage is computed and adds the last overlay to the next damage), input (f), timing (g). Slice i: Freeze (top panel) stops the refresh of the visible report until Resume or the mode closes; Save writes every report (the visible one as shown when frozen) and the recent log in full to `$XDG_STATE_HOME/livspeil/debug/<UUIDv7>.toml`, whole or not at all (`state_file::write_atomically`), off the UI thread, keeping the newest 50 saves and leaving other files alone; `mode::save::load` reads one back with a typed error. Tests: `mode::save` units (round trip, pruning, a non-save refused), j58 (freeze), goldens `debug-mode*` (the buttons). Not yet: a viewer for saves in the panel. Slice f: a built-in Input tab after Desktop: the pointer and its hold, the element keys go to, the focus ring, Desk's focused window, and the last 32 key, button and scroll events seen by the mode's root on their way down while the panels are up (moves counted; forgotten when the mode closes). Typing stays private: a character or Space without a modifier other than Shift is recorded as "a character". The refresh and Save share one rule for a tab's report (`debug::ask`). Tests: `mode::input` unit, j59 (a click and a hidden character), goldens `debug-mode*` (the tab). Slice g: on the seat a Timing tab reads the frame and presentation facts the session host keeps (and logs at exit): frames drawn, refresh interval, direct scanout, variable refresh, the frame in flight, vblanks shown and missed, the presentation ledger, input-to-present percentiles; answered at the host's next frame through `mode::HostReport`, the one asked-and-answered slot, which the Pictures report now uses too (the store's two ad hoc fields went). `session_host.rs` (1,742 lines) became `session_host/` with `timing.rs` beside it. Tests: `HostReport` and `session_host::timing` units. Slice j: `mode::Switches`: a host offers the switches it implements and the panel shows those as toggles; each change is logged and every switch turns off when the mode closes. Live offers Slow motion (the app's motion speed at a fifth, given back unless the motion configuration changed meanwhile); the seat offers No scanout (always compose; variable refresh still follows what covers the screen) and Show damage (each frame's damage tinted neutral on top, from the desktop's own scene so it never feeds itself; last frame's tint is in the next damage, which also erases it when off; the quads are appended and truncated like the HUD's, nothing copied; `session_host/overlay.rs`). Tests: `switches` and `overlay` units, j60, goldens `debug-mode*`. Follow-ups: opaque-region overlay, a viewer for saves, keyboard navigation and virtualized rows in the panels, Debug's extents (D95 question 2). Not verified on the seat: every tab's content, the switches' effect on a real screen, legibility. |
+| A29 | P1 · In progress (slices 1 to 3 and 7a to 7c built, 1 seen on the seat; overlays and grids next) | Owner (December 12): in the Debug mode the uniform shrink of the stage left a band at the top as tall as the screen's shape made it, wasted space; the owner wants the desktop on a canvas instead, zoomed and panned freely, an emulated screen of any resolution, resizable panels, and a bottom panel for the tools that show time. | The design and slices are in "A29 plan" below; D95 question 2 is answered by it (`specs/livspeil-desktop-layers-spec-v0.md`, section 3a). Slice 1: `mode/canvas.rs` (`Framing::{Fit, Free}` on `livspeil-ui-layout::Canvas`, the pan limit, 100%, the element transform; units), the side panel in a `DockView` under a 56 px header, the stage clipped to the canvas through a wrapper that keeps screen coordinates, mod+scroll, scroll and drag outside the frame, mod+0, mod+equal and mod+minus (now desktop keys, never passed to a client), Fit and 100% in the header; the canvas zoom rule shared with the node canvas (`livspeil_ui_widgets::scroll_zoom`). Deleted: `mode::stage`, `Stage`, `DEBUG_SIDE`, `MIN_SCALE` and the bottom-left anchoring. Tests: j54, j55 and j61 (zoom about the pointer, plain scroll left to the desktop, pans, Fit, a splitter drag refits, reopening fits), goldens `debug-mode*`. Slice 2: `mode/timeline.rs`: `Timeline`, a bounded record (600 frames) filled only while the mode is open and held still by Freeze; the seat's session host claims it and marks each frame (interval from the frame scheduler, work on the UI thread, composed, scanned out or kept, damaged share, vblanks missed), elsewhere the mode's tick marks the interval. The bottom panel (`DockView`, 160 px, resizable) shows a summary line and the last 300 frames as bars against the budget line. Cost: open, about 300 elements rebuilt four times a second (about 2 ms each in a debug build); a plot primitive in ui-core (many quads from one element) is the better shape and the event lanes (slice 5) will want it. Tests: timeline units, j62, j54 against the bottom panel, goldens. Slice 3: `screen.rs`, the one rule for the desktop's screen (`screen(emulated, viewport, scale)`: logical size and scale, the real screen's unless emulated; bounded: 320 to 7680 px a side, scale 0.5 to 4), held by `Live` (`set_emulated`); Desk's output (`DesktopView`), the scale the Floor gives its clients (`nested::pump`) and the frame on the canvas read it. The header has Resolution (presets) and Scale selects; closing the mode gives the real screen back. The custom size and the monitor's own modes (slice 4) are next to it in the toolbar. Tests: `screen` units, j63 (portrait 1080 x 1920, then 2x: Desk's output 540 x 960, the frame's shape, the header, closing restores). Slice 7a: `mode/viewport.rs`, the viewport bar (36 px, above the canvas) with Pick, Lock input and Lock view, the Resolution and Scale selects and the zoom, Fit and 100% (moved from the header, now 40 px). The options act in the canvas's input filter (`gestures`, `locked_keys`) and turn off on close. ui-core: a press stopped in the capture phase is claimed by the element that stopped it, so nothing below it is pressed, dragged or clicked by it (before, the drag and click targets were chosen regardless); nothing else stopped presses in capture. The options are icon toggles (the owner's rule: the outline `basic/` icon off; the filled one on a lighter pill on; `IconButton::toggled_icon`), with their labels as tooltips: Pick `bx-cursor-click`, Lock input `bx-lock`, Lock view `bx-pin`. The whole Boxicons core set (npm `@boxicons/core` 3.0.0, MIT, 4,063 SVGs in `basic`, `filled`, `brands`) is vendored byte-for-byte in `assets/icons/boxicons-core` with its license, so no icon needs vendoring again; only registered names are embedded. The icon parser now reads that package's forms (a 24 by 24 size instead of a viewBox, header attributes, `class` without a stylesheet); every file parses but `brands/bx-github` and `brands/bx-whatsapp` (even-odd fills), which a test lists. Then the single source (the owner's call): the 49 icons of the website's 3.0.8 set (CC BY 4.0, `assets/icons/boxicons/`) were deleted and every use renamed to the core set's `filled/bx-...`; one naming scheme, style in the name (`basic/`, `filled/`, `brands/`). 34 of the 49 have different path text in the core set; every golden that draws them (gallery, menus, popovers, Live's frames, launcher, notices) stayed within tolerance, so they draw the same; only the icon contact sheets changed (their labels). Slice 7b: Lock layout and Lock desktop keys, Live's locks, enforced where the rules live. Desk owns the layout lock: `Desktop::set_layout_locked`, and `command` refuses every person's command that `Command::changes_layout` names (an exhaustive match, no wildcard: a new command must say) with `Refused::LayoutLocked`; clients' own requests still apply. Frames do not start a drag or resize while locked (`frame::movable`). The key lock is a Live flag read by the desktop's key routing: `keys::is_live_key` takes Live's keys only if unlocked or the Debug mode's own (`keys::is_debug_action`, also used by Lock input), and a locked desktop key is stopped even when no client takes it, so its action never runs. Closing the mode unlocks both. Icons `bx-layout` and `bx-keyboard`. Tests: desk d10 (refused, nothing moved, focus and a client's size request still apply), j65 (drag and mod+F held by the layout lock; mod+F passed on, Debug zoom and leaving still work under the key lock; unlocked after leaving; it fails with the key lock broken). Slice 7c: window drawing. `drawing.rs`: one `Drawing` model (windows in full, content only, outlines, or hidden; labels on or off), created with the desktop and read by every window view, which draws itself as it says on the frame's layer (so moves and fades still animate); clients are never told, Desk is unchanged. The viewport bar's four radio toggles (`bx-window`, `bx-image`, `bx-border-outer`, `bx-eye-slash`) and a labels toggle (`bx-tag`) keep the choice between openings and apply it only while the mode is open; closing draws everything in full. Outlines draw the window, its title bar and its picture as hairline rectangles with a label (name and surface id); popups are not drawn yet as their own rectangles. Not built: the Scene and per-layer toggles, which wait for the D95 split (Live draws no Scene yet and the layers are not separate). Tests: j66 (each drawing, labels, the desktop unchanged, full again on close, remembered on reopening), goldens `debug-outlines` and `debug-content-labelled`. Tests: ui-core `a_press_stopped_in_capture_neither_clicks_nor_drags_below`, j64 (Pick selects without closing or moving, Lock input holds a drag and mod+F, Lock view holds mod+scroll, closing clears), j54 against the bar, goldens. |
+| A30 | P1 · Planned (approved December 12) | Owner: the logs should be a standard structured format (JSON, as Loki takes it), and the logging one system-wide, reusable tool, simple and clean. Today the session file mixes Live's text lines, the Floor's and whatever apps and libraries print to the inherited stderr. | D96; the plan is "A30 plan" below. |
+| A33 | P1 · In progress (December 11) | The Debug mode's layout as cards on a ground (owner, December 11, after Affinity's layout): a Shell mode bar across the top (the D95 top slot, claimed by Debug now and Dream later: a segmented Live · Debug · Dream switch, Dream disabled; the context; Slow motion, Freeze, Save), fixed height, not resizable; under it the stage and the right and bottom panes as rounded cards on black, 8 px apart, each on the new `Material::Pane` (opaque, no backdrop, the menus' rim; owner chose the rim). The gaps are the splitters: a hovered gap fills faintly, a dragged one shows a grip; whether a side resizes is the mode's (`DockSide::resizable`, `DockView::fixed`; Debug: right and bottom). The stage card holds the viewport bar on top and a status strip at the bottom (zoom, the pointer in desk coordinates, the window under it); one geometry function places the shell, cards, bar, canvas and strip for both drawing and input (today three copies: the header, `canvas::area` and the dock). The timeline becomes a `FrameGraph` widget drawn from one element (not 900), filling the pane's width and height (owner: bars took half the width and overlapped the pane's top). Components for later: a vertical tool rail, collapsible property sections, a navigator, steppers. Slices: (1) dock gaps, cards, fixed sides [done]; (2, 3) the Shell mode bar (`mode/shell.rs`, `SegmentedControl::segment_disabled` for Dream), the stage card, one geometry (`mode/frame.rs`: shell, body, stage, bar, canvas, status; `canvas::area` reads it, `DEBUG_TOP` deleted), the status strip (`mode/status.rs`: the pointer in desk pixels and the window under it, redrawn only when that changes), the canvas a darker well in the card [done, j67]; (4) the timeline fills its panel [done, j68]: one slot a frame across the plot's width (the whole record, newest at the right), heights as shares of the plot, which grows with the panel (least 24 px) instead of a fixed 96 px; two elements a bar at most (was three); without gaps, bars read as an area chart; a ui-core primitive that draws many quads from one element (for this plot, sparklines, histograms) is the follow-up; (4b) the mode change as one motion (owner: the panels close toward their sides while the stage grows, in step) [done, j69]: built into the kit, not the mode (owner: Livspeil builds a full GUI kit, Debug is one user): `DockView` presence (`set_present`, `absent`, `presence`, `shown_dock`, `shown_margin`, `margin`, `center_card`) closes every panel toward its edge, the gaps, the margin and the center card's corners on one spring (large, without overshoot; instant under Reduce Motion), stepped at the frame's start so every view in a frame reads the same value; the layout model's gap never exceeds its panel (`gap.min(size)`, the widget's rule). The Debug mode reads it: `frame` places the mode bar, the margins, the viewport bar and the status strip by presence, and the desktop's frame moves between the screen and its settled place by the same presence, so it never leaves the canvas; a key mid-way turns it around from where it is. (5) docs (the D95 spec, `docs/widgets.md`). Not verified on the seat: the feel of the gaps, the material on the real screen. |
+| T06 | P1 · In progress | Multi-part composition failures returned `None` without a useful diagnostic; counters mostly covered the legacy standalone path. Composition now reports typed reasons for missing parts, import/snapshot/upload/target failures, invalid dimensions and wrong-path content, with window/generation context in logs. Repeated failures are sampled per window (first four, then powers of two) so a broken client cannot flood logs, while the exact failure counter remains intact and teardown clears the limiter; a million-failure regression bounds that sample at 24 warnings. `Counts` now exposes saturating CPU nanoseconds for SHM composition and GPU submission, optional non-blocking GPU execution nanoseconds from timestamp queries, transfer-byte totals for SHM uploads and DMA-BUF snapshots, current/peak retained texture storage, and changed-frame/changed-part counts that distinguish actual content work from retained control frames. The real-client report prints them and explicitly labels timestamp timing unavailable. The UI host's frame HUD now sends summaries and log paths through the configured `log` backend instead of writing directly to stderr. Floor's long-running `floor-tty` and `floor-nested` paths now route post-startup failures and log-file fallback errors through structured tracing; only pre-startup usage errors remain direct stderr. The current native Firefox probe at `2fd5b22` measured 179 GPU compositions, 589,672,384 GPU snapshot bytes, 6,864,448 SHM upload bytes and no protocol/import errors; the paired XWayland probe presented 192 direct GPU-buffer frames with no import refusals or protocol errors. This driver/device exposed no timestamp-query support. | The Live crate compiles with structured diagnostics and composition timing counters. Changed-frame counters and bounded diagnostic-volume coverage are implemented; timestamp-query coverage remains hardware-dependent and must report unavailable support explicitly. |
+
+### L1 The UI kit: design critique (M1.13, deferred by D66)
+
+Ranked findings from the gallery's goldens on December 3, before D84's neutral colours and the Boxicons set; re-check each before working on it. Effort: S up to half a day, M one or two days, L more. Details: `git show aa993b4:docs/design-critique.md`.
+
+| ID | Effort | Finding |
+|---|---|---|
+| C01 | L to decide, S to change | The dark surface ladder is crushed into black; decide it before tuning spacing or contrast (C05, C07, C11). |
+| C02 | S | The select's chevron is a missing glyph. |
+| C03 | M | Rounded frames have square contents (node canvas, dock, menus). |
+| C04 | S | The decorative backdrop looks like a rendering fault. |
+| C05 | M | Everything is a card with a faint capital heading. |
+| C06 | M | Grid and alignment: stretched, uneven, mostly empty pages. |
+| C07 | M | Light theme contrast and depth. |
+| C08 | M | The toolbar competes with the page. |
+| C09 | M | Number fields read as broken selections. |
+| C10 | S | Control spacing and widths have no system. |
+| C11 | S | Field and track edges are nearly invisible. |
+| C12 | S to M | Right-to-left text is left aligned. |
+| C13 | L | Small windows (700 by 500, narrow tiles) are not designed for. |
+| C14 | S | Ink has no legibility treatment. |
+| C15 | S each | Smaller points: type-scale labels off the baseline, cramped rows, and others. |
+
+## Seat checks waiting for the owner
+
+Rows of [`desk-test-plan.md`](desk-test-plan.md) and board rows that only the seat can close:
+
+- A38: feh slideshow in fullscreen with `vrr = "auto"` (remove `vrr = "off"` from `seat.toml` first): no flicker; a game or video still smooth.
+- M39 to M41, the picture path (D90): CPU use while typing in foot, resizing alacritty fast, a monitor at scale 1.5 (optional).
+- M42 to M44, GPU apps (D91): alacritty's CPU use in `top`, `vkcube --wsi wayland` naming the NVIDIA GPU, `gtk4-demo` drawing on the GPU and resizing.
+- M45 to M47, the launcher (S1): launching foot and alacritty, typing fast, recents after a restart.
+- M48 to M51, input between apps (N3): copy and paste, and middle-click paste, between apps; Minecraft's mouse look; an app going fullscreen and back.
+- The run that closes V02 and V05 records, from the session log: the Vulkan adapter, render node, driver, mode, scale and the import and composition counters; Firefox video and frame rate with `RUST_LOG=info,livspeil_floor=debug,livspeil_live=debug`; a VT handoff to and from another desktop; forced-X11 Minecraft (S02).
+
+## Plans being carried out
+
+### A38 plan: a fullscreen app changing its picture (December 12)
+
+**Experience.** A fullscreen app that changes what it shows (an image
+viewer going to the next picture, a slideshow, a browser, a video, a game)
+shows each new picture whole, once, when it arrives. Nothing else blinks,
+dims or shifts. While the picture does not change, the screen does no work
+for it, whatever changes underneath (a window below, the status strip, a
+title). A game gets variable refresh; a still picture does not make the
+monitor jump between refresh rates.
+
+**Facts (December 12, headless with the real feh through XWayland).**
+
+1. The Floor to Live path is clean: each switch is exactly one new GPU
+   buffer from a pool of three, with no state change, no size change and
+   no withheld frame (`real_clients`, a probe run of `feh -F -D 0.6`).
+2. `Pictures::scanout` (`pictures/mod.rs`, at
+   `store.pending_root_buffer(window)?`) answers `None` whenever no new
+   frame waits, so `Direct::Showing` is reached only for a buffer
+   committed again. Every redraw the client did not cause (a window
+   below, a title change, the status strip) composes the whole screen and
+   flips away from the client's buffer; the next client buffer flips back.
+   Driven as the session host drives it, the probe showed one direct frame
+   per switch and composed frames after it. This fits the December 11
+   save, where a fullscreen client was composed once every 60 to 70
+   frames.
+3. Variable refresh is on whenever an app covers the screen
+   (`session_host/mod.rs`, `scan_out_directly`), and the seat log says the
+   monitor supports it. A still picture flips nothing, so the panel idles
+   at its lowest rate; each switch is then a burst of flips. Many panels
+   flicker in brightness at such jumps.
+4. The composed frames drew the right picture headless (no placeholder).
+   Which of 2 and 3 the owner sees is not proven.
+
+**Result (seat, December 12 at `860ce2a`):** with the No scanout switch
+on the flicker stays; with `vrr = "off"` it is gone. Variable refresh is
+the cause; slice 2 is the fix, slice 1 an efficiency fix only.
+
+**Seat check that decides.** (a) The Debug mode's No scanout switch on
+(variable refresh stays as it is): if the flicker goes, the switching
+between direct and composed frames causes it. (b) `vrr = "off"` in
+`~/.config/livspeil/desk/seat.toml` and a new session: if the flicker
+goes, variable refresh causes it.
+
+**Slice 1: a covering window stays on the screen while nothing new
+arrives (proven defect, the R06 rule).**
+
+- Invariant: while one window covers the screen and the buffer it shows
+  is eligible, the screen shows that buffer, and a redraw the window did
+  not cause composes nothing and flips nothing. Live owns the decision;
+  the Floor still owns the buffer (the showing holds it).
+- Design: one eligibility rule for scanout, used for the waiting
+  candidate and for what the window already shows (size in pixels, the
+  whole buffer, opaque, RGB, not refused by the screen, not blocked by a
+  failed sync). With no frame waiting, `scanout` judges what the window
+  shows: `Showing` when the screen holds it, `Present` again when the
+  screen let it go. Like a composed frame, it answers the window's
+  callbacks (`Repainted`), so a client waiting on a callback-only commit
+  is paced as before.
+- Hostile cases: a state-only commit that crops the buffer waits as a
+  frame, so the frame is composed (fail closed); a size change of the
+  output or the window fails the size check; a refused buffer is
+  composed; a menu or subsurface brings tree state and is composed
+  (N108); a destroyed shown buffer goes through the gone scanouts; a
+  window that stops covering is not asked.
+- Cost: removes a full-screen composition and a flip per redraw the
+  covering window did not cause; adds a few map lookups per frame.
+- Tests first: N117, through the GPU rig: a buffer shown directly, no new
+  commit, `scanout` again gives `Showing` (fails today) and the frame
+  callback is answered; then a state-only crop commit gives `None`. The
+  feh probe is kept in `real_clients` and reports the path per frame.
+- Removed: nothing; the duplicate eligibility checks in `scanout` become
+  one function.
+
+**Slice 2: variable refresh follows content that needs it.** The owner
+chose (ii) on December 12; 2a (the steady-frames rule, `vrr = "auto"`)
+and 2b (`wp_content_type_v1`) are done. Today's rule (D94: on while an app covers the screen, meant for
+games) turns it on for still pictures too. Options for the owner: (i)
+keep it; (ii) on only while the covering window presents frames at a
+steady rate (a game or a video by behaviour, X11 games included), off
+after a short idle, with `wp_content_type_v1` (game, video) turning it on
+at once; (iii) only by content type, which X11 games cannot send. The
+recommendation is (ii), configurable in `seat.toml`; D94 is amended once
+the owner chooses.
+
+**Not verified headless:** the flicker itself, the monitor's behaviour
+under variable refresh, NVIDIA's flip timing.
+
+### A27 plan: modes (December 11)
+
+1. **Invariant.** The desktop is one tree drawn once. A mode never stacks
+   a second full-screen surface over it: entering Debug (later Dream)
+   transforms the desktop's subtree (scale, then a move that keeps its
+   bottom-left corner in place) and fills the freed top and right edges
+   with the mode's panels. Window layout, client sizes and configures do
+   not change; input reaches the shrunk desktop through the same transform
+   it is drawn with. Live owns the mode; the host only supplies facts.
+2. **Design.** `mode.rs`: `enum Mode { Live, Debug }`, a pure
+   `stage(mode, viewport) -> Stage { scale, translate, top, side }` that
+   owns the geometry, and `ModeView`, the parent of `DesktopView`, which
+   draws the stage element with an animated scale and translate and, when
+   open, the panels beneath it (the desktop grows back over them on exit).
+   `HostFacts` is a small trait the nested and session hosts implement
+   over what they already own (`Counts`); augmented Live has none. One
+   action, `mode.debug` on mod+Shift+D. Motion: a new
+   `Transition::Settled(class)` in ui-core (the profile's spring without
+   overshoot), because a key starts it (DESIGN.md).
+3. **Adversarial.** Toggling fast retargets, never queues; the panels are
+   dropped only once the desktop has settled back. A viewport too small
+   for the panels clamps the scale (never below 0.25, never zero). A
+   full-screen window in Debug is composed, not scanned out
+   (`covering_surface` sees the transform). Reduce Motion: the desktop
+   jumps, the panels fade.
+4. **Cost.** In Live mode, one wrapper element and nothing else: no
+   per-frame callback, no facts gathered. Open: the desktop is drawn
+   scaled on the GPU as before; the panels re-render four times a second
+   from facts that already exist.
+5. **Future.** Dream Mode is one more `Mode` case with its own `stage`
+   edges; panels become the mode's views.
+6. **Removal.** Nothing left from A26 (removed already).
+7. **Tests.** Through real keys: Debug shrinks the desktop toward the
+   bottom-left and shows both panels; leaving restores it and removes
+   them; a click on the shrunk desktop lands where the shrunk window is
+   drawn; `stage` math for wide, tall and too-small viewports.
+8. **Slices.** (a) `Transition::Settled`; (b) the mode, the key and the
+   panels with facts from Live and the host.
+9. **Not verified.** Look and feel on the seat, a real client under the
+   scaled desktop, the panels' legibility at fractional scales.
+
+### A28 plan: the debugging suite (December 11)
+
+Ideas taken, judged and fitted. GTK Inspector and browser developer tools:
+a tree you select in, with the selection highlighted on the real thing, and
+property panes read live; kept, as the core interaction. KWin's debug
+console: one tab per subsystem (windows, input events, surface tree,
+clipboard); kept as the panel structure. Hyprland's `hyprctl` and niri's
+debug toggles (show damage, opaque regions, disable direct scanout): facts
+on request and switches that change one behaviour at a time to bisect a
+bug; kept, as inspectors and switches. Rejected: a second evidence store
+that copies state every frame (the removed A26 did this), and a debug
+protocol open to any client.
+
+1. **Invariant.** Every fact shown is read from the owner of that state
+   at the moment it is asked for: the Floor answers for protocol objects,
+   Live for pictures, scene and input, Desk for policy, the session log
+   for history. Nothing is copied per frame; closed, the suite costs
+   nothing beyond the log lines Livspeil writes anyway.
+2. **Design.** One model: an `Inspection` is a bounded tree of rows
+   (label, value, optional subject: a window, a surface part, a client)
+   built by the subsystem that owns it through one trait, `Inspect`.
+   The Floor's inspection crosses the existing message boundary on
+   request (`ToFloor::Inspect` answered by `FromFloor::Inspection`), so
+   the Floor thread never shares memory with the panel. A bounded ring
+   of recent log events (the INFO and above already written to the
+   session log, plus DEBUG while the mode is open) is the history pane.
+   The Debug mode (A27) shows one tab per subsystem: Overview, Windows,
+   Floor, Pictures, Scene and damage, Input, Desk, Timing, Log. Selecting
+   a subject outlines it on the shrunk desktop; overlays (damage flashes,
+   opaque regions, part outlines, hit points) are drawn by the mode in
+   the desktop's transformed space, never by the desktop itself.
+   Switches (disable direct scanout, force CPU or GPU composition, slow
+   motion) each change one behaviour, are logged, and reset when the mode
+   closes. Freeze keeps the current inspection; Save writes it, with the
+   log ring, to `~/.local/state/livspeil/debug/<UUIDv7>.toml` for a bug
+   report.
+3. **Adversarial.** Inspections are bounded (rows, depth, string
+   length) and client strings are escaped; a Floor that does not answer
+   in time shows "no answer" rather than blocking the UI thread; a
+   window closing while selected drops the selection; switches cannot
+   outlive the mode or a session restart.
+4. **Cost.** Closed: nothing. Open: inspections at four per second at
+   most for the visible tab only; overlays are a few rectangles.
+5. **Future.** A new subsystem adds one `Inspect` implementation and one
+   tab; Dream Mode's graph and the kernel join the same way.
+6. **Removal.** The per-bug debug traces (A22's part and picture trace)
+   move into the Pictures inspector once it shows the same facts.
+7. **Tests.** Each inspector through its real owner (a protocol fixture
+   for the Floor, the picture store for Pictures); bounds; the Floor's
+   no-answer path; save and reload of a frozen inspection; switches reset
+   when the mode closes; nothing runs while closed.
+8. **Slices.** (a) `Inspection` model, `Inspect` trait, tabs and
+   selection; (b) Windows and Desk; (c) Pictures; (d) Floor over the
+   message boundary; (e) Scene, damage and overlays; (f) Input; (g)
+   Timing; (h) Log ring; (i) freeze and save; (j) switches.
+9. **Not verified.** Everything the seat shows: legibility, the overlays'
+   alignment on a real output, and the cost on the real GPU.
+
+### A29 plan: the Debug canvas (December 12)
+
+The owner's direction: the Debug mode is a canvas. The window manager's
+stack is a frame on it, zoomed and panned freely; the screen the desktop
+lays out for can be any resolution; the panels are docked and resizable;
+a bottom panel holds the tools that show time. Ideas taken: browser
+developer tools' device mode (a screen of any size and scale, apart from
+the real one), Figma's artboards (a frame on an infinite canvas, zoom
+about the pointer, fit and 100%), Dream's own `Canvas` and `DockView`.
+Rejected: scaling the stage by one factor fixed to the screen's shape
+(A27's prototype: it frees height in proportion to width, which left a
+band of about 213 px on 2560x1440 for a 56 px header), and resizing the
+real windows to make room (a mode is transient; D95 keeps resize for
+docked bars).
+
+1. **Invariant.** Three things are independent and each has one owner:
+   the *emulated screen* (size and scale the Desk lays out for and the
+   apps are told; owned by the Stage, the real output until changed),
+   the *view* (pan and zoom: how the frame is looked at; owned by the
+   Debug mode, never told to an app, never makes an app redraw) and the
+   *panels* (docked, sized by the person; owned by the dock). The frame
+   shows the truth: the Scene and every layer as they would be on a
+   screen of the emulated size. Outside the frame the Scene continues,
+   dimmed, as context (slice 6). Leaving the mode undoes the emulated
+   screen and the view; the panels keep their sizes.
+2. **Design.** The panels are `livspeil-ui-widgets::DockView` (splitters,
+   minimums, collapse, double-press reset) under a fixed header across
+   the top: the inspector on the right, the timeline at the bottom
+   (between the left and right panels, so under the canvas only). The
+   dock's centre is the canvas. The view is `Framing::{Fit, Free(Canvas)}`
+   with `livspeil-ui-layout::Canvas`: Fit follows the centre (splitter
+   drags, screen changes) with a margin; any zoom or pan makes it Free.
+   The stage element keeps its place in the tree (so the open and close
+   animate) and gets the canvas's scale and translation; it is clipped to
+   the canvas while the panels show, through a wrapper that keeps screen
+   coordinates so the close never jumps. Input reaches the desktop
+   through the same transform as today. The emulated screen (slice 3) is
+   the Stage's own size apart from the output: a pretend output given to
+   the Desk (the hotplug path: tiled windows re-tile, floating ones are
+   kept inside) and to the Floor (`wl_output` mode and scale, fractional
+   scale), never a second layout path.
+3. **Controls.** Mod is the desktop's modifier (Alt in a window, Super on
+   the seat). Mod+scroll anywhere on the canvas zooms about the pointer;
+   scroll or drag on the canvas outside the frame pans; mod+0 fits,
+   mod+minus and mod+equal zoom out and in; the header shows the zoom
+   with Fit and 100% buttons. Inside the frame, without mod, the pointer
+   and keys belong to the desktop and its apps. Above 100% window
+   pictures are sampled by nearest pixel (slice 6) to inspect real pixels.
+4. **Adversarial.** Zoom is clamped (10% to 800%); a pan keeps at least
+   48 px of the frame in the canvas, so it cannot be lost; emulated sizes
+   are clamped (320 to 7680 px a side) and the scale is one of the
+   supported steps; a custom size applies when the drag ends, not per
+   step (no resize storm). A slow app keeps its old size until it
+   answers; the Floor tab shows windows owing a configure. Direct
+   scanout stays off while the mode is open.
+5. **Cost.** Closed: three wrapper elements and no handlers. Open: the
+   stage is drawn through one transform as before; the view never makes
+   an app redraw; an emulated 4K screen costs the apps' larger buffers
+   (shown in the Pictures tab).
+6. **Future.** Dream Mode is the second canvas mode on the same pieces;
+   more screens (multi-output) become more frames on the canvas.
+7. **Removal.** `stage()`'s fixed shrink, `DEBUG_SIDE`, `MIN_SCALE` and
+   the bottom-left anchoring; the edge panels' own placement (`edge()`);
+   D95 question 2.
+8. **Tests.** The framing (fit in a centre, zoom about a point, the pan
+   limit, 100%) as units; through the real tree: the frame fits the
+   canvas, a splitter drag refits it, mod+scroll zooms, a drag outside
+   the frame pans, clicks inside still reach the desktop, closing gives
+   the screen back; goldens.
+9. **Slices.** (1) the canvas view and the docked, resizable panels;
+   (2) the bottom panel's frame timeline (per frame: time against the
+   refresh budget, missed vblanks, scanout or composed, damaged share;
+   a bounded record kept only while open); (3) the emulated screen
+   (presets 1366x768, 1920x1080, 2560x1440, 3840x2160, 1080x1920,
+   1280x800; scales 1, 1.25, 1.5, 1.75, 2; custom), undone on close;
+   (4) the monitor's own modes, from the session; (5) event lanes in
+   the timeline (input, commits, configures sent and acknowledged,
+   frames shown, from the Floor's timestamps over the message channel;
+   a tick selects its window); (6) nearest-pixel sampling above 100%,
+   the Scene outside the frame and a log tail; the panels' sizes
+   remembered between sessions.
+10. **Not verified.** Everything on the seat: legibility, the feel of
+    zoom and pan on a real touchpad, apps resizing to an emulated
+    screen, the cost on the real GPU.
+
+Seat run (owner, December 12, slice 1): the header, the inspector, the
+splitter, every canvas key, the open and close animation, slow motion
+and the switches work. The header looks taller than it needs (56
+logical px, times the screen's scale): it becomes 40 px once the zoom
+controls move to the viewport bar (slice 7).
+
+**Slice 7: the viewport bar** (the owner's direction: a shelf on the
+viewport, like Blender's and Houdini's viewport headers, so use and
+movement are under control; named the viewport bar and its toggles
+viewport options, because "tools" are kept for Livspeil's real tools
+later). A strip at the top of the canvas, these groups, each option
+owned in one place:
+
+1. *Locks* (one input filter on the canvas, before the desktop sees an
+   event; all turn off when the mode closes): **Pick** (a click selects
+   the window or part under it in the inspector instead of reaching the
+   app, like a browser inspector's element picker; first to build),
+   **lock input** (nothing reaches the desktop or the apps), **lock
+   layout** (no window moves or resizes by drag; apps still get clicks
+   and keys), **lock desktop keys** (only the Debug mode's keys; the
+   rest go to the app), **lock view** (no zoom or pan).
+2. *Window drawing* (how Live draws the stage, never told to a client;
+   remembered between openings): windows full, content only (the app's
+   picture without Live's frame), outlines only (windows, parts and
+   popups as labelled rectangles) or hidden; the Scene shown, hidden or
+   alone; each D95 layer shown or hidden; title and id labels.
+3. *Overlays* (drawn over the stage in its space): damage (moved from
+   the header's switch), opaque and input regions, the hit point under
+   the pointer and the element it reaches, a pixel grid above 400%.
+4. *Navigation*: the zoom readout, Fit, 100%, zoom to the selection, and
+   the Screen picker (slice 3), moved from the header.
+
+5. *Grids* (the owner, December 12): off, lines or dots; a size of 8,
+   16, 32 or 64 stage pixels, or adaptive (it subdivides as the zoom
+   grows and merges as it shrinks, like Blender's); on the canvas behind
+   the frame, and optionally over the frame to check alignment. A grid
+   is one quad with a pattern fill drawn by the GPU (a new `Fill` case in
+   ui-core and ui-render), never thousands of elements; the timeline's
+   bars want the same kind of primitive.
+
+Every option has a tooltip, and a key where it earns one; closed, the
+bar costs nothing. Its icons are Boxicons (D22) from the whole core set
+vendored in `assets/icons/boxicons-core/` (the outline `basic/` icon
+off, the `filled/` one on); a new one only needs its name in
+`livspeil-ui-icons`' registry.
+
+### A30 plan: structured logs (December 12, D96)
+
+Ideas taken: Loki's model (a line is a JSON object; a few low-cardinality
+labels, here `source` and `level`, everything else parsed at query time
+with `| json`), journald's per-process capture (each process's output
+labelled by who wrote it), and tracing's layers. Rejected:
+tracing-subscriber's JSON format (its keys differ from the schema, the
+level is upper case, the message sits inside `fields`, and app lines are
+not tracing events, so two schemas would result) and a log daemon.
+
+1. **Invariant.** Every line of a session's log is one JSON object of
+   one schema, written by one writer that owns the file. Nothing else
+   writes into it: apps' stdout and stderr and Live's own stderr go
+   through pipes and come out as records.
+2. **Design.** A crate, `livspeil-log` (GPL-3.0, headless):
+   `Record { ts, level, source, target, msg, fields }` with one
+   serializer for tracing events and captured lines alike; `init`
+   installs the subscriber once per binary (the file writer, a coloured
+   text console when stderr is a terminal, the ring the Debug mode's
+   Log tab reads, panics as records); the session files (numbering,
+   `latest.jsonl`, the newest kept) move here from Live; `capture`
+   gives a child its own pipe and labels its lines with the app and pid.
+3. **Adversarial.** Lines cut at 4 KiB; invalid UTF-8 replaced; a
+   flooding app is rate-limited with a "dropped N lines" record; a size
+   cap per session file; a full disk or a closed file never blocks or
+   panics the caller (the record is dropped and counted).
+4. **Cost.** One serialization per enabled event; a reader thread for
+   the pipes; nothing for disabled events.
+5. **Future.** Dream and the CLI call the same `init`; a shipper
+   (Alloy, Promtail) reads the files as they are.
+6. **Removal.** The text file layer, Live's `session_log.rs`, the raw
+   stderr redirect; `log_ring` moves into the crate.
+7. **Tests.** The schema of a record; a real child's output becoming
+   records with its label; the flood bound; long and invalid lines;
+   the file numbering and pruning; the viewer's rendering.
+8. **Slices.** (1) the crate, the schema and the writer, Live on it;
+   (2) the pipes for stderr and each app; (3) the Floor's binaries;
+   (4) the Log tab as structured rows (time, level, source, message,
+   fields as child rows); (5) `livspeil-live log` (pretty, follow,
+   filter by level, source, app, target and text, or raw JSON) and a
+   short doc on shipping to Loki.
+9. **Not verified.** The seat: real apps' output volume, the console
+   view in a real terminal.
+
+### Observability plan (S01, T03)
+
+`f85f8a4` adds a per-run numeric `session_id` to the Live host startup,
+screen replacement, pause/resume, direct-scanout transitions and final
+input-latency/vblank summaries. `b07a214` adds seat-active state, output
+serial and cursor-plane presence to Floor's pause/resume records. The
+following IDs are the remaining review hooks. Each event must carry only
+bounded identifiers and counters: `session_epoch`,
+`output_serial`, `window_id`, `commit_id`, `generation`, `submission_id`,
+`shown_sequence` and `reason`. Do not log pixels, buffer contents or unbounded
+client strings.
+
+- **OBS-S01-01 (seat handoff):** log libseat pause/resume, seat-active state,
+  DRM operation and errno (including cursor-plane `EPERM`) once per
+  `session_epoch`/`output_serial` transition; duplicate callbacks are counted,
+  not emitted repeatedly.
+- **OBS-T03-01 (presentation attribution):** log the bounded identity chain
+  `commit_id → generation → submission_id → Shown(shown_sequence)` for each
+  presented or discarded feedback record, with A/B arm and discard reason.
+- **OBS-T03-02 (review blockers):** count pause/stale-callback, `Keep`
+  identity, bounded-dedupe and render-failure outcomes by exact reason and
+  generation; emit the first four per window, then powers of two, and retain
+  the exact saturating counters in the summary.
+
+These hooks are diagnostic evidence only; none is an acceptance claim until
+the physical-seat and presentation tests in S01/T03 pass.
+
+Session terminal recovery now preserves a bounded failure class (`drm`,
+`event-loop`, `output` or `resource`) and UTF-8-safe detail in both structured
+logs and the `Stopped` message. This keeps driver diagnostics actionable while
+preventing a malformed backend error from creating an unbounded diagnostic.
+
+## Done log
+
+One line per closed row; the full row and its evidence are in git (`git show aa993b4:docs/stabilization-board.md`, then `git log -S<id>`).
+
+| ID | State | What |
+|---|---|---|
+| A01 | P0 · Done (December 12), seat-verified | Three content messages (`Picture`, `Buffer`, `Frame`) and three acknowledgements (`FrameDone`, `Release`, `SurfaceFrameDone`) coexist. |
+| A03 | Verified locally (closed December 12; no seat check needed) | A tree of only SHM parts is composed on the CPU on the UI thread: every cached part's pixels are cloned each frame, a root-sized buffer is allocated and every part is blended, whatever changed. |
+| A04 | Done | `state.rs` is about 6,800 lines with one 3,500-line `impl ServerState`; `pictures.rs` is about 3,200. |
+| A05 | Verified locally (closed December 12; no seat check needed) | In `emit_surface_frame` a root GPU commit that cannot be described (`gpu_buffer` fails) releases the buffer but leaves it as dirty content, so the next flush releases it again or ... |
+| A06 | Verified locally (closed December 12; no seat check needed) | The "keep the root" rule is written twice (`emit_surface_frame`, `surface_frame_has_capacity`). |
+| A07 | Verified locally (closed December 12; no seat check needed) | `fs2` (last release 2018) was added for the release store's lock; the standard library has `File::lock` since Rust 1.89. |
+| A08 | Verified locally (closed December 12; no seat check needed) | Private XWayland teardown kills an `Xwayland :N` that holds the lock or is its child, but does not check that the lock's owner is this process. |
+| A09 | Verified locally (closed December 12; no seat check needed) | `surface_compose.wgsl` and `surface_compose_nv12.wgsl` have no SPDX header and no `REUSE.toml` entry; the gate cannot catch it without `reuse`. |
+| A10 | Verified locally (closed December 12; no seat check needed) | `session_host.rs` has a production `expect` (it cannot fire, but the rule bans it). |
+| A11 | P2 · Done (rule at the top of the handoff) | This board records 26 commit hashes and many test counts; each refresh was its own commit. |
+| A12 | Verified locally (closed December 12; no seat check needed) | Regression from `2c08a13`: an SHM root-only window never records a rendered layout (its texture comes through the legacy `upload` path), so the root-only `Keep` control frame that ... |
+| A13 | Done (seat-verified December 11: the owner approved it) | Owner's earlier seat run on December 10 at `9c8cc1a` showed the original failure: Firefox flickered during resize and became blank after a focus switch, with repeated `MissingPart` composition failures. |
+| A14 | P0 · Done (December 12), seat-verified | A nonzero root or popup `set_window_geometry` previously made drawing and hit-testing use different coordinate origins, producing the reported pointer shift and missed menu clicks. |
+| A16 | Verified locally (closed December 12; no seat check needed) | Every root commit (`commit_window_root`) finds its synchronized children by scanning every surface the Floor knows, of every client, and walking each one's parent chain ... |
+| A17 | P1 · Done (December 12), seat-verified | Seat log, December 10: twice in Firefox's first 21 seconds a GPU composition failed with `ImportUnavailable` and the next host frame showed the placeholder (`window shown without a picture ... |
+| A18 | P1 · Done (seat-verified) | Owner's seat run on December 10 at `c69141d`: A13, A14 and A17 checks passed (Firefox resize, switching, menus near edges, smoothness, a VT switch). |
+| A19 | P1 · Done (seat-verified) | Owner's seat run on December 10: with Livspeil on tty1, Hyprland started on tty2 and Firefox opened there; Livspeil exited and Hyprland's portal (`xdg-desktop-portal-hyprland`) ... |
+| A20 | P1 · Done (seat-verified) | A crash on December 10 lost its evidence: `make session` piped the session through `tee` into one `session.log`, which the next session truncated (a first stopgap kept one previous log, 63c7157). |
+| A21 | P3 · Done | Owner's rule (December 10): generated IDs are UUIDv7 (time-ordered). |
+| A22 | P1 · Done (seat-verified December 12: the owner opened Firefox's menus) | Firefox's menus (context, app menu, drop downs) were clickable but never drawn. |
+| A23 | Done (seat-verified December 11: the owner approved it) | Owner's seat run 2: a new window often opens very small (an app such as Firefox reuses the last size it saved, which can be a small tile's); and a window opened as a tile keeps ... |
+| A24 | Done (seat-verified December 11: the owner approved it) | Owner's seat run 3: spotify-launcher installed with yay during a session was not in the launcher. |
+| A25 | Superseded by A26 | The Firefox popup can be interactive while its pixels are invisible; logs alone do not identify the first lost stage. |
+| A26 | Done (December 11) | The forensic debugger added after the December 10 hand-off (`de73197` to `579c4b2`, about 5,200 lines: `debug.rs` 2,276, `debug_view.rs` 1,490, hooks in `pictures`, ... |
+| A31 | P0 · Done (December 12), seat-verified | Owner, on the seat with A29 slices 1 to 7b: the Debug mode was slow and laggy, a CPU core stressed and the GPU busier. |
+| A32 | P0 · Done (December 12), seat-verified | Owner, on the seat after A31: the Debug mode still lags and skips frames, without the CPU load; Live mode does not. |
+| A34 | P0 · Done (December 12), seat-verified | Owner, on the seat: feh started fullscreen (its own fullscreen, not Fill) was drawn glitching, with frames of the windows below over its picture. |
+| A35 | P1 · Done (December 12), seat-verified | Owner, on the seat: after dragging a Debug panel's gap, Super+Shift+D did nothing until something else was clicked. |
+| A36 | P1 · Done (December 12), seat-verified | Owner, on the seat: Firefox's submenus (a menu item that opens another menu) were never drawn. |
+| A37 | P1 · Done (December 12), seat-verified | Popup grabs work since A36, and with them the menu experience: keys go to the open menu, and a press outside closes it. |
+| R01 | Verified locally (closed December 12; no seat check needed) | At the baseline, `Store::set_frame` returned false for every multi-part frame and never updated `sizes`; `nested::content` used that stale size to lay out the texture. |
+| R07 | P1 · Done (December 12), seat-verified | `view_at` once emitted child offsets in unnormalized root-surface coordinates, which caused the nonzero-geometry pointer and popup shift. |
+| R10 | P1 · Done (December 12), seat-verified | SHM tree composition retains per-part textures, while GPU composition uploads only changed SHM regions and reuses imported/snapshotted GPU sources. |
+| R13 | Verified locally (closed December 12; no seat check needed) | `emit_surface_frame` took a child's returned SHM picture before checking `presented && !dirty`. |
+| S10 | Verified locally (closed December 12; no seat check needed) | Rounded rendering/clips, paint/damage code, picker/dialog/toast behavior, icons and wasmtime also changed. |
+| V01 | Verified locally (closed December 12; no seat check needed) | A sandbox-only registry-handshake stall previously obscured the socket tests. |
+| V03 | Verified locally (closed December 12; no seat check needed) | At the baseline, the protocols page (now part 1 of `specs/livspeil-floor-spec-v0.md`) called headless lifecycle coverage complete and the app pictures page (now part 3) said no real display had been tested. |
+| V04 | Verified locally (closed December 12; no seat check needed) | Local checks are the stated gate while CI is disabled by project policy. |
+| V06 | P0 · Done (December 12), seat-verified | The original Firefox cluster has now been split by ownership boundary. |
