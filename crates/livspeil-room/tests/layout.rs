@@ -6,8 +6,8 @@
 mod common;
 
 use common::{id, registry};
-use livspeil_doc::{Document, format, parse, rewrite};
 use livspeil_graph::{Graph, GraphSnapshot, NodeId};
+use livspeil_room::{Document, format, parse, rewrite};
 
 const ROOM: &str = r#"room "Layout" format=1 min-tier="T0" {
   network "/" {

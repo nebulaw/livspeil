@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 [package]
-name = "livspeil-doc"
-description = "Document model, KDL serialization, migrations and asset references"
+name = "livspeil-room"
+description = "The room document: model, KDL serialization, migrations and asset references"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

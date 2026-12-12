@@ -7,7 +7,7 @@
 //! forever. When the format changes incompatibly, bump
 //! [`CURRENT_FORMAT`], append a [`Migration`] from the previous version to
 //! [`MIGRATIONS`], and add a fixture of the old format under
-//! `crates/livspeil-doc/tests/fixtures/format-<n>/`. Fixtures are never
+//! `crates/livspeil-room/tests/fixtures/format-<n>/`. Fixtures are never
 //! edited or deleted.
 //!
 //! Additive changes do not bump the format: new syntax that older files

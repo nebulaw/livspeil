@@ -10,10 +10,10 @@ mod common;
 use std::path::Path;
 use std::sync::Arc;
 
-use livspeil_doc::parse;
 use livspeil_graph::Cooker;
 use livspeil_node_api::{CookContext, NodeError, NodeImpl, NodeRegistry, PortType, Value};
 use livspeil_nodes_core::core_registry;
+use livspeil_room::parse;
 use livspeil_wasm_host::{WasmHost, WasmPackage};
 
 fn hello(host: &WasmHost) -> WasmPackage {

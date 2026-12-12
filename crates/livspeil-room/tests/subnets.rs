@@ -8,9 +8,9 @@ mod common;
 use std::path::Path;
 
 use common::registry;
-use livspeil_doc::{DocError, Document, Location, canonicalize, format, parse, split_prolog};
 use livspeil_graph::{GraphError, PortDirection};
 use livspeil_node_api::PortType;
+use livspeil_room::{DocError, Document, Location, canonicalize, format, parse, split_prolog};
 
 fn charm_demo() -> String {
     let path =

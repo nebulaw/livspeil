@@ -22,7 +22,7 @@ sha2 = { version = "0.10", default-features = false }
 wasmtime = { version = "=48.0.11", default-features = false, features = ["runtime", "cranelift", "std", "wat"] }
 
 [dev-dependencies]
-livspeil-doc = { path = "../livspeil-doc" }
+livspeil-room = { path = "../livspeil-room" }
 livspeil-graph = { path = "../livspeil-graph" }
 livspeil-nodes-core = { path = "../livspeil-nodes-core" }
 wat = "1"

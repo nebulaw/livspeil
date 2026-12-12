@@ -14,7 +14,7 @@ publish.workspace = true
 
 [dependencies]
 livspeil-cmd = { path = "../livspeil-cmd" }
-livspeil-doc = { path = "../livspeil-doc" }
+livspeil-room = { path = "../livspeil-room" }
 livspeil-graph = { path = "../livspeil-graph" }
 livspeil-node-api = { path = "../livspeil-node-api" }
 livspeil-nodes-core = { path = "../livspeil-nodes-core" }

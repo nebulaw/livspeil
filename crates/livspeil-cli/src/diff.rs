@@ -3,11 +3,11 @@
 
 //! `livspeil diff <a> <b> [--format text|jsonl] [--meta]`.
 //!
-//! The diff itself is [`livspeil_doc::diff()`]; this module loads the two
+//! The diff itself is [`livspeil_room::diff()`]; this module loads the two
 //! documents and renders the changes.
 //!
 //! Text: one line per change, `+` added, `-` removed, `~` changed, values
-//! in canonical KDL text (see [`livspeil_doc::Change`]'s `Display`). Nodes
+//! in canonical KDL text (see [`livspeil_room::Change`]'s `Display`). Nodes
 //! are named by path (`lamp`, `desk_lamp/sunrise`); links inside a subnet
 //! end with `in "/desk_lamp"`.
 //!
@@ -36,7 +36,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use livspeil_doc::{Change, Document, ROOT_NETWORK, Subject, diff, parse, room_file};
+use livspeil_room::{Change, Document, ROOT_NETWORK, Subject, diff, parse, room_file};
 
 use crate::usage;
 

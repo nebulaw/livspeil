@@ -30,10 +30,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use livspeil_cmd::{Command, JournalWriter};
-use livspeil_doc::{Document, canonicalize, format, package_dir, parse, split_prolog};
 use livspeil_graph::{Graph, NodeId};
 use livspeil_node_api::{CookContext, Value};
 use livspeil_nodes_core::{StdFs, core_registry};
+use livspeil_room::{Document, canonicalize, format, package_dir, parse, split_prolog};
 use livspeil_script::{
     Capabilities, LogLevel, Outcome, Scene, ScriptConfig, ScriptError, ScriptSession,
 };

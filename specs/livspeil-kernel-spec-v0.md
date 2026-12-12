@@ -31,7 +31,7 @@ collaboration, parallel evaluation, native third-party nodes.
 | `livspeil-graph` | graph, subnets, Charms, type and cycle checks, input sources, scheduler (`Cooker`) | GPL-3.0-or-later |
 | `livspeil-params` | expression language (`expr`), animation channels (`anim`), curve sampling | GPL |
 | `livspeil-cmd` | commands with inverses, `History`, JSON Lines journal | GPL |
-| `livspeil-doc` | KDL room documents, migrations, diff, assets | GPL |
+| `livspeil-room` | KDL room documents, migrations, diff, assets | GPL |
 | `livspeil-nodes-core` | built-in nodes and their spec files | GPL |
 | `livspeil-script` | out-of-process script workers | GPL |
 | `livspeil-wasm-host` | sandboxed WebAssembly node packages | GPL |

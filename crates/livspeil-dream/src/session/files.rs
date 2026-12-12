@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
 
-use livspeil_doc::{
-    Document, PACKAGE_EXTENSION, ROOM_FILE, create_package, package_dir, parse, rewrite, room_file,
-};
 use livspeil_graph::Graph;
 use livspeil_node_api::SystemHost;
 use livspeil_nodes_core::StdFs;
+use livspeil_room::{
+    Document, PACKAGE_EXTENSION, ROOM_FILE, create_package, package_dir, parse, rewrite, room_file,
+};
 
 use super::{OpenError, Session};
 use crate::catalog;
