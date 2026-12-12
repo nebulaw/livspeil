@@ -28,6 +28,16 @@ components.
   white bar that does not sit in the scheme.
   <!-- 2026-12-03: "that context menu has also whitish highlighting on hovering item that does not really sits in this dark mode" -->
 
+## Type
+
+- **Cal Sans is Livspeil's sans: Cal Sans UI for interface and body text,
+  Cal Sans for headings and display (D99). Geist Mono is the mono by
+  default (SUSE Mono, Space Mono and PT Mono are the other choices),
+  Fraunces the serif, Caveat the informal handwriting face.**
+  Why: the owner's taste; they like Cal Sans enough to make it the face of
+  the whole system.
+  <!-- 2026-12-13: "I like cal sans so much I think it should be main font for sans" -->
+
 ## Motion
 
 - **A new input never waits for a running animation. It takes over at once:
