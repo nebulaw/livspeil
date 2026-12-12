@@ -25,8 +25,10 @@
 //! is drawn from then on.
 //!
 //! VRR: asked for while an app is the whole screen (as for direct
-//! scanout, whether or not its buffer goes to the screen as it is), off
-//! otherwise (`ToSession::Vrr`).
+//! scanout, whether or not its buffer goes to the screen as it is) and,
+//! by default, draws steadily; off otherwise (`ToSession::Vrr`; the rule
+//! is [`refresh`]). The loop wakes when it should go off after an idle,
+//! even with nothing to draw.
 //!
 //! Damage: each frame is compared with the one before
 //! ([`DamageTracker`]); a buffer is drawn only where it differs from what
@@ -41,6 +43,7 @@
 //! buffers with no copy, explicit sync) are drawn into each frame.
 
 mod overlay;
+mod refresh;
 mod timing;
 
 use std::collections::{HashMap, VecDeque};
@@ -67,7 +70,7 @@ use crate::nested::serve;
 use crate::nested::server::{FloorSender, PresentedWindow, ServerOptions, ToFloor, WindowId};
 use crate::pictures::Direct;
 use crate::pointer;
-use crate::seat::{Acceleration, Pointer, SeatOptions, Vrr};
+use crate::seat::{Acceleration, Pointer, SeatOptions};
 use crate::session::{SessionScreen, targets};
 use crate::session_environment::SessionEnvironment;
 use crate::session_gpu::SessionGpu;
@@ -712,6 +715,7 @@ pub fn run<R: SceneRenderer>(
             // returns.
             return Ok(());
         }
+        host.settle_refresh();
         host.draw()?;
     }
 }
@@ -763,9 +767,33 @@ impl<R: SceneRenderer> Host<R> {
             .input
             .next_repeat()
             .map_or(IDLE, |at| at.saturating_sub(self.start.elapsed()).min(IDLE));
-        // A resting frame is due when its rest ends.
+        // A resting frame is due when its rest ends; variable refresh
+        // goes off when the covering app idles, with nothing to draw.
         let rest = self.pacing.rest(now).filter(|_| needs && buffer_free);
-        rest.map_or(repeat, |rest| rest.min(repeat))
+        let idle = self
+            .st
+            .refresh
+            .deadline()
+            .map(|at| at.saturating_duration_since(now));
+        [rest, idle]
+            .into_iter()
+            .flatten()
+            .fold(repeat, Duration::min)
+    }
+
+    /// Variable refresh as the rule wants it now, with no frame drawn (the
+    /// covering app went idle).
+    fn settle_refresh(&mut self) {
+        let on = self.st.refresh.settle(Instant::now());
+        self.ask_vrr(on);
+    }
+
+    /// Ask the Floor for variable refresh `on`, when that changes.
+    fn ask_vrr(&mut self, on: bool) {
+        if on != self.st.vrr {
+            self.st.vrr = on;
+            self.sender.send(ToSession::Vrr(on));
+        }
     }
 
     /// Take in one of the session's messages: the apps' buffers the screen
@@ -961,11 +989,11 @@ impl<R: SceneRenderer> Host<R> {
             .hardware_pointer()
             .then(|| covering_surface(scene, viewport))
             .flatten();
-        let vrr = covering.is_some() && self.st.seat.vrr == Vrr::Fullscreen;
-        if vrr != self.st.vrr {
-            self.st.vrr = vrr;
-            self.sender.send(ToSession::Vrr(vrr));
-        }
+        // Whether the covering app brought this frame, before scanout
+        // takes it: a redraw of something else is not a frame of the app.
+        let new_frame = covering.is_some_and(|s| self.pictures.changed(s));
+        let vrr = self.st.refresh.frame(Instant::now(), covering, new_frame);
+        self.ask_vrr(vrr);
         let Some(screen) = self.st.screen.as_mut() else {
             return true;
         };
@@ -1166,6 +1194,8 @@ struct State {
     pending_presentations: PresentationLedger,
     /// VRR was asked for.
     vrr: bool,
+    /// When VRR should be on ([`refresh`]).
+    refresh: refresh::Refresh,
     /// Input timestamps waiting for the first subsequent vblank.
     pending_inputs: VecDeque<Duration>,
     /// Bounded input-to-present diagnostics.
@@ -1214,6 +1244,7 @@ impl State {
             frames: 0,
             direct: false,
             vrr: false,
+            refresh: refresh::Refresh::new(seat.vrr),
             pending_inputs: VecDeque::new(),
             pending_presentations: PresentationLedger::new(session_id),
             input_latency: InputLatency::default(),

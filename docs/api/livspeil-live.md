@@ -1058,7 +1058,9 @@ impl Pointer {
 /// When the screen's refresh follows the app's frames.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Vrr {
-    /// While an app is the whole screen (D94).
+    /// While an app is the whole screen and draws steadily: a game or a video, not a still picture (D94, amended by A38).
+    Auto,
+    /// While any app is the whole screen (D94 as first written).
     Fullscreen,
     /// Never.
     Off,

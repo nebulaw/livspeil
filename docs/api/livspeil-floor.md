@@ -2083,8 +2083,8 @@ pub enum Step {
     Free(usize),
     /// `buffer` is on the screen now: tell Live, with the vblank.
     Shown(usize),
-    /// Commit the cursor plane alone (it moved or changed, and no flip is coming to carry it), with an event.
-    Cursor,
+    /// Commit the screen's state alone, with an event: the cursor plane (it moved or changed) and the CRTC's settings (variable refresh), when no flip is coming to carry them.
+    State,
     /// Put client buffer `id` on the screen as [`Step::Flip`] does.
     FlipClient {
         /// The client buffer, as Live names it.
@@ -2121,10 +2121,10 @@ impl Flips {
     pub fn uses_client(&self, id: u64) -> bool;
     /// Whether the session is active (not paused).
     pub fn active(&self) -> bool;
-    /// The cursor moved or changed.
-    pub fn cursor_changed(&mut self) -> Vec<Step>;
-    /// The driver refused a cursor-only commit: it is dropped (the next change tries again), and a waiting frame flips.
-    pub fn cursor_failed(&mut self) -> Vec<Step>;
+    /// The screen's state changed (the cursor moved or changed, variable refresh was switched).
+    pub fn state_changed(&mut self) -> Vec<Step>;
+    /// The driver refused a state-only commit, or there was nothing to commit it with: it is dropped (the next change or flip carries the state), and a waiting frame flips.
+    pub fn state_failed(&mut self) -> Vec<Step>;
     /// Live presents `buffer`.
     pub fn present(&mut self, buffer: usize) -> Result<Vec<Step>, NotLive>;
     /// Live presents `buffer` with the physical rectangles changed since its previous contents.

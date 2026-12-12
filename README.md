@@ -448,7 +448,7 @@ it. The same file sets how mice and touchpads behave and whether variable
 refresh is used (every key is optional; a typo is refused):
 
 ```toml
-vrr = "off"                 # default "fullscreen"
+vrr = "off"                 # default "auto": fullscreen games and video; or "fullscreen"
 [mouse]
 natural_scroll = false      # content follows the fingers
 acceleration = "flat"       # default "adaptive"
@@ -460,8 +460,9 @@ tap_to_click = true
 ```
 
 Only what changed is redrawn; a fullscreen app goes to the screen
-as it is, with variable refresh where the monitor can switch it without
-going dark. Ctrl+Alt+F1 to F12 switch consoles and back. Super+Shift+Q
+as it is, with variable refresh while it draws steadily (a game, a
+video; not a still picture) where the monitor can switch it without going
+dark. Ctrl+Alt+F1 to F12 switch consoles and back. Super+Shift+Q
 leaves: the apps close and the console returns. Everything Live and the Floor say is kept in
 a numbered, dated log per session in `~/.local/state/livspeil/logs`
 (`latest.log` is the newest; `RUST_LOG=debug make session` for more).

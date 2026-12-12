@@ -848,7 +848,7 @@ impl Output {
                     tracing::warn!("{e}");
                     return;
                 }
-                self.cursor_changed();
+                self.state_changed();
             }
             ToSession::CursorAt(at) => {
                 let Some(cursor) = self.cursor.as_mut() else {
@@ -858,7 +858,7 @@ impl Output {
                     return;
                 }
                 cursor.at = at;
-                self.cursor_changed();
+                self.state_changed();
             }
             ToSession::Shutdown => self.shutdown(),
         }
@@ -965,8 +965,9 @@ impl Output {
             .retain(|f| clients.iter().any(|(c, _)| c == f));
     }
 
-    /// Set VRR as Live wants it, where it switches without a modeset: the
-    /// next flip carries it.
+    /// Set VRR as Live wants it, where it switches without a modeset: it
+    /// goes to the screen now, in a commit of its own when no flip is
+    /// coming, so a screen that shows a still picture follows Live too.
     fn apply_vrr(&mut self) {
         // libseat can revoke the DRM master before calloop delivers
         // PauseSession. The seat state, rather than the DRM device's cached
@@ -975,21 +976,17 @@ impl Output {
             return;
         }
         match self.surface.use_vrr(self.vrr_wanted) {
-            Ok(()) => tracing::info!(
-                "VRR {}",
-                if self.vrr_wanted {
-                    "on: an app is the whole screen"
-                } else {
-                    "off"
-                }
-            ),
+            Ok(()) => {
+                tracing::info!("VRR {}", if self.vrr_wanted { "on" } else { "off" });
+                self.state_changed();
+            }
             Err(e) => tracing::warn!("VRR {}: {e}", self.vrr_wanted),
         }
     }
 
-    /// The cursor moved or changed: commit it now, or with the next
-    /// commit.
-    fn cursor_changed(&mut self) {
+    /// The screen's state changed (the cursor, variable refresh): commit
+    /// it now, or with the next commit.
+    fn state_changed(&mut self) {
         // A message can race libseat's pause notification. Preserve the new
         // logical cursor state, but never submit it after seat revocation.
         if !self.session.is_active() {
@@ -998,7 +995,7 @@ impl Output {
         let steps = self
             .screen
             .as_mut()
-            .map(|s| s.flips.cursor_changed())
+            .map(|s| s.flips.state_changed())
             .unwrap_or_default();
         self.steps(steps, None);
     }
@@ -1336,21 +1333,31 @@ impl Output {
                         queue.extend(next);
                     }
                 }
-                Step::Cursor => {
+                Step::State => {
                     if !self.session.is_active() {
                         return;
                     }
                     let Some(cursor) = self.cursor.as_ref() else {
-                        continue;
-                    };
-                    if let Err(e) = self.surface.page_flip([cursor.state()], true) {
-                        tracing::warn!("cursor commit: {e}");
+                        // Nothing to commit the state with: it rides the
+                        // next flip, and the commit is not in flight.
                         let next = self
                             .screen
                             .as_mut()
-                            .map(|s| s.flips.cursor_failed())
+                            .map(|s| s.flips.state_failed())
                             .unwrap_or_default();
-                        if !self.disable_cursor("cursor-only commit rejected") {
+                        queue.extend(next);
+                        continue;
+                    };
+                    // The commit carries the CRTC's state too (Smithay
+                    // puts variable refresh in every flip).
+                    if let Err(e) = self.surface.page_flip([cursor.state()], true) {
+                        tracing::warn!("state commit: {e}");
+                        let next = self
+                            .screen
+                            .as_mut()
+                            .map(|s| s.flips.state_failed())
+                            .unwrap_or_default();
+                        if !self.disable_cursor("state commit (with the cursor) rejected") {
                             return;
                         }
                         queue.extend(next);
@@ -1687,7 +1694,7 @@ mod tests {
                 Step::Free(1),
                 Step::FreeClient(99),
                 Step::Shown(2),
-                Step::Cursor,
+                Step::State,
             ],
         );
         assert_eq!(
