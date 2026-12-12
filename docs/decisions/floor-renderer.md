@@ -8,7 +8,7 @@ SPDX-License-Identifier: CC-BY-4.0
 Status: **superseded by the session renderer**. This document records the
 early GLES spike and its trade-offs. The shipped session path uses wgpu for
 Live's rendering into Floor-owned GBM scanout buffers; see
-[`specs/livspeil-floor-spec-v0.md` (part 4)](../../specs/livspeil-floor-spec-v0.md) for the current design and
+[`specs/floor.md` (part 4)](../../specs/floor.md) for the current design and
 validation status. The nested GLES path remains useful as a separate
 research/compatibility path.
 
@@ -148,7 +148,7 @@ as a fullscreen client below the windows) needs another look.
 - HiDPI: output pixels are logical pixels (scale 1).
 - TTY build: compiles only. Hotplug, multi-output, hardware cursor plane,
   direct scanout, VRR and a session launcher are not done (see
-  `specs/livspeil-floor-spec-v0.md` (part 4)).
+  `specs/floor.md` (part 4)).
 - Window frames of clients that draw their own decorations get only a
   shadow, never a titlebar (decided by whether the client bound the
   decoration protocol).

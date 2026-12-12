@@ -3,7 +3,7 @@
 
 //! Layers: compositor properties (transform, opacity, frame) held beside
 //! the element tree instead of baked into it, and the per-frame tasks that
-//! drive them (`specs/livspeil-ui-frame-pipeline.md`, 4.1).
+//! drive them (`specs/ui-frame-pipeline.md`, 4.1).
 //!
 //! A view owns a [`Layer`] (see [`ViewContext::layer`](crate::ViewContext::layer))
 //! and attaches it to an element with [`Element::layer`](crate::Element::layer).

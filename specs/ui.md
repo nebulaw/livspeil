@@ -45,7 +45,7 @@ License: **MPL-2.0** (D33, "choose the loose option, relicense later if needed")
   - `Image` / `Icon`: atlas-backed.
   - `Backdrop`: a region that samples and blurs what is behind it.
   - `Surface`: an external texture (the 3D viewport, a world preview).
-  - `Curve`: a stroked cubic Bézier (node canvas wires), one instance each; there is no general path primitive. Data formats: `livspeil-ui-frame-pipeline.md`, section 4.5.
+  - `Curve`: a stroked cubic Bézier (node canvas wires), one instance each; there is no general path primitive. Data formats: `ui-frame-pipeline.md`, section 4.5.
 - **Batching**: sort by layer; one instanced pipeline for quads (SDFs in the fragment shader), shadows, sprites and curves, so painter order costs no state changes; batches break at backdrops, glyph atlas changes and runs of curves.
 - **Icons are not drawn with Vello.** Boxicons are simple filled paths, so they are rasterized once per needed physical size into an alpha atlas (zeno, the glyph rasterizer; the atlas is the glyph atlas), cached, and tinted at draw time. Vello is reserved for the Design Studio canvas (vector content), not for UI chrome.
 - **Blur**: dual-Kawase at half or quarter resolution, per-region, cached while the backdrop region and the content under it are unchanged (caching not built yet). Quality by tier: T2 radius ~24 px at half res; T1 ~12 px at quarter res; T0 none (opaque tint).
@@ -65,7 +65,7 @@ License: **MPL-2.0** (D33, "choose the loose option, relicense later if needed")
 - Why not immediate mode: complex panels (inspector, node canvas, timeline) need persistent state, virtualization, accessibility identity.
 - Stable `ElementId`s everywhere (needed for AccessKit, animations, focus).
 - Xilem-style diffing was considered; models + views is built and kept.
-- Positions that change every frame (pan, zoom, scroll) are layers: compositor properties that change without rendering a view or running layout (`livspeil-ui-frame-pipeline.md`, 4.1).
+- Positions that change every frame (pan, zoom, scroll) are layers: compositor properties that change without rendering a view or running layout (`ui-frame-pipeline.md`, 4.1).
 
 ## 6. Animation and motion
 - One `Animatable<T>` abstraction (floats, vectors, colors in OKLab, transforms). Drivers: **Spring** (`response` seconds, `damping` ratio) and **Tween** (`duration`, easing).
@@ -130,7 +130,7 @@ Published scenes can carry their own widgets. A Charm UI is either (a) a node gr
 - Typical Dream Mode layout: UI CPU time per dirty frame < 1 ms on a modern desktop CPU (originally stated for an M-series Mac); GPU time of the whole UI < 1.5 ms at 1080p on an Intel Xe-class iGPU with T1 settings.
 - Idle: zero frames, zero GPU wakeups.
 - 120 fps scroll and drag on capable displays.
-- NodeCanvas with 2000 nodes / 3000 links (headless, release, i5-12500T): 0.6–0.9 ms of CPU for a frame that pans or moves a node, 1.5 ms with the whole graph in view (`docs/benchmarks.md`). The frame pipeline that gets there is `livspeil-ui-frame-pipeline.md` (D65).
+- NodeCanvas with 2000 nodes / 3000 links (headless, release, i5-12500T): 0.6–0.9 ms of CPU for a frame that pans or moves a node, 1.5 ms with the whole graph in view (`docs/benchmarks.md`). The frame pipeline that gets there is `ui-frame-pipeline.md` (D65).
 
 ## 14. Screenshot harness (`livspeil-ui-shot`)
 - `cargo xtask shot` renders every registered scene (widgets, gallery pages, containers) at 1x and 2x and diffs against goldens in `crates/livspeil-ui-shot/goldens/`.
@@ -153,7 +153,7 @@ The original M1.1–M1.6 plan was re-cut into smaller PRs:
 | M1.11 | #38 | gallery pages for containers and NodeCanvas; host applies window requests; Linux run docs |
 | Round 14 | #39–#43, #45 | optional Linux AT-SPI feature; neutral colours and softer shadows (D59, D60, D62); popups fade without scaling (D61); bounded trackpad overscroll; macOS blur path and fallback (D63); IconButton styles, Tabs, Popover, Dialog/Sheet, Toast |
 | M1.12–M1.14 | round 14 polish | Boxicons icon atlas (`livspeil-ui-icons`); tab overflow affordance, wrapped-text height, narrow gallery layouts; text moves with its box |
-| M1.15 (frame pipeline) | #49–#51, #53 | measurement and budgets; compact instances and a curve primitive; layers and layout boundaries; NodeCanvas changes per node (`livspeil-ui-frame-pipeline.md`) |
+| M1.15 (frame pipeline) | #49–#51, #53 | measurement and budgets; compact instances and a curve primitive; layers and layout boundaries; NodeCanvas changes per node (`ui-frame-pipeline.md`) |
 
 Not built yet: Tree, Table, ColorPicker, CurveEditor, Viewport, auto-generated inspector; `Image` drawing (icons do not use it); layout animations; adaptive accent from the scene (the accent is only contrast-clamped); drag and drop between elements; Bevy and layer-shell hosts; damage tracking and blur caching; high contrast and text scale; NodeCanvas node delete, unlink-by-drag and keyboard navigation.
 

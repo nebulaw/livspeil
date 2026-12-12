@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Helpers shared by the desktop's tests. Case ids (`a01`, `g03`, ...) are
-//! those of `docs/desk-test-plan.md`.
+//! those of `docs/test-plan.md`.
 
 #![allow(dead_code)]
 

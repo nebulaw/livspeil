@@ -6,7 +6,7 @@
 //! pause, frame callbacks, redraws, direct scanout, the picture store's
 //! report, and a menu drawn as Firefox and GTK draw theirs, in a
 //! subsurface of the popup surface (A22). Case ids are those of
-//! `docs/desk-test-plan.md`, section N.
+//! `docs/test-plan.md`, section N.
 
 use super::*;
 

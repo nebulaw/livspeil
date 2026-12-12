@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `livspeil-live`: Live Mode in a window (`specs/livspeil-desk-spec-v0.md`).
+//! `livspeil-live`: Live Mode in a window (`specs/desk.md`).
 //! Augmented (the default): one empty window to begin with; mod+Enter opens
 //! more. Nested (`--nested`, Linux): real Wayland clients on Live's own
 //! socket, served by the Floor; the launcher (mod+Space) starts apps there.

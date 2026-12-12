@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The app launcher driven through Live's window, headless (plan section
-//! K). Case ids are those of `docs/desk-test-plan.md`.
+//! K). Case ids are those of `docs/test-plan.md`.
 
 use std::cell::RefCell;
 use std::rc::Rc;

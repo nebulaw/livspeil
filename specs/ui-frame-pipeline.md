@@ -6,7 +6,7 @@ SPDX-License-Identifier: CC-BY-4.0
 # Livspeil UI frame pipeline (retained rendering)
 
 Status: **accepted** (D65, 2026-11-27); P0, P1, P2 and P4 built. Extends
-`livspeil-ui-spec-v0.md` sections 3, 5, 12 and 13. Nothing else is built
+`ui.md` sections 3, 5, 12 and 13. Nothing else is built
 unless marked so.
 
 ## 1. Rule

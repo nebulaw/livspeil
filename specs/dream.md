@@ -108,7 +108,7 @@ was started.
 
 Since the viewport's V1 the window is a Houdini-like set of panes (scene
 view, parameters, network) between a toolbar and a playbar
-(`livspeil-viewport-spec-v0.md`, section 6.1). The inspector described above
+(`viewport.md`, section 6.1). The inspector described above
 is the Parameters pane, and the transport is in the playbar.
 
 ### Not in these slices

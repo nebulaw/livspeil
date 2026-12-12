@@ -3,7 +3,7 @@
 
 //! The built-in core nodes (milestones M0.2, M0.6 to M0.8 and M0.10).
 //!
-//! See `specs/livspeil-kernel-spec-v0.md`, sections 8 and 9. Every node is
+//! See `specs/kernel.md`, sections 8 and 9. Every node is
 //! deterministic (event nodes keep runtime state, held by
 //! the cooker); each has unit tests and golden cases under
 //! `tests/golden/`. Specs are built in Rust and mirrored by

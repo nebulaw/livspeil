@@ -6,7 +6,7 @@
 //! This crate is the part of Livspeil that node and Charm authors compile
 //! against. It is licensed under the MPL-2.0 (weak, file-level copyleft;
 //! decision D33); the rest of the kernel is GPL. See
-//! `specs/livspeil-kernel-spec-v0.md`, sections 2, 4 and 9.
+//! `specs/kernel.md`, sections 2, 4 and 9.
 //!
 //! Milestone M0.2 scope: concrete port types, [`Value`], [`NodeSpec`],
 //! [`NodeImpl`] and [`NodeRegistry`]. Node specs are mirrored as

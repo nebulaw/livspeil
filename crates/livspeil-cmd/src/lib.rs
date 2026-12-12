@@ -3,7 +3,7 @@
 
 //! Command bus, transactions, undo/redo and the journal.
 //!
-//! Milestone M0.3; see `specs/livspeil-kernel-spec-v0.md`, section 7.
+//! Milestone M0.3; see `specs/kernel.md`, section 7.
 //!
 //! - Every edit to a [`Graph`](livspeil_graph::Graph) is a [`Command`].
 //!   [`Command::apply`] either changes the graph and returns the inverse

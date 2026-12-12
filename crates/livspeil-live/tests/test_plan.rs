@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `docs/desk-test-plan.md` names each case once: tests, commits and
+//! `docs/test-plan.md` names each case once: tests, commits and
 //! owner reports refer to cases by their ids, so two rows with one id
 //! would make those references point at either.
 
@@ -11,7 +11,7 @@ use std::collections::HashMap;
 fn every_case_id_is_used_once() {
     let plan = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/desk-test-plan.md"
+        "/../../docs/test-plan.md"
     ))
     .expect("the test plan");
     let mut seen: HashMap<&str, usize> = HashMap::new();

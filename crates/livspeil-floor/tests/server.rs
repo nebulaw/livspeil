@@ -4,7 +4,7 @@
 
 //! The Floor as Live's protocol-only server (`server`), tested through
 //! its messages with a real Wayland client over a socket pair: no display,
-//! GPU or compositor. Case ids are those of `docs/desk-test-plan.md`,
+//! GPU or compositor. Case ids are those of `docs/test-plan.md`,
 //! section N.
 
 use drm::control::Device as _;
@@ -5308,15 +5308,12 @@ fn advertised(server: &Server) -> Vec<(String, u32)> {
     list
 }
 
-/// N78: the globals advertised are those `specs/livspeil-floor-spec-v0.md` (part 1)
+/// N78: the globals advertised are those `specs/floor.md` (part 1)
 /// lists ("What apps need"), so the list of what apps get cannot drift.
 #[test]
 fn n78_the_globals_are_the_documented_ones() {
-    let doc = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../specs/livspeil-floor-spec-v0.md"
-    ))
-    .expect("the protocols doc");
+    let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/floor.md"))
+        .expect("the protocols doc");
     let block = doc
         .split("```globals\n")
         .nth(1)
