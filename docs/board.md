@@ -126,6 +126,7 @@ Ranked findings from the gallery's goldens on December 3, before D84's neutral c
 | U13 | L | Small windows (700 by 500, narrow tiles) are not designed for. |
 | U14 | S | Ink has no legibility treatment. |
 | U15 | S each | Smaller points: type-scale labels off the baseline, cramped rows, and others. |
+| A45 | M · Planned (December 13, D99), after F2 | The type families of D99 are not shipped; the UI draws in Inter. Vendor Cal Sans UI, Cal Sans, Geist Mono, SUSE Mono, Space Mono, PT Mono, Fraunces and Caveat unmodified with their `OFL.txt`, `assets.lock` lines and REUSE annotations (confirm each licence and reserved names from the files); compile in the three defaults and make Cal Sans UI the UI family (`UI_FAMILY`) with a mono family beside it; measure Cal Sans UI's scripts and keep fallbacks for the rest; install the others with the release and the OS image; regenerate the text goldens and look at every one (sizes, weights, the Georgian fallback). |
 
 ## Seat checks waiting for the owner
 
