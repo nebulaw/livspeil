@@ -330,8 +330,9 @@ it changes; a mistake is shown and the last good settings are kept.
   changes apply on save. Check: a reference page kept true by a test;
   seat: change `vrr`, the scale and the pointer speed while running.
 - F9.2 A Settings app (D27, D28; Later).
-- Today: `rules.toml` and the UI kit's files apply live; `seat.toml` only
-  at start, and there is no reference page (A39).
+- Today: every file applies on save in every host, on the seat too
+  (D100; A39 slice 1, T80): before, the seat watched none of them. There
+  is no reference page yet (A39 slice 2).
 
 **F10 Updates and releases.** Updates as on macOS: offered, confirmed,
 atomic, reversible.

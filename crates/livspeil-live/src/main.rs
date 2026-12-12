@@ -12,18 +12,17 @@ use std::process::ExitCode;
 use std::rc::Rc;
 
 use livspeil_desk::{Launch, Rect};
+use livspeil_live::config::{ConfigFiles, settings_changed};
 use livspeil_live::launcher::{Recents, recents_path};
 use livspeil_live::releases::{self, RELEASES_TAG, ReleaseMonitor};
-use livspeil_live::{
-    Blank, HostMode, Live, RULES_TAG, apps, load_rules, mount_for_mode, rules_changed, rules_path,
-};
-use livspeil_ui_core::{App, KEYMAP_FILE};
+use livspeil_live::{Blank, HostMode, Live, apps, load_rules, mount_for_mode, rules_path};
+use livspeil_ui_core::App;
 use livspeil_ui_host_winit::frame_stats::default_log_path;
 use livspeil_ui_host_winit::{
     HostOptions, HudOptions, PaintRenderer, SurfaceOptions, Titlebar, run,
 };
 use livspeil_ui_paint::{FontSystem, PaintBridge};
-use livspeil_ui_theme::{ConfigEvent, ConfigKind, ConfigWatcher, config_dir};
+use livspeil_ui_theme::{ConfigEvent, ConfigKind};
 use livspeil_ui_widgets::Env;
 
 const SIZE: (f32, f32) = (1280.0, 800.0);
@@ -170,12 +169,11 @@ fn main() -> ExitCode {
 
     #[cfg(target_os = "linux")]
     if args.session {
-        let seat = match seat_options(args.scale) {
-            Ok(seat) => seat,
-            Err(e) => {
-                tracing::error!(error = %e, "could not load session options");
-                return ExitCode::from(2);
-            }
+        // `seat.toml` is read by the session as it runs (D100): a mistake
+        // in it shows a notice over the defaults, never a refused session.
+        let settings = livspeil_live::session_host::Settings {
+            files: ConfigFiles::from_env(),
+            scale: args.scale,
         };
         let ended = livspeil_live::session_host::run(
             app,
@@ -183,7 +181,7 @@ fn main() -> ExitCode {
             SIZE,
             mounted,
             &args.spawn,
-            seat,
+            settings,
             livspeil_live::session_host::Output::Seat,
         );
         let code = match &ended {
@@ -239,25 +237,15 @@ fn main() -> ExitCode {
         }
         None => tracing::info!("running development tree (not a release)"),
     }
-    // Hot reload the desktop's rules and the UI's theme, motion and keymap,
-    // and notice releases installed meanwhile.
-    let mut watcher = ConfigWatcher::new();
-    if let Some(ui) = config_dir()
-        && ui.is_dir()
-    {
-        watcher.watch_dir(&ui);
-        watcher.watch(ui.join(KEYMAP_FILE), ConfigKind::Raw("keymap"));
-    }
-    if let Some(path) = rules_path() {
-        tracing::info!(path = %path.display(), "watching window rules");
-        watcher.watch(path, ConfigKind::Raw(RULES_TAG));
-    }
+    // Every settings file applies as it is saved (D100), and releases
+    // installed meanwhile are noticed.
+    let mut watcher = ConfigFiles::from_env().watcher();
     if let Some(m) = &releases {
         watcher.watch(m.borrow().newest_file(), ConfigKind::Raw(RELEASES_TAG));
     }
     let (live, toasts, in_nested) = (mounted.live, mounted.toasts, args.nested);
     options = options.config(watcher).on_config(move |app, event| {
-        rules_changed(app, live, event);
+        settings_changed(app, live, event);
         if let (
             ConfigEvent::Raw {
                 tag: RELEASES_TAG, ..
@@ -316,20 +304,6 @@ fn finish<C>(result: Result<(), livspeil_ui_host_winit::HostError>, children: C)
     };
     drop(children);
     code
-}
-
-/// The seat's options: `seat.toml`, then `--scale` over it.
-#[cfg(target_os = "linux")]
-fn seat_options(scale: Option<Option<f32>>) -> Result<livspeil_live::seat::SeatOptions, String> {
-    use livspeil_live::seat::{SeatOptions, load_seat, seat_path};
-    let mut seat = match seat_path() {
-        Some(path) => load_seat(&path)?,
-        None => SeatOptions::default(),
-    };
-    if let Some(scale) = scale {
-        seat.scale = scale;
-    }
-    Ok(seat)
 }
 
 /// Configure the process log on stderr, as `RUST_LOG` says, else warnings

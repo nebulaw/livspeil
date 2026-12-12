@@ -718,8 +718,8 @@ One piece of work each, on `main` when the checks pass.
     quarter, from 1 to 3; 1 when the monitor says no size or one under
     100 by 60 mm (an aspect ratio). A 27-inch 1440p monitor stays at 1, a
     27-inch 4K is 1.5. `scale` in `~/.config/livspeil/desk/seat.toml`
-    (a number from 0.5 to 4, or `"auto"`; read when the session starts;
-    an unknown key is an error) or `--scale` overrides it, the flag over
+    (a number from 0.5 to 4, or `"auto"`; applied as it is saved, D100;
+    an unknown key is a mistake that changes nothing and shows a notice) or `--scale` overrides it, the flag over
     the file. The same file sets the pointing devices, `[mouse]` (every
     pointing device but touchpads) and `[touchpad]` (devices that tap):
     `natural_scroll`, `acceleration` (`"adaptive"` or `"flat"`), `speed`

@@ -3,8 +3,9 @@
 
 //! Live on the seat: the settings of the screen it drives (spec slice T3).
 //!
-//! `seat.toml`, next to `rules.toml` in the desk's config folder, is read
-//! once when the session starts:
+//! `seat.toml`, next to `rules.toml` in the desk's config folder, is
+//! applied as it is saved, while the session runs (D100; the session
+//! host's `settings`):
 //!
 //! ```toml
 //! scale = 1.5              # or "auto" (the default)
@@ -22,13 +23,13 @@
 //!
 //! Every setting may be left out (the defaults above). A key it does not
 //! know, or a value out of range, is an error, so a typo never passes for
-//! a setting. `livspeil-live --scale 1.5` wins over the file. Automatic,
+//! a setting: the settings stay as they were, and a notice says why. `livspeil-live --scale 1.5` wins over the file. Automatic,
 //! the scale comes from the monitor's density ([`auto_scale`]). Variable
 //! refresh is for an app that is the whole screen and draws steadily, a
 //! game or a video (`auto`, D94 as amended by A38); `fullscreen` asks for
 //! it whenever an app is the whole screen, `off` never.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The file's name, in the desk's config folder.
 pub const SEAT_FILE: &str = "seat.toml";
@@ -247,18 +248,6 @@ fn parse_pointer(section: &str, table: &toml::Table, defaults: Pointer) -> Resul
 #[must_use]
 pub fn seat_path() -> Option<PathBuf> {
     crate::rules_path().map(|rules| rules.with_file_name(SEAT_FILE))
-}
-
-/// The options in the file at `path`; a missing file is the defaults.
-///
-/// # Errors
-/// The message for a file that cannot be read or does not read.
-pub fn load_seat(path: &Path) -> Result<SeatOptions, String> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => parse_seat(&text).map_err(|e| format!("{}: {e}", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SeatOptions::default()),
-        Err(e) => Err(format!("{}: {e}", path.display())),
-    }
 }
 
 #[cfg(test)]

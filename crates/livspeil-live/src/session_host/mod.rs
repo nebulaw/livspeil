@@ -44,7 +44,10 @@
 
 mod overlay;
 mod refresh;
+mod settings;
 mod timing;
+
+pub use settings::Settings;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -600,9 +603,15 @@ pub fn run<R: SceneRenderer>(
     size: (f32, f32),
     mounted: crate::Mounted,
     spawn: &[String],
-    seat: SeatOptions,
+    settings: Settings,
     output: Output,
 ) -> Result<(), String> {
+    // The defaults, and `--scale`, until the first look at `seat.toml`
+    // (before the first frame) applies the file (D100).
+    let mut seat = SeatOptions::default();
+    if let Some(scale) = settings.scale {
+        seat.scale = scale;
+    }
     let session_id = next_session_id();
     tracing::info!(
         session_id,
@@ -665,6 +674,7 @@ pub fn run<R: SceneRenderer>(
     st.timeline.claim();
     st.switches.offer(crate::mode::Switch::NoScanout);
     st.switches.offer(crate::mode::Switch::ShowDamage);
+    let settings = settings::Watch::new(settings, &app);
     let mut host = Host {
         app,
         renderer,
@@ -681,7 +691,9 @@ pub fn run<R: SceneRenderer>(
         start,
         live,
         pointer_view,
+        settings,
     };
+    host.poll_settings(true);
     loop {
         match wake_rx.recv_timeout(host.wait()) {
             Ok(()) | Err(RecvTimeoutError::Timeout) => {}
@@ -696,6 +708,7 @@ pub fn run<R: SceneRenderer>(
         while let Ok(message) = messages.try_recv() {
             host.session_message(message)?;
         }
+        host.poll_settings(false);
         if host.pump()? == Pumped::Quit {
             // Back to the console: the seat and the apps go as this
             // returns.
@@ -746,6 +759,8 @@ struct Host<R> {
     start: Instant,
     live: Model<Live>,
     pointer_view: Option<EntityId>,
+    /// The settings files, applied as they are saved (D100).
+    settings: settings::Watch,
 }
 
 impl<R: SceneRenderer> Host<R> {
@@ -1178,6 +1193,8 @@ struct State {
     gpu: Option<SessionGpu>,
     screen: Option<SessionScreen>,
     seat: SeatOptions,
+    /// The monitor of the screen connected, which the scale is for.
+    monitor: Option<settings::Monitor>,
     /// The screen's scale: physical pixels per logical one.
     scale: f32,
     /// The cursor plane shows the pointer: where it was last told to be.
@@ -1239,6 +1256,7 @@ impl State {
             gpu: None,
             screen: None,
             seat,
+            monitor: None,
             scale: 1.0,
             cursor: None,
             damage: DamageTracker::new(),
@@ -1413,29 +1431,25 @@ impl State {
         })
         .map_err(|e| format!("cannot import session scanout buffers: {e}"))?;
         // The desktop is laid out in logical pixels: the screen's over its
-        // scale. The apps hear of the scale through the server.
-        let scale = self.seat.scale_for(size_px, size_mm);
-        self.scale = scale;
+        // scale (`seat.toml`, or the monitor's density). New buffers: each
+        // is drawn whole first.
+        self.monitor = Some(settings::Monitor {
+            size: size_px,
+            size_mm,
+            cursor_plane,
+        });
+        self.pending_presentations.clear();
+        self.drawn_at = vec![None; buffer_count];
+        self.apply_scale(sender, app, (live, pointer_view));
         tracing::info!(
             session_id,
             connector = %connector,
             width = size_px.0,
             height = size_px.1,
             size_mm = ?size_mm,
-            scale,
+            scale = self.scale,
             "session screen connected",
         );
-        app.set_scale_factor(scale);
-        #[allow(clippy::cast_precision_loss)]
-        let size = Size::new(size_px.0 as f32 / scale, size_px.1 as f32 / scale);
-        app.set_viewport(size);
-        self.input.set_viewport(size);
-        // New buffers: each is drawn whole first.
-        self.damage.reset();
-        self.history.clear();
-        self.pending_presentations.clear();
-        self.drawn_at = vec![None; buffer_count];
-        self.arm_cursor_plane(cursor_plane, sender, app, (live, pointer_view));
         if refresh_mhz > 0 {
             let micros = 1_000_000_000 / u64::from(refresh_mhz);
             self.scheduler.set_interval(Duration::from_micros(micros));

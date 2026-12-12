@@ -412,7 +412,10 @@ those above with Super instead of Alt. The pointer is on the screen's
 cursor plane where there is one. The scale follows the monitor's density;
 `scale = 1.5` in `~/.config/livspeil/desk/seat.toml` (or `--scale`) sets
 it. The same file sets how mice and touchpads behave and whether variable
-refresh is used (every key is optional; a typo is refused):
+refresh is used (every key is optional). Saving it applies it at once,
+while the session runs; a typo or a value out of range changes nothing
+and shows a notice that says why (D100). The theme, motion, keymap and
+`rules.toml` apply as they are saved on the seat too:
 
 ```toml
 vrr = "off"                 # default "auto": fullscreen games and video; or "fullscreen"
