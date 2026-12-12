@@ -27,7 +27,7 @@ fn stderr(out: &Output) -> String {
 
 fn fixture(name: &str) -> String {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../livspeil-doc/tests/diff-fixtures/{name}.room"))
+        .join(format!("../livspeil-room/tests/diff-fixtures/{name}.room"))
         .to_str()
         .unwrap()
         .to_owned()

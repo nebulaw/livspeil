@@ -24,11 +24,11 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use livspeil_doc::assets::ASSETS_LOCK_FILE;
-use livspeil_doc::{
+use livspeil_nodes_core::core_registry;
+use livspeil_room::assets::ASSETS_LOCK_FILE;
+use livspeil_room::{
     DocError, canonicalize, canonicalize_assets_lock, package_dir, parse, room_file,
 };
-use livspeil_nodes_core::core_registry;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 

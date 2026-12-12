@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use livspeil_doc::{PackageError, create_package};
+use livspeil_room::{PackageError, create_package};
 
 /// An empty directory for one test.
 fn scratch(name: &str) -> PathBuf {

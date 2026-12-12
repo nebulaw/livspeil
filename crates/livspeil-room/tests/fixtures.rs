@@ -9,8 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::registry;
-use livspeil_doc::{CURRENT_FORMAT, Document, Tier, canonicalize, format, parse, room_file};
 use livspeil_node_api::Value;
+use livspeil_room::{CURRENT_FORMAT, Document, Tier, canonicalize, format, parse, room_file};
 
 fn fixtures() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");

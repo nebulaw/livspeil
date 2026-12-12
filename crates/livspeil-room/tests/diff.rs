@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use livspeil_doc::{Change, DocDiff, Document, Op, Subject, diff, parse, room_file};
+use livspeil_room::{Change, DocDiff, Document, Op, Subject, diff, parse, room_file};
 use livspeil_testkit::assert_golden;
 
 const BASE: &str = r#"room "R" format=1 min-tier="T0" {
@@ -55,7 +55,7 @@ fn edit(from: &str, to: &str) -> String {
 fn equal_documents_and_formatting_do_not_matter() {
     assert!(run(BASE).is_empty());
     // Reordered, re-spaced text with the same content: no changes.
-    let canonical = livspeil_doc::format(&doc(BASE)).unwrap();
+    let canonical = livspeil_room::format(&doc(BASE)).unwrap();
     assert!(run(&canonical).is_empty());
 }
 

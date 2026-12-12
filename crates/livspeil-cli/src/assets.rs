@@ -4,13 +4,13 @@
 //! `livspeil assets add|check` and the asset part of `validate`.
 //!
 //! The rules (lock syntax, license policy) live in
-//! [`livspeil_doc::assets`]; this module only runs them and prints.
+//! [`livspeil_room::assets`]; this module only runs them and prints.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use livspeil_doc::assets::{ASSETS_LOCK_FILE, AssetIssue, Severity};
-use livspeil_doc::{AddMode, AssetsError, ROOM_FILE, add_asset_with, check_assets, package_dir};
+use livspeil_room::assets::{ASSETS_LOCK_FILE, AssetIssue, Severity};
+use livspeil_room::{AddMode, AssetsError, ROOM_FILE, add_asset_with, check_assets, package_dir};
 
 use crate::usage;
 

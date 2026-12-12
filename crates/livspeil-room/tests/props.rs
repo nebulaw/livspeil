@@ -9,11 +9,11 @@
 mod common;
 
 use common::{id, registry};
-use livspeil_doc::{Document, canonicalize, format, parse};
 use livspeil_graph::{CharmMeta, Graph, NodeId, PortDirection, SUBNET_TYPE};
 use livspeil_node_api::{PortType, Value};
 use livspeil_params::expr::quote as expr_quote;
 use livspeil_params::{AnimChannel, Extrapolation, Interpolation, Keyframe, Tangent};
+use livspeil_room::{Document, canonicalize, format, parse};
 use proptest::prelude::*;
 
 fn finite() -> impl Strategy<Value = f64> {

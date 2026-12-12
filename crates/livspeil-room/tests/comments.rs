@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use livspeil_doc::{canonicalize, format, parse, room_file};
+use livspeil_room::{canonicalize, format, parse, room_file};
 use livspeil_testkit::assert_golden;
 
 fn golden_dir() -> PathBuf {

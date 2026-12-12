@@ -142,12 +142,12 @@ Needed in existing crates:
 
 | Crate | Addition |
 |---|---|
-| `livspeil-graph`, `livspeil-cmd`, `livspeil-doc` | node positions as graph data with a `SetPosition` command (built) |
+| `livspeil-graph`, `livspeil-cmd`, `livspeil-room` | node positions as graph data with a `SetPosition` command (built) |
 | `livspeil-graph` | ask whether a link is allowed without making it (built) |
-| `livspeil-doc` | write a changed document keeping the comments of the old text (built) |
+| `livspeil-room` | write a changed document keeping the comments of the old text (built) |
 | `livspeil-ui-widgets` | NodeCanvas: marking a failed node, disconnect, gesture end, delete; a searchable Picker (built) |
 | `livspeil-cmd` | delete several nodes as one edit (built) |
-| `livspeil-doc` | create a room package (built) |
+| `livspeil-room` | create a room package (built) |
 | `livspeil-graph` | the current value of an input driven by an expression or animation |
 
 ## 4. Testing

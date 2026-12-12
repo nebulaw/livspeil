@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use livspeil_doc::{PACKAGE_EXTENSION, ROOM_FILE};
+use livspeil_room::{PACKAGE_EXTENSION, ROOM_FILE};
 
 /// The environment variable that moves the rooms folder.
 pub const HOME_VARIABLE: &str = "LIVSPEIL_ROOMS";

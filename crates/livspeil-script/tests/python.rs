@@ -41,7 +41,7 @@ fn repo() -> PathBuf {
 
 fn load(room: &str) -> Scene {
     let text = fs::read_to_string(repo().join("examples").join(room).join("room.kdl")).unwrap();
-    let doc = livspeil_doc::parse(&text).unwrap();
+    let doc = livspeil_room::parse(&text).unwrap();
     let graph = doc.to_graph(Arc::new(core_registry())).unwrap();
     Scene::new(doc.name, graph)
 }

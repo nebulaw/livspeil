@@ -9,10 +9,10 @@ mod common;
 use std::path::Path;
 
 use common::{id, registry};
-use livspeil_doc::{DocError, Document, canonicalize, format, parse};
 use livspeil_graph::{Graph, GraphError, NodeId, RefKind, SUBNET_TYPE};
 use livspeil_node_api::Value;
 use livspeil_params::expr::quote;
+use livspeil_room::{DocError, Document, canonicalize, format, parse};
 
 #[test]
 fn out_expressions_round_trip_through_text_and_graphs() {

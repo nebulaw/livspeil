@@ -8,9 +8,9 @@
 mod common;
 
 use common::registry;
-use livspeil_doc::{Document, Subject, canonicalize, diff, format, parse};
 use livspeil_graph::{Cooker, INTERFACE_PORT, PortDirection, instance_node_id};
 use livspeil_node_api::Value;
+use livspeil_room::{Document, Subject, canonicalize, diff, format, parse};
 
 /// A definition `twice` (`out = in * k`, `k` defaults to 2) and two
 /// instances; `b` overrides `k` with an expression.
@@ -48,7 +48,7 @@ const ROOM: &str = r#"room "defs" format=1 min-tier="T0" {
 }
 "#;
 
-fn err(text: &str) -> livspeil_doc::DocError {
+fn err(text: &str) -> livspeil_room::DocError {
     match parse(text) {
         Err(e) => e,
         Ok(doc) => doc.to_graph(registry()).expect_err("an error"),

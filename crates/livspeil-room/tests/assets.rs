@@ -8,8 +8,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use livspeil_doc::assets::{FileFacts, verify};
-use livspeil_doc::{
+use livspeil_room::assets::{FileFacts, verify};
+use livspeil_room::{
     AddMode, AssetEntry, AssetsError, AssetsLock, IssueKind, Location, Severity, add_asset,
     add_asset_with, canonicalize_assets_lock, check_assets, read_assets_lock, sha256_file,
     write_assets_lock,
@@ -36,8 +36,10 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or_default();
-        let dir =
-            std::env::temp_dir().join(format!("livspeil-doc-{tag}-{}-{nanos}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "livspeil-room-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
         fs::create_dir_all(&dir).unwrap();
         TempDir(dir)
     }

@@ -62,7 +62,7 @@
 //! of `NODE`, or emitted from its `Event` output `PORT` if it has no such
 //! input. `VALUE`, if given, is the payload, written in the `room.kdl`
 //! value syntax (`1.0`, `3`, `#true`, `"text"`, `(vec3)"1 2 3"`,
-//! `(color)"oklch(0.8 0.1 60)"`; see `livspeil_doc::parse_value`); the
+//! `(color)"oklch(0.8 0.1 60)"`; see `livspeil_room::parse_value`); the
 //! first `=` starts it. Events of one frame are injected in command-line
 //! order.
 //! Event node state is runtime only: every run starts from the initial
@@ -152,10 +152,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use livspeil_doc::parse;
 use livspeil_graph::{CookError, Cooker, ExternalEvent, Graph, NodeId, OUTPUT_TYPE, TickReport};
 use livspeil_node_api::{CookContext, Event, NodeRegistry, PortType, SystemHost, Value};
 use livspeil_nodes_core::{RefreshPolicy, StdFs, core_registry};
+use livspeil_room::parse;
 #[cfg(feature = "wasm")]
 use livspeil_wasm_host::WasmHost;
 
@@ -234,7 +234,7 @@ impl EventArg {
         // Node names cannot contain '=', so the first one starts the value.
         let (head, payload) = match text.split_once('=') {
             Some((head, value)) => {
-                let value = livspeil_doc::parse_value(value)
+                let value = livspeil_room::parse_value(value)
                     .map_err(|err| format!("--event {head}: invalid payload {err}"))?;
                 (head, Some(value))
             }

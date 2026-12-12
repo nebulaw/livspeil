@@ -13,11 +13,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use livspeil_cmd::{GroupId, History};
-use livspeil_doc::{DocError, Tier};
 use livspeil_graph::{Cooker, Graph, GraphSnapshot, NodeId, OUTPUT_TYPE};
 use livspeil_node_api::{
     CookContext, PortType, RegistryError, Scene, SceneError, SystemHost, Value,
 };
+use livspeil_room::{DocError, Tier};
 
 use self::files::File;
 use crate::inspect::{Inspection, inspect, output};

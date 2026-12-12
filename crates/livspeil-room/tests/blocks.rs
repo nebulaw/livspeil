@@ -10,11 +10,11 @@ mod common;
 use std::sync::Arc;
 
 use common::{id, registry};
-use livspeil_doc::{DocError, DocNode, Document, Location, canonicalize, format, parse};
 use livspeil_node_api::{
     Curve, CurveExtrapolation, CurveInterpolation, CurveKey, CurveTangent, PortType, Table,
     TableColumn, TypedCurveKey, TypedCurveTangent, Value,
 };
+use livspeil_room::{DocError, DocNode, Document, Location, canonicalize, format, parse};
 use proptest::prelude::*;
 
 const HEADER: &str = "room \"r\" format=1 {\n  network \"/\" {\n";

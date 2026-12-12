@@ -11,7 +11,7 @@ Status: **Phase 0 (kernel) and Phase 1 (UI toolkit)**. This repository holds the
 | `crates/livspeil-node-api` | Public node/Charm API surface (MPL-2.0) |
 | `crates/livspeil-graph` | Networks, type checking, cook scheduler (M0.2) |
 | `crates/livspeil-params` | Parameters, animation, expressions (expression language done; parameters next, M0.5) |
-| `crates/livspeil-doc` | Document model, KDL v2 `room.kdl` format, canonical form, migrations (M0.4) |
+| `crates/livspeil-room` | Document model, KDL v2 `room.kdl` format, canonical form, migrations (M0.4) |
 | `crates/livspeil-cmd` | Command bus, undo/redo, journal (M0.3) |
 | `crates/livspeil-nodes-core` | Core nodes: math, logic, vector, time, sky, color, text (M0.6), subnet and output nodes (M0.7), tables, ramps and fs (M0.8), events (M0.10) |
 | `crates/livspeil-testkit` | Golden-file harness |
@@ -64,7 +64,7 @@ comments attached to items: lines directly above a node, input, link,
 network, `charm` or `meta` entry, and a comment at the end of its line;
 they move with their item. Other comments (block comments, comments inside
 `anim`/`table`/`curve` blocks or behind slashdashed items, comments not
-directly above an item) are dropped; see `crates/livspeil-doc/src/comments.rs`.
+directly above an item) are dropped; see `crates/livspeil-room/src/comments.rs`.
 
 `cook` drives the graph with a deterministic frame clock (frame `i` at
 `start + i/fps` seconds, `--fps 60` by default) and prints the outputs of
@@ -214,7 +214,7 @@ New kinds and keys may be added; existing ones keep their meaning.
 
 Exit codes follow `git diff --exit-code`: 0 no differences, 1 differences,
 2 usage error, 3 a document cannot be read or parsed. The diff is the
-library function `livspeil_doc::diff`, so Dream Mode shows the same changes.
+library function `livspeil_room::diff`, so Dream Mode shows the same changes.
 
 ### `assets`
 

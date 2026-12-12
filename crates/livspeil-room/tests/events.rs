@@ -10,8 +10,8 @@ mod common;
 use std::path::Path;
 
 use common::registry;
-use livspeil_doc::{Document, canonicalize, format, parse, split_prolog};
 use livspeil_node_api::PortType;
+use livspeil_room::{Document, canonicalize, format, parse, split_prolog};
 
 fn blink() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/blink.room/room.kdl");

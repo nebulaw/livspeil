@@ -7,12 +7,12 @@
 use std::fs;
 use std::path::PathBuf;
 
-use livspeil_doc::{diff, parse};
 use livspeil_dream::catalog::{node_types, registry};
 use livspeil_dream::edit::Entry;
 use livspeil_dream::session::Session;
 use livspeil_dream::shown::Port;
 use livspeil_node_api::Value;
+use livspeil_room::{diff, parse};
 
 /// A copy of an example room that is removed afterwards.
 struct Copy(PathBuf);

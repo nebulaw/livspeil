@@ -8,10 +8,10 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::{id, registry};
-use livspeil_doc::{Document, Tier, format, parse};
 use livspeil_graph::Graph;
 use livspeil_node_api::Value;
 use livspeil_params::{AnimChannel, Extrapolation, Interpolation, Keyframe, Tangent};
+use livspeil_room::{Document, Tier, format, parse};
 use livspeil_testkit::assert_golden;
 
 fn golden_dir() -> PathBuf {

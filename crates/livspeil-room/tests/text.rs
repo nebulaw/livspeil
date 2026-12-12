@@ -6,11 +6,11 @@
 mod common;
 
 use common::{id, registry};
-use livspeil_doc::{
-    DocError, DocLink, DocNode, Document, Location, Tier, canonicalize, format, parse,
-};
 use livspeil_graph::GraphError;
 use livspeil_node_api::{PortType, Value};
+use livspeil_room::{
+    DocError, DocLink, DocNode, Document, Location, Tier, canonicalize, format, parse,
+};
 
 fn doc_with(value: Value) -> Document {
     let mut doc = Document::new("values");
