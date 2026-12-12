@@ -6,6 +6,7 @@
 mod clients;
 mod compositor;
 mod content;
+mod content_kind;
 mod frames;
 mod gpu;
 mod handlers;
@@ -36,8 +37,8 @@ use smithay::{
     backend::allocator::{Buffer as _, Format as DrmFormat, Fourcc, Modifier, dmabuf::Dmabuf},
     backend::drm::DrmDeviceFd,
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
-    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fifo,
-    delegate_fractional_scale, delegate_input_method_manager, delegate_layer_shell,
+    delegate_compositor, delegate_content_type, delegate_data_device, delegate_dmabuf,
+    delegate_fifo, delegate_fractional_scale, delegate_input_method_manager, delegate_layer_shell,
     delegate_output, delegate_pointer_constraints, delegate_presentation,
     delegate_primary_selection, delegate_relative_pointer, delegate_seat,
     delegate_text_input_manager, delegate_viewporter, delegate_xdg_activation,
@@ -98,6 +99,7 @@ use smithay::{
             add_destruction_hook, add_pre_commit_hook, get_children, get_parent,
             is_sync_subsurface, send_surface_state, with_states, with_surface_tree_upward,
         },
+        content_type::ContentTypeState,
         dmabuf::{
             DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
             get_dmabuf,
@@ -163,7 +165,7 @@ use super::layer_geometry::LayerArrangement;
 use super::picture::{Area, Crop, Picture, crop_of};
 use super::shm::{self, ReadError};
 use super::{
-    ClientKey, Constraint, DmabufPlane, Edges, FromFloor, GpuBuffer, LayerSurfaceKind,
+    ClientKey, Constraint, ContentKind, DmabufPlane, Edges, FromFloor, GpuBuffer, LayerSurfaceKind,
     MAX_DMABUF_BYTES, MAX_DMABUF_BYTES_PER_CLIENT, MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT, Mods,
     Outbox, PresentedWindow, ServerError, ServerOptions, SurfaceContent, SurfaceFrame,
     SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
@@ -586,6 +588,8 @@ struct Window {
     /// What it asked for fullscreen before it was mapped, told to Live
     /// once it is.
     wants_fullscreen: Option<bool>,
+    /// What it says it shows, as Live was last told.
+    content_kind: ContentKind,
 }
 
 impl Window {
@@ -618,6 +622,7 @@ impl Window {
             timer: false,
             force: false,
             wants_fullscreen: None,
+            content_kind: ContentKind::None,
         }
     }
 
@@ -779,6 +784,7 @@ pub(crate) struct ServerState {
     _fractional: FractionalScaleManagerState,
     _viewporter: ViewporterState,
     _fifo: FifoManagerState,
+    _content_type: ContentTypeState,
     /// The paired text-input/IME globals, created only for an explicitly
     /// opted-in host. Smithay keeps their protocol state on the seat.
     _text_input: Option<TextInputManagerState>,
@@ -1110,6 +1116,7 @@ smithay::reexports::wayland_server::delegate_dispatch!(ServerState: [
 ] => DrmSyncobjState);
 
 delegate_viewporter!(ServerState);
+delegate_content_type!(ServerState);
 
 delegate_pointer_constraints!(ServerState);
 delegate_relative_pointer!(ServerState);

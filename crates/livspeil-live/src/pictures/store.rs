@@ -27,6 +27,7 @@ impl Store {
             planes: HashMap::new(),
             forgotten_planes: HashSet::new(),
             showing: HashMap::new(),
+            contents: HashMap::new(),
             queue: None,
             forgotten: Vec::new(),
             start: None,
@@ -440,10 +441,28 @@ impl Store {
         self.frame_parts.remove(&window);
         self.frame_layouts.remove(&window);
         self.tree_windows.remove(&window);
+        self.contents.remove(&window);
         self.return_pending_frame(window);
         if self.known.remove(&window) {
             self.gone.push(window);
         }
+    }
+
+    /// `window` says it shows `kind` now (the Floor tells only open
+    /// windows, and only changes); kept until it closes.
+    pub(crate) fn set_content(&mut self, window: WindowId, kind: ContentKind) {
+        if kind == ContentKind::None {
+            self.contents.remove(&window);
+        } else {
+            self.contents.insert(window, kind);
+        }
+    }
+
+    /// What `window` says it shows (`wp_content_type_v1`); nothing, once
+    /// it closed.
+    #[must_use]
+    pub fn content(&self, window: WindowId) -> ContentKind {
+        self.contents.get(&window).copied().unwrap_or_default()
     }
 
     /// The size of the picture waiting for `window`, if one is.

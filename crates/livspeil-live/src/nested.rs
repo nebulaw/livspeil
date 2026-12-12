@@ -454,6 +454,9 @@ impl Nested {
     fn handle(&mut self, app: &mut App, message: FromFloor) {
         match message {
             FromFloor::Frame { window, frame } => self.frame(app, window, frame),
+            FromFloor::Content { window, kind } => {
+                self.store.borrow_mut().set_content(window, kind)
+            }
             FromFloor::Opened {
                 window,
                 client,
@@ -959,6 +962,7 @@ impl Client for Wayland {
                     }
                 }
                 FromFloor::Frame { .. }
+                | FromFloor::Content { .. }
                 | FromFloor::Forget(_)
                 | FromFloor::Pointer { .. }
                 | FromFloor::Overlay { .. }

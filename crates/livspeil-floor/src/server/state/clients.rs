@@ -57,6 +57,7 @@ impl ServerState {
             _fractional: FractionalScaleManagerState::new::<ServerState>(dh),
             _viewporter: ViewporterState::new::<ServerState>(dh),
             _fifo: FifoManagerState::new::<ServerState>(dh),
+            _content_type: ContentTypeState::new::<ServerState>(dh),
             _text_input: options
                 .text_input
                 .then(|| TextInputManagerState::new::<ServerState>(dh)),

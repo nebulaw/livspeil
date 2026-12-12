@@ -268,3 +268,30 @@ fn n116_a_wayland_app_asking_fullscreen_from_the_start_opens_fullscreen() {
     });
     assert_eq!(fx.client(i).asked, (Some(W as u32), Some(H as u32)));
 }
+
+#[test]
+fn n119_what_an_app_says_it_shows_reaches_lives_pictures_until_it_closes() {
+    use livspeil_floor::server::ContentKind;
+    use livspeil_floor::testclient::ContentType;
+    let mut fx = fx();
+    fx.connect_with(ClientConfig {
+        title: "game".to_owned(),
+        content: Some(ContentType::Game),
+        ..ClientConfig::default()
+    });
+    fx.until("open", |fx| fx.window("game").is_some());
+    // The first window of a fresh Floor.
+    let window = WindowId(1);
+    let store = fx.nested.store();
+    fx.until("told", |_| {
+        store.borrow().content(window) == ContentKind::Game
+    });
+    let gone = fx.clients.remove(0);
+    drop(gone);
+    fx.until("closed", |fx| fx.window("game").is_none());
+    assert_eq!(
+        store.borrow().content(window),
+        ContentKind::None,
+        "forgotten"
+    );
+}

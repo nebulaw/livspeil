@@ -390,6 +390,30 @@ impl Dispatch<wp_viewport::WpViewport, ()> for TestClient {
     }
 }
 
+impl Dispatch<wp_content_type_manager_v1::WpContentTypeManagerV1, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_content_type_manager_v1::WpContentTypeManagerV1,
+        _: wp_content_type_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_content_type_v1::WpContentTypeV1, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_content_type_v1::WpContentTypeV1,
+        _: wp_content_type_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
 impl Dispatch<wp_fifo_manager_v1::WpFifoManagerV1, ()> for TestClient {
     fn event(
         _: &mut Self,

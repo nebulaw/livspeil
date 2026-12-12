@@ -35,8 +35,8 @@ use livspeil_desk::SurfaceId;
 use livspeil_floor::{
     DmabufLayout,
     server::{
-        Area, DmabufPlane, FloorSender, GpuBuffer, Picture, SurfaceContent, SurfaceFrame,
-        SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
+        Area, ContentKind, DmabufPlane, FloorSender, GpuBuffer, Picture, SurfaceContent,
+        SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
     },
 };
 use livspeil_gpu_interop::{
@@ -195,6 +195,8 @@ pub struct Store {
     /// The GPU buffer each window shows as it is (not copied): its
     /// number and the last commit of it the window holds.
     pub(crate) showing: HashMap<WindowId, (u64, u64)>,
+    /// What each window says it shows, when it says something.
+    contents: HashMap<WindowId, ContentKind>,
     /// The queue of Live's GPU, once known: releases wait for the work
     /// submitted to it, in order.
     queue: Option<wgpu::Queue>,
@@ -553,6 +555,11 @@ impl std::fmt::Debug for Pictures {
 }
 
 impl Pictures {
+    /// What `surface`'s window says it shows (`wp_content_type_v1`).
+    pub(crate) fn content(&self, surface: livspeil_ui_core::SurfaceId) -> ContentKind {
+        self.store.borrow().content(WindowId(surface.0))
+    }
+
     /// Whether `surface` has a new picture waiting (its client drew since
     /// the last frame took one): where it shows is damaged.
     #[must_use]

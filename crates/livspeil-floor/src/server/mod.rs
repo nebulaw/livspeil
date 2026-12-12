@@ -196,6 +196,22 @@ pub enum LayerSurfaceKind {
     Overlay,
 }
 
+/// What a window says it shows (`wp_content_type_v1`): a hint, never a
+/// promise. Variable refresh goes on at once for a game or a video and
+/// never for a photo; a window that says nothing is judged by its frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContentKind {
+    /// Nothing said.
+    #[default]
+    None,
+    /// Still pictures: shown without being resampled or flickering.
+    Photo,
+    /// A video: frames at a steady rate, smoothness over latency.
+    Video,
+    /// A game: frames as fast as it can, latency first.
+    Game,
+}
+
 /// What the server tells Live.
 #[derive(Debug)]
 pub enum FromFloor {
@@ -236,6 +252,15 @@ pub enum FromFloor {
         window: WindowId,
         /// The id.
         app_id: String,
+    },
+    /// What a mapped window says it shows (`wp_content_type_v1`), when
+    /// that changes; a window that says nothing is [`ContentKind::None`]
+    /// and is not announced. Live's variable refresh follows it.
+    Content {
+        /// The window.
+        window: WindowId,
+        /// What it shows.
+        kind: ContentKind,
     },
     /// A window's content: a complete surface-tree snapshot. A window that
     /// is one surface sends a root-only frame; this is the only content

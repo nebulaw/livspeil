@@ -811,6 +811,8 @@ impl Store {
     pub fn counts(&self) -> Counts;
     /// The size of the latest picture of `window` in logical pixels, if it has had one.
     pub fn size(&self, window: WindowId) -> Option<(u32, u32)>;
+    /// What `window` says it shows (`wp_content_type_v1`); nothing, once it closed.
+    pub fn content(&self, window: WindowId) -> ContentKind;
     /// The size of the picture waiting for `window`, if one is.
     pub fn waiting(&self, window: WindowId) -> Option<(u32, u32)>;
     /// Whether `window` has had a picture and is not gone.

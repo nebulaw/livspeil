@@ -364,6 +364,8 @@ impl ServerState {
                 self.send_configure(index);
             }
         }
+        // What it says it shows applies with this commit, before its content.
+        self.sync_content_kind(index);
         let (assignment, damage) = take_commit(root);
         // A callback-only commit has no new content: a keep-only frame
         // carries its callbacks, while a first buffer commit continues

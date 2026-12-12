@@ -16,11 +16,14 @@
 //! [`STEADY_FOR`]. Once on it stays on through a hitch, and goes off after
 //! [`IDLE_AFTER`] without a frame, or as soon as no window covers the
 //! screen. A slideshow, an idle browser or a short scroll never turn it
-//! on. `"fullscreen"` keeps the first rule (on while any app covers the
+//! on. A window that says what it shows (`wp_content_type_v1`) is taken
+//! at its word: a game or a video turns it on with its first frame (it
+//! still goes off when idle), a photo never does. `"fullscreen"` keeps the first rule (on while any app covers the
 //! screen); `"off"` never asks for it.
 
 use std::time::{Duration, Instant};
 
+use livspeil_floor::server::ContentKind;
 use livspeil_ui_core::SurfaceId;
 
 use crate::seat::Vrr;
@@ -45,6 +48,8 @@ pub(super) struct Refresh {
     run_since: Option<Instant>,
     /// When it last brought a new frame.
     last: Option<Instant>,
+    /// What it says it shows, as of the last frame.
+    kind: ContentKind,
     on: bool,
 }
 
@@ -55,20 +60,23 @@ impl Refresh {
             covering: None,
             run_since: None,
             last: None,
+            kind: ContentKind::None,
             on: false,
         }
     }
 
     /// A frame drawn at `now`: `covering` is the window that is the whole
-    /// screen, if one is, and `new_frame` whether it brought a new frame
-    /// (not a redraw of something else). Returns whether variable refresh
-    /// should be on.
+    /// screen, if one is, with what it says it shows, and `new_frame`
+    /// whether it brought a new frame (not a redraw of something else).
+    /// Returns whether variable refresh should be on.
     pub(super) fn frame(
         &mut self,
         now: Instant,
-        covering: Option<SurfaceId>,
+        covering: Option<(SurfaceId, ContentKind)>,
         new_frame: bool,
     ) -> bool {
+        let (covering, kind) = covering.map_or((None, ContentKind::None), |(s, k)| (Some(s), k));
+        self.kind = kind;
         if covering != self.covering {
             // Another window, or none: what the last one did says nothing.
             self.covering = covering;
@@ -95,7 +103,14 @@ impl Refresh {
         self.on = match self.mode {
             Vrr::Off => false,
             Vrr::Fullscreen => covered,
-            Vrr::Auto => covered && self.flowing(now) && (self.on || self.steady()),
+            Vrr::Auto => {
+                let wanted = match self.kind {
+                    ContentKind::Game | ContentKind::Video => true,
+                    ContentKind::Photo => false,
+                    ContentKind::None => self.on || self.steady(),
+                };
+                covered && self.flowing(now) && wanted
+            }
         };
         self.on
     }
@@ -128,7 +143,7 @@ impl Refresh {
 mod tests {
     use super::*;
 
-    const APP: Option<SurfaceId> = Some(SurfaceId(7));
+    const APP: Option<(SurfaceId, ContentKind)> = Some((SurfaceId(7), ContentKind::None));
 
     /// Frames of the covering app every `every` for `for_`, from `start`;
     /// the decision after each, and the time of the last.
@@ -254,8 +269,50 @@ mod tests {
         );
         assert!(r.settle(last));
         let next = last + Duration::from_millis(16);
-        assert!(!r.frame(next, Some(SurfaceId(8)), true), "another app");
+        assert!(
+            !r.frame(next, Some((SurfaceId(8), ContentKind::None)), true),
+            "another app"
+        );
         assert!(!r.frame(next, None, false), "the desktop");
+    }
+
+    #[test]
+    fn a_game_or_a_video_that_says_so_turns_it_on_with_its_first_frame() {
+        for kind in [ContentKind::Game, ContentKind::Video] {
+            let mut r = Refresh::new(Vrr::Auto);
+            let t = Instant::now();
+            let app = Some((SurfaceId(7), kind));
+            assert!(r.frame(t, app, true), "{kind:?}: at once");
+            // Paused: off after the idle time, as any app.
+            let deadline = r.deadline().expect("a deadline while on");
+            assert!(!r.settle(deadline), "{kind:?}: off when idle");
+            // And on again with its next frame.
+            assert!(r.frame(deadline + Duration::from_secs(1), app, true));
+        }
+    }
+
+    #[test]
+    fn a_window_that_says_photo_never_turns_it_on() {
+        let mut r = Refresh::new(Vrr::Auto);
+        let photo = Some((SurfaceId(7), ContentKind::Photo));
+        let t = Instant::now();
+        let mut at = t;
+        while at < t + Duration::from_secs(3) {
+            assert!(!r.frame(at, photo, true), "even drawing steadily");
+            at += Duration::from_millis(16);
+        }
+    }
+
+    #[test]
+    fn a_window_that_starts_saying_game_turns_it_on_at_its_next_frame() {
+        let mut r = Refresh::new(Vrr::Auto);
+        let t = Instant::now();
+        assert!(!r.frame(t, APP, true));
+        let game = Some((SurfaceId(7), ContentKind::Game));
+        assert!(r.frame(t + Duration::from_millis(16), game, true));
+        // Saying nothing again: judged by its frames, it has not run a
+        // second yet, but it was on and still draws, so it stays on.
+        assert!(r.frame(t + Duration::from_millis(32), APP, true));
     }
 
     #[test]
