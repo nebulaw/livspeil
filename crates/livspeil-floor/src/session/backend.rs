@@ -176,7 +176,7 @@ impl std::fmt::Display for StopReason {
 /// Sends messages to the session's screen. Cheap to clone, usable from
 /// any thread (a GPU callback); a message after it stopped is dropped.
 #[derive(Clone, Debug)]
-pub struct SessionSender(calloop::channel::Sender<ToSession>);
+pub struct SessionSender(pub(super) calloop::channel::Sender<ToSession>);
 
 impl SessionSender {
     /// Send `message`.
@@ -234,6 +234,14 @@ impl SessionOutput {
                 let _ = thread.join();
                 Err(SessionError("the session stopped while starting".into()))
             }
+        }
+    }
+
+    /// A screen driven by another backend's thread (the headless one).
+    pub(super) fn from_parts(sender: SessionSender, thread: JoinHandle<()>) -> SessionOutput {
+        SessionOutput {
+            sender,
+            thread: Some(thread),
         }
     }
 
