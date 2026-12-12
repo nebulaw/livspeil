@@ -778,6 +778,8 @@ pub struct Counts {
 /// Draws the pictures of Wayland windows for the host.
 pub struct Pictures { /* private fields */ }
 impl Pictures {
+    /// Call `poll` whenever a buffer's release waits for Live's GPU: the host polls the device then, so the release does not wait for the next frame drawn.
+    pub fn poll_completions_with(&mut self, poll: impl Fn() + 'static);
     /// Whether `surface` has a new picture waiting (its client drew since the last frame took one): where it shows is damaged.
     pub fn changed(&self, surface: livspeil_ui_core::SurfaceId) -> bool;
     /// Show `surface`'s GPU buffer on the screen as it is, if it can be: its newest buffer (taken now, as a frame would), opaque, shown whole, `size` pixels, and not refused by the screen before.

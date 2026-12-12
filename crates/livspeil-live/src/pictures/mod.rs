@@ -200,6 +200,10 @@ pub struct Store {
     /// The queue of Live's GPU, once known: releases wait for the work
     /// submitted to it, in order.
     queue: Option<wgpu::Queue>,
+    /// Asks the host to poll the device, so a release waiting for the GPU
+    /// goes out without waiting for a frame to be drawn
+    /// ([`Pictures::poll_completions_with`]).
+    completion_poll: Option<CompletionPoll>,
     /// GPU buffers their clients destroyed since the source last looked.
     forgotten: Vec<u64>,
     /// Clients to start once the source knows what the GPU imports: the
@@ -427,6 +431,15 @@ enum CompositionError {
     ExternalSync,
 }
 
+/// The host's hook that polls Live's device ([`Pictures::poll_completions_with`]).
+struct CompletionPoll(Box<dyn Fn()>);
+
+impl std::fmt::Debug for CompletionPoll {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CompletionPoll")
+    }
+}
+
 /// The GPU buffers the screen holds (shown as they are, or about to
 /// be), and the commits of them a window is done with, given back only
 /// once the screen lets go.
@@ -555,6 +568,14 @@ impl std::fmt::Debug for Pictures {
 }
 
 impl Pictures {
+    /// Call `poll` whenever a buffer's release waits for Live's GPU: the
+    /// host polls the device then, so the release does not wait for the
+    /// next frame drawn. Without it, releases go out when the host next
+    /// submits or polls.
+    pub fn poll_completions_with(&mut self, poll: impl Fn() + 'static) {
+        self.store.borrow_mut().completion_poll = Some(CompletionPoll(Box::new(poll)));
+    }
+
     /// What `surface`'s window says it shows (`wp_content_type_v1`).
     pub(crate) fn content(&self, surface: livspeil_ui_core::SurfaceId) -> ContentKind {
         self.store.borrow().content(WindowId(surface.0))
