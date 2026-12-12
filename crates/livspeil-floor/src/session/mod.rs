@@ -88,6 +88,8 @@
 
 #[cfg(feature = "session")]
 mod backend;
+#[cfg(feature = "session")]
+mod headless;
 mod input;
 mod probe;
 #[cfg(feature = "session")]
@@ -99,6 +101,8 @@ use crate::DmabufLayout;
 
 #[cfg(feature = "session")]
 pub use backend::{MAX_SCANOUT_BUFFERS, OutputOptions, SessionError, SessionOutput, SessionSender};
+#[cfg(feature = "session")]
+pub use headless::{HeadlessOptions, HeadlessRecord, MAX_RECORDED_VBLANKS, Vblank};
 pub use input::{
     Acceleration, InputSettings, KeyInput, KeyOutcome, Keyboard, KeymapError, KeymapNames,
     PointerInput, PointerSettings, ScrollSource, absolute, axis, motion, vt_key,

@@ -623,6 +623,7 @@ pub fn run<R: SceneRenderer>(
     mounted: crate::Mounted,
     spawn: &[String],
     seat: SeatOptions,
+    output: Output,
 ) -> Result<(), String> {
     let session_id = next_session_id();
     tracing::info!(
@@ -634,9 +635,14 @@ pub fn run<R: SceneRenderer>(
     // One channel wakes the loop: the session's messages and the apps'.
     let (wake_tx, wake_rx) = mpsc::channel::<()>();
     let session_wake = wake_tx.clone();
-    let (output, messages) = SessionOutput::start(Default::default(), move || {
+    let publish_environment = matches!(output, Output::Seat);
+    let wake = move || {
         let _ = session_wake.send(());
-    })
+    };
+    let (output, messages) = match output {
+        Output::Seat => SessionOutput::start(Default::default(), wake),
+        Output::Headless(options) => SessionOutput::start_headless(options, wake),
+    }
     .map_err(|e| format!("cannot start the session output: {e}"))?;
     let (live, pointer_view) = (mounted.live, mounted.pointer);
     #[allow(clippy::cast_possible_truncation)]
@@ -689,6 +695,7 @@ pub fn run<R: SceneRenderer>(
         pacing: Pacing::default(),
         gpu_poller: None,
         session_environment: None,
+        publish_environment,
         socket,
         sender,
         wake: wake_tx,
@@ -720,6 +727,17 @@ pub fn run<R: SceneRenderer>(
     }
 }
 
+/// The screen a session runs on.
+#[derive(Debug)]
+pub enum Output {
+    /// The seat's: the seat taken through libseat, its monitor through
+    /// DRM and its devices through libinput (`livspeil wake --session`).
+    Seat,
+    /// A screen with no monitor, on a render node (the presentation tests):
+    /// no input, and nothing published outside the process.
+    Headless(livspeil_floor::session::HeadlessOptions),
+}
+
 /// Whether the session host goes on after the apps were pumped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pumped {
@@ -740,6 +758,9 @@ struct Host<R> {
     /// The activation environment, published once the first usable
     /// screen crossed the Floor boundary (see [`run`]).
     session_environment: Option<SessionEnvironment>,
+    /// Whether this session publishes it at all: the seat's does, a
+    /// headless screen's never (nothing leaves the process).
+    publish_environment: bool,
     socket: String,
     sender: livspeil_floor::session::SessionSender,
     wake: mpsc::Sender<()>,
@@ -846,7 +867,7 @@ impl<R: SceneRenderer> Host<R> {
                 environment.resumed();
             }
         }
-        if accepted_screen && self.session_environment.is_none() {
+        if accepted_screen && self.publish_environment && self.session_environment.is_none() {
             self.session_environment = Some(SessionEnvironment::start(&self.socket));
         }
         if attach && let Some(gpu) = &self.st.gpu {

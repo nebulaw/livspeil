@@ -1220,7 +1220,17 @@ pub fn run<R: SceneRenderer>(
     mounted: crate::Mounted,
     spawn: &[String],
     seat: SeatOptions,
+    output: Output,
 ) -> Result<(), String>;
+
+/// The screen a session runs on.
+#[derive(Debug)]
+pub enum Output {
+    /// The seat's: the seat taken through libseat, its monitor through DRM and its devices through libinput (`livspeil wake --session`).
+    Seat,
+    /// A screen with no monitor, on a render node (the presentation tests): no input, and nothing published outside the process.
+    Headless(livspeil_floor::session::HeadlessOptions),
+}
 ```
 
 ## `session_input`

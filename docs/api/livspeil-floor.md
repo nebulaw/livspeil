@@ -1576,15 +1576,67 @@ impl SessionOutput {
     /// Send `message`.
     pub fn send(&self, message: ToSession);
 }
+impl SessionOutput {
+    /// Start a screen with no monitor (see the module): the first message is [`FromSession::Gpu`], as from [`SessionOutput::start`].
+    pub fn start_headless(
+        options: HeadlessOptions,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<(SessionOutput, mpsc::Receiver<FromSession>), SessionError>;
+}
 // impl Drop
 
 /// Sends messages to the session's screen.
 #[derive(Clone, Debug)]
-pub struct SessionSender(_);
+pub struct SessionSender(pub(super) _);
 // (and private fields)
 impl SessionSender {
     /// Send `message`.
     pub fn send(&self, message: ToSession);
+}
+
+/// A headless screen's mode and run.
+#[derive(Clone, Debug)]
+pub struct HeadlessOptions {
+    /// The mode's size in pixels.
+    pub size: (u32, u32),
+    /// The mode's refresh in millihertz (the timer's rate).
+    pub refresh_mhz: u32,
+    /// Offer a cursor plane, so Live puts the pointer on it (and may show a covering app directly) as on the seat.
+    pub cursor: bool,
+    /// How long the screen runs before it says [`FromSession::Stopped`].
+    pub run_for: Duration,
+    /// The render node to use; `None`: the first one GBM opens.
+    pub render_node: Option<PathBuf>,
+    /// Where each vblank is recorded.
+    pub record: HeadlessRecord,
+}
+// impl Default
+
+/// The vblanks of a headless screen, shared with the test that reads them.
+#[derive(Clone, Debug, Default)]
+pub struct HeadlessRecord(_);
+// (and private fields)
+impl HeadlessRecord {
+    /// The vblanks recorded so far, in order.
+    pub fn vblanks(&self) -> Vec<Vblank>;
+    /// Vblanks past [`MAX_RECORDED_VBLANKS`], not kept.
+    pub fn dropped(&self) -> u64;
+}
+
+/// The most vblanks a [`HeadlessRecord`] keeps; later ones are counted in [`HeadlessRecord::dropped`] only.
+pub const MAX_RECORDED_VBLANKS: usize = 1 << 16;
+
+/// One vblank of a headless screen: what its commit put on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Vblank {
+    /// Its number, from 1.
+    pub sequence: u32,
+    /// The frame a flip put on the screen at this vblank, if one did.
+    pub flipped: Option<Frame>,
+    /// A state-only commit (cursor, variable refresh) ended here.
+    pub state: bool,
+    /// Variable refresh as Live last asked for it.
+    pub vrr: bool,
 }
 
 /// How the pointer speeds up with the hand.

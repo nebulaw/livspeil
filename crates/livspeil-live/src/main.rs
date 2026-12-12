@@ -177,8 +177,15 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         };
-        let ended =
-            livspeil_live::session_host::run(app, renderer, SIZE, mounted, &args.spawn, seat);
+        let ended = livspeil_live::session_host::run(
+            app,
+            renderer,
+            SIZE,
+            mounted,
+            &args.spawn,
+            seat,
+            livspeil_live::session_host::Output::Seat,
+        );
         let code = match &ended {
             Ok(()) => {
                 tracing::info!("session ended");
