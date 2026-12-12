@@ -940,7 +940,13 @@ As built at `a3c695e`:
 3. **Anything but a new buffer leaves direct scanout.** A callback-only
    commit, a UI redraw (A38) or a pointer drawn without its plane
    composes a whole frame (step 4): the 34 switches a minute in session 30, a composition
-   each time (F2.5) and a refresh of latency.
+   each time (F2.5) and a refresh of latency. T74 (feh's slideshow)
+   showed it on every image: a direct flip, then a frame of Live's, as
+   `Pictures::scanout` gave up when no new frame waited. Since December 13
+   a covering window with no new frame keeps its buffer on the screen
+   (`Showing`, or shown again if the screen let go of it); a waiting
+   frame that is not one buffer and a pointer without its plane still
+   compose, which the presenter (slice 3) settles.
 4. **The decision is spread over seven places**, reached in turn on each
    draw: the UI scheduler, `Pacing`, `covering_surface` with the hardware
    pointer, the Debug mode's No scanout switch, `Pictures::scanout`'s

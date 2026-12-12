@@ -646,23 +646,34 @@ impl Pictures {
             // size conversion before taking it out of the pending slot. If
             // this check happened after taking it, a failed fallback copy
             // could consume the only client frame that can still be drawn.
-            let candidate = store.pending_root_buffer(window)?;
-            if !scanout_geometry_eligible(candidate, size) {
-                return None;
-            }
-            // A root-only control frame ends the tree protocol state before
-            // this method is called on the next output tick. Reconcile the
-            // renderer's retained part cache here as well, so stale child
-            // textures cannot block direct scanout for one extra frame.
-            if self.has_cached_parts(window) {
-                drop(store);
-                self.clear_surface_cache(window);
-                store = self.store.borrow_mut();
-                if store.has_surface_frame_state(window) {
-                    return None;
+            match store.pending_root_buffer(window) {
+                Some(candidate) => {
+                    if !scanout_geometry_eligible(candidate, size) {
+                        return None;
+                    }
+                    // A root-only control frame ends the tree protocol
+                    // state before this method is called on the next
+                    // output tick. Reconcile the renderer's retained part
+                    // cache here as well, so stale child textures cannot
+                    // block direct scanout for one extra frame.
+                    if self.has_cached_parts(window) {
+                        drop(store);
+                        self.clear_surface_cache(window);
+                        store = self.store.borrow_mut();
+                        if store.has_surface_frame_state(window) {
+                            return None;
+                        }
+                    }
+                    store.take_root_buffer(window)
                 }
+                // A frame waits that is not one GPU buffer: it is drawn.
+                None if store.frames.contains_key(&window) => return None,
+                // Nothing new: the window shows the buffer it showed (A38),
+                // still held from its client, so the screen keeps it or
+                // shows it again; a frame of Live's here would put a
+                // composed picture between two of the app's.
+                None => None,
             }
-            store.take_root_buffer(window)
         };
         if let Some((buffer, mut frame)) = gpu {
             // Direct scanout does not call `picture`: its frame goes back
