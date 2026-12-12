@@ -219,7 +219,9 @@ refresh and an overlay that never disturbs their frames.
   served yet: `wp_presentation`, `commit-timing-v1`, tearing control
   (A41), Live's GPU fence exported into release points; `fifo-v1` is answered when Live takes a frame, not when it is
   shown.
-- The architecture review (step 2, next) must answer:
+- The architecture review (step 2): proposed 2026-12-12 in `specs/floor.md`,
+  part 6, with slices on the board's F2 plan; waiting for the owner. It
+  answers:
   1. Who owns the frame clock for app content? Today Live draws when its
      UI wants a frame and a screen buffer is free; does an app's new frame
      always make it want one, on every path (direct, composed, X11)?

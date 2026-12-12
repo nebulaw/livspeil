@@ -34,7 +34,7 @@ Priorities: P0 crash, ownership violation or unusable path; P1 visible correctne
 
 | ID | Priority · state | Finding | Next / evidence |
 |---|---|---|---|
-| A40 | P0 · Open (December 12), cause not known | Owner, on the seat (session 30, after `e471426`, with `vrr = "off"`): Minecraft (X11) in fullscreen or borderless is unplayable; its picture updates only after a mouse click or similar input. The log shows direct scanout switching on and off every frame (34 changes in about a minute, often a millisecond apart). Variable refresh was off, so it is not the cause. | Not to be patched: the experience document's D1 (every frame shown by itself) and question 1 (who owns the frame clock for app content) come first, then a failing test of an X11 game drawing with no input. |
+| A40 | P0 · Open (December 12), cause traced to the design, not yet reproduced | Owner, on the seat (session 30, after `e471426`, with `vrr = "off"`): Minecraft (X11) in fullscreen or borderless is unplayable; its picture updates only after a mouse click or similar input. The log shows direct scanout switching on and off every frame (34 changes in about a minute, often a millisecond apart). Variable refresh was off, so it is not the cause. | The F2 review (`specs/floor.md`, part 6, findings 1 and 3) traces it to the design: an app's frame callbacks are answered only when Live takes or composes its frame, and Live takes one only when its loop draws; Xwayland waits for those callbacks as its vblank. Which draw condition holds on the seat is not proven. Not to be patched: slice 1 of the F2 plan reproduces it headless, slices 2 and 3 remove the cause by construction. |
 | A38 | P1 · Fixed (December 12, slices 2a and 2b), seat check pending | Owner, on the seat after A34: feh fullscreen flickers while it switches images. The Floor to Live path is clean (one buffer per switch, probe with the real feh). Seat checks at `860ce2a`: with the Debug mode's No scanout switch on, the flicker stays; with `vrr = "off"` in `seat.toml`, it is gone. The cause is variable refresh, which D94 turns on for any app that covers the screen: a still picture lets the panel idle at its lowest rate and each switch is a burst of flips. Separately, a covering window drops out of direct scanout on every redraw it did not cause (proven headless, not the flicker). | Plan: "A38 plan" above. Slice 2 (variable refresh only for content that needs it) is the fix and waits for the owner's choice of policy; slice 1 stays as an efficiency fix (no composition or flip for redraws the covering window did not cause). Slice 2a done: the owner chose "steady frames"; `vrr = "auto"` (the default) turns variable refresh on only while the covering window has sent frames no more than 70 ms apart for a second, and off after 500 ms without one or when nothing covers the screen (`session_host::refresh`, T69: nine cases, six fail under the old rule). The loop wakes for the idle switch-off, and the Floor applies a change at once: its cursor-only commit became a state commit (`Step::State`) that carries the cursor plane and the CRTC's variable refresh, and one with no cursor plane is dropped instead of staying in flight. D94 amended. Slice 2b done: the Floor serves `wp_content_type_v1` and tells Live what an open window says it shows (`FromFloor::Content`, after `Opened` and on each change; N118, both call sites mutation-checked); Live's pictures keep it until the window closes (N119, mutation-checked) and the rule takes it at its word: a game or a video turns variable refresh on with its first frame, a photo never (T69, twelve cases). Left: slice 1. Not verified: the seat (feh with `vrr = "auto"`, a game, a video), the state commit on real DRM, and the host's wiring (no harness runs the session loop). |
 | A41 | P2 · Open (December 12) | Games cannot ask for tearing (`wp_tearing_control_v1`), which KDE and Windows offer for the lowest latency. | Plan with F2's architecture; not served yet. |
 | V05 | P1 · Open / investigate | Browser scaling/video/FPS are still failing in the owner's report. The isolated Firefox native-Wayland probe at `2fd5b22` loads a deterministic local animated page at 1132×744 logical content, makes 373 surface commits and reaches 188 host frames (179 GPU compositions; 589,672,384 GPU snapshot bytes; 10,486,848-byte peak retained texture storage) on the NVIDIA RTX 5070 Ti with no protocol errors or import refusals; this driver/device exposed no timestamp-query support. The isolated Firefox XWayland probe loads the same page at 1090×730 logical content and reaches 192 direct host frames from 192 imported commits and six GPU buffers, with no import refusals/protocol errors and clean teardown. The current fractional Firefox probe at `a0f8239` configures output scale 1.50, binds `wp_fractional_scale_manager_v1`, asserts the expected 1132×744 logical picture, reaches 184 host frames and 170 GPU compositions, and uses physical DMA-BUFs at least 1698×1116; it also has no protocol/import errors or retained buffers. The current fractional `ffplay` probe reports configured output scale 1.50, covers a real fractional scale and software-decoded RGB frame progress, but not hardware video decode or physical output presentation. A read-only `floor-tty --list` probe confirms `/dev/dri/card1` with `nvidia-drm`, DP-1 at 2560×1440/164.999 Hz, atomic/modifier support and compatible tiled scanout layouts; the current outer Wayland/Display environment correctly prevents taking DRM master. The exact Minecraft client now passes the nested native-Wayland OpenGL path; forced X11 reaches private XWayland but exposes a bundled client-stack OpenGL failure and later Vulkan frame-acquire timeout, while a minimal system SDL3 X11/GL probe passes. | Record revision, driver, mode, output scale, client backend and scenario. Validate browser scrolling, 30/60-fps local video, hardware-decoded video, fullscreen, popup menus and VT resume on the physical session; validate Minecraft's native path on the physical session and investigate the forced-X11 client-stack path separately. Repeat on NVIDIA and eventually Intel/AMD. |
@@ -137,6 +137,41 @@ Rows of [`test-plan.md`](test-plan.md) and board rows that only the seat can clo
 - The run that closes V02 and V05 records, from the session log: the Vulkan adapter, render node, driver, mode, scale and the import and composition counters; Firefox video and frame rate with `RUST_LOG=info,livspeil_floor=debug,livspeil_live=debug`; a VT handoff to and from another desktop; forced-X11 Minecraft (S02).
 
 ## Plans being carried out
+
+### F2 plan: presentation (proposed December 12)
+
+The design is `specs/floor.md`, part 6 (invariants 1 to 6). Each slice is
+planned to the `livspeil:plan` bar: its failing test first, the gate, and
+what it makes obsolete deleted in the same slice.
+
+1. **The harness and the failing tests**, no change of behaviour. A
+   headless session host with a fake output (a vblank clock, flips,
+   `Shown` and `Free`) runs the real host loop with the real Floor and
+   pictures. Tests: (a) a fullscreen X11 Vulkan client (`vkcube --wsi
+   xcb` under the private XWayland) and the Wayland test client draw N
+   frames in N refreshes with no input (F2.1, A40); (b) callback-only
+   commits keep direct scanout (F2.4, A38); (c) clients at 30, 60 and 144
+   fps have every frame presented at the refresh after it (F2.1); (d) a
+   superseded frame is reported discarded, not answered as shown. (a) is
+   expected to fail, and how it fails names A40's cause.
+2. **Callbacks from the refresh** (invariant 1): Live sends `Presented`
+   once per refresh; the Floor answers every visible window's callbacks
+   from it and hidden ones at most once a second. `Repainted` and the
+   answers on frame returns go. Nested hosts send it at their own frame.
+3. **The presenter** (invariant 3): one decision per refresh, folding
+   `Pacing`, `Refresh`, the covering test, No scanout and the scanout
+   checks; a frame without a buffer no longer composes.
+4. **The content ledger** (invariant 4), deleting the maps it replaces.
+5. **App frames without the UI frame** (invariant 5).
+6. **The frame trace** (invariant 6; F12.1, A42). Then `wp_presentation`
+   and `commit-timing-v1` are advertised, exact by invariant 2.
+
+Seat checks after slice 3: Minecraft in fullscreen, borderless and a
+window (F2.1, F2.2); feh's slideshow with `vrr = "auto"` (F2.4); a video
+in Firefox and mpv (F2.3).
+
+Not verified: Xwayland's fallback timer (to read in its source, or see in
+slice 1); whether vkcube stands in for Minecraft; AMD and Intel.
 
 ### A38 plan: a fullscreen app changing its picture (December 12)
 
