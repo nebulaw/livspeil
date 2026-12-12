@@ -998,8 +998,11 @@ one place.
 **Owners.** The Floor owns callbacks, barriers and buffers, and answers
 them from one message Live sends per refresh (`Presented`: the vblank and,
 per window, the generation shown or kept); `Repainted` and callbacks
-riding on returned frames go. Live owns the presenter and the plan. The
-session backend owns flips and vblanks; in nested mode the outer
+riding on returned frames go. The presenter and the plan belong to the
+compositor core (D97), never to the shell's UI: until the shell becomes
+its own process (F7.5) the core runs in Live's process on a path that
+does not wait for the UI frame (invariant 5). The session backend owns
+flips and vblanks; in nested mode the outer
 compositor's frame callback is the refresh.
 
 **Hostile and failure cases.** A client that commits callbacks in a loop
