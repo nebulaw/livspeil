@@ -82,6 +82,7 @@ fn fx_with_xwayland_and_scale(xwayland: bool, scale: f64) -> Fx {
         presentation: false,
         layer_shell: false,
         text_input: false,
+        ..ServerOptions::default()
     };
     let nested = Nested::start(&h.app, m.live, options, || {}).expect("server");
     Fx {
@@ -936,10 +937,12 @@ fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced(
         .borrow()
         .shows_gpu(window)
         .expect("direct scanout source");
+    // The flip shown: the host's refresh answers the callback.
+    rig.refresh();
     fx.step();
     assert!(
         fx.client(i).frames_done > 0,
-        "direct GPU consumption did not answer the frame callback"
+        "the refresh of a direct scanout did not answer the frame callback"
     );
     rig.off_screen(direct_id, false);
     device
@@ -1591,14 +1594,38 @@ impl<'g> Rig<'g> {
         }
     }
 
-    /// One frame: the window's picture, the GPU done with it, a step.
+    /// One frame: the window's picture, the GPU done with it, the refresh
+    /// that showed it, a step.
     fn frame(&mut self, fx: &mut Fx) -> Option<livspeil_ui_host_winit::SurfaceTexture> {
         let shown = self.frame_only(&mut fx.h.app);
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("poll");
+        self.refresh();
         fx.step();
         shown
+    }
+
+    /// The refresh a host sends once a frame showing the window is on the
+    /// screen (drawn, or the window's buffer scanned out).
+    fn refresh(&mut self) {
+        use livspeil_ui_host_winit::SurfaceSource as _;
+        let run = livspeil_ui_core::SurfaceRun {
+            element: livspeil_ui_core::ElementId(1),
+            rect: livspeil_ui_layout::Rect::new(
+                0.0,
+                0.0,
+                self.request.width as f32,
+                self.request.height as f32,
+            ),
+            radii: livspeil_ui_layout::Corners::all(0.0),
+            surface: livspeil_ui_core::SurfaceId(self.request.id),
+            placeholder: livspeil_ui_theme::Color::srgb(0.0, 0.0, 0.0, 1.0),
+        };
+        let scene = livspeil_ui_core::Scene {
+            commands: vec![livspeil_ui_core::PaintCmd::Surface(run)],
+        };
+        self.pictures.presented(&scene);
     }
 
     /// The window's picture alone, without waiting or stepping.

@@ -61,7 +61,6 @@ impl ServerState {
                 mods,
             } => self.key(code, pressed, mods),
             ToFloor::Modifiers(mods) => self.modifiers(mods),
-            ToFloor::Repainted(window) => self.repainted(window),
             ToFloor::SurfaceFrameDone { window, frame } => self.frame_done_surface(window, frame),
             ToFloor::Presented {
                 windows,

@@ -420,6 +420,7 @@ fn nested(
         presentation: false,
         layer_shell: false,
         text_input: false,
+        ..ServerOptions::default()
     };
     let (mut nested, children) =
         livspeil_live::nested::serve(app, mounted, server, spawn, move || wake.wake())?;

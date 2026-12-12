@@ -239,7 +239,6 @@ struct PresentationLedger {
     pending: HashMap<Frame, PendingPresentation>,
     next_submission_id: u64,
     session_id: u64,
-    queued: u64,
     submitted: u64,
     shown: u64,
     discarded: u64,
@@ -311,32 +310,6 @@ impl PresentationLedger {
             self.trace(frame, record.submission_id, window, outcome);
         }
     }
-
-    fn queue(&mut self, frame: Frame, window: PresentedWindow) {
-        let is_new = if let Some(record) = self.pending.get_mut(&frame) {
-            if record.windows.contains(&window) {
-                false
-            } else {
-                record.windows.push(window);
-                true
-            }
-        } else {
-            let record = PendingPresentation {
-                submission_id: self.next_submission_id(),
-                windows: vec![window],
-            };
-            self.pending.insert(frame, record);
-            true
-        };
-        if is_new {
-            self.queued = self.queued.saturating_add(1);
-            if let Some(submission_id) = self.pending.get(&frame).map(|record| record.submission_id)
-            {
-                self.trace(frame, submission_id, window, "queued");
-            }
-        }
-    }
-
     fn take(&mut self, frame: Frame) -> Option<Vec<PresentedWindow>> {
         let record = self.pending.remove(&frame)?;
         self.shown = self.shown.saturating_add(record.windows.len() as u64);
@@ -379,12 +352,11 @@ impl PresentationLedger {
     }
 
     fn log(&self) {
-        if self.queued == 0 && self.submitted == 0 && self.discarded == 0 {
+        if self.submitted == 0 && self.discarded == 0 {
             return;
         }
         tracing::info!(
             session_id = self.session_id,
-            queued = self.queued,
             submitted = self.submitted,
             shown = self.shown,
             discarded = self.discarded,
@@ -663,6 +635,7 @@ pub fn run<R: SceneRenderer>(
         presentation: false,
         layer_shell: false,
         text_input: false,
+        ..ServerOptions::default()
     };
     let app_wake = wake_tx.clone();
     let modes = mounted.modes.clone();
@@ -978,6 +951,9 @@ impl<R: SceneRenderer> Host<R> {
         let drawn = self.draw_damage(&frame.scene, viewport, now);
         frame.scene.commands.truncate(own);
         let drawn = drawn?;
+        if !drawn {
+            self.refresh_now(&frame.scene, None);
+        }
         self.mark(
             began,
             composing,
@@ -986,6 +962,20 @@ impl<R: SceneRenderer> Host<R> {
             damaged,
         );
         Ok(())
+    }
+
+    /// A draw that put nothing new on the screen: its refresh goes to the
+    /// Floor now, with no flip to wait for. `Pacing` keeps such draws to one
+    /// a refresh, so a client committing only callbacks gets one answer a
+    /// refresh.
+    fn refresh_now(&self, scene: &livspeil_ui_core::Scene, direct: Option<WindowId>) {
+        let refresh_mhz = self
+            .st
+            .screen
+            .as_ref()
+            .map_or(0, SessionScreen::refresh_mhz);
+        let windows = self.pictures.visible(scene, direct);
+        self.pictures.refreshed(windows, None, 0, refresh_mhz);
     }
 
     /// The Debug mode's timeline: this frame, begun at `began` `dt` seconds
@@ -1051,28 +1041,20 @@ impl<R: SceneRenderer> Host<R> {
         }
         match direct {
             None => false,
-            Some((_, Direct::Showing)) => true,
-            Some((
-                window,
-                Direct::Present {
-                    id,
-                    generation,
-                    plane,
-                    size,
-                },
-            )) => {
+            Some((window, Direct::Showing)) => {
+                self.refresh_now(scene, Some(window));
+                true
+            }
+            Some((window, Direct::Present { id, plane, size })) => {
                 if screen.scanout(id, plane, size) {
-                    self.st.queue_presentation(
-                        Frame::Client(id),
-                        PresentedWindow {
-                            window,
-                            generation,
-                            zero_copy: true,
-                        },
-                    );
+                    let visible = self.pictures.visible(scene, Some(window));
+                    self.st
+                        .pending_presentations
+                        .submit(Frame::Client(id), visible);
                     self.pacing.presented();
                 } else {
                     self.pictures.off_screen(id, false);
+                    self.refresh_now(scene, None);
                 }
                 true
             }
@@ -1109,26 +1091,11 @@ impl<R: SceneRenderer> Host<R> {
             return Ok(false);
         }
         let output_damage = physical_damage(&damage, self.st.scale, screen.size());
-        let mut presented_windows = Vec::new();
         let (pictures, app, renderer) = (&mut self.pictures, &mut self.app, &mut self.renderer);
         pictures.begin_frame();
         let drawn_result =
             screen.render_damaged(&gpu.context.queue, self.st.scale, output_damage, |target| {
-                let mut source = |request| {
-                    let picture = pictures.picture(app, request);
-                    let window = WindowId(request.id);
-                    if let Some(generation) = pictures.presentation_generation(window) {
-                        let window = PresentedWindow {
-                            window,
-                            generation,
-                            zero_copy: false,
-                        };
-                        if !presented_windows.contains(&window) {
-                            presented_windows.push(window);
-                        }
-                    }
-                    picture
-                };
+                let mut source = |request| pictures.picture(app, request);
                 renderer
                     .render_damaged(&gpu.context, target, scene, &mut source, &damage)
                     .map_err(|e| e.to_string())
@@ -1141,9 +1108,10 @@ impl<R: SceneRenderer> Host<R> {
         if let Some(slot) = self.st.drawn_at.get_mut(buffer) {
             *slot = Some(now);
         }
+        let visible = self.pictures.visible(scene, None);
         self.st
             .pending_presentations
-            .submit(Frame::Buffer(buffer), presented_windows);
+            .submit(Frame::Buffer(buffer), visible);
         self.pacing.presented();
         // "Present" and buffer releases go out from completion callbacks.
         // The dedicated poller waits for them without blocking input.
@@ -1291,10 +1259,6 @@ impl State {
             timeline: crate::mode::Timeline::default(),
             missed_marked: 0,
         }
-    }
-
-    fn queue_presentation(&mut self, frame: Frame, window: PresentedWindow) {
-        self.pending_presentations.queue(frame, window);
     }
 
     /// Re-arm the hardware cursor after the Floor has reset the DRM plane
@@ -1629,8 +1593,8 @@ mod tests {
             zero_copy: false,
         };
         let mut ledger = PresentationLedger::default();
-        ledger.queue(Frame::Buffer(0), first);
-        ledger.queue(Frame::Buffer(1), second);
+        ledger.submit(Frame::Buffer(0), vec![first]);
+        ledger.submit(Frame::Buffer(1), vec![second]);
 
         assert_eq!(ledger.take(Frame::Buffer(1)), Some(vec![second]));
         assert_eq!(ledger.take(Frame::Buffer(0)), Some(vec![first]));
@@ -1662,31 +1626,6 @@ mod tests {
         ledger.clear();
         assert_eq!(ledger.discarded, 2);
         assert_eq!(ledger.take(Frame::Buffer(1)), None);
-    }
-
-    #[test]
-    fn presentation_ledger_merges_each_window_once_per_frame() {
-        let first = PresentedWindow {
-            window: WindowId(1),
-            generation: 10,
-            zero_copy: false,
-        };
-        let second = PresentedWindow {
-            window: WindowId(2),
-            generation: 4,
-            zero_copy: true,
-        };
-        let mut ledger = PresentationLedger::default();
-
-        ledger.queue(Frame::Buffer(0), first);
-        ledger.queue(Frame::Buffer(0), first);
-        ledger.queue(Frame::Buffer(0), second);
-
-        assert_eq!(ledger.queued, 2);
-        assert_eq!(ledger.pending.len(), 1);
-        assert_eq!(ledger.take(Frame::Buffer(0)), Some(vec![first, second]));
-        assert_eq!(ledger.shown, 2);
-        assert!(ledger.pending.is_empty());
     }
 
     #[test]
@@ -1735,13 +1674,13 @@ mod tests {
     fn presentation_trace_state_is_bounded_by_window_count() {
         let mut ledger = PresentationLedger::default();
         for id in 0..(MAX_PRESENTATION_TRACE_WINDOWS + 64) {
-            ledger.queue(
+            ledger.submit(
                 Frame::Buffer(id),
-                PresentedWindow {
+                vec![PresentedWindow {
                     window: WindowId(u64::try_from(id).expect("test id fits in u64")),
                     generation: 1,
                     zero_copy: false,
-                },
+                }],
             );
         }
 

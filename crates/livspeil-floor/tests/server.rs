@@ -20,8 +20,8 @@ use livspeil_floor::{
     DmabufLayout,
     server::{
         Area, Constraint, ContentKind, Edges, FromFloor, GpuBuffer, MAX_SIDE, Mods, Picture,
-        Server, ServerOptions, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
-        SurfacePartId, ToFloor, WindowId,
+        PresentedWindow, Server, ServerOptions, SurfaceContent, SurfaceFrame, SurfaceLayout,
+        SurfacePart, SurfacePartId, ToFloor, WindowId,
     },
     testclient::{ClientConfig, LayerClientConfig, LayerTestClient, TestClient},
 };
@@ -71,6 +71,18 @@ fn server_with_text_input() -> (Server, Receiver<FromFloor>) {
 }
 
 fn server_with_options(layer_shell: bool, text_input: bool) -> (Server, Receiver<FromFloor>) {
+    server_answering_unrefreshed(layer_shell, text_input, NO_UNREFRESHED_ANSWER)
+}
+
+/// The tests see the refresh rule alone: the hidden windows' answer comes
+/// long after any test's deadline, but in the tests made for it.
+const NO_UNREFRESHED_ANSWER: Duration = Duration::from_secs(600);
+
+fn server_answering_unrefreshed(
+    layer_shell: bool,
+    text_input: bool,
+    unrefreshed_answer: Duration,
+) -> (Server, Receiver<FromFloor>) {
     Server::start(
         ServerOptions {
             output: (1280, 800),
@@ -80,6 +92,7 @@ fn server_with_options(layer_shell: bool, text_input: bool) -> (Server, Receiver
             presentation: false,
             layer_shell,
             text_input,
+            unrefreshed_answer,
         },
         || {},
     )
@@ -405,9 +418,27 @@ impl Fx {
             .nth(n - 1)
             .expect("picture counted above");
         self.shown.insert(frame.generation);
+        let generation = frame.generation;
         self.server
             .send(ToFloor::SurfaceFrameDone { window, frame });
+        self.refresh(window, generation);
         picture
+    }
+
+    /// A refresh of the output that shows `window` at `generation`, as a
+    /// host sends once per frame it shows: the only thing that answers
+    /// frame callbacks (`specs/floor.md`, part 6, invariant 1).
+    fn refresh(&mut self, window: WindowId, generation: u64) {
+        self.server.send(ToFloor::Presented {
+            windows: vec![PresentedWindow {
+                window,
+                generation,
+                zero_copy: false,
+            }],
+            time: None,
+            sequence: 0,
+            refresh_mhz: 0,
+        });
     }
 
     /// Give back the root-only frame that lent `picture`, as Live does
@@ -433,8 +464,10 @@ impl Fx {
                 _ => None,
             })
             .expect("a GPU root frame");
+        let generation = frame.generation;
         self.server
             .send(ToFloor::SurfaceFrameDone { window, frame });
+        self.refresh(window, generation);
     }
 
     /// Remove every frame for `window` sent so far.
@@ -750,8 +783,18 @@ fn n02b_q_repeated_move_only_frames_retain_content_without_new_pictures() {
     assert_eq!(fx.pictures().len(), pictures);
 }
 
+/// Talk a few times, so the server acts on what was sent to it.
+fn settle(fx: &mut Fx) {
+    for _ in 0..5 {
+        fx.step();
+    }
+}
+
+/// Live giving frames back answers no callback, nor does a stale or
+/// duplicate return: only a refresh that shows the window does
+/// (`specs/floor.md`, part 6, invariant 1).
 #[test]
-fn n02b_p_surface_frame_callbacks_follow_their_generation() {
+fn n02b_p_a_returned_frame_answers_no_callback() {
     let mut fx = fx();
     let window = fx.opened();
     fx.until(|client| client.configured);
@@ -761,114 +804,19 @@ fn n02b_p_surface_frame_callbacks_follow_their_generation() {
         .create_subsurface(&qh, (24, 18))
         .expect("wl_subcompositor");
     fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
-
-    // Return the root's initial legacy picture so the first complete tree
-    // snapshot can be emitted.
     fx.show(window, 1);
     let first = fx.take_frame(window);
-    let callbacks_before = fx.client.frames_done;
+    settle(&mut fx);
+    let before = fx.client.frames_done;
 
-    // This callback belongs to a commit made while `first` is still held.
-    // The server must not answer it when the older generation is returned.
     fx.client.paint(&qh, (0, 0, 1, 1), |_, _| 80);
-    for _ in 0..5 {
-        fx.step();
-    }
-    assert_eq!(fx.client.frames_done, callbacks_before);
-
-    fx.server.send(ToFloor::SurfaceFrameDone {
-        window,
-        frame: first,
-    });
-    let second = fx.take_frame(window);
-    assert_eq!(fx.client.frames_done, callbacks_before);
-    fx.server.send(ToFloor::SurfaceFrameDone {
-        window,
-        frame: second,
-    });
-    fx.until(|client| client.frames_done > callbacks_before);
-}
-
-/// A window that is one surface follows the same callback rule as a tree
-/// (`n02b_p`): a commit made while the previous picture is lent is answered
-/// when its own frame comes back, not when the previous one does.
-#[test]
-fn n02b_p_root_picture_callbacks_follow_their_generation() {
-    let mut fx = fx();
-    let window = fx.opened();
-    fx.until(|client| client.configured);
-    let qh = fx.queue.handle();
-    let first = fx.root_frame(window);
-    let callbacks_before = fx.client.frames_done;
-
-    // Drawn while `first` is lent: held until it comes back.
-    fx.client.paint(&qh, (0, 0, 1, 1), |_, _| 80);
-    for _ in 0..5 {
-        fx.step();
-    }
-    assert!(matches!(first.parts[0].content, SurfaceContent::Picture(_)));
-    fx.server.send(ToFloor::SurfaceFrameDone {
-        window,
-        frame: first,
-    });
-    let second = fx.take_frame(window);
-    assert!(matches!(
-        second.parts[0].content,
-        SurfaceContent::Picture(_)
-    ));
-    assert_eq!(
-        fx.client.frames_done,
-        callbacks_before + 1,
-        "only the first frame's callback is answered"
-    );
-    fx.server.send(ToFloor::SurfaceFrameDone {
-        window,
-        frame: second,
-    });
-    fx.until(|client| client.frames_done == callbacks_before + 2);
-}
-
-#[test]
-fn n02b_t_stale_surface_frame_return_cannot_complete_a_newer_callback() {
-    let mut fx = fx();
-    let window = fx.opened();
-    fx.until(|client| client.configured);
-    let qh = fx.queue.handle();
-    let child = fx
-        .client
-        .create_subsurface(&qh, (24, 18))
-        .expect("wl_subcompositor");
-    fx.client.draw_subsurface(&child, &qh, (32, 20), 220);
-
-    fx.show(window, 1);
-    let first = fx.take_frame(window);
+    settle(&mut fx);
     let old_generation = first.generation;
-
-    // Complete the first generation before creating the callback that must
-    // belong to the next one. The explicit synchronization matters here:
-    // `Server::send` is asynchronous and a stale return must be ordered after
-    // the legitimate return it duplicates.
     fx.server.send(ToFloor::SurfaceFrameDone {
         window,
         frame: first,
     });
-    for _ in 0..5 {
-        fx.step();
-    }
-    let callbacks_after_first = fx.client.frames_done;
-
-    // The newer callback is captured by the next tree generation while the
-    // first generation is already returned. A stale acknowledgement for the
-    // old generation must not use the compatibility callback walk, which
-    // would otherwise drain the callback that belongs to `second`.
-    fx.client.paint(&qh, (0, 0, 1, 1), |_, _| 80);
-    for _ in 0..5 {
-        fx.step();
-    }
     let second = fx.take_frame(window);
-    assert_eq!(fx.client.frames_done, callbacks_after_first);
-    assert_ne!(old_generation, second.generation);
-
     let stale = SurfaceFrame {
         generation: old_generation,
         root: second.root,
@@ -887,23 +835,66 @@ fn n02b_t_stale_surface_frame_return_cannot_complete_a_newer_callback() {
         window,
         frame: stale,
     });
-    for _ in 0..5 {
-        fx.step();
-    }
-    assert_eq!(
-        fx.client.frames_done, callbacks_after_first,
-        "stale generation completed a newer callback"
-    );
-
+    let generation = second.generation;
     fx.server.send(ToFloor::SurfaceFrameDone {
         window,
         frame: second,
     });
-    fx.until(|client| client.frames_done > callbacks_after_first);
+    settle(&mut fx);
+    assert_eq!(
+        fx.client.frames_done, before,
+        "a return answered a callback"
+    );
+
+    fx.refresh(window, generation);
+    fx.until(|client| client.frames_done > before);
 }
 
+/// A window that is one surface follows the same rule: callbacks made
+/// while its picture is lent wait for the refresh, not for the picture.
 #[test]
-fn n02b_r_popup_frame_callback_waits_for_its_tree_generation() {
+fn n02b_p_root_picture_callbacks_wait_for_the_refresh() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let first = fx.root_frame(window);
+    let before = fx.client.frames_done;
+
+    fx.client.paint(&qh, (0, 0, 1, 1), |_, _| 80);
+    settle(&mut fx);
+    assert!(matches!(first.parts[0].content, SurfaceContent::Picture(_)));
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: first,
+    });
+    let second = fx.take_frame(window);
+    assert!(matches!(
+        second.parts[0].content,
+        SurfaceContent::Picture(_)
+    ));
+    let generation = second.generation;
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: second,
+    });
+    settle(&mut fx);
+    assert_eq!(
+        fx.client.frames_done, before,
+        "a return answered a callback"
+    );
+
+    // Both commits' callbacks: the one filed with the first frame and the
+    // one filed with the second.
+    fx.refresh(window, generation);
+    fx.until(|client| client.frames_done >= before + 2);
+    settle(&mut fx);
+    assert_eq!(fx.client.frames_done, before + 2);
+}
+
+/// A popup's callback is its window's: the window's refresh answers it.
+#[test]
+fn n02b_r_popup_frame_callback_waits_for_its_windows_refresh() {
     let mut fx = fx();
     let window = fx.opened();
     fx.until(|client| client.configured);
@@ -913,90 +904,119 @@ fn n02b_r_popup_frame_callback_waits_for_its_tree_generation() {
         .create_popup(&qh, (80, 40), (30, 20))
         .expect("xdg popup");
     fx.until(|client| client.popup_configured);
-
     fx.show(window, 1);
     let first = fx.take_frame(window);
-    let callbacks_before = fx.client.frames_done;
+    settle(&mut fx);
+    let before = fx.client.frames_done;
 
-    // The popup callback is queued while the complete tree represented by
-    // `first` is still held. Returning that older generation must not answer
-    // a callback that belongs to the popup's later commit.
     fx.client.request_frame_on(&popup, &qh);
-    for _ in 0..5 {
-        fx.step();
-    }
-    assert_eq!(fx.client.frames_done, callbacks_before);
-
+    settle(&mut fx);
     fx.server.send(ToFloor::SurfaceFrameDone {
         window,
         frame: first,
     });
     let second = fx.take_frame(window);
-    assert_eq!(fx.client.frames_done, callbacks_before);
+    let generation = second.generation;
     fx.server.send(ToFloor::SurfaceFrameDone {
         window,
         frame: second,
     });
-    fx.until(|client| client.frames_done > callbacks_before);
+    settle(&mut fx);
+    assert_eq!(fx.client.frames_done, before);
+
+    fx.refresh(window, generation);
+    fx.until(|client| client.frames_done > before);
 }
 
+/// A commit that only asks for a callback (a client pacing itself on an
+/// idle window) is sent as a `Keep` frame and answered at the next refresh,
+/// even before Live takes the frame; giving it back answers nothing more.
 #[test]
-fn n02b_q_callback_only_commit_is_returned_as_a_keep_frame() {
+fn n02b_q_callback_only_commit_is_answered_at_the_refresh() {
     let mut fx = fx();
     let window = fx.opened();
     fx.until(|client| client.configured);
     let qh = fx.queue.handle();
-
-    // Complete the initial root-only lending before asking for an idle
-    // callback. The second commit changes no content and must not create a
-    // new ownership obligation.
     fx.show(window, 1);
-    fx.step();
-    let callbacks_before = fx.client.frames_done;
+    settle(&mut fx);
+    let before = fx.client.frames_done;
     fx.client.request_frame(&qh);
 
     let frame = fx.take_frame(window);
     assert!(frame.is_root_only());
     assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
+    settle(&mut fx);
+    assert_eq!(fx.client.frames_done, before);
+
+    fx.refresh(window, frame.generation);
+    fx.until(|client| client.frames_done == before + 1);
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
-    fx.until(|client| client.frames_done == callbacks_before + 1);
+    settle(&mut fx);
+    assert_eq!(fx.client.frames_done, before + 1);
 }
 
-/// Live may show a newer frame of a window before it gives back an older
-/// one (a GPU frame waits for its work; a single pending store folds a
-/// superseded frame into the newer one): showing generation G answers the
-/// callbacks of every older generation too, and the older frame's late
-/// return answers nothing twice.
+/// Live may show a newer frame of a window before it takes an older one (a
+/// single pending store folds a superseded frame into the newer one): the
+/// refresh answers the callbacks of every generation filed, and the late
+/// returns answer nothing twice.
 #[test]
-fn n02b_q_a_newer_generation_answers_older_callbacks() {
+fn n02b_q_a_refresh_answers_every_generation_filed() {
     let mut fx = fx();
     let window = fx.opened();
     fx.until(|client| client.configured);
     let qh = fx.queue.handle();
     fx.show(window, 1);
-    fx.step();
-    let callbacks_before = fx.client.frames_done;
+    settle(&mut fx);
+    let before = fx.client.frames_done;
 
     fx.client.request_frame(&qh);
     let older = fx.take_frame(window);
     fx.client.request_frame(&qh);
     let newer = fx.take_frame(window);
     assert!(older.generation < newer.generation);
-    assert_eq!(fx.client.frames_done, callbacks_before);
+    assert_eq!(fx.client.frames_done, before);
 
-    fx.server.send(ToFloor::SurfaceFrameDone {
-        window,
-        frame: newer,
-    });
-    fx.until(|client| client.frames_done >= callbacks_before + 2);
-    fx.server.send(ToFloor::SurfaceFrameDone {
-        window,
-        frame: older,
-    });
-    for _ in 0..5 {
+    fx.refresh(window, newer.generation);
+    fx.until(|client| client.frames_done >= before + 2);
+    for frame in [newer, older] {
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    }
+    settle(&mut fx);
+    assert_eq!(fx.client.frames_done, before + 2);
+}
+
+/// A mapped window no refresh shows (hidden, or a host that draws nothing)
+/// is answered by the slow tick, so its client goes on; an unmapped one is
+/// not.
+#[test]
+fn n02b_s_an_unrefreshed_window_is_answered_by_the_slow_tick() {
+    let mut fx = fx_from(server_answering_unrefreshed(
+        false,
+        false,
+        Duration::from_millis(100),
+    ));
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.show(window, 1);
+    settle(&mut fx);
+    let before = fx.client.frames_done;
+
+    fx.client.request_frame(&qh);
+    let _kept = fx.take_frame(window);
+    fx.until(|client| client.frames_done > before);
+
+    let answered = fx.client.frames_done;
+    fx.client.request_frame(&qh);
+    fx.client.unmap();
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
         fx.step();
     }
-    assert_eq!(fx.client.frames_done, callbacks_before + 2);
+    assert_eq!(
+        fx.client.frames_done, answered,
+        "an unmapped window was answered"
+    );
 }
 
 #[test]
@@ -3426,7 +3446,7 @@ fn n47_only_the_picture_lent_last_ends_the_lending() {
     // A frame that did not take the picture, and the first picture given
     // back a second time: neither ends the lending, so the next commit
     // waits.
-    fx.server.send(ToFloor::Repainted(window));
+    fx.refresh(window, 1);
     fx.return_picture(window, &first);
     fx.client.paint(&qh, (0, 0, 8, 8), |_, _| 60);
     for _ in 0..5 {
@@ -5362,6 +5382,7 @@ fn n78b_text_input_globals_are_advertised_only_as_an_opt_in_pair() {
             presentation: false,
             layer_shell: false,
             text_input: true,
+            ..ServerOptions::default()
         },
         || {},
     )

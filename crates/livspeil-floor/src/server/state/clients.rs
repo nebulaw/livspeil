@@ -111,6 +111,7 @@ impl ServerState {
             pending_surface_frames: HashSet::new(),
             surface_tree_signatures: HashMap::new(),
             surface_frame_callbacks: BTreeMap::new(),
+            refreshed_since_tick: HashSet::new(),
             presentation_callbacks: HashMap::new(),
         };
         // Our own wl_shm (see `shm`), version 1.
@@ -363,6 +364,7 @@ impl ServerState {
         self.surface_tree_signatures.remove(&window);
         self.surface_frame_callbacks
             .retain(|(callback_window, _), _| *callback_window != window);
+        self.refreshed_since_tick.remove(&window);
         if let Some(batches) = self.presentation_callbacks.remove(&window) {
             for (_, callbacks) in batches {
                 for callback in callbacks {

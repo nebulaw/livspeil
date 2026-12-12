@@ -1413,8 +1413,6 @@ pub enum ToFloor {
         /// The modifiers.
         mods: Mods,
     },
-    /// Live drew a frame showing this window with no new frame of it: the frame callbacks no frame captured are done (a Wayland repaint), so its client may draw again.
-    Repainted(WindowId),
     /// Report what the server holds: answered with [`FromFloor::Inspection`] at once.
     Inspect,
     /// Live showed a complete surface-tree frame.
@@ -1424,9 +1422,9 @@ pub enum ToFloor {
         /// The frame and its returned content.
         frame: SurfaceFrame,
     },
-    /// A physical output frame was shown at a DRM vblank.
+    /// A refresh of the output: once per frame Live put on the screen (at its vblank) or drew and kept (at once).
     Presented {
-        /// Windows included in the output frame.
+        /// Every window visible in the frame.
         windows: Vec<PresentedWindow>,
         /// Monotonic vblank time, when the backend supplied one.
         time: Option<Duration>,
@@ -1498,8 +1496,13 @@ pub struct ServerOptions {
     pub layer_shell: bool,
     /// Advertise the paired `zwp_text_input_v3` and `zwp_input_method_v2` globals.
     pub text_input: bool,
+    /// How often windows that no refresh showed (hidden, or under a host that drew nothing) have their frame callbacks answered ([`UNREFRESHED_ANSWER`] by default).
+    pub unrefreshed_answer: Duration,
 }
 // impl Default
+
+/// Hidden windows have their frame callbacks answered at most once a second, as compositors throttle hidden surfaces.
+pub const UNREFRESHED_ANSWER: Duration = Duration::from_secs(1);
 
 /// Why the server did not start.
 #[derive(Debug)]

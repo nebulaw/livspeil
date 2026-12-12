@@ -44,8 +44,7 @@ impl Inspect for Timing<'_> {
         });
         let p = &st.pending_presentations;
         out.section("presentations", "", None, |out| {
-            out.row("queued", p.queued)
-                .row("submitted", p.submitted)
+            out.row("submitted", p.submitted)
                 .row("shown", p.shown)
                 .row("discarded", p.discarded)
                 .row("replaced", p.replaced)

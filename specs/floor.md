@@ -467,13 +467,13 @@ resident-storage and end-to-end frame-timing measurements.
 3. The picture is lent to Live (in a root-only `FromFloor::Frame`, with the `changed`
    area). Live uploads only `changed` into the window's `Bgra8Unorm`
    texture and gives the frame back, picture included, with
-   `ToFloor::SurfaceFrameDone` when a frame showed the window. That
-   return also answers the frame callbacks committed with the picture,
-   so the app may draw again; a host frame that shows the window with no
-   new frame sends `ToFloor::Repainted`.
+   `ToFloor::SurfaceFrameDone` when a frame showed the window. The return
+   answers nothing: the frame callbacks are answered by the refresh that
+   shows the window (part 6, invariant 1), so the app may draw again.
 4. While Live has the picture, the newest buffer waits unread (older ones
    are released) and the damage adds up. A window on a hidden workspace is
-   never drawn, so its app gets no frame callbacks and stops drawing.
+   never drawn; its callbacks are answered once a second, so its app
+   draws slowly instead of stopping.
 
 XRGB pictures are drawn by an opaque surface pipeline (their fourth byte
 means nothing). A picture is shown at its own size from the top left,
@@ -918,6 +918,8 @@ As built at `a3c695e`:
    work is done; a window drawn with no frame waiting gets
    `ToFloor::Repainted` (`pictures/source.rs:382`), which answers the
    callbacks committed without content (`frames.rs:12`).
+   (Slice 2 replaced the answers of steps 4 and 5 with the refresh,
+   section 6.3, as built.)
 6. **The Floor flips.** `Shown` ends the flight (`Pacing`); `Free` lets
    the replaced client buffer go back to its app (`pictures/mod.rs:694`).
 
@@ -1039,6 +1041,24 @@ this plan.
 **Cost.** Per refresh, work proportional to the visible windows with no
 allocation. A covering app shown directly with a still UI costs no
 composition. A callback-only commit costs nothing beyond its answer.
+
+**As built (slice 2).** `ToFloor::Presented` is the refresh: every
+window the frame shows (`Pictures::visible`, the scene's surface runs,
+once each) with its generation. The session host sends it at `Shown` for
+a flip (drawn or direct) and at once for a draw that flipped nothing
+(kept, or the screen already showing the window's buffer). `Pacing` keeps
+both to one a refresh. The winit host sends it after each present
+(`SurfaceSource::presented`). The Floor's `refreshed` answers every
+callback of the window, filed with frames sent to Live or still on its
+surfaces and popups, and signals its FIFO barriers. A mapped window that
+no refresh showed since the last tick is answered by
+`ServerOptions::unrefreshed_answer` (a second by default; an unmapped one
+never). Frame returns answer nothing. The generation listed is the one
+the Store last received, which is the one drawn except for a frame still
+waiting on GPU work; `wp_presentation` stays off until slice 6 makes it
+exact. Tests: `n02b_p`, `n02b_q`, `n02b_r`, `n02b_s` (Floor), n36
+(nested), T78 (a callback-only client is answered 59.7 times a second on
+the 60 Hz screen).
 
 **Deleted.** `ToFloor::Repainted`; callbacks answered by frame returns;
 `Pacing` and `Refresh` as separate rules; composing because a frame had no

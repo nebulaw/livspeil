@@ -491,25 +491,27 @@ impl Store {
 
     /// What a host without a compositor does each frame (the nested tests'
     /// stand-in): the frame waiting for `window` is shown and given back,
-    /// or, with none waiting, the window is repainted. Returns whether a
-    /// frame was waiting.
+    /// then a refresh shows the window ([`ToFloor::Presented`]). Returns
+    /// whether a frame was waiting.
     pub fn show_pending(&mut self, window: WindowId) -> bool {
-        match self.frames.remove(&window) {
-            Some(frame) => {
-                self.give_back(window, frame);
-                true
-            }
-            None => {
-                self.repainted(window);
-                false
-            }
+        let waiting = self.frames.remove(&window);
+        let shown = waiting.is_some();
+        if let Some(frame) = waiting {
+            self.give_back(window, frame);
         }
-    }
-
-    /// A host frame showed `window` with no new frame of it: its client
-    /// may draw again ([`ToFloor::Repainted`]).
-    pub fn repainted(&self, window: WindowId) {
-        self.floor.send(ToFloor::Repainted(window));
+        if let Some(&generation) = self.generations.get(&window) {
+            self.send(ToFloor::Presented {
+                windows: vec![livspeil_floor::server::PresentedWindow {
+                    window,
+                    generation,
+                    zero_copy: false,
+                }],
+                time: None,
+                sequence: 0,
+                refresh_mhz: 0,
+            });
+        }
+        shown
     }
 
     /// Take a pending multi-part frame when the host asks for this window.

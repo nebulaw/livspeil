@@ -586,11 +586,6 @@ pub enum ToFloor {
         /// The modifiers.
         mods: Mods,
     },
-    /// Live drew a frame showing this window with no new frame of it: the
-    /// frame callbacks no frame captured are done (a Wayland repaint), so
-    /// its client may draw again. Content always comes back with
-    /// [`ToFloor::SurfaceFrameDone`].
-    Repainted(WindowId),
     /// Report what the server holds: answered with
     /// [`FromFloor::Inspection`] at once.
     Inspect,
@@ -602,13 +597,17 @@ pub enum ToFloor {
         /// The frame and its returned content.
         frame: SurfaceFrame,
     },
-    /// A physical output frame was shown at a DRM vblank. Live sends only
-    /// windows that contributed to that frame; Floor completes their
-    /// `wp_presentation` feedback with the driver's monotonic timestamp.
-    /// This boundary is deliberately separate from [`ToFloor::SurfaceFrameDone`],
-    /// which only means that Live consumed the client content.
+    /// A refresh of the output: once per frame Live put on the screen (at
+    /// its vblank) or drew and kept (at once). It lists every window
+    /// visible in that frame with the generation it shows; the Floor
+    /// answers each one's frame callbacks, signals its FIFO barriers and
+    /// completes the `wp_presentation` feedback of the generation shown
+    /// (with the driver's monotonic timestamp, when there is one). Windows
+    /// no refresh lists have their callbacks answered once a second. This
+    /// is the only message that answers frame callbacks;
+    /// [`ToFloor::SurfaceFrameDone`] only gives content back.
     Presented {
-        /// Windows included in the output frame.
+        /// Every window visible in the frame.
         windows: Vec<PresentedWindow>,
         /// Monotonic vblank time, when the backend supplied one.
         time: Option<Duration>,
@@ -712,7 +711,16 @@ pub struct ServerOptions {
     /// `zwp_input_method_v2` globals. This remains opt-in until physical and
     /// real-IME acceptance is complete; default hosts leave it disabled.
     pub text_input: bool,
+    /// How often windows that no refresh showed (hidden, or under a host
+    /// that drew nothing) have their frame callbacks answered
+    /// ([`UNREFRESHED_ANSWER`] by default). Tests make it long to see the
+    /// refresh rule alone.
+    pub unrefreshed_answer: Duration,
 }
+
+/// Hidden windows have their frame callbacks answered at most once a
+/// second, as compositors throttle hidden surfaces.
+pub const UNREFRESHED_ANSWER: Duration = Duration::from_secs(1);
 
 impl Default for ServerOptions {
     fn default() -> Self {
@@ -724,6 +732,7 @@ impl Default for ServerOptions {
             presentation: false,
             layer_shell: false,
             text_input: false,
+            unrefreshed_answer: UNREFRESHED_ANSWER,
         }
     }
 }

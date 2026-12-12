@@ -561,6 +561,81 @@ fn wheel_down(at: Duration, v120: i32) -> (Duration, PointerInput) {
     )
 }
 
+/// T78 (F2 invariant 1): a Wayland client that commits only frame callbacks
+/// on a window with nothing new (a client pacing itself, as toolkits do
+/// when idle or between video frames) is answered once a refresh: about 60
+/// answers a second on the 60 Hz screen, not the hidden windows' one.
+#[test]
+#[ignore = "a probe: needs a GPU"]
+fn t78_a_callback_only_client_is_answered_once_a_refresh() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let out = dir.path().join("answers");
+    let exe = std::env::current_exe().expect("the test binary");
+    let command = format!(
+        "env LIVSPEIL_PROBE_OUT={out} {exe} --exact t78_wayland_callback_client --ignored --nocapture",
+        out = out.display(),
+        exe = exe.display(),
+    );
+    if host(&command, Vec::new()).is_none() {
+        return;
+    }
+    let answers = std::fs::read_to_string(&out).unwrap_or_default();
+    let mut words = answers.split_whitespace().map(str::parse::<f64>);
+    let (Some(Ok(count)), Some(Ok(seconds))) = (words.next(), words.next()) else {
+        panic!("the client wrote no answers: {answers:?}");
+    };
+    let rate = count / seconds;
+    eprintln!("callback-only client: {count} answers in {seconds:.2} s, {rate:.1} a second");
+    assert!(
+        (50.0..=62.0).contains(&rate),
+        "one answer a refresh at 60 Hz, got {rate:.1} a second"
+    );
+}
+
+/// T78's client, run by it inside the session host: a window drawn once,
+/// then commits of a frame callback alone, each after the last one's
+/// answer. Writes "<answers> <seconds>" counted from its third second to
+/// its eighth to `LIVSPEIL_PROBE_OUT`.
+#[test]
+#[ignore = "run by t78 inside the session host"]
+fn t78_wayland_callback_client() {
+    use livspeil_floor::testclient::{ClientConfig, TestClient};
+    let Some(out) = std::env::var_os("LIVSPEIL_PROBE_OUT") else {
+        return;
+    };
+    let conn = wayland_client::Connection::connect_to_env().expect("the Floor's socket");
+    let (mut client, mut queue) = TestClient::new(&conn, ClientConfig::default()).expect("client");
+    let started = std::time::Instant::now();
+    while !client.configured {
+        queue.blocking_dispatch(&mut client).expect("configure");
+    }
+    let qh = queue.handle();
+    let (from, to) = (Duration::from_secs(3), Duration::from_secs(8));
+    let mut counted = 0u32;
+    let mut first: Option<std::time::Instant> = None;
+    let mut last = started;
+    while started.elapsed() < to {
+        let before = client.frames_done;
+        client.request_frame(&qh);
+        while client.frames_done == before {
+            if queue.blocking_dispatch(&mut client).is_err() {
+                return;
+            }
+        }
+        let now = std::time::Instant::now();
+        if now.duration_since(started) >= from {
+            if first.is_none() {
+                first = Some(now);
+            } else {
+                counted += 1;
+            }
+            last = now;
+        }
+    }
+    let seconds = first.map_or(0.0, |first| last.duration_since(first).as_secs_f64());
+    std::fs::write(&out, format!("{counted} {seconds}\n")).expect("answers");
+}
+
 /// T75 (A47): an X11 app in fullscreen under the pointer gets the
 /// mouse wheel: five clicks down are five presses of button 5.
 #[test]

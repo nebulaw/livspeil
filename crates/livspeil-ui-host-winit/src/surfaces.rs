@@ -58,6 +58,12 @@ pub trait SurfaceSource {
     /// after the scene renderer has submitted all reads from their views.
     fn end_frame(&mut self) {}
 
+    /// The host presented a frame of `scene` to its window: the refresh of
+    /// the surfaces it shows. Hosts call this once per frame presented.
+    fn presented(&mut self, scene: &livspeil_ui_core::Scene) {
+        let _ = scene;
+    }
+
     /// Reclaim resources for surfaces that disappeared even when no visible
     /// surface is rendered in this frame. Hosts call this once per frame.
     fn maintain(&mut self) {}
