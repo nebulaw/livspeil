@@ -992,7 +992,11 @@ impl<R: SceneRenderer> Host<R> {
         // Whether the covering app brought this frame, before scanout
         // takes it: a redraw of something else is not a frame of the app.
         let new_frame = covering.is_some_and(|s| self.pictures.changed(s));
-        let vrr = self.st.refresh.frame(Instant::now(), covering, new_frame);
+        let covering_kind = covering.map(|s| (s, self.pictures.content(s)));
+        let vrr = self
+            .st
+            .refresh
+            .frame(Instant::now(), covering_kind, new_frame);
         self.ask_vrr(vrr);
         let Some(screen) = self.st.screen.as_mut() else {
             return true;

@@ -60,6 +60,10 @@ The Floor currently serves or uses these Wayland protocols:
 - Selection: `wl_data_device_manager` and the primary-selection protocol.
 - Pointer constraints: `zwp_pointer_constraints_v1` and
   `zwp_relative_pointer_manager_v1`.
+- Content type: `wp_content_type_v1`; what a window says it shows (photo,
+  video, game) reaches Live once it is open and on each change, and its
+  variable refresh follows it (a game or a video turns it on with its
+  first fullscreen frame, a photo never; A38).
 - Frame scheduling: managed `wp_fifo_v1`; FIFO barriers are released after
   the corresponding surface frame has been consumed by Live. This is a
   client-commit ordering boundary, not a claim that the frame has reached
@@ -147,6 +151,7 @@ zxdg_decoration_manager_v1 1
 zwp_linux_dmabuf_v1 gpu
 wp_linux_drm_syncobj_manager_v1 gpu
 wp_fifo_manager_v1 1
+wp_content_type_manager_v1 1
 xwayland_shell_v1 xwayland
 ```
 

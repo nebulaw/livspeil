@@ -805,7 +805,10 @@ One piece of work each, on `main` when the checks pass.
     for that) and as soon as no app covers the screen
     (`ToSession::Vrr`; the rule is `session_host::refresh`, A38). A
     still picture never turns it on: its panel would idle at the lowest
-    rate and flicker at the next picture. The Floor uses it only where
+    rate and flicker at the next picture. An app that says what it shows
+    (`wp_content_type_v1`, `FromFloor::Content`) is taken at its word: a
+    game or a video turns it on with its first frame (it still goes off
+    when idle), a photo never. The Floor uses it only where
     the connector can switch it without a modeset
     (`VrrSupport::Supported`; the screen never goes dark for it), turns
     it off when it starts, switches it at once (with the next flip, or

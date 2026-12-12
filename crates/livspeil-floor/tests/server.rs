@@ -19,9 +19,9 @@ use std::{
 use livspeil_floor::{
     DmabufLayout,
     server::{
-        Area, Constraint, Edges, FromFloor, GpuBuffer, MAX_SIDE, Mods, Picture, Server,
-        ServerOptions, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId,
-        ToFloor, WindowId,
+        Area, Constraint, ContentKind, Edges, FromFloor, GpuBuffer, MAX_SIDE, Mods, Picture,
+        Server, ServerOptions, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
+        SurfacePartId, ToFloor, WindowId,
     },
     testclient::{ClientConfig, LayerClientConfig, LayerTestClient, TestClient},
 };
@@ -300,8 +300,12 @@ fn text_input_fx() -> Fx {
     fx_from(server_with_text_input())
 }
 
-fn fx_from((server, rx): (Server, Receiver<FromFloor>)) -> Fx {
-    let (client, queue) = client_of(&server, ClientConfig::default());
+fn fx_from(server: (Server, Receiver<FromFloor>)) -> Fx {
+    fx_with(server, ClientConfig::default())
+}
+
+fn fx_with((server, rx): (Server, Receiver<FromFloor>), cfg: ClientConfig) -> Fx {
+    let (client, queue) = client_of(&server, cfg);
     Fx {
         server,
         rx,
@@ -1291,6 +1295,86 @@ fn n113_a_press_closes_every_menu_but_those_of_the_window_it_lands_in() {
 /// N114: a press where no client window is (Live's own interface, the
 /// empty desktop) closes every menu at every level, and the pointer leaving
 /// a window closes none.
+/// What the window says it shows, as Live is told it.
+fn contents(fx: &Fx) -> Vec<ContentKind> {
+    fx.log
+        .iter()
+        .filter_map(|m| match m {
+            FromFloor::Content { kind, .. } => Some(*kind),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn n118_what_a_window_says_it_shows_reaches_live_once_open_and_on_each_change() {
+    use livspeil_floor::testclient::ContentType;
+    let mut fx = fx_with(
+        server(),
+        ClientConfig {
+            content: Some(ContentType::Game),
+            ..ClientConfig::default()
+        },
+    );
+    let window = fx.opened();
+    // Said before the window opened: told right after `Opened`.
+    let opened_at = fx
+        .log
+        .iter()
+        .position(|m| matches!(m, FromFloor::Opened { .. }))
+        .expect("opened");
+    let told_at = fx
+        .log
+        .iter()
+        .position(|m| matches!(m, FromFloor::Content { window: w, kind: ContentKind::Game } if *w == window))
+        .expect("told");
+    assert_eq!(told_at, opened_at + 1, "with the opening, not before it");
+    // A change applies with a commit.
+    assert!(fx.client.set_content_type(ContentType::Video));
+    fx.step();
+    assert_eq!(contents(&fx), [ContentKind::Game], "not before the commit");
+    fx.client.commit_surface_state();
+    fx.expect(|m| {
+        matches!(
+            m,
+            FromFloor::Content {
+                kind: ContentKind::Video,
+                ..
+            }
+        )
+        .then_some(())
+    });
+    // A commit that changes nothing says nothing.
+    fx.client.commit_surface_state();
+    fx.client.set_title("still a video");
+    fx.expect(|m| matches!(m, FromFloor::Retitled { .. }).then_some(()));
+    assert_eq!(contents(&fx), [ContentKind::Game, ContentKind::Video]);
+    // Saying nothing again is a change too.
+    assert!(fx.client.set_content_type(ContentType::None));
+    fx.client.commit_surface_state();
+    fx.expect(|m| {
+        matches!(
+            m,
+            FromFloor::Content {
+                kind: ContentKind::None,
+                ..
+            }
+        )
+        .then_some(())
+    });
+}
+
+#[test]
+fn n118b_a_window_that_says_nothing_is_never_announced() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.show(window, 1);
+    fx.client.commit_surface_state();
+    fx.client.set_title("plain");
+    fx.expect(|m| matches!(m, FromFloor::Retitled { .. }).then_some(()));
+    assert!(contents(&fx).is_empty());
+}
+
 #[test]
 fn n114_a_press_outside_every_window_closes_every_menu() {
     let mut fx = fx();

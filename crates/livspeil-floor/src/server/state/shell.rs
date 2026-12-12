@@ -179,6 +179,7 @@ impl ServerState {
         if let Some(opened) = self.opened(index, size) {
             self.out.send(opened);
         }
+        self.sync_content_kind(index);
         let w = &mut self.windows[index];
         if w.wants_fullscreen.take() == Some(true) {
             w.force = true;

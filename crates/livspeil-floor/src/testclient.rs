@@ -12,6 +12,7 @@
 //! pointer (recording relative motion), and ask to be fullscreen.
 
 use smithay_client_toolkit::reexports::protocols::wp::{
+    content_type::v1::client::{wp_content_type_manager_v1, wp_content_type_v1},
     fifo::v1::client::{wp_fifo_manager_v1, wp_fifo_v1},
     fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1},
     linux_dmabuf::zv1::client::{zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1},
@@ -72,6 +73,8 @@ mod layer;
 mod surfaces;
 
 pub use layer::LayerTestClient;
+/// What a window says it shows (`wp_content_type_v1`), for [`ClientConfig::content`].
+pub use wp_content_type_v1::Type as ContentType;
 
 #[derive(Debug, Clone)]
 struct PopupShell(xdg_wm_base::XdgWmBase);
@@ -101,6 +104,9 @@ pub struct ClientConfig {
     /// Ask to be fullscreen before the first commit, as an app that starts
     /// fullscreen does (mpv --fs, games).
     pub fullscreen: bool,
+    /// Say what the window shows before the first commit
+    /// (`wp_content_type_v1`), as a game or a video player does.
+    pub content: Option<wp_content_type_v1::Type>,
 }
 
 /// Configuration for [`LayerTestClient`].
@@ -143,6 +149,7 @@ impl Default for ClientConfig {
             decorations: true,
             opaque: false,
             fullscreen: false,
+            content: None,
         }
     }
 }
@@ -237,6 +244,8 @@ pub struct TestClient {
     viewport: Option<wp_viewport::WpViewport>,
     /// Kept alive: it carries the fractional scale events.
     _fractional: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
+    /// The window's `wp_content_type_v1`, when the server offers it.
+    content_type: Option<wp_content_type_v1::WpContentTypeV1>,
     redraw: bool,
     /// A shadow margin drawn around the next popup, outside its window
     /// geometry, as GTK menus have.
@@ -381,6 +390,13 @@ impl TestClient {
         if cfg.fullscreen {
             window.set_fullscreen(None);
         }
+        let content_type = globals
+            .bind::<wp_content_type_manager_v1::WpContentTypeManagerV1, _, _>(&qh, 1..=1, ())
+            .ok()
+            .map(|manager| manager.get_surface_content_type(window.wl_surface(), &qh, ()));
+        if let (Some(object), Some(kind)) = (&content_type, cfg.content) {
+            object.set_content_type(kind);
+        }
         window.commit();
         let pool = SlotPool::new((cfg.size.0 * cfg.size.1 * 4) as usize, &shm).map_err(err)?;
         let seat = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=5, ()).ok();
@@ -469,6 +485,7 @@ impl TestClient {
             popup_done: false,
             submenus_configured: 0,
             submenus_done: 0,
+            content_type,
             popup_geometry: None,
             keyboard_surface: None,
             keyboard_focus: false,
@@ -530,6 +547,15 @@ impl TestClient {
             text_input_done: Vec::new(),
         };
         Ok((client, event_queue))
+    }
+
+    /// Say what the window shows (`wp_content_type_v1`), applied with the
+    /// next commit; false when the server does not offer the protocol.
+    pub fn set_content_type(&self, kind: wp_content_type_v1::Type) -> bool {
+        self.content_type
+            .as_ref()
+            .map(|object| object.set_content_type(kind))
+            .is_some()
     }
 
     /// Retitle the window.

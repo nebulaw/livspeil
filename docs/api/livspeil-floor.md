@@ -406,6 +406,10 @@ impl FloorRenderer {
 
 ## `testclient`
 
+Also re-exported here, not expanded (from another crate, or made by a macro):
+
+- `wp_content_type_v1::Type as ContentType`
+
 ```rust
 /// Minimal real client for the opt-in layer-shell protocol path.
 pub struct LayerTestClient {
@@ -458,6 +462,8 @@ pub struct ClientConfig {
     pub opaque: bool,
     /// Ask to be fullscreen before the first commit, as an app that starts fullscreen does (mpv --fs, games).
     pub fullscreen: bool,
+    /// Say what the window shows before the first commit (`wp_content_type_v1`), as a game or a video player does.
+    pub content: Option<wp_content_type_v1::Type>,
 }
 // impl Default
 
@@ -562,6 +568,8 @@ impl TestClient {
         conn: &Connection,
         cfg: ClientConfig,
     ) -> Result<(TestClient, EventQueue<TestClient>), ClientError>;
+    /// Say what the window shows (`wp_content_type_v1`), applied with the next commit; false when the server does not offer the protocol.
+    pub fn set_content_type(&self, kind: wp_content_type_v1::Type) -> bool;
     /// Retitle the window.
     pub fn set_title(&mut self, title: &str);
     /// Draw again now, at the current size.
@@ -1086,6 +1094,19 @@ pub enum LayerSurfaceKind {
     Overlay,
 }
 
+/// What a window says it shows (`wp_content_type_v1`): a hint, never a promise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContentKind {
+    /// Nothing said.
+    None,
+    /// Still pictures: shown without being resampled or flickering.
+    Photo,
+    /// A video: frames at a steady rate, smoothness over latency.
+    Video,
+    /// A game: frames as fast as it can, latency first.
+    Game,
+}
+
 /// What the server tells Live.
 #[derive(Debug)]
 pub enum FromFloor {
@@ -1121,6 +1142,13 @@ pub enum FromFloor {
         window: WindowId,
         /// The id.
         app_id: String,
+    },
+    /// What a mapped window says it shows (`wp_content_type_v1`), when that changes; a window that says nothing is [`ContentKind::None`] and is not announced.
+    Content {
+        /// The window.
+        window: WindowId,
+        /// What it shows.
+        kind: ContentKind,
     },
     /// A window's content: a complete surface-tree snapshot.
     Frame {
