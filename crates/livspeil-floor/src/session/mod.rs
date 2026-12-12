@@ -81,7 +81,7 @@
 //! stays off. It is turned off when the Floor starts and set again as
 //! Live wants it after a console switch.
 //!
-//! Not done (later, the hub's desktop plan): hotplug and a second
+//! Not done (later, the hub's F4.2): hotplug and a second
 //! monitor, tearing control and gamma; touch screens, tablets' pens and
 //! gestures. Output damage, direct scanout and fullscreen VRR are implemented;
 //! real-seat acceptance remains owner validation.

@@ -122,7 +122,7 @@ scale, the monitor's own modes or a custom size), given to the Desk and
 the clients as a pretend output and undone when the mode closes. The
 view never reaches a client. This answers question 2: the panels are
 sized by the person, not by the Stage's shape. Plan and slices: the
-stabilization board, A29.
+board, A29.
 
 ## 4. How the Stage fits: scale or resize
 

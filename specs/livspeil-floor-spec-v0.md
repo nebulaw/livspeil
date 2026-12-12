@@ -1,0 +1,878 @@
+<!--
+SPDX-FileCopyrightText: 2026 Livspeil contributors
+SPDX-License-Identifier: CC-BY-4.0
+-->
+
+# Livspeil Floor spec (v0)
+
+The Floor is Livspeil's Wayland server and seat owner (Smithay, GPL,
+Linux only): it speaks to apps, owns their buffers, and in session mode
+owns the monitor and input devices. This spec is how it is built: the
+protocols and modes, how a window's surfaces become one frame, how app
+pictures reach Live, and the session screen. The desk spec
+([`livspeil-desk-spec-v0.md`](livspeil-desk-spec-v0.md)) is what Live and
+the Desk do with them; open work is on the [board](../docs/board.md).
+
+Merged on 2026-12-12 from five documents written between December 4 and 9
+(`desktop-protocols`, `wayland-surface-tree`, `app-pictures`,
+`floor-tty-plan`, `floor-spike-checklist`); each part keeps its text as
+written then, and its status notes are as of that date.
+
+Parts:
+
+1. [Protocols and modes](#part-1-protocols-and-modes): The protocols each mode serves, what apps need, the session boundary. The `globals` block below is read by the Floor test N78: the server must advertise exactly these.
+2. [Surface trees](#part-2-surface-trees): How a window's surface tree (subsurfaces, popups) becomes one frame for Live: invariants, commit rules, buffer lifetime.
+3. [App pictures](#part-3-app-pictures): How an app's pixels travel from its memory to Live (D90 to D92), compared with Hyprland.
+4. [The session screen](#part-4-the-session-screen): Live on bare metal: who owns the monitor, the first seat run, the way back to the console.
+5. [Owner checklist: the Floor on real hardware](#part-5-owner-checklist-the-floor-on-real-hardware): The checklist the owner ran for the Floor spike (nested and TTY builds); kept for rerunning on a new machine or driver.
+
+## Part 1: Protocols and modes
+
+This document describes which platform and client protocols are involved in
+each Live Mode. It distinguishes implemented protocol paths from behavior
+that has been validated on this machine and coverage that still needs broader
+real-client or cross-driver testing.
+
+The [board](../docs/board.md) tracks
+confirmed rendering/ownership defects and the remaining validation work.
+Browser scaling, video and frame-rate failures are still open; basic seat
+startup and lifecycle tests do not establish general application correctness.
+
+### Mode matrix
+
+| Mode | Command | Outer display protocol | Client protocol | Pixel destination |
+| --- | --- | --- | --- | --- |
+| Augmented | `livspeil wake` | winit over the host's Wayland/X11/native window system | In-process `Blank` clients; no external client protocol | A winit window |
+| Nested | `livspeil wake --nested` | winit over the existing compositor | Livspeil's Wayland server socket | A winit window |
+| Session | `livspeil wake --session` | None; direct Linux seat and display | Wayland clients through the Floor | DRM/KMS scanout buffers |
+
+`livspeil-live --session` (`make session`) runs Live on the seat (spec slice
+T2): the same Wayland server as nested Live serves apps there, on the
+screen's GPU. The session message layer, scanout backend, input mapping,
+session host and headless tests are implemented. The owner has validated
+real-seat modesetting, vblank behavior and the basic session path on the
+NVIDIA RTX 5070 Ti / DP-1 setup; broader application and driver coverage
+remains.
+
+### Augmented mode
+
+The default mode is an ordinary application window. `winit` owns the host
+window and translates its keyboard, pointer, clipboard and window events into
+the UI toolkit. `wgpu` renders the Live desktop into that window using the
+platform GPU backend. Sample clients are in-process, so they do not connect
+to a Wayland socket and do not cross a client protocol boundary.
+
+On Linux, the host window is placed through the existing Wayland or X11
+desktop. On macOS, it uses the native winit backend. The existing compositor
+owns the outer window; Live does not own a seat or a display mode.
+
+### Nested mode
+
+Nested mode has two protocol layers:
+
+1. The outer layer is the same winit window described above.
+2. The Floor runs a protocol-only Wayland server on its own socket. Clients
+   receive its `WAYLAND_DISPLAY` and never connect to the user's outer
+   compositor.
+
+The Floor currently serves or uses these Wayland protocols:
+
+- Core surfaces and buffers: `wl_compositor`, `wl_surface`, `wl_shm`,
+  `wl_buffer`, `wl_callback`, `wl_region` and `wl_subcompositor`.
+- Windows and output: `xdg_wm_base`, `xdg_surface`, `xdg_toplevel`,
+  `wl_seat`, `wl_output`, server-side decorations and `xdg_activation_v1`.
+- Scaling and damaged rendering: `wp_viewporter` and fractional-scale
+  support.
+- Output metadata: `zxdg_output_manager_v1` v3 reports the logical output
+  position, size, name and description alongside `wl_output`.
+- Selection: `wl_data_device_manager` and the primary-selection protocol.
+- Pointer constraints: `zwp_pointer_constraints_v1` and
+  `zwp_relative_pointer_manager_v1`.
+- Content type: `wp_content_type_v1`; what a window says it shows (photo,
+  video, game) reaches Live once it is open and on each change, and its
+  variable refresh follows it (a game or a video turns it on with its
+  first fullscreen frame, a photo never; A38).
+- Frame scheduling: managed `wp_fifo_v1`; FIFO barriers are released after
+  the corresponding surface frame has been consumed by Live. This is a
+  client-commit ordering boundary, not a claim that the frame has reached
+  the physical vblank yet.
+- GPU buffers: `zwp_linux_dmabuf_v1`, with compatible formats, explicit plane
+  counts and modifiers. Single-plane RGB is supported wherever the Vulkan
+  external-memory path is available; linear, non-disjoint two-plane NV12 is
+  supported when the device exposes wgpu's native NV12 feature. Tiled,
+  disjoint, higher-bit-depth and auxiliary-plane layouts remain fail-closed.
+  `linux-drm-syncobj-v1` is offered when the render node supports the
+  required synchronization path.
+- Presentation timing: neither nested nor session mode currently advertises
+  `wp_presentation`. The internal path now carries one server-issued content
+  generation from the Floor commit snapshot through Live's retained content
+  and output submission to the session driver's `Shown` event. Advertisement
+  remains gated until the delayed-submission, failure, pause/resume,
+  direct-scanout and real-client acceptance matrix is complete. Session logs
+  retain a bounded, sampled identity trace and exact ledger totals for
+  queued, submitted, shown, discarded and replaced output records.
+
+The Floor validates client-owned buffers, reads shared-memory damage safely,
+and sends windows, pictures, input and lifecycle events to Live through the
+internal `FromFloor`/`ToFloor` message boundary. Live applies desktop policy,
+layout, focus and rendering. DMA-BUF clients can be imported without a CPU
+copy; shared-memory clients are uploaded by Live.
+
+XWayland (spec slice X1): nested Live starts its own Xwayland through
+the Floor and gives its display to the programs it starts; X11 toplevels
+become Live windows, their menus and tooltips (override-redirect windows)
+are Live overlays at their place, and their size requests go to the desk.
+`ServerOptions::xwayland` is the explicit capability boundary: production
+hosts leave it enabled, while native-only probe hosts disable it so their
+launch and teardown lifecycle cannot depend on a private X server. Native
+launches still wait for the picture source's GPU-ready boundary; they simply
+receive no `DISPLAY`.
+It never uses the outer desktop's X server.
+
+Layer-shell is available as an explicit, opt-in capability for protocol
+fixtures and future hosts: the current bridge accepts
+`zwlr_layer_surface_v1` surfaces and their layer-parented XDG popups, computes
+checked output geometry and exclusive zones in Floor, and renders their
+detached content in Live's ordered background/bottom/top/overlay layers.
+Mapped exclusive top/overlay surfaces receive keyboard focus, on-demand surfaces can be selected through
+the typed focus boundary, and the previous focus is restored on unmap. The
+session host's pause boundary withdraws focus/grabs; content waits at Live
+(one frame per window) and is drawn on resume. The default nested and session
+hosts keep `ServerOptions::layer_shell` disabled until physical VT and toolkit
+acceptance are complete. It is
+therefore not listed in the default globals block below.
+
+Unsupported multi-plane buffers and buffer transforms are not served; the
+feature-gated linear NV12 path is limited to sampled composition and is not a
+scanout target. Cross-client drag-and-drop is handled by Smithay's data-device state and pointer grab path, with structured
+lifecycle diagnostics, but still needs toolkit and physical-seat acceptance;
+see "What apps
+need" for what each breaks.
+
+The planned subsurface ownership and lifetime boundary is specified in
+[part 2](#part-2-surface-trees).
+
+### What apps need
+
+The globals a client sees, by interface and version. The Floor's test
+`n78_the_globals_are_the_documented_ones` reads this block and fails when
+the server advertises something else, so the list cannot drift. `gpu`:
+only with a render node (not in the headless test); `xwayland`: only to
+Live's own Xwayland.
+
+```globals
+wl_compositor 5
+wl_data_device_manager 3
+wl_output 4
+wl_seat 9
+wl_shm 1
+wl_subcompositor 1
+wp_fractional_scale_manager_v1 1
+wp_viewporter 1
+zxdg_output_manager_v1 3
+xdg_activation_v1 1
+xdg_wm_base 6
+zwp_pointer_constraints_v1 1
+zwp_primary_selection_device_manager_v1 1
+zwp_relative_pointer_manager_v1 1
+zxdg_decoration_manager_v1 1
+zwp_linux_dmabuf_v1 gpu
+wp_linux_drm_syncobj_manager_v1 gpu
+wp_fifo_manager_v1 1
+wp_content_type_manager_v1 1
+xwayland_shell_v1 xwayland
+```
+
+`wp_presentation` v2 is implemented behind `ServerOptions::presentation`,
+which the current session and nested hosts leave disabled. Content generations
+are now explicit in the Floor/Live boundary and output reports, but the global
+is absent from this nested/headless block and from the current session globals
+until the physical acceptance gate is complete.
+
+What remains missing or partial, and what it breaks
+(Seen: observed on the owner's seat; Expected: from how the toolkit
+draws, not seen here yet):
+
+| Feature | State | What breaks | Apps |
+| --- | --- | --- | --- |
+| Subsurface pictures (`wl_subsurface`) | Partial: Floor/Live surface frames exist with headless lifecycle tests; GPU-root, retained-buffer and composition defects remain (board R01–R12) | Foot, Alacritty and vkcube startup/cleanup probes pass; they do not establish correct browser pixels, video or frame rate | Firefox, video players' hardware paths, GTK 4 graphics offload |
+| Popups (`xdg_popup`) | Configured, tracked under the parent toplevel, emitted in surface frames, and given serial/client-validated compositor grabs; output-aware flip/slide/resize placement is applied from the client's constraint adjustment; pointer hit-testing rebases popup offsets against nonzero root `set_window_geometry`; local N95–N105 coverage exercises SHM/GPU, mixed-tree, shadowed and callback-delayed menus | The geometry and composition paths are implemented and locally covered. Firefox context-menu visibility/activation, nested toolkit menus, clipping at output edges, and physical-seat browser acceptance remain open (A15, A22, V06) | GTK/Qt/browser menus, nested menus, grabs, keyboard dismissal and edge constraints. X11 menus use override-redirect overlays |
+| Layer-shell (`zwlr_layer_shell_v1`) | Opt-in path: checked output arrangement, exclusive-zone work area, configure/ack/commit mapping, detached Floor/Live ownership, ordered rendering, keyboard focus, layer-parented XDG popups, and pause-aware lease draining; default hosts do not advertise it | Physical VT/session and toolkit acceptance remain open | Panels, wallpapers, docks, notifications and desktop shells |
+| Input methods (`zwp_text_input_v3` + `zwp_input_method_v2`) | Opt-in paired bridge behind `ServerOptions::text_input`: Smithay focus/serial state, checked caret placement, detached topmost IME popup content and idempotent teardown; protocol fixtures cover paired focus and pause/resume lifecycle, duplicate-pause isolation, stale-serial discard and IME replacement; default hosts do not advertise either global | Physical/real-IME fixture and toolkit acceptance remain open | GTK, Qt, Firefox |
+| Drag and drop between apps | Smithay owns negotiation and transfer; Floor emits client drag icons through a detached, topmost pointer-transparent surface using pointer-plus-`wl_surface.offset` placement; N86–N88 cover drop, source destruction and pause teardown | Dropping files or text from one app on another still needs real toolkit and physical-seat acceptance | All |
+| Presentation timing (`wp_presentation`) | Not advertised in either mode; internal content-generation attribution is implemented and gated on adversarial/physical acceptance | Clients use their own frame timing; session DRM vblank statistics remain available to Livspeil | Video players, games |
+| FIFO scheduling (`wp_fifo_v1`) | Served through the managed `wp_fifo_manager_v1`; barriers release after Floor/Live frame consumption, before physical presentation | Clients can order commits without assuming display timing; physical presentation feedback is still separate | Video players, games, GTK/Qt render loops |
+| Idle inhibit (`zwp_idle_inhibit_manager_v1`) | Not advertised | Nothing yet (Live never blanks the screen) | Video players |
+| Cursor shapes, apps' own cursors | Not shown (hub: not needed) | Apps cannot change the pointer's shape | All |
+| Multi-plane buffers, buffer transforms | Linear non-disjoint NV12 is sampled and converted in Live when advertised; tiled/disjoint/other multi-plane layouts and transforms are not served | Hardware video formats, camera buffers, rotated buffers and physical output acceptance remain open | Video players |
+| Pointer lock and relative motion | Served; relative motion with every move | Seen: Minecraft's mouse look (through XWayland) failed before 3a24f5e; retest pending | Games |
+
+### Session mode
+
+Session mode removes the outer winit window and drives the display directly.
+The platform boundary is Linux rather than a display-server protocol:
+
+- `libseat` acquires the seat through seatd or logind and reports pause and
+  resume when the VT changes.
+- `udev` identifies the primary GPU.
+- DRM/KMS selects the connector and mode, performs atomic modesetting and
+  schedules page flips at vblank.
+- GBM allocates the scanout buffers.
+- DMA-BUF shares those buffers with Live's wgpu/Vulkan renderer.
+- `libinput` reads keyboard and pointer devices.
+- `xkbcommon` applies `XKB_DEFAULT_*` layouts, modifiers, text generation
+  and Ctrl+Alt+F1 through F12 VT detection.
+
+For `--session`, Live publishes its owned activation identity to the user
+D-Bus/systemd environment only after the first physical screen has been
+accepted: `WAYLAND_DISPLAY`, `DISPLAY` (empty until Livspeil's private
+XWayland is ready), `XDG_SESSION_TYPE=wayland`,
+`XDG_CURRENT_DESKTOP=Livspeil` and `XDG_SESSION_DESKTOP=livspeil`. The update
+is best effort and the owned keys are cleared or restored on session exit;
+the implementation deliberately does not claim ownership before DRM/KMS
+startup succeeds. Nested mode does not perform this update, so it cannot
+overwrite the outer compositor's service environment. This makes
+D-Bus-activated applications discover a live physical session; it does not
+implement an xdg-desktop-portal backend or screen-sharing protocol.
+
+The Floor and Live do not share DRM objects or UI state directly. They use
+the internal `FromSession`/`ToSession` messages:
+
+```text
+Floor:  Gpu -> Screen -> Shown/Free, input, pause/resume
+Live:   Targets -> Present(damage) -> Shutdown
+```
+
+`Targets` tells the Floor which render-target layouts Live can import and the
+maximum dimensions reported for each format/modifier pair. The Floor does not
+choose a scanout mode whose dimensions exceed that capability.
+`Screen` lends GBM/DMA-BUF buffers. Live renders into one held buffer and
+sends `Present` only after its GPU work completes, including conservative
+physical-pixel damage when only part of the desktop changed. The Floor turns
+that damage into DRM `FB_DAMAGE_CLIPS` for normal Live flips; full damage is
+used for first frames, scale changes and other invalidated targets. Direct
+scanout and modeset commits remain full-frame. DRM reports the vblank as
+`Shown`, and the replaced buffer returns as `Free`. While the seat is paused,
+all buffers return to Live and no modeset or flip is attempted.
+
+Live also epochs GPU completion callbacks. Entering a paused state invalidates
+callbacks submitted before the VT switch before their targets become reusable;
+an old callback therefore cannot present a buffer that Live has already drawn
+into after resume. This is part of the target-ownership contract, not merely a
+backend timing assumption.
+
+Apps on the seat go through the same Floor Wayland server as nested Live
+(`nested::serve`): their buffers are imported on the screen's GPU and drawn
+into each frame Live presents. Session mode tracks DRM `Shown` events and
+vblank statistics, but does not expose presentation feedback to clients yet.
+The Floor-to-Live consumption barrier used by FIFO is earlier than physical
+display and cannot substitute for exact presentation attribution.
+
+### Protocol boundaries
+
+The architectural rule is:
+
+```text
+external client protocol -> Floor -> internal message boundary -> Live
+platform display/seat     -> Floor -> internal message boundary -> Live
+```
+
+Live owns the desktop model, window policy, Shell, focus and rendering in
+all modes. The Floor owns untrusted client input, Linux seat/display access
+and protocol lifecycle. The only `unsafe` code is isolated in the GPU
+interop crate for DMA-BUF import and DRM presentation.
+
+## Part 2: Surface trees
+
+Implementation status (December 6): this is a design contract, not an
+acceptance report. The [board](../docs/board.md) records
+where the implementation diverges, particularly retained DMA-BUF lifetime,
+unconsumed snapshot replacement, GPU-root trees and scanout eligibility.
+Stacking order for subsurfaces placed below their parent is now preserved
+through the ordered Smithay traversal (R08), and protocol tests cover both
+sibling placement directions; focused visual acceptance still remains. A
+state-only geometry, viewport or buffer-scale commit now refreshes normalized
+part origins and explicit source/destination layout metadata without changing
+content ownership (R12). Retained DMA-BUF snapshots keep the full imported
+source so a later crop-only `Keep` frame does not re-import or release the
+client buffer. Popup support has since been partially implemented and shares
+this composition path; its remaining gaps are S05.
+
+This is the design for rendering a mapped Wayland toplevel and its
+`wl_subsurface` tree in Live. It covers the boundary between the Floor's
+protocol thread and Live's UI thread. Popups are a separate problem: they
+have their own placement, grab and dismissal rules and are not part of this
+tree.
+
+### The invariant
+
+The Floor owns Wayland objects, commit ordering, client buffers and release
+notifications. Live owns only immutable frame snapshots and the textures or
+DMA-BUF imports made from them. No `WlSurface`, `WlBuffer` or Smithay state
+crosses the message boundary.
+
+One `WindowId` identifies the xdg toplevel. A frame for that window contains
+an ordered list of surface parts:
+
+```text
+WindowFrame {
+    window,
+    generation,
+    parts: [
+        SurfacePart { surface, offset, layout, content, lifetime },
+        ...
+    ]
+}
+```
+
+The list is in painter order required by the Wayland surface tree; the root
+may appear between subsurfaces when a child is placed below it. `offset` is the part's
+top-left relative to the visible root geometry, in logical pixels. The root
+part has offset `(0, 0)`; Floor folds each part's own geometry origin into
+this normalized coordinate. A part may contain either a shared-memory picture or a DMA-BUF
+commit; the frame must not assume that all parts use the same buffer path.
+`layout` is the current source crop, logical destination size and opacity. It
+is present even for `Keep`: Wayland allows viewport and scale state to change
+without attaching a new buffer, and Live must update retained composition
+metadata without taking a second ownership lease.
+
+The existing single-picture message is the compatibility form of a frame
+with one root part. It remains valid for clients that do not use
+subsurfaces.
+
+### Commit and synchronization rules
+
+- A synchronized subsurface commit is cached by Smithay and becomes visible
+  only when the relevant ancestor commits.
+- A desynchronized subsurface can publish its own new content immediately,
+  but the Floor still emits a complete immutable frame snapshot to Live.
+- A null buffer unmaps that part. Its children remain in the tree and are
+  still considered when the next snapshot is built, subject to their own
+  mapping state.
+- `set_position`, sibling reordering and mapping changes belong to the
+  snapshot generation that makes them visible. Live never reconstructs tree
+  state from a stream of partial mutations.
+- A child commit must not cause an unrelated root commit to be sent twice.
+  The Floor coalesces dirty parts until it can produce the next frame.
+- A mapped root may commit only a `wl_surface.frame` request and no buffer.
+  The Floor emits a root-only `Keep` control frame for that callback rather
+  than relending unchanged pixels. Live returns the control frame through the
+  same generation ledger, so callback completion remains tied to a render
+  turn without changing content ownership.
+
+The Floor uses Smithay's current surface-tree state only after Smithay has
+applied the commit. It reads each part's current buffer assignment,
+viewport, scale, geometry and `SubsurfaceCachedState::location` into the
+snapshot. Pending state and protocol objects never leave the Floor.
+For a state-only commit, Floor recomputes the view from the last attached
+buffer dimensions and emits a complete snapshot whose parts remain `Keep`.
+
+### Buffer lifetime
+
+Every content item in a frame carries the commit identity needed to release
+it. Live returns the complete frame snapshot after the frame that consumed
+it has been submitted to the GPU. The Floor may then:
+
+1. release the shared-memory lending and answer frame callbacks;
+2. signal a DMA-BUF release point and release the client buffer when no
+   earlier commit still holds it; or
+3. keep a newer commit pending if the client committed while Live held the
+   previous snapshot.
+
+Live may replace an unrendered snapshot with a newer one, but it must return
+every content item belonging only to the discarded snapshot. A buffer is
+never released merely because its surface disappeared from a later snapshot:
+the old snapshot may still be in a submitted GPU frame.
+
+The Floor treats the returned part ids and frame shape as untrusted. It
+validates them for diagnostics, but reclaims SHM ownership by the server-issued
+picture lending number and DMA-BUF ownership by the window-scoped commit
+number. A malformed return therefore cannot strand a buffer or release a
+different window's buffer.
+
+For direct scanout, a window is eligible only when its complete visible
+surface tree is exactly one opaque root part covering the output. Any child,
+alpha, transform, crop or rounded clip forces normal composition.
+
+The Floor currently accepts only the normal `wl_surface` buffer transform.
+Clients that commit a rotated or flipped buffer receive the standard
+`wl_surface.invalid_transform` protocol error; the buffer is never published
+to Live. This fail-closed boundary remains until transform-aware crop,
+geometry, input and GPU composition support is implemented together.
+
+### Rendering contract
+
+Live creates one texture/import per active surface part, keyed by the stable
+server-assigned surface identity and buffer identity. It composes parts in
+the order supplied by the Floor, applying each normalized logical offset before the
+window's existing frame transform. Damage is the union of changed content
+and the old and new bounds of parts whose offset, size, opacity or mapping
+changed.
+For a retained part, `layout` updates the cached logical size and crop. A
+DMA-BUF that has already crossed the boundary is represented by compositor-owned
+full-source snapshot storage before the client's release is acknowledged, so
+crop changes remain safe after the client reuses its buffer.
+
+The renderer remains unaware of Wayland synchronization. It receives normal
+surface records and a frame lifetime token; the `Pictures` source owns the
+token and sends the acknowledgement only from the existing GPU-completion
+path.
+
+### Adversarial cases required before enabling the feature
+
+- parent and child commit in either order;
+- several synchronized children followed by one parent commit;
+- a desynchronized child committing repeatedly while the parent is idle;
+- child movement and sibling reordering without a new buffer;
+- null-buffer unmapping and remapping;
+- a child destroyed while its previous buffer is still shown;
+- a client disconnect with held SHM and DMA-BUF parts;
+- mixed SHM and DMA-BUF parts in one tree;
+- a buffer committed again before the previous frame is returned;
+- a child larger than the root, negative positions and deeply nested trees;
+- direct-scanout refusal whenever the tree is not exactly one opaque root;
+- GPU device recreation while a multi-part frame is in flight.
+
+Firefox and a GTK application are acceptance clients, but the pure state
+tests must establish the lifetime and ordering rules before real-client tests
+are used as evidence.
+
+## Part 3: App pictures
+
+How a Wayland app's picture gets from its memory to Live's screen
+(`livspeil wake --nested`), what Hyprland does for the same, what we took
+from it, and what comes next. Decisions D90 to D92; spec slices N1b, N2
+and N2b.
+
+This page describes the original single-surface path and its design history.
+The [board](../docs/board.md) records defects
+in the newer multi-part path, including stale layout sizes, GPU root/child
+composition, retained buffer ownership and frame timing. The comparisons
+below do not establish correct rendering or performance for arbitrary apps.
+
+`Store::counts()` exposes composition totals and saturating CPU-side elapsed
+nanoseconds for SHM composition and GPU composition submission. These counters
+are diagnostics, not GPU execution timings; the board tracks the remaining
+resident-storage and end-to-end frame-timing measurements.
+
+### The path
+
+1. The app draws into shared memory (`wl_shm`) and commits, saying which
+   part changed (damage).
+2. The Floor (its own thread) reads only the damaged rows with `pread`, in
+   one read when they lie together, straight into the window's picture: one
+   whole picture per window, B, G, R, A as the app wrote it. Nothing is
+   converted.
+3. The picture is lent to Live (in a root-only `FromFloor::Frame`, with the `changed`
+   area). Live uploads only `changed` into the window's `Bgra8Unorm`
+   texture and gives the frame back, picture included, with
+   `ToFloor::SurfaceFrameDone` when a frame showed the window. That
+   return also answers the frame callbacks committed with the picture,
+   so the app may draw again; a host frame that shows the window with no
+   new frame sends `ToFloor::Repainted`.
+4. While Live has the picture, the newest buffer waits unread (older ones
+   are released) and the damage adds up. A window on a hidden workspace is
+   never drawn, so its app gets no frame callbacks and stops drawing.
+
+XRGB pictures are drawn by an opaque surface pipeline (their fourth byte
+means nothing). A picture is shown at its own size from the top left,
+never stretched.
+
+Sizes: Live sends a configure for every size the pointer gives during a
+resize; the Floor sends the newest only once the app answered the last
+one (acked it and committed), or after 100 ms. Focus and state changes go
+at once.
+
+Scale: Live sends its scale with the output. Apps are told it as
+`wl_surface.preferred_buffer_scale` (rounded up) and as
+`wp_fractional_scale_v1`, with `wp_viewporter` served. A picture's
+logical size comes from its buffer scale and viewport, so an app drawing at
+Live's scale is shown one pixel for one.
+
+### Measured before this
+
+A 2560 by 1440 picture cost the Floor about 8 ms per frame (release build):
+2.5 ms to read and 5.6 ms to turn B, G, R, A into R, G, B, A, plus a fresh
+allocation. Then Live uploaded all of it again. At 144 Hz a frame is 6.9 ms.
+Now a terminal that changes a few rows reads and uploads those rows only.
+A whole-window change costs the read (about 2.5 ms on the Floor's thread)
+and the upload, with no conversion.
+
+Also found: Smithay adds every commit's damage to a list that the Floor
+never emptied, so it grew for as long as a window lived. It is emptied
+on every commit now.
+
+### Hyprland 0.57.2, compared
+
+Source read at tag `v0.57.2` (the version installed here).
+
+| What | Hyprland | Live now |
+|---|---|---|
+| Resize updates | Throttled to the fastest monitor's refresh (`layout/supplementary/DragController.cpp`, around line 362) | Paced by the app's own answers, 100 ms at most: a slow app is never sent sizes faster than it draws, a fast one gets every frame, and the last size always goes |
+| Same size twice | Not sent again (`desktop/view/window/WaylandBackend.cpp:311`); acked sizes tracked per serial | Not sent again (Smithay's pending state); acks tracked per window |
+| A smaller picture during a resize | Drawn at its own size from the top left (`render/pass/SurfacePassElement.cpp`, around line 37); during animations stretched to the window | Always at its own size, during animations too. Stretching during animations is an open design question |
+| Shared memory | Mapped (`protocols/core/Shm.cpp`), no `SIGBUS` guard: an app that shrinks its file can crash it | Never mapped: `pread` of the damaged rows; a bad file disconnects the app |
+| Upload | Texture kept while the size stays, only damaged rectangles uploaded (`protocols/types/SurfaceState.cpp:59`, `render/gl/GLTexture.cpp:144`) | The same, with one bounding rectangle per frame |
+| Byte order | GL formats take B, G, R, A as it is; XRGB marked opaque | `Bgra8Unorm`; XRGB through an opaque pipeline |
+| Frame callbacks | Sent after a monitor's frame, to visible windows (`render/Renderer.cpp:2799`) | Sent when a frame showed the window; hidden windows get none |
+| GPU apps | DMA-BUF imported with no copy (`protocols/LinuxDMABUF.cpp`), explicit sync (`protocols/DRMSyncobj.cpp`) | DMA-BUF imported with no copy into the UI's Vulkan device (D91), a cut window copied on the GPU; session scanout targets and sampled client buffers use explicit foreign-family acquire/release barriers, with transfer and fragment-read paths kept at a stable shader-read layout between frames |
+| Scale | `wp_fractional_scale_v1` (`protocols/FractionalScale.cpp:80`), `preferred_buffer_scale` rounded up (`desktop/view/WLSurface.cpp:218`), viewporter | The same |
+| Closing windows | Animated from a snapshot of the last frame | Wayland windows animate out empty |
+| Screen | Output damage tracking, direct scanout, VRR, tearing control | Not relevant nested; they belong to `--session` |
+
+### Next, in order
+
+1. **A snapshot for closing**: keep a closing window's last texture for its
+   close animation.
+2. **`wp_presentation` and `commit-timing-v1`**, for physical presentation
+   timestamps and deadline scheduling. Managed **`fifo-v1`** is now served for
+   client commit ordering; it releases barriers after Floor/Live consumes the
+   frame, before the physical output boundary.
+3. **Live's GPU fence in the release point**: export the fence of the GPU
+   work that read a buffer into its release point, instead of signalling
+   it from the CPU once that work is done (D92).
+4. In `--session`: tearing control and further output features. Output
+   damage, direct scanout of a full-screen window and VRR are implemented;
+   real-seat acceptance remains owner validation.
+
+Done: **explicit sync (N2b, D92)**, `linux-drm-syncobj-v1` in the Floor
+(Smithay's `drm_syncobj`): a commit waits on its acquire point, and its
+release point is signalled when Live gives the buffer back.
+
+Also to decide: a memory budget for pictures (one whole picture per
+window is kept, at most 8192 by 8192 pixels, 256 MB), and whether size
+animations stretch a picture as Hyprland does.
+
+### GPU buffers (N2)
+
+GPU apps (alacritty, browsers, GTK 4, Vulkan apps) used to fall back to
+drawing on the CPU (Mesa's llvmpipe), because no `linux-dmabuf-v1` was
+offered. Now the Floor offers it with the layouts Live's Vulkan device
+imports (28 recorded RGB layouts on the RTX 5070 Ti here: ARGB, XRGB, ABGR,
+XBGR 8888 in NVIDIA's single-plane modifiers and linear; linear NV12 is an
+additional feature-gated two-plane path when the adapter and producer expose
+it), and its render node
+(226:128). A buffer is imported once (`livspeil-gpu-interop`, D88) and
+drawn as it is; when the window geometry cuts it (an app drawing its own
+shadows), the window's part is copied on the GPU. It goes back to its
+app once nothing shows it and the GPU work that read it is done.
+
+Explicit sync (N2b, D92): when the render node's kernel can wait on a
+syncobj point with an eventfd, the Floor offers `linux-drm-syncobj-v1`,
+which NVIDIA's EGL libraries use when offered. A commit then waits on its
+acquire point instead of the buffer's implicit fence, and its release
+point is signalled by the Floor (from the CPU) when Live gives that
+commit back. Live gives back each commit it is done with by number
+(`ToFloor::Release { id, upto }`), so a buffer committed again, or shown
+in two windows, is not let go early; `wl_buffer.release` follows once no
+commit holds the buffer.
+
+### Not verified
+
+The owner has run the basic session on the RTX 5070 Ti / DP-1, but reports
+undersized browser content, low frame rate and missing video. These remain
+open acceptance failures. The automated tests drive real Wayland clients
+over socket pairs (plan, section N), and the opaque pipeline was checked on
+a headless GPU. Scales other than 1 have not been validated on a real
+monitor. The GPU path was checked headless on the RTX 5070 Ti: a
+linear DMA-BUF imported reads back its pixels, a tiled one imports, and
+GBM buffers go from a client through the Floor into Live's picture
+source and back (N36). Explicit sync was checked with timelines made
+on the render node by the tests (N55 to N59), not with a real driver's.
+Real-client probes cover startup, commits and cleanup for Foot, Alacritty,
+Alacritty through XWayland, vkcube through native Wayland and XWayland, and
+native Firefox on the NVIDIA test device; Firefox uses a deterministic local
+animated page rather than `about:blank`, so the browser path produces real
+page-content updates without network access. Native probes can
+explicitly disable the private XWayland capability so their teardown does
+not share an unrelated X11 server lifetime; production startup keeps the
+capability enabled. The dedicated Firefox XWayland probe opens and renders
+through the X11 path; its Wayland wire log has no surface commits because it
+is not a Wayland client, while Alacritty through the same path also passes.
+At revision `2fd5b22`, the isolated native probe reached 188 host frames
+(179 GPU compositions) and the XWayland probe reached 192 direct GPU-buffer
+frames on the RTX 5070 Ti, with no protocol errors or import refusals.
+The current Firefox fractional-scale probe at `a0f8239` configured output
+scale 1.50, bound `wp_fractional_scale_manager_v1`, asserted the expected
+1132×744 logical picture, and reached 184 host frames (170 GPU compositions)
+with physical DMA-BUFs at least 1698×1116. This validates the compositor's
+logical geometry/scale path, not visual acceptance on the owner's physical
+monitor.
+The current managed FIFO global is also visible to SDL 3.4.20 at runtime: a
+small native Wayland OpenGL probe selects the Wayland backend and creates its
+GL context. A bounded replay of the recorded Fabric/LWJGL/Minecraft client
+now selects native Wayland, initializes NVIDIA OpenGL, creates its window and
+reaches a rendered world. The owner's older log predates that protocol
+support. A forced X11 replay is a separate client-stack issue: Minecraft's
+bundled OpenGL loader fails there while a minimal system SDL3 X11/GL probe
+passes through the same XWayland server.
+An isolated `ffplay` probe now also runs with the test host configured at
+output scale 1.5, binds `wp_fractional_scale_manager_v1`, makes 119 surface
+commits, completes 230 frame callbacks and reaches 227 direct host frames from
+four GPU buffers with clean teardown. Its XWayland counterpart reaches 225
+direct host frames from 117 imported-buffer commits. This proves
+software-decoded RGB frame progress through the fractional-scale path, not
+hardware video decode, physical output smoothness or browser pixels. These
+probes do not check cross-driver validation of the explicit foreign-family
+synchronization path.
+
+## Part 4: The session screen
+
+Desk spec slice T1 (step 2.3 of the 2026-12-04 desktop plan), test plan section
+T. Live runs from a text console (`livspeil wake --session`): the
+Floor drives the monitor, Live draws every frame into the Floor's scanout
+buffers with wgpu. This replaces the older plan, where the Floor drew with
+Smithay's GLES renderer (`floor-tty` without options still runs that
+skeleton; it has never run and stays as research, D89).
+
+Status (2026-12-06): the session output, session host and `livspeil
+wake --session` command path are implemented and tested headless. The owner
+validated seat acquisition, modesetting, vblank behavior and the basic
+application path on the NVIDIA RTX 5070 Ti / DP-1 setup. Broader application,
+driver and monitor coverage remains. The low-level validation command is
+`floor-tty --try-screen` (below).
+
+### Who does what
+
+| Part | Where | Does |
+| --- | --- | --- |
+| Seat and devices | Floor, `session::SessionOutput` (feature `session`) | Takes the seat through libseat (logind or seatd), on a thread of its own, and opens the primary GPU (udev) through it. Pause (a VT switch away) and resume arrive from it. |
+| Output | Floor, same | Picks the connector (the first connected one, or `--connector NAME`) and its mode: the preferred mode's size at the highest refresh offered for that size (`session::pick_mode`; the owner's monitor prefers 2560x1440 at 144 Hz and is driven at 165 Hz). The CRTC driving it now, else a free one. |
+| Buffers | Floor, same | Chooses a format and modifier both the primary plane (`IN_FORMATS`) and Live's render-target import take (`session::choose_layouts`, XRGB8888 first), allocates three scanout buffers with GBM (`SCANOUT` and `RENDERING`), adds a DRM framebuffer for each, checks the first with an atomic test that includes the modeset, and lends them to Live as DMA-BUF planes (`FromSession::Screen`, with the size and refresh). |
+| Flips | Floor, same | On Live's "present buffer N" (`ToSession::Present`), the first present sets the mode (an atomic commit; legacy when the driver has no atomic), later ones page-flip at the next vblank. At the flip: `FromSession::Shown` (buffer, vblank number, monotonic time) and `FromSession::Free` for the buffer it replaced. A present during a flip waits; a newer one replaces it and the older goes back unshown. The bookkeeping is `session::Flips`, pure and tested. |
+| Render targets | `livspeil-gpu-interop::import_target` | Imports a scanout buffer as a `wgpu::Texture` with `RENDER_ATTACHMENT` and `COPY_DST`; `dmabuf_support(..).targets` lists the layouts the device can draw into (with blending) and copy to. |
+| Frames | Live, `session::SessionScreen` | Imports the buffers, draws a frame into one Live holds through a closure that gets the same `RenderTarget` a window's surface gives (so the UI's `SceneRenderer` is unchanged), and sends "present" from `on_submitted_work_done`, so the display never reads a buffer the GPU is still drawing. |
+
+The messages between the Floor and Live are their own (`FromSession`,
+`ToSession`), not the protocol server's, so the Wayland server boundary
+remains independent. The session host drives `SessionScreen` from vblanks,
+reads input through libinput on the same seat, draws Live's pointer and
+serves real apps through the same Wayland server as nested Live.
+
+### What this machine said (read only)
+
+`floor-tty --list` needs no DRM master and no seat: it reads the driver,
+the connectors (without probing them again), modes, planes and their
+`IN_FORMATS`, and asks a Vulkan device on the same GPU what Live can draw
+into. On 2026-12-05 (RTX 5070 Ti, NVIDIA open kernel module 620.73.04,
+Linux 7.3.6):
+
+- `/dev/dri/card1`: boot VGA, render node 226:128, atomic, modifiers.
+- DP-1 connected (600 by 340 mm) on CRTC 200; 2560x1440 preferred at
+  143.999 Hz, and the session would use 164.999 Hz.
+- Primary plane 64 shows ARGB, XRGB, ABGR and XBGR 8888 in linear and in
+  NVIDIA's six block-linear modifiers (`0x0300000000606010` to `...15`).
+- Live's device draws into the six block-linear modifiers of each of the
+  four formats, but **not into linear**: the driver lists linear with
+  `COLOR_ATTACHMENT_BLEND` and without `COLOR_ATTACHMENT`, so linear is
+  not offered as a target. The session will use XRGB8888 with a
+  block-linear modifier GBM picks among the six (the tests got
+  `0x0300000000606012` and `...13`).
+
+### The owner's first run
+
+From a text console (Ctrl+Alt+F3 and log in; not from inside Hyprland:
+`floor-tty` refuses to take the screen when `WAYLAND_DISPLAY` or
+`DISPLAY` is set):
+
+```sh
+cargo build -p livspeil-floor --features tty --bin floor-tty
+target/debug/floor-tty --list            # safe anywhere
+target/debug/floor-tty --try-screen 10   # takes the screen for 10 s
+```
+
+`--try-screen SECS` plays Live without its UI. The Floor takes the seat
+and the screen; the program makes a Vulkan device on the same GPU,
+imports the three buffers as render targets and draws a dark grey screen
+with a light bar 16 px wide that moves 8 px each frame, one frame per
+vblank. At the end it gives the screen back and prints the screen it got
+(connector, mode, format, modifier) and the frames: how many were shown,
+the expected and measured time between flips (mean, shortest, longest),
+vblanks missed and pauses. The log is `/tmp/floor-tty.log` (`--log PATH`;
+`RUST_LOG=debug` for more).
+
+What it checks (rows T30 to T34 of the test plan):
+
+1. The seat is taken and the mode set at 165 Hz on DP-1 (the log names
+   the output and the screen's layout).
+2. The bar moves smoothly from left to right and starts again: no
+   tearing, flicker, garbage or black frames. Garbage would mean the
+   display reads the block-linear layout differently from Vulkan, or
+   reads before the GPU is done.
+3. The report: about 1650 frames in 10 s, a mean near 6.06 ms, few or no
+   vblanks missed (a debug build draws more slowly; build with
+   `--release` if it misses many).
+4. The text console comes back when it ends.
+
+### The way back
+
+`--try-screen` reads no input, so keys do nothing, not even Ctrl+Alt+F1
+to F12 (logind turns the console's keyboard off while a program holds the
+seat). The way back is the time limit (at most 120 s). If it hangs:
+
+1. From another machine: `ssh` in, then `pkill floor-tty`, or
+   `loginctl terminate-session <id>` (`loginctl list-sessions`).
+2. Last resort, Magic SysRq if it is enabled: Alt+SysRq+R usually gives
+   the keyboard back to the console, then Ctrl+Alt+F2 switches; Alt+SysRq+K
+   kills the programs on the current console.
+
+Ctrl+Alt+F1 to F12 switch consoles (the session pauses: the Floor drops
+master, every buffer goes back to Live and nothing is drawn; on return the
+next present sets the mode again) and a key returns to the text console.
+
+### Not done
+
+- Hotplug, a second monitor, a mode chosen by the person.
+- Broader driver and monitor acceptance of the output path, direct scanout,
+  cursor plane and VRR behavior. The NVIDIA RTX 5070 Ti / DP-1 owner run is
+  recorded as validated above.
+- Overlay-plane assignment, tearing control and gamma (hub, "Later"). Output
+  damage is now propagated from Live's damage history to the DRM
+  `FB_DAMAGE_CLIPS` property; broader real-driver acceptance remains.
+- Live's GPU completion callbacks are serviced by the session host's
+  submission-triggered poller, so the UI/input thread does not wait
+  indefinitely on the device. Passing an explicit DRM `IN_FENCE_FD` to the
+  flip remains later work.
+- Session render targets now acquire from and release to
+  `VK_QUEUE_FAMILY_FOREIGN_EXT` around each Live render before the display
+  reads them. Sampled client DMA-BUFs use the same explicit foreign-queue
+  lifecycle around compositor snapshots and direct composition; direct
+  scanout remains a DRM-owned path and is not acquired for GPU sampling.
+  Single-plane layouts only; the owner's run is the first proof on NVIDIA.
+- After a pause the screen keeps its buffers and mode; a monitor changed
+  while away is not noticed.
+
+## Part 5: Owner checklist: the Floor on real hardware
+
+Goal: verify the nested build and the TTY build on real hardware and send
+back the numbers the renderer decision needs
+(`docs/decisions/floor-renderer.md`). Nothing here was run on a real GPU,
+display, Hyprland or TTY by the agent that wrote it; expect surprises and
+report them.
+
+### 0. Prepare
+
+```sh
+sudo pacman -S --needed base-devel libxkbcommon seatd libinput libdrm mesa alacritty
+# NVIDIA: nvidia-open or nvidia-dkms plus nvidia-utils, then check:
+cat /sys/module/nvidia_drm/parameters/modeset      # want: Y
+git checkout feat/floor-spike
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+# The protocol fixtures share a compositor socket; keep test execution serial.
+cargo test -p livspeil-floor -- --test-threads=1
+cargo build -p livspeil-floor --bins
+cargo build -p livspeil-floor --features tty --bin floor-tty
+```
+
+For the TTY test, make sure you can `ssh` into the machine from another
+device first, and note your Hyprland session's VT:
+`loginctl show-session $XDG_SESSION_ID -p VTNr`.
+
+### 1. Nested build (inside Hyprland)
+
+```sh
+RUST_LOG=info cargo run -p livspeil-floor --bin floor-nested -- --spawn alacritty 2>&1 | tee /tmp/floor-nested.log
+```
+
+Expect: a window "Livspeil Floor (nested)" (Hyprland may tile it; make it
+floating with `hyprctl dispatch togglefloating`), and a line
+`WAYLAND_DISPLAY=wayland-N` with N of 2 or more. Inside it: a dark grey
+gradient, an Alacritty window with a neutral titlebar and three grey buttons,
+rounded corners, a soft shadow, and a translucent panel at (120,150)
+whose backdrop (Alacritty's text) is blurred.
+
+Try: drag a titlebar; click the right-most button (closes the window);
+hover buttons (they lighten); type in Alacritty; scroll; Ctrl+Alt+Q quits.
+Other clients: `WAYLAND_DISPLAY=wayland-N kitty` or any app.
+
+Send back: the log (look for `GL Renderer`, `linux-dmabuf: N formats`),
+what looked wrong, and screenshots:
+
+```sh
+cargo run -p livspeil-floor --bin floor-nested -- --spawn alacritty --screenshot /tmp/floor-alacritty.png
+```
+
+#### Frame times
+
+Release build, window left alone; run each and paste the output:
+
+```sh
+cargo build --release -p livspeil-floor --bins
+F=target/release/floor-nested
+$F --bench 600
+$F --bench 600 --no-blur
+$F --bench 600 --no-blur --no-shadow
+$F --bench 600 --no-blur --no-shadow --no-round --no-panel
+$F --bench 600 --size 3840x2160
+```
+
+While `--bench 3000` runs in another terminal: `nvidia-smi dmon -s u`
+(GPU utilisation). Compare with software rendering:
+`LIBGL_ALWAYS_SOFTWARE=1 $F --bench 200`. The sandbox numbers
+(llvmpipe, 1280x800) are in the decision doc: 30.7 / 16.3 / 10.1 / 10.7 ms
+mean CPU time for the four first variants; a real GPU should be far lower.
+If bench shows a frame time near your refresh interval, that is vsync from
+the host compositor, not the cost; say so.
+
+If EGL fails to initialise, send the full `RUST_LOG=info` log and the
+output of `echo $XDG_SESSION_TYPE; nvidia-smi; vulkaninfo --summary`.
+
+### 2. TTY build (bare metal)
+
+Do this only after section 1 works. Save your work first.
+
+1. Switch to a free text VT (Ctrl+Alt+F3) and log in.
+2. Safe probe, no modeset (since 2026-12-05 it reads only, needs no seat
+   and runs anywhere):
+   ```sh
+   cd path/to/livspeil
+   target/debug/floor-tty --list
+   ```
+   Expect: your GPUs, connectors, modes, primary planes and the layouts
+   Live can draw into. Send this output. The session's screen with Live
+   drawing (`--try-screen`) has its own first run:
+   part 4 of this spec. The run below is the older GLES skeleton.
+3. The real run, with a short safety timeout:
+   ```sh
+   target/debug/floor-tty --timeout 30 --spawn alacritty
+   ```
+   Expect: the screen goes dark grey, a white dot is the pointer (move
+   the mouse), an Alacritty window appears with titlebar, shadow and the blurred
+   panel; typing works. Try dragging, then Ctrl+Alt+F2 (or your Hyprland
+   VT) to switch away and back: the picture should return. Exit with
+   Ctrl+Alt+Q or wait 30 s; you land back on the text login.
+4. NVIDIA black screen? Check `modeset` is `Y` (kernel parameter
+   `nvidia_drm.modeset=1`), try again with `--no-blur`, and send the log.
+
+Send back: `/tmp/floor-tty.log`, the `--list` output, `uname -r`,
+`nvidia-smi --query-gpu=name,driver_version --format=csv`,
+`lspci -k | grep -A3 -i vga`, and a description (or phone photo) of what
+the screen did.
+
+### 3. Recover from a stuck TTY
+
+In this order:
+
+1. Wait for `--timeout` (30 s above, 120 s by default).
+2. Ctrl+Alt+Q. Then Ctrl+Alt+F<your Hyprland VT>.
+3. From another device: `ssh you@host`, then `pkill floor-tty` (logind or
+   seatd then release the devices and restore the console), or
+   `loginctl terminate-session <id>`, or `sudo chvt <n>`.
+4. Keyboard dead, no ssh: Magic SysRq. Needs `sysctl kernel.sysrq` to
+   allow it (set `1` beforehand: `sudo sysctl kernel.sysrq=1`).
+   Alt+SysRq+K kills everything on the current VT (the Floor), then switch
+   VT. If the machine is wedged: Alt+SysRq then R, E, I, S, U, B one key at
+   a time, a few seconds apart (unraw, terminate, kill, sync, remount
+   read-only, reboot).
+5. Power button, last.
+
+A hung Floor can block VT switching, because the kernel waits for the
+session holder to acknowledge the release; that is why steps 3 and 4
+exist.
+
+### What to expect to be missing
+
+Title text and button glyphs, window resize/maximise, layer-shell,
+XWayland, fractional scaling, hardware cursor, multi-monitor and hotplug,
+damage tracking (every frame redraws everything). See "Known gaps" in the
+decision doc.

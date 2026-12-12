@@ -114,7 +114,7 @@ branch cold against its spec, so the work is not grading itself.
    next step.
 7. **Close out.** After a round: "close out the round". The lead syncs
    the as-built specs with `main`, bumps the hub doc revision, updates
-   roadmap and risks, and lists the next open questions.
+   the plan and risks, and lists the next open questions.
 
 ## 4. Writing a brief that works
 
@@ -165,7 +165,7 @@ Short messages work. These are the ones used most:
 | "PR 32 is failing" | Reads the job log, fixes, pushes, waits for green |
 | "All merged" | Cleans up (step 0), starts the next track or round |
 | "Run a decision round on X" | Options with trade-offs and a recommendation |
-| "Close out the round" | As-built specs, hub doc, roadmap, next questions |
+| "Close out the round" | As-built specs, hub doc, the plan, the board, next questions |
 | "Show me" | Sends the latest screenshots |
 
 Give direction, not implementation: "the canvas must stay at 120 fps with
@@ -222,7 +222,7 @@ Put these in `~/.claude/settings.json` (yours, not the repo's):
 
 | Where | What |
 |---|---|
-| `docs/livspeil-vision-and-decisions.md` | Vision, numbered decisions, roadmap, risks, open questions |
+| `docs/livspeil-vision-and-decisions.md` | Vision, numbered decisions, the plan (Foundation and Livspeil tracks), risks, open questions |
 | `specs/` | Kernel and UI specs, kept as-built |
 | `docs/` | Component docs, known upstream issues, benchmarks |
 | PR bodies | What changed, what was verified, known gaps |

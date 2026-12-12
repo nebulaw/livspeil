@@ -10,10 +10,8 @@ Design specs for Livspeil:
 - [`livspeil-subnets-spec-v0.md`](livspeil-subnets-spec-v0.md) (subnets and Charms in Dream Mode; proposed)
 - [`livspeil-desk-spec-v0.md`](livspeil-desk-spec-v0.md) (the desktop: Live Mode's model, layers, layouts, rules, window frame; accepted)
 - [`livspeil-desktop-layers-spec-v0.md`](livspeil-desktop-layers-spec-v0.md) (the desktop's structure: Shell, slots, the Stage's layers, modes, scale or resize; accepted, D95)
+- [`livspeil-floor-spec-v0.md`](livspeil-floor-spec-v0.md) (the Floor: protocols and modes, surface trees, app pictures, the session screen, the owner's hardware checklist)
 
-Project documents live in `docs/`:
+Where everything else lives (one home per kind) is listed in the hub, [`livspeil-vision-and-decisions.md`](../docs/livspeil-vision-and-decisions.md) ("Where things are"); open work is on the [board](../docs/board.md).
 
-- [`livspeil-vision-and-decisions.md`](../docs/livspeil-vision-and-decisions.md) (hub: thesis, decisions, roadmap, open questions)
-- [`repo-conventions-and-licensing.md`](../docs/repo-conventions-and-licensing.md)
-
-Each spec is the source of truth for its milestone; update it in the same pull request as the code that changes the design.
+Each spec is the source of truth for how its component is built; update it in the same commit as the code that changes the design.

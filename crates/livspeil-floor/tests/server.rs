@@ -5308,13 +5308,13 @@ fn advertised(server: &Server) -> Vec<(String, u32)> {
     list
 }
 
-/// N78: the globals advertised are those `docs/desktop-protocols.md`
+/// N78: the globals advertised are those `specs/livspeil-floor-spec-v0.md` (part 1)
 /// lists ("What apps need"), so the list of what apps get cannot drift.
 #[test]
 fn n78_the_globals_are_the_documented_ones() {
     let doc = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/desktop-protocols.md"
+        "/../../specs/livspeil-floor-spec-v0.md"
     ))
     .expect("the protocols doc");
     let block = doc

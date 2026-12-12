@@ -59,7 +59,7 @@ frame, one renderer (Livspeil UI); only where clients come from and
 where pixels go differ:
 
 The complete protocol and platform mapping is in
-[`docs/desktop-protocols.md`](../docs/desktop-protocols.md). In particular,
+[`specs/livspeil-floor-spec-v0.md` (part 1)](livspeil-floor-spec-v0.md). In particular,
 the session protocol layer is built and headless-tested, but
 `livspeil wake --session` is not yet wired into the command.
 
@@ -448,7 +448,7 @@ One piece of work each, on `main` when the checks pass.
   not yet tried by the owner with real apps (M28 to M44).
 
 - **N1b: pictures and scale (D90).** Built (2026-12-03), after a look at
-  how Hyprland 0.57.2 does it (`docs/app-pictures.md`). Each window has
+  how Hyprland 0.57.2 does it (`specs/livspeil-floor-spec-v0.md` (part 3)). Each window has
   one picture, whole, lent between the Floor and Live: a commit's damage
   (buffer damage, surface damage times the buffer scale, all of it when
   none is given) is read into it with `pread`, only those rows (one read
@@ -871,9 +871,9 @@ One piece of work each, on `main` when the checks pass.
   Not yet: output damage, direct scanout, VRR; a scale other than 1 on
   the seat; several screens; a confirmation before leaving.
 
-- **T1: the session's screen (step 2.3 of the hub's desktop plan).**
+- **T1: the session's screen (step 2.3 of the 2026-12-04 desktop plan).**
   Built (2026-12-05), tested headless; no modeset has been done yet
-  (`docs/floor-tty-plan.md`, test plan section T). The Floor's
+  (`specs/livspeil-floor-spec-v0.md` (part 4), test plan section T). The Floor's
   `session` module: messages of their own (`FromSession`, `ToSession`;
   the protocol server is untouched), pure choices (`pick_mode`: the
   preferred mode's size at the highest refresh offered for it, never
@@ -976,7 +976,7 @@ One piece of work each, on `main` when the checks pass.
   layers, defining grids, saved in a document Dream Mode will edit.
 - **L6: the Shell**: menubar first, then the launcher.
 
-The design system pass (`docs/design-critique.md`) runs alongside, on what
+The design system pass (board, rows C01 to C15) runs alongside, on what
 these slices make visible.
 
 ### Later, from the owner's notes (2026-12-03)

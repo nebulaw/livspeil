@@ -8,7 +8,7 @@
 //! `session` for the exchange with Live.
 //!
 //! Never run in tests: it takes the seat and sets the mode. The owner's
-//! first run is `floor-tty --try-screen` (`docs/floor-tty-plan.md`).
+//! first run is `floor-tty --try-screen` (`specs/livspeil-floor-spec-v0.md` (part 4)).
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
