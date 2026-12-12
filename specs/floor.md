@@ -955,8 +955,26 @@ As built at `a3c695e`:
    the Floor's messages. A slow UI frame delays every app's next frame
    (F2.1) and the pointer (F5.1, board T01).
 7. **Nothing tests the host's decisions.** The nested tests hand frames
-   back at once (`Store::show_pending`), so F2.1 has no test and A40
-   cannot be reproduced without the seat.
+   back at once (`Store::show_pending`), so F2.1 had no test and A40
+   could not be reproduced without the seat. Slice 1 added the headless
+   screen (`session_host::Output::Headless`) and the probes T70 to T73.
+8. **A release waiting for the GPU had no poll owner** (proven by T70
+   and T71, fixed in slice 1). `Store::release` and
+   `Store::shown_frame_after_gpu` wait with `on_submitted_work_done`,
+   whose callback runs only when the device is polled; the session's
+   poller ran only after Live submitted a frame. In direct scanout Live
+   submits nothing, so a buffer the screen let go of never went back to
+   its client: Xwayland ran out of buffers after two frames and drew
+   again only when input made Live compose (A40). Now the Store asks the
+   host's poll every time it waits (`Store::after_gpu`,
+   `Pictures::poll_completions_with`). Finding 1 was the review's
+   hypothesis for A40; the probes showed its callbacks answered in time.
+9. **A commit of the buffer already on the screen is not flipped.**
+   Xwayland, copying into the window's pixmap, commits the buffer the
+   screen shows; `Pictures::scanout` answers `Showing` and nothing is
+   presented, so the new content reaches the screen without a flip (it
+   may tear) and its callbacks are answered at once (about 23 of T71's
+   300 frames). The presenter (slice 3) flips it again.
 
 ### 6.3 The design
 

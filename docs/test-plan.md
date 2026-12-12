@@ -538,6 +538,21 @@ text console.
 | T69 | Variable refresh (`session_host::refresh`): a 60 fps game, a 24 fps video, a slideshow, a short scroll and another after a pause, a 200 ms hitch then idling, redraws of something else, another window or none, `fullscreen` and `off`; a window that says game or video, says photo while drawing steadily, starts saying game mid-run | On after a second of steady frames and from then; on; never, no deadline; never (the run starts again); on through the hitch, off exactly at the idle deadline; never; off at once; on while covered and off, never; on with the first frame, off when idle, on again with the next; never; on at its next frame and kept |
 | T57 | (owner) On the seat: open and close the launcher, move and raise windows, type in Alacritty, leave to another console and come back | Nothing left behind anywhere (no trails, stale corners, half-drawn windows or shadows); after coming back the whole screen is right |
 
+T70 to T73 are the presentation probes of F2 (`crates/livspeil-live/tests/presentation.rs`,
+`--ignored`): Live's real session host, Floor and XWayland on a headless
+screen (`session_host::Output::Headless`: GBM buffers on the render node,
+flips completed by a 60 Hz timer, a cursor plane, no input, nothing
+published outside the process), with mpv fullscreen playing a generated
+60 fps video of 300 frames. Each skips (said) without a GPU, XWayland or
+mpv.
+
+| Id  | Case | Expected |
+| --- | --- | --- |
+| T70 | mpv fullscreen on X11 with GLX (as Minecraft draws), no input (A40) | The 300 frames play in about 5 s with almost none dropped. Before the fix: two of mpv's buffers shown, then nothing for the rest of the run |
+| T71 | The same with Vulkan on X11 (A40) | As T70 |
+| T72 | The same with Vulkan on Wayland | As T70. Fails on A44 until mpv draws on Livspeil's Wayland |
+| T73 | T71's video once mpv's buffer is shown as it is (A38, F2.4) | Live composes no frame of its own between mpv's first and last buffer shown directly |
+
 Not automated: the seat, the modeset, flips and vblanks themselves
 (`SessionOutput` needs the screen), pause and resume by a VT switch.
 

@@ -510,7 +510,13 @@ impl GpuPoller {
     }
 
     fn submitted(&self) {
-        let (lock, wake) = &*self.signal;
+        Self::wake(&self.signal);
+    }
+
+    /// Have the worker poll the device: work was submitted, or a
+    /// completion callback waits for it.
+    fn wake(signal: &(Mutex<PollSignal>, Condvar)) {
+        let (lock, wake) = signal;
         if let Ok(mut state) = lock.lock() {
             state.submitted = true;
             wake.notify_one();
@@ -874,7 +880,11 @@ impl<R: SceneRenderer> Host<R> {
             // Apps draw on this GPU: the Floor offers what it imports, then
             // the programs asked for start.
             if self.gpu_poller.is_none() {
-                self.gpu_poller = Some(GpuPoller::start(&gpu.context.device, self.wake.clone())?);
+                let poller = GpuPoller::start(&gpu.context.device, self.wake.clone())?;
+                let signal = poller.signal.clone();
+                self.pictures
+                    .poll_completions_with(move || GpuPoller::wake(&signal));
+                self.gpu_poller = Some(poller);
             }
             self.pictures.attach(&gpu.surface_gpu());
         }

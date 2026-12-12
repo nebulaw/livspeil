@@ -29,6 +29,7 @@ impl Store {
             showing: HashMap::new(),
             contents: HashMap::new(),
             queue: None,
+            completion_poll: None,
             forgotten: Vec::new(),
             start: None,
         }
@@ -199,18 +200,26 @@ impl Store {
     /// the GPU.
     pub(super) fn release(&self, id: u64, upto: u64) {
         let message = ToFloor::Release { id, upto };
-        match &self.queue {
-            Some(queue) => {
-                let (floor, released) = (self.floor.clone(), self.released.clone());
-                queue.on_submitted_work_done(move || {
-                    released.fetch_add(1, Ordering::Relaxed);
-                    floor.send(message);
-                });
-            }
-            None => {
-                self.released.fetch_add(1, Ordering::Relaxed);
-                self.floor.send(message);
-            }
+        let (floor, released) = (self.floor.clone(), self.released.clone());
+        self.after_gpu(move || {
+            released.fetch_add(1, Ordering::Relaxed);
+            floor.send(message);
+        });
+    }
+
+    /// Run `then` once the GPU work submitted so far is done (at once
+    /// without a GPU). The one place the Store waits for the GPU: the
+    /// callback runs only when the device is polled, and nothing else may
+    /// come to poll it (a screen showing an app's buffer as it is submits
+    /// no work), so the host's poll is asked for every time.
+    fn after_gpu(&self, then: impl FnOnce() + Send + 'static) {
+        let Some(queue) = &self.queue else {
+            then();
+            return;
+        };
+        queue.on_submitted_work_done(then);
+        if let Some(poll) = &self.completion_poll {
+            (poll.0)();
         }
     }
 
@@ -543,12 +552,8 @@ impl Store {
     /// [`Store::shown_frame`] after their CPU pixels have been copied.
     pub(crate) fn shown_frame_after_gpu(&self, window: WindowId, frame: SurfaceFrame) {
         let message = ToFloor::SurfaceFrameDone { window, frame };
-        let Some(queue) = &self.queue else {
-            self.floor.send(message);
-            return;
-        };
         let floor = self.floor.clone();
-        queue.on_submitted_work_done(move || floor.send(message));
+        self.after_gpu(move || floor.send(message));
     }
 
     /// Ask the Floor for the pictures of every window that has none
