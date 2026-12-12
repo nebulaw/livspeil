@@ -35,8 +35,8 @@ use livspeil_desk::SurfaceId;
 use livspeil_floor::{
     DmabufLayout,
     server::{
-        Area, ContentKind, DmabufPlane, FloorSender, GpuBuffer, Picture, SurfaceContent,
-        SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
+        Area, ContentKind, DmabufPlane, FloorSender, GpuBuffer, Picture, PresentedWindow,
+        SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
     },
 };
 use livspeil_gpu_interop::{
@@ -495,8 +495,6 @@ pub enum Direct {
     Present {
         /// The buffer's number.
         id: u64,
-        /// The Floor content generation carried by this scanout buffer.
-        generation: u64,
         /// Its plane (a copy of the file).
         plane: DmabufPlane,
         /// Its size in pixels.
@@ -568,6 +566,59 @@ impl std::fmt::Debug for Pictures {
 }
 
 impl Pictures {
+    /// The windows `scene` shows, once each in paint order, with the
+    /// generation each shows: what a refresh tells the Floor. `direct` is
+    /// the window whose buffer the screen shows as it is, if one is. The
+    /// one rule both hosts use for "visible" (`specs/floor.md`, part 6,
+    /// invariant 1); a window drawn outside the damage is still visible.
+    #[must_use]
+    pub fn visible(
+        &self,
+        scene: &livspeil_ui_core::Scene,
+        direct: Option<WindowId>,
+    ) -> Vec<PresentedWindow> {
+        let store = self.store.borrow();
+        let mut windows: Vec<PresentedWindow> = Vec::new();
+        for command in &scene.commands {
+            let livspeil_ui_core::PaintCmd::Surface(run) = command else {
+                continue;
+            };
+            let window = WindowId(run.surface.0);
+            if windows.iter().any(|shown| shown.window == window) {
+                continue;
+            }
+            if let Some(generation) = store.generation(window) {
+                windows.push(PresentedWindow {
+                    window,
+                    generation,
+                    zero_copy: direct == Some(window),
+                });
+            }
+        }
+        windows
+    }
+
+    /// A refresh showed `windows` (from [`Pictures::visible`]): the Floor
+    /// answers their frame callbacks and, with the vblank's `time`, their
+    /// presentation feedback.
+    pub fn refreshed(
+        &self,
+        windows: Vec<PresentedWindow>,
+        time: Option<Duration>,
+        sequence: u64,
+        refresh_mhz: u32,
+    ) {
+        if windows.is_empty() {
+            return;
+        }
+        self.store.borrow().send(ToFloor::Presented {
+            windows,
+            time,
+            sequence,
+            refresh_mhz,
+        });
+    }
+
     /// Call `poll` whenever a buffer's release waits for Live's GPU: the
     /// host polls the device then, so the release does not wait for the
     /// next frame drawn. Without it, releases go out when the host next
@@ -588,13 +639,6 @@ impl Pictures {
         let window = WindowId(surface.0);
         let store = self.store.borrow();
         store.frames.contains_key(&window)
-    }
-
-    /// Return the exact Floor generation represented by `surface`'s current
-    /// retained content. The session host uses this only when it records an
-    /// output submission; the driver's later `Shown` event closes the chain.
-    pub(crate) fn presentation_generation(&self, window: WindowId) -> Option<u64> {
-        self.store.borrow().generation(window)
     }
 
     pub(crate) fn new(store: Rc<RefCell<Store>>) -> Self {
@@ -702,12 +746,10 @@ impl Pictures {
             return None;
         }
         let fd = plane.fd.try_clone().ok()?;
-        let generation = self.store.borrow().generation(window)?;
         self.screen.hold(id);
         self.offered.insert(id);
         Some(Direct::Present {
             id,
-            generation,
             plane: DmabufPlane {
                 fd,
                 format: plane.format,

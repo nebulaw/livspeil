@@ -879,11 +879,13 @@ pub(crate) struct ServerState {
     /// Last visible tree shape. This catches subsurface position and sibling
     /// order requests, which change tree layout without a surface commit.
     surface_tree_signatures: HashMap<WindowId, SurfaceTreeSignature>,
-    /// Frame callbacks captured when a complete tree snapshot is emitted.
-    /// They are answered when Live gives back that snapshot or a newer one
-    /// of the same window ([`ServerState::take_callbacks_through`]), not
-    /// with callbacks added while Live is still consuming it.
+    /// Frame callbacks captured when a complete tree snapshot is emitted,
+    /// by generation. They are answered at the next refresh that shows the
+    /// window ([`ServerState::refreshed`]), or within
+    /// `ServerOptions::unrefreshed_answer` when none does.
     surface_frame_callbacks: BTreeMap<(WindowId, u64), Vec<WlCallback>>,
+    /// Windows a refresh showed since the last unrefreshed-answer tick.
+    refreshed_since_tick: HashSet<WindowId>,
     /// Physical presentation callbacks captured with emitted content, keyed
     /// by the exact content generation. A later output report supersedes
     /// older generations for the same window, but never a future one.
@@ -974,6 +976,17 @@ fn serve(
             },
         )
         .map_err(|e| fail("display source", e))?;
+    // The hidden windows' refresh; the 10 ms floor keeps a zero option
+    // from spinning the loop.
+    let tick = options
+        .unrefreshed_answer
+        .max(std::time::Duration::from_millis(10));
+    handle
+        .insert_source(Timer::from_duration(tick), move |_, (), data: &mut Data| {
+            data.state.answer_unrefreshed();
+            TimeoutAction::ToDuration(tick)
+        })
+        .map_err(|e| fail("refresh tick", e))?;
     handle
         .insert_source(channel, |event, (), data: &mut Data| match event {
             ChannelEvent::Msg(message) => data.state.handle(message),

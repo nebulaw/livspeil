@@ -538,6 +538,8 @@ pub trait SurfaceSource {
     fn begin_frame(&mut self);
     /// Finish the host GPU frame.
     fn end_frame(&mut self);
+    /// The host presented a frame of `scene` to its window: the refresh of the surfaces it shows.
+    fn presented(&mut self, scene: &livspeil_ui_core::Scene);
     /// Reclaim resources for surfaces that disappeared even when no visible surface is rendered in this frame.
     fn maintain(&mut self);
     /// The picture of `request`, rendered now if it is out of date, or `None` to leave the placeholder.

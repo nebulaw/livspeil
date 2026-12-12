@@ -694,6 +694,9 @@ impl<R: SceneRenderer> Host<R> {
         let present_started = Instant::now();
         gfx.window.pre_present_notify();
         gfx.gpu.queue.present(texture);
+        if let Some(surfaces) = &mut self.surfaces {
+            surfaces.0.presented(scene);
+        }
         let present = present_started.elapsed();
         self.times.record(started.elapsed());
         if let Some(hud) = &mut self.hud {

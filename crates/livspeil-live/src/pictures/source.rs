@@ -108,7 +108,6 @@ impl SurfaceSource for Pictures {
             store.take_frame(window)
         };
         let facts = self.frame_facts(window, frame.as_ref());
-        let frame_returned = frame.is_some();
         let consumed = match frame {
             Some(frame) => self.consume_frame(window, frame, facts),
             None => Consumed::default(),
@@ -123,7 +122,7 @@ impl SurfaceSource for Pictures {
         // A root shown alone was laid out by its own content (an upload, or
         // the GPU buffer's crop), not by a composition's layout.
         let root_layout = facts.root_layout.filter(|_| consumed.alone.is_none());
-        self.show_root_content(window, consumed, frame_returned);
+        self.show_root_content(window, consumed);
         if let Some(layout) = composed_layout {
             self.note_rendered(window, facts.root, layout);
         }
@@ -133,6 +132,13 @@ impl SurfaceSource for Pictures {
 
     fn end_frame(&mut self) {
         self.release_sampled_frame();
+    }
+
+    fn presented(&mut self, scene: &livspeil_ui_core::Scene) {
+        // A host window's frame went to its compositor: the refresh of
+        // every window it shows (no vblank time in a window).
+        let windows = self.visible(scene, None);
+        self.refreshed(windows, None, 0, 0);
     }
 
     fn maintain(&mut self) {
@@ -349,9 +355,8 @@ impl Pictures {
     /// Show what consuming `window`'s frame produced: a root shown alone
     /// (its picture uploaded, or its GPU buffer shown as it is) or the CPU
     /// compositor's picture, and give back what this host frame is done
-    /// with. A host frame that took no frame still answers the window's
-    /// callbacks (an idle repaint).
-    fn show_root_content(&mut self, window: WindowId, consumed: Consumed, frame_returned: bool) {
+    /// with. Callbacks are the refresh's to answer, not this.
+    fn show_root_content(&mut self, window: WindowId, consumed: Consumed) {
         if let Some(mut frame) = consumed.alone {
             // New root content shown alone replaces the tree's parts; the
             // Floor sends the root again with the next tree frame.
@@ -377,9 +382,6 @@ impl Pictures {
         }
         if let Some(frame) = consumed.control {
             self.store.borrow().shown_frame(window, frame);
-        }
-        if consumed.picture.is_none() && !frame_returned {
-            self.store.borrow().repainted(window);
         }
     }
 

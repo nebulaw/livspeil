@@ -294,6 +294,7 @@ impl Fx {
             presentation: false,
             layer_shell: false,
             text_input: false,
+            ..ServerOptions::default()
         };
         let nested = Nested::start(&h.app, m.live, options, || {}).expect("server");
         // The picture source knows the GPU before any app starts: the
@@ -331,6 +332,7 @@ impl Fx {
     /// source, the GPU work is waited for, then the Floor's messages.
     fn frame(&mut self, run: &mut Run) {
         let store = self.nested.store();
+        let mut scene = livspeil_ui_core::Scene::default();
         for id in 1..=8 {
             let window = WindowId(id);
             if !store.borrow().has(window) {
@@ -342,6 +344,15 @@ impl Fx {
             }
             let (width, height) = size.unwrap_or((1, 1));
             let request = SurfaceRequest { id, width, height };
+            scene.commands.push(livspeil_ui_core::PaintCmd::Surface(
+                livspeil_ui_core::SurfaceRun {
+                    element: livspeil_ui_core::ElementId(id),
+                    rect: livspeil_ui_layout::Rect::new(0.0, 0.0, width as f32, height as f32),
+                    radii: livspeil_ui_layout::Corners::all(0.0),
+                    surface: livspeil_ui_core::SurfaceId(id),
+                    placeholder: livspeil_ui_theme::Color::srgb(0.0, 0.0, 0.0, 1.0),
+                },
+            ));
             if self.pictures.picture(&mut self.h.app, request).is_some() {
                 run.frames += 1;
                 match store.borrow().shows_gpu(window) {
@@ -357,6 +368,8 @@ impl Fx {
             submission_index: None,
             timeout: Some(Duration::from_secs(1)),
         });
+        // The frame is shown: its refresh answers every window it drew.
+        self.pictures.presented(&scene);
         self.step();
         self.pictures.maintain();
     }

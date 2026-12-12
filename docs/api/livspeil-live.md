@@ -778,6 +778,20 @@ pub struct Counts {
 /// Draws the pictures of Wayland windows for the host.
 pub struct Pictures { /* private fields */ }
 impl Pictures {
+    /// The windows `scene` shows, once each in paint order, with the generation each shows: what a refresh tells the Floor.
+    pub fn visible(
+        &self,
+        scene: &livspeil_ui_core::Scene,
+        direct: Option<WindowId>,
+    ) -> Vec<PresentedWindow>;
+    /// A refresh showed `windows` (from [`Pictures::visible`]): the Floor answers their frame callbacks and, with the vblank's `time`, their presentation feedback.
+    pub fn refreshed(
+        &self,
+        windows: Vec<PresentedWindow>,
+        time: Option<Duration>,
+        sequence: u64,
+        refresh_mhz: u32,
+    );
     /// Call `poll` whenever a buffer's release waits for Live's GPU: the host polls the device then, so the release does not wait for the next frame drawn.
     pub fn poll_completions_with(&mut self, poll: impl Fn() + 'static);
     /// Whether `surface` has a new picture waiting (its client drew since the last frame took one): where it shows is damaged.
@@ -819,10 +833,8 @@ impl Store {
     pub fn waiting(&self, window: WindowId) -> Option<(u32, u32)>;
     /// Whether `window` has had a picture and is not gone.
     pub fn has(&self, window: WindowId) -> bool;
-    /// What a host without a compositor does each frame (the nested tests' stand-in): the frame waiting for `window` is shown and given back, or, with none waiting, the window is repainted.
+    /// What a host without a compositor does each frame (the nested tests' stand-in): the frame waiting for `window` is shown and given back, then a refresh shows the window ([`ToFloor::Presented`]).
     pub fn show_pending(&mut self, window: WindowId) -> bool;
-    /// A host frame showed `window` with no new frame of it: its client may draw again ([`ToFloor::Repainted`]).
-    pub fn repainted(&self, window: WindowId);
 }
 
 /// Keep the first few failures visible, then sample at powers of two.

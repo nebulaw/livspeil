@@ -170,6 +170,9 @@ what it makes obsolete deleted in the same slice.
    once per refresh; the Floor answers every visible window's callbacks
    from it and hidden ones at most once a second. `Repainted` and the
    answers on frame returns go. Nested hosts send it at their own frame.
+   Built: `specs/floor.md` 6.3 "As built (slice 2)"; T78 and the
+   rewritten Floor tests. (c) and (d) of slice 1 still wait on the frame
+   trace (slice 6).
 3. **The presenter** (invariant 3): one decision per refresh, folding
    `Pacing`, `Refresh`, the covering test, No scanout and the scanout
    checks; a frame without a buffer no longer composes.
@@ -241,9 +244,9 @@ arrives (proven defect, the R06 rule).**
   whole buffer, opaque, RGB, not refused by the screen, not blocked by a
   failed sync). With no frame waiting, `scanout` judges what the window
   shows: `Showing` when the screen holds it, `Present` again when the
-  screen let it go. Like a composed frame, it answers the window's
-  callbacks (`Repainted`), so a client waiting on a callback-only commit
-  is paced as before.
+  screen let it go. Like a composed frame, it is a refresh of the window
+  (F2 slice 2), so a client waiting on a callback-only commit is paced as
+  before.
 - Hostile cases: a state-only commit that crops the buffer waits as a
   frame, so the frame is composed (fail closed); a size change of the
   output or the window fails the size check; a refused buffer is
