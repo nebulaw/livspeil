@@ -140,6 +140,10 @@ fn read_played(out: &Path) -> Option<Played> {
 /// runs out: every vblank, or `None` (said) without a GPU.
 fn host(command: &str, input: Vec<(Duration, PointerInput)>) -> Option<Vec<Vblank>> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    if !installed("dbus-run-session") {
+        eprintln!("SKIPPING: dbus-run-session is not installed");
+        return None;
+    }
     // The Floor's and Live's logs, with RUST_LOG (off by default).
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -163,12 +167,19 @@ fn host(command: &str, input: Vec<(Duration, PointerInput)>) -> Option<Vec<Vblan
         record: record.clone(),
         input,
     };
+    // The app gets a D-Bus session bus of its own: on the owner's it could
+    // hand its arguments to the owner's running copy of itself (Spotify
+    // does) or reach the owner's keyring.
+    let command = format!(
+        "exec dbus-run-session -- sh -c '{}'",
+        command.replace('\'', "'\\''")
+    );
     let ended = run(
         app,
         renderer,
         size,
         mounted,
-        &[command.to_owned()],
+        &[command],
         SeatOptions::default(),
         Output::Headless(options),
     );
@@ -559,6 +570,80 @@ fn wheel_down(at: Duration, v120: i32) -> (Duration, PointerInput) {
             time: at,
         },
     )
+}
+
+/// T79 (A48): a Chromium-family app (VS Code, Electron, as Spotify is
+/// CEF) in fullscreen with a fresh profile: how its frames reach the
+/// screen. Prints the flips; asserts that once its buffer is shown as it
+/// is, Live does not alternate its own frames with the app's. Another app:
+/// `LIVSPEIL_PROBE_APP` (its output to `LIVSPEIL_PROBE_APP_LOG`), on X11
+/// or `LIVSPEIL_PROBE_OZONE=wayland`.
+#[test]
+#[ignore = "a probe: needs a GPU, XWayland and VS Code"]
+fn t79_electron_fullscreen_shows_its_frames_cleanly() {
+    if !installed("code") {
+        eprintln!("SKIPPING: VS Code is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let home = dir.path().join("home");
+    let user = home.join("user");
+    std::fs::create_dir_all(user.join("User")).expect("profile");
+    std::fs::write(
+        user.join("User/settings.json"),
+        r#"{"window.newWindowDimensions": "fullscreen", "telemetry.telemetryLevel": "off",
+            "update.mode": "none", "workbench.startupEditor": "none",
+            "extensions.autoCheckUpdates": false, "workbench.enableExperiments": false,
+            "window.titleBarStyle": "native", "editor.cursorBlinking": "blink"}"#,
+    )
+    .expect("settings");
+    let backend = std::env::var("LIVSPEIL_PROBE_OZONE").unwrap_or_else(|_| "x11".to_owned());
+    let command = if let Ok(app) = std::env::var("LIVSPEIL_PROBE_APP") {
+        // Another Chromium-family app, started fullscreen with the same
+        // fresh home (A48: Spotify).
+        format!(
+            "env HOME={home} XDG_CONFIG_HOME={home}/.config XDG_CACHE_HOME={home}/.cache \
+             {app} --start-fullscreen --ozone-platform={backend} \
+             > {out} 2>&1; echo exit=$? >> {out}",
+            out =
+                std::env::var("LIVSPEIL_PROBE_APP_LOG").unwrap_or_else(|_| "/dev/null".to_owned()),
+            home = home.display(),
+        )
+    } else {
+        format!(
+            "env HOME={home} XDG_CONFIG_HOME={home}/.config XDG_CACHE_HOME={home}/.cache \
+         code --user-data-dir {user} --extensions-dir {home}/ext --disable-extensions \
+         --disable-workspace-trust --skip-welcome --new-window --ozone-platform={backend} --wait",
+            home = home.display(),
+            user = user.display(),
+        )
+    };
+    let Some(vblanks) = host(&command, Vec::new()) else {
+        return;
+    };
+    let flipped: Vec<Vblank> = vblanks
+        .iter()
+        .copied()
+        .filter(|v| v.flipped.is_some())
+        .collect();
+    eprintln!("electron ({backend}): all flips: {}", flips(&flipped));
+    let first = flipped
+        .iter()
+        .position(|v| matches!(v.flipped, Some(Frame::Client(_))));
+    let last = flipped
+        .iter()
+        .rposition(|v| matches!(v.flipped, Some(Frame::Client(_))));
+    if let (Some(first), Some(last)) = (first, last) {
+        let between = &flipped[first..=last];
+        let composed = between
+            .iter()
+            .filter(|v| matches!(v.flipped, Some(Frame::Buffer(_))))
+            .count();
+        assert_eq!(
+            composed, 0,
+            "Live composed {composed} frames between the app's own"
+        );
+    }
 }
 
 /// T78 (F2 invariant 1): a Wayland client that commits only frame callbacks
