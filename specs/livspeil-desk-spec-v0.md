@@ -723,7 +723,8 @@ One piece of work each, on `main` when the checks pass.
     pointing device but touchpads) and `[touchpad]` (devices that tap):
     `natural_scroll`, `acceleration` (`"adaptive"` or `"flat"`), `speed`
     (-1 to 1), `scroll_speed` (0.1 to 10) and, for touchpads,
-    `tap_to_click`; and `vrr` (`"fullscreen"`, the default, or `"off"`).
+    `tap_to_click`; and `vrr` (`"auto"`, the default, `"fullscreen"` or
+    `"off"`).
     Live sends them to the Floor (`ToSession::Input`), which sets each
     pointing device through libinput as it is plugged in and scales
     scrolls (a wheel's steps too) by the device kind's `scroll_speed`. The desktop is laid out in logical pixels (the screen's over
@@ -739,11 +740,14 @@ One piece of work each, on `main` when the checks pass.
     only where the pointer is in screen pixels (`ToSession::CursorAt`,
     `None` while an app locks the pointer); its pointer view then draws
     no arrow, so a move draws nothing. Every flip carries the cursor
-    plane as it is; a change with no flip coming goes in a commit of the
-    cursor plane alone, with an event (`Step::Cursor`); one commit is in
-    flight at a time, a present waiting behind a cursor commit as behind
-    a flip; a refused cursor commit is dropped until the next change; a
-    pause drops it and the modeset after it carries the cursor. Without
+    plane and the CRTC's state (variable refresh) as they are; a change
+    of either with no flip coming goes in a state commit of its own, with
+    an event (`Step::State`, the cursor plane and the CRTC); one commit
+    is in flight at a time, a present waiting behind a state commit as
+    behind a flip; a refused state commit is dropped until the next
+    change, and one with no cursor plane to commit is dropped at once
+    (the next flip carries the state); a pause drops it and the modeset
+    after it carries the state. Without
     a cursor plane (legacy drivers, none, or an arrow larger than the
     plane, scale 3 on a 64-pixel plane) Live draws the arrow as before.
   - Damage: Live compares each frame's scene with the one before
@@ -793,14 +797,20 @@ One piece of work each, on `main` when the checks pass.
     when it starts and ends. Clients are not offered scanout layouts
     (dmabuf feedback's scanout tranche): a client whose buffers the
     plane does not take is refused and drawn.
-  - VRR, for fullscreen apps only: Live asks for it while an app is
-    the whole screen (the same test as direct scanout, whether or not
-    its buffer goes to the screen as it is) and not otherwise
-    (`ToSession::Vrr`). The Floor uses it only where the connector can
-    switch it without a modeset (`VrrSupport::Supported`; the screen
-    never goes dark for it), turns it off when it starts, switches it
-    with the next flip, and sets it again as Live wants after a console
-    switch. The log says whether it is supported and each switch.
+  - VRR, for fullscreen apps that draw steadily: Live asks for it while
+    an app is the whole screen (the same test as direct scanout, whether
+    or not its buffer goes to the screen as it is) and, with `"auto"`,
+    has sent frames no more than 70 ms apart for a second; it asks for
+    it off after half a second without a frame (the session loop wakes
+    for that) and as soon as no app covers the screen
+    (`ToSession::Vrr`; the rule is `session_host::refresh`, A38). A
+    still picture never turns it on: its panel would idle at the lowest
+    rate and flicker at the next picture. The Floor uses it only where
+    the connector can switch it without a modeset
+    (`VrrSupport::Supported`; the screen never goes dark for it), turns
+    it off when it starts, switches it at once (with the next flip, or
+    in a state commit of its own, as for the cursor), and sets it again
+    as Live wants after a console switch. The log says whether it is supported and each switch.
   - Several monitors wait for a second monitor (D94).
 
 - **T2: the session host.** Built (2026-12-05), tested headless, not

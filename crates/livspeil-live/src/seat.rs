@@ -8,7 +8,7 @@
 //!
 //! ```toml
 //! scale = 1.5              # or "auto" (the default)
-//! vrr = "fullscreen"       # or "off"
+//! vrr = "auto"             # or "fullscreen", or "off"
 //!
 //! [mouse]                  # mice, trackballs, trackpoints
 //! natural_scroll = false   # content follows the fingers
@@ -23,8 +23,10 @@
 //! Every setting may be left out (the defaults above). A key it does not
 //! know, or a value out of range, is an error, so a typo never passes for
 //! a setting. `livspeil-live --scale 1.5` wins over the file. Automatic,
-//! the scale comes from the monitor's density ([`auto_scale`]). VRR is
-//! for an app that is the whole screen (D94); `off` never asks for it.
+//! the scale comes from the monitor's density ([`auto_scale`]). Variable
+//! refresh is for an app that is the whole screen and draws steadily, a
+//! game or a video (`auto`, D94 as amended by A38); `fullscreen` asks for
+//! it whenever an app is the whole screen, `off` never.
 
 use std::path::{Path, PathBuf};
 
@@ -102,8 +104,11 @@ impl Pointer {
 /// When the screen's refresh follows the app's frames.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Vrr {
-    /// While an app is the whole screen (D94).
+    /// While an app is the whole screen and draws steadily: a game or a
+    /// video, not a still picture (D94, amended by A38).
     #[default]
+    Auto,
+    /// While any app is the whole screen (D94 as first written).
     Fullscreen,
     /// Never.
     Off,
@@ -172,9 +177,10 @@ pub fn parse_seat(text: &str) -> Result<SeatOptions, String> {
             ("scale", toml::Value::Integer(i)) => out.scale = parse_scale(&i.to_string())?,
             ("vrr", toml::Value::String(s)) => {
                 out.vrr = match s.as_str() {
+                    "auto" => Vrr::Auto,
                     "fullscreen" => Vrr::Fullscreen,
                     "off" => Vrr::Off,
-                    _ => return Err(format!("vrr {s:?}: \"fullscreen\" or \"off\"")),
+                    _ => return Err(format!("vrr {s:?}: \"auto\", \"fullscreen\" or \"off\"")),
                 }
             }
             ("mouse", toml::Value::Table(t)) => {
@@ -331,8 +337,12 @@ mod tests {
         let plain = parse_seat("").unwrap();
         assert_eq!(
             (plain.vrr, plain.mouse, plain.touchpad),
-            (Vrr::Fullscreen, Pointer::MOUSE, Pointer::TOUCHPAD)
+            (Vrr::Auto, Pointer::MOUSE, Pointer::TOUCHPAD)
         );
+        for (text, vrr) in [("auto", Vrr::Auto), ("fullscreen", Vrr::Fullscreen)] {
+            let seat = parse_seat(&format!("vrr = {text:?}")).unwrap();
+            assert_eq!(seat.vrr, vrr);
+        }
         // Typos, wrong types and values out of range are errors that say
         // where.
         for bad in [
