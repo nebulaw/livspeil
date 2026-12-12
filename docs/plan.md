@@ -513,6 +513,8 @@ The `CLA` workflow stayed on.
 2. When is the screen-reader pass (Orca, VoiceOver)? Accessibility is built and has never been heard (F11.1).
 3. During size animations, stretch an app's picture to the animated size (as Hyprland does) or keep it at its own size with an empty strip until the app redraws (now)? (F6.1)
 
+4. Where do Dream Mode and the room tools (`validate`, `fmt`, `cook`, `diff`, `assets`, `run`) live in the command layout (D98)? The owner wants them out of the daily `livspeil` command; a better layout is still to be found.
+
 Round 15's first question (what the Floor must do before it can replace Hyprland, D68) is answered by Track F.
 
 Deferred by D66: the design critique (board, U01 to U15), the dark surface ramp, and the missing cross, trash, plus and lock icons.
