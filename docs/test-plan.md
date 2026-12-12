@@ -538,13 +538,14 @@ text console.
 | T69 | Variable refresh (`session_host::refresh`): a 60 fps game, a 24 fps video, a slideshow, a short scroll and another after a pause, a 200 ms hitch then idling, redraws of something else, another window or none, `fullscreen` and `off`; a window that says game or video, says photo while drawing steadily, starts saying game mid-run | On after a second of steady frames and from then; on; never, no deadline; never (the run starts again); on through the hitch, off exactly at the idle deadline; never; off at once; on while covered and off, never; on with the first frame, off when idle, on again with the next; never; on at its next frame and kept |
 | T57 | (owner) On the seat: open and close the launcher, move and raise windows, type in Alacritty, leave to another console and come back | Nothing left behind anywhere (no trails, stale corners, half-drawn windows or shadows); after coming back the whole screen is right |
 
-T70 to T73 are the presentation probes of F2 (`crates/livspeil-live/tests/presentation.rs`,
+T70 to T77 are the presentation and input probes of F2 and F5 (`crates/livspeil-live/tests/presentation.rs`,
 `--ignored`): Live's real session host, Floor and XWayland on a headless
 screen (`session_host::Output::Headless`: GBM buffers on the render node,
 flips completed by a 60 Hz timer, a cursor plane, no input, nothing
-published outside the process), with mpv fullscreen playing a generated
-60 fps video of 300 frames. Each skips (said) without a GPU, XWayland or
-mpv.
+published outside the process; pointer input from a script, as the seat
+sends it). T70 to T73 play a generated 60 fps video of 300 frames in mpv
+fullscreen; T75 to T77 run an X11 client that is the test binary itself.
+Each skips (said) without a GPU, XWayland or its app.
 
 | Id  | Case | Expected |
 | --- | --- | --- |
@@ -552,6 +553,10 @@ mpv.
 | T71 | The same with Vulkan on X11 (A40) | As T70 |
 | T72 | The same with Vulkan on Wayland | As T70. Fails on A44 until mpv draws on Livspeil's Wayland |
 | T73 | T71's video once mpv's buffer is shown as it is (A38, F2.4) | Live composes no frame of its own between mpv's first and last buffer shown directly |
+| T75 | Five wheel clicks down over a fullscreen X11 window (A47) | Five core presses of button 5 |
+| T76 | The same read through XInput 2, as Chromium and Electron apps read it (A47) | Five motions of the scroll valuator, one per click |
+| T77 | Sixteen eighths of a click (a high-resolution wheel) over an X11 window of 800 by 600 (A47) | The scroll valuator moves an eighth each time; two clicks' presses |
+| T74 | feh fullscreen through 12 images of the screen's size, 0.4 s each, no input (A38) | Each image reaches the screen as one flip of feh's buffer, with no frame of Live's between two images. Before the fix: a frame of Live's after every image |
 
 Not automated: the seat, the modeset, flips and vblanks themselves
 (`SessionOutput` needs the screen), pause and resume by a VT switch.
