@@ -12,8 +12,9 @@
 //! only the driver is replaced: a commit in flight completes at the next
 //! tick of a timer running at the mode's refresh, and that tick is the
 //! vblank. Each vblank is recorded ([`HeadlessRecord`]) for the test to
-//! read. There is no DRM master, no modeset, no input and no cursor
-//! image; nothing is published outside the process. After
+//! read. There is no DRM master, no modeset, no devices (pointer input
+//! comes from [`HeadlessOptions::input`]) and no cursor image; nothing is
+//! published outside the process. After
 //! [`HeadlessOptions::run_for`] the screen says [`FromSession::Stopped`]
 //! and stops, which ends the session host's loop.
 
@@ -30,8 +31,8 @@ use smithay::reexports::calloop::{self, EventLoop, LoopSignal};
 
 use super::backend::{SessionError, SessionOutput, SessionSender};
 use super::{
-    Candidate, DmabufPlane, FORMATS, Flips, Frame, FromSession, MOD_INVALID, Screen, Step,
-    ToSession, choose_layouts,
+    Candidate, DmabufPlane, FORMATS, Flips, Frame, FromSession, MOD_INVALID, PointerInput, Screen,
+    Step, ToSession, choose_layouts,
 };
 
 /// The most vblanks a [`HeadlessRecord`] keeps; later ones are counted
@@ -57,6 +58,9 @@ pub struct HeadlessOptions {
     pub render_node: Option<PathBuf>,
     /// Where each vblank is recorded.
     pub record: HeadlessRecord,
+    /// Pointer input to send, each at its time after the start, as the
+    /// seat sends what libinput reads (the screen has no devices).
+    pub input: Vec<(Duration, PointerInput)>,
 }
 
 impl Default for HeadlessOptions {
@@ -68,6 +72,7 @@ impl Default for HeadlessOptions {
             run_for: Duration::from_secs(5),
             render_node: None,
             record: HeadlessRecord::default(),
+            input: Vec::new(),
         }
     }
 }
@@ -224,6 +229,7 @@ fn run(
     let handle = event_loop.handle();
     let interval = Duration::from_nanos(1_000_000_000_000 / u64::from(options.refresh_mhz));
     let run_for = options.run_for;
+    let input = options.input.clone();
     let mut state = Headless {
         options,
         render_node,
@@ -259,7 +265,18 @@ fn run(
             })
             .is_ok(),
     ];
-    if sources.contains(&false) {
+    let inputs = input.into_iter().all(|(at, event)| {
+        handle
+            .insert_source(
+                Timer::from_duration(at),
+                move |_, (), state: &mut Headless| {
+                    state.outbox.send(FromSession::Pointer(event));
+                    TimeoutAction::Drop
+                },
+            )
+            .is_ok()
+    });
+    if sources.contains(&false) || !inputs {
         state.outbox.send(FromSession::Stopped(
             "headless screen: its event sources failed".into(),
         ));

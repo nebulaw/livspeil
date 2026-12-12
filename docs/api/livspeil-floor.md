@@ -1609,6 +1609,8 @@ pub struct HeadlessOptions {
     pub render_node: Option<PathBuf>,
     /// Where each vblank is recorded.
     pub record: HeadlessRecord,
+    /// Pointer input to send, each at its time after the start, as the seat sends what libinput reads (the screen has no devices).
+    pub input: Vec<(Duration, PointerInput)>,
 }
 // impl Default
 

@@ -34,7 +34,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use livspeil_desk::Rect;
-use livspeil_floor::session::{Frame, HeadlessOptions, HeadlessRecord};
+use livspeil_floor::session::{Frame, HeadlessOptions, HeadlessRecord, PointerInput, Vblank};
 use livspeil_live::seat::SeatOptions;
 use livspeil_live::session_host::{Output, run};
 use livspeil_live::{HostMode, Live, mount_for_mode};
@@ -135,30 +135,16 @@ fn read_played(out: &Path) -> Option<Played> {
     Some(played)
 }
 
-/// Run the session host on a headless screen with mpv through `context`.
-fn session(context: &str, api: &str) -> Option<Session> {
-    if !installed("mpv") {
-        eprintln!("SKIPPING: mpv is not installed");
-        return None;
-    }
-    if context.starts_with("x11") && !installed("Xwayland") {
-        eprintln!("SKIPPING: XWayland is not installed");
-        return None;
-    }
+/// Run Live's session host on a headless 60 Hz screen with `command` as
+/// its only app and `input` sent at its times, until the screen's time
+/// runs out: every vblank, or `None` (said) without a GPU.
+fn host(command: &str, input: Vec<(Duration, PointerInput)>) -> Option<Vec<Vblank>> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     // The Floor's and Live's logs, with RUST_LOG (off by default).
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
         .try_init();
-    let dir = tempfile::tempdir().expect("temporary directory");
-    let home: PathBuf = dir.path().join("home");
-    std::fs::create_dir_all(&home).expect("home");
-    let script = dir.path().join("probe.lua");
-    std::fs::write(&script, SCRIPT).expect("script");
-    let out = dir.path().join("played");
-    let command = mpv(context, api, &home, &script, &out);
-
     let mut app = App::new();
     let renderer = PaintRenderer::for_theme(PaintBridge::new(FontSystem::new()), app.theme());
     renderer.install_measurer(&mut app);
@@ -175,13 +161,14 @@ fn session(context: &str, api: &str) -> Option<Session> {
         run_for: RUN_FOR,
         render_node: None,
         record: record.clone(),
+        input,
     };
     let ended = run(
         app,
         renderer,
         size,
         mounted,
-        &[command],
+        &[command.to_owned()],
         SeatOptions::default(),
         Output::Headless(options),
     );
@@ -193,16 +180,36 @@ fn session(context: &str, api: &str) -> Option<Session> {
         }
         other => panic!("the session ended otherwise: {other:?}"),
     }
-    let vblanks = record.vblanks();
-    let is_direct =
-        |v: &&livspeil_floor::session::Vblank| matches!(v.flipped, Some(Frame::Client(_)));
+    Some(record.vblanks())
+}
+
+/// Run the session host on a headless screen with mpv through `context`.
+fn session(context: &str, api: &str) -> Option<Session> {
+    if !installed("mpv") {
+        eprintln!("SKIPPING: mpv is not installed");
+        return None;
+    }
+    if context.starts_with("x11") && !installed("Xwayland") {
+        eprintln!("SKIPPING: XWayland is not installed");
+        return None;
+    }
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let home: PathBuf = dir.path().join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    let script = dir.path().join("probe.lua");
+    std::fs::write(&script, SCRIPT).expect("script");
+    let out = dir.path().join("played");
+    let command = mpv(context, api, &home, &script, &out);
+
+    let vblanks = host(&command, Vec::new())?;
+    let is_direct = |v: &&Vblank| matches!(v.flipped, Some(Frame::Client(_)));
     let first = vblanks.iter().position(|v| is_direct(&v));
     let last = vblanks.iter().rposition(|v| is_direct(&v));
     let playing = match (first, last) {
         (Some(first), Some(last)) => &vblanks[first..=last],
         _ => &[][..],
     };
-    let composed_of = |vblanks: &[livspeil_floor::session::Vblank]| {
+    let composed_of = |vblanks: &[Vblank]| {
         vblanks
             .iter()
             .filter(|v| matches!(v.flipped, Some(Frame::Buffer(_))))
@@ -308,5 +315,345 @@ fn t73_a_covering_app_stays_on_direct_scanout() {
             session.composed_while_direct,
             session.direct
         );
+    }
+}
+
+/// Images for feh: `count` PPM files of the screen's size, each split in
+/// two colours of its own, so a torn or mixed frame would show.
+fn images(dir: &Path, count: u8) -> Vec<PathBuf> {
+    let (w, h) = SIZE;
+    (0..count)
+        .map(|i| {
+            let top = [i.wrapping_mul(40), 255 - i.wrapping_mul(20), 80];
+            let bottom = [255 - i.wrapping_mul(30), 60, i.wrapping_mul(25)];
+            let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
+            for y in 0..h {
+                let colour = if y < h / 2 { top } else { bottom };
+                for _ in 0..w {
+                    ppm.extend_from_slice(&colour);
+                }
+            }
+            let path = dir.join(format!("{i:02}.ppm"));
+            std::fs::write(&path, ppm).expect("image");
+            path
+        })
+        .collect()
+}
+
+/// What the screen flipped, vblank by vblank, run-length coded: `D3x2`
+/// is two vblanks flipping mpv's or feh's buffer 3, `Cx4` four of
+/// Live's composed frames, `.x9` nine vblanks flipping nothing.
+fn flips(vblanks: &[Vblank]) -> String {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for v in vblanks {
+        let mark = match v.flipped {
+            Some(Frame::Client(id)) => format!("D{id}"),
+            Some(Frame::Buffer(_)) => "C".to_owned(),
+            None => ".".to_owned(),
+        };
+        match out.last_mut() {
+            Some((last, n)) if *last == mark => *n += 1,
+            _ => out.push((mark, 1)),
+        }
+    }
+    out.iter()
+        .map(|(m, n)| format!("{m}x{n}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// T74 (A38): feh in fullscreen cycling through 12 images, as the
+/// owner's slideshow does: each image reaches the screen as the app's
+/// own buffer, with no frame of Live's between two images.
+#[test]
+#[ignore = "a probe: needs a GPU, XWayland and feh"]
+fn t74_feh_fullscreen_slideshow_switches_cleanly() {
+    if !installed("feh") || !installed("Xwayland") {
+        eprintln!("SKIPPING: feh or XWayland is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    let list: Vec<String> = images(dir.path(), 12)
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    let command = format!(
+        "env HOME={home} XDG_CONFIG_HOME={home} feh --fullscreen --hide-pointer \
+         --no-menus --slideshow-delay 0.4 --on-last-slide quit {images}",
+        home = home.display(),
+        images = list.join(" "),
+    );
+    let Some(vblanks) = host(&command, Vec::new()) else {
+        return;
+    };
+    let first = vblanks
+        .iter()
+        .position(|v| matches!(v.flipped, Some(Frame::Client(_))));
+    let last = vblanks
+        .iter()
+        .rposition(|v| matches!(v.flipped, Some(Frame::Client(_))));
+    let shown = match (first, last) {
+        (Some(first), Some(last)) => &vblanks[first..=last],
+        _ => &[][..],
+    };
+    let trimmed: Vec<Vblank> = shown
+        .iter()
+        .copied()
+        .filter(|v| v.flipped.is_some())
+        .collect();
+    eprintln!(
+        "feh: {} vblanks; flips while feh was shown: {}",
+        vblanks.len(),
+        flips(&trimmed)
+    );
+    eprintln!(
+        "feh: all flips: {}",
+        flips(
+            &vblanks
+                .iter()
+                .copied()
+                .filter(|v| v.flipped.is_some())
+                .collect::<Vec<_>>()
+        )
+    );
+    assert!(!shown.is_empty(), "no buffer of feh's was shown as it is");
+    let composed = shown
+        .iter()
+        .filter(|v| matches!(v.flipped, Some(Frame::Buffer(_))))
+        .count();
+    assert_eq!(
+        composed, 0,
+        "Live composed {composed} frames between feh's images"
+    );
+}
+
+/// T75's X11 client, run by T75 as the session's app (it does nothing
+/// when run by itself): a fullscreen window on the Floor's XWayland that
+/// appends `4` or `5` to `LIVSPEIL_PROBE_OUT` for each core wheel press.
+#[test]
+#[ignore = "T75's X11 client: run by T75"]
+fn t75_x11_wheel_client() {
+    use std::io::Write as _;
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::Event;
+    use x11rb::protocol::xproto::{
+        AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, PropMode, WindowClass,
+    };
+    use x11rb::wrapper::ConnectionExt as _;
+
+    let Some(out) = std::env::var_os("LIVSPEIL_PROBE_OUT") else {
+        return;
+    };
+    let windowed = std::env::var_os("LIVSPEIL_PROBE_WINDOWED").is_some();
+    let (w, h) = if windowed { (800, 600) } else { SIZE };
+    let (conn, screen) = x11rb::connect(None).expect("the Floor's XWayland");
+    let root = &conn.setup().roots[screen];
+    let window = conn.generate_id().expect("an id");
+    conn.create_window(
+        x11rb::COPY_DEPTH_FROM_PARENT,
+        window,
+        root.root,
+        0,
+        0,
+        u16::try_from(w).unwrap_or(u16::MAX),
+        u16::try_from(h).unwrap_or(u16::MAX),
+        0,
+        WindowClass::INPUT_OUTPUT,
+        0,
+        &CreateWindowAux::new()
+            .background_pixel(root.white_pixel)
+            .event_mask(EventMask::BUTTON_PRESS | EventMask::EXPOSURE),
+    )
+    .expect("a window");
+    let atom = |name: &str| {
+        conn.intern_atom(false, name.as_bytes())
+            .expect("intern")
+            .reply()
+            .expect("an atom")
+            .atom
+    };
+    let (state, fullscreen) = (atom("_NET_WM_STATE"), atom("_NET_WM_STATE_FULLSCREEN"));
+    if !windowed {
+        conn.change_property32(
+            PropMode::REPLACE,
+            window,
+            state,
+            AtomEnum::ATOM,
+            &[fullscreen],
+        )
+        .expect("fullscreen");
+    }
+    let xi2 = std::env::var_os("LIVSPEIL_PROBE_XI2").is_some();
+    if xi2 {
+        use x11rb::protocol::xinput::{self, ConnectionExt as _};
+        conn.xinput_xi_query_version(2, 2)
+            .expect("XInput")
+            .reply()
+            .expect("XInput 2.2");
+        conn.xinput_xi_select_events(
+            window,
+            &[xinput::EventMask {
+                deviceid: xinput::Device::ALL_MASTER.into(),
+                mask: vec![xinput::XIEventMask::MOTION | xinput::XIEventMask::BUTTON_PRESS],
+            }],
+        )
+        .expect("XI2 events");
+    }
+    conn.map_window(window).expect("map");
+    conn.flush().expect("flush");
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(out)
+        .expect("the probe's file");
+    loop {
+        match conn.wait_for_event() {
+            Ok(Event::ButtonPress(press)) => {
+                let _ = writeln!(file, "{}", press.detail);
+            }
+            Ok(Event::XinputButtonPress(press)) => {
+                let emulated = u32::from(press.flags)
+                    & u32::from(x11rb::protocol::xinput::PointerEventFlags::POINTER_EMULATED)
+                    != 0;
+                let _ = writeln!(file, "xi2-button {} emulated={emulated}", press.detail);
+            }
+            Ok(Event::XinputMotion(motion)) => {
+                // Valuators past x and y (0 and 1) are the scroll axes.
+                let set: Vec<u32> = (0..32 * motion.valuator_mask.len() as u32)
+                    .filter(|bit| {
+                        motion.valuator_mask[(bit / 32) as usize] & (1 << (bit % 32)) != 0
+                    })
+                    .collect();
+                let scroll: Vec<String> = set
+                    .iter()
+                    .zip(&motion.axisvalues)
+                    .filter(|(bit, _)| **bit >= 2)
+                    .map(|(bit, v)| {
+                        format!(
+                            "{bit}:{}",
+                            f64::from(v.integral) + f64::from(v.frac) / 4_294_967_296.0
+                        )
+                    })
+                    .collect();
+                if !scroll.is_empty() {
+                    let _ = writeln!(file, "xi2-scroll {}", scroll.join(" "));
+                }
+            }
+            Ok(_) => {}
+            Err(_) => return,
+        }
+    }
+}
+
+/// A wheel turned down `v120` 120ths of a click (120 for a whole click,
+/// 15 for a high-resolution wheel's eighth) as the seat reads it.
+fn wheel_down(at: Duration, v120: i32) -> (Duration, PointerInput) {
+    (
+        at,
+        PointerInput::Axis {
+            x: 0.0,
+            y: 15.0 * f64::from(v120) / 120.0,
+            steps: Some((0, v120)),
+            time: at,
+        },
+    )
+}
+
+/// T75 (A47): an X11 app in fullscreen under the pointer gets the
+/// mouse wheel: five clicks down are five presses of button 5.
+#[test]
+#[ignore = "a probe: needs a GPU and XWayland"]
+fn t75_the_wheel_reaches_an_x11_app() {
+    if !installed("Xwayland") {
+        eprintln!("SKIPPING: XWayland is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let out = dir.path().join("wheel");
+    let exe = std::env::current_exe().expect("the test binary");
+    let command = format!(
+        "env LIVSPEIL_PROBE_OUT={out} {exe} --exact t75_x11_wheel_client --ignored --nocapture",
+        out = out.display(),
+        exe = exe.display(),
+    );
+    let mut input = vec![(
+        Duration::from_secs(5),
+        PointerInput::Absolute {
+            x: 0.5,
+            y: 0.5,
+            time: Duration::from_secs(5),
+        },
+    )];
+    input.extend((0..5).map(|i| wheel_down(Duration::from_millis(6000 + 200 * i), 120)));
+    if host(&command, input).is_none() {
+        return;
+    }
+    let presses = std::fs::read_to_string(&out).unwrap_or_default();
+    let presses: Vec<&str> = presses.lines().collect();
+    eprintln!("x11 wheel: presses {presses:?}");
+    assert_eq!(
+        presses.iter().filter(|b| **b == "5").count(),
+        5,
+        "five clicks down, presses {presses:?}"
+    );
+}
+
+/// The XI2 client's events after `clicks` turns down of `v120` each,
+/// in a fullscreen window or a window of 800 by 600.
+fn xi2_wheel(fullscreen: bool, clicks: u64, v120: i32) -> Option<Vec<String>> {
+    if !installed("Xwayland") {
+        eprintln!("SKIPPING: XWayland is not installed");
+        return None;
+    }
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let out = dir.path().join("wheel");
+    let exe = std::env::current_exe().expect("the test binary");
+    let command = format!(
+        "env LIVSPEIL_PROBE_XI2=1 {window}LIVSPEIL_PROBE_OUT={out} {exe} --exact t75_x11_wheel_client --ignored --nocapture",
+        window = if fullscreen {
+            ""
+        } else {
+            "LIVSPEIL_PROBE_WINDOWED=1 "
+        },
+        out = out.display(),
+        exe = exe.display(),
+    );
+    let mut input = vec![(
+        Duration::from_secs(5),
+        PointerInput::Absolute {
+            x: 0.5,
+            y: 0.5,
+            time: Duration::from_secs(5),
+        },
+    )];
+    input.extend((0..clicks).map(|i| wheel_down(Duration::from_millis(6000 + 100 * i), v120)));
+    host(&command, input)?;
+    let lines = std::fs::read_to_string(&out).unwrap_or_default();
+    let lines: Vec<String> = lines.lines().map(str::to_owned).collect();
+    eprintln!("xi2 wheel (fullscreen {fullscreen}, {clicks} x {v120}/120): {lines:?}");
+    Some(lines)
+}
+
+/// T76 (A47): the same as T75 through XInput 2, as Chromium and Electron
+/// apps (Spotify) read the wheel: each click moves a scroll valuator.
+#[test]
+#[ignore = "a probe: needs a GPU and XWayland"]
+fn t76_the_wheel_reaches_an_xi2_app() {
+    if let Some(lines) = xi2_wheel(true, 5, 120) {
+        let scrolls = lines.iter().filter(|l| l.starts_with("xi2-scroll")).count();
+        assert_eq!(scrolls, 5, "five clicks down, events {lines:?}");
+    }
+}
+
+/// T77 (A47): a high-resolution wheel (eighths of a click) over an X11
+/// window that is not fullscreen: sixteen eighths scroll two clicks.
+#[test]
+#[ignore = "a probe: needs a GPU and XWayland"]
+fn t77_a_high_resolution_wheel_reaches_an_xi2_window() {
+    if let Some(lines) = xi2_wheel(false, 16, 15) {
+        let scrolls = lines.iter().filter(|l| l.starts_with("xi2-scroll")).count();
+        assert!(scrolls >= 2, "two clicks in eighths, events {lines:?}");
     }
 }
