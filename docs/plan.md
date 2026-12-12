@@ -305,8 +305,15 @@ the right place.
 - F7.3 Live restarting keeps the session's apps (Later).
 - F7.4 Lock screen; starting from a login manager; log out and power off
   (Later; today Live starts from a text console).
+- F7.5 The shell failing never takes the desktop down (D97): the
+  compositor core keeps every app on screen with its default behaviour and
+  restarts the shell, as macOS relaunches the Dock. Check: a test that
+  kills the shell process while apps draw; seat: the same. Today the core
+  and the shell are one process, and any failure in Live ends the session
+  and every app's connection.
 - Today: start from a console, console switching, the way back
-  (Super+Shift+Q) accepted. Open: S01, T07, R04.
+  (Super+Shift+Q) accepted. Open: S01, T07, R04, F7.5 (its architecture
+  review comes right after F2).
 
 **F8 System services.** Audio (PipeWire: volume, devices, per app),
 network, power and battery, Bluetooth, notifications, removable drives and
@@ -386,6 +393,8 @@ Now:
    slices. A40 and A38 are its first seat checks.
 2. F12.1, the frame trace, designed with F2, so every later problem is
    shown with evidence.
+3. F7.5, the compositor core and the shell process (D97): its
+   architecture review, on the core F2 builds.
 
 Next, for daily use: the open rows of F6, F5 and F7, then F1, F9 (A39) and
 F10 (R20).
@@ -401,6 +410,11 @@ is The Room, the ISO, the installer and the store.
 ## Architecture as built
 
 Who owns what (the `livspeil:plan` skill's ownership rule follows it):
+
+Direction (D97): a compositor core (the Floor, the seat, presentation and
+default window behaviour) and one shell process (Live's UI) that can fail
+and be restarted without the apps noticing. Today both run in Live's
+process (F7.5).
 
 - **Kernel** (headless, macOS and Linux, GPL except the MPL-2.0
   `livspeil-node-api`): the graph, parameters, documents, commands, core
