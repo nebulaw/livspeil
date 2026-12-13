@@ -885,9 +885,14 @@ impl Output {
             return;
         }
         if !self.clients.iter().any(|(c, _)| *c == id) {
+            // Its layout, for the seat's evidence (A48).
+            let (format, modifier, stride) = (plane.format, plane.modifier, plane.stride);
             match self.client_framebuffer(plane, size) {
                 Ok(fb) => {
                     tracing::info!(
+                        format = format!("{format:#010x}"),
+                        modifier = format!("{modifier:#018x}"),
+                        stride,
                         "direct scanout: client buffer {id} ({size:?}) goes to the screen as it is"
                     );
                     self.clients.push((id, fb));

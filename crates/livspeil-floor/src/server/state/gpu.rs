@@ -437,6 +437,7 @@ impl ServerState {
             old: Vec::new(),
             imports: 0,
             any: false,
+            users: HashSet::new(),
             due: false,
             opened: Instant::now(),
             timer: false,
