@@ -418,8 +418,8 @@ Now, in this order (owner, 2026-12-14):
 1. A39 slice 2 (F9.1): the configuration reference page and its test.
    Done, seat-verified (December 14).
 2. A48 (P0): Spotify and feh fullscreen showing other apps' content.
-   Built (December 14, D105): composed unless a game or a video, as
-   Hyprland does; the seat check is open, the driver-side cause is A50.
+   Done, seat-verified (December 14, D105): composed unless a game or a
+   video, as Hyprland does; the driver-side cause is A50.
    Finding 9 of F2 stays with slice 3.
 3. F2 slice 3 (the presenter), then its seat checks; slices 4 to 6, the
    last being the frame trace (F12.1).
