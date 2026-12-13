@@ -290,6 +290,14 @@ impl ServerState {
         };
         if !gone.is_empty()
             && let Some(syncobj) = self.syncobj.as_mut()
+        {
+            let handle = self.dh.backend_handle();
+            syncobj
+                .users
+                .retain(|id| handle.get_client_data(id.clone()).is_ok());
+        }
+        if !gone.is_empty()
+            && let Some(syncobj) = self.syncobj.as_mut()
             && syncobj.any
         {
             // Its timelines' handles go with the file they are on.

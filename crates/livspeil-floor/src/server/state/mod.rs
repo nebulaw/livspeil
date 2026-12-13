@@ -262,6 +262,9 @@ struct Syncobj {
     /// Timelines imported since the last opening, and since the start.
     imports: u64,
     any: bool,
+    /// The clients that imported a timeline, logged once each; the dead
+    /// ones go when any client does.
+    users: HashSet<ClientId>,
     /// It is to be opened again.
     due: bool,
     /// When it was last opened.

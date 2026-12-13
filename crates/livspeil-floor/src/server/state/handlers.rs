@@ -235,6 +235,19 @@ impl Dispatch<WpLinuxDrmSyncobjManagerV1, ()> for ServerState {
             wp_linux_drm_syncobj_manager_v1::Request::ImportTimeline { .. }
         ) && let Some(syncobj) = state.syncobj.as_mut()
         {
+            // Which clients use explicit sync (the seat's evidence for
+            // A48): the first import of each, by its process.
+            if syncobj.users.insert(client.id()) {
+                // XWayland's socket pair reports the Floor's process.
+                let xwayland = client
+                    .get_data::<smithay::xwayland::XWaylandClientData>()
+                    .is_some();
+                tracing::info!(
+                    xwayland,
+                    pid = client.get_credentials(dh).map(|c| c.pid).unwrap_or(0),
+                    "floor server: a client uses explicit sync"
+                );
+            }
             syncobj.imports += 1;
             syncobj.any = true;
             if syncobj.imports >= REOPEN_IMPORTS {
