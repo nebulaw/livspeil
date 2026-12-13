@@ -214,7 +214,7 @@ The platform side lives in the host, not in these crates:
    notifications, and `transform` on nodes for animated or canvas-zoomed
    content. Reduce motion, reduce transparency, high contrast and text
    scale are already in the theme and motion configuration
-   ([ui-config.md](ui-config.md)).
+   ([configuration.md](configuration.md)).
 
 ## Linux AT-SPI dependency stack
 On Linux the AccessKit adapter (`accesskit_unix`) talks AT-SPI over D-Bus through

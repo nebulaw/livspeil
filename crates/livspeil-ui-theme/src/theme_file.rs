@@ -143,7 +143,10 @@ impl Theme {
                     "e3" => 2,
                     "e4" => 3,
                     other => {
-                        return Err(err(span, format!("unknown elevation `{other}` (e1..e4)")));
+                        return Err(err(
+                            span,
+                            format!("unknown elevation `{other}` (known: e1, e2, e3, e4)"),
+                        ));
                     }
                 };
                 let s = shadow(layers, &err)?;

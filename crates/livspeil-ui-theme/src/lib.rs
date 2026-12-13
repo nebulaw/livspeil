@@ -29,7 +29,7 @@
 //!   `motion.toml` ([`MotionConfig::parse`]) and `theme.toml`
 //!   ([`Theme::parse`]), merged over the defaults. [`ConfigWatcher`] polls
 //!   them (and any file an app adds, [`ConfigKind::Raw`]) and yields typed
-//!   [`ConfigEvent`]s for hot reload. Formats: `docs/ui-config.md`.
+//!   [`ConfigEvent`]s for hot reload. Formats: `docs/configuration.md`.
 //!
 //! # Rules it keeps
 //!

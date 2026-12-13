@@ -34,7 +34,7 @@ Tab to move focus, and use the arrow keys on the slider. When nothing moves, the
 process uses no CPU and draws no frames.
 
 If `~/.config/livspeil/ui/` exists, `theme.toml`, `motion.toml` and
-`keymap.toml` in it are hot-reloaded (see `docs/ui-config.md`).
+`keymap.toml` in it are hot-reloaded (see `docs/configuration.md`).
 
 To build without running (CI, headless machines):
 
