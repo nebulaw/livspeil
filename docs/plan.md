@@ -347,7 +347,7 @@ it changes; a mistake is shown and the last good settings are kept.
 - Today: every file applies on save in every host, on the seat too
   (D100; A39, T80): before, the seat watched none of them. The reference
   is `docs/configuration.md`, kept true by `tests/configuration_page.rs`.
-  Open: the seat check.
+  Seat-verified (December 14).
 
 **F10 Updates and releases.** Updates as on macOS: offered, confirmed,
 atomic, reversible.
@@ -416,9 +416,11 @@ are written when it starts, the same way as the Foundation's.
 
 Now, in this order (owner, 2026-12-14):
 1. A39 slice 2 (F9.1): the configuration reference page and its test.
-   Built (December 14).
-2. A48 (P0): Spotify fullscreen showing other apps' content. Its first lead
-   is finding 9 of F2, which slice 3 fixes.
+   Done, seat-verified (December 14).
+2. A48 (P0): Spotify and feh fullscreen showing other apps' content. Not
+   variable refresh (seat, December 14); its lead is the Floor releasing
+   per commit where Hyprland releases per buffer (board A48). Finding 9
+   of F2 stays with slice 3.
 3. F2 slice 3 (the presenter), then its seat checks; slices 4 to 6, the
    last being the frame trace (F12.1).
 
