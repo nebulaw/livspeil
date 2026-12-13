@@ -139,7 +139,28 @@ fn read_played(out: &Path) -> Option<Played> {
 /// its only app and `input` sent at its times, until the screen's time
 /// runs out: every vblank, or `None` (said) without a GPU.
 fn host(command: &str, input: Vec<(Duration, PointerInput)>) -> Option<Vec<Vblank>> {
-    host_with(command, input, Settings::default())
+    host_seat(command, input, "scanout = \"on\"\n")
+}
+
+/// [`host`] with `seat` as its `seat.toml`. The probes test the path of a
+/// buffer shown as it is, so [`host`] turns it on for every app; the
+/// default (`auto`, D105) is for games and videos only.
+fn host_seat(
+    command: &str,
+    input: Vec<(Duration, PointerInput)>,
+    seat: &str,
+) -> Option<Vec<Vblank>> {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let file = dir.path().join("seat.toml");
+    std::fs::write(&file, seat).expect("seat.toml");
+    let settings = Settings {
+        files: ConfigFiles {
+            seat: Some(file),
+            ..ConfigFiles::default()
+        },
+        scale: None,
+    };
+    host_with(command, input, settings)
 }
 
 /// [`host`] with `settings`: by default no settings file is watched, so a
@@ -450,6 +471,46 @@ fn t74_feh_fullscreen_slideshow_switches_cleanly() {
     );
 }
 
+/// T81 (A48, D105): by default an app that is the whole screen and says
+/// it is neither a game nor a video is composed: feh's fullscreen
+/// slideshow on XWayland never has a buffer shown as it is.
+#[test]
+#[ignore = "a probe: needs a GPU, XWayland and feh"]
+fn t81_by_default_a_fullscreen_app_that_is_no_game_is_composed() {
+    if !installed("feh") || !installed("Xwayland") {
+        eprintln!("SKIPPING: feh or XWayland is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    let list: Vec<String> = images(dir.path(), 6)
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    let command = format!(
+        "env HOME={home} XDG_CONFIG_HOME={home} feh --fullscreen --hide-pointer \
+         --no-menus --slideshow-delay 0.4 --on-last-slide quit {images}",
+        home = home.display(),
+        images = list.join(" "),
+    );
+    // An empty `seat.toml`: the defaults.
+    let Some(vblanks) = host_seat(&command, Vec::new(), "") else {
+        return;
+    };
+    let direct = vblanks
+        .iter()
+        .filter(|v| matches!(v.flipped, Some(Frame::Client(_))))
+        .count();
+    let composed = vblanks
+        .iter()
+        .filter(|v| matches!(v.flipped, Some(Frame::Buffer(_))))
+        .count();
+    eprintln!("feh by default: {direct} direct flips, {composed} composed");
+    assert_eq!(direct, 0, "feh's buffers were shown as they are");
+    assert!(composed > 10, "feh's slideshow was not composed");
+}
+
 /// T75's X11 client, run by T75 as the session's app (it does nothing
 /// when run by itself): a fullscreen window on the Floor's XWayland that
 /// appends `4` or `5` to `LIVSPEIL_PROBE_OUT` for each core wheel press.
@@ -673,7 +734,7 @@ fn t80_seat_toml_applies_while_the_session_runs() {
     std::fs::create_dir_all(&home).expect("home");
     let image = images(dir.path(), 1).remove(0);
     let seat = dir.path().join("seat.toml");
-    std::fs::write(&seat, "vrr = \"off\"\n").expect("seat.toml");
+    std::fs::write(&seat, "vrr = \"off\"\nscanout = \"on\"\n").expect("seat.toml");
     let settings = Settings {
         files: ConfigFiles {
             seat: Some(seat.clone()),
@@ -683,7 +744,7 @@ fn t80_seat_toml_applies_while_the_session_runs() {
     };
     let edits = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(6));
-        std::fs::write(&seat, "vrr = \"fullscreen\"\n").expect("seat.toml");
+        std::fs::write(&seat, "vrr = \"fullscreen\"\nscanout = \"on\"\n").expect("seat.toml");
         std::thread::sleep(Duration::from_secs(4));
         std::fs::write(&seat, "vrr = \"sometimes\"\n").expect("seat.toml");
     });

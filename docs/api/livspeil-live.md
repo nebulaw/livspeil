@@ -1109,6 +1109,21 @@ pub enum Vrr {
     Off,
 }
 
+/// When an app that is the whole screen is shown as it is (direct scanout), with nothing composed (D105).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scanout {
+    /// For a game or a video (its content type says so); anything else is composed.
+    Auto,
+    /// For any app.
+    On,
+    /// Never: always composed.
+    Off,
+}
+impl Scanout {
+    /// Whether a covering app of content type `kind` may be shown as it is.
+    pub fn allows(self, kind: ContentKind) -> bool;
+}
+
 /// What `seat.toml` and the command line set.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SeatOptions {
@@ -1116,6 +1131,8 @@ pub struct SeatOptions {
     pub scale: Option<f32>,
     /// Variable refresh rate.
     pub vrr: Vrr,
+    /// Direct scanout.
+    pub scanout: Scanout,
     /// Mice and every pointing device but touchpads.
     pub mouse: Pointer,
     /// Touchpads.
@@ -1131,7 +1148,7 @@ impl SeatOptions {
 pub fn parse_scale(value: &str) -> Result<Option<f32>, String>;
 
 /// The keys `seat.toml` takes at its top: nothing else is accepted.
-pub const KEYS: &[&str] = &["scale", "vrr", "mouse", "touchpad"];
+pub const KEYS: &[&str] = &["scale", "vrr", "scanout", "mouse", "touchpad"];
 
 /// The keys of `[mouse]`.
 pub const MOUSE_KEYS: &[&str] = _;

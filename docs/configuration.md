@@ -68,6 +68,7 @@ On the seat only (`livspeil-live --session`); other hosts have no seat.
 ```toml
 scale = 1.5              # or "auto"
 vrr = "auto"             # or "fullscreen", or "off"
+scanout = "auto"         # or "on", or "off"
 
 [mouse]                  # mice, trackballs, trackpoints
 natural_scroll = false
@@ -83,6 +84,7 @@ tap_to_click = true
 |---|---|---|---|
 | `scale` | `"auto"` or a number, 0.5 to 4 | `"auto"` | Physical pixels per logical one. Automatic: the monitor's pixels per inch over 110, to the nearest quarter, from 1 to 3 (1 when the monitor says no size). Changing it lays the desktop out again at once. |
 | `vrr` | `"auto"`, `"fullscreen"` or `"off"` | `"auto"` | Variable refresh: `auto` while an app that is the whole screen draws steadily (a game, a video); `fullscreen` whenever an app is the whole screen; `off` never. |
+| `scanout` | `"auto"`, `"on"` or `"off"` | `"auto"` | Direct scanout: an app that is the whole screen goes to the screen as it is, with nothing composed (less latency, less GPU work). `auto` for a game or a video (as the app says, through its content type), `on` for any app, `off` never (D105). |
 | `mouse.natural_scroll` | bool | `false` | Content follows the fingers: scrolling down moves it up. |
 | `mouse.acceleration` | `"adaptive"` or `"flat"` | `"adaptive"` | Faster moves go further, or as far as the hand at any speed. |
 | `mouse.speed` | number, -1 to 1 | `0` | Pointer speed; 0 is the device's own. |

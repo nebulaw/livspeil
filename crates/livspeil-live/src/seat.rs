@@ -10,6 +10,7 @@
 //! ```toml
 //! scale = 1.5              # or "auto" (the default)
 //! vrr = "auto"             # or "fullscreen", or "off"
+//! scanout = "auto"         # or "on", or "off"
 //!
 //! [mouse]                  # mice, trackballs, trackpoints
 //! natural_scroll = false   # content follows the fingers
@@ -27,9 +28,14 @@
 //! the scale comes from the monitor's density ([`auto_scale`]). Variable
 //! refresh is for an app that is the whole screen and draws steadily, a
 //! game or a video (`auto`, D94 as amended by A38); `fullscreen` asks for
-//! it whenever an app is the whole screen, `off` never.
+//! it whenever an app is the whole screen, `off` never. Direct scanout,
+//! an app's buffer shown as it is with nothing composed, is for a game or
+//! a video that is the whole screen (`auto`, D105, as Hyprland does);
+//! `on` for any app that is, `off` never.
 
 use std::path::PathBuf;
+
+use livspeil_floor::server::ContentKind;
 
 /// The file's name, in the desk's config folder.
 pub const SEAT_FILE: &str = "seat.toml";
@@ -115,6 +121,32 @@ pub enum Vrr {
     Off,
 }
 
+/// When an app that is the whole screen is shown as it is (direct
+/// scanout), with nothing composed (D105).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scanout {
+    /// For a game or a video (its content type says so); anything else is
+    /// composed. Hyprland's default composes all; its `auto` takes games.
+    #[default]
+    Auto,
+    /// For any app.
+    On,
+    /// Never: always composed.
+    Off,
+}
+
+impl Scanout {
+    /// Whether a covering app of content type `kind` may be shown as it is.
+    #[must_use]
+    pub fn allows(self, kind: ContentKind) -> bool {
+        match self {
+            Scanout::Auto => matches!(kind, ContentKind::Game | ContentKind::Video),
+            Scanout::On => true,
+            Scanout::Off => false,
+        }
+    }
+}
+
 /// What `seat.toml` and the command line set.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SeatOptions {
@@ -122,6 +154,8 @@ pub struct SeatOptions {
     pub scale: Option<f32>,
     /// Variable refresh rate.
     pub vrr: Vrr,
+    /// Direct scanout.
+    pub scanout: Scanout,
     /// Mice and every pointing device but touchpads.
     pub mouse: Pointer,
     /// Touchpads.
@@ -133,6 +167,7 @@ impl Default for SeatOptions {
         SeatOptions {
             scale: None,
             vrr: Vrr::default(),
+            scanout: Scanout::default(),
             mouse: Pointer::MOUSE,
             touchpad: Pointer::TOUCHPAD,
         }
@@ -164,7 +199,7 @@ pub fn parse_scale(value: &str) -> Result<Option<f32>, String> {
 }
 
 /// The keys `seat.toml` takes at its top: nothing else is accepted.
-pub const KEYS: &[&str] = &["scale", "vrr", "mouse", "touchpad"];
+pub const KEYS: &[&str] = &["scale", "vrr", "scanout", "mouse", "touchpad"];
 /// The keys of `[mouse]`.
 pub const MOUSE_KEYS: &[&str] = &["natural_scroll", "acceleration", "speed", "scroll_speed"];
 /// The keys of `[touchpad]`: a mouse's, and tapping.
@@ -211,6 +246,14 @@ pub fn parse_seat(text: &str) -> Result<SeatOptions, String> {
                     "off" => Vrr::Off,
                     _ => return Err(format!("vrr {s:?}: \"auto\", \"fullscreen\" or \"off\"")),
                 }
+            }
+            ("scanout", toml::Value::String(s)) => {
+                out.scanout = match s.as_str() {
+                    "auto" => Scanout::Auto,
+                    "on" => Scanout::On,
+                    "off" => Scanout::Off,
+                    _ => return Err(format!("scanout {s:?}: \"auto\", \"on\" or \"off\"")),
+                };
             }
             ("mouse", toml::Value::Table(t)) => {
                 out.mouse = parse_pointer("mouse", t, Pointer::MOUSE)?
@@ -366,7 +409,20 @@ mod tests {
         }
         // Typos, wrong types and values out of range are errors that say
         // where.
+        for (text, scanout) in [
+            ("auto", Scanout::Auto),
+            ("on", Scanout::On),
+            ("off", Scanout::Off),
+        ] {
+            assert_eq!(
+                parse_seat(&format!("scanout = {text:?}")).unwrap().scanout,
+                scanout
+            );
+        }
+        assert_eq!(plain.scanout, Scanout::Auto);
         for bad in [
+            "scanout = \"always\"",
+            "scanout = true",
             "vrr = \"always\"",
             "vrr = true",
             "mouse = 1",
@@ -385,5 +441,14 @@ mod tests {
             parse_seat("[mouse]\nspeed = 2").unwrap_err(),
             "mouse.speed: a number from -1 to 1"
         );
+    }
+
+    #[test]
+    fn auto_scanout_is_for_games_and_videos_only() {
+        use ContentKind::{Game, None, Photo, Video};
+        let allowed = |s: Scanout| [None, Photo, Video, Game].map(|k| s.allows(k));
+        assert_eq!(allowed(Scanout::Auto), [false, false, true, true]);
+        assert_eq!(allowed(Scanout::On), [true; 4]);
+        assert_eq!(allowed(Scanout::Off), [false; 4]);
     }
 }

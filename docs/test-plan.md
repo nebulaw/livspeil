@@ -538,7 +538,7 @@ text console.
 | T69 | Variable refresh (`session_host::refresh`): a 60 fps game, a 24 fps video, a slideshow, a short scroll and another after a pause, a 200 ms hitch then idling, redraws of something else, another window or none, `fullscreen` and `off`; a window that says game or video, says photo while drawing steadily, starts saying game mid-run | On after a second of steady frames and from then; on; never, no deadline; never (the run starts again); on through the hitch, off exactly at the idle deadline; never; off at once; on while covered and off, never; on with the first frame, off when idle, on again with the next; never; on at its next frame and kept |
 | T57 | (owner) On the seat: open and close the launcher, move and raise windows, type in Alacritty, leave to another console and come back | Nothing left behind anywhere (no trails, stale corners, half-drawn windows or shadows); after coming back the whole screen is right |
 
-T70 to T80 are the presentation and input probes of F2 and F5 (`crates/livspeil-live/tests/presentation.rs`,
+T70 to T81 are the presentation and input probes of F2 and F5 (`crates/livspeil-live/tests/presentation.rs`,
 `--ignored`): Live's real session host, Floor and XWayland on a headless
 screen (`session_host::Output::Headless`: GBM buffers on the render node,
 flips completed by a 60 Hz timer, a cursor plane, no input, nothing
@@ -564,6 +564,7 @@ keyring. Each skips (said) without a GPU, XWayland, its app or
 | T78 | A Wayland window drawn once, then commits of a frame callback alone, each after the last answer (F2 slice 2) | About one answer a refresh: 50 to 62 a second on the 60 Hz screen (59.7 as built), not the hidden windows' one a second |
 | T79 | VS Code fullscreen on X11 with a fresh profile, telemetry and updates off (A48; Electron as Spotify is CEF) | Once the app's buffer is shown as it is, every flip is the app's: no frame of Live's between them |
 | T80 | `seat.toml` (a file of the probe's) saved while feh is fullscreen: `vrr = "off"`, at 6 s `"fullscreen"`, at 10 s a mistake (A39, D100) | Off before the save, on for every vblank after it, and the mistake's notice drawn over feh (Live composes again, so variable refresh ends) |
+| T81 | feh's fullscreen slideshow on XWayland with the default `seat.toml` (D105): no buffer of feh's shown as it is (0 direct flips), the slideshow composed (56 flips); the other probes set `scanout = "on"` to test that path |
 | T74 | feh fullscreen through 12 images of the screen's size, 0.4 s each, no input (A38) | Each image reaches the screen as one flip of feh's buffer, with no frame of Live's between two images. Before the fix: a frame of Live's after every image |
 
 Not automated: the seat, the modeset, flips and vblanks themselves

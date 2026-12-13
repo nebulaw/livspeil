@@ -1037,10 +1037,14 @@ impl<R: SceneRenderer> Host<R> {
         let Some(screen) = self.st.screen.as_mut() else {
             return true;
         };
-        // The Debug mode's No scanout switch: compose even then (what
-        // covers the screen still sets variable refresh).
+        // Shown as it is only where `seat.toml`'s `scanout` allows it for
+        // the app's content type (D105), and not under the Debug mode's
+        // No scanout switch; else composed (what covers the screen still
+        // sets variable refresh).
         let no_scanout = self.st.switches.is_on(crate::mode::Switch::NoScanout);
-        let direct = covering.filter(|_| !no_scanout).and_then(|s| {
+        let scanout = self.st.seat.scanout;
+        let allowed = covering_kind.is_some_and(|(_, kind)| !no_scanout && scanout.allows(kind));
+        let direct = covering.filter(|_| allowed).and_then(|s| {
             self.pictures
                 .scanout(s, screen.size())
                 .map(|direct| (WindowId(s.0), direct))
