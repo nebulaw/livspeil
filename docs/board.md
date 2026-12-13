@@ -130,6 +130,7 @@ Ranked findings from the gallery's goldens on December 3, before D84's neutral c
 | U14 | S | Ink has no legibility treatment. |
 | U15 | S each | Smaller points: type-scale labels off the baseline, cramped rows, and others. |
 | A45 | M · Planned (December 13, D99), after F2 | The type families of D99 are not shipped; the UI draws in Inter. Vendor Cal Sans UI, Cal Sans, Geist Mono, SUSE Mono, Space Mono, PT Mono, Fraunces and Caveat unmodified with their `OFL.txt`, `assets.lock` lines and REUSE annotations (confirm each licence and reserved names from the files); compile in the three defaults and make Cal Sans UI the UI family (`UI_FAMILY`) with a mono family beside it; measure Cal Sans UI's scripts and keep fallbacks for the rest; install the others with the release and the OS image; regenerate the text goldens and look at every one (sizes, weights, the Georgian fallback). |
+| A49 | M · Planned (December 14, D103) | Livspeil's own motion is springs: every built-in profile (`livspeil-ui-theme` `motion.rs`), `without_overshoot` in the UI tree and the dock, the scroll widget. | Curves with a duration that start from the current velocity, so an interrupted motion stays continuous; springs stay as a style in `motion.toml`. Goldens and `specs` motion section with it; `DESIGN.md`'s spring rules rewritten in the same slice. |
 
 ## Seat checks waiting for the owner
 
