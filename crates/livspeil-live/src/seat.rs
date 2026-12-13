@@ -163,6 +163,33 @@ pub fn parse_scale(value: &str) -> Result<Option<f32>, String> {
     }
 }
 
+/// The keys `seat.toml` takes at its top: nothing else is accepted.
+pub const KEYS: &[&str] = &["scale", "vrr", "mouse", "touchpad"];
+/// The keys of `[mouse]`.
+pub const MOUSE_KEYS: &[&str] = &["natural_scroll", "acceleration", "speed", "scroll_speed"];
+/// The keys of `[touchpad]`: a mouse's, and tapping.
+pub const TOUCHPAD_KEYS: &[&str] = &[
+    "natural_scroll",
+    "acceleration",
+    "speed",
+    "scroll_speed",
+    "tap_to_click",
+];
+
+/// `key` is one of `known`, else the mistake, naming the known ones (as
+/// the other settings files do; the reference page's test reads it).
+fn known(section: Option<&str>, key: &str, known: &[&str]) -> Result<(), String> {
+    if known.contains(&key) {
+        return Ok(());
+    }
+    let key = section.map_or_else(|| key.to_owned(), |s| format!("{s}.{key}"));
+    let known: Vec<String> = known.iter().map(|k| format!("`{k}`")).collect();
+    Err(format!(
+        "unknown setting `{key}` (known: {})",
+        known.join(", ")
+    ))
+}
+
 /// Read `seat.toml` from `text`.
 ///
 /// # Errors
@@ -172,6 +199,7 @@ pub fn parse_seat(text: &str) -> Result<SeatOptions, String> {
     let table: toml::Table = text.parse().map_err(|e| format!("{e}"))?;
     let mut out = SeatOptions::default();
     for (key, value) in &table {
+        known(None, key, KEYS)?;
         match (key.as_str(), value) {
             ("scale", toml::Value::String(s)) => out.scale = parse_scale(s)?,
             ("scale", toml::Value::Float(f)) => out.scale = parse_scale(&f.to_string())?,
@@ -190,10 +218,7 @@ pub fn parse_seat(text: &str) -> Result<SeatOptions, String> {
             ("touchpad", toml::Value::Table(t)) => {
                 out.touchpad = parse_pointer("touchpad", t, Pointer::TOUCHPAD)?;
             }
-            (other @ ("scale" | "vrr" | "mouse" | "touchpad"), v) => {
-                return Err(format!("{other}: not a {}", v.type_str()));
-            }
-            (other, _) => return Err(format!("unknown setting {other:?}")),
+            (other, v) => return Err(format!("{other}: not a {}", v.type_str())),
         }
     }
     Ok(out)
@@ -223,7 +248,13 @@ fn parse_pointer(section: &str, table: &toml::Table, defaults: Pointer) -> Resul
         v.as_bool()
             .ok_or_else(|| format!("{section}.{key}: true or false"))
     };
+    let keys = if section == "touchpad" {
+        TOUCHPAD_KEYS
+    } else {
+        MOUSE_KEYS
+    };
     for (key, value) in table {
+        known(Some(section), key, keys)?;
         match key.as_str() {
             "natural_scroll" => out.natural_scroll = flag(key, value)?,
             "acceleration" => {
@@ -237,8 +268,9 @@ fn parse_pointer(section: &str, table: &toml::Table, defaults: Pointer) -> Resul
             }
             "speed" => out.speed = number(key, value, -1.0..=1.0)?,
             "scroll_speed" => out.scroll_speed = number(key, value, 0.1..=10.0)?,
-            "tap_to_click" if section == "touchpad" => out.tap_to_click = flag(key, value)?,
-            other => return Err(format!("unknown setting {section}.{other}")),
+            // Only `[touchpad]` lists it.
+            "tap_to_click" => out.tap_to_click = flag(key, value)?,
+            other => return Err(format!("{section}.{other}: listed but not read")),
         }
     }
     Ok(out)

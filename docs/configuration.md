@@ -3,23 +3,45 @@ SPDX-FileCopyrightText: 2026 Livspeil contributors
 SPDX-License-Identifier: CC-BY-4.0
 -->
 
-# Livspeil UI configuration files
+# Livspeil configuration
 
-Livspeil UI reads plain TOML files from `~/.config/livspeil/ui/`
-(`$XDG_CONFIG_HOME/livspeil/ui/` if that variable is set). Each file is
-optional. A missing key keeps its built-in default, so an empty file is the
-same as no file.
+Every setting of Livspeil is a key in one of these TOML files, under
+`~/.config/livspeil/` (`$XDG_CONFIG_HOME/livspeil/` if that variable is
+set). This page lists every file, key, default and range; a test
+(`crates/livspeil-live/tests/configuration_page.rs`) fails when a parser
+accepts a key this page does not name (D100).
 
-Parsing is strict. Unknown keys, wrong types, unknown names and out-of-range
-numbers are errors, and each error gives a line and column, for example:
+| File | Folder | What it sets |
+|---|---|---|
+| `seat.toml` | `desk/` | The screen's scale, variable refresh, mice and touchpads (on the seat) |
+| `rules.toml` | `desk/` | Window rules: where and how apps' windows open |
+| `theme.toml` | `ui/` | Colors, sizes, radii, shadows and material quality |
+| `motion.toml` | `ui/` | How things move |
+| `keymap.toml` | `ui/` | Keys bound to actions, over the built-in keymap |
+
+Each file is optional. A missing key keeps its built-in default, so an
+empty file is the same as no file.
+
+**Applied as saved.** Saving a file applies it within half a second, in
+every host: on the seat, nested and in a window. Nothing needs a restart.
+
+**Strict.** An unknown key, a wrong type, an unknown name or a number out
+of range is a mistake. A mistake changes nothing: the last good settings
+stay, and a notice at the bottom right names the file and says what is
+wrong, with its line and column, for example:
 
 ```
 motion.toml:2:11: unknown profile `bouncy` (known: calm, fluid, off, snappy)
 ```
 
-When a file cannot be parsed, the last good configuration stays in effect.
+The notice goes when the file is right again. A file with a mistake when
+the session starts means that file's defaults, with the notice; it never
+stops the session.
 
-## Hot reload
+**Flags win.** `livspeil-live --scale 1.5` wins over `scale` in
+`seat.toml`.
+
+## How files are watched
 
 `ConfigWatcher` (crate `livspeil-ui-theme`) polls the modification time of
 each watched file, at most once per interval (default 250 ms). It reads a
@@ -33,9 +55,77 @@ contents change. Each change becomes a typed event:
 | `Raw { tag, contents }` | another watched file changed (`keymap.toml` uses tag `keymap`); `contents` is `None` on removal |
 | `Error { kind, error }` | the file could not be read or parsed |
 
-The host passes the events to `App::apply_config_event`. A new motion
-config takes effect at the next retarget, and animations that are already
-running finish with their current spring. A new theme re-renders every view.
+Every host takes the events through one path, `livspeil_live::config`:
+the desk's files are applied there, the UI kit's by `App::apply_config_event`,
+`seat.toml` by the session host. A new motion config takes effect at the
+next retarget, and animations that are already running finish with their
+current spring. A new theme re-renders every view.
+
+## `seat.toml`
+
+On the seat only (`livspeil-live --session`); other hosts have no seat.
+
+```toml
+scale = 1.5              # or "auto"
+vrr = "auto"             # or "fullscreen", or "off"
+
+[mouse]                  # mice, trackballs, trackpoints
+natural_scroll = false
+acceleration = "adaptive"
+speed = 0.0
+scroll_speed = 1.0
+
+[touchpad]               # the same, and tapping
+tap_to_click = true
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `scale` | `"auto"` or a number, 0.5 to 4 | `"auto"` | Physical pixels per logical one. Automatic: the monitor's pixels per inch over 110, to the nearest quarter, from 1 to 3 (1 when the monitor says no size). Changing it lays the desktop out again at once. |
+| `vrr` | `"auto"`, `"fullscreen"` or `"off"` | `"auto"` | Variable refresh: `auto` while an app that is the whole screen draws steadily (a game, a video); `fullscreen` whenever an app is the whole screen; `off` never. |
+| `mouse.natural_scroll` | bool | `false` | Content follows the fingers: scrolling down moves it up. |
+| `mouse.acceleration` | `"adaptive"` or `"flat"` | `"adaptive"` | Faster moves go further, or as far as the hand at any speed. |
+| `mouse.speed` | number, -1 to 1 | `0` | Pointer speed; 0 is the device's own. |
+| `mouse.scroll_speed` | number, 0.1 to 10 | `1` | Scrolls go this many times as far. |
+| `touchpad.natural_scroll` | bool | `false` | As for the mouse. |
+| `touchpad.acceleration` | `"adaptive"` or `"flat"` | `"adaptive"` | As for the mouse. |
+| `touchpad.speed` | number, -1 to 1 | `0` | As for the mouse. |
+| `touchpad.scroll_speed` | number, 0.1 to 10 | `1` | As for the mouse. |
+| `touchpad.tap_to_click` | bool | `true` | A tap clicks. |
+
+## `rules.toml`
+
+What the rules do, and in which order, is in `specs/desk.md`, section 7.
+
+```toml
+arrange_menu_delay = 0.7
+remember_size = true
+open_position = "centre"
+
+[[rule]]
+match = { app_id = "terminal" }
+state = "tiled"
+workspace = 2
+
+[[rule]]
+match = { title = "Picture in picture*" }
+state = "floating"
+size = [480, 270]
+layer = "pinned"
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `arrange_menu_delay` | seconds | `0.7` | How long the pointer rests on a window's arrange button before its menu opens. |
+| `remember_size` | bool | `true` | A window opens at its app's last floating size. |
+| `open_position` | `"centre"` (or `"center"`) or `"remembered"` | `"centre"` | Where a floating window opens: centred, or where its app's window last floated. |
+| `[[rule]]` | table, at most 256 | none | One rule; every matching rule applies, in file order, a later one winning. |
+| `rule.match` | ``app_id`, `title`` | none | What a window must match: `app_id`, `title` or both, each exact text where `*` is any run of characters and `?` one character. |
+| `rule.state` | `"floating"`, `"tiled"` or `"filled"` | none | How the window opens. |
+| `rule.size` | `[width, height]` | none | Its floating size, frame included. |
+| `rule.workspace` | 1 to 32 | none | The workspace it opens on (made if missing, not shown). |
+| `rule.layer` | a layer's name, as `"pinned"` | none | The window layer it opens in. |
+
 
 ## `motion.toml`
 
@@ -127,11 +217,26 @@ accent = "oklch(0.70 0.15 300)"
 "surface.0" = "#101014"
 ```
 
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `scheme` | `"dark"` or `"light"` | `"dark"` | The color scheme. |
+| `density` | `"simple"` or `"pro"` | `"simple"` | Text and row sizes (`metrics`). |
+| `tier` | `"t0"`, `"t1"` or `"t2"` | `"t2"` | Material quality (below). |
+| `reduce_transparency` | bool | `false` | Opaque material tints. |
+| `spacing` | 7 sizes | `[2, 4, 8, 12, 16, 24, 32]` | The spacing scale. |
+| `type_sizes` | 7 sizes | `[11, 12, 13, 15, 17, 22, 28]` | The type scale. |
+| `icon_sizes` | 4 sizes | `[14, 16, 20, 24]` | Icon sizes. |
+| `radii.xs`, `radii.sm`, `radii.md`, `radii.lg`, `radii.window` | size | 4, 6, 10, 14, 12 | Corner radii. |
+| `metrics.<density>.body`, `.body_large`, `.row_height` | size | simple 13, 15, 32; pro 12, 13, 24 | Per density (`simple`, `pro`). |
+| `elevation.e1` to `elevation.e4` (`e1`, `e2`, `e3`, `e4`) | one or two shadows | built-in | Shadows of both schemes. |
+| `elevation_dark`, `elevation_light` | as `elevation` | built-in | Shadows of one scheme; they win over `elevation`. |
+| `colors.<scheme>.<role>` | color | built-in | A color role of one scheme (`dark`, `light`); roles below. |
+
 Sizes must be between 0 and 1000. Colors are `oklch(L C H)`,
 `oklch(L C H / A)` (where `L` and `A` may be percentages), `#rrggbb` or
 `#rrggbbaa`.
 
-The color roles are `surface.0` to `surface.3`, `text.primary`,
+The color roles are `surface.0`, `surface.1`, `surface.2`, `surface.3`, `text.primary`,
 `text.secondary`, `text.tertiary`, `accent`, `danger`, `warning`, `success`,
 `focus-ring`, `highlight.row` (the highlighted row of menus and lists),
 `highlight.top` (a faint top inner highlight on raised surfaces),

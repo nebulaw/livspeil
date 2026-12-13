@@ -508,7 +508,7 @@ Things to look at:
   has a name, value and state, and actions (press, increment, set value,
   focus) work.
 - **Hot reload**: edit `~/.config/livspeil/ui/{theme,motion,keymap}.toml`
-  (see `docs/ui-config.md`) while it runs; the toolbar follows.
+  (see `docs/configuration.md`) while it runs; the toolbar follows.
 - **Idle**: when nothing moves the process draws no frames.
 - **Frame HUD**: F3 shows or hides a frame-time overlay (bottom right),
   F4 writes a summary and the per-frame CSV of the last 10 s to the frame

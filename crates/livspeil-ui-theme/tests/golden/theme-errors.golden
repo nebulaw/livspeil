@@ -5,5 +5,5 @@ negative-radius: theme.toml:2:6: size must be between 0 and 1000, got -2
 color-role: theme.toml:2:1: unknown color role `primary` (known: surface.0, surface.1, surface.2, surface.3, text.primary, text.secondary, text.tertiary, accent, danger, warning, success, focus-ring, highlight.row, highlight.top, edge.focused, edge.unfocused)
 color-value: theme.toml:2:10: color component out of range (L and A in 0..1, C >= 0)
 shadow: theme.toml:2:7: shadow layer `0 x 4`: expected numbers `x y blur [spread] [/ alpha]`
-elevation-name: theme.toml:2:1: unknown elevation `e9` (e1..e4)
+elevation-name: theme.toml:2:1: unknown elevation `e9` (known: e1, e2, e3, e4)
 tier: theme.toml:1:8: unknown tier `t3` (t0, t1, t2)

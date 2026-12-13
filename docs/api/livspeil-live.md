@@ -1130,6 +1130,15 @@ impl SeatOptions {
 /// A scale as written (`--scale`, or `scale` in the file): from 0.5 to 4.
 pub fn parse_scale(value: &str) -> Result<Option<f32>, String>;
 
+/// The keys `seat.toml` takes at its top: nothing else is accepted.
+pub const KEYS: &[&str] = &["scale", "vrr", "mouse", "touchpad"];
+
+/// The keys of `[mouse]`.
+pub const MOUSE_KEYS: &[&str] = _;
+
+/// The keys of `[touchpad]`: a mouse's, and tapping.
+pub const TOUCHPAD_KEYS: &[&str] = _;
+
 /// Read `seat.toml` from `text`.
 pub fn parse_seat(text: &str) -> Result<SeatOptions, String>;
 
