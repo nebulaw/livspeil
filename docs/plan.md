@@ -421,8 +421,9 @@ Now, in this order (owner, 2026-12-14):
    Done, seat-verified (December 14, D105): composed unless a game or a
    video, as Hyprland does; the driver-side cause is A50.
    Finding 9 of F2 stays with slice 3.
-3. F2 slice 3 (the presenter), then its seat checks; slices 4 to 6, the
-   last being the frame trace (F12.1).
+3. The owner's review of the desktop architecture (below). Its stages
+   replace the F2 slice 3 to 6 and F7.5 items here once approved; slice 3
+   waits for it.
 
 Next: A45 (fonts, D99), A43 (the `livspeil` command, D98), A49 (motion,
 D103), the F7.5 architecture review (D97), then A47, A44 and A46.
@@ -442,6 +443,85 @@ checks.
 The phases of earlier roadmaps, for old references: P0 is L4 (done), P1 is
 L1, P2 is L3, P3 is the Foundation with L2, P4 is L5, L6 and the tiers, P5
 is The Room, the ISO, the installer and the store.
+
+## Desktop architecture (proposed 2026-12-14, for the owner's review)
+
+The whole desktop as it should be built (D97, D104; F2's invariants in
+[`specs/floor.md`](../specs/floor.md), part 6). Desktop only: the system
+base (F13) is not part of it.
+
+### Where it is today
+
+One Live process. The Floor has a protocol thread and the session backend
+its own; one main thread does policy, the UI frame, composition and window
+motion. App windows are views in the UI's tree (`view.rs`), moved by
+springs on that thread (`motion.rs`). So the compositor *is* the shell's
+UI: a slow or failed UI stops frames, animations and input together.
+
+### Target
+
+| Part | Holds | Must never |
+|---|---|---|
+| **Core** process | Floor, seat, Desk (policy, focus, workspaces, layout, shortcuts), the retained scene, animation, presenter, window frames | run user-authored content, wait for the shell |
+| **Shell** process | desktop, launcher, menus, Debug view; later the world and Charms | be needed for a window to be shown, moved or closed |
+| **Services** | portals; later notifications and others | hold window state |
+
+In the core, the protocol, output and frame-drawing work are separate
+threads. The output thread does per refresh only: apply ready changes,
+advance animations, present, move the pointer. It never lays out text,
+reads files or waits for a client.
+
+1. **One source of truth.** Desk in the core owns what exists and where.
+   The shell holds no state that would be lost with it: after a restart it
+   reads the core's state.
+2. **Retained scene.** Output, then layers (D95), workspaces and nodes: an
+   app window (its buffers, its frame, its shadow) or a shell surface. A
+   node has a transform, opacity, clip and corner radius. The presenter
+   turns the scene into the existing renderer's draw list, so there is one
+   renderer and no UI frame for a moving window.
+3. **Animation is data.** A node property carries a curve, a start, a
+   duration and a start velocity (D103), evaluated by the output thread for
+   the time of the next vblank. Nothing calls back into the shell or an app
+   while it runs.
+4. **Changes are transactions.** A set of scene changes, optionally waiting
+   until named windows have drawn their new size, with a timeout; applied
+   at one refresh (F6.3).
+5. **One frame path.** App commit, Floor, content ledger, presenter,
+   vblank, `Presented` (F2). A whole-screen app is composed unless it is a
+   game or a video (D105).
+6. **Input.** The core hit-tests the scene as it is seen, mid-animation
+   too, and resolves shortcuts. Only the shell's own are forwarded to it.
+7. **Shell protocol.** The shell is a privileged Wayland client: its
+   surfaces are ordinary buffers, and a private protocol carries scene and
+   window requests, so they are ordered with its commits. In augmented mode
+   and tests the same messages go through an in-process channel.
+8. **Frames.** The core draws basic window frames with the UI kit, again
+   only when title, state or theme changes. They survive the shell.
+9. **Apps.** The core holds app identity (D102) and starts each app in its
+   scope; the shell asks it to launch. Portals are a separate process.
+10. **Failure.** Shell hung or dead: the core keeps every window, frames
+    and shortcuts, and restarts it. GPU reset: the output side rebuilds
+    from the ledger. Core dead: the session ends (F7.3, later).
+
+### Order of building it
+
+Each stage leaves a working desktop and deletes what it replaces.
+
+| Stage | Work | Deletes | Delivers |
+|---|---|---|---|
+| 1 | The scene and animation as a headless model, driven by today's thread | window views in `view.rs`, the springs in `motion.rs` (A49) | F2.6's model |
+| 2 | Presenter over the scene, content ledger, frame trace (F2 slices 3, 4, 6) | `Pacing`, `Refresh`'s decisions, the picture maps | F2.1 to F2.5 |
+| 3 | Output thread: presenter, composition and pointer leave the UI thread (F2 slice 5) | the UI frame in the app's path | F2.6, F5.1 |
+| 4 | Transactions | per-window resize handling | F6.1, F6.3 |
+| 5 | Core and shell processes, the private protocol | Live as one program | F7.5 |
+| 6 | App identity, then portals and appearance | | F1.6, F1.4 |
+
+The change to the order so far: F2 slice 3 comes after stage 1, because
+the presenter reads the scene.
+
+Cost: the shell's surfaces take one more buffer import; app pictures never
+pass through the shell. Not measured or tried: wgpu drawing from two
+threads on NVIDIA, the latency of the shell protocol.
 
 ## Architecture as built
 
