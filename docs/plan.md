@@ -16,30 +16,30 @@ against the plan, with its evidence, is on the [board](board.md).
 One home for each kind of information. Extend it; do not start another
 document (`CLAUDE.md`, "Working together").
 
-| Kind | Where |
-|---|---|
-| Vision, the plan, architecture, risks, open questions | this hub |
-| Numbered decisions (D1 onwards) and their records | [`docs/decisions/`](decisions/README.md) |
-| Open work by plan area, evidence, seat checks waiting, done log | [`docs/board.md`](board.md) |
-| How each component is built | `specs/` (index in [`specs/README.md`](../specs/README.md)) |
-| Test ids and what each test proves | [`docs/test-plan.md`](test-plan.md) (the desktop); `*.node.toml` (nodes) |
-| References | `README.md` (start here), `docs/usage.md` (commands and how-tos), `docs/nodes.md`, `docs/widgets.md`, `docs/ui-host.md`, `docs/configuration.md`, `docs/accessibility.md`, `docs/script-protocol.md`, `docs/wasm-nodes.md`, `docs/benchmarks.md`, `docs/upstream-issues.md`, `docs/api/` (generated) |
-| How we work | `CLAUDE.md` (the owner and the agents), `CONTRIBUTING.md` (setup, checks, contributing), `DESIGN.md` (design rules), `docs/licensing.md` (licenses and the pledge) |
+| Kind                                                            | Where                                                                                                                                                                                                                                                                                                |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vision, the plan, architecture, risks, open questions           | this hub                                                                                                                                                                                                                                                                                             |
+| Numbered decisions (D1 onwards) and their records               | [`docs/decisions/`](decisions/README.md)                                                                                                                                                                                                                                                             |
+| Open work by plan area, evidence, seat checks waiting, done log | [`docs/board.md`](board.md)                                                                                                                                                                                                                                                                          |
+| How each component is built                                     | `specs/` (index in [`specs/README.md`](../specs/README.md))                                                                                                                                                                                                                                          |
+| Test ids and what each test proves                              | [`docs/test-plan.md`](test-plan.md) (the desktop); `*.node.toml` (nodes)                                                                                                                                                                                                                             |
+| References                                                      | `README.md` (start here), `docs/usage.md` (commands and how-tos), `docs/nodes.md`, `docs/widgets.md`, `docs/ui-host.md`, `docs/configuration.md`, `docs/accessibility.md`, `docs/script-protocol.md`, `docs/wasm-nodes.md`, `docs/benchmarks.md`, `docs/upstream-issues.md`, `docs/api/` (generated) |
+| How we work                                                     | `CLAUDE.md` (the owner and the agents), `CONTRIBUTING.md` (setup, checks, contributing), `DESIGN.md` (design rules), `docs/licensing.md` (licenses and the pledge)                                                                                                                                   |
 
 ### Ids
 
 Each kind of id has its own shape, so an id names one thing:
 
-| Shape | Kind | Where |
-|---|---|---|
-| D96 | A decision | `docs/decisions/README.md` |
-| F2, L3 | An area of the plan (Foundation, Livspeil) | this hub |
-| F2.1 | A deliverable of an area, with its check | this hub |
-| A38 | A board row (open work; the done log keeps closed ones). New rows take the next A number; R, S, T and V rows are from the December 5 audit and keep their ids | `docs/board.md` |
-| U01 | A design-critique row for the UI kit | `docs/board.md` |
-| N118, T65, M42 | A test-plan row; test functions carry it (`n118_...`) | `docs/test-plan.md` |
-| T1, N2, S1 | A slice of the desk spec | `specs/desk.md` |
-| M1.13, DM4 | A milestone of the UI kit or Dream | the specs |
+| Shape          | Kind                                                                                                                                                          | Where                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| D96            | A decision                                                                                                                                                    | `docs/decisions/README.md` |
+| F2, L3         | An area of the plan (Foundation, Livspeil)                                                                                                                    | this hub                   |
+| F2.1           | A deliverable of an area, with its check                                                                                                                      | this hub                   |
+| A38            | A board row (open work; the done log keeps closed ones). New rows take the next A number; R, S, T and V rows are from the December 5 audit and keep their ids | `docs/board.md`            |
+| U01            | A design-critique row for the UI kit                                                                                                                          | `docs/board.md`            |
+| N118, T65, M42 | A test-plan row; test functions carry it (`n118_...`)                                                                                                         | `docs/test-plan.md`        |
+| T1, N2, S1     | A slice of the desk spec                                                                                                                                      | `specs/desk.md`            |
+| M1.13, DM4     | A milestone of the UI kit or Dream                                                                                                                            | the specs                  |
 
 Write the kind with a bare id where two could be read: "row T07", "test
 T07", "slice T1".
@@ -74,6 +74,7 @@ T07", "slice T1".
   (A28).
 
 ## Thesis
+
 Livspeil is an Arch-based OS with a creative platform built in. The desktop is whatever the user authors: from a plain, polished, macOS-like setup out of the box up to a procedural 2D/3D world. Two modes: **Live** (use) and **Dream** (edit, in place).
 The product is the substrate (kernel), the editor (Dream Mode) and the UI system (Livspeil UI). Scenes are demos built with them, and scenes can be published together with their own Charms and widgets (D33).
 
@@ -158,6 +159,7 @@ screen lock, app cursors, edge placement); it stays on the list so the
 Foundation is whole.
 
 **F1 Apps.** Every app family runs as it does on the reference desktops.
+
 - F1.1 Every family works: GTK, Qt, Firefox, Chromium and Electron
   natively; X11 apps and games through XWayland (Steam, Wine and Proton,
   Minecraft); video players; with shared memory and GPU buffers. Check: the
@@ -188,6 +190,7 @@ GNOME scan fullscreen windows out directly, add a third buffer when the GPU
 falls behind, and KDE turns adaptive sync on for fullscreen apps and lets
 games ask for tearing. gamescope gives games direct scanout, variable
 refresh and an overlay that never disturbs their frames.
+
 - F2.1 Every frame an app makes is shown, by itself, at the next refresh:
   in every state above, with no mouse move, click or other window needed;
   never shown twice when a new one is ready, never skipped while the app is
@@ -251,6 +254,7 @@ refresh and an overlay that never disturbs their frames.
 
 **F3 GPUs and drivers.** It works at first boot on NVIDIA, AMD and Intel;
 a driver update or GPU reset does not lose the session.
+
 - F3.1 Live and apps give the same results on NVIDIA (proprietary and
   open), AMD and Intel (Mesa). Check: the seat checks of F2 on each vendor;
   format and modifier tests.
@@ -263,6 +267,7 @@ a driver update or GPU reset does not lose the session.
 
 **F4 Displays.** Each monitor at its best mode, scaled for its density,
 arranged by the person, plugged and unplugged at will.
+
 - F4.1 The native mode at its highest refresh, the scale from the
   monitor's density (D94). Met on one monitor.
 - F4.2 Several monitors: layout, hotplug, a window moving between monitors
@@ -273,6 +278,7 @@ arranged by the person, plugged and unplugged at will.
 
 **F5 Input and devices.** The pointer always moves and every key reaches
 the right place.
+
 - F5.1 The pointer moves at the monitor's rate whatever the apps do; a
   click lands where the pointer is drawn; keys go to the focused window;
   shortcuts work in fullscreen; no key stays stuck across a focus change;
@@ -292,6 +298,7 @@ the right place.
   constraint, confinement to the client's region.
 
 **F6 Windows, focus and menus.**
+
 - F6.1 Changes of state never show a wrong frame: opening, closing,
   focusing, resizing, tiling, fullscreen and back, switching workspaces, a
   menu over a fullscreen app; the old picture is held at most until the
@@ -311,6 +318,7 @@ the right place.
   size animations (open questions).
 
 **F7 Session and resilience.**
+
 - F7.1 Nothing takes the desktop down: a hung or crashed app affects only
   itself; a slow or reset GPU does not freeze input; a console switch and
   back restores the screen, the pointer and the apps. Check: the
@@ -333,6 +341,7 @@ the right place.
 **F8 System services.** Audio (PipeWire: volume, devices, per app),
 network, power and battery, Bluetooth, notifications, removable drives and
 printing, visible and controlled from the Shell.
+
 - F8.1 Notifications shown by the Shell.
 - F8.2 Audio, network, power and Bluetooth status and controls in the
   Shell.
@@ -340,6 +349,7 @@ printing, visible and controlled from the Shell.
 
 **F9 Settings.** Every setting is discoverable, documented and applied as
 it changes; a mistake is shown and the last good settings are kept.
+
 - F9.1 Every setting has a documented file, key, default and range;
   changes apply on save. Check: a reference page kept true by a test;
   seat: change `vrr`, the scale and the pointer speed while running.
@@ -351,17 +361,20 @@ it changes; a mistake is shown and the last good settings are kept.
 
 **F10 Updates and releases.** Updates as on macOS: offered, confirmed,
 atomic, reversible.
+
 - F10.1 Live runs from local releases and updates on confirmation (D93).
   Built; open: the owner's first real release (R20), S08.
 - F10.2 System updates, the installer and the ISO (Later; P5), on F13.
 
 **F11 Accessibility.** A screen reader, keyboard-only use, contrast,
 zoom and reduced motion.
+
 - F11.1 Livspeil's own UI is heard by Orca (the AccessKit tree is built
   and has never been heard; open question 2).
 - F11.2 Zoom, high contrast and reduced motion (Later).
 
 **F12 Observability.** A problem can be shown, not described.
+
 - F12.1 One action saves the last seconds: per window, each frame from the
   app's commit through the Floor and Live to the screen, with the path it
   took and why; no private content unless asked. Check: the save holds the
@@ -373,6 +386,7 @@ zoom and reduced motion.
 
 **F13 System base.** A distribution on Arch with Livspeil's defaults,
 still the user's to change (D101: the Fixed, Default and Yours tiers).
+
 - F13.1 A release is a tested, dated set of packages, applied with a
   snapshot first; rollback restores the system and leaves personal data
   alone, and `pacman` keeps working.
@@ -415,6 +429,7 @@ are written when it starts, the same way as the Foundation's.
 ### Order
 
 Now, in this order (owner, 2026-12-14):
+
 1. A39 slice 2 (F9.1): the configuration reference page and its test.
    Done, seat-verified (December 14).
 2. A48 (P0): Spotify and feh fullscreen showing other apps' content.
@@ -455,16 +470,16 @@ base (F13) is not part of it.
 One Live process. The Floor has a protocol thread and the session backend
 its own; one main thread does policy, the UI frame, composition and window
 motion. App windows are views in the UI's tree (`view.rs`), moved by
-springs on that thread (`motion.rs`). So the compositor *is* the shell's
+springs on that thread (`motion.rs`). So the compositor _is_ the shell's
 UI: a slow or failed UI stops frames, animations and input together.
 
 ### Target
 
-| Part | Holds | Must never |
-|---|---|---|
-| **Core** process | Floor, seat, Desk (policy, focus, workspaces, layout, shortcuts), the retained scene, animation, presenter, window frames | run user-authored content, wait for the shell |
-| **Shell** process | desktop, launcher, menus, Debug view; later the world and Charms | be needed for a window to be shown, moved or closed |
-| **Services** | portals; later notifications and others | hold window state |
+| Part              | Holds                                                                                                                     | Must never                                          |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| **Core** process  | Floor, seat, Desk (policy, focus, workspaces, layout, shortcuts), the retained scene, animation, presenter, window frames | run user-authored content, wait for the shell       |
+| **Shell** process | desktop, launcher, menus, Debug view; later the world and Charms                                                          | be needed for a window to be shown, moved or closed |
+| **Services**      | portals; later notifications and others                                                                                   | hold window state                                   |
 
 In the core, the protocol, output and frame-drawing work are separate
 threads. The output thread does per refresh only: apply ready changes,
@@ -507,14 +522,14 @@ reads files or waits for a client.
 
 Each stage leaves a working desktop and deletes what it replaces.
 
-| Stage | Work | Deletes | Delivers |
-|---|---|---|---|
-| 1 | The scene and animation as a headless model, driven by today's thread | window views in `view.rs`, the springs in `motion.rs` (A49) | F2.6's model |
-| 2 | Presenter over the scene, content ledger, frame trace (F2 slices 3, 4, 6) | `Pacing`, `Refresh`'s decisions, the picture maps | F2.1 to F2.5 |
-| 3 | Output thread: presenter, composition and pointer leave the UI thread (F2 slice 5) | the UI frame in the app's path | F2.6, F5.1 |
-| 4 | Transactions | per-window resize handling | F6.1, F6.3 |
-| 5 | Core and shell processes, the private protocol | Live as one program | F7.5 |
-| 6 | App identity, then portals and appearance | | F1.6, F1.4 |
+| Stage | Work                                                                               | Deletes                                                     | Delivers     |
+| ----- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------ |
+| 1     | The scene and animation as a headless model, driven by today's thread              | window views in `view.rs`, the springs in `motion.rs` (A49) | F2.6's model |
+| 2     | Presenter over the scene, content ledger, frame trace (F2 slices 3, 4, 6)          | `Pacing`, `Refresh`'s decisions, the picture maps           | F2.1 to F2.5 |
+| 3     | Output thread: presenter, composition and pointer leave the UI thread (F2 slice 5) | the UI frame in the app's path                              | F2.6, F5.1   |
+| 4     | Transactions                                                                       | per-window resize handling                                  | F6.1, F6.3   |
+| 5     | Core and shell processes, the private protocol                                     | Live as one program                                         | F7.5         |
+| 6     | App identity, then portals and appearance                                          |                                                             | F1.6, F1.4   |
 
 The change to the order so far: F2 slice 3 comes after stage 1, because
 the presenter reads the scene.
@@ -557,7 +572,9 @@ process (F7.5).
   the world's layers (L5), a data bus and package manager, hardware tiers.
 
 ## Kernel as built (P0, complete)
+
 Crates: `livspeil-node-api` (MPL-2.0), `livspeil-graph`, `livspeil-params`, `livspeil-cmd`, `livspeil-room`, `livspeil-nodes-core` (nodes with `*.node.toml` specs), `livspeil-script` (out-of-process script workers + Python SDK), `livspeil-wasm-host` (sandboxed WASM node packages, wasmtime 48 LTS), `livspeil-cli` (`validate`, `fmt`, `cook`, `diff`, `assets`, `run`), `livspeil-testkit`.
+
 - Values: Float, Int, Bool, Vec2/3/4, Color (OKLCH), String, Table, Curve (typed: float, colour, vector), Scene (D72); polymorphic ports; Event ports with payloads.
 - Inputs: link > expression (`ch()` inputs, `out()` outputs, `$F/$T/$DT`) > animation > static > default.
 - Structure: subnets, Charm interfaces, promotion, metadata, `core.output`; shared Charm definitions with per-instance parameters (M0.16).
@@ -568,7 +585,9 @@ Crates: `livspeil-node-api` (MPL-2.0), `livspeil-graph`, `livspeil-params`, `liv
 - PRs #1–#26 merged (incl. MSRV raise, #26).
 
 ## Livspeil UI as built (P1, in progress)
+
 All `crates/livspeil-ui-*` are MPL-2.0 and testable headlessly (CPU reference rasterizer, `TestHost`, golden screenshots via `cargo xtask shot`).
+
 - M1.1 renderer (#27): wgpu SDF quads, analytic shadows, dual-Kawase backdrop blur (Frost/Glass), CPU reference renderer; screenshot harness.
 - M1.2 text (#29): Parley shaping, editor with IME, glyph atlas; Inter, Noto Georgian/Arabic vendored.
 - M1.3 core, layout, theme, motion (#28): models/views, input and focus, springs, Taffy layout (bug workarounds in #34), tokens, `motion.toml`/`theme.toml`/`keymap.toml` with hot reload.
@@ -592,6 +611,7 @@ All `crates/livspeil-ui-*` are MPL-2.0 and testable headlessly (CPU reference ra
   - Postponed (D67): P3 (paint fragments, retained GPU buffers) and P5 (damage, blur caching).
 
 ## Before production
+
 What D77 switched off, to be turned on again before going to production:
 
 1. `gh workflow enable CI -R nebulaw/livspeil` and `gh workflow enable Licenses -R nebulaw/livspeil`, then push and fix what they find. Until then nothing checks macOS, the minimum Rust version (1.97.1), the latest stable Rust, REUSE headers (`reuse` is not installed on the owner's machine) or `cargo deny` on a clean machine.
@@ -601,6 +621,7 @@ What D77 switched off, to be turned on again before going to production:
 The `CLA` workflow stayed on.
 
 ## Risks
+
 1. Own UI toolkit (text/IME/scroll/a11y) is the largest solo risk — now mostly built and working in a real window on the owner's Linux machine; screen readers, macOS and weaker GPUs are untested.
 2. Blur/effects cost on Intel iGPU.
 3. ~~Floor needs Linux while dev is on macOS~~ resolved by D51; the new risk is keeping macOS green without daily use (CI covers it).
@@ -625,6 +646,7 @@ The `CLA` workflow stayed on.
 22. One whole picture per shared-memory window stays in memory (up to 256 MB for an 8192 by 8192 window). The Floor now enforces a 1 GiB server-wide and 512 MiB per-client SHM picture budget, releasing the charge only when retained or lent ownership ends; a commit that cannot fit is rejected. The limits are intentionally fixed safety ceilings until real-client memory measurements justify configurability.
 
 ## Open questions (round 16, 2026-12-12)
+
 1. When is the Intel iGPU laptop measured? F3.1, the UI kit's P3 and P5 and the iGPU budget wait for it.
 2. When is the screen-reader pass (Orca, VoiceOver)? Accessibility is built and has never been heard (F11.1).
 3. During size animations, stretch an app's picture to the animated size (as Hyprland does) or keep it at its own size with an empty strip until the app redraws (now)? (F6.1)
