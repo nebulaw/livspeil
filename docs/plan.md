@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Livspeil: vision and plan (the hub)
 
-Status: living doc. Rev 22 (2026-12-12). This file is the source of truth
+Status: living doc. Rev 23 (2026-12-14). This file is the source of truth
 for where Livspeil is going (the thesis) and how we get there (the plan:
 two tracks, their areas and deliverables, and the order). The numbered
 decisions are in [`decisions/README.md`](decisions/README.md); open work
@@ -87,7 +87,7 @@ Mode, Charms, Rooms and the world. That is **the Livspeil track**, where
 the vision grows. Where the two compete for the same hour the Foundation
 comes first: nobody authors a desktop they cannot use.
 
-## Where we are (2026-12-12)
+## Where we are (2026-12-14)
 
 - Built: the kernel; the UI kit; Dream Mode as a 2D editor of a room's
   graph (DM1 to DM4); the desktop model (Desk); and Live Mode, nested and as
@@ -96,10 +96,11 @@ comes first: nobody authors a desktop they cannot use.
   monitor at 165 Hz with variable refresh).
 - Accepted on the seat: Firefox in daily use, menus and popups, X11 apps
   opening focused and fullscreen, the Debug mode's speed (board, done log).
-- Not good enough: fullscreen games (Minecraft updates only on input, A40),
-  a still picture changing in fullscreen (feh, A38), browser video and
-  frame rate (V05). Rendering and frame pacing (F2) is the first area to
-  bring to the Foundation's bar.
+- Fixed on the seat: Minecraft frames only on input (A40) and feh's
+  flicker (A38). Not good enough: Spotify fullscreen flickers and shows
+  other apps' content (A48), browser video and frame rate (V05). Rendering
+  and frame pacing (F2; slices 1 and 2 built) is the first area to bring to
+  the Foundation's bar.
 - Since 2026-12-04 the work has been the Foundation for the owner's daily
   use; Dream Mode (L3) is paused.
 
@@ -164,8 +165,12 @@ Foundation is whole.
 - F1.2 Clipboard, primary selection and drag and drop between any two
   apps, Wayland and X11.
 - F1.3 Text input methods in apps.
-- F1.4 Portals: file chooser, opening links, screenshots, screen sharing
-  (Later).
+- F1.4 Portals and appearance: file chooser, opening links, screenshots,
+  screen sharing, dark mode and accent in third-party apps, from Livspeil's
+  own backend (D104). Needs F1.6.
+- F1.6 Each app has one identity (D102): its windows, processes, icon,
+  permissions and limits are known as one. Check: a launched app's windows
+  and child processes resolve to it; quitting it ends them all.
 - F1.5 Layer-shell clients (bars, launchers, wallpapers) and apps' own
   cursors (Later).
 - Today: Firefox, GTK menus and X11 apps accepted on the seat. Open: S02
@@ -212,8 +217,11 @@ refresh and an overlay that never disturbs their frames.
   CPU work per frame when a GPU is present; input reaches the screen within
   two refreshes when composed, one when direct. Check: the trace's counters
   in the tests above.
-- Today: Open; the first area. A40 (Minecraft frames only on input), A38
-  (feh; variable refresh "auto" not yet tried on the seat), V05, and the
+- F2.6 An animation keeps its rate while the shell or an app is busy: the
+  compositor's retained scene runs it (D104). Check: an animation with the
+  shell's thread stalled has a frame at every refresh.
+- Today: Open; the first area. Slices 1 and 2 built; A40 and A38 done and
+  seat-verified. Open: A48, V05, and the
   ownership and timing rows R02, R03, R05, R06, R08, R09, R11, T02 and T03 on the
   board. Not
   served yet: `wp_presentation`, `commit-timing-v1`, tearing control
@@ -271,6 +279,8 @@ the right place.
   games get pointer lock and relative motion. Check: input tests through
   real keys and the pointer with a hung client and a slow GPU; seat: the
   same.
+  The compositor is scheduled ahead of apps, so a busy machine does not
+  stall it (D104).
 - F5.2 Keyboard layouts and switching, repeat, pointer speed and
   acceleration, touchpad tap and natural scrolling, set and applied live
   (with F9).
@@ -292,6 +302,10 @@ the right place.
   attention is asked, not taken; menus open where they should, take the
   keyboard and close on a click outside, in every placement. Check: the
   focus and menu suites (menus accepted on the seat).
+- F6.3 A change to several windows (a tiling divider, a layout) appears at
+  once: no gap or overlap while one app is slower, and a hung app holds it
+  no longer than a timeout (D104). Check: a two-window resize with one
+  slow client never shows a mixed state.
 - Today: menus accepted. Open: A15 (menus past their window, D95), S05,
   A02 and R12 (a crop change without a new buffer); the owner's question on
   size animations (open questions).
@@ -338,7 +352,7 @@ it changes; a mistake is shown and the last good settings are kept.
 atomic, reversible.
 - F10.1 Live runs from local releases and updates on confirmation (D93).
   Built; open: the owner's first real release (R20), S08.
-- F10.2 System updates, the installer and the ISO (Later; P5).
+- F10.2 System updates, the installer and the ISO (Later; P5), on F13.
 
 **F11 Accessibility.** A screen reader, keyboard-only use, contrast,
 zoom and reduced motion.
@@ -355,6 +369,16 @@ zoom and reduced motion.
 - F12.3 The Debug mode: inspect any part of the desktop live.
 - Today: logs and the Debug mode in progress (A27 to A30, A33, T06); the
   frame trace does not exist (A42).
+
+**F13 System base.** A distribution on Arch with Livspeil's defaults,
+still the user's to change (D101: the Fixed, Default and Yours tiers).
+- F13.1 A release is a tested, dated set of packages, applied with a
+  snapshot first; rollback restores the system and leaves personal data
+  alone, and `pacman` keeps working.
+- F13.2 Defaults (kernel configuration and scheduling, btrfs, services)
+  are chosen by measure: boot to desktop, idle memory, idle wake-ups, input
+  latency under load.
+- Today: new scope (2026-12-14); direction only, built with F10.2.
 
 ### Track L: Livspeil
 
@@ -389,21 +413,27 @@ are written when it starts, the same way as the Foundation's.
 
 ### Order
 
-Now:
-1. F2: the architecture review against F2.1 to F2.5 (the questions
-   above), written into the specs and reviewed by the owner; then its
-   slices. A40 and A38 are its first seat checks.
-2. F12.1, the frame trace, designed with F2, so every later problem is
-   shown with evidence.
-3. F7.5, the compositor core and the shell process (D97): its
-   architecture review, on the core F2 builds.
+Now, in this order (owner, 2026-12-14):
+1. A39 slice 2 (F9.1): the configuration reference page and its test.
+2. A48 (P0): Spotify fullscreen showing other apps' content. Its first lead
+   is finding 9 of F2, which slice 3 fixes.
+3. F2 slice 3 (the presenter), then its seat checks; slices 4 to 6, the
+   last being the frame trace (F12.1).
 
-Next, for daily use: the open rows of F6, F5 and F7, then F1, F9 (A39) and
-F10 (R20).
+Next: A45 (fonts, D99), A43 (the `livspeil` command, D98), A49 (motion,
+D103), the F7.5 architecture review (D97), then A47, A44 and A46.
 
-Later: F3 on AMD and Intel (with the iGPU laptop, open question 1), F4.2,
-F8, F11 and the Later items; then the Livspeil track, starting with L3
-once F2 and F6 meet their checks.
+Then: the retained scene and atomic window changes (F2.6, F6.3, D104),
+reviewed with F7.5's core; priority under load (F5.1); the open rows of
+F6, F5, F7 and F1.
+
+After: app identity (F1.6, D102), then portals and appearance (F1.4);
+F10.1 (R20).
+
+Later: F13 with the installer and the ISO (F10.2, D101); F3 on AMD and
+Intel (with the iGPU laptop, open question 1), F4.2, F8, F11 and the Later
+items; then the Livspeil track, starting with L3 once F2 and F6 meet their
+checks.
 
 The phases of earlier roadmaps, for old references: P0 is L4 (done), P1 is
 L1, P2 is L3, P3 is the Foundation with L2, P4 is L5, L6 and the tiers, P5
