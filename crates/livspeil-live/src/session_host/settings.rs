@@ -110,6 +110,10 @@ impl<R: SceneRenderer> Host<R> {
         if (old.mouse, old.touchpad) != (seat.mouse, seat.touchpad) {
             self.sender.send(ToSession::Input(input_settings(&seat)));
         }
+        if old.scanout != seat.scanout {
+            // The next frame is shown as it is, or composed.
+            self.app.request_frame();
+        }
         if old.vrr != seat.vrr {
             self.st.refresh.set_mode(seat.vrr);
             self.app.request_frame();
@@ -121,6 +125,7 @@ impl<R: SceneRenderer> Host<R> {
         tracing::info!(
             scale = ?seat.scale,
             vrr = ?seat.vrr,
+            scanout = ?seat.scanout,
             "seat settings applied"
         );
     }

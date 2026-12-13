@@ -393,7 +393,10 @@ different window's buffer.
 
 For direct scanout, a window is eligible only when its complete visible
 surface tree is exactly one opaque root part covering the output. Any child,
-alpha, transform, crop or rounded clip forces normal composition.
+alpha, transform, crop or rounded clip forces normal composition. It is
+then shown as it is only where the seat allows (D105, `seat.toml`'s
+`scanout`): by default for a window whose content type is game or video,
+as Hyprland's `auto`; any other is composed.
 
 The Floor currently accepts only the normal `wl_surface` buffer transform.
 Clients that commit a rotated or flipped buffer receive the standard
