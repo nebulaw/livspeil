@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Animation: [`Animatable`] values, springs (velocity-preserving
-//! retargeting) and tweens (easings).
+//! Animation: [`Animatable`] values and [`Animated`], which runs a value
+//! through the theme crate's evaluator ([`Motion`]). Retargeting keeps the
+//! current value and velocity, for springs and curves alike.
 //!
 //! Everything here is `Copy` and stored inline: stepping, retargeting and
 //! velocity hand-off never allocate.
@@ -10,7 +11,7 @@
 use std::time::Duration;
 
 use livspeil_ui_layout::{Transform2D, Vec2};
-use livspeil_ui_theme::{Color, MotionSpec, SpringSpec};
+use livspeil_ui_theme::{Color, Easing, Motion, MotionSpec, Rest, SpringSpec, Style};
 
 /// A value that can be animated: it maps to a small vector of floats in a
 /// space where linear interpolation looks right (OKLab for colors).
@@ -112,140 +113,19 @@ impl Animatable for TransformParts {
     }
 }
 
-/// Tween easing curves.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Easing {
-    /// Constant speed.
-    Linear,
-    /// Cubic ease in.
-    EaseIn,
-    /// Cubic ease out.
-    EaseOut,
-    /// Cubic ease in-out.
-    EaseInOut,
-    /// CSS-style cubic Bézier `(x1, y1, x2, y2)`.
-    CubicBezier(f32, f32, f32, f32),
-}
-
-impl Easing {
-    /// Map progress `t` in 0..=1 to eased progress.
-    #[must_use]
-    pub fn apply(self, t: f32) -> f32 {
-        let t = t.clamp(0.0, 1.0);
-        match self {
-            Easing::Linear => t,
-            Easing::EaseIn => t * t * t,
-            Easing::EaseOut => 1.0 - (1.0 - t).powi(3),
-            Easing::EaseInOut => {
-                if t < 0.5 {
-                    4.0 * t * t * t
-                } else {
-                    1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
-                }
-            }
-            Easing::CubicBezier(x1, y1, x2, y2) => cubic_bezier(x1, y1, x2, y2, t),
-        }
-    }
-}
-
-fn bezier(a: f32, b: f32, s: f32) -> f32 {
-    // B(s) with P0 = 0, P3 = 1.
-    let u = 1.0 - s;
-    3.0 * u * u * s * a + 3.0 * u * s * s * b + s * s * s
-}
-
-fn bezier_slope(a: f32, b: f32, s: f32) -> f32 {
-    let u = 1.0 - s;
-    3.0 * u * u * a + 6.0 * u * s * (b - a) + 3.0 * s * s * (1.0 - b)
-}
-
-fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {
-    // Newton iterations, falling back to bisection.
-    let mut s = x;
-    for _ in 0..8 {
-        let err = bezier(x1, x2, s) - x;
-        if err.abs() < 1e-5 {
-            return bezier(y1, y2, s);
-        }
-        let d = bezier_slope(x1, x2, s);
-        if d.abs() < 1e-6 {
-            break;
-        }
-        s = (s - err / d).clamp(0.0, 1.0);
-    }
-    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
-    s = x;
-    for _ in 0..30 {
-        let v = bezier(x1, x2, s);
-        if (v - x).abs() < 1e-5 {
-            break;
-        }
-        if v < x {
-            lo = s;
-        } else {
-            hi = s;
-        }
-        s = 0.5 * (lo + hi);
-    }
-    bezier(y1, y2, s)
-}
-
-/// Advance one spring component analytically by `dt` seconds.
-///
-/// `x` is the displacement from the target, `v` the velocity; `omega` is
-/// the undamped angular frequency (`2π / response`) and `zeta` the damping
-/// ratio. The closed form is exact for any `dt`, so results do not depend
-/// on frame rate.
-#[must_use]
-pub fn spring_step(x: f32, v: f32, dt: f32, omega: f32, zeta: f32) -> (f32, f32) {
-    if dt <= 0.0 {
-        return (x, v);
-    }
-    if (zeta - 1.0).abs() < 1e-4 {
-        let e = (-omega * dt).exp();
-        let c = v + omega * x;
-        ((x + c * dt) * e, (v - omega * c * dt) * e)
-    } else if zeta < 1.0 {
-        let wd = omega * (1.0 - zeta * zeta).sqrt();
-        let a = zeta * omega;
-        let e = (-a * dt).exp();
-        let (s, c) = (wd * dt).sin_cos();
-        let x1 = e * (x * c + (v + a * x) / wd * s);
-        let v1 = e * (v * c - (a * v + omega * omega * x) / wd * s);
-        (x1, v1)
-    } else {
-        let root = (zeta * zeta - 1.0).sqrt();
-        let r1 = -omega * (zeta - root);
-        let r2 = -omega * (zeta + root);
-        let c1 = (v - r2 * x) / (r1 - r2);
-        let c2 = x - c1;
-        let (e1, e2) = ((r1 * dt).exp(), (r2 * dt).exp());
-        (c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Driver<T> {
+enum Driver<R> {
     Idle,
-    Spring {
-        omega: f32,
-        zeta: f32,
-    },
-    Tween {
-        from: T,
-        elapsed: f32,
-        duration: f32,
-        easing: Easing,
-    },
+    Run { motion: Motion<R>, elapsed: f32 },
 }
 
-/// An animated value: current value, velocity, target and driver, inline.
+/// An animated value: current value, velocity, target and motion, inline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Animated<T: Animatable> {
     value: T,
     velocity: T::Repr,
     target: T,
-    driver: Driver<T>,
+    driver: Driver<T::Repr>,
 }
 
 impl<T: Animatable> Animated<T> {
@@ -295,124 +175,90 @@ impl<T: Animatable> Animated<T> {
         self.set(target);
     }
 
-    /// Animate to `target` as `spec` says. Springs keep the current value
-    /// and velocity (retargeting is seamless); `Instant` jumps. Returns
-    /// whether it is now animating.
+    /// Animate to `target` as `spec` says, from the current value and
+    /// velocity, so a retarget is seamless; `Instant` jumps. The same
+    /// target in the same style keeps the run it has. A target that is not
+    /// finite is ignored. Returns whether it is now animating.
     pub fn animate_to(&mut self, target: T, spec: MotionSpec) -> bool {
-        match spec {
-            MotionSpec::Instant => {
-                self.set(target);
-                false
-            }
-            MotionSpec::Spring(s) => self.spring_to(target, s),
+        if !target.to_repr().as_ref().iter().all(|v| v.is_finite()) {
+            return self.is_animating();
         }
+        let style = match spec {
+            MotionSpec::Run(style) if !style.is_instant() => style,
+            _ => {
+                self.set(target);
+                return false;
+            }
+        };
+        if let Driver::Run { motion, .. } = self.driver
+            && motion.style == style
+            && self.target == target
+        {
+            return true;
+        }
+        self.target = target;
+        self.start(style)
     }
 
     /// Spring to `target`, preserving velocity.
     pub fn spring_to(&mut self, target: T, spring: SpringSpec) -> bool {
-        if spring.response <= 0.0 {
-            self.set(target);
-            return false;
-        }
-        self.target = target;
-        self.driver = Driver::Spring {
-            omega: std::f32::consts::TAU / spring.response,
-            zeta: spring.damping.max(0.01),
-        };
-        if self.is_settled() {
-            self.finish();
-            return false;
-        }
-        true
+        self.animate_to(target, MotionSpec::Run(Style::Spring(spring)))
     }
 
-    /// Tween from the current value to `target`.
+    /// Move to `target` along a timed curve. From rest it follows `easing`;
+    /// while moving it keeps its speed and eases into the target.
     pub fn tween_to(&mut self, target: T, duration: Duration, easing: Easing) -> bool {
-        let d = duration.as_secs_f32();
-        if d <= 0.0 {
-            self.set(target);
-            return false;
-        }
-        self.target = target;
-        self.velocity = T::Repr::default();
-        self.driver = Driver::Tween {
-            from: self.value,
-            elapsed: 0.0,
-            duration: d,
-            easing,
-        };
-        true
+        let style = Style::curve(duration, easing);
+        self.animate_to(target, MotionSpec::Run(style))
     }
 
     /// Hand a velocity to the animation (for example a gesture's release
-    /// velocity). Takes effect on the next spring step; a resting value
-    /// needs a spring retarget to move.
+    /// velocity). A moving value goes on from here with it; a resting one
+    /// needs a retarget to move.
     pub fn set_velocity(&mut self, velocity: T) {
         self.velocity = velocity.to_repr();
-    }
-
-    fn is_settled(&self) -> bool {
-        let v = self.value.to_repr();
-        let t = self.target.to_repr();
-        let eps = T::EPSILON;
-        v.as_ref()
-            .iter()
-            .zip(t.as_ref())
-            .all(|(a, b)| (a - b).abs() < eps)
-            && self.velocity.as_ref().iter().all(|x| x.abs() < eps * 20.0)
-    }
-
-    /// Advance by `dt` seconds. Returns whether it is still moving.
-    pub fn step(&mut self, dt: f32) -> bool {
-        match self.driver {
-            Driver::Idle => false,
-            Driver::Spring { omega, zeta } => {
-                let mut value = self.value.to_repr();
-                let target = self.target.to_repr();
-                for ((x, v), t) in value
-                    .as_mut()
-                    .iter_mut()
-                    .zip(self.velocity.as_mut().iter_mut())
-                    .zip(target.as_ref())
-                {
-                    let (nx, nv) = spring_step(*x - t, *v, dt, omega, zeta);
-                    *x = t + nx;
-                    *v = nv;
-                }
-                self.value = T::from_repr(value);
-                if self.is_settled() {
-                    self.finish();
-                    return false;
-                }
-                true
-            }
-            Driver::Tween {
-                from,
-                elapsed,
-                duration,
-                easing,
-            } => {
-                let elapsed = elapsed + dt;
-                if elapsed >= duration {
-                    self.finish();
-                    return false;
-                }
-                let k = easing.apply(elapsed / duration);
-                let mut value = from.to_repr();
-                let target = self.target.to_repr();
-                for (x, t) in value.as_mut().iter_mut().zip(target.as_ref()) {
-                    *x += (t - *x) * k;
-                }
-                self.value = T::from_repr(value);
-                self.driver = Driver::Tween {
-                    from,
-                    elapsed,
-                    duration,
-                    easing,
-                };
-                true
-            }
+        if let Driver::Run { motion, .. } = self.driver {
+            self.start(motion.style);
         }
+    }
+
+    /// Begin a run from the current value and velocity.
+    fn start(&mut self, style: Style) -> bool {
+        let motion = Motion {
+            from: self.value.to_repr(),
+            velocity: self.velocity,
+            style,
+        };
+        self.driver = Driver::Run {
+            motion,
+            elapsed: 0.0,
+        };
+        // Already there: nothing to run.
+        self.advance(0.0)
+    }
+
+    /// Advance by `dt` seconds. Returns whether it is still moving. A `dt`
+    /// that is negative or not a number does not move time.
+    pub fn step(&mut self, dt: f32) -> bool {
+        self.advance(dt.max(0.0))
+    }
+
+    fn advance(&mut self, dt: f32) -> bool {
+        let Driver::Run { motion, elapsed } = self.driver else {
+            return false;
+        };
+        let elapsed = elapsed + dt;
+        let sample = motion.sample(self.target.to_repr(), elapsed, Rest::of(T::EPSILON));
+        if sample.done {
+            self.finish();
+            return false;
+        }
+        if elapsed > 0.0 {
+            self.value = T::from_repr(sample.value);
+            self.velocity = sample.velocity;
+        }
+        self.driver = Driver::Run { motion, elapsed };
+        true
     }
 }
 

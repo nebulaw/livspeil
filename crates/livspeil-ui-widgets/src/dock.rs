@@ -15,7 +15,7 @@ use livspeil_ui_core::{
 };
 use livspeil_ui_layout::style::{Dimension, LengthPercentageAuto, Position};
 use livspeil_ui_layout::{Dock, DockEdge, DockSide, SplitterDrag, Vec2};
-use livspeil_ui_theme::{Material, MotionClass, MotionSpec, PropertyKind, Theme};
+use livspeil_ui_theme::{Material, MotionClass, PropertyKind, Theme};
 
 use crate::semantics::{Role, Semantics};
 use crate::style::{self, metrics};
@@ -403,14 +403,14 @@ impl DockView {
     /// to move other things in step. A change mid-way retargets from where
     /// it is.
     pub fn set_present(view: View<DockView>, app: &mut App, present: bool) {
-        let spec = match app.motion().resolve(
-            Some(PANEL_SCOPE),
-            MotionClass::Large,
-            PropertyKind::Movement,
-        ) {
-            MotionSpec::Spring(spring) => MotionSpec::Spring(spring.without_overshoot()),
-            MotionSpec::Instant => MotionSpec::Instant,
-        };
+        let spec = app
+            .motion()
+            .resolve(
+                Some(PANEL_SCOPE),
+                MotionClass::Large,
+                PropertyKind::Movement,
+            )
+            .without_overshoot();
         let target = if present { 1.0 } else { 0.0 };
         let moving = view.update(app, |d, cx| {
             let moving = d.presence.animate_to(target, spec);

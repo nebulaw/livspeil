@@ -2,26 +2,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Motion profiles and `motion.toml`.
-//!
-//! ```toml
-//! profile = "snappy"          # snappy | fluid | calm | off (or a custom profile)
-//! speed = 1.0                 # global multiplier; 0 = instant
-//! reduce_motion = false       # replaces movement with fades
-//!
-//! [profiles.snappy]
-//! micro    = { response = 0.10, damping = 0.90 }
-//! standard = { response = 0.16, damping = 0.86 }
-//! large    = { response = 0.26, damping = 0.82 }
-//!
-//! [overrides.windows]
-//! speed = 1.2
-//! ```
 
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use toml::Spanned;
 
+use super::style::{MotionSpec, SpringSpec, Style};
 use crate::error::ConfigError;
 
 /// File name used in error messages.
@@ -45,35 +32,6 @@ pub enum PropertyKind {
     Movement,
     /// Color and opacity: kept, but without overshoot, under Reduce Motion.
     Appearance,
-}
-
-/// Spring parameters: `response` is the period in seconds of the undamped
-/// oscillation (how quickly it gets there), `damping` the damping ratio
-/// (1 = critically damped, < 1 overshoots).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SpringSpec {
-    /// Seconds; 0 means instant.
-    pub response: f32,
-    /// Damping ratio, > 0.
-    pub damping: f32,
-}
-
-impl SpringSpec {
-    /// A spring spec.
-    #[must_use]
-    pub const fn new(response: f32, damping: f32) -> Self {
-        SpringSpec { response, damping }
-    }
-
-    /// The same spring without overshoot (damping at least 1). Shared by the
-    /// Calm profile and Reduce Motion.
-    #[must_use]
-    pub fn without_overshoot(self) -> Self {
-        SpringSpec {
-            response: self.response,
-            damping: self.damping.max(1.0),
-        }
-    }
 }
 
 /// Springs for the three motion classes.
@@ -145,15 +103,6 @@ pub struct ScopeOverride {
     pub speed: Option<f32>,
     /// Replaces the global `reduce_motion` in this scope.
     pub reduce_motion: Option<bool>,
-}
-
-/// How a property should move, after profile, speed and Reduce Motion are applied.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum MotionSpec {
-    /// Jump to the target.
-    Instant,
-    /// Animate with this spring (`response` already divided by speed).
-    Spring(SpringSpec),
 }
 
 /// The parsed `motion.toml`, merged over the built-in defaults.
@@ -252,13 +201,12 @@ impl MotionConfig {
         } else {
             self.profile_named(profile_name).spring(class)
         };
-        if spring.response <= 0.0 {
-            return MotionSpec::Instant;
+        let style = Style::Spring(spring);
+        if style.is_instant() {
+            MotionSpec::Instant
+        } else {
+            MotionSpec::Run(style.at_speed(speed))
         }
-        MotionSpec::Spring(SpringSpec {
-            response: spring.response / speed,
-            damping: spring.damping,
-        })
     }
 
     /// Parse `motion.toml` source, merging it over the defaults.
