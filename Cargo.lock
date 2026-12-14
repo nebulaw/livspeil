@@ -2445,6 +2445,7 @@ dependencies = [
  "parley",
  "png",
  "proptest",
+ "sha2",
  "skrifa",
  "unicode-segmentation",
  "zeno",
