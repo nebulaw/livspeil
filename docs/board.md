@@ -637,7 +637,7 @@ or Reduce Motion changed mid-run.
 | S3 | Curves and per-change styles in `motion.toml`, `docs/configuration.md` | `motion_toml_takes_a_curve_or_a_spring_per_change` | S1 |
 | S4 | Desk to changes, not wired | `a_window_sent_away_leaves_toward_its_workspace_and_waits_there` | S2 |
 | S5 | Windows on the tree; departing nodes are inert (needs a subtree `inert` flag on layers) | `j67_a_press_during_a_close_fade_reaches_the_window_under_it` | S4 |
-| S6 | Workspaces on the tree; `motion.rs` deleted | `j68_a_switch_reversed_mid_slide_starts_where_it_is_seen` | S5, owner question |
+| S6 | Workspaces on the tree; `motion.rs` deleted | `j68_a_switch_reversed_mid_slide_follows_interrupt` | S5 |
 | S7 | Built-in motion becomes curves (A49), `DESIGN.md` | `no_built_in_default_profile_is_a_spring` | S6 |
 
 **Deleted.** All of `motion.rs`; in `view.rs` the window and group
@@ -660,8 +660,13 @@ rubber-band return and animated scrolls move to curves; default curves
 near `cubic-bezier(0.2, 0.8, 0.2, 1)`, 0.10, 0.16 and 0.24 s, tuned on the
 seat.
 
-**Open for the owner:** a second workspace switch during a slide jumps
-(`DESIGN.md` today) or continues from where it is seen (recommended).
+**Interrupting (D106, owner):** `interrupt = "continue" | "finish"` per
+`ChangeKind`, built in as `continue` except `finish` for `Workspace`. The
+tree applies it in `apply` (S2; test both values and that a grab always
+continues), `motion.toml` sets it (S3: `interrupt` at the top and under
+`[changes.<kind>]`; test the precedence), and S6's test covers both: by
+default the second switch lands the first, with `continue` it starts where
+seen.
 
 **Not verified:** no build or test was run for this plan; the two "fails
 today" claims come from reading; a touchpad swipe is not delivered here
