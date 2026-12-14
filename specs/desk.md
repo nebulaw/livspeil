@@ -59,9 +59,9 @@ frame, one renderer (Livspeil UI); only where clients come from and
 where pixels go differ:
 
 The complete protocol and platform mapping is in
-[`specs/floor.md` (part 1)](floor.md). In particular,
-the session protocol layer is built and headless-tested, but
-`livspeil wake --session` is not yet wired into the command.
+[`specs/floor.md` (part 1)](floor.md). The session runs
+on the seat today (`make session`, `livspeil wake --session`); D98 makes
+plain `livspeil wake` start it (board A43).
 
 | Way | Command | Platform | Clients | Draws to |
 |---|---|---|---|---|
