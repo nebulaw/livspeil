@@ -13,7 +13,7 @@ use livspeil_ui_core::{
     View, ViewContext, div, text,
 };
 use livspeil_ui_layout::{Point, Rect, Size, Vec2};
-use livspeil_ui_theme::{MotionClass, MotionConfig, MotionSpec, PropertyKind, SpringSpec};
+use livspeil_ui_theme::{MotionClass, MotionConfig, MotionSpec, PropertyKind, SpringSpec, Style};
 use livspeil_ui_widgets::{
     Button, ScrollAxis, ScrollPhysics, ScrollView, Scroller, VirtualList, rubber_band,
     visible_range,
@@ -22,7 +22,7 @@ use livspeil_ui_widgets::{
 const DT: f32 = 1.0 / 60.0;
 
 fn spring() -> MotionSpec {
-    MotionSpec::Spring(SpringSpec::new(0.16, 0.86))
+    MotionSpec::Run(Style::Spring(SpringSpec::new(0.16, 0.86)))
 }
 
 /// A scroller with a 200 px viewport over 1000 px of content.
@@ -395,4 +395,23 @@ fn content_that_is_a_view_scrolls_like_any_other() {
     h.run_until_idle(100);
     // Just far enough: the row ends at the bottom of the view.
     assert!((top(&h) - 60.0).abs() < 0.5, "{}", top(&h));
+}
+
+#[test]
+fn an_animated_scroll_on_a_curve_arrives_without_restarting() {
+    let p = ScrollPhysics::default();
+    let spec = MotionSpec::Run(Style::Curve {
+        duration: 0.2,
+        easing: livspeil_ui_core::Easing::EaseOut,
+    });
+    let mut s = scroller();
+    s.scroll_to(Vec2::new(0.0, 200.0));
+    let mut frames = 0;
+    while s.tick(DT, &p, spec) {
+        // The same target again: the run goes on.
+        s.scroll_to(Vec2::new(0.0, 200.0));
+        frames += 1;
+        assert!(frames < 40, "never arrived");
+    }
+    assert_eq!(s.offset(), Vec2::new(0.0, 200.0));
 }

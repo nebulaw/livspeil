@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use toml::Spanned;
 
-use super::style::{MotionSpec, SpringSpec};
+use super::style::{MotionSpec, SpringSpec, Style};
 use crate::error::ConfigError;
 
 /// File name used in error messages.
@@ -201,13 +201,12 @@ impl MotionConfig {
         } else {
             self.profile_named(profile_name).spring(class)
         };
-        if spring.response <= 0.0 {
-            return MotionSpec::Instant;
+        let style = Style::Spring(spring);
+        if style.is_instant() {
+            MotionSpec::Instant
+        } else {
+            MotionSpec::Run(style.at_speed(speed))
         }
-        MotionSpec::Spring(SpringSpec {
-            response: spring.response / speed,
-            damping: spring.damping,
-        })
     }
 
     /// Parse `motion.toml` source, merging it over the defaults.

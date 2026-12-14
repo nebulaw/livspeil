@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Motion: the styles a change can have ([`Style`]), the evaluator that
-//! runs them ([`spring_step`], [`Easing`]) and `motion.toml`.
+//! Motion: the styles a change can have ([`Style`]), the one evaluator that
+//! runs them ([`Motion`]) and `motion.toml`.
 //!
 //! ```toml
 //! profile = "snappy"          # snappy | fluid | calm | off (or a custom profile)
@@ -18,12 +18,6 @@
 //! speed = 1.2
 //! ```
 
-mod config;
-mod eval;
-mod style;
-
-pub use config::{
-    MOTION_FILE, MotionClass, MotionConfig, MotionProfile, PropertyKind, ScopeOverride,
-};
-pub use eval::spring_step;
-pub use style::{Easing, MotionSpec, SpringSpec};
+pub(crate) mod config;
+pub(crate) mod eval;
+pub(crate) mod style;

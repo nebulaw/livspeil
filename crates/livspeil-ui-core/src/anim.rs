@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Animation: [`Animatable`] values, springs (velocity-preserving
-//! retargeting) and tweens (easings).
+//! Animation: [`Animatable`] values and [`Animated`], which runs a value
+//! through the theme crate's evaluator ([`Motion`]). Retargeting keeps the
+//! current value and velocity, for springs and curves alike.
 //!
 //! Everything here is `Copy` and stored inline: stepping, retargeting and
 //! velocity hand-off never allocate.
@@ -10,7 +11,7 @@
 use std::time::Duration;
 
 use livspeil_ui_layout::{Transform2D, Vec2};
-use livspeil_ui_theme::{Color, Easing, MotionSpec, SpringSpec, spring_step};
+use livspeil_ui_theme::{Color, Easing, Motion, MotionSpec, Rest, SpringSpec, Style};
 
 /// A value that can be animated: it maps to a small vector of floats in a
 /// space where linear interpolation looks right (OKLab for colors).
@@ -113,27 +114,18 @@ impl Animatable for TransformParts {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Driver<T> {
+enum Driver<R> {
     Idle,
-    Spring {
-        omega: f32,
-        zeta: f32,
-    },
-    Tween {
-        from: T,
-        elapsed: f32,
-        duration: f32,
-        easing: Easing,
-    },
+    Run { motion: Motion<R>, elapsed: f32 },
 }
 
-/// An animated value: current value, velocity, target and driver, inline.
+/// An animated value: current value, velocity, target and motion, inline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Animated<T: Animatable> {
     value: T,
     velocity: T::Repr,
     target: T,
-    driver: Driver<T>,
+    driver: Driver<T::Repr>,
 }
 
 impl<T: Animatable> Animated<T> {
@@ -183,124 +175,90 @@ impl<T: Animatable> Animated<T> {
         self.set(target);
     }
 
-    /// Animate to `target` as `spec` says. Springs keep the current value
-    /// and velocity (retargeting is seamless); `Instant` jumps. Returns
-    /// whether it is now animating.
+    /// Animate to `target` as `spec` says, from the current value and
+    /// velocity, so a retarget is seamless; `Instant` jumps. The same
+    /// target in the same style keeps the run it has. A target that is not
+    /// finite is ignored. Returns whether it is now animating.
     pub fn animate_to(&mut self, target: T, spec: MotionSpec) -> bool {
-        match spec {
-            MotionSpec::Instant => {
-                self.set(target);
-                false
-            }
-            MotionSpec::Spring(s) => self.spring_to(target, s),
+        if !target.to_repr().as_ref().iter().all(|v| v.is_finite()) {
+            return self.is_animating();
         }
+        let style = match spec {
+            MotionSpec::Run(style) if !style.is_instant() => style,
+            _ => {
+                self.set(target);
+                return false;
+            }
+        };
+        if let Driver::Run { motion, .. } = self.driver
+            && motion.style == style
+            && self.target == target
+        {
+            return true;
+        }
+        self.target = target;
+        self.start(style)
     }
 
     /// Spring to `target`, preserving velocity.
     pub fn spring_to(&mut self, target: T, spring: SpringSpec) -> bool {
-        if spring.response <= 0.0 {
-            self.set(target);
-            return false;
-        }
-        self.target = target;
-        self.driver = Driver::Spring {
-            omega: std::f32::consts::TAU / spring.response,
-            zeta: spring.damping.max(0.01),
-        };
-        if self.is_settled() {
-            self.finish();
-            return false;
-        }
-        true
+        self.animate_to(target, MotionSpec::Run(Style::Spring(spring)))
     }
 
-    /// Tween from the current value to `target`.
+    /// Move to `target` along a timed curve. From rest it follows `easing`;
+    /// while moving it keeps its speed and eases into the target.
     pub fn tween_to(&mut self, target: T, duration: Duration, easing: Easing) -> bool {
-        let d = duration.as_secs_f32();
-        if d <= 0.0 {
-            self.set(target);
-            return false;
-        }
-        self.target = target;
-        self.velocity = T::Repr::default();
-        self.driver = Driver::Tween {
-            from: self.value,
-            elapsed: 0.0,
-            duration: d,
-            easing,
-        };
-        true
+        let style = Style::curve(duration, easing);
+        self.animate_to(target, MotionSpec::Run(style))
     }
 
     /// Hand a velocity to the animation (for example a gesture's release
-    /// velocity). Takes effect on the next spring step; a resting value
-    /// needs a spring retarget to move.
+    /// velocity). A moving value goes on from here with it; a resting one
+    /// needs a retarget to move.
     pub fn set_velocity(&mut self, velocity: T) {
         self.velocity = velocity.to_repr();
-    }
-
-    fn is_settled(&self) -> bool {
-        let v = self.value.to_repr();
-        let t = self.target.to_repr();
-        let eps = T::EPSILON;
-        v.as_ref()
-            .iter()
-            .zip(t.as_ref())
-            .all(|(a, b)| (a - b).abs() < eps)
-            && self.velocity.as_ref().iter().all(|x| x.abs() < eps * 20.0)
-    }
-
-    /// Advance by `dt` seconds. Returns whether it is still moving.
-    pub fn step(&mut self, dt: f32) -> bool {
-        match self.driver {
-            Driver::Idle => false,
-            Driver::Spring { omega, zeta } => {
-                let mut value = self.value.to_repr();
-                let target = self.target.to_repr();
-                for ((x, v), t) in value
-                    .as_mut()
-                    .iter_mut()
-                    .zip(self.velocity.as_mut().iter_mut())
-                    .zip(target.as_ref())
-                {
-                    let (nx, nv) = spring_step(*x - t, *v, dt, omega, zeta);
-                    *x = t + nx;
-                    *v = nv;
-                }
-                self.value = T::from_repr(value);
-                if self.is_settled() {
-                    self.finish();
-                    return false;
-                }
-                true
-            }
-            Driver::Tween {
-                from,
-                elapsed,
-                duration,
-                easing,
-            } => {
-                let elapsed = elapsed + dt;
-                if elapsed >= duration {
-                    self.finish();
-                    return false;
-                }
-                let k = easing.apply(elapsed / duration);
-                let mut value = from.to_repr();
-                let target = self.target.to_repr();
-                for (x, t) in value.as_mut().iter_mut().zip(target.as_ref()) {
-                    *x += (t - *x) * k;
-                }
-                self.value = T::from_repr(value);
-                self.driver = Driver::Tween {
-                    from,
-                    elapsed,
-                    duration,
-                    easing,
-                };
-                true
-            }
+        if let Driver::Run { motion, .. } = self.driver {
+            self.start(motion.style);
         }
+    }
+
+    /// Begin a run from the current value and velocity.
+    fn start(&mut self, style: Style) -> bool {
+        let motion = Motion {
+            from: self.value.to_repr(),
+            velocity: self.velocity,
+            style,
+        };
+        self.driver = Driver::Run {
+            motion,
+            elapsed: 0.0,
+        };
+        // Already there: nothing to run.
+        self.advance(0.0)
+    }
+
+    /// Advance by `dt` seconds. Returns whether it is still moving. A `dt`
+    /// that is negative or not a number does not move time.
+    pub fn step(&mut self, dt: f32) -> bool {
+        self.advance(dt.max(0.0))
+    }
+
+    fn advance(&mut self, dt: f32) -> bool {
+        let Driver::Run { motion, elapsed } = self.driver else {
+            return false;
+        };
+        let elapsed = elapsed + dt;
+        let sample = motion.sample(self.target.to_repr(), elapsed, Rest::of(T::EPSILON));
+        if sample.done {
+            self.finish();
+            return false;
+        }
+        if elapsed > 0.0 {
+            self.value = T::from_repr(sample.value);
+            self.velocity = sample.velocity;
+        }
+        self.driver = Driver::Run { motion, elapsed };
+        true
     }
 }
 

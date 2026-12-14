@@ -25,6 +25,10 @@
 //!   Reduce Motion, [`PropertyKind::Movement`] becomes instant and
 //!   [`PropertyKind::Appearance`] (color, opacity) keeps a spring without
 //!   overshoot.
+//! - A [`MotionSpec`] runs a [`Style`]: a spring or a timed curve
+//!   ([`Easing`]). [`Motion`] is the one evaluator for both: value and
+//!   velocity as a pure function of the time passed in, continuing from the
+//!   speed it starts with.
 //! - Config files live in `~/.config/livspeil/ui/` ([`config_dir`]):
 //!   `motion.toml` ([`MotionConfig::parse`]) and `theme.toml`
 //!   ([`Theme::parse`]), merged over the defaults. [`ConfigWatcher`] polls
@@ -52,10 +56,11 @@ mod watch;
 
 pub use color::{Color, ColorParseError};
 pub use error::{ConfigError, line_col};
-pub use motion::{
-    Easing, MOTION_FILE, MotionClass, MotionConfig, MotionProfile, MotionSpec, PropertyKind,
-    ScopeOverride, SpringSpec, spring_step,
+pub use motion::config::{
+    MOTION_FILE, MotionClass, MotionConfig, MotionProfile, PropertyKind, ScopeOverride,
 };
+pub use motion::eval::{MAX_MOTION_SECONDS, Motion, Rest, Sample, spring_step};
+pub use motion::style::{Easing, MotionSpec, SpringSpec, Style};
 pub use theme_file::THEME_FILE;
 pub use tokens::{
     COLOR_ROLE_NAMES, ColorRoles, Density, DensityMetrics, Elevation, IconSizes, Material,

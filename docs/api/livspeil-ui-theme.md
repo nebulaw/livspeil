@@ -203,15 +203,6 @@ impl MotionProfile {
     pub fn builtin(name: &str) -> Option<MotionProfile>;
 }
 
-/// How a property should move, after profile, speed and Reduce Motion are applied.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum MotionSpec {
-    /// Jump to the target.
-    Instant,
-    /// Animate with this spring (`response` already divided by speed).
-    Spring(SpringSpec),
-}
-
 /// What an animated property does visually; decides the Reduce Motion path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PropertyKind {
@@ -232,6 +223,87 @@ pub struct ScopeOverride {
     pub reduce_motion: Option<bool>,
 }
 
+/// The longest any motion runs, in seconds: a curve's duration is clamped to it and a spring still moving then is at its target.
+pub const MAX_MOTION_SECONDS: f32 = 60.0;
+
+/// A value's motion toward a target (which is not stored: it is the model's value, passed to [`Self::sample`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion<R> {
+    /// The value at time 0.
+    pub from: R,
+    /// The velocity at time 0, per second.
+    pub velocity: R,
+    /// How it moves.
+    pub style: Style,
+}
+impl<R: Copy + AsRef<[f32]> + AsMut<[f32]>> Motion<R> {
+    /// The value and velocity `t` seconds after the start, on the way to `target`.
+    pub fn sample(&self, target: R, t: f32, rest: Rest) -> Sample<R>;
+}
+
+/// When a component counts as arrived: within `distance` of the target and slower than `speed` (units per second).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rest {
+    /// Position threshold.
+    pub distance: f32,
+    /// Speed threshold.
+    pub speed: f32,
+}
+impl Rest {
+    /// The thresholds for values where `epsilon` is an invisible difference.
+    pub const fn of(epsilon: f32) -> Self;
+}
+
+/// A [`Motion`] at one time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sample<R> {
+    /// The value; exactly the target once `done`.
+    pub value: R,
+    /// The velocity, per second; zero once `done`.
+    pub velocity: R,
+    /// Whether it has arrived.
+    pub done: bool,
+}
+
+/// Advance one spring component analytically by `dt` seconds.
+pub fn spring_step(x: f32, v: f32, dt: f32, omega: f32, zeta: f32) -> (f32, f32);
+
+/// Tween easing curves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Easing {
+    /// Constant speed.
+    Linear,
+    /// Cubic ease in.
+    EaseIn,
+    /// Cubic ease out.
+    EaseOut,
+    /// Cubic ease in-out.
+    EaseInOut,
+    /// CSS-style cubic Bézier `(x1, y1, x2, y2)`.
+    CubicBezier(f32, f32, f32, f32),
+}
+impl Easing {
+    /// Map progress `t` in 0..=1 to eased progress.
+    pub fn apply(self, t: f32) -> f32;
+    /// The slope of [`Self::apply`] at `t`: eased progress per progress.
+    pub fn slope(self, t: f32) -> f32;
+    /// The same curve held inside its end points: it never passes them.
+    pub fn without_overshoot(self) -> Self;
+}
+
+/// How a property should move, after profile, speed and Reduce Motion are applied.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MotionSpec {
+    /// Jump to the target.
+    Instant,
+    /// Animate with this style (the speed already applied).
+    Run(Style),
+}
+impl MotionSpec {
+    /// The same motion without overshoot.
+    pub fn without_overshoot(self) -> Self;
+}
+
 /// Spring parameters: `response` is the period in seconds of the undamped oscillation (how quickly it gets there), `damping` the damping ratio (1 = critically damped, < 1 overshoots).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpringSpec {
@@ -245,6 +317,30 @@ impl SpringSpec {
     pub const fn new(response: f32, damping: f32) -> Self;
     /// The same spring without overshoot (damping at least 1).
     pub fn without_overshoot(self) -> Self;
+}
+
+/// How a value goes from where it is to its target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Style {
+    /// A timed curve.
+    Curve {
+        /// Seconds; 0 means instant.
+        duration: f32,
+        /// The shape, from rest.
+        easing: Easing,
+    },
+    /// A spring.
+    Spring(SpringSpec),
+}
+impl Style {
+    /// A timed curve.
+    pub fn curve(duration: Duration, easing: Easing) -> Self;
+    /// Whether it jumps: its duration or response is zero, negative or not a finite number.
+    pub fn is_instant(self) -> bool;
+    /// The same style without overshoot: for motion nothing threw.
+    pub fn without_overshoot(self) -> Self;
+    /// The same style `speed` times as fast.
+    pub fn at_speed(self, speed: f32) -> Self;
 }
 
 /// File name used in error messages.
