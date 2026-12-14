@@ -633,7 +633,7 @@ or Reduce Motion changed mid-run.
 | Slice | Work | Failing test | After |
 |---|---|---|---|
 | S1 (done, not seat-verified) | One evaluator, `Style::{Curve, Spring}`, continuation; no default changes | ui-core `a_tween_retargeted_midway_keeps_its_speed` | |
-| S2 | The compositor crate | `a_change_mid_motion_starts_from_what_is_seen_at_its_speed`, a drag released forward and back, the hostile cases | S1 |
+| S2 | The compositor crate; clamps each property to its legal range (a curve or spring may leave it); defines the velocity seen during a delay (the evaluator reports the starting one) | `a_change_mid_motion_starts_from_what_is_seen_at_its_speed`, a drag released forward and back, the hostile cases | S1 |
 | S3 | Curves and per-change styles in `motion.toml`, `docs/configuration.md` | `motion_toml_takes_a_curve_or_a_spring_per_change` | S1 |
 | S4 | Desk to changes, not wired | `a_window_sent_away_leaves_toward_its_workspace_and_waits_there` | S2 |
 | S5 | Windows on the tree; departing nodes are inert (needs a subtree `inert` flag on layers) | `j67_a_press_during_a_close_fade_reaches_the_window_under_it` | S4 |

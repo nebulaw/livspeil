@@ -142,8 +142,10 @@ proptest! {
         duration in 0.05_f32..1.0,
     ) {
         let m = motion(0.0, -speed, curve(duration, EASE));
-        // Early enough that its own speed still outweighs the curve's pull.
-        let early = (speed * duration * duration / (6.0 * distance)).min(duration * 0.01);
+        // Early enough that its own speed still outweighs the curve's pull,
+        // even at the shortest duration.
+        let shortest = duration * 0.25;
+        let early = (speed * shortest * shortest / (6.0 * distance)).min(duration * 0.01);
         prop_assert!(at(m, distance, early).value[0] < 0.0);
         for i in 1..=200 {
             let x = at(m, distance, duration * i as f32 / 200.0).value[0];
@@ -183,10 +185,11 @@ fn a_fast_curve_shortens_and_stops_at_a_quarter() {
 
 #[test]
 fn no_distance_with_speed_is_a_bump() {
+    // With no distance it takes a quarter of the duration.
     let m = motion(10.0, 600.0, curve(0.3, EASE));
-    let peak = at(m, 10.0, 0.1);
-    assert!(!peak.done && peak.value[0] > 30.0, "{peak:?}");
-    let end = at(m, 10.0, 0.3);
+    let peak = at(m, 10.0, 0.025);
+    assert!(!peak.done && peak.value[0] > 16.0, "{peak:?}");
+    let end = at(m, 10.0, 0.075);
     assert!(end.done);
     assert_eq!(end.value, [10.0]);
 }
@@ -198,6 +201,79 @@ fn a_curve_from_rest_is_the_easing() {
         let p = i as f32 / 20.0;
         let x = at(m, 300.0, 0.2 * p).value[0];
         assert!((x - (100.0 + 200.0 * EASE.apply(p))).abs() < 1e-3);
+    }
+}
+
+#[test]
+fn the_duration_is_continuous_as_the_distance_crosses_zero() {
+    for t in [0.01, 0.03, 0.08, 0.15] {
+        for velocity in [1000.0, -1000.0] {
+            let m = motion(0.0, velocity, curve(0.2, EASE));
+            let zero = at(m, 0.0, t);
+            for near in [1e-6, -1e-6] {
+                let s = at(m, near, t);
+                assert_eq!(s.done, zero.done, "t {t}, distance {near}");
+                assert!(
+                    (s.value[0] - zero.value[0]).abs() < 1e-3,
+                    "t {t}, distance {near}: {s:?} against {zero:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_vector_takes_one_duration_from_its_dominant_motion() {
+    // x travels most (100 to go at 3000/s): it sets about 3 * 100 / 3000 =
+    // 0.1 s. y, at rest, follows the same clock.
+    let m = Motion {
+        from: [0.0, 0.0],
+        velocity: [3000.0, 0.0],
+        style: curve(0.2, Easing::Linear),
+    };
+    let mid = m.sample([100.0, 200.0], 0.05, REST);
+    assert!((mid.value[1] - 100.0).abs() < 5.0, "{mid:?}");
+    assert!(!m.sample([100.0, 200.0], 0.099, REST).done);
+    assert!(m.sample([100.0, 200.0], 0.103, REST).done);
+    // A lesser component that is fast for its distance passes its target and
+    // comes back, by no more than 4/27 of its speed times the duration.
+    let m = Motion {
+        velocity: [3000.0, 300.0],
+        ..m
+    };
+    let mut furthest = 0.0_f32;
+    for i in 1..100 {
+        let s = m.sample([100.0, 1.0], 0.001 * i as f32, REST);
+        furthest = furthest.max(s.value[1]);
+    }
+    assert!(furthest > 1.0, "{furthest}");
+    assert!(furthest <= 1.0 + 4.0 / 27.0 * 300.0 * 0.11, "{furthest}");
+}
+
+#[test]
+fn a_creeping_component_does_not_rush_the_others() {
+    let m = Motion {
+        from: [0.0, 0.0],
+        velocity: [0.0, 1.0],
+        style: curve(0.2, Easing::Linear),
+    };
+    assert!(!m.sample([100.0, 0.0], 0.19, REST).done);
+}
+
+#[test]
+fn a_retarget_along_a_line_stays_on_it() {
+    let m = Motion {
+        from: [10.0, 20.0, 30.0, 40.0],
+        velocity: [1500.0, 3000.0, -750.0, 0.0],
+        style: curve(0.3, EASE),
+    };
+    let to = [110.0, 220.0, -20.0, 40.0];
+    for i in 1..30 {
+        let s = m.sample(to, 0.01 * i as f32, REST);
+        let part = |k: usize| (s.value[k] - m.from[k]) / (to[k] - m.from[k]);
+        assert!((part(0) - part(1)).abs() < 1e-5, "{s:?}");
+        assert!((part(0) - part(2)).abs() < 1e-5, "{s:?}");
+        assert_eq!(s.value[3], 40.0);
     }
 }
 
