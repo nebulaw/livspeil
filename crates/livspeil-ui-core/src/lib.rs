@@ -95,6 +95,6 @@ pub use semantics::{
     ActionSet, Role, SCROLL_INTO_VIEW, SemanticAction, SemanticActionError, SemanticNode,
     SemanticRequest, SemanticValue, Semantics, Toggled, ValueRequest,
 };
-pub use text_measure::{FontFeature, FontSpec, TextMeasurer};
+pub use text_measure::{Face, FontFeature, FontSpec, TextMeasurer};
 pub use window::{DOUBLE_PRESS_SLOP, DOUBLE_PRESS_TIME, WindowRequest};
 pub use wire::Wire;

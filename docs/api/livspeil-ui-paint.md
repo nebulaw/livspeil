@@ -71,7 +71,7 @@ impl TextContext {
     pub fn take_atlas_updates(&mut self) -> Vec<AtlasUpdate>;
 }
 
-/// The `livspeil-ui-text` style of a core font (UI family).
+/// The `livspeil-ui-text` style of a core font.
 pub fn text_style(font: &FontSpec) -> TextStyle;
 
 /// Errors from painting.

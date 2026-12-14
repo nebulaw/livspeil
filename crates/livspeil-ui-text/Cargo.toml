@@ -16,9 +16,9 @@ exclude = ["spike"]
 
 [features]
 default = ["bundled-fonts"]
-# Embed the vendored fonts (Inter, Noto Sans Georgian, Noto Sans Arabic;
-# assets/fonts, OFL-1.1) so `FontSystem::bundled()` and test mode need no
-# files at run time.
+# Embed the default fonts (Cal Sans UI, Cal Sans, Geist Mono, with Inter and
+# Noto Sans Georgian and Arabic as fallbacks; assets/fonts, OFL-1.1) so
+# `FontSystem::new()` and test mode need no files at run time.
 bundled-fonts = []
 
 [dependencies]

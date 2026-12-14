@@ -3,3 +3,5 @@
 
 # Vendored files stay byte-for-byte as published (some use CRLF).
 assets/icons/boxicons-core/** -text
+# Fonts and their licences ship byte-for-byte too (assets.lock checks them).
+assets/fonts/** -text

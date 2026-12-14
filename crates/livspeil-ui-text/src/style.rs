@@ -7,19 +7,21 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use parley::{
-    FontFamily, FontFamilyName, FontFeatures, FontStyle, FontWeight, GenericFamily, RangedBuilder,
-    StyleProperty,
+    FontFamily, FontFamilyName, FontFeatures, FontStyle, FontVariation, FontVariations, FontWeight,
+    GenericFamily, RangedBuilder, StyleProperty,
 };
 
-use crate::fonts::UI_FAMILY;
+use crate::fonts::{FALLBACK_FAMILY, HEADING_FAMILY, UI_FAMILY};
 
 /// Which font family to use. Fallback for scripts the family does not
 /// cover (Georgian, Arabic, CJK, ...) is automatic.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum FamilySpec {
-    /// The UI face: vendored Inter (variable).
+    /// The UI and body face, [`UI_FAMILY`].
     #[default]
     Ui,
+    /// The face for headings and display, [`HEADING_FAMILY`].
+    Heading,
     /// A family by name (e.g. "Noto Sans Georgian").
     Named(String),
     SansSerif,
@@ -29,22 +31,38 @@ pub enum FamilySpec {
 
 impl FamilySpec {
     fn to_parley(&self) -> FontFamily<'static> {
-        let names: Vec<FontFamilyName<'static>> = match self {
-            // No generic sans-serif after Inter: a system sans that covers
-            // more scripts (e.g. DejaVu Sans) would then win over the
-            // bundled script fallbacks. Uncovered characters go through
-            // script fallback instead.
-            FamilySpec::Ui => vec![FontFamilyName::Named(Cow::Borrowed(UI_FAMILY))],
-            FamilySpec::Named(name) => vec![
-                FontFamilyName::Named(Cow::Owned(name.clone())),
-                FontFamilyName::Named(Cow::Borrowed(UI_FAMILY)),
-            ],
+        // No generic sans-serif at the end of a stack: a system sans that
+        // covers more scripts (e.g. DejaVu Sans) would then win over the
+        // bundled script fallbacks. The fallback face is named for the
+        // symbols no script fallback reaches.
+        let stack = |first: &[&'static str]| {
+            first
+                .iter()
+                .chain([&FALLBACK_FAMILY])
+                .map(|&name| FontFamilyName::Named(Cow::Borrowed(name)))
+                .collect::<Vec<_>>()
+        };
+        let names = match self {
+            FamilySpec::Ui => stack(&[UI_FAMILY]),
+            FamilySpec::Heading => stack(&[HEADING_FAMILY]),
+            FamilySpec::Named(name) => {
+                let mut names = vec![FontFamilyName::Named(Cow::Owned(name.clone()))];
+                names.extend(stack(&[UI_FAMILY]));
+                names
+            }
             FamilySpec::SansSerif => vec![FontFamilyName::Generic(GenericFamily::SansSerif)],
             FamilySpec::Serif => vec![FontFamilyName::Generic(GenericFamily::Serif)],
             FamilySpec::Monospace => vec![FontFamilyName::Generic(GenericFamily::Monospace)],
         };
         FontFamily::List(Cow::Owned(names))
     }
+}
+
+/// The optical size axis follows the text size, as CSS
+/// `font-optical-sizing: auto` does; a face without the axis ignores it.
+fn optical_size(size: f32) -> StyleProperty<'static, ColorRole> {
+    let opsz = FontVariation::new(parley::setting::Tag::new(b"opsz"), size);
+    StyleProperty::FontVariations(FontVariations::List(Cow::Owned(vec![opsz])))
 }
 
 /// An OpenType feature setting, e.g. `tnum=1`.
@@ -57,7 +75,7 @@ pub struct FontFeature {
 impl FontFeature {
     /// Tabular figures (parameter fields, UI spec §4).
     pub const TNUM: FontFeature = FontFeature::on(*b"tnum");
-    /// Inter stylistic set 1 (open digits).
+    /// Stylistic set 1; what it changes is the face's own.
     pub const SS01: FontFeature = FontFeature::on(*b"ss01");
     /// Slashed zero.
     pub const ZERO: FontFeature = FontFeature::on(*b"zero");
@@ -131,7 +149,8 @@ pub struct TextStyle {
     pub family: FamilySpec,
     /// Font size in logical pixels.
     pub size: f32,
-    /// CSS weight, 1..=1000 (Inter's variable axis spans 100..=900).
+    /// CSS weight, 1..=1000; a variable face clamps it to its axis (Cal
+    /// Sans UI spans 400..=700).
     pub weight: f32,
     pub italic: bool,
     pub features: Vec<FontFeature>,
@@ -196,6 +215,7 @@ impl TextStyle {
     pub(crate) fn push_defaults(&self, b: &mut RangedBuilder<'_, ColorRole>) {
         b.push_default(StyleProperty::FontFamily(self.family.to_parley()));
         b.push_default(StyleProperty::FontSize(self.size));
+        b.push_default(optical_size(self.size));
         b.push_default(StyleProperty::FontWeight(FontWeight::new(self.weight)));
         b.push_default(StyleProperty::FontStyle(if self.italic {
             FontStyle::Italic
@@ -210,6 +230,39 @@ impl TextStyle {
         b.push_default(StyleProperty::Brush(self.color));
         b.push_default(StyleProperty::Underline(self.underline));
     }
+
+    /// Cal Sans has a few Greek letters (λ, ξ, π and capitals) and not the
+    /// rest, so font selection alone would split a Greek word between two
+    /// faces: its families give whole Greek runs to the fallback face.
+    /// Spans push after this, so a span's own family still wins.
+    pub(crate) fn push_script_faces(&self, b: &mut RangedBuilder<'_, ColorRole>, text: &str) {
+        if !matches!(self.family, FamilySpec::Ui | FamilySpec::Heading) {
+            return;
+        }
+        for range in greek_runs(text) {
+            let face = FontFamilyName::Named(Cow::Borrowed(FALLBACK_FAMILY));
+            let family = FontFamily::List(Cow::Owned(vec![face]));
+            b.push(StyleProperty::FontFamily(family), range);
+        }
+    }
+}
+
+/// The byte ranges of `text` written in Greek, with the combining marks
+/// that sit on those letters.
+fn greek_runs(text: &str) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for (at, c) in text.char_indices() {
+        let end = at + c.len_utf8();
+        let follows = runs.last().is_some_and(|r| r.end == at);
+        let greek = matches!(c, '\u{370}'..='\u{3FF}' | '\u{1F00}'..='\u{1FFF}');
+        let mark = matches!(c, '\u{300}'..='\u{36F}');
+        match runs.last_mut() {
+            Some(run) if follows && (greek || mark) => run.end = end,
+            _ if greek => runs.push(at..end),
+            _ => {}
+        }
+    }
+    runs
 }
 
 /// A rich-text override applied to a byte range of the text. Unset fields
@@ -285,6 +338,7 @@ impl StyleSpan {
         }
         if let Some(size) = self.size {
             b.push(StyleProperty::FontSize(size), range.clone());
+            b.push(optical_size(size), range.clone());
         }
         if let Some(weight) = self.weight {
             b.push(

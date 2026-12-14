@@ -291,10 +291,10 @@ impl Dialog {
         let titled = self.floating.is_none();
         let mut h = 2.0 * pad;
         if titled {
-            h += style::measure_wrapped(&self.env, theme, &self.title, tsize, 600.0, inner);
+            h += title_height(&self.env, &self.title, tsize, inner);
         }
         if let Some(msg) = &self.message {
-            h += 6.0 + style::measure_wrapped(&self.env, theme, msg, m.font, 400.0, inner);
+            h += 6.0 + style::measure_wrapped(&self.env, msg, m.font, 400.0, inner);
         }
         if let Some((ch, _)) = &self.content {
             h += if titled { 12.0 } else { 0.0 } + ch;
@@ -397,9 +397,21 @@ impl Dialog {
     }
 }
 
+const TITLE_WEIGHT: f32 = 600.0;
+
 fn title_size(theme: &Theme) -> (f32, f32) {
     let s = theme.tokens.type_scale.sizes[3];
     (s, (s * 1.3).ceil())
+}
+
+/// Height of the title, a heading, wrapped at `width`.
+fn title_height(env: &Env, title: &str, size: f32, width: f32) -> f32 {
+    use livspeil_ui_text::{FamilySpec, LayoutOptions, TextLayout};
+    let mut style = style::ui_text_style(size, TITLE_WEIGHT);
+    style.family = FamilySpec::Heading;
+    let mut fonts = env.fonts();
+    let layout = TextLayout::new(&mut fonts, title, &style, LayoutOptions::wrap(width));
+    layout.height().ceil()
 }
 
 fn layer_key(view: View<Dialog>) -> String {
@@ -444,21 +456,22 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
 
     let mut body = div().key("body").flex_col().gap(6.0);
     if d.floating.is_none() {
-        let title_h = style::measure_wrapped(&d.env, theme, &d.title, tsize, 600.0, inner);
+        let title_h = title_height(&d.env, &d.title, tsize, inner);
         body = body.child(
             text(d.title.clone())
                 .key("title")
                 .name("dialog-title")
                 .w(inner)
                 .h(title_h)
+                .heading()
                 .font_size(tsize)
-                .font_weight(600.0)
+                .font_weight(TITLE_WEIGHT)
                 .text_color(c.text_primary)
                 .hit_test(false),
         );
     }
     if let Some(msg) = &d.message {
-        let mh = style::measure_wrapped(&d.env, theme, msg, m.font, 400.0, inner);
+        let mh = style::measure_wrapped(&d.env, msg, m.font, 400.0, inner);
         body = body.child(
             text(msg.clone())
                 .key("message")

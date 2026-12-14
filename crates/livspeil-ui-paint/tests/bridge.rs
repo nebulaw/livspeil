@@ -4,12 +4,13 @@
 //! Scene conversion, text caching and atlas uploads.
 
 use livspeil_ui_core::{
-    App, Element, ElementId, FontFeature, FontSpec, PaintCmd, Quad, Render, Scene, TestHost,
+    App, Element, ElementId, Face, FontFeature, FontSpec, PaintCmd, Quad, Render, Scene, TestHost,
     TextRun, ViewContext, div, text,
 };
 use livspeil_ui_layout::{Corners, Rect, Size, Transform2D, Vec2};
-use livspeil_ui_paint::{FontSystem, PaintBridge, PaintError, TextContext};
+use livspeil_ui_paint::{FontSystem, PaintBridge, PaintError, TextContext, text_style};
 use livspeil_ui_render::{BorderWidth, DisplayList, Primitive};
+use livspeil_ui_text::FamilySpec;
 use livspeil_ui_theme::{Color, Material, Theme, Tier};
 use livspeil_ui_widgets::Button;
 
@@ -46,11 +47,22 @@ fn glyph_runs(list: &DisplayList) -> usize {
 }
 
 #[test]
+fn a_heading_is_shaped_in_the_heading_face() {
+    let body = FontSpec::sized(15.0);
+    let heading = FontSpec {
+        face: Face::Heading,
+        ..body.clone()
+    };
+    assert_eq!(text_style(&body).family, FamilySpec::Ui);
+    assert_eq!(text_style(&heading).family, FamilySpec::Heading);
+}
+
+#[test]
 fn core_view_paints_quads_and_text_with_cached_layouts() {
     let mut bridge = PaintBridge::new(FontSystem::test());
     let (host, scene) = demo_scene(&bridge);
-    // Measured, not the character-count estimate: Inter at 13 px is ~6.5
-    // px per char.
+    // Measured, not the character-count estimate: the UI face at 13 px is
+    // ~6.5 px per char.
     let hello = host.app.bounds(host.app.find("hello").unwrap()).unwrap();
     assert!(hello.width > 60.0 && hello.width < 110.0, "{hello:?}");
     assert!(hello.height > 13.0 && hello.height < 20.0, "{hello:?}");

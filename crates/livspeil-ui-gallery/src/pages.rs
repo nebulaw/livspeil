@@ -156,7 +156,7 @@ impl State {
                     .name("select:Easing"),
             ),
             app.new_view(
-                Select::new(env, font, ["Inter", "Inter Display", "JetBrains Mono"])
+                Select::new(env, font, ["Cal Sans UI", "Geist Mono", "Fraunces"])
                     .label("Font")
                     .placeholder("Choose a font…")
                     .width(180.0)
@@ -779,7 +779,7 @@ fn typography(theme: &Theme) -> Element {
         "Title 2",
         "Title 1",
     ];
-    let mut scale = card(theme, "Type scale (Inter)").gap(6.0);
+    let mut scale = card(theme, "Type scale (Cal Sans UI)").gap(6.0);
     for (size, name) in theme.tokens.type_scale.sizes.iter().zip(names) {
         scale = scale.child(
             row()

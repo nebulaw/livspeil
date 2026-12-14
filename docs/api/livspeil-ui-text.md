@@ -254,8 +254,20 @@ impl FontSystem {
 }
 // impl Debug, Default
 
-/// Family name of the vendored Inter variable font (its name table says "Inter Variable", which also keeps it apart from a system-installed static "Inter").
-pub const UI_FAMILY: &str = "Inter Variable";
+/// The handwriting face.
+pub const HANDWRITING_FAMILY: &str = "Caveat";
+
+/// The face for headings and display, with an optical size axis.
+pub const HEADING_FAMILY: &str = "Cal Sans";
+
+/// The default monospace face.
+pub const MONO_FAMILY: &str = "Geist Mono";
+
+/// The serif face.
+pub const SERIF_FAMILY: &str = "Fraunces";
+
+/// The UI and body face: Cal Sans UI (D99), by the name in its file.
+pub const UI_FAMILY: &str = "Cal Sans Text UI";
 
 /// Which side of a line or direction boundary a cursor sticks to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -306,7 +318,7 @@ pub struct GlyphRun {
 }
 // (and private fields)
 impl GlyphRun {
-    /// The face's family name (from its name table).
+    /// The face's family name, as the collection knows it: the typographic family of the name table, else the legacy one (a variable face's legacy name can carry a weight, "Fraunces Black").
     pub fn font_family(&self) -> String;
     /// Raw font bytes and face index, for custom rasterization.
     pub fn font_data(&self) -> (&[u8], u32);
@@ -522,8 +534,10 @@ pub enum ColorRole {
 /// Which font family to use.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum FamilySpec {
-    /// The UI face: vendored Inter (variable).
+    /// The UI and body face, [`UI_FAMILY`].
     Ui,
+    /// The face for headings and display, [`HEADING_FAMILY`].
+    Heading,
     /// A family by name (e.g.
     Named(String),
     SansSerif,
@@ -540,7 +554,7 @@ pub struct FontFeature {
 impl FontFeature {
     /// Tabular figures (parameter fields, UI spec §4).
     pub const TNUM: FontFeature = FontFeature::on(*b"tnum");
-    /// Inter stylistic set 1 (open digits).
+    /// Stylistic set 1; what it changes is the face's own.
     pub const SS01: FontFeature = FontFeature::on(*b"ss01");
     /// Slashed zero.
     pub const ZERO: FontFeature = FontFeature::on(*b"zero");
@@ -591,7 +605,7 @@ pub struct TextStyle {
     pub family: FamilySpec,
     /// Font size in logical pixels.
     pub size: f32,
-    /// CSS weight, 1..=1000 (Inter's variable axis spans 100..=900).
+    /// CSS weight, 1..=1000; a variable face clamps it to its axis (Cal Sans UI spans 400..=700).
     pub weight: f32,
     pub italic: bool,
     pub features: Vec<FontFeature>,
