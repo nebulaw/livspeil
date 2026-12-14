@@ -26,9 +26,9 @@ use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use livspeil_desk::{Rect, SurfaceId};
-use livspeil_ui_core::{App, EntityId, Layer, spring_step};
+use livspeil_ui_core::{App, EntityId, Layer};
 use livspeil_ui_layout::{Transform2D, Vec2};
-use livspeil_ui_theme::{MotionClass, MotionSpec, PropertyKind, SpringSpec};
+use livspeil_ui_theme::{MotionClass, MotionSpec, PropertyKind, SpringSpec, spring_step};
 
 /// The motion scope `motion.toml` overrides windows with.
 pub(crate) const SCOPE: &str = "windows";

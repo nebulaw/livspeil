@@ -13,9 +13,8 @@ use livspeil_ui_layout::style::{
     Position, length,
 };
 use livspeil_ui_layout::{Corners, Rect, Style, Transform2D, Vec2, taffy};
-use livspeil_ui_theme::{Color, Elevation, Material, MotionClass};
+use livspeil_ui_theme::{Color, Easing, Elevation, Material, MotionClass};
 
-use crate::anim::Easing;
 use crate::app::EventCx;
 use crate::entity::{AnyView, Render, View};
 use crate::input::{ClickEvent, DragEvent, ImeEvent, KeyEvent, PointerEvent};
