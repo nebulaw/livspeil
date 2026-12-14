@@ -13,6 +13,7 @@
 //! ```text
 //! releases/<id>/bin/livspeil, bin/livspeil-live   the programs
 //! releases/<id>/manifest.toml                     what it is (Manifest)
+//! releases/<id>/share/fonts/<family>/             the type families (D99)
 //! current -> releases/<id>                        the release in use
 //! newest                                          the newest id (Live watches it)
 //! skipped                                         ids `rollback` left
@@ -21,7 +22,8 @@
 //!
 //! and `~/.local/bin/livspeil` is a link to `current/bin/livspeil`
 //! ([`command_link`]), made when missing and never put in place of a file
-//! that is not a link into the store.
+//! that is not a link into the store. `$XDG_DATA_HOME/fonts/livspeil` is a
+//! link to `current/share/fonts` under the same rule ([`font_link`]).
 //!
 //! - [`Store::install`] puts a release in: copied into a hidden folder of
 //!   the store, then renamed to its id, so a release is whole or absent.
@@ -39,11 +41,12 @@
 //!   newer one to offer it.
 //!
 //! Nothing here deletes a release or touches a file outside the store
-//! other than the command link.
+//! other than those two links.
 
 #![forbid(unsafe_code)]
 
 mod date;
+mod fonts;
 mod manifest;
 mod store;
 
@@ -52,6 +55,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub use date::{date_seconds, normalize_date, short_date, stamp, utc_date};
+pub use fonts::{FONTS_DIR, Fonts, font_link};
 pub use manifest::{MAX_CHANGES, MAX_MANIFEST, Manifest, is_valid_id, release_id};
 pub use store::{
     COMMAND, CURRENT_LINK, Install, Installed, LIVE, LinkOutcome, LinkState, MANIFEST_FILE,
@@ -89,6 +93,8 @@ pub enum ReleaseError {
     Oldest(String),
     /// A program to install is missing.
     MissingBinary(PathBuf),
+    /// The folder of fonts to install is missing.
+    MissingFonts(PathBuf),
     /// `path` is in the way and is not ours to replace.
     Refused {
         /// The file.
@@ -114,6 +120,7 @@ impl fmt::Display for ReleaseError {
                 write!(f, "{id} is the oldest release: there is none before it")
             }
             ReleaseError::MissingBinary(p) => write!(f, "{}: no such program", p.display()),
+            ReleaseError::MissingFonts(p) => write!(f, "{}: no such font folder", p.display()),
             ReleaseError::Refused { path, why } => write!(f, "{}: {why}", path.display()),
         }
     }
