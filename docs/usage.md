@@ -325,6 +325,10 @@ cargo run --release -p livspeil-live
 target/release/livspeil wake
 ```
 
+This opens Live in a window with sample clients. To use it as your desktop,
+see "On the seat" below; D98 will make plain `livspeil wake` do that (board
+A43, not built yet).
+
 The desktop (`specs/desk.md`) on a black backdrop, with
 one empty window. Drag its title bar to move it; a press anywhere on it
 focuses and raises it. On the right of the title bar, **arrange** fills the
