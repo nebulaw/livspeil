@@ -984,12 +984,10 @@ these slices make visible.
 
 - Stepping through workspaces wraps around; an option will turn the wrap
   off.
-- Motion Jump, one setting for all motion (`[x]` or `[ ]`): a new input
-  during a running animation either jumps to the new state at once or
-  continues from where the motion is seen. Never is an input queued behind
-  an animation. Today a workspace switch during a slide jumps (kept on
-  purpose for fast stepping); the setting will cover every motion through
-  one mechanism, not per animation.
+- `interrupt` (D106, replacing the "Motion Jump" setting): per kind of
+  motion, what a new input does to a running one, `continue` or `finish`.
+  Built with the animation core (board, stage 1 plan); today a workspace
+  switch finishes and window motion continues.
 - Config errors (a broken `rules.toml`) are printed in the terminal and
   shown as a notice in Live (section 9); they will take the Shell's style
   when the Shell exists.

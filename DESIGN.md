@@ -40,15 +40,17 @@ components.
 
 ## Motion
 
-- **A new input never waits for a running animation. It takes over at once:
-  the motion jumps to the new state, or retargets from where it is seen.
-  Nothing is queued behind an animation in progress.** Which of the two
-  (jump, or continue from the current position) is one setting for all
-  motion, "Motion Jump", planned in `specs/desk.md`
-  ("Later"); until it exists, a workspace switch during a slide jumps.
+- **A new input never waits for a running animation. It takes over at once
+  and nothing is queued behind an animation in progress.** How it takes over
+  is a property of each kind of motion, `interrupt` (D106): `continue`
+  starts from what is seen, at its speed; `finish` lands the running motion
+  at once and starts the new one from there. Motion continues by default;
+  switching workspaces finishes. A finger or pointer grabbing something in
+  motion always continues from what is seen.
   Why: fast input is a power-user tool; animations must adapt to the keys,
   not hold them up.
   <!-- 2026-12-03: "the animations should jump back or adapt based on the key inputs, so they won't wait for the ongoing animation that is the power user tool for me" -->
+  <!-- 2026-12-14: "by default ... interruptable and workspace switching is one of those kind of animation that could have motion jump ... by default workspace switching motion could jump" -->
 
 - **Livspeil's own motion does not use springs. Springs stay available as a
   style people can choose. Interrupted motion still continues from its
