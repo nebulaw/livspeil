@@ -82,6 +82,19 @@ impl Easing {
         }
     }
 
+    /// [`Self::apply`] and [`Self::slope`] together, solving the curve once.
+    pub(super) fn value_and_slope(self, t: f32) -> (f32, f32) {
+        let t = t.clamp(0.0, 1.0);
+        if let Easing::CubicBezier(x1, y1, x2, y2) = self.sanitized() {
+            let s = bezier_param(x1, x2, t);
+            let dx = bezier_slope(x1, x2, s);
+            if dx > 1e-3 {
+                return (bezier(y1, y2, s), bezier_slope(y1, y2, s) / dx);
+            }
+        }
+        (self.apply(t), self.slope(t))
+    }
+
     /// The slope of [`Self::apply`] at `t`: eased progress per progress.
     #[must_use]
     pub fn slope(self, t: f32) -> f32 {

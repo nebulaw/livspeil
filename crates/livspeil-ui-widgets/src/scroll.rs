@@ -166,6 +166,27 @@ struct Settle {
     run: Option<(Motion<[f32; 2]>, f32)>,
 }
 
+/// One axis of a settling scroll: `now` (offset, speed) of a motion from
+/// `start` to `target`, stopped at the target instead of passing it from
+/// the side it started on (or left toward), and held inside `range`,
+/// widened to where it started and where it goes.
+fn hold(start: (f32, f32), target: f32, now: (f32, f32), range: (f32, f32)) -> (f32, f32) {
+    let ((from, v0), (x, v)) = (start, now);
+    let side = if from == target { v0 } else { from - target };
+    if (x - target) * side < 0.0 {
+        return (target, 0.0);
+    }
+    let low = range.0.min(from).min(target);
+    let high = range.1.max(from).max(target);
+    if x < low {
+        (low, 0.0)
+    } else if x > high {
+        (high, 0.0)
+    } else {
+        (x, v)
+    }
+}
+
 /// Within a quarter pixel and nearly still counts as arrived.
 const SETTLE_REST: Rest = Rest {
     distance: 0.25,
@@ -430,13 +451,14 @@ impl Scroller {
                     self.phase = ScrollPhase::Idle;
                 }
             }
-            ScrollPhase::Settling(settle) => self.settle(settle, dt, spring),
+            ScrollPhase::Settling(settle) => self.settle(settle, dt, p, spring),
         }
         self.is_moving()
     }
 
-    /// One step of the way to a resting place, never past it by choice.
-    fn settle(&mut self, settle: Settle, dt: f32, spec: MotionSpec) {
+    /// One step of the way to a resting place, held by [`hold`] so that no
+    /// style passes it by choice or runs on past the overscroll limit.
+    fn settle(&mut self, settle: Settle, dt: f32, p: &ScrollPhysics, spec: MotionSpec) {
         let MotionSpec::Run(style) = spec.without_overshoot() else {
             self.jump_to(settle.target);
             return;
@@ -460,8 +482,24 @@ impl Scroller {
             return;
         }
         if elapsed > 0.0 {
-            self.offset = Vec2::new(sample.value[0], sample.value[1]);
-            self.velocity = Vec2::new(sample.velocity[0], sample.velocity[1]);
+            let max = self.max();
+            let limit = if p.rubber_band {
+                Vec2::new(self.viewport.width, self.viewport.height) * p.overscroll_limit
+            } else {
+                Vec2::ZERO
+            };
+            let [x, y] = [0, 1].map(|i| {
+                let (max, limit) = ([max.x, max.y][i], [limit.x, limit.y][i]);
+                let start = (motion.from[i], motion.velocity[i]);
+                let now = (sample.value[i], sample.velocity[i]);
+                hold(start, target[i], now, (-limit, max + limit))
+            });
+            self.offset = Vec2::new(x.0, y.0);
+            self.velocity = Vec2::new(x.1, y.1);
+            if self.offset == settle.target && self.velocity == Vec2::ZERO {
+                self.phase = ScrollPhase::Idle;
+                return;
+            }
         }
         self.phase = ScrollPhase::Settling(Settle {
             target: settle.target,

@@ -8,16 +8,20 @@
 //!
 //! - A curve from rest is `from + (to - from) * E(t / D)`.
 //! - A curve that continues a motion is the cubic Hermite from
-//!   `(from, velocity)` to `(to, 0)`. Moving fast toward the target, its
-//!   duration shrinks until `duration * velocity <= 3 * distance`, so it
-//!   does not overshoot; it never shrinks below `D / 4`. Moving away, it
-//!   goes on briefly and turns.
+//!   `(from, velocity)` to `(to, 0)`. Moving fast for the distance left, its
+//!   duration shrinks to `3 * distance / speed`, never below `D / 4`: toward
+//!   the target that is what keeps it from overshooting; away from it, it
+//!   goes on briefly and turns; with no distance left it bumps for `D / 4`.
 //! - A spring is the analytic step, capped at [`MAX_MOTION_SECONDS`].
 //!
-//! Each component of a value moves by itself. Every input is untrusted: a
+//! A value's components share one duration, set by the dominant motion (the
+//! most travel), so a retarget along a line stays on it. The others follow
+//! that clock: one at rest cannot pass its target; one that is fast for its
+//! distance may pass and come back, by at most `4/27 * speed * duration`.
+//! A spring moves each component by itself. Every input is untrusted: a
 //! number that is not finite ends the motion at its target.
 
-use super::style::{Easing, SpringSpec, Style};
+use super::style::Style;
 
 /// The longest any motion runs, in seconds: a curve's duration is clamped
 /// to it and a spring still moving then is at its target.
@@ -69,17 +73,14 @@ pub struct Sample<R> {
 
 impl<R: Copy + AsRef<[f32]> + AsMut<[f32]>> Motion<R> {
     /// The value and velocity `t` seconds after the start, on the way to
-    /// `target`. At or before time 0 (and for a `t` that is not a number) it is
-    /// still where it started, at its starting speed.
+    /// `target`. At or before time 0 (and for a `t` that is not a number) it
+    /// is still where it started, at its starting speed.
     #[must_use]
     pub fn sample(&self, target: R, t: f32, rest: Rest) -> Sample<R> {
-        let to = target;
         let t = t.max(0.0);
-        // A velocity that is not a number counts as none.
-        let speed = |v: f32| if v.is_finite() { v } else { 0.0 };
         let mut out = Sample {
-            value: to,
-            velocity: to,
+            value: target,
+            velocity: target,
             done: true,
         };
         out.velocity.as_mut().fill(0.0);
@@ -90,34 +91,21 @@ impl<R: Copy + AsRef<[f32]> + AsMut<[f32]>> Motion<R> {
         // take the continuing path, so a vector stays in step.
         let mut continuing = false;
         let mut at_rest = true;
-        for ((&from, &v), &to) in self
-            .from
-            .as_ref()
-            .iter()
-            .zip(self.velocity.as_ref())
-            .zip(to.as_ref())
-        {
-            let v = speed(v);
+        for (from, v, to) in self.components(&target) {
             continuing |= v.abs() >= rest.speed;
             at_rest &= (to - from).abs() < rest.distance && v.abs() < rest.speed;
         }
         if at_rest {
             return out;
         }
-        for (((&from, &v), &to), (x, dx)) in self
-            .from
-            .as_ref()
-            .iter()
-            .zip(self.velocity.as_ref())
-            .zip(to.as_ref())
-            .zip(
-                out.value
-                    .as_mut()
-                    .iter_mut()
-                    .zip(out.velocity.as_mut().iter_mut()),
-            )
-        {
-            let (nx, nv, done) = self.component(from, speed(v), to, t, rest, continuing);
+        let clock = self.clock(&target, t, continuing);
+        for ((from, v, to), (x, dx)) in self.components(&target).zip(
+            out.value
+                .as_mut()
+                .iter_mut()
+                .zip(out.velocity.as_mut().iter_mut()),
+        ) {
+            let (nx, nv, done) = component(clock, from, v, to, rest);
             (*x, *dx) = (nx, nv);
             out.done &= done;
         }
@@ -129,82 +117,132 @@ impl<R: Copy + AsRef<[f32]> + AsMut<[f32]>> Motion<R> {
         out
     }
 
-    /// One component at `t`: `(value, velocity, done)`.
-    fn component(
-        &self,
-        from: f32,
-        v: f32,
-        to: f32,
-        t: f32,
-        rest: Rest,
-        continuing: bool,
-    ) -> (f32, f32, bool) {
-        if !from.is_finite() || !to.is_finite() {
-            return (to, 0.0, true);
-        }
+    /// `(from, velocity, target)` of each component; a velocity that is not
+    /// a number counts as none.
+    fn components<'a>(&'a self, target: &'a R) -> impl Iterator<Item = (f32, f32, f32)> + 'a {
+        self.from
+            .as_ref()
+            .iter()
+            .zip(self.velocity.as_ref())
+            .zip(target.as_ref())
+            .map(|((&from, &v), &to)| (from, if v.is_finite() { v } else { 0.0 }, to))
+    }
+
+    /// What all components share at `t`: one duration, one easing value.
+    fn clock(&self, target: &R, t: f32, continuing: bool) -> Clock {
         if t <= 0.0 {
-            return (from, v, false);
+            return Clock::Start;
         }
-        let (x, v, done) = match self.style {
-            Style::Spring(s) => spring(s, from, v, to, t, rest),
+        match self.style {
+            Style::Spring(s) if t < MAX_MOTION_SECONDS => {
+                let (omega, zeta) = s.coefficients();
+                Clock::Spring { t, omega, zeta }
+            }
+            Style::Spring(_) => Clock::Over,
             Style::Curve { duration, easing } => {
-                let d = duration.min(MAX_MOTION_SECONDS);
-                if continuing {
-                    hermite(d, from, v, to, t, rest)
+                let full = duration.min(MAX_MOTION_SECONDS);
+                let d = if continuing {
+                    self.continuing_duration(target, full)
                 } else {
-                    eased(d, easing, from, to, t, rest)
+                    full
+                };
+                if t >= d {
+                    Clock::Over
+                } else if continuing {
+                    Clock::Hermite { s: t / d, d }
+                } else {
+                    let (value, slope) = easing.value_and_slope(t / d);
+                    Clock::Eased {
+                        value,
+                        rate: slope / d,
+                    }
                 }
             }
-        };
-        // Overflow on the way counts as arrived.
-        if x.is_finite() && v.is_finite() {
-            (x, v, done)
-        } else {
-            (to, 0.0, true)
         }
     }
+
+    /// How long a curve continuing a motion takes: `3 * distance / speed`,
+    /// between a quarter of `full` and `full`, of the dominant motion. That
+    /// is the one with the most travel (distance left plus speed times
+    /// `full`), weighted so steeply that a lesser one barely has a say, yet
+    /// continuously: no switch between components. It is the same toward
+    /// the target and away from it, so it is continuous as a distance
+    /// crosses zero.
+    fn continuing_duration(&self, target: &R, full: f32) -> f32 {
+        let parts = || {
+            self.components(target)
+                .map(|(from, v, to)| ((to - from).abs(), v.abs()))
+                .filter(|(distance, _)| distance.is_finite())
+        };
+        let travel = |(distance, speed): (f32, f32)| distance + speed * full;
+        let most = parts().map(travel).fold(0.0_f32, f32::max);
+        let (mut distance, mut speed) = (0.0_f32, 0.0_f32);
+        for part in parts() {
+            let weight = (travel(part) / most).powi(4);
+            distance += part.0 * weight;
+            speed += part.1 * weight;
+        }
+        // `min` first: a quotient that is not a number becomes `full`.
+        (3.0 * distance / speed).min(full).max(full * 0.25)
+    }
 }
 
-/// One component on a spring: `(value, velocity, done)`.
-fn spring(s: SpringSpec, from: f32, v: f32, to: f32, t: f32, rest: Rest) -> (f32, f32, bool) {
-    if t >= MAX_MOTION_SECONDS {
+/// The part of a sample that every component shares.
+#[derive(Clone, Copy)]
+enum Clock {
+    /// Not started.
+    Start,
+    /// Past the end.
+    Over,
+    Spring {
+        t: f32,
+        omega: f32,
+        zeta: f32,
+    },
+    /// A curve from rest: eased progress and its change per second.
+    Eased {
+        value: f32,
+        rate: f32,
+    },
+    /// A curve continuing a motion: progress `s` of `d` seconds.
+    Hermite {
+        s: f32,
+        d: f32,
+    },
+}
+
+/// One component: `(value, velocity, done)`.
+fn component(clock: Clock, from: f32, v: f32, to: f32, rest: Rest) -> (f32, f32, bool) {
+    if !from.is_finite() || !to.is_finite() {
         return (to, 0.0, true);
     }
-    let (omega, zeta) = s.coefficients();
-    let (x, v) = spring_step(from - to, v, t, omega, zeta);
-    let done = x.abs() < rest.distance && v.abs() < rest.speed;
-    (to + x, v, done)
-}
-
-/// One component of a curve starting from rest.
-fn eased(d: f32, e: Easing, from: f32, to: f32, t: f32, rest: Rest) -> (f32, f32, bool) {
     let delta = to - from;
-    if t >= d || delta.abs() < rest.distance {
-        return (to, 0.0, true);
-    }
-    let s = t / d;
-    (from + delta * e.apply(s), delta * e.slope(s) / d, false)
-}
-
-/// One component of a curve continuing a motion.
-fn hermite(d: f32, from: f32, v: f32, to: f32, t: f32, rest: Rest) -> (f32, f32, bool) {
-    let delta = to - from;
-    if delta.abs() < rest.distance && v.abs() < rest.speed {
-        return (to, 0.0, true);
-    }
-    let d = if v * delta > 0.0 {
-        (3.0 * delta / v).min(d).max(d * 0.25)
-    } else {
-        d
+    let still = delta.abs() < rest.distance && v.abs() < rest.speed;
+    let (x, v, done) = match clock {
+        Clock::Start => (from, v, false),
+        Clock::Over => (to, 0.0, true),
+        Clock::Spring { t, omega, zeta } => {
+            let (x, v) = spring_step(from - to, v, t, omega, zeta);
+            let done = x.abs() < rest.distance && v.abs() < rest.speed;
+            (to + x, v, done)
+        }
+        Clock::Eased { value, rate } if delta.abs() >= rest.distance => {
+            (from + delta * value, delta * rate, false)
+        }
+        Clock::Hermite { s, d } if !still => {
+            let m = v * d;
+            let value = from + m * s * (1.0 - s) * (1.0 - s) + delta * s * s * (3.0 - 2.0 * s);
+            let velocity = (m * (1.0 - s) * (1.0 - 3.0 * s) + delta * 6.0 * s * (1.0 - s)) / d;
+            (value, velocity, false)
+        }
+        Clock::Eased { .. } | Clock::Hermite { .. } => (to, 0.0, true),
     };
-    if t >= d {
-        return (to, 0.0, true);
+    // Overflow on the way counts as arrived.
+    if x.is_finite() && v.is_finite() {
+        (x, v, done)
+    } else {
+        (to, 0.0, true)
     }
-    let s = t / d;
-    let m = v * d;
-    let value = from + m * s * (1.0 - s) * (1.0 - s) + delta * s * s * (3.0 - 2.0 * s);
-    let velocity = (m * (1.0 - s) * (1.0 - 3.0 * s) + delta * 6.0 * s * (1.0 - s)) / d;
-    (value, velocity, false)
 }
 
 /// Advance one spring component analytically by `dt` seconds.

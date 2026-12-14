@@ -397,21 +397,79 @@ fn content_that_is_a_view_scrolls_like_any_other() {
     assert!((top(&h) - 60.0).abs() < 0.5, "{}", top(&h));
 }
 
+fn curve(seconds: f32) -> MotionSpec {
+    MotionSpec::Run(Style::Curve {
+        duration: seconds,
+        easing: livspeil_ui_core::Easing::EaseInOut,
+    })
+}
+
 #[test]
-fn an_animated_scroll_on_a_curve_arrives_without_restarting() {
+fn the_same_target_again_does_not_restart_a_curve() {
     let p = ScrollPhysics::default();
-    let spec = MotionSpec::Run(Style::Curve {
-        duration: 0.2,
-        easing: livspeil_ui_core::Easing::EaseOut,
-    });
-    let mut s = scroller();
-    s.scroll_to(Vec2::new(0.0, 200.0));
-    let mut frames = 0;
-    while s.tick(DT, &p, spec) {
-        // The same target again: the run goes on.
-        s.scroll_to(Vec2::new(0.0, 200.0));
-        frames += 1;
-        assert!(frames < 40, "never arrived");
+    let (mut left_alone, mut repeated) = (scroller(), scroller());
+    let target = Vec2::new(0.0, 200.0);
+    left_alone.scroll_to(target);
+    repeated.scroll_to(target);
+    for frame in 0..40 {
+        let moving = left_alone.tick(DT, &p, curve(0.2));
+        assert_eq!(repeated.tick(DT, &p, curve(0.2)), moving, "frame {frame}");
+        assert_eq!(repeated.offset(), left_alone.offset(), "frame {frame}");
+        if !moving {
+            assert_eq!(left_alone.offset(), target);
+            return;
+        }
+        repeated.scroll_to(target);
     }
-    assert_eq!(s.offset(), Vec2::new(0.0, 200.0));
+    panic!("never arrived");
+}
+
+#[test]
+fn a_fast_bounce_stays_within_the_overscroll_limit() {
+    let p = ScrollPhysics::default();
+    let limit = 800.0 + p.overscroll_limit * 200.0;
+    for spec in [curve(0.2), curve(1.0), spring()] {
+        let mut s = scroller();
+        s.jump_to(Vec2::new(0.0, 500.0));
+        flick(&mut s, &p, -80.0, 3, 0);
+        let mut furthest = 0.0_f32;
+        for _ in 0..600 {
+            let moving = s.tick(DT, &p, spec);
+            furthest = furthest.max(s.offset().y);
+            if !moving {
+                break;
+            }
+        }
+        assert!(furthest > 800.0, "no bounce: {furthest}");
+        assert!(furthest <= limit, "{spec:?} went to {furthest}");
+        assert_eq!(s.offset().y, 800.0);
+    }
+}
+
+#[test]
+fn a_scroll_to_never_passes_its_target() {
+    let p = ScrollPhysics {
+        rubber_band: false,
+        ..ScrollPhysics::default()
+    };
+    for spec in [curve(0.2), curve(1.0), spring()] {
+        let mut s = scroller();
+        flick(&mut s, &p, -80.0, 3, 0);
+        while !s.is_gliding() {
+            assert!(s.tick(DT, &p, spec));
+        }
+        assert!(s.velocity().y > 3000.0, "{}", s.velocity().y);
+        // Far nearer than the glide would carry it.
+        let target = s.offset().y + 10.0;
+        s.scroll_to(Vec2::new(0.0, target));
+        for _ in 0..600 {
+            let moving = s.tick(DT, &p, spec);
+            let y = s.offset().y;
+            assert!(y <= target, "{spec:?} passed {target}: {y}");
+            if !moving {
+                break;
+            }
+        }
+        assert_eq!(s.offset().y, target);
+    }
 }
