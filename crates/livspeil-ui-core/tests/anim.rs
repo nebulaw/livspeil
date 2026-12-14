@@ -7,10 +7,9 @@ use std::time::Duration;
 
 use livspeil_ui_core::{
     Animated, App, Easing, Element, Model, Render, TestHost, TransformParts, ViewContext, div,
-    spring_step,
 };
 use livspeil_ui_layout::{Rect, Size, Vec2};
-use livspeil_ui_theme::{Color, MotionClass, MotionConfig, MotionSpec, SpringSpec};
+use livspeil_ui_theme::{Color, MotionClass, MotionConfig, MotionSpec, SpringSpec, spring_step};
 
 const DT: f32 = 1.0 / 120.0;
 

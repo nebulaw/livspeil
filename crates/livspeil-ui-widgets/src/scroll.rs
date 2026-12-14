@@ -14,11 +14,11 @@ use std::time::Duration;
 use livspeil_ui_core::{
     Animated, App, DragPhase, Element, ElementId, EventCx, Layer, PointerKind, Render,
     Role as CoreRole, SCROLL_INTO_VIEW, ScrollDelta, SharedString, VelocityTracker, View,
-    ViewContext, div, spring_step,
+    ViewContext, div,
 };
 use livspeil_ui_layout::style::{Dimension, LengthPercentageAuto, Position};
 use livspeil_ui_layout::{Rect, Size, Transform2D, Vec2};
-use livspeil_ui_theme::{MotionClass, MotionConfig, MotionSpec, PropertyKind, Theme};
+use livspeil_ui_theme::{MotionClass, MotionConfig, MotionSpec, PropertyKind, Theme, spring_step};
 
 use crate::env::Env;
 use crate::semantics::{Role, Semantics};

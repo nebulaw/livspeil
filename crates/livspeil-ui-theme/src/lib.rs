@@ -53,8 +53,8 @@ mod watch;
 pub use color::{Color, ColorParseError};
 pub use error::{ConfigError, line_col};
 pub use motion::{
-    MOTION_FILE, MotionClass, MotionConfig, MotionProfile, MotionSpec, PropertyKind, ScopeOverride,
-    SpringSpec,
+    Easing, MOTION_FILE, MotionClass, MotionConfig, MotionProfile, MotionSpec, PropertyKind,
+    ScopeOverride, SpringSpec, spring_step,
 };
 pub use theme_file::THEME_FILE;
 pub use tokens::{
