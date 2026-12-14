@@ -46,12 +46,12 @@ pop
 text value 140,128 14x17 "30" size=13 features=tnum=1 color=oklch(0.97 0 0 / 0.62)
 quad number 162,120 120x32 r=6 fill=oklch(0.19 0 0 / 1) border=1 oklch(0.9 0 0 / 1)
 clip 162,120 120x32 r=6
-  quad selection-0 174,128 29x16 fill=oklch(0.9 0 0 / 0.35)
+  quad selection-0 174,128 29x15 fill=oklch(0.9 0 0 / 0.35)
   text text 174,128 29x16 "1.25" size=13 color=oklch(0.97 0 0 / 0.92)
 pop
 quad text 12,160 140x32 r=6 fill=oklch(0.15 0 0 / 1) border=1 oklch(1 0 0 / 0.06)
 clip 12,160 140x32 r=6
-  text text 24,168 67x16 "hello world" size=13 color=oklch(0.97 0 0 / 0.92)
+  text text 24,168 69x16 "hello world" size=13 color=oklch(0.97 0 0 / 0.92)
 pop
 quad select 160,160 120x32 r=6 fill=oklch(0.19 0 0 / 1) border=1 oklch(1 0 0 / 0.06)
 text value 172,168 81x17 "Linear" size=13 color=oklch(0.97 0 0 / 0.92)

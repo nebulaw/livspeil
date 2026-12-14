@@ -28,7 +28,7 @@ pub struct FontFeature {
 impl FontFeature {
     /// Tabular figures (numbers in parameter fields line up).
     pub const TNUM: FontFeature = FontFeature::on(*b"tnum");
-    /// Inter stylistic set 1 (open digits).
+    /// Stylistic set 1; what it changes is the face's own.
     pub const SS01: FontFeature = FontFeature::on(*b"ss01");
     /// Slashed zero.
     pub const ZERO: FontFeature = FontFeature::on(*b"zero");
@@ -52,10 +52,22 @@ impl fmt::Display for FontFeature {
     }
 }
 
-/// The font of a text run: size, weight and OpenType features (the UI
-/// family; the renderer picks the face).
+/// Which of the UI's two sans faces draws a run (D99).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Face {
+    /// The interface and body face.
+    #[default]
+    Body,
+    /// The face for headings and display.
+    Heading,
+}
+
+/// The font of a text run: face, size, weight and OpenType features (the
+/// renderer picks the family).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontSpec {
+    /// Body or heading.
+    pub face: Face,
     /// Size in logical pixels.
     pub size: f32,
     /// CSS weight, 1..=1000 (400 regular, 500 medium, 600 semibold).
@@ -74,6 +86,7 @@ impl FontSpec {
     #[must_use]
     pub fn sized(size: f32) -> Self {
         FontSpec {
+            face: Face::Body,
             size,
             weight: Self::REGULAR,
             features: Vec::new(),
@@ -155,6 +168,7 @@ pub(crate) fn text_measure(app: &App, t: &TextSpec) -> Measure {
             let natural = m.measure(&t.text, &font);
             let mut key = DefaultHasher::new();
             t.text.hash(&mut key);
+            font.face.hash(&mut key);
             font.size.to_bits().hash(&mut key);
             font.weight.to_bits().hash(&mut key);
             font.tracking.to_bits().hash(&mut key);

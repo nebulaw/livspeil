@@ -9,7 +9,7 @@ use livspeil_ui_core::{App, ElementId, PaintCmd, TestHost};
 use livspeil_ui_gallery::{Page, SIDEBAR_WIDTH, WINDOW_SIZE, mount};
 use livspeil_ui_layout::{Size, Vec2};
 use livspeil_ui_paint::PaintBridge;
-use livspeil_ui_text::{FontSystem, LayoutOptions, TextLayout, TextStyle};
+use livspeil_ui_text::{FontSystem, LayoutOptions, TextLayout};
 
 const SIZES: [(f32, f32); 3] = [WINDOW_SIZE, (700.0, 500.0), (1274.0, 1428.0)];
 const CARD_PADDING: f32 = 16.0;
@@ -35,15 +35,7 @@ fn text_problems(h: &TestHost, fonts: &mut FontSystem) -> Vec<String> {
         if t.rect.width <= 0.0 || t.text.trim().is_empty() || t.truncate {
             continue;
         }
-        let mut style = TextStyle::sized(t.font.size)
-            .with_weight(t.font.weight)
-            .with_tracking(t.font.tracking);
-        for f in &t.font.features {
-            style = style.with_feature(livspeil_ui_text::FontFeature {
-                tag: f.tag,
-                value: f.value,
-            });
-        }
+        let style = livspeil_ui_paint::text_style(&t.font);
         let natural = TextLayout::new(fonts, &t.text, &style, LayoutOptions::default()).width();
         let width = t.rect.width + 1.0;
         if natural <= width + 0.5 {

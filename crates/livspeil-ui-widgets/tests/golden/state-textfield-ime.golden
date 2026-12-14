@@ -52,10 +52,10 @@ clip 162,120 120x32 r=6
 pop
 quad text 12,160 140x32 r=6 fill=oklch(0.19 0 0 / 1) border=1 oklch(0.9 0 0 / 1)
 clip 12,160 140x32 r=6
-  text text 24,168 84x16 "hello world日本" size=13 color=oklch(0.97 0 0 / 0.92)
-  quad preedit-0 91,183 17x1 fill=oklch(0.97 0 0 / 0.92)
-  quad preedit-target-0 91,182 17x2 fill=oklch(0.97 0 0 / 0.92)
-  quad caret 108,168 1x16 fill=oklch(0.9 0 0 / 1)
+  text text 24,168 85x16 "hello world日本" size=13 color=oklch(0.97 0 0 / 0.92)
+  quad preedit-0 93,182 17x1 fill=oklch(0.97 0 0 / 0.92)
+  quad preedit-target-0 93,181 17x2 fill=oklch(0.97 0 0 / 0.92)
+  quad caret 109,168 1x15 fill=oklch(0.9 0 0 / 1)
 pop
 quad select 160,160 120x32 r=6 fill=oklch(0.19 0 0 / 1) border=1 oklch(1 0 0 / 0.06)
 text value 172,168 81x17 "Linear" size=13 color=oklch(0.97 0 0 / 0.92)

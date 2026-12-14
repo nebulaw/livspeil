@@ -70,7 +70,7 @@ pub(crate) fn bubble(
         let l = TextLayout::new(
             &mut fonts,
             &t.text,
-            &crate::style::ui_text_style(theme, size, 400.0),
+            &crate::style::ui_text_style(size, 400.0),
             LayoutOptions::default(),
         );
         (l.width().ceil(), l.height().ceil())

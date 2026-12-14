@@ -313,18 +313,16 @@ impl Toasts {
                 .actions
                 .iter()
                 .map(|(l, _)| {
-                    style::measure_text(&self.env, theme, l, m.font, 500.0).0
-                        + 2.0 * m.pad_x
-                        + TOAST_GAP
+                    style::measure_text(&self.env, l, m.font, 500.0).0 + 2.0 * m.pad_x + TOAST_GAP
                 })
                 .sum()
         };
         let text_w = width - 2.0 * PAD - 8.0 - 8.0 - action_w - CLOSE - 4.0;
         let mut h = 0.0;
         if let Some(t) = &toast.title {
-            h += style::measure_wrapped(&self.env, theme, t, m.font, 600.0, text_w);
+            h += style::measure_wrapped(&self.env, t, m.font, 600.0, text_w);
         }
-        h += style::measure_wrapped(&self.env, theme, &toast.message, m.font, 400.0, text_w);
+        h += style::measure_wrapped(&self.env, &toast.message, m.font, 400.0, text_w);
         if stacked(toast) {
             h += ACTIONS_GAP + m.height;
         }

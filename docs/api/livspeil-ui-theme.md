@@ -593,26 +593,17 @@ pub struct Tokens {
 }
 // impl Default
 
-/// Type scale (Inter).
+/// Type scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypeScale {
     /// 11, 12, 13, 15, 17, 22, 28.
     pub sizes: [f32; 7],
     /// 400, 500, 600.
     pub weights: [u16; 3],
-    /// Letter spacing of each size, in em (Inter's dynamic metrics, see [`inter_tracking_em`]).
-    pub tracking: [f32; 7],
-}
-impl TypeScale {
-    /// The letter spacing for text of `size` px, in em: the step's value when `size` is one of [`TypeScale::sizes`], else Inter's dynamic metrics.
-    pub fn tracking_for(&self, size: f32) -> f32;
 }
 
 /// Move `color`'s lightness away from `background` so they differ by at least `min_delta` (keeping chroma and hue).
 pub fn clamp_contrast(color: Color, background: Color, min_delta: f32) -> Color;
-
-/// Inter's dynamic metrics: the letter spacing for text of `size_px`, in em, `-0.0223 + 0.185 * e^(-0.1745 * size_px)`.
-pub fn inter_tracking_em(size_px: f32) -> f32;
 
 /// The recipe for `material` at `tier`.
 pub fn material_recipe(

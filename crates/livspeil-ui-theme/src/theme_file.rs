@@ -102,7 +102,6 @@ impl Theme {
         }
         if let Some(v) = raw.type_sizes {
             tokens.type_scale.sizes = sizes::<7>(v, &err)?;
-            tokens.type_scale.tracking = tokens.type_scale.sizes.map(crate::inter_tracking_em);
         }
         if let Some(v) = raw.icon_sizes {
             tokens.icons.0 = sizes::<4>(v, &err)?;

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use livspeil_ui_core::{FontSpec, TextMeasurer};
+use livspeil_ui_core::{Face, FontSpec, TextMeasurer};
 use livspeil_ui_icons::{IconId, IconRasterizer};
 use livspeil_ui_layout::Size;
 use livspeil_ui_render::{AtlasUpdate, GlyphSprite, Rect as RRect};
@@ -43,6 +43,7 @@ impl StyleKey {
             FamilySpec::SansSerif => (2, String::new()),
             FamilySpec::Serif => (3, String::new()),
             FamilySpec::Monospace => (4, String::new()),
+            FamilySpec::Heading => (5, String::new()),
         };
         let line_height = match s.line_height {
             LineHeight::Metrics(f) => (0, f.to_bits()),
@@ -211,12 +212,16 @@ impl TextMeasurer for BridgeMeasurer {
     }
 }
 
-/// The `livspeil-ui-text` style of a core font (UI family).
+/// The `livspeil-ui-text` style of a core font.
 #[must_use]
 pub fn text_style(font: &FontSpec) -> TextStyle {
     let mut style = TextStyle::sized(font.size)
         .with_weight(font.weight)
         .with_tracking(font.tracking);
+    style.family = match font.face {
+        Face::Body => FamilySpec::Ui,
+        Face::Heading => FamilySpec::Heading,
+    };
     for f in &font.features {
         style = style.with_feature(livspeil_ui_text::FontFeature {
             tag: f.tag,

@@ -30,7 +30,14 @@ fn golden(name: &str, l: &TextLayout) {
 fn bundled_families_are_registered() {
     let mut fs = FontSystem::test();
     let names = fs.family_names();
-    for family in ["Inter Variable", "Noto Sans Georgian", "Noto Sans Arabic"] {
+    for family in [
+        "Cal Sans Text UI",
+        "Cal Sans",
+        "Geist Mono",
+        "Inter Variable",
+        "Noto Sans Georgian",
+        "Noto Sans Arabic",
+    ] {
         assert!(names.iter().any(|n| n == family), "{family} in {names:?}");
     }
     assert!(!fs.has_system_fonts());
@@ -67,8 +74,7 @@ fn ss01_changes_glyphs() {
     );
     let ids =
         |l: &TextLayout| -> Vec<u32> { l.glyph_runs()[0].glyphs.iter().map(|g| g.id).collect() };
-    assert_eq!(ids(&base)[0], ids(&ss01)[0], "'a' unchanged");
-    assert_ne!(ids(&base)[1..], ids(&ss01)[1..], "6 and 9 use alternates");
+    assert_ne!(ids(&base), ids(&ss01), "the feature reaches shaping");
 }
 
 #[test]
@@ -99,7 +105,7 @@ fn rich_spans_weight_and_color() {
     assert_ne!(bold.coords, runs[0].coords, "weight axis differs");
     assert!(
         runs.iter()
-            .any(|r| r.font_family() == "Inter Variable" && r.text_range.start == 13)
+            .any(|r| r.font_family() == "Cal Sans Text UI" && r.text_range.start == 13)
     );
     assert!(
         runs.iter()
@@ -130,7 +136,7 @@ fn georgian_falls_back_to_noto() {
     golden("georgian", &l);
     let fonts: Vec<String> = l.glyph_runs().iter().map(|r| r.font_family()).collect();
     assert!(fonts.contains(&"Noto Sans Georgian".to_owned()));
-    assert!(fonts.contains(&"Inter Variable".to_owned()));
+    assert!(fonts.contains(&"Cal Sans Text UI".to_owned()));
     assert!(
         l.glyph_runs()
             .iter()
@@ -334,5 +340,5 @@ fn bundled_fallbacks_win_in_system_mode() {
         fonts.first().map(String::as_str),
         Some("Noto Sans Georgian")
     );
-    assert!(fonts.iter().any(|f| f == "Inter Variable"), "{fonts:?}");
+    assert!(fonts.iter().any(|f| f == "Cal Sans Text UI"), "{fonts:?}");
 }

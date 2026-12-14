@@ -54,9 +54,15 @@ fn every_vendored_font_file_matches_the_lock() {
             continue;
         }
         let name = family.file_name().into_string().unwrap();
-        assert!(family.path().join("OFL.txt").is_file(), "{name}: no OFL.txt");
+        assert!(
+            family.path().join("OFL.txt").is_file(),
+            "{name}: no OFL.txt"
+        );
         for file in fs::read_dir(family.path()).unwrap().map(Result::unwrap) {
-            present.insert(format!("{name}/{}", file.file_name().into_string().unwrap()));
+            present.insert(format!(
+                "{name}/{}",
+                file.file_name().into_string().unwrap()
+            ));
         }
     }
     assert_eq!(present, locked);

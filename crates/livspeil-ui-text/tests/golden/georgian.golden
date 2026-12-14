@@ -1,5 +1,5 @@
-layout width=182.625 height=18 lines=1 rtl=false
-line 0 text=0..57 "გამარჯობა, თბილისი! Hello" top=0 height=18 baseline=14 x=0 width=182.625
+layout width=181.46875 height=18 lines=1 rtl=false
+line 0 text=0..57 "გამარჯობა, თბილისი! Hello" top=0 height=18 baseline=14 x=0 width=181.46875
   run text=0..27 ltr font="Noto Sans Georgian" size=13 coords=[] color=TextPrimary
     g110 x=0 y=14 adv=7.484375
     g92 x=7.484375 y=14 adv=7.140625
@@ -10,23 +10,23 @@ line 0 text=0..57 "გამარჯობა, თბილისი! Hello" to
     g147 x=47.296875 y=14 adv=10.453125
     g94 x=57.75 y=14 adv=7.875
     g92 x=65.625 y=14 adv=7.140625
-  run text=27..29 ltr font="Inter Variable" size=13 coords=[] color=TextPrimary
-    g1501 x=72.765625 y=14 adv=3.75
-    g1777 x=76.5 y=14 adv=3.65625
+  run text=27..29 ltr font="Cal Sans Text UI" size=13 coords=[] color=TextPrimary
+    g1214 x=72.765625 y=14 adv=3.640625
+    g1195 x=76.390625 y=14 adv=2.78125
   run text=29..50 ltr font="Noto Sans Georgian" size=13 coords=[] color=TextPrimary
-    g164 x=80.15625 y=14 adv=11.453125
-    g94 x=91.609375 y=14 adv=7.875
-    g127 x=99.5 y=14 adv=7.46875
-    g139 x=106.953125 y=14 adv=14.15625
-    g127 x=121.109375 y=14 adv=7.46875
-    g159 x=128.578125 y=14 adv=7.859375
-    g127 x=136.4375 y=14 adv=7.46875
-  run text=50..52 ltr font="Inter Variable" size=13 coords=[] color=TextPrimary
-    g1427 x=143.90625 y=14 adv=3.734375
-    g1777 x=147.640625 y=14 adv=3.65625
-  run text=52..57 ltr font="Inter Variable" size=13 coords=[] color=TextPrimary
-    g161 x=151.296875 y=14 adv=9.65625
-    g614 x=160.953125 y=14 adv=7.578125
-    g736 x=168.53125 y=14 adv=3.15625
-    g736 x=171.6875 y=14 adv=3.15625
-    g790 x=174.828125 y=14 adv=7.796875
+    g164 x=79.1875 y=14 adv=11.453125
+    g94 x=90.640625 y=14 adv=7.875
+    g127 x=98.515625 y=14 adv=7.46875
+    g139 x=105.96875 y=14 adv=14.15625
+    g127 x=120.140625 y=14 adv=7.46875
+    g159 x=127.59375 y=14 adv=7.859375
+    g127 x=135.453125 y=14 adv=7.46875
+  run text=50..52 ltr font="Cal Sans Text UI" size=13 coords=[] color=TextPrimary
+    g1218 x=142.921875 y=14 adv=3.484375
+    g1195 x=146.40625 y=14 adv=2.78125
+  run text=52..57 ltr font="Cal Sans Text UI" size=13 coords=[] color=TextPrimary
+    g65 x=149.1875 y=14 adv=9.84375
+    g318 x=159.03125 y=14 adv=7.765625
+    g372 x=166.796875 y=14 adv=3.34375
+    g372 x=170.140625 y=14 adv=3.34375
+    g393 x=173.484375 y=14 adv=7.96875

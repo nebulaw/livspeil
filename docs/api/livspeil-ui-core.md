@@ -531,7 +531,9 @@ impl Element {
     pub fn font_weight(mut self, weight: f32) -> Self;
     /// Add an OpenType feature, e.g.
     pub fn font_feature(mut self, feature: FontFeature) -> Self;
-    /// Letter spacing in em (text elements).
+    /// Draw in the face for headings and display (text elements).
+    pub fn heading(mut self) -> Self;
+    /// Extra letter spacing in em (text elements; unset, the face's own).
     pub fn tracking(mut self, em: f32) -> Self;
     /// Keep the text on one line and, when its box is narrower than the text, cut it at a grapheme boundary and end it with an ellipsis (text elements).
     pub fn truncate(mut self) -> Self;
@@ -1702,6 +1704,15 @@ pub enum ValueRequest {
     Number(f64),
 }
 
+/// Which of the UI's two sans faces draws a run (D99).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Face {
+    /// The interface and body face.
+    Body,
+    /// The face for headings and display.
+    Heading,
+}
+
 /// An OpenType feature setting, e.g.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FontFeature {
@@ -1713,7 +1724,7 @@ pub struct FontFeature {
 impl FontFeature {
     /// Tabular figures (numbers in parameter fields line up).
     pub const TNUM: FontFeature = FontFeature::on(*b"tnum");
-    /// Inter stylistic set 1 (open digits).
+    /// Stylistic set 1; what it changes is the face's own.
     pub const SS01: FontFeature = FontFeature::on(*b"ss01");
     /// Slashed zero.
     pub const ZERO: FontFeature = FontFeature::on(*b"zero");
@@ -1724,9 +1735,11 @@ impl FontFeature {
 }
 // impl Display
 
-/// The font of a text run: size, weight and OpenType features (the UI family; the renderer picks the face).
+/// The font of a text run: face, size, weight and OpenType features (the renderer picks the family).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontSpec {
+    /// Body or heading.
+    pub face: Face,
     /// Size in logical pixels.
     pub size: f32,
     /// CSS weight, 1..=1000 (400 regular, 500 medium, 600 semibold).
