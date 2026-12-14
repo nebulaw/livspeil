@@ -37,6 +37,8 @@ unicode-segmentation = "1.12"
 livspeil-testkit = { path = "../livspeil-testkit" }
 png = "0.18"
 proptest = "1"
+# Checks assets/fonts against its assets.lock.
+sha2 = { version = "0.10", default-features = false }
 
 [lints]
 workspace = true
