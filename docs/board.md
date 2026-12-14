@@ -585,6 +585,79 @@ Session terminal recovery now preserves a bounded failure class (`drm`,
 logs and the `Stopped` message. This keeps driver diagnostics actionable while
 preventing a malformed backend error from creating an unbounded diagnostic.
 
+### Stage 1 plan: the retained scene and animation core (December 14)
+
+Architecture stage 1 (hub, "Desktop architecture"; D103, D104; includes
+A49).
+
+**Invariant.** Each window and workspace group has one record of where it
+is meant to be (model value) and how it is seen (model plus running
+motion). Drawing, hit testing and accessibility read only the seen value.
+Every change starts from the seen value at its current speed. The scene
+changes only by a batch of data (`Change`), applied all or nothing.
+
+**Where.** New crate `livspeil-ui-compositor` (MPL-2.0; depends only on
+`livspeil-ui-layout` and `livspeil-ui-theme`; headless, builds on macOS,
+everything `Send`). Motion math (spring step, easing, styles) moves to
+`livspeil-ui-theme` (`motion/{config,style,eval}.rs`) so ui-core's
+`Animated` and the scene share one evaluator. Live maps Desk to changes in
+`src/stage/changes.rs` (pure) and projects the tree onto ui-core layers in
+`src/stage/mod.rs`, the only writer of window layers.
+
+**Types.** `NodeId`, `ContentId`, `Tag` (chosen by the caller);
+`Content { Group, Surface, Picture }`; `Prop { Frame, Translate, Scale,
+Opacity, Dim, Radius, Clip }` (closed set, one table row each);
+`Change { Create, Reparent, Set { how }, Freeze, Flags, Retire, Remove }`;
+`How { Now, Animate { kind, velocity, delay, tag } }`; `ChangeKind {
+Open, Close, Send, Move, Resize, Workspace, Fade }`; `Event { Finished,
+Cancelled, Removed }` taken as data, no callbacks, bounded. `Tree`:
+`apply`, `tick`, `model`, `shown`, `flatten`, `take_events`. Tree shape:
+root, a workspace strip, one group per workspace, window nodes; overlays
+under the root.
+
+**Evaluator.** A motion stores from, start velocity, style, start time and
+delay; the target is the model value. Curve from rest uses the person's
+curve; a curve continuing a motion is a cubic Hermite from (from, v0) to
+(to, 0), shortened toward the target so it does not overshoot (floor D/4);
+spring uses the analytic step with a time cap. Time is passed in.
+
+**Hostile cases** (each a test in S2): NaN or infinite values; unknown or
+duplicate ids, reparent cycles, removing the root; time going backwards or
+a huge gap; hostile `motion.toml`; an app opening and closing in a loop
+(departing nodes capped at 64, events still emitted); close during an open
+or a move; a workspace removed mid-switch; grab while fading; motion off
+or Reduce Motion changed mid-run.
+
+**Slices** (failing test first; the gate on each):
+
+| Slice | Work | Failing test | After |
+|---|---|---|---|
+| S1 | One evaluator, `Style::{Curve, Spring}`, continuation; no default changes | ui-core `a_tween_retargeted_midway_keeps_its_speed` | |
+| S2 | The compositor crate | `a_change_mid_motion_starts_from_what_is_seen_at_its_speed`, a drag released forward and back, the hostile cases | S1 |
+| S3 | Curves and per-change styles in `motion.toml`, `docs/configuration.md` | `motion_toml_takes_a_curve_or_a_spring_per_change` | S1 |
+| S4 | Desk to changes, not wired | `a_window_sent_away_leaves_toward_its_workspace_and_waits_there` | S2 |
+| S5 | Windows on the tree; departing nodes are inert (needs a subtree `inert` flag on layers) | `j67_a_press_during_a_close_fade_reaches_the_window_under_it` | S4 |
+| S6 | Workspaces on the tree; `motion.rs` deleted | `j68_a_switch_reversed_mid_slide_starts_where_it_is_seen` | S5, owner question |
+| S7 | Built-in motion becomes curves (A49), `DESIGN.md` | `no_built_in_default_profile_is_a_spring` | S6 |
+
+**Deleted.** All of `motion.rs`; in `view.rs` the window and group
+bookkeeping and the leaving copies; the separate tween and spring math in
+`Driver`; the built-in spring defaults. The per-window view stays as a
+frame painter until stage 2.
+
+**Decided by the lead** (change if wrong): a built-in `spring` profile
+stays available; scroll momentum stays friction physics, only the
+rubber-band return and animated scrolls move to curves; default curves
+near `cubic-bezier(0.2, 0.8, 0.2, 1)`, 0.10, 0.16 and 0.24 s, tuned on the
+seat.
+
+**Open for the owner:** a second workspace switch during a slide jumps
+(`DESIGN.md` today) or continues from where it is seen (recommended).
+
+**Not verified:** no build or test was run for this plan; the two "fails
+today" claims come from reading; a touchpad swipe is not delivered here
+(the Floor ignores gestures, F5.3).
+
 ## Done log
 
 One line per closed row; the full row and its evidence are in git (`git show aa993b4:docs/stabilization-board.md`, then `git log -S<id>`).
