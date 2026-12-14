@@ -67,7 +67,7 @@ mod tree;
 mod window;
 mod wire;
 
-pub use anim::{Animatable, Animated, Easing, TransformParts, spring_step};
+pub use anim::{Animatable, Animated, TransformParts};
 pub use app::{
     AnimationStats, App, DRAG_THRESHOLD, EventCx, Frame, FrameStats, InputEvent, Subscription,
     pointer,
@@ -85,6 +85,7 @@ pub use input::{
 };
 pub use keymap::{Binding, KEYMAP_FILE, Keymap, actions};
 pub use layer::Layer;
+pub use livspeil_ui_theme::Easing;
 pub use paint::{
     Border, Fill, IconRun, PaintCmd, PaintStats, Painter, Quad, RecordingPainter, Scene, SurfaceId,
     SurfaceRun, TextRun,

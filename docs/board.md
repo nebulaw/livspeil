@@ -632,8 +632,8 @@ or Reduce Motion changed mid-run.
 
 | Slice | Work | Failing test | After |
 |---|---|---|---|
-| S1 | One evaluator, `Style::{Curve, Spring}`, continuation; no default changes | ui-core `a_tween_retargeted_midway_keeps_its_speed` | |
-| S2 | The compositor crate | `a_change_mid_motion_starts_from_what_is_seen_at_its_speed`, a drag released forward and back, the hostile cases | S1 |
+| S1 (done, not seat-verified) | One evaluator, `Style::{Curve, Spring}`, continuation; no default changes | ui-core `a_tween_retargeted_midway_keeps_its_speed` | |
+| S2 | The compositor crate; clamps each property to its legal range (a curve or spring may leave it); defines the velocity seen during a delay (the evaluator reports the starting one) | `a_change_mid_motion_starts_from_what_is_seen_at_its_speed`, a drag released forward and back, the hostile cases | S1 |
 | S3 | Curves and per-change styles in `motion.toml`, `docs/configuration.md` | `motion_toml_takes_a_curve_or_a_spring_per_change` | S1 |
 | S4 | Desk to changes, not wired | `a_window_sent_away_leaves_toward_its_workspace_and_waits_there` | S2 |
 | S5 | Windows on the tree; departing nodes are inert (needs a subtree `inert` flag on layers) | `j67_a_press_during_a_close_fade_reaches_the_window_under_it` | S4 |
@@ -644,6 +644,15 @@ or Reduce Motion changed mid-run.
 bookkeeping and the leaving copies; the separate tween and spring math in
 `Driver`; the built-in spring defaults. The per-window view stays as a
 frame painter until stage 2.
+
+**S1 evidence.** The test failed before the change (a tween read speed 0
+mid-flight) and passes after. The evaluator is `Motion::sample` in
+`livspeil-ui-theme` (`motion/eval.rs`): property tests in
+`tests/evaluator.rs` cover continuity, arrival, overshoot and hostile
+numbers. `Animated` and the scroller run through it; built-in profiles are
+still springs. `livspeil-live`'s `motion.rs` still steps `spring_step`
+itself and treats a curve as instant, so S3's curves reach windows only
+with S5 and S6.
 
 **Decided by the lead** (change if wrong): a built-in `spring` profile
 stays available; scroll momentum stays friction physics, only the

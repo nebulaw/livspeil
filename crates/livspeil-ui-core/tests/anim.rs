@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use livspeil_ui_core::{
     Animated, App, Easing, Element, Model, Render, TestHost, TransformParts, ViewContext, div,
-    spring_step,
 };
 use livspeil_ui_layout::{Rect, Size, Vec2};
-use livspeil_ui_theme::{Color, MotionClass, MotionConfig, MotionSpec, SpringSpec};
+use livspeil_ui_theme::{
+    Color, MotionClass, MotionConfig, MotionSpec, SpringSpec, Style, spring_step,
+};
 
 const DT: f32 = 1.0 / 120.0;
 
@@ -91,6 +92,25 @@ fn retarget_preserves_velocity() {
 }
 
 #[test]
+fn a_tween_retargeted_midway_keeps_its_speed() {
+    let time = Duration::from_millis(200);
+    let mut a = Animated::new(0.0_f32);
+    a.tween_to(100.0, time, Easing::Linear);
+    for _ in 0..6 {
+        a.step(DT);
+    }
+    let (value, speed) = (a.value(), a.velocity());
+    assert!((speed - 500.0).abs() < 1.0, "speed mid-tween {speed}");
+    a.tween_to(1000.0, time, Easing::Linear);
+    assert_eq!(a.value(), value, "no jump");
+    assert_eq!(a.velocity(), speed, "speed kept");
+    let h = 1e-4;
+    a.step(h);
+    let seen = (a.value() - value) / h;
+    assert!((seen - speed).abs() < 0.05 * speed, "moves on at {seen}");
+}
+
+#[test]
 fn speed_zero_and_off_are_instant() {
     let zero = MotionConfig::parse("speed = 0").unwrap();
     let spec = zero.resolve(
@@ -112,7 +132,10 @@ fn speed_zero_and_off_are_instant() {
         MotionClass::Micro,
         livspeil_ui_theme::PropertyKind::Movement,
     );
-    assert_eq!(spec, MotionSpec::Spring(SpringSpec::new(0.05, 0.9)));
+    assert_eq!(
+        spec,
+        MotionSpec::Run(Style::Spring(SpringSpec::new(0.05, 0.9)))
+    );
 }
 
 #[test]
@@ -384,4 +407,51 @@ fn a_settled_transition_uses_the_class_spring_without_overshoot() {
     assert!(peak_of(Transition::Motion(MotionClass::Large)) > 100.5);
     // ...and its settled form, for motion a key starts, does not.
     assert!(peak_of(Transition::Settled(MotionClass::Large)) <= 100.0 + 1e-3);
+}
+
+#[test]
+fn a_curve_given_the_same_target_again_is_not_restarted() {
+    let mut a = Animated::new(0.0_f32);
+    let mut frames = 0;
+    while a.tween_to(100.0, Duration::from_millis(100), Easing::EaseOut) {
+        a.step(DT);
+        frames += 1;
+        assert!(frames < 20, "restarted every frame");
+    }
+    assert_eq!(a.value(), 100.0);
+}
+
+#[test]
+fn a_reversed_curve_goes_on_briefly_and_turns() {
+    let time = Duration::from_millis(200);
+    let mut a = Animated::new(0.0_f32);
+    a.tween_to(100.0, time, Easing::Linear);
+    for _ in 0..6 {
+        a.step(DT);
+    }
+    let turned_at = a.value();
+    a.tween_to(0.0, time, Easing::Linear);
+    a.step(DT);
+    assert!(a.value() > turned_at);
+    while a.step(DT) {}
+    assert_eq!((a.value(), a.velocity()), (0.0, 0.0));
+}
+
+#[test]
+fn hostile_steps_and_targets_leave_the_value_sound() {
+    let mut a = Animated::new(0.0_f32);
+    a.tween_to(100.0, Duration::from_millis(100), Easing::Linear);
+    a.step(DT);
+    let seen = a.value();
+    assert!(a.step(-1.0) && a.step(f32::NAN));
+    assert_eq!(a.value(), seen, "time never runs backwards");
+    for target in [f32::NAN, f32::INFINITY] {
+        a.tween_to(target, Duration::from_millis(100), Easing::Linear);
+        assert_eq!((a.value(), a.target()), (seen, 100.0));
+    }
+    a.set_velocity(f32::NAN);
+    a.step(DT);
+    assert!(a.value().is_finite());
+    assert!(!a.step(f32::INFINITY));
+    assert_eq!(a.value(), 100.0);
 }
