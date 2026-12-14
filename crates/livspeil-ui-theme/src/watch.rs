@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::error::ConfigError;
-use crate::motion::MotionConfig;
+use crate::motion::config::MotionConfig;
 use crate::tokens::Theme;
 
 /// The file system operations the watcher needs.

@@ -13,6 +13,10 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 
 ## Crate root
 
+Also re-exported here, not expanded (from another crate, or made by a macro):
+
+- `livspeil_ui_theme::Easing`
+
 ```rust
 /// A value that can be animated: it maps to a small vector of floats in a space where linear interpolation looks right (OKLab for colors).
 pub trait Animatable: Copy + PartialEq + std::fmt::Debug + 'static {
@@ -31,7 +35,7 @@ pub trait Animatable: Copy + PartialEq + std::fmt::Debug + 'static {
     fn from_repr(r: Self::Repr) -> Self;
 }
 
-/// An animated value: current value, velocity, target and driver, inline.
+/// An animated value: current value, velocity, target and motion, inline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Animated<T: Animatable> { /* private fields */ }
 impl<T: Animatable> Animated<T> {
@@ -51,11 +55,11 @@ impl<T: Animatable> Animated<T> {
     pub fn set(&mut self, value: T);
     /// Jump to the target and stop.
     pub fn finish(&mut self);
-    /// Animate to `target` as `spec` says.
+    /// Animate to `target` as `spec` says, from the current value and velocity, so a retarget is seamless; `Instant` jumps.
     pub fn animate_to(&mut self, target: T, spec: MotionSpec) -> bool;
     /// Spring to `target`, preserving velocity.
     pub fn spring_to(&mut self, target: T, spring: SpringSpec) -> bool;
-    /// Tween from the current value to `target`.
+    /// Move to `target` along a timed curve.
     pub fn tween_to(&mut self, target: T, duration: Duration, easing: Easing) -> bool;
     /// Hand a velocity to the animation (for example a gesture's release velocity).
     pub fn set_velocity(&mut self, velocity: T);
@@ -63,25 +67,6 @@ impl<T: Animatable> Animated<T> {
     pub fn step(&mut self, dt: f32) -> bool;
 }
 // impl Default
-
-/// Tween easing curves.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Easing {
-    /// Constant speed.
-    Linear,
-    /// Cubic ease in.
-    EaseIn,
-    /// Cubic ease out.
-    EaseOut,
-    /// Cubic ease in-out.
-    EaseInOut,
-    /// CSS-style cubic Bézier `(x1, y1, x2, y2)`.
-    CubicBezier(f32, f32, f32, f32),
-}
-impl Easing {
-    /// Map progress `t` in 0..=1 to eased progress.
-    pub fn apply(self, t: f32) -> f32;
-}
 
 /// A decomposed 2D transform (translate, scale, rotation) that animates component-wise, so rotations turn instead of shearing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,9 +83,6 @@ impl TransformParts {
     pub fn to_transform(&self) -> Transform2D;
 }
 // impl Default, Animatable
-
-/// Advance one spring component analytically by `dt` seconds.
-pub fn spring_step(x: f32, v: f32, dt: f32, omega: f32, zeta: f32) -> (f32, f32);
 
 /// Animation counters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

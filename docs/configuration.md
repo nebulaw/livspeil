@@ -187,7 +187,8 @@ opening, closing and sending a window fade.
 Springs are solved in closed form, so frame rate does not change the motion.
 When a spring gets a new target, it keeps its current value and velocity.
 At most two `large` animations run at once. A third one finishes the oldest.
-Tween transitions also follow `speed` and Reduce Motion.
+Tween transitions also follow `speed` and Reduce Motion. A tween given a new
+target while it moves keeps its value and speed and eases into the new one.
 
 ## `theme.toml`
 

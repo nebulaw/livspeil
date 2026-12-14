@@ -6,11 +6,10 @@
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::fmt::Write as _;
 use std::rc::Rc;
-use std::time::Duration;
 
 use livspeil_ui_layout::geometry::num;
 use livspeil_ui_layout::{LayoutNode, LayoutTree, Measure, Point, Rect, Transform2D, Vec2};
-use livspeil_ui_theme::{Color, MotionClass, MotionConfig, MotionSpec, PropertyKind};
+use livspeil_ui_theme::{Color, MotionClass, MotionConfig, MotionSpec, PropertyKind, Style};
 
 use crate::anim::{Animatable, Animated};
 use crate::app::App;
@@ -130,28 +129,19 @@ fn drive<T: Animatable>(
             anim.animate_to(target, motion.resolve(scope, class, kind))
         }
         Some(Transition::Settled(class)) => {
-            let spec = match motion.resolve(scope, class, kind) {
-                MotionSpec::Spring(spring) => MotionSpec::Spring(spring.without_overshoot()),
-                MotionSpec::Instant => MotionSpec::Instant,
-            };
+            let spec = motion.resolve(scope, class, kind).without_overshoot();
             anim.animate_to(target, spec)
         }
         Some(Transition::Tween(duration, easing)) => {
             // Tweens obey speed and Reduce Motion too (via the micro class).
-            match motion.resolve(scope, MotionClass::Micro, kind) {
-                MotionSpec::Instant => {
-                    anim.set(target);
-                    false
-                }
-                MotionSpec::Spring(_) => {
+            let spec = match motion.resolve(scope, MotionClass::Micro, kind) {
+                MotionSpec::Instant => MotionSpec::Instant,
+                MotionSpec::Run(_) => {
                     let speed = motion.speed(scope).max(1e-3);
-                    anim.tween_to(
-                        target,
-                        Duration::from_secs_f32(duration.as_secs_f32() / speed),
-                        easing,
-                    )
+                    MotionSpec::Run(Style::curve(duration, easing).at_speed(speed))
                 }
-            }
+            };
+            anim.animate_to(target, spec)
         }
     }
 }

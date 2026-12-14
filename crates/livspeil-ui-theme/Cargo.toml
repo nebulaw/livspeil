@@ -18,6 +18,7 @@ toml = { version = "1.2.2", default-features = false, features = ["std", "parse"
 
 [dev-dependencies]
 livspeil-testkit = { path = "../livspeil-testkit" }
+proptest = "1"
 
 [lints]
 workspace = true

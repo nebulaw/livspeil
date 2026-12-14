@@ -68,8 +68,11 @@ License: **MPL-2.0** (D33, "choose the loose option, relicense later if needed")
 - Positions that change every frame (pan, zoom, scroll) are layers: compositor properties that change without rendering a view or running layout (`ui-frame-pipeline.md`, 4.1).
 
 ## 6. Animation and motion
-- One `Animatable<T>` abstraction (floats, vectors, colors in OKLab, transforms). Drivers: **Spring** (`response` seconds, `damping` ratio) and **Tween** (`duration`, easing).
-- Retargeting preserves velocity. Gestures hand their release velocity to the spring.
+- One `Animatable<T>` abstraction (floats, vectors, colors in OKLab, transforms). A change moves with a **style**, given as data: a **spring** (`response` seconds, `damping` ratio) or a timed **curve** (`duration`, easing).
+- One evaluator (`livspeil-ui-theme`, `motion/eval.rs`) runs both, for `Animated` and for scrolling: value and velocity are pure functions of the time passed in.
+- Retargeting preserves value and velocity, for curves too. A curve from rest follows its easing. One that continues a motion is a cubic Hermite from the current value and velocity to the target at rest: fast toward the target, it shortens so it does not overshoot (never below a quarter of its duration); moving away, it goes on briefly and turns; with no distance left and some speed, it bumps out and back.
+- Every motion ends within 60 s; a number that is not finite ends it at its target.
+- Gestures hand their release velocity to the motion.
 - Layout animations (shared-element, FLIP-style) provided by the framework, not hand-coded per widget (not built yet).
 - **Config**: plain TOML, hot-reloaded, exact values, because the owner wants exact configuration:
 ```toml

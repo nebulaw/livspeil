@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use livspeil_testkit::assert_golden;
 use livspeil_ui_theme::{
     Clock, Color, ConfigEvent, ConfigFs, ConfigKind, ConfigWatcher, Density, MotionClass,
-    MotionConfig, MotionProfile, MotionSpec, PropertyKind, Scheme, SpringSpec, Theme, Tier,
+    MotionConfig, MotionProfile, MotionSpec, PropertyKind, Scheme, SpringSpec, Style, Theme, Tier,
 };
 
 fn golden_dir() -> PathBuf {
@@ -62,7 +62,8 @@ fn empty_file_is_defaults() {
 fn resolve_applies_speed_scope_and_reduce_motion() {
     let config = MotionConfig::parse(SPEC_EXAMPLE).unwrap();
     let spring = |s: MotionSpec| match s {
-        MotionSpec::Spring(s) => s,
+        MotionSpec::Run(Style::Spring(s)) => s,
+        MotionSpec::Run(style) => panic!("expected spring, got {style:?}"),
         MotionSpec::Instant => panic!("expected spring"),
     };
     let micro = spring(config.resolve(None, MotionClass::Micro, PropertyKind::Movement));
@@ -106,7 +107,7 @@ fn resolve_applies_speed_scope_and_reduce_motion() {
     );
     assert_eq!(
         scoped.resolve(None, MotionClass::Micro, PropertyKind::Movement),
-        MotionSpec::Spring(MotionProfile::SNAPPY.micro)
+        MotionSpec::Run(Style::Spring(MotionProfile::SNAPPY.micro))
     );
 }
 

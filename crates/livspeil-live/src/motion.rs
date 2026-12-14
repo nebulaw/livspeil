@@ -28,7 +28,7 @@ use std::f32::consts::TAU;
 use livspeil_desk::{Rect, SurfaceId};
 use livspeil_ui_core::{App, EntityId, Layer};
 use livspeil_ui_layout::{Transform2D, Vec2};
-use livspeil_ui_theme::{MotionClass, MotionSpec, PropertyKind, SpringSpec, spring_step};
+use livspeil_ui_theme::{MotionClass, MotionSpec, PropertyKind, SpringSpec, Style, spring_step};
 
 /// The motion scope `motion.toml` overrides windows with.
 pub(crate) const SCOPE: &str = "windows";
@@ -111,7 +111,7 @@ impl Springs {
     /// The `large` springs of `scope`, from the app's motion settings.
     pub(crate) fn of(app: &App, scope: &str) -> Self {
         let get = |kind| match app.motion().resolve(Some(scope), MotionClass::Large, kind) {
-            MotionSpec::Spring(s) if s.response > 0.0 => Some(s),
+            MotionSpec::Run(Style::Spring(s)) if s.response > 0.0 => Some(s),
             _ => None,
         };
         Springs {
@@ -910,7 +910,9 @@ pub(crate) fn fade(
     class: MotionClass,
 ) {
     let spring = match app.motion().resolve(None, class, PropertyKind::Appearance) {
-        MotionSpec::Spring(s) if s.response > 0.0 => Spring::new(s.without_overshoot(), 1.0),
+        MotionSpec::Run(Style::Spring(s)) if s.response > 0.0 => {
+            Spring::new(s.without_overshoot(), 1.0)
+        }
         _ => {
             app.stop_animation(owner, key);
             layer.set_opacity(app, opacity);

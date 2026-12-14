@@ -18,7 +18,7 @@ use livspeil_ui_core::{
 };
 use livspeil_ui_layout::style::{Dimension, LengthPercentageAuto, Position};
 use livspeil_ui_layout::{Rect, Size, Transform2D, Vec2};
-use livspeil_ui_theme::{MotionClass, MotionConfig, MotionSpec, PropertyKind, Theme, spring_step};
+use livspeil_ui_theme::{Motion, MotionClass, MotionConfig, MotionSpec, PropertyKind, Rest, Theme};
 
 use crate::env::Env;
 use crate::semantics::{Role, Semantics};
@@ -154,9 +154,23 @@ enum ScrollPhase {
     Tracking(f32),
     /// Gliding with the release velocity.
     Momentum,
-    /// Springing to a target (animated scrolls, rubber-band return).
-    Settling(Vec2),
+    /// Moving to a target (animated scrolls, rubber-band return).
+    Settling(Settle),
 }
+
+/// The way to a resting place. `run` starts at the first tick, when the
+/// style is known: the motion and the seconds it has run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Settle {
+    target: Vec2,
+    run: Option<(Motion<[f32; 2]>, f32)>,
+}
+
+/// Within a quarter pixel and nearly still counts as arrived.
+const SETTLE_REST: Rest = Rest {
+    distance: 0.25,
+    speed: 5.0,
+};
 
 /// Scroll physics of one scroll area, independent of the UI (pure state,
 /// advanced with [`Scroller::tick`]).
@@ -336,7 +350,7 @@ impl Scroller {
         );
         self.velocity = Vec2::ZERO;
         if hit_limit {
-            self.phase = ScrollPhase::Settling(self.clamp(self.offset));
+            self.settle_at(self.clamp(self.offset));
             self.drain = Some(0.0);
         } else {
             self.phase = ScrollPhase::Tracking(0.0);
@@ -353,7 +367,7 @@ impl Scroller {
     /// Scroll by `delta` from the current target (animated).
     pub fn scroll_by(&mut self, delta: Vec2) {
         let from = match self.phase {
-            ScrollPhase::Settling(t) => t,
+            ScrollPhase::Settling(s) => s.target,
             _ => self.clamp(self.offset),
         };
         self.scroll_to(from + delta);
@@ -364,9 +378,15 @@ impl Scroller {
         let target = self.clamp(target);
         if target == self.offset && self.velocity == Vec2::ZERO {
             self.phase = ScrollPhase::Idle;
-        } else {
-            self.phase = ScrollPhase::Settling(target);
+        } else if !matches!(self.phase, ScrollPhase::Settling(s) if s.target == target) {
+            // The same target keeps its run, so a curve does not restart.
+            self.settle_at(target);
         }
+    }
+
+    /// Head for `target` from the current offset and velocity.
+    fn settle_at(&mut self, target: Vec2) {
+        self.phase = ScrollPhase::Settling(Settle { target, run: None });
     }
 
     /// Jump to `target` (clamped) and stop.
@@ -399,7 +419,7 @@ impl Scroller {
                 if clamped != self.offset {
                     if p.rubber_band {
                         // Bounce: spring back to the end, keeping velocity.
-                        self.phase = ScrollPhase::Settling(clamped);
+                        self.settle_at(clamped);
                     } else {
                         self.offset = clamped;
                         self.velocity = Vec2::ZERO;
@@ -410,25 +430,43 @@ impl Scroller {
                     self.phase = ScrollPhase::Idle;
                 }
             }
-            ScrollPhase::Settling(target) => match spring {
-                MotionSpec::Instant => self.jump_to(target),
-                MotionSpec::Spring(s) => {
-                    let omega = std::f32::consts::TAU / s.response.max(1e-3);
-                    // Scrolling never overshoots its target.
-                    let zeta = s.damping.max(1.0);
-                    let (x, vx) =
-                        spring_step(self.offset.x - target.x, self.velocity.x, dt, omega, zeta);
-                    let (y, vy) =
-                        spring_step(self.offset.y - target.y, self.velocity.y, dt, omega, zeta);
-                    self.offset = target + Vec2::new(x, y);
-                    self.velocity = Vec2::new(vx, vy);
-                    if x.abs() < 0.25 && y.abs() < 0.25 && self.velocity.length() < 5.0 {
-                        self.jump_to(target);
-                    }
-                }
-            },
+            ScrollPhase::Settling(settle) => self.settle(settle, dt, spring),
         }
         self.is_moving()
+    }
+
+    /// One step of the way to a resting place, never past it by choice.
+    fn settle(&mut self, settle: Settle, dt: f32, spec: MotionSpec) {
+        let MotionSpec::Run(style) = spec.without_overshoot() else {
+            self.jump_to(settle.target);
+            return;
+        };
+        let (motion, elapsed) = match settle.run {
+            Some((motion, elapsed)) if motion.style == style => (motion, elapsed),
+            _ => {
+                let motion = Motion {
+                    from: [self.offset.x, self.offset.y],
+                    velocity: [self.velocity.x, self.velocity.y],
+                    style,
+                };
+                (motion, 0.0)
+            }
+        };
+        let elapsed = elapsed + dt.max(0.0);
+        let target = [settle.target.x, settle.target.y];
+        let sample = motion.sample(target, elapsed, SETTLE_REST);
+        if sample.done {
+            self.jump_to(settle.target);
+            return;
+        }
+        if elapsed > 0.0 {
+            self.offset = Vec2::new(sample.value[0], sample.value[1]);
+            self.velocity = Vec2::new(sample.velocity[0], sample.velocity[1]);
+        }
+        self.phase = ScrollPhase::Settling(Settle {
+            target: settle.target,
+            run: Some((motion, elapsed)),
+        });
     }
 
     fn release(&mut self, p: &ScrollPhysics) {
@@ -436,7 +474,7 @@ impl Scroller {
         let clamped = self.clamp(self.offset);
         if clamped != self.offset {
             self.velocity = Vec2::ZERO;
-            self.phase = ScrollPhase::Settling(clamped);
+            self.settle_at(clamped);
         } else if p.momentum && v.length() >= p.min_velocity {
             self.velocity = v;
             self.phase = ScrollPhase::Momentum;
