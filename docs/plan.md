@@ -595,6 +595,16 @@ property clamping, bounded departures/events and adversarial tests. It does
 not yet own Desk state, app content, presentation or a renderer; those are
 deliberate Stage 1/S4 and Stage 2 boundaries.
 
+Stage 2/presenter status (2026-12-15): the same crate now contains a
+headless `Presenter` policy. It makes one deterministic wait/compose/scanout
+decision from one refresh's facts, refuses to compose without a screen or
+buffer, gates direct scanout explicitly, and bounds the unknown-content VRR
+heuristic. Sixteen focused tests cover in-flight frames, no-op rests, scanout
+fallback, declared and steady content, covering-surface changes, backwards
+time and invalid configuration. It is not wired into Live yet: the existing
+`Pacing` and `Refresh` adapters remain the only runtime path until the
+content-ledger and frame-trace integration can replace them as one slice.
+
 The change to the order so far: F2 slice 3 comes after stage 1, because
 the presenter reads the scene.
 
