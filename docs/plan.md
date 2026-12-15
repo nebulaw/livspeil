@@ -604,13 +604,15 @@ fallback, declared and steady content, covering-surface changes, backwards
 time and invalid configuration. It is not wired into Live yet: the existing
 `Pacing` and `Refresh` adapters remain the only runtime path.
 
-The same headless stage now includes `ContentLedger`: it binds canonical
-surface generations to typed composed/direct output targets, returns exact
-replacement/release identities, and refuses duplicate, stale or oversized
-content without mutating state. Twenty-five compositor tests cover the tree,
-presenter and ledger together. The current Live presentation ledger remains
-the adapter to replace; no runtime or seat claim is made until the frame
-trace can consume this identity at the output `Shown` boundary.
+The same headless stage now includes `ContentLedger` and `FrameTrace`:
+`ContentLedger` binds canonical surface generations to typed composed/direct
+output targets, while `FrameTrace` records commit, ready, submission, shown,
+release and drop transitions with exact ledger identity and route. Both are
+bounded and reject hostile or out-of-order input without mutation. Thirty-four
+compositor tests cover the tree, presenter, ledger and trace together. The
+current Live presentation ledger remains the adapter to replace; no runtime
+or seat claim is made until the trace consumes this identity at the output
+`Shown` boundary.
 
 The change to the order so far: F2 slice 3 comes after stage 1, because
 the presenter reads the scene.

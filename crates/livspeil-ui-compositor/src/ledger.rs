@@ -260,7 +260,7 @@ impl Default for ContentLedger {
     }
 }
 
-fn validate_content(
+pub(crate) fn validate_content(
     mut content: Vec<PresentedContent>,
 ) -> Result<Vec<PresentedContent>, LedgerError> {
     if content.len() > MAX_CONTENT_PER_SUBMISSION {

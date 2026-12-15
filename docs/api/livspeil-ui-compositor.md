@@ -325,6 +325,195 @@ pub enum WaitReason {
     NoBuffer,
 }
 
+/// Why an open lifecycle was dropped before submission or presentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropReason {
+    /// The scene or content was replaced before output could use it.
+    Superseded,
+    /// A screen epoch or pause invalidated it.
+    Reset,
+    /// No output buffer became available before the caller abandoned it.
+    NoBuffer,
+    /// The renderer rejected the content.
+    RenderFailure,
+}
+
+/// One complete or in-flight frame record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameRecord {
+    /// Trace identity.
+    pub id: TraceFrameId,
+    /// Content generations captured at commit time.
+    pub content: Vec<PresentedContent>,
+    /// Time at which the app commit entered the trace.
+    pub committed_at: Duration,
+    /// Time at which content became ready for the presenter.
+    pub ready_at: Option<Duration>,
+    /// Time at which the output target accepted the frame.
+    pub submitted_at: Option<Duration>,
+    /// Exact output target, once submitted.
+    pub target: Option<OutputTarget>,
+    /// Composed or direct route, once submitted.
+    pub route: Option<Route>,
+    /// Ledger submission identity, once submitted.
+    pub submission: Option<SubmissionId>,
+    /// Current lifecycle stage.
+    pub state: FrameState,
+    /// Terminal output evidence, if complete.
+    pub outcome: Option<TraceOutcome>,
+}
+// (and private fields)
+
+/// Lifecycle stage of a trace record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameState {
+    /// The app committed content; no output submission exists yet.
+    Open,
+    /// The exact content was submitted to an output target.
+    Submitted,
+    /// The output boundary confirmed this frame was shown.
+    Shown,
+    /// The output released the frame without showing it.
+    Released,
+    /// The compositor discarded the frame before a shown boundary.
+    Dropped,
+}
+
+/// A bounded frame lifecycle trace.
+#[derive(Clone, Debug)]
+pub struct FrameTrace { /* private fields */ }
+impl FrameTrace {
+    /// Construct an empty trace.
+    pub fn new() -> Self;
+    /// Start a trace at the app commit boundary.
+    pub fn begin(
+        &mut self,
+        committed_at: Duration,
+        content: Vec<PresentedContent>,
+    ) -> Result<TraceFrameId, TraceError>;
+    /// Mark content ready for the presenter.
+    pub fn ready(&mut self, id: TraceFrameId, at: Duration) -> Result<(), TraceError>;
+    /// Attach the exact ledger submission and output route.
+    pub fn submitted(
+        &mut self,
+        id: TraceFrameId,
+        submission: SubmissionId,
+        target: OutputTarget,
+        route: Route,
+        at: Duration,
+    ) -> Result<(), TraceError>;
+    /// Complete a submitted frame at the exact output shown boundary.
+    pub fn shown(
+        &mut self,
+        id: TraceFrameId,
+        at: Duration,
+        presented_at: Option<Duration>,
+        sequence: Option<u64>,
+    ) -> Result<(), TraceError>;
+    /// Complete a submitted frame released without being shown.
+    pub fn released(
+        &mut self,
+        id: TraceFrameId,
+        at: Duration,
+        reason: ReleaseReason,
+    ) -> Result<(), TraceError>;
+    /// Complete an open or submitted frame without an output boundary.
+    pub fn dropped(
+        &mut self,
+        id: TraceFrameId,
+        at: Duration,
+        reason: DropReason,
+    ) -> Result<(), TraceError>;
+    /// In-flight records, ordered by trace identity.
+    pub fn open(&self) -> impl Iterator<Item = &FrameRecord>;
+    /// Completed records, oldest first.
+    pub fn completed(&self) -> impl Iterator<Item = &FrameRecord>;
+    /// Number of in-flight records.
+    pub fn open_len(&self) -> usize;
+    /// Number of retained completed records.
+    pub fn completed_len(&self) -> usize;
+    /// Bounded counters.
+    pub const fn stats(&self) -> TraceStats;
+}
+// impl Default
+
+/// Maximum number of completed records retained for forensic inspection.
+pub const MAX_COMPLETED_FRAMES: usize = 2048;
+
+/// Maximum number of frame lifecycles that may be open simultaneously.
+pub const MAX_OPEN_FRAMES: usize = 256;
+
+/// Why a trace operation was rejected without changing a record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TraceError {
+    /// The open-record bound was reached.
+    TooManyOpen,
+    /// Trace identities are exhausted.
+    IdExhausted,
+    /// Content identity failed the ledger's validation rules.
+    InvalidContent(LedgerError),
+    /// An operation referred to a frame already terminal or never opened.
+    UnknownFrame(TraceFrameId),
+    /// The operation is not legal from the current lifecycle stage.
+    InvalidTransition {
+        /// The frame being advanced.
+        frame: TraceFrameId,
+        /// Current stage.
+        state: FrameState,
+        /// Requested operation.
+        operation: &'static str,
+    },
+    /// An event arrived before the previous event for the same frame.
+    TimeWentBackwards {
+        /// Previous accepted time.
+        previous: Duration,
+        /// Rejected event time.
+        attempted: Duration,
+    },
+}
+// impl Display, Error
+
+/// Stable identity assigned by the trace when an app commit enters it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TraceFrameId(pub u64);
+
+/// The terminal evidence attached to a completed frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TraceOutcome {
+    /// The output showed the frame at this time and sequence.
+    Shown {
+        /// Output time, if the backend supplied one.
+        presented_at: Option<Duration>,
+        /// Output sequence, if the backend supplied one.
+        sequence: Option<u64>,
+    },
+    /// The output released it without showing it.
+    Released {
+        /// Release classification from the output boundary.
+        reason: ReleaseReason,
+    },
+    /// The compositor abandoned it before an output boundary.
+    Dropped {
+        /// Why no output boundary was reached.
+        reason: DropReason,
+    },
+}
+
+/// Bounded counters exposed to the Debug mode and logs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TraceStats {
+    /// Frames that entered the trace.
+    pub started: u64,
+    /// Frames reaching a shown boundary.
+    pub shown: u64,
+    /// Frames released before being shown.
+    pub released: u64,
+    /// Frames dropped before being shown.
+    pub dropped: u64,
+    /// Completed records evicted from the ring.
+    pub evicted: u64,
+}
+
 /// The root node is reserved and cannot be created or removed by a caller.
 pub const ROOT: NodeId = NodeId(0);
 

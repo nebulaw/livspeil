@@ -34,6 +34,7 @@ use livspeil_ui_theme::{Motion, MotionClass, MotionConfig, MotionSpec, PropertyK
 
 mod ledger;
 mod presentation;
+mod trace;
 
 pub use ledger::{
     ContentLedger, LedgerError, LedgerStats, MAX_CONTENT_PER_SUBMISSION, MAX_PENDING_SUBMISSIONS,
@@ -43,6 +44,10 @@ pub use ledger::{
 pub use presentation::{
     ContentKind, Covering, PresentDecision, Presenter, PresenterConfig, PresenterError,
     PresenterInput, RefreshMode, Route, WaitReason,
+};
+pub use trace::{
+    DropReason, FrameRecord, FrameState, FrameTrace, MAX_COMPLETED_FRAMES, MAX_OPEN_FRAMES,
+    TraceError, TraceFrameId, TraceOutcome, TraceStats,
 };
 
 /// The root node is reserved and cannot be created or removed by a caller.
