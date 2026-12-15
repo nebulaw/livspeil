@@ -1,0 +1,615 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Deterministic output policy for the retained compositor scene.
+//!
+//! [`Presenter`] is deliberately headless. It combines the facts available
+//! at one refresh into one decision: wait, compose, or scan out. It owns the
+//! pacing state and the variable-refresh policy, but it does not own a
+//! clock, a renderer, a DMA-BUF, a Wayland client, or a thread. The caller
+//! supplies monotonic [`Duration`] values and acknowledges submissions with
+//! [`Presenter::submitted`], [`Presenter::kept`] and [`Presenter::shown`].
+//!
+//! This is the policy contract that the current Live session host will adopt
+//! later. Until then the host's legacy `Pacing` and `Refresh` adapters remain
+//! the only wired implementation; keeping this model headless prevents a
+//! second output path from being introduced accidentally.
+
+use std::time::Duration;
+
+use super::NodeId;
+
+const MIN_INTERVAL: Duration = Duration::from_micros(1);
+const MAX_INTERVAL: Duration = Duration::from_secs(1);
+const MAX_GAP: Duration = Duration::from_secs(1);
+const MAX_STEADY: Duration = Duration::from_secs(60);
+const MAX_IDLE: Duration = Duration::from_secs(60);
+
+/// The content class used by the variable-refresh policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContentKind {
+    /// No client declaration is available.
+    #[default]
+    Unknown,
+    /// A still image or document.
+    Photo,
+    /// Video or another time-based stream.
+    Video,
+    /// A game or interactive real-time render.
+    Game,
+}
+
+/// The user's variable-refresh policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RefreshMode {
+    /// Never request variable refresh.
+    Off,
+    /// Follow any covering surface.
+    Fullscreen,
+    /// Follow declared streams, or an unknown surface after a steady run.
+    #[default]
+    Auto,
+}
+
+/// A surface covering the output for this refresh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Covering {
+    /// Retained-scene identity of the covering surface.
+    pub surface: NodeId,
+    /// Content declaration known for the surface.
+    pub content: ContentKind,
+    /// Whether the surface supplied a new content frame at this refresh.
+    pub new_frame: bool,
+}
+
+/// Facts the output thread supplies for one refresh decision.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PresenterInput {
+    /// Monotonic time at which the decision is made.
+    pub now: Duration,
+    /// Whether an output epoch is active.
+    pub screen_ready: bool,
+    /// Whether the scene or a client requires a new visible frame.
+    pub needs_frame: bool,
+    /// Whether a writable output buffer is available.
+    pub buffer_available: bool,
+    /// The surface currently covering the output, if any.
+    pub covering: Option<Covering>,
+    /// Whether direct scanout is allowed by the output and content policy.
+    pub scanout_allowed: bool,
+    /// Debug or safety policy forcing composition.
+    pub no_scanout: bool,
+}
+
+/// Why the presenter cannot submit a frame yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitReason {
+    /// No output epoch is active.
+    NoScreen,
+    /// Nothing visible changed.
+    NoWork,
+    /// A previous submission has not reached the output boundary.
+    InFlight,
+    /// A no-op refresh is resting until the next refresh interval.
+    Rest,
+    /// The output has no writable buffer.
+    NoBuffer,
+}
+
+/// The route selected for a submitted frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// Live draws the retained scene into an output buffer.
+    Composed,
+    /// An opaque covering surface is shown directly.
+    Scanout,
+}
+
+/// One complete decision for one refresh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresentDecision {
+    /// Nothing can be submitted now.
+    Wait {
+        /// The reason for waiting.
+        reason: WaitReason,
+        /// Earliest useful retry, when the presenter knows one.
+        retry_at: Option<Duration>,
+        /// Variable refresh state that should be requested while waiting.
+        variable_refresh: bool,
+    },
+    /// Draw the retained scene into an output buffer.
+    Compose {
+        /// Whether variable refresh should be requested.
+        variable_refresh: bool,
+    },
+    /// Show the covering surface without composition.
+    Scanout {
+        /// The surface to show directly.
+        surface: NodeId,
+        /// Whether variable refresh should be requested.
+        variable_refresh: bool,
+    },
+}
+
+impl PresentDecision {
+    /// The route, if this decision submits a frame.
+    #[must_use]
+    pub const fn route(self) -> Option<Route> {
+        match self {
+            Self::Compose { .. } => Some(Route::Composed),
+            Self::Scanout { .. } => Some(Route::Scanout),
+            Self::Wait { .. } => None,
+        }
+    }
+
+    /// Whether the output should request variable refresh.
+    #[must_use]
+    pub const fn variable_refresh(self) -> bool {
+        match self {
+            Self::Wait {
+                variable_refresh, ..
+            }
+            | Self::Compose { variable_refresh }
+            | Self::Scanout {
+                variable_refresh, ..
+            } => variable_refresh,
+        }
+    }
+}
+
+/// Bounds for the deterministic presenter policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresenterConfig {
+    /// Fixed refresh interval used after a no-op decision.
+    pub refresh_interval: Duration,
+    /// Maximum gap for two frames to belong to one steady run.
+    pub max_frame_gap: Duration,
+    /// Required steady duration for an unknown surface in `Auto` mode.
+    pub steady_for: Duration,
+    /// Time after the last client frame before VRR is disabled.
+    pub idle_after: Duration,
+    /// Variable-refresh policy.
+    pub refresh_mode: RefreshMode,
+}
+
+impl Default for PresenterConfig {
+    fn default() -> Self {
+        Self {
+            refresh_interval: Duration::from_micros(16_667),
+            max_frame_gap: Duration::from_millis(70),
+            steady_for: Duration::from_secs(1),
+            idle_after: Duration::from_millis(500),
+            refresh_mode: RefreshMode::Auto,
+        }
+    }
+}
+
+/// A malformed presenter configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresenterError {
+    /// A supplied time moved backwards.
+    TimeWentBackwards {
+        /// Previous accepted time.
+        previous: Duration,
+        /// Rejected time.
+        attempted: Duration,
+    },
+    /// A duration was outside the bounded policy range.
+    InvalidConfig(&'static str),
+}
+
+impl std::fmt::Display for PresenterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for PresenterError {}
+
+/// Headless, single-owner output policy.
+#[derive(Clone, Debug)]
+pub struct Presenter {
+    config: PresenterConfig,
+    last_now: Option<Duration>,
+    in_flight: bool,
+    rest_until: Option<Duration>,
+    covering: Option<NodeId>,
+    kind: ContentKind,
+    run_since: Option<Duration>,
+    last_content: Option<Duration>,
+    variable_refresh: bool,
+}
+
+impl Presenter {
+    /// Construct a presenter after validating all policy bounds.
+    pub fn new(config: PresenterConfig) -> Result<Self, PresenterError> {
+        if !(MIN_INTERVAL..=MAX_INTERVAL).contains(&config.refresh_interval) {
+            return Err(PresenterError::InvalidConfig("refresh interval"));
+        }
+        if config.max_frame_gap.is_zero() || config.max_frame_gap > MAX_GAP {
+            return Err(PresenterError::InvalidConfig("maximum frame gap"));
+        }
+        if config.steady_for > MAX_STEADY {
+            return Err(PresenterError::InvalidConfig("steady duration"));
+        }
+        if config.idle_after.is_zero() || config.idle_after > MAX_IDLE {
+            return Err(PresenterError::InvalidConfig("idle duration"));
+        }
+        Ok(Self {
+            config,
+            last_now: None,
+            in_flight: false,
+            rest_until: None,
+            covering: None,
+            kind: ContentKind::Unknown,
+            run_since: None,
+            last_content: None,
+            variable_refresh: false,
+        })
+    }
+
+    /// Construct the standard Livspeil policy.
+    #[must_use]
+    pub fn standard() -> Self {
+        Self::new(PresenterConfig::default()).expect("standard presenter config is valid")
+    }
+
+    /// The currently requested variable-refresh state.
+    #[must_use]
+    pub const fn variable_refresh(&self) -> bool {
+        self.variable_refresh
+    }
+
+    /// Whether a submitted frame is waiting for the output boundary.
+    #[must_use]
+    pub const fn in_flight(&self) -> bool {
+        self.in_flight
+    }
+
+    /// Decide exactly one output action from the supplied refresh facts.
+    pub fn decide(&mut self, input: PresenterInput) -> Result<PresentDecision, PresenterError> {
+        self.accept_time(input.now)?;
+        self.observe_covering(input.now, input.covering);
+        self.variable_refresh = self.refresh_state(input.now);
+
+        let wait = |reason, retry_at| PresentDecision::Wait {
+            reason,
+            retry_at,
+            variable_refresh: self.variable_refresh,
+        };
+        if !input.screen_ready {
+            return Ok(wait(WaitReason::NoScreen, None));
+        }
+        if !input.needs_frame {
+            return Ok(wait(WaitReason::NoWork, self.refresh_deadline(input.now)));
+        }
+        if self.in_flight {
+            return Ok(wait(WaitReason::InFlight, None));
+        }
+        if let Some(until) = self.rest_until.filter(|until| *until > input.now) {
+            return Ok(wait(WaitReason::Rest, Some(until)));
+        }
+        if !input.buffer_available {
+            return Ok(wait(WaitReason::NoBuffer, None));
+        }
+        if let Some(covering) = input.covering
+            && input.scanout_allowed
+            && !input.no_scanout
+        {
+            return Ok(PresentDecision::Scanout {
+                surface: covering.surface,
+                variable_refresh: self.variable_refresh,
+            });
+        }
+        Ok(PresentDecision::Compose {
+            variable_refresh: self.variable_refresh,
+        })
+    }
+
+    /// Record that a composed or direct frame was submitted.
+    pub fn submitted(&mut self) {
+        self.in_flight = true;
+        self.rest_until = None;
+    }
+
+    /// Record that no visible frame was submitted at `now`.
+    pub fn kept(&mut self, now: Duration) -> Result<(), PresenterError> {
+        self.accept_time(now)?;
+        self.in_flight = false;
+        self.rest_until = Some(now.saturating_add(self.config.refresh_interval));
+        Ok(())
+    }
+
+    /// Record that the output showed or refused the current submission.
+    pub fn shown(&mut self) {
+        self.in_flight = false;
+        self.rest_until = None;
+    }
+
+    /// Reset the output boundary after a pause or a new screen epoch.
+    pub fn reset(&mut self) {
+        self.in_flight = false;
+        self.rest_until = None;
+        self.last_content = None;
+        self.run_since = None;
+        self.variable_refresh = false;
+    }
+
+    fn accept_time(&mut self, now: Duration) -> Result<(), PresenterError> {
+        if let Some(previous) = self.last_now
+            && now < previous
+        {
+            return Err(PresenterError::TimeWentBackwards {
+                previous,
+                attempted: now,
+            });
+        }
+        self.last_now = Some(now);
+        Ok(())
+    }
+
+    fn observe_covering(&mut self, now: Duration, covering: Option<Covering>) {
+        let surface = covering.map(|value| value.surface);
+        self.kind = covering.map_or(ContentKind::Unknown, |value| value.content);
+        if surface != self.covering {
+            self.covering = surface;
+            self.run_since = None;
+            self.last_content = None;
+            self.variable_refresh = false;
+        }
+        if covering.is_some_and(|value| value.new_frame) {
+            let continues = self
+                .last_content
+                .is_some_and(|last| now.saturating_sub(last) <= self.config.max_frame_gap);
+            if !continues {
+                self.run_since = Some(now);
+            }
+            self.last_content = Some(now);
+        }
+    }
+
+    fn refresh_state(&self, now: Duration) -> bool {
+        let covered = self.covering.is_some();
+        match self.config.refresh_mode {
+            RefreshMode::Off => false,
+            RefreshMode::Fullscreen => covered,
+            RefreshMode::Auto => {
+                let flowing = self
+                    .last_content
+                    .is_some_and(|last| now.saturating_sub(last) < self.config.idle_after);
+                let wanted = match self.kind {
+                    ContentKind::Game | ContentKind::Video => true,
+                    ContentKind::Photo => false,
+                    ContentKind::Unknown => self.variable_refresh || self.steady(now),
+                };
+                covered && flowing && wanted
+            }
+        }
+    }
+
+    fn steady(&self, now: Duration) -> bool {
+        self.run_since
+            .zip(self.last_content)
+            .is_some_and(|(start, last)| {
+                last.saturating_sub(start) >= self.config.steady_for
+                    && now.saturating_sub(last) < self.config.idle_after
+            })
+    }
+
+    fn refresh_deadline(&self, now: Duration) -> Option<Duration> {
+        self.variable_refresh
+            .then(|| {
+                self.last_content
+                    .map(|last| last.saturating_add(self.config.idle_after))
+            })
+            .flatten()
+            .filter(|deadline| *deadline > now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SURFACE: NodeId = NodeId(7);
+
+    fn input(now: u64) -> PresenterInput {
+        PresenterInput {
+            now: Duration::from_millis(now),
+            screen_ready: true,
+            needs_frame: true,
+            buffer_available: true,
+            ..PresenterInput::default()
+        }
+    }
+
+    fn covering(now: u64, content: ContentKind) -> PresenterInput {
+        PresenterInput {
+            covering: Some(Covering {
+                surface: SURFACE,
+                content,
+                new_frame: true,
+            }),
+            ..input(now)
+        }
+    }
+
+    #[test]
+    fn one_decision_never_composes_without_a_ready_screen_or_buffer() {
+        let mut presenter = Presenter::standard();
+        assert!(matches!(
+            presenter.decide(PresenterInput::default()).unwrap(),
+            PresentDecision::Wait {
+                reason: WaitReason::NoScreen,
+                ..
+            }
+        ));
+        let no_buffer = PresenterInput {
+            buffer_available: false,
+            ..input(1)
+        };
+        assert!(matches!(
+            presenter.decide(no_buffer).unwrap(),
+            PresentDecision::Wait {
+                reason: WaitReason::NoBuffer,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn no_work_is_a_wait_even_when_a_buffer_is_free() {
+        let mut presenter = Presenter::standard();
+        let decision = presenter
+            .decide(PresenterInput {
+                needs_frame: false,
+                ..input(1)
+            })
+            .unwrap();
+        assert!(matches!(
+            decision,
+            PresentDecision::Wait {
+                reason: WaitReason::NoWork,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn scanout_is_explicitly_gated_and_falls_back_to_composition() {
+        let mut presenter = Presenter::standard();
+        let mut facts = covering(1, ContentKind::Game);
+        facts.scanout_allowed = true;
+        assert!(matches!(
+            presenter.decide(facts).unwrap(),
+            PresentDecision::Scanout {
+                surface: SURFACE,
+                ..
+            }
+        ));
+        presenter.reset();
+        facts.no_scanout = true;
+        assert!(matches!(
+            presenter.decide(facts).unwrap(),
+            PresentDecision::Compose { .. }
+        ));
+    }
+
+    #[test]
+    fn in_flight_and_kept_frames_are_bounded_by_the_output_boundary() {
+        let mut presenter = Presenter::standard();
+        let facts = input(1);
+        assert!(matches!(
+            presenter.decide(facts).unwrap(),
+            PresentDecision::Compose { .. }
+        ));
+        presenter.submitted();
+        assert!(matches!(
+            presenter.decide(input(2)).unwrap(),
+            PresentDecision::Wait {
+                reason: WaitReason::InFlight,
+                ..
+            }
+        ));
+        presenter.shown();
+        presenter.kept(Duration::from_millis(3)).unwrap();
+        assert!(matches!(
+            presenter.decide(input(4)).unwrap(),
+            PresentDecision::Wait {
+                reason: WaitReason::Rest,
+                ..
+            }
+        ));
+        assert!(matches!(
+            presenter.decide(input(20)).unwrap(),
+            PresentDecision::Compose { .. }
+        ));
+    }
+
+    #[test]
+    fn declared_video_starts_vrr_and_idles_it_off() {
+        let mut presenter = Presenter::standard();
+        let first = presenter.decide(covering(1, ContentKind::Video)).unwrap();
+        assert!(first.variable_refresh());
+        assert!(presenter.variable_refresh());
+        let idle = presenter.decide(input(600)).unwrap();
+        assert!(!idle.variable_refresh());
+        assert!(!presenter.variable_refresh());
+    }
+
+    #[test]
+    fn unknown_content_needs_a_steady_run_but_a_photo_never_enables_vrr() {
+        let mut presenter = Presenter::standard();
+        for at in (0..=1_016).step_by(16) {
+            let _ = presenter
+                .decide(covering(at, ContentKind::Unknown))
+                .unwrap();
+        }
+        assert!(presenter.variable_refresh());
+        presenter.reset();
+        for at in (1_024..=2_000).step_by(16) {
+            let _ = presenter.decide(covering(at, ContentKind::Photo)).unwrap();
+        }
+        assert!(!presenter.variable_refresh());
+    }
+
+    #[test]
+    fn a_new_covering_surface_restarts_unknown_content_detection() {
+        let mut presenter = Presenter::standard();
+        for at in (0..=1_016).step_by(16) {
+            let _ = presenter
+                .decide(covering(at, ContentKind::Unknown))
+                .unwrap();
+        }
+        assert!(presenter.variable_refresh());
+        let other = PresenterInput {
+            covering: Some(Covering {
+                surface: NodeId(8),
+                content: ContentKind::Unknown,
+                new_frame: true,
+            }),
+            ..input(1_016)
+        };
+        let _ = presenter.decide(other).unwrap();
+        assert!(!presenter.variable_refresh());
+    }
+
+    #[test]
+    fn backwards_time_is_rejected_without_mutating_the_policy() {
+        let mut presenter = Presenter::standard();
+        let before = presenter.decide(covering(100, ContentKind::Video)).unwrap();
+        let error = presenter.decide(covering(99, ContentKind::Photo));
+        assert_eq!(
+            error,
+            Err(PresenterError::TimeWentBackwards {
+                previous: Duration::from_millis(100),
+                attempted: Duration::from_millis(99),
+            })
+        );
+        assert_eq!(presenter.variable_refresh(), before.variable_refresh());
+        assert_eq!(
+            presenter.decide(covering(100, ContentKind::Video)).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn configuration_bounds_reject_untrusted_durations() {
+        let config = PresenterConfig {
+            refresh_interval: Duration::ZERO,
+            ..PresenterConfig::default()
+        };
+        assert!(matches!(
+            Presenter::new(config),
+            Err(PresenterError::InvalidConfig("refresh interval"))
+        ));
+        let config = PresenterConfig {
+            idle_after: Duration::from_secs(61),
+            ..PresenterConfig::default()
+        };
+        assert!(matches!(
+            Presenter::new(config),
+            Err(PresenterError::InvalidConfig("idle duration"))
+        ));
+    }
+}

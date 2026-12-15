@@ -32,6 +32,13 @@ use std::time::Duration;
 use livspeil_ui_layout::{Rect, Vec2};
 use livspeil_ui_theme::{Motion, MotionClass, MotionConfig, MotionSpec, PropertyKind, Rest, Style};
 
+mod presentation;
+
+pub use presentation::{
+    ContentKind, Covering, PresentDecision, Presenter, PresenterConfig, PresenterError,
+    PresenterInput, RefreshMode, Route, WaitReason,
+};
+
 /// The root node is reserved and cannot be created or removed by a caller.
 pub const ROOT: NodeId = NodeId(0);
 /// The maximum number of nodes kept after they start leaving.

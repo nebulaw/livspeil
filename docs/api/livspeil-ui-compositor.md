@@ -14,6 +14,174 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 ## Crate root
 
 ```rust
+/// The content class used by the variable-refresh policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContentKind {
+    /// No client declaration is available.
+    Unknown,
+    /// A still image or document.
+    Photo,
+    /// Video or another time-based stream.
+    Video,
+    /// A game or interactive real-time render.
+    Game,
+}
+
+/// A surface covering the output for this refresh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Covering {
+    /// Retained-scene identity of the covering surface.
+    pub surface: NodeId,
+    /// Content declaration known for the surface.
+    pub content: ContentKind,
+    /// Whether the surface supplied a new content frame at this refresh.
+    pub new_frame: bool,
+}
+
+/// One complete decision for one refresh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresentDecision {
+    /// Nothing can be submitted now.
+    Wait {
+        /// The reason for waiting.
+        reason: WaitReason,
+        /// Earliest useful retry, when the presenter knows one.
+        retry_at: Option<Duration>,
+        /// Variable refresh state that should be requested while waiting.
+        variable_refresh: bool,
+    },
+    /// Draw the retained scene into an output buffer.
+    Compose {
+        /// Whether variable refresh should be requested.
+        variable_refresh: bool,
+    },
+    /// Show the covering surface without composition.
+    Scanout {
+        /// The surface to show directly.
+        surface: NodeId,
+        /// Whether variable refresh should be requested.
+        variable_refresh: bool,
+    },
+}
+impl PresentDecision {
+    /// The route, if this decision submits a frame.
+    pub const fn route(self) -> Option<Route>;
+    /// Whether the output should request variable refresh.
+    pub const fn variable_refresh(self) -> bool;
+}
+
+/// Headless, single-owner output policy.
+#[derive(Clone, Debug)]
+pub struct Presenter { /* private fields */ }
+impl Presenter {
+    /// Construct a presenter after validating all policy bounds.
+    pub fn new(config: PresenterConfig) -> Result<Self, PresenterError>;
+    /// Construct the standard Livspeil policy.
+    pub fn standard() -> Self;
+    /// The currently requested variable-refresh state.
+    pub const fn variable_refresh(&self) -> bool;
+    /// Whether a submitted frame is waiting for the output boundary.
+    pub const fn in_flight(&self) -> bool;
+    /// Decide exactly one output action from the supplied refresh facts.
+    pub fn decide(
+        &mut self,
+        input: PresenterInput,
+    ) -> Result<PresentDecision, PresenterError>;
+    /// Record that a composed or direct frame was submitted.
+    pub fn submitted(&mut self);
+    /// Record that no visible frame was submitted at `now`.
+    pub fn kept(&mut self, now: Duration) -> Result<(), PresenterError>;
+    /// Record that the output showed or refused the current submission.
+    pub fn shown(&mut self);
+    /// Reset the output boundary after a pause or a new screen epoch.
+    pub fn reset(&mut self);
+}
+
+/// Bounds for the deterministic presenter policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresenterConfig {
+    /// Fixed refresh interval used after a no-op decision.
+    pub refresh_interval: Duration,
+    /// Maximum gap for two frames to belong to one steady run.
+    pub max_frame_gap: Duration,
+    /// Required steady duration for an unknown surface in `Auto` mode.
+    pub steady_for: Duration,
+    /// Time after the last client frame before VRR is disabled.
+    pub idle_after: Duration,
+    /// Variable-refresh policy.
+    pub refresh_mode: RefreshMode,
+}
+// impl Default
+
+/// A malformed presenter configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresenterError {
+    /// A supplied time moved backwards.
+    TimeWentBackwards {
+        /// Previous accepted time.
+        previous: Duration,
+        /// Rejected time.
+        attempted: Duration,
+    },
+    /// A duration was outside the bounded policy range.
+    InvalidConfig(&'static str),
+}
+// impl Display, Error
+
+/// Facts the output thread supplies for one refresh decision.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PresenterInput {
+    /// Monotonic time at which the decision is made.
+    pub now: Duration,
+    /// Whether an output epoch is active.
+    pub screen_ready: bool,
+    /// Whether the scene or a client requires a new visible frame.
+    pub needs_frame: bool,
+    /// Whether a writable output buffer is available.
+    pub buffer_available: bool,
+    /// The surface currently covering the output, if any.
+    pub covering: Option<Covering>,
+    /// Whether direct scanout is allowed by the output and content policy.
+    pub scanout_allowed: bool,
+    /// Debug or safety policy forcing composition.
+    pub no_scanout: bool,
+}
+
+/// The user's variable-refresh policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RefreshMode {
+    /// Never request variable refresh.
+    Off,
+    /// Follow any covering surface.
+    Fullscreen,
+    /// Follow declared streams, or an unknown surface after a steady run.
+    Auto,
+}
+
+/// The route selected for a submitted frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// Live draws the retained scene into an output buffer.
+    Composed,
+    /// An opaque covering surface is shown directly.
+    Scanout,
+}
+
+/// Why the presenter cannot submit a frame yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitReason {
+    /// No output epoch is active.
+    NoScreen,
+    /// Nothing visible changed.
+    NoWork,
+    /// A previous submission has not reached the output boundary.
+    InFlight,
+    /// A no-op refresh is resting until the next refresh interval.
+    Rest,
+    /// The output has no writable buffer.
+    NoBuffer,
+}
+
 /// The root node is reserved and cannot be created or removed by a caller.
 pub const ROOT: NodeId = NodeId(0);
 
