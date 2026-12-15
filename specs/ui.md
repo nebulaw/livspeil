@@ -84,12 +84,13 @@ profile = "snappy"          # snappy | fluid | calm | off
 speed = 1.0                 # global multiplier; 0 = instant
 reduce_motion = false       # replaces movement with fades
 
-# Existing spring syntax remains valid for an explicit custom style. The
-# built-in profiles resolve to bounded curves.
-[profiles.snappy]
-micro    = { response = 0.10, damping = 0.90 }   # hover, press, toggle
-standard = { response = 0.16, damping = 0.86 }   # menus, popovers, selection
-large    = { response = 0.26, damping = 0.82 }   # panels, window tokens, camera moves
+# Built-in profiles resolve to bounded curves. Existing spring syntax remains
+# valid for an explicit custom style; for example:
+# profile = "springy"
+# [profiles.springy]
+# micro    = { response = 0.10, damping = 0.90 }   # hover, press, toggle
+# standard = { response = 0.16, damping = 0.86 }   # menus, popovers, selection
+# large    = { response = 0.26, damping = 0.82 }   # panels, window tokens, camera moves
 
 [overrides.windows]
 speed = 1.2

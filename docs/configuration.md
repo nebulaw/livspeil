@@ -137,10 +137,13 @@ profile = "snappy"          # snappy | fluid | calm | off, or a custom profile
 speed = 1.0                 # global multiplier; 0 = instant
 reduce_motion = false       # replaces movement with fades
 
-[profiles.snappy]
-micro    = { response = 0.10, damping = 0.90 }   # hover, press, toggle
-standard = { response = 0.16, damping = 0.86 }   # menus, popovers, selection
-large    = { response = 0.26, damping = 0.82 }   # panels, window tokens, camera moves
+# Built-in profiles use bounded curves. To opt into a spring, use a custom
+# profile, for example:
+# profile = "springy"
+# [profiles.springy]
+# micro    = { response = 0.10, damping = 0.90 }   # hover, press, toggle
+# standard = { response = 0.16, damping = 0.86 }   # menus, popovers, selection
+# large    = { response = 0.26, damping = 0.82 }   # panels, window tokens, camera moves
 
 [overrides.windows]
 speed = 1.2
