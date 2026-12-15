@@ -82,7 +82,7 @@ The crates (each one's public API is indexed in [`docs/api/`](docs/api/README.md
 | `crates/livspeil-script` | Script worker host: out-of-process scripts, capabilities, limits (M0.14) |
 | `crates/livspeil-wasm-host` | Sandboxed WebAssembly node packages (third-party Charms in process) |
 | `crates/livspeil-cli` | `livspeil` headless command line (`validate`, `fmt`, `cook`, `diff`, `assets`, `run`) |
-| `crates/livspeil-floor` | The Floor, Livspeil's Wayland compositor (Smithay), Linux only: the protocol-only server behind `livspeil wake --nested` (`server`), and the spike with a nested build and a bare-metal skeleton; see `docs/decisions/floor-renderer.md` (GPL-3.0-or-later) |
+| `crates/livspeil-floor` | The Floor, Livspeil's Wayland compositor (Smithay), Linux only: the protocol-only server behind `livspeil try` (`server`), and the spike with a nested build and a bare-metal skeleton; see `docs/decisions/floor-renderer.md` (GPL-3.0-or-later) |
 | `crates/livspeil-ui-core` | UI core: models, views, element diffing, input and focus, animation driver, frame loop, paint list (MPL-2.0, like every UI crate) |
 | `crates/livspeil-ui-layout` | Geometry, Taffy flex/grid/block layout over a retained tree, dock and infinite-canvas layouts |
 | `crates/livspeil-ui-theme` | Design tokens, materials, motion profiles, theme/motion config loading and hot reload |
@@ -97,6 +97,7 @@ The crates (each one's public API is indexed in [`docs/api/`](docs/api/README.md
 | `crates/livspeil-dream` | Dream Mode app, first slice: build or open a room, edit its graph and watch it run |
 | `crates/livspeil-desk` | The desktop as a headless model: layers, clients, surfaces, focus, commands and policy (`specs/desk.md`) |
 | `crates/livspeil-live` | Live Mode: the desktop, in a window, nested or as the session (D86) |
+| `crates/livspeil-log` | Shared numbered session-log paths, retention and stderr capture |
 | `crates/livspeil-gpu-interop` | GPU interop the safe APIs cannot do: DMA-BUF import, render targets, explicit sync; the one crate allowed `unsafe` (D88) |
 | `crates/livspeil-inspect` | What each part of Livspeil reports about itself to the Debug mode (A28) |
 | `crates/livspeil-release` | Local releases and updates (D93) |

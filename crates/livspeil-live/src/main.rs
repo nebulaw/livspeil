@@ -31,7 +31,7 @@ const HELP: &str = "\
 livspeil-live: Live Mode, the desktop, in a window
 
 USAGE:
-    livspeil wake [OPTIONS]     (or: livspeil-live [OPTIONS])
+    livspeil-live [INTERNAL OPTIONS]
 
 OPTIONS:
     --nested        Serve real Wayland clients on a socket of Live's own
@@ -47,9 +47,9 @@ OPTIONS:
     -h, --help      Print this and exit
 
 EXAMPLES:
-    livspeil wake
-    livspeil wake --nested --spawn alacritty
-    livspeil wake --session --scale 1.5 --spawn alacritty
+    livspeil try --demo
+    livspeil try alacritty
+    livspeil wake --scale 1.5 --spawn alacritty
 
 ENVIRONMENT:
     LIVSPEIL_HUD=1  Start with the frame HUD shown (F3 toggles, F4 logs)
@@ -309,7 +309,7 @@ fn finish<C>(result: Result<(), livspeil_ui_host_winit::HostError>, children: C)
 /// Configure the process log on stderr, as `RUST_LOG` says, else warnings
 /// (and, on the session, what the seat, screen and devices are doing).
 /// A session writes a numbered, dated log file of its own (see
-/// [`livspeil_live::session_log`]): its stderr goes there, with the output
+/// [`livspeil_log`]): its stderr goes there, with the output
 /// of the apps it starts, and the log starts with what ran. Panics are
 /// logged too, so a crash's place and backtrace are in the log. Returns the
 /// session log's path.
@@ -332,7 +332,7 @@ fn log(session: bool) -> Option<std::path::PathBuf> {
         )
         .with(ring.layer())
         .try_init();
-    livspeil_live::session_log::log_panics();
+    livspeil_log::log_panics();
     match captured? {
         Ok((path, number)) => {
             tracing::info!(
@@ -356,9 +356,9 @@ fn log(session: bool) -> Option<std::path::PathBuf> {
 /// Create this session's log file and send stderr to it, telling the
 /// console where; its path and the session's number.
 fn capture_session_log() -> Result<(std::path::PathBuf, u64), String> {
-    let dir = default_log_path("logs")
+    let dir = livspeil_log::default_logs_dir()
         .ok_or("no state directory (set HOME or an absolute XDG_STATE_HOME)")?;
-    let log = livspeil_live::session_log::create(&dir, std::time::SystemTime::now())
+    let log = livspeil_log::create(&dir, std::time::SystemTime::now())
         .map_err(|e| format!("{}: {e}", dir.display()))?;
     println!(
         "livspeil: session {} logs to {}",
@@ -366,8 +366,7 @@ fn capture_session_log() -> Result<(std::path::PathBuf, u64), String> {
         log.path.display()
     );
     #[cfg(target_os = "linux")]
-    livspeil_live::session_log::capture_stderr(&log.file)
-        .map_err(|e| format!("{}: {e}", log.path.display()))?;
+    livspeil_log::capture_stderr(&log.file).map_err(|e| format!("{}: {e}", log.path.display()))?;
     Ok((log.path, log.number))
 }
 

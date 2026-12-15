@@ -723,7 +723,7 @@ pub fn run<R: SceneRenderer>(
 #[derive(Debug)]
 pub enum Output {
     /// The seat's: the seat taken through libseat, its monitor through
-    /// DRM and its devices through libinput (`livspeil wake --session`).
+    /// DRM and its devices through libinput (`livspeil wake`).
     Seat,
     /// A screen with no monitor, on a render node (the presentation tests):
     /// no input, and nothing published outside the process.

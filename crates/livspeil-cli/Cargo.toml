@@ -27,6 +27,7 @@ wasm = ["dep:livspeil-wasm-host"]
 livspeil-cmd = { path = "../livspeil-cmd" }
 livspeil-room = { path = "../livspeil-room" }
 livspeil-graph = { path = "../livspeil-graph" }
+livspeil-log = { path = "../livspeil-log" }
 livspeil-node-api = { path = "../livspeil-node-api" }
 livspeil-nodes-core = { path = "../livspeil-nodes-core" }
 livspeil-release = { path = "../livspeil-release" }
