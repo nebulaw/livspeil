@@ -524,11 +524,11 @@ be adapted behind that protocol rather than exposed as its wire format.
 headless retained-scene `Tree` and atomic `Change` boundary described below,
 with hostile ownership and motion tests. Stage 2 has started: the headless
 presenter, content ledger and frame trace exist, and the session host now uses
-the ledger and exact frame-trace identity at its existing output boundary.
-The next slice is to replace the remaining duplicated `Pacing`/`Refresh`
-decision with `Presenter`; Core/Shell process work remains later. This keeps
-the current desktop working while the Core-owned scene and presentation
-contracts are integrated incrementally.
+the ledger, exact frame-trace identity, and Presenter policy at its existing
+output boundary. The next slice is to carry route and timing evidence through
+the protocol boundary; Core/Shell process work remains later. This keeps the
+current desktop working while the Core-owned scene and presentation contracts
+are integrated incrementally.
 
 ### Target
 
@@ -604,10 +604,16 @@ Stage 2/presenter status (2026-12-15): the same crate now contains a
 headless `Presenter` policy. It makes one deterministic wait/compose/scanout
 decision from one refresh's facts, refuses to compose without a screen or
 buffer, gates direct scanout explicitly, and bounds the unknown-content VRR
-heuristic. Sixteen focused tests cover in-flight frames, no-op rests, scanout
-fallback, declared and steady content, covering-surface changes, backwards
-time and invalid configuration. It is not wired into Live yet: the existing
-`Pacing` and `Refresh` adapters remain the only runtime path.
+heuristic. The session host now uses it as the only timing, routing and VRR
+policy authority; `Pacing` and `Refresh` were removed. Host-relative time,
+dynamic output intervals, `seat.toml` modes, no-scanout debug policy, and
+screen/pause reset and acknowledgement boundaries are adapted at the host.
+The Pictures adapter probes scanout eligibility before Presenter chooses a
+route, while output ownership transfers only after successful scanout. In
+`Fullscreen` mode VRR follows a covering surface even when it sends no new
+frames. Focused tests cover in-flight frames, no-op rests, scanout fallback,
+declared and steady content, covering-surface changes, fullscreen idle
+behavior, backwards time and invalid configuration.
 
 The same headless stage now includes `ContentLedger` and `FrameTrace`:
 `ContentLedger` binds canonical surface generations to typed composed/direct
@@ -620,9 +626,9 @@ lifecycle identity to a thin Floor-facing adapter. The adapter carries one
 trace ID from host readiness through ledger submission, output `Shown`,
 replacement, release/refusal and screen-epoch reset; stale screen events are
 ignored and unsent frames are dropped with bounded evidence. Its remaining
-responsibility is protocol translation and sampled logs. `Presenter` is still
-not wired into the runtime, and `wp_presentation`/`commit-timing-v1` remain
-unadvertised, so no seat or protocol-level presentation claim is made yet.
+responsibility is protocol translation and sampled logs. Presenter now owns
+runtime policy, but `wp_presentation`/`commit-timing-v1` remain unadvertised,
+so no protocol-level presentation claim is made yet.
 
 The change to the order so far: F2 slice 3 comes after stage 1, because
 the presenter reads the scene.

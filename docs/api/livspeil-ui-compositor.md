@@ -241,6 +241,15 @@ impl Presenter {
     pub const fn variable_refresh(&self) -> bool;
     /// Whether a submitted frame is waiting for the output boundary.
     pub const fn in_flight(&self) -> bool;
+    /// The last known covering surface, for a decision without a new scene.
+    pub fn covering(&self) -> Option<Covering>;
+    /// Apply the user's refresh policy from `seat.toml`.
+    pub fn set_refresh_mode(&mut self, mode: RefreshMode);
+    /// Follow the active output's measured refresh interval for no-op rests.
+    pub fn set_refresh_interval(
+        &mut self,
+        interval: Duration,
+    ) -> Result<(), PresenterError>;
     /// Decide exactly one output action from the supplied refresh facts.
     pub fn decide(
         &mut self,
@@ -252,7 +261,7 @@ impl Presenter {
     pub fn kept(&mut self, now: Duration) -> Result<(), PresenterError>;
     /// Record that the output showed or refused the current submission.
     pub fn shown(&mut self);
-    /// Reset the output boundary after a pause or a new screen epoch.
+    /// Reset the output boundary and covering facts after a pause or new screen epoch.
     pub fn reset(&mut self);
 }
 

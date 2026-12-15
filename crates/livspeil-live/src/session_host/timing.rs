@@ -10,12 +10,13 @@
 
 use livspeil_inspect::{Inspect, Inspector};
 
-use super::{Pacing, State};
+use super::State;
+use livspeil_ui_compositor::Presenter;
 
 /// The host's timing facts, borrowed for one answer.
 pub(super) struct Timing<'a> {
     pub(super) st: &'a State,
-    pub(super) pacing: &'a Pacing,
+    pub(super) presenter: &'a Presenter,
 }
 
 fn ms(d: std::time::Duration) -> String {
@@ -35,7 +36,7 @@ impl Inspect for Timing<'_> {
             .row("refresh", format!("{} ({hz:.1} Hz)", ms(interval)))
             .row("direct scanout", st.direct)
             .row("variable refresh", st.vrr)
-            .row("frame in flight", self.pacing.in_flight);
+            .row("frame in flight", self.presenter.in_flight());
         let v = &st.vblank;
         out.section("vblanks", "", None, |out| {
             out.row("shown", v.shown)
@@ -112,7 +113,7 @@ mod tests {
         st.input_latency.total = 1;
         let shown = Inspection::of(&Timing {
             st: &st,
-            pacing: &Pacing::default(),
+            presenter: &Presenter::standard(),
         });
         let value = |label: &str| {
             shown

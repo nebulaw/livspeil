@@ -824,6 +824,11 @@ impl Pictures {
     /// Whether `surface` has a new picture waiting (its client drew since the last frame took one): where it shows is damaged.
     pub fn changed(&self, surface: livspeil_ui_core::SurfaceId) -> bool;
     /// Show `surface`'s GPU buffer on the screen as it is, if it can be: its newest buffer (taken now, as a frame would), opaque, shown whole, `size` pixels, and not refused by the screen before.
+    pub fn scanout_eligible(
+        &mut self,
+        surface: livspeil_ui_core::SurfaceId,
+        size: (u32, u32),
+    ) -> bool;
     pub fn scanout(
         &mut self,
         surface: livspeil_ui_core::SurfaceId,
@@ -1267,22 +1272,6 @@ pub struct Settings {
     pub files: ConfigFiles,
     /// `--scale`, which wins over `seat.toml`'s (`Some(None)`: automatic).
     pub scale: Option<Option<f32>>,
-}
-
-/// Whether a frame may be drawn now: one frame on its way to the screen at most, and none sooner than a refresh after one that showed nothing.
-#[derive(Debug, Default)]
-pub struct Pacing { /* private fields */ }
-impl Pacing {
-    /// Whether to draw at `now`: the app needs a frame, Live holds a buffer, no frame is on its way and none is resting.
-    pub fn may_draw(&self, needs_frame: bool, buffer_free: bool, now: Instant) -> bool;
-    /// How long the next frame still rests after one that presented nothing, if it does.
-    pub fn rest(&self, now: Instant) -> Option<Duration>;
-    /// A frame was presented.
-    pub fn presented(&mut self);
-    /// A frame was drawn at `now`; if it presented nothing, the next waits `interval` (one refresh).
-    pub fn drew(&mut self, now: Instant, interval: Duration);
-    /// The Floor showed a frame, replaced the screen, refused a submission, or the seat paused or came back: the next frame may go.
-    pub fn message(&mut self, message: &FromSession);
 }
 
 /// Run Live on the session's screen, serving real apps: the Floor's Wayland server (as nested Live does, through [`crate::nested::serve`]), `spawn` started once the GPU is known, the launcher starting apps.
