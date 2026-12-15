@@ -628,7 +628,14 @@ replacement, release/refusal and screen-epoch reset; stale screen events are
 ignored and unsent frames are dropped with bounded evidence. Its remaining
 responsibility is protocol translation and sampled logs. Presenter now owns
 runtime policy, but `wp_presentation`/`commit-timing-v1` remain unadvertised,
-so no protocol-level presentation claim is made yet.
+so no protocol-level presentation claim is made yet. Live now sends a
+bounded `PresentationDiscarded` message for each exact Floor-originated
+`(window, generation)` identity terminated by replacement, release/refusal,
+pause/reset, traced pre-submit/render drop or teardown. Floor removes
+only that generation's callback batch; duplicates and unknown generations
+are harmless and future generations remain queued. Session and nested hosts
+keep `wp_presentation` disabled until the complete end-to-end contract is
+accepted; this work does not implement or claim `commit-timing-v1`.
 
 The change to the order so far: F2 slice 3 comes after stage 1, because
 the presenter reads the scene.

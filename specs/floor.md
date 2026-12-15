@@ -186,9 +186,13 @@ xwayland_shell_v1 xwayland
 
 `wp_presentation` v2 is implemented behind `ServerOptions::presentation`,
 which the current session and nested hosts leave disabled. Content generations
-are now explicit in the Floor/Live boundary and output reports, but the global
-is absent from this nested/headless block and from the current session globals
-until the physical acceptance gate is complete.
+are explicit in the Floor/Live boundary and output reports. The internal
+terminal-discard path now carries one exact `(WindowId, generation)` at a time;
+Floor removes only that callback batch, preserving future generations and
+ignoring duplicate or unknown identities. The global remains absent from this
+nested/headless block and from current session globals until the complete
+adversarial and physical acceptance gate is complete. This does not implement
+or claim `commit-timing-v1`.
 
 What remains missing or partial, and what it breaks
 (Seen: observed on the owner's seat; Expected: from how the toolkit
@@ -201,7 +205,7 @@ draws, not seen here yet):
 | Layer-shell (`zwlr_layer_shell_v1`) | Opt-in path: checked output arrangement, exclusive-zone work area, configure/ack/commit mapping, detached Floor/Live ownership, ordered rendering, keyboard focus, layer-parented XDG popups, and pause-aware lease draining; default hosts do not advertise it | Physical VT/session and toolkit acceptance remain open | Panels, wallpapers, docks, notifications and desktop shells |
 | Input methods (`zwp_text_input_v3` + `zwp_input_method_v2`) | Opt-in paired bridge behind `ServerOptions::text_input`: Smithay focus/serial state, checked caret placement, detached topmost IME popup content and idempotent teardown; protocol fixtures cover paired focus and pause/resume lifecycle, duplicate-pause isolation, stale-serial discard and IME replacement; default hosts do not advertise either global | Physical/real-IME fixture and toolkit acceptance remain open | GTK, Qt, Firefox |
 | Drag and drop between apps | Smithay owns negotiation and transfer; Floor emits client drag icons through a detached, topmost pointer-transparent surface using pointer-plus-`wl_surface.offset` placement; N86–N88 cover drop, source destruction and pause teardown | Dropping files or text from one app on another still needs real toolkit and physical-seat acceptance | All |
-| Presentation timing (`wp_presentation`) | Not advertised in either mode; internal content-generation attribution is implemented and gated on adversarial/physical acceptance | Clients use their own frame timing; session DRM vblank statistics remain available to Livspeil | Video players, games |
+| Presentation timing (`wp_presentation`) | Not advertised in either mode; exact content attribution and exact-generation terminal discards are implemented, with the full adversarial/physical acceptance gate still open | Clients use their own frame timing; session DRM vblank statistics remain available to Livspeil | Video players, games |
 | FIFO scheduling (`wp_fifo_v1`) | Served through the managed `wp_fifo_manager_v1`; barriers release after Floor/Live frame consumption, before physical presentation | Clients can order commits without assuming display timing; physical presentation feedback is still separate | Video players, games, GTK/Qt render loops |
 | Idle inhibit (`zwp_idle_inhibit_manager_v1`) | Not advertised | Nothing yet (Live never blanks the screen) | Video players |
 | Cursor shapes, apps' own cursors | Not shown (hub: not needed) | Apps cannot change the pointer's shape | All |
@@ -1065,8 +1069,13 @@ no refresh showed since the last tick is answered by
 `ServerOptions::unrefreshed_answer` (a second by default; an unmapped one
 never). Frame returns answer nothing. The generation listed is the one
 the Store last received, which is the one drawn except for a frame still
-waiting on GPU work; `wp_presentation` stays off until slice 6 makes it
-exact. Tests: `n02b_p`, `n02b_q`, `n02b_r`, `n02b_s` (Floor), n36
+waiting on GPU work. Live sends `ToFloor::PresentationDiscarded` for exact
+Floor-originated generations terminated by replacement, output release or
+refusal, pause or screen reset, and traced pre-submit/render drops; teardown
+also clears pending identities. Floor discards no later generation and never
+routes a discard through `Presented`. Session and nested hosts keep
+`wp_presentation` disabled while the remaining acceptance gate is open.
+Tests: `n02b_p`, `n02b_q`, `n02b_r`, `n02b_s` (Floor), n36
 (nested), T78 (a callback-only client is answered 59.7 times a second on
 the 60 Hz screen).
 

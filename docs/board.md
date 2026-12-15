@@ -193,13 +193,18 @@ what it makes obsolete deleted in the same slice.
    `PresentedWindow` at the Floor boundary and keeps only bounded sampled
    diagnostics.
 5. **App frames without the UI frame** (invariant 5).
-6. **The frame trace** (invariant 6; F12.1, A42). Then `wp_presentation`
-   and `commit-timing-v1` are advertised, exact by invariant 2. The
-   headless `FrameTrace` retains bounded commit, ready, submission, shown,
-   release and drop records with exact ledger identity and route. The session
-   host now wires that identity through its output boundary, including stale
-   epoch rejection and reset/refusal evidence; protocol advertisement and
-   seat verification remain open.
+6. **The frame trace and exact terminal boundary** (invariant 6; F12.1,
+   A42). The headless `FrameTrace` and session adapter preserve exact
+   identities through shown, replacement, release/refusal, reset and drops.
+   Live now sends bounded exact-generation terminal discards to Floor, which
+   removes only that callback generation. Deterministic ledger/Floor tests
+   cover replacement, release/refusal, reset, pre-submit/render drops, and
+   duplicate/unknown identity handling. `wp_presentation` remains disabled
+   until the complete contract is accepted; `commit-timing-v1` is out of
+   scope and is not claimed. The headless `FrameTrace` retains bounded
+   commit, ready, submission, shown,
+   release and drop records with exact ledger identity and route. Stale
+   screen events are rejected; physical seat verification remains open.
 
 Seat checks after slice 3: Minecraft in fullscreen, borderless and a
 window (F2.1, F2.2); feh's slideshow with `vrr = "auto"` (F2.4); a video
