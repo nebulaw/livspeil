@@ -171,6 +171,18 @@ proptest! {
 }
 
 #[test]
+fn an_away_release_keeps_its_first_visible_frame() {
+    let from = 112.24;
+    let target = 110.4;
+    let m = motion(from, 387.96826, curve(0.1, EASE));
+    let first = at(m, target, 1.0 / 60.0);
+    assert!(
+        first.value[0] > from,
+        "release turned before first frame: {first:?}"
+    );
+}
+
+#[test]
 fn a_fast_curve_shortens_and_stops_at_a_quarter() {
     let style = curve(0.4, Easing::Linear);
     // 3 * 100 / 1500 = 0.2 s.

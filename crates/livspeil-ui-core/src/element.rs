@@ -112,11 +112,15 @@ impl Refinement {
 /// How visual changes animate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Transition {
-    /// A spring from the active motion profile (`motion.toml`).
+    /// The active profile style, retaining intentional release damping.
+    ///
+    /// Use this for a pointer or gesture release. The convenience
+    /// [`Element::transition`] method uses [`Self::Settled`] instead.
     Motion(MotionClass),
-    /// The profile's spring for the class without overshoot: for motion a
-    /// key, a button or a menu starts (nothing was thrown, so nothing
-    /// bounces; `DESIGN.md`).
+    /// The active profile style without overshoot.
+    ///
+    /// This is the policy for changes started by a key, button, menu or
+    /// workspace switch: nothing was thrown, so nothing bounces.
     Settled(MotionClass),
     /// A fixed tween.
     Tween(Duration, Easing),
@@ -665,10 +669,14 @@ impl Element {
         self
     }
 
-    /// Animate visual changes with a spring of the motion profile.
+    /// Animate visual changes with the settled motion policy.
+    ///
+    /// Built-in profiles use bounded curves. A configured spring is also
+    /// clamped here because this path is used for ordinary UI changes, not a
+    /// pointer-release hand-off.
     #[must_use]
     pub fn transition(mut self, class: MotionClass) -> Self {
-        self.visual.transition = Some(Transition::Motion(class));
+        self.visual.transition = Some(Transition::Settled(class));
         self
     }
 

@@ -10,8 +10,9 @@
 //! - A curve that continues a motion is the cubic Hermite from
 //!   `(from, velocity)` to `(to, 0)`. Moving fast for the distance left, its
 //!   duration shrinks to `3 * distance / speed`, never below `D / 4`: toward
-//!   the target that is what keeps it from overshooting; away from it, it
-//!   goes on briefly and turns; with no distance left it bumps for `D / 4`.
+//!   the target that is what keeps it from overshooting. A release moving
+//!   away keeps the full duration so a visible frame carries its velocity,
+//!   then turns; with no distance left it bumps for `D / 4`.
 //! - A spring is the analytic step, capped at [`MAX_MOTION_SECONDS`].
 //!
 //! A value's components share one duration, set by the dominant motion (the
@@ -162,13 +163,16 @@ impl<R: Copy + AsRef<[f32]> + AsMut<[f32]>> Motion<R> {
     }
 
     /// How long a curve continuing a motion takes: `3 * distance / speed`,
-    /// between a quarter of `full` and `full`, of the dominant motion. That
-    /// is the one with the most travel (distance left plus speed times
-    /// `full`), weighted so steeply that a lesser one barely has a say, yet
-    /// continuously: no switch between components. It is the same toward
-    /// the target and away from it, so it is continuous as a distance
-    /// crosses zero.
+    /// between a quarter of `full` and `full`, of the dominant motion. A
+    /// component moving away from its target receives a continuous quarter-
+    /// duration bonus, preserving a visible release frame before turning.
+    /// Otherwise the dominant motion (distance left plus speed times `full`)
+    /// is weighted so steeply that a lesser one barely has a say, yet
+    /// continuously: no switch between components.
     fn continuing_duration(&self, target: &R, full: f32) -> f32 {
+        let away = self
+            .components(target)
+            .any(|(from, velocity, to)| (to - from) * velocity < 0.0);
         let parts = || {
             self.components(target)
                 .map(|(from, v, to)| ((to - from).abs(), v.abs()))
@@ -183,7 +187,10 @@ impl<R: Copy + AsRef<[f32]> + AsMut<[f32]>> Motion<R> {
             speed += part.1 * weight;
         }
         // `min` first: a quotient that is not a number becomes `full`.
-        (3.0 * distance / speed).min(full).max(full * 0.25)
+        let release_bonus = if away { full * 0.25 } else { 0.0 };
+        (3.0 * distance / speed + release_bonus)
+            .min(full)
+            .max(full * 0.25)
     }
 }
 

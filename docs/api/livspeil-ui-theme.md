@@ -157,47 +157,90 @@ impl MotionConfig {
         class: MotionClass,
         kind: PropertyKind,
     ) -> MotionSpec;
+    /// Resolve a motion that must not pass its target.
+    pub fn resolve_settled(
+        &self,
+        scope: Option<&str>,
+        class: MotionClass,
+        kind: PropertyKind,
+    ) -> MotionSpec;
     /// Parse `motion.toml` source, merging it over the defaults.
     pub fn parse(source: &str) -> Result<MotionConfig, ConfigError>;
 }
 // impl Default
 
-/// Springs for the three motion classes.
+/// Styles for the three motion classes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotionProfile {
     /// Hover, press, toggle.
-    pub micro: SpringSpec,
+    pub micro: Style,
     /// Menus, popovers, selection.
-    pub standard: SpringSpec,
+    pub standard: Style,
     /// Panels, window tokens, camera moves.
-    pub large: SpringSpec,
+    pub large: Style,
 }
 impl MotionProfile {
-    /// The spring for `class`.
-    pub fn spring(&self, class: MotionClass) -> SpringSpec;
-    /// Exact values from the UI spec (section 6).
+    /// The style for `class`.
+    pub fn style(&self, class: MotionClass) -> Style;
+    /// The default profile: short, bounded curves for Livspeil's own UI.
     pub const SNAPPY: MotionProfile = MotionProfile {
-        micro: SpringSpec::new(0.10, 0.90),
-        standard: SpringSpec::new(0.16, 0.86),
-        large: SpringSpec::new(0.26, 0.82),
+        micro: Style::Curve {
+            duration: 0.10,
+            easing: Self::DEFAULT_EASING,
+        },
+        standard: Style::Curve {
+            duration: 0.16,
+            easing: Self::DEFAULT_EASING,
+        },
+        large: Style::Curve {
+            duration: 0.24,
+            easing: Self::DEFAULT_EASING,
+        },
     };
-    /// Slower and slightly bouncier.
+    /// A slower bounded curve profile.
     pub const FLUID: MotionProfile = MotionProfile {
-        micro: SpringSpec::new(0.14, 0.80),
-        standard: SpringSpec::new(0.22, 0.78),
-        large: SpringSpec::new(0.34, 0.76),
+        micro: Style::Curve {
+            duration: 0.14,
+            easing: Self::DEFAULT_EASING,
+        },
+        standard: Style::Curve {
+            duration: 0.22,
+            easing: Self::DEFAULT_EASING,
+        },
+        large: Style::Curve {
+            duration: 0.34,
+            easing: Self::DEFAULT_EASING,
+        },
     };
-    /// Slow and critically damped: never overshoots.
+    /// A slow bounded curve profile for Reduce Motion appearance fades.
     pub const CALM: MotionProfile = MotionProfile {
-        micro: SpringSpec::new(0.18, 1.0),
-        standard: SpringSpec::new(0.28, 1.0),
-        large: SpringSpec::new(0.42, 1.0),
+        micro: Style::Curve {
+            duration: 0.18,
+            easing: Self::DEFAULT_EASING,
+        },
+        standard: Style::Curve {
+            duration: 0.28,
+            easing: Self::DEFAULT_EASING,
+        },
+        large: Style::Curve {
+            duration: 0.42,
+            easing: Self::DEFAULT_EASING,
+        },
     };
     /// Everything instant.
     pub const OFF: MotionProfile = MotionProfile {
-        micro: SpringSpec::new(0.0, 1.0),
-        standard: SpringSpec::new(0.0, 1.0),
-        large: SpringSpec::new(0.0, 1.0),
+        micro: Style::Curve {
+            duration: 0.0,
+            easing: Easing::Linear,
+        },
+        standard: Style::Curve {
+            duration: 0.0,
+            easing: Easing::Linear,
+        },
+        large: Style::Curve {
+            duration: 0.0,
+            easing: Easing::Linear,
+        },
     };
     /// The built-in profile called `name`, if any.
     pub fn builtin(name: &str) -> Option<MotionProfile>;

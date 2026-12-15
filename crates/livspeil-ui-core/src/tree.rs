@@ -129,7 +129,7 @@ fn drive<T: Animatable>(
             anim.animate_to(target, motion.resolve(scope, class, kind))
         }
         Some(Transition::Settled(class)) => {
-            let spec = motion.resolve(scope, class, kind).without_overshoot();
+            let spec = motion.resolve_settled(scope, class, kind);
             anim.animate_to(target, spec)
         }
         Some(Transition::Tween(duration, easing)) => {

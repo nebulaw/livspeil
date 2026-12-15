@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use toml::Spanned;
 
-use super::style::{MotionSpec, SpringSpec, Style};
+use super::style::{Easing, MotionSpec, SpringSpec, Style};
 use crate::error::ConfigError;
 
 /// File name used in error messages.
@@ -34,21 +34,21 @@ pub enum PropertyKind {
     Appearance,
 }
 
-/// Springs for the three motion classes.
+/// Styles for the three motion classes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotionProfile {
     /// Hover, press, toggle.
-    pub micro: SpringSpec,
+    pub micro: Style,
     /// Menus, popovers, selection.
-    pub standard: SpringSpec,
+    pub standard: Style,
     /// Panels, window tokens, camera moves.
-    pub large: SpringSpec,
+    pub large: Style,
 }
 
 impl MotionProfile {
-    /// The spring for `class`.
+    /// The style for `class`.
     #[must_use]
-    pub fn spring(&self, class: MotionClass) -> SpringSpec {
+    pub fn style(&self, class: MotionClass) -> Style {
         match class {
             MotionClass::Micro => self.micro,
             MotionClass::Standard => self.standard,
@@ -56,29 +56,68 @@ impl MotionProfile {
         }
     }
 
-    /// Exact values from the UI spec (section 6).
+    /// The default curve shape: fast to respond, with no overshoot.
+    const DEFAULT_EASING: Easing = Easing::CubicBezier(0.2, 0.8, 0.2, 1.0);
+
+    /// The default profile: short, bounded curves for Livspeil's own UI.
     pub const SNAPPY: MotionProfile = MotionProfile {
-        micro: SpringSpec::new(0.10, 0.90),
-        standard: SpringSpec::new(0.16, 0.86),
-        large: SpringSpec::new(0.26, 0.82),
+        micro: Style::Curve {
+            duration: 0.10,
+            easing: Self::DEFAULT_EASING,
+        },
+        standard: Style::Curve {
+            duration: 0.16,
+            easing: Self::DEFAULT_EASING,
+        },
+        large: Style::Curve {
+            duration: 0.24,
+            easing: Self::DEFAULT_EASING,
+        },
     };
-    /// Slower and slightly bouncier.
+    /// A slower bounded curve profile.
     pub const FLUID: MotionProfile = MotionProfile {
-        micro: SpringSpec::new(0.14, 0.80),
-        standard: SpringSpec::new(0.22, 0.78),
-        large: SpringSpec::new(0.34, 0.76),
+        micro: Style::Curve {
+            duration: 0.14,
+            easing: Self::DEFAULT_EASING,
+        },
+        standard: Style::Curve {
+            duration: 0.22,
+            easing: Self::DEFAULT_EASING,
+        },
+        large: Style::Curve {
+            duration: 0.34,
+            easing: Self::DEFAULT_EASING,
+        },
     };
-    /// Slow and critically damped: never overshoots.
+    /// A slow bounded curve profile for Reduce Motion appearance fades.
     pub const CALM: MotionProfile = MotionProfile {
-        micro: SpringSpec::new(0.18, 1.0),
-        standard: SpringSpec::new(0.28, 1.0),
-        large: SpringSpec::new(0.42, 1.0),
+        micro: Style::Curve {
+            duration: 0.18,
+            easing: Self::DEFAULT_EASING,
+        },
+        standard: Style::Curve {
+            duration: 0.28,
+            easing: Self::DEFAULT_EASING,
+        },
+        large: Style::Curve {
+            duration: 0.42,
+            easing: Self::DEFAULT_EASING,
+        },
     };
     /// Everything instant.
     pub const OFF: MotionProfile = MotionProfile {
-        micro: SpringSpec::new(0.0, 1.0),
-        standard: SpringSpec::new(0.0, 1.0),
-        large: SpringSpec::new(0.0, 1.0),
+        micro: Style::Curve {
+            duration: 0.0,
+            easing: Easing::Linear,
+        },
+        standard: Style::Curve {
+            duration: 0.0,
+            easing: Easing::Linear,
+        },
+        large: Style::Curve {
+            duration: 0.0,
+            easing: Easing::Linear,
+        },
     };
 
     /// The built-in profile called `name`, if any.
@@ -175,9 +214,8 @@ impl MotionConfig {
     ///
     /// - speed 0 (global or scoped) or the `off` profile: instant;
     /// - Reduce Motion: movement is instant; appearance uses the Calm
-    ///   profile's spring for `class`, without overshoot (the same path the
-    ///   Calm profile takes);
-    /// - otherwise the profile's spring with `response / speed`.
+    ///   profile's style for `class`, without overshoot;
+    /// - otherwise the profile's style with its time scaled by `speed`.
     #[must_use]
     pub fn resolve(
         &self,
@@ -193,20 +231,34 @@ impl MotionConfig {
         if speed <= 0.0 || !speed.is_finite() {
             return MotionSpec::Instant;
         }
-        let spring = if self.reduce_motion(scope) {
+        let style = if self.reduce_motion(scope) {
             if kind == PropertyKind::Movement {
                 return MotionSpec::Instant;
             }
-            self.profile_named("calm").spring(class).without_overshoot()
+            self.profile_named("calm").style(class).without_overshoot()
         } else {
-            self.profile_named(profile_name).spring(class)
+            self.profile_named(profile_name).style(class)
         };
-        let style = Style::Spring(spring);
         if style.is_instant() {
             MotionSpec::Instant
         } else {
             MotionSpec::Run(style.at_speed(speed))
         }
+    }
+
+    /// Resolve a motion that must not pass its target.
+    ///
+    /// This is the policy boundary for key, button, menu and workspace
+    /// changes. An explicit release path can use [`Self::resolve`] to retain
+    /// a configured spring's damping and release velocity.
+    #[must_use]
+    pub fn resolve_settled(
+        &self,
+        scope: Option<&str>,
+        class: MotionClass,
+        kind: PropertyKind,
+    ) -> MotionSpec {
+        self.resolve(scope, class, kind).without_overshoot()
     }
 
     /// Parse `motion.toml` source, merging it over the defaults.
@@ -229,11 +281,11 @@ impl MotionConfig {
             let raw_profile = raw_profile.into_inner();
             let base = MotionProfile::builtin(&name);
             let pick = |field: Option<Spanned<RawSpring>>,
-                        fallback: Option<SpringSpec>,
+                        fallback: Option<Style>,
                         class: &str|
-             -> Result<SpringSpec, ConfigError> {
+             -> Result<Style, ConfigError> {
                 match field {
-                    Some(s) => spring_from_raw(s, &err),
+                    Some(s) => spring_from_raw(s, &err).map(Style::Spring),
                     None => fallback.ok_or_else(|| {
                         err(
                             span.clone(),

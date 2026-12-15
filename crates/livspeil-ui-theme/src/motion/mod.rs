@@ -9,6 +9,8 @@
 //! speed = 1.0                 # global multiplier; 0 = instant
 //! reduce_motion = false       # replaces movement with fades
 //!
+//! # Custom profile entries may keep the spring style. Built-in profiles use
+//! # bounded timed curves; this syntax remains supported for explicit springs.
 //! [profiles.snappy]
 //! micro    = { response = 0.10, damping = 0.90 }
 //! standard = { response = 0.16, damping = 0.86 }
