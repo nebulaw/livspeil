@@ -330,6 +330,63 @@ impl Dispatch<zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, ()> for TestCl
     }
 }
 
+impl Dispatch<wp_presentation::WpPresentation, ()> for TestClient {
+    fn event(
+        state: &mut Self,
+        _: &wp_presentation::WpPresentation,
+        event: wp_presentation::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_presentation::Event::ClockId { clk_id } = event {
+            state.presentation_clock_id = Some(clk_id);
+        }
+    }
+}
+
+impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, ()> for TestClient {
+    fn event(
+        state: &mut Self,
+        _: &wp_presentation_feedback::WpPresentationFeedback,
+        event: wp_presentation_feedback::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wp_presentation_feedback::Event::Presented {
+                tv_sec_hi,
+                tv_sec_lo,
+                tv_nsec,
+                refresh,
+                seq_hi,
+                seq_lo,
+                flags,
+            } => {
+                let flags = match flags {
+                    WEnum::Value(flags) => flags.bits(),
+                    WEnum::Unknown(flags) => flags,
+                };
+                state
+                    .presentation_feedbacks
+                    .push(PresentationFeedback::Presented {
+                        time_seconds: (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo),
+                        time_nanoseconds: tv_nsec,
+                        refresh_nanoseconds: refresh,
+                        sequence: (u64::from(seq_hi) << 32) | u64::from(seq_lo),
+                        flags,
+                    });
+            }
+            wp_presentation_feedback::Event::Discarded => state
+                .presentation_feedbacks
+                .push(PresentationFeedback::Discarded),
+            wp_presentation_feedback::Event::SyncOutput { .. } => {}
+            _ => {}
+        }
+    }
+}
+
 impl Dispatch<wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1, ()> for TestClient {
     fn event(
         _: &mut Self,
