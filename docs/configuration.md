@@ -63,7 +63,8 @@ current spring. A new theme re-renders every view.
 
 ## `seat.toml`
 
-On the seat only (`livspeil-live --session`); other hosts have no seat.
+On the seat only (`livspeil wake`, internally `livspeil-live --session`);
+other hosts have no seat.
 
 ```toml
 scale = 1.5              # or "auto"

@@ -13,6 +13,15 @@ fn livspeil(args: &[&str]) -> Output {
         .expect("failed to run livspeil binary")
 }
 
+fn livspeil_with_env(args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_livspeil"));
+    command.args(args).env_clear();
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    command.output().expect("failed to run livspeil binary")
+}
+
 fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
@@ -75,8 +84,83 @@ fn help_lists_commands() {
     let out = livspeil(&["--help"]);
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    for cmd in ["cook", "validate", "fmt", "diff", "--check"] {
+    for cmd in [
+        "cook", "validate", "fmt", "diff", "wake", "try", "logs", "doctor", "version", "--check",
+    ] {
         assert!(stdout.contains(cmd), "help is missing '{cmd}'");
+    }
+}
+
+#[test]
+fn bare_command_is_a_short_status() {
+    let out = livspeil(&[]);
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Livspeil"), "{stdout}");
+    assert!(stdout.contains("wake"), "{stdout}");
+    assert!(stdout.contains("try"), "{stdout}");
+    assert!(!stdout.contains("COOK OPTIONS:"), "{stdout}");
+}
+
+#[test]
+fn wake_over_ssh_stops_before_starting_live() {
+    let out = livspeil_with_env(&["wake"], &[("SSH_CONNECTION", "host 1 2 3")]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("local seat"), "{}", stderr(&out));
+}
+
+#[test]
+fn version_reports_a_development_build_without_a_release_store() {
+    let out = livspeil_with_env(&["version"], &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("development tree"));
+}
+
+#[test]
+fn logs_reads_the_requested_session_from_the_xdg_state_home() {
+    let tmp = TempDir::new("logs");
+    let state = tmp.0.join("state");
+    let logs = state.join("livspeil/logs");
+    fs::create_dir_all(&logs).unwrap();
+    fs::write(
+        logs.join("session-0007-2026-12-14T12-00-00Z.log"),
+        "session seven\n",
+    )
+    .unwrap();
+    let out = livspeil_with_env(
+        &["logs", "7"],
+        &[("XDG_STATE_HOME", s(&state)), ("HOME", s(&tmp.0))],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "session seven\n");
+}
+
+#[test]
+fn logs_without_a_state_directory_reports_no_logs() {
+    let tmp = TempDir::new("logs-empty");
+    let state = tmp.0.join("missing-state");
+    let out = livspeil_with_env(
+        &["logs"],
+        &[("XDG_STATE_HOME", s(&state)), ("HOME", s(&tmp.0))],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("No session logs"));
+}
+
+#[test]
+fn doctor_is_a_read_only_report() {
+    let out = livspeil_with_env(&["doctor"], &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for check in [
+        "GPU:",
+        "Driver:",
+        "Monitor:",
+        "Modes:",
+        "Variable refresh:",
+        "Seat access:",
+    ] {
+        assert!(stdout.contains(check), "{check} missing from {stdout}");
     }
 }
 

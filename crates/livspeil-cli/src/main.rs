@@ -16,6 +16,8 @@
 mod assets;
 mod cook;
 mod diff;
+mod doctor;
+mod logs;
 mod releases;
 mod run;
 
@@ -31,6 +33,28 @@ use livspeil_room::{
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const FORCE_WAKE_ENV: &str = "LIVSPEIL_WAKE_FORCE";
+const ALLOW_REMOTE_WAKE_ENV: &str = "LIVSPEIL_WAKE_ALLOW_REMOTE";
+
+const WAKE_HELP: &str = "livspeil wake: start the Livspeil desktop on this machine from a console
+
+USAGE:
+    livspeil wake [--scale S] [--spawn APP]...
+
+The command takes the Linux seat. From another desktop, use `livspeil try`.
+";
+
+const TRY_HELP: &str = "livspeil try: run Livspeil inside the current desktop
+
+USAGE:
+    livspeil try [APP]...
+    livspeil try --spawn COMMAND [--spawn COMMAND]...
+    livspeil try -- COMMAND [ARG...]
+    livspeil try --demo
+
+APP arguments are commands started as nested Wayland clients on Linux.
+`--demo` opens the sample-client window and works on macOS.
+";
 
 const HELP: &str = "\
 livspeil: headless tools for Livspeil documents
@@ -64,11 +88,13 @@ COMMANDS:
                             script worker protocol and print its logs and
                             the commands it applied (journaled with origin
                             \"script\"); nothing is written without --save
-    wake [OPTIONS]          Start Live Mode, the desktop: runs the
-                            livspeil-live program (next to this one, else
-                            on PATH) with the same options (--nested,
-                            --session, --spawn CMD on Linux; livspeil wake
-                            --help)
+    wake [OPTIONS]          Start the desktop on this machine from a console
+                            (`--spawn CMD` and `--scale S` are accepted)
+    try [APP...]             Run in the current desktop; APPs are nested
+                            clients, or use --demo for sample clients
+    logs [-f] [N]            Show the newest session log, or session N
+    doctor                   Read-only checks of GPU, display and seat access
+    version                  Show the release in use and its changes
     releases                List the installed releases (D93), oldest
                             first: id, when built, changes, and which is
                             current and which a running Live is from
@@ -182,10 +208,113 @@ fn main() -> ExitCode {
     run(std::env::args().skip(1).collect())
 }
 
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |key| {
+            pairs
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    }
+
+    #[test]
+    fn wake_uses_the_console_only_when_no_display_is_published() {
+        assert_eq!(wake_decision(env(&[])), WakeDecision::Session);
+        assert_eq!(
+            wake_decision(env(&[("WAYLAND_DISPLAY", "wayland-1")])),
+            WakeDecision::Session
+        );
+        assert_eq!(
+            wake_decision(env(&[("DISPLAY", ":0")])),
+            WakeDecision::Session
+        );
+        assert_eq!(
+            wake_decision(env(&[("DISPLAY", "")])),
+            WakeDecision::Session
+        );
+        assert_eq!(
+            wake_decision(env(&[("SSH_CONNECTION", "host 1 2 3")])),
+            WakeDecision::Remote
+        );
+        assert_eq!(
+            wake_decision(env(&[
+                ("SSH_CONNECTION", "host 1 2 3"),
+                (ALLOW_REMOTE_WAKE_ENV, "1"),
+            ])),
+            WakeDecision::Session
+        );
+    }
+
+    #[test]
+    fn wake_respects_a_live_display_probe() {
+        assert_eq!(
+            wake_decision_with_live_display(env(&[("WAYLAND_DISPLAY", "wayland-1")]), true),
+            WakeDecision::InsideDesktop
+        );
+    }
+
+    #[test]
+    fn wake_and_try_build_only_the_internal_live_arguments() {
+        assert_eq!(
+            session_args(vec!["--spawn".into(), "alacritty".into()]).unwrap(),
+            vec![
+                "--session".to_owned(),
+                "--spawn".to_owned(),
+                "alacritty".to_owned()
+            ]
+        );
+        assert_eq!(
+            try_args(vec!["alacritty".into(), "gtk4-demo".into()]).unwrap(),
+            (
+                false,
+                vec![
+                    "--nested".to_owned(),
+                    "--spawn".to_owned(),
+                    "alacritty".to_owned(),
+                    "--spawn".to_owned(),
+                    "gtk4-demo".to_owned(),
+                ]
+            )
+        );
+        assert_eq!(try_args(vec!["--demo".into()]).unwrap(), (true, Vec::new()));
+        assert!(try_args(vec!["--demo".into(), "foot".into()]).is_err());
+        assert_eq!(
+            try_args(vec!["--spawn".into(), "vkcube --wsi wayland".into()])
+                .unwrap()
+                .1,
+            vec![
+                "--nested".to_owned(),
+                "--spawn".to_owned(),
+                "vkcube --wsi wayland".to_owned(),
+            ]
+        );
+        assert_eq!(
+            try_args(vec![
+                "--".into(),
+                "vkcube".into(),
+                "--wsi".into(),
+                "wayland".into(),
+            ])
+            .unwrap()
+            .1,
+            vec![
+                "--nested".to_owned(),
+                "--spawn".to_owned(),
+                "vkcube --wsi wayland".to_owned(),
+            ]
+        );
+    }
+}
+
 fn run(args: Vec<String>) -> ExitCode {
     let mut args = args.into_iter();
     match args.next().as_deref() {
-        None | Some("-h" | "--help") => {
+        None => status(),
+        Some("-h" | "--help") => {
             print!("{HELP}");
             ExitCode::SUCCESS
         }
@@ -219,6 +348,10 @@ fn run(args: Vec<String>) -> ExitCode {
         Some("assets") => assets::run(args),
         Some("run") => run::run(args),
         Some("wake") => wake(args.collect()),
+        Some("try") => try_live(args.collect()),
+        Some("logs") => logs::run(args),
+        Some("doctor") => doctor::run(args),
+        Some("version") => releases::version(args),
         Some("releases") => releases::list(args),
         Some("release") => releases::show(args),
         Some("update") => releases::update(args),
@@ -227,12 +360,206 @@ fn run(args: Vec<String>) -> ExitCode {
     }
 }
 
+/// The short output of a bare command invocation.
+fn status() -> ExitCode {
+    releases::status()
+}
+
+/// Whether starting the real seat would conflict with a desktop already
+/// published by this process's environment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WakeDecision {
+    Session,
+    InsideDesktop,
+    Remote,
+}
+
+fn wake_decision(env: impl Fn(&str) -> Option<String>) -> WakeDecision {
+    let live_display = has_live_display(&env);
+    wake_decision_with_live_display(env, live_display)
+}
+
+fn wake_decision_with_live_display(
+    env: impl Fn(&str) -> Option<String>,
+    live_display: bool,
+) -> WakeDecision {
+    let remote = ["SSH_CONNECTION", "SSH_TTY"]
+        .into_iter()
+        .any(|key| is_enabled(env(key)));
+    if remote && !is_enabled(env(ALLOW_REMOTE_WAKE_ENV)) {
+        return WakeDecision::Remote;
+    }
+    if !is_enabled(env(FORCE_WAKE_ENV)) && live_display {
+        WakeDecision::InsideDesktop
+    } else {
+        WakeDecision::Session
+    }
+}
+
+fn is_enabled(value: Option<String>) -> bool {
+    value.is_some_and(|value| {
+        !value.trim().is_empty()
+            && !matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "no"
+            )
+    })
+}
+
+/// Environment variables can survive a compositor restart or a TTY handoff.
+/// Only a live local display endpoint should prevent `wake` from taking the
+/// seat; a stale name is harmless and should not strand the owner on a TTY.
+fn has_live_display(env: &impl Fn(&str) -> Option<String>) -> bool {
+    #[cfg(unix)]
+    {
+        if let Some(display) = env("WAYLAND_DISPLAY").filter(|value| !value.trim().is_empty()) {
+            let path = if display.starts_with('/') {
+                Some(std::path::PathBuf::from(display))
+            } else {
+                env("XDG_RUNTIME_DIR")
+                    .filter(|value| !value.trim().is_empty())
+                    .map(|runtime| std::path::Path::new(&runtime).join(display))
+            };
+            if path.is_some_and(|path| std::os::unix::net::UnixStream::connect(path).is_ok()) {
+                return true;
+            }
+        }
+
+        if let Some(display) = env("DISPLAY").filter(|value| !value.trim().is_empty())
+            && let Some(number) = display
+                .strip_prefix(':')
+                .and_then(|value| value.split('.').next())
+                .and_then(|value| value.parse::<u32>().ok())
+        {
+            let path = std::path::Path::new("/tmp/.X11-unix").join(format!("X{number}"));
+            if std::os::unix::net::UnixStream::connect(path).is_ok() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// The desktop is its own program (it draws, so this headless tool does
-/// not link it): `livspeil wake ...` runs `livspeil-live ...`, the one
-/// beside this executable when there is one (a cargo build, or a release:
-/// links such as `~/.local/bin/livspeil` are followed first, so a release
-/// runs its own Live), else the one on PATH, and returns its exit code.
+/// not link it): `wake` and `try` run `livspeil-live`, the one beside this
+/// executable when there is one (a cargo build, or a release: links such as
+/// `~/.local/bin/livspeil` are followed first, so a release runs its own
+/// Live), else the one on PATH, and return its exit code.
 fn wake(args: Vec<String>) -> ExitCode {
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        if args.len() == 1 {
+            print!("{WAKE_HELP}");
+            return ExitCode::SUCCESS;
+        }
+        return usage("wake: --help cannot be combined with other arguments");
+    }
+    let args = match session_args(args) {
+        Ok(args) => args,
+        Err(error) => return usage(&format!("wake: {error}")),
+    };
+    match wake_decision(|key| std::env::var(key).ok()) {
+        WakeDecision::InsideDesktop => {
+            eprintln!("livspeil: wake: a desktop is already running; use `livspeil try [APP...]`");
+            return ExitCode::from(2);
+        }
+        WakeDecision::Remote => {
+            eprintln!(
+                "livspeil: wake: refusing to take the local seat over SSH; run it from a local TTY or set LIVSPEIL_WAKE_ALLOW_REMOTE=1 explicitly"
+            );
+            return ExitCode::from(2);
+        }
+        WakeDecision::Session => {}
+    }
+    run_live(args)
+}
+
+fn session_args(args: Vec<String>) -> Result<Vec<String>, String> {
+    let mut out = vec!["--session".to_owned()];
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--scale" => {
+                let value = args.next().ok_or("--scale needs a value")?;
+                out.extend([arg, value]);
+            }
+            "--spawn" => {
+                let command = args.next().ok_or("--spawn needs a command")?;
+                if command.trim().is_empty() {
+                    return Err("--spawn needs a command".to_owned());
+                }
+                out.extend([arg, command]);
+            }
+            "--nested" | "--session" => {
+                return Err(format!("{arg} is selected by the command"));
+            }
+            _ if arg.starts_with('-') => return Err(format!("unknown option '{arg}'")),
+            _ => return Err(format!("unexpected argument '{arg}'")),
+        }
+    }
+    Ok(out)
+}
+
+fn try_live(args: Vec<String>) -> ExitCode {
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        if args.len() == 1 {
+            print!("{TRY_HELP}");
+            return ExitCode::SUCCESS;
+        }
+        return usage("try: --help cannot be combined with other arguments");
+    }
+    let (demo, live_args) = match try_args(args) {
+        Ok(plan) => plan,
+        Err(error) => return usage(&format!("try: {error}")),
+    };
+    if !demo && !cfg!(target_os = "linux") {
+        return usage("try: app commands need Linux; use `livspeil try --demo` on macOS");
+    }
+    run_live(live_args)
+}
+
+fn try_args(args: Vec<String>) -> Result<(bool, Vec<String>), String> {
+    let mut demo = false;
+    let mut apps = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--demo" => demo = true,
+            "--spawn" => {
+                let command = args.next().ok_or("--spawn needs a command")?;
+                if command.trim().is_empty() {
+                    return Err("--spawn needs a command".to_owned());
+                }
+                apps.push(command);
+            }
+            "--" => {
+                let command = args.collect::<Vec<_>>().join(" ");
+                if command.trim().is_empty() {
+                    return Err("-- needs an app command".to_owned());
+                }
+                apps.push(command);
+                break;
+            }
+            value if value.starts_with('-') => return Err(format!("unknown option '{value}'")),
+            value if value.trim().is_empty() => {
+                return Err("an app command cannot be empty".to_owned());
+            }
+            value => apps.push(value.to_owned()),
+        }
+    }
+    if demo && !apps.is_empty() {
+        return Err("--demo cannot be combined with app commands".to_owned());
+    }
+    let mut live_args = Vec::new();
+    if !demo {
+        live_args.push("--nested".to_owned());
+        for app in apps {
+            live_args.extend(["--spawn".to_owned(), app]);
+        }
+    }
+    Ok((demo, live_args))
+}
+
+fn run_live(args: Vec<String>) -> ExitCode {
     const PROGRAM: &str = "livspeil-live";
     let beside = std::env::current_exe().ok().and_then(|exe| {
         let exe = fs::canonicalize(&exe).unwrap_or(exe);
@@ -247,7 +574,7 @@ fn wake(args: Vec<String>) -> ExitCode {
             .map_or(ExitCode::FAILURE, ExitCode::from),
         Err(e) => {
             eprintln!(
-                "livspeil: wake: cannot start {}: {e} (build it with `cargo build -p livspeil-live`)",
+                "livspeil: cannot start {}: {e} (build it with `cargo build -p livspeil-live`)",
                 program.display()
             );
             ExitCode::FAILURE

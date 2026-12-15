@@ -19,12 +19,12 @@ make check                                    # the full local gate: fmt, clippy
 cargo run -p livspeil-cli -- validate examples/sun-and-lamp.room
 cargo run --release -p livspeil-dream         # Dream Mode
 cargo run --release -p livspeil-ui-gallery    # every widget, live
-make nested SPAWN="alacritty"                 # Live Mode with real apps, in a window (Linux)
+make try SPAWN="alacritty"                   # Live Mode with real apps, in a window (Linux)
 ```
 
 `make` lists the other shortcuts. Every command, option and how-to (the
-command line, scripting, Dream Mode, releases, Live Mode nested and as the
-session, the gallery): [`docs/usage.md`](docs/usage.md).
+command line, scripting, Dream Mode, releases, Live Mode with `try` and
+`wake`, the gallery): [`docs/usage.md`](docs/usage.md).
 
 ## Where things are
 
