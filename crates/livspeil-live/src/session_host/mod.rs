@@ -62,7 +62,7 @@ use livspeil_floor::session::{
 use livspeil_ui_compositor::{
     ContentId, ContentKind as PresentContentKind, ContentLedger, Covering, DropReason, FrameState,
     FrameTrace, LedgerError, LedgerStats, MAX_OPEN_FRAMES, MAX_PENDING_SUBMISSIONS, NodeId,
-    OutputTarget, PresentDecision, PresentedContent, Presenter, PresenterInput, RefreshMode,
+    OutputController, OutputTarget, PresentDecision, PresentedContent, PresenterInput, RefreshMode,
     ReleaseReason, Route, Submission, SubmissionId, TraceError, TraceFrameId, TraceStats,
     WaitReason,
 };
@@ -1069,8 +1069,13 @@ impl<R: SceneRenderer> Host<R> {
             .is_some_and(|s| s.free_buffer().is_some());
         let needs = self.st.scheduler.should_draw(&self.app);
         let now = self.start.elapsed();
-        let decision =
-            self.presenter_decision(now, needs, buffer_free, self.st.presenter.covering(), false);
+        let decision = self.presenter_decision(
+            now,
+            needs,
+            buffer_free,
+            self.st.presenter.covering().unwrap_or(None),
+            false,
+        );
         if decision.route().is_some() {
             return Duration::ZERO;
         }
@@ -1097,7 +1102,7 @@ impl<R: SceneRenderer> Host<R> {
             self.start.elapsed(),
             self.st.scheduler.should_draw(&self.app),
             buffer_free,
-            self.st.presenter.covering(),
+            self.st.presenter.covering().unwrap_or(None),
             false,
         );
         self.ask_vrr(decision.variable_refresh());
@@ -1111,7 +1116,7 @@ impl<R: SceneRenderer> Host<R> {
         covering: Option<Covering>,
         scanout_allowed: bool,
     ) -> PresentDecision {
-        let decision = self.st.presenter.decide(PresenterInput {
+        let decision = match self.st.presenter.decide(PresenterInput {
             now,
             screen_ready: self.st.screen.is_some(),
             needs_frame,
@@ -1119,25 +1124,23 @@ impl<R: SceneRenderer> Host<R> {
             covering,
             scanout_allowed,
             no_scanout: self.st.switches.is_on(crate::mode::Switch::NoScanout),
-        });
-        match decision {
-            Ok(decision) => {
-                self.ask_vrr(decision.variable_refresh());
-                decision
-            }
+        }) {
+            Ok(plan) => plan.decision,
             Err(error) => {
                 tracing::error!(
                     session_id = self.st.session_id,
                     error = %error,
-                    "presenter rejected monotonic host time"
+                    "output controller rejected host snapshot"
                 );
                 PresentDecision::Wait {
                     reason: WaitReason::NoBuffer,
                     retry_at: None,
-                    variable_refresh: self.st.presenter.variable_refresh(),
+                    variable_refresh: self.st.presenter.variable_refresh().unwrap_or(self.st.vrr),
                 }
             }
-        }
+        };
+        self.ask_vrr(decision.variable_refresh());
+        decision
     }
 
     /// Ask the Floor for variable refresh `on`, when that changes.
@@ -1185,14 +1188,20 @@ impl<R: SceneRenderer> Host<R> {
             (self.live, self.pointer_view),
         )?;
         if paused || resumed {
-            self.st.presenter.reset();
+            self.st
+                .presenter
+                .reset()
+                .map_err(|error| format!("output epoch reset failed: {error}"))?;
             self.ask_vrr(false);
         } else if accepted_screen
             && self.st.screen.as_ref().map(SessionScreen::serial) != prior_screen
         {
             self.ask_vrr(false);
         } else if output_ack {
-            self.st.presenter.shown();
+            self.st
+                .presenter
+                .shown()
+                .map_err(|error| format!("output shown acknowledgement failed: {error}"))?;
         }
         if paused {
             // Return nested client leases before the Floor is told to
@@ -1261,7 +1270,7 @@ impl<R: SceneRenderer> Host<R> {
             self.start.elapsed(),
             needs,
             buffer_free,
-            self.st.presenter.covering(),
+            self.st.presenter.covering().unwrap_or(None),
             false,
         );
         if self.st.gpu.is_none() || decision.route().is_none() {
@@ -1271,7 +1280,7 @@ impl<R: SceneRenderer> Host<R> {
             && self.app.picture_frame_requested()
             && self.retained_frame.is_some();
         let drawn = self.draw_now(content_only);
-        if !self.st.presenter.in_flight() {
+        if !self.st.presenter.in_flight().unwrap_or(false) {
             self.st
                 .presenter
                 .kept(self.start.elapsed())
@@ -1487,7 +1496,10 @@ impl<R: SceneRenderer> Host<R> {
                         })?;
                     self.st
                         .discard_presentations(replaced, PresentationDiscardReason::Replaced)?;
-                    self.st.presenter.submitted();
+                    self.st
+                        .presenter
+                        .submitted()
+                        .map_err(|error| format!("direct output submission failed: {error}"))?;
                 } else {
                     let discarded = self
                         .st
@@ -1622,7 +1634,10 @@ impl<R: SceneRenderer> Host<R> {
             .map_err(|error| format!("composed presentation identity rejected: {error}"))?;
         self.st
             .discard_presentations(replaced, PresentationDiscardReason::Replaced)?;
-        self.st.presenter.submitted();
+        self.st
+            .presenter
+            .submitted()
+            .map_err(|error| format!("composed output submission failed: {error}"))?;
         // "Present" and buffer releases go out from completion callbacks.
         // The dedicated poller waits for them without blocking input.
         if let Some(poller) = &self.gpu_poller {
@@ -1718,7 +1733,7 @@ struct State {
     /// VRR was asked for.
     vrr: bool,
     /// Sole timing, route, and variable-refresh policy owner.
-    presenter: Presenter,
+    presenter: OutputController,
     /// Input timestamps waiting for the first subsequent vblank.
     pending_inputs: VecDeque<Duration>,
     /// Bounded input-to-present diagnostics.
@@ -1780,8 +1795,10 @@ impl State {
     /// The state of a session host starting: no GPU, screen or cursor
     /// yet, drawing at 60 Hz until a screen says its refresh.
     fn new(floor: FloorSender, viewport: Size, seat: SeatOptions, session_id: u64) -> Self {
-        let mut presenter = Presenter::standard();
-        presenter.set_refresh_mode(refresh_mode(seat.vrr));
+        let presenter = OutputController::standard();
+        if let Err(error) = presenter.set_refresh_mode(refresh_mode(seat.vrr)) {
+            tracing::error!(%error, "could not set initial output refresh policy");
+        }
         Self {
             floor,
             scheduler: FrameScheduler::new(Duration::from_micros(16_667)),
@@ -1989,7 +2006,9 @@ impl State {
             .clear(now)
             .map_err(|error| format!("screen reset trace failed: {error}"))?;
         self.discard_presentations(discarded, PresentationDiscardReason::Reset)?;
-        self.presenter.reset();
+        self.presenter
+            .reset()
+            .map_err(|error| format!("screen output epoch reset failed: {error}"))?;
         self.drawn_at = vec![None; buffer_count];
         self.apply_scale(sender, app, (live, pointer_view));
         tracing::info!(

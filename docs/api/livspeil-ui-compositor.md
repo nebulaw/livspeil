@@ -173,6 +173,143 @@ pub struct SubmitResult {
     pub replaced: Option<ReleasedSubmission>,
 }
 
+/// A `Send + Sync`, non-blocking owner of output policy and its mailbox.
+pub struct OutputController { /* private fields */ }
+impl OutputController {
+    /// Create a controller with a validated presenter configuration.
+    pub fn new(config: PresenterConfig) -> Result<Self, PresenterError>;
+    /// Create a controller with Livspeil's standard presenter policy.
+    pub fn standard() -> Self;
+    /// The active epoch, or an error if the controller cannot be inspected.
+    pub fn epoch(&self) -> Result<OutputEpoch, OutputError>;
+    /// Change refresh policy without exposing presenter ownership.
+    pub fn set_refresh_mode(&self, mode: super::RefreshMode) -> Result<(), OutputError>;
+    /// Follow the active output's interval for no-op refresh rests.
+    pub fn set_refresh_interval(&self, interval: Duration) -> Result<(), OutputError>;
+    /// Place the newest immutable snapshot in the bounded mailbox.
+    pub fn submit(
+        &self,
+        epoch: OutputEpoch,
+        input: PresenterInput,
+    ) -> Result<OutputSubmit, OutputError>;
+    /// Plan the pending latest snapshot without waiting for another owner.
+    pub fn try_plan(&self) -> Result<Option<OutputPlan>, OutputError>;
+    /// Submit and plan one snapshot in the current owner, without a wait.
+    pub fn decide(&self, input: PresenterInput) -> Result<OutputPlan, OutputError>;
+    /// Apply an event to the exact plan, rejecting stale output responses.
+    pub fn acknowledge(
+        &self,
+        plan: OutputPlan,
+        event: OutputEvent,
+    ) -> Result<(), OutputError>;
+    /// Acknowledge the latest plan as submitted.
+    pub fn submitted(&self) -> Result<(), OutputError>;
+    /// Acknowledge the currently submitted plan as shown.
+    pub fn shown(&self) -> Result<(), OutputError>;
+    /// Keep the latest plan without submitting a frame.
+    pub fn kept(&self, now: Duration) -> Result<(), OutputError>;
+    /// Start a fresh output lifetime and invalidate all old work.
+    pub fn reset(&self) -> Result<OutputEpoch, OutputError>;
+    /// Stop accepting work and discard all pending or in-flight policy state.
+    pub fn shutdown(&self) -> Result<(), OutputError>;
+    /// The current covering fact used to fill a later snapshot.
+    pub fn covering(&self) -> Result<Option<super::Covering>, OutputError>;
+    /// Whether a frame is waiting for the output boundary.
+    pub fn in_flight(&self) -> Result<bool, OutputError>;
+    /// The current variable-refresh request.
+    pub fn variable_refresh(&self) -> Result<bool, OutputError>;
+}
+// impl Debug
+
+/// A monotonically increasing output lifetime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct OutputEpoch(_);
+// (and private fields)
+impl OutputEpoch {
+    /// The first output epoch.
+    pub const fn initial() -> Self;
+    /// The stable numeric value used in traces and logs.
+    pub const fn get(self) -> u64;
+}
+
+/// Why an output-boundary operation could not be applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputError {
+    /// The controller has been shut down and cannot accept more work.
+    Closed,
+    /// An operation referred to an epoch that is no longer active.
+    StaleEpoch {
+        /// Active epoch.
+        current: OutputEpoch,
+        /// Epoch supplied by the caller.
+        received: OutputEpoch,
+    },
+    /// A plan was created before a newer plan became current.
+    StalePlan {
+        /// Current output epoch.
+        epoch: OutputEpoch,
+        /// Sequence supplied by the caller.
+        received: u64,
+    },
+    /// The requested acknowledgement is not legal for the plan's state.
+    InvalidEvent,
+    /// There was no plan to acknowledge.
+    NoPlan,
+    /// All output sequence values have been consumed.
+    SequenceExhausted,
+    /// All output epoch values have been consumed.
+    EpochExhausted,
+    /// The output mutex was contended; callers can retry without blocking.
+    Busy,
+    /// The output mutex was poisoned after a panic in its owner.
+    Poisoned,
+    /// The presenter's monotonic policy rejected the snapshot or event.
+    Presenter(PresenterError),
+}
+// impl Display, Error, From
+
+/// A terminal or progress event for an exact output plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputEvent {
+    /// The output accepted a composed or direct frame.
+    Submitted,
+    /// The output showed the exact accepted frame.
+    Shown,
+    /// No frame was submitted and the presenter may rest until `now`.
+    Kept {
+        /// Monotonic time at which the refresh was kept.
+        now: Duration,
+    },
+}
+
+/// An exact output plan returned for one immutable snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputPlan {
+    /// Output lifetime in which this plan is valid.
+    pub epoch: OutputEpoch,
+    /// Monotonic request sequence within the epoch.
+    pub sequence: u64,
+    /// The deterministic action selected by the presenter.
+    pub decision: PresentDecision,
+}
+
+/// The result of placing a snapshot in the one-slot mailbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputSubmit {
+    /// The snapshot was accepted without replacing another pending snapshot.
+    Accepted {
+        /// Sequence assigned to the accepted snapshot.
+        sequence: u64,
+    },
+    /// The pending snapshot was replaced by this newer snapshot.
+    Replaced {
+        /// Sequence assigned to the accepted snapshot.
+        sequence: u64,
+        /// Sequence that was intentionally discarded before planning.
+        replaced_sequence: u64,
+    },
+}
+
 /// The content class used by the variable-refresh policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ContentKind {
