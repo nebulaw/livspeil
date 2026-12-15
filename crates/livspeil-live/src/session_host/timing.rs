@@ -50,6 +50,16 @@ impl Inspect for Timing<'_> {
                 .row("replaced", p.replaced)
                 .row("pending", st.pending_presentations.pending_len());
         });
+        let trace = st.pending_presentations.trace_stats();
+        out.section("frame trace", "", None, |out| {
+            out.row("started", trace.started)
+                .row("shown", trace.shown)
+                .row("released", trace.released)
+                .row("dropped", trace.dropped)
+                .row("evicted", trace.evicted)
+                .row("open", st.pending_presentations.trace.open_len())
+                .row("completed", st.pending_presentations.trace.completed_len());
+        });
         let latency = &st.input_latency;
         out.section(
             "input to present",

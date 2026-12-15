@@ -169,6 +169,12 @@ impl ContentLedger {
         self.pending.len()
     }
 
+    /// Whether an output target currently has a pending submission.
+    #[must_use]
+    pub fn contains(&self, target: OutputTarget) -> bool {
+        self.pending.contains_key(&target)
+    }
+
     /// Capture one exact output submission.
     pub fn submit(
         &mut self,

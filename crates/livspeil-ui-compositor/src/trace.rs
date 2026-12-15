@@ -209,7 +209,7 @@ impl FrameTrace {
     pub fn ready(&mut self, id: TraceFrameId, at: Duration) -> Result<(), TraceError> {
         let record = self.record_mut(id)?;
         ensure_time(record, at)?;
-        if record.state != FrameState::Open {
+        if record.state != FrameState::Open || record.ready_at.is_some() {
             return Err(invalid_transition(record, "ready"));
         }
         record.ready_at = Some(at);
@@ -228,7 +228,7 @@ impl FrameTrace {
     ) -> Result<(), TraceError> {
         let record = self.record_mut(id)?;
         ensure_time(record, at)?;
-        if record.state != FrameState::Open {
+        if record.state != FrameState::Open || record.ready_at.is_none() {
             return Err(invalid_transition(record, "submitted"));
         }
         record.submission = Some(submission);
@@ -344,10 +344,9 @@ impl FrameTrace {
             record.outcome = Some(outcome);
             record.last_at = at;
         }
-        let record = self
-            .open
-            .remove(&id)
-            .expect("validated open record remains present");
+        let Some(record) = self.open.remove(&id) else {
+            return Err(TraceError::UnknownFrame(id));
+        };
         if self.completed.len() == MAX_COMPLETED_FRAMES {
             self.completed.pop_front();
             self.stats.evicted = self.stats.evicted.saturating_add(1);
@@ -446,6 +445,7 @@ mod tests {
     fn release_and_drop_have_distinct_terminal_evidence() {
         let mut trace = FrameTrace::new();
         let released = trace.begin(Duration::ZERO, vec![content(1)]).unwrap();
+        trace.ready(released, Duration::ZERO).unwrap();
         trace
             .submitted(
                 released,
@@ -504,6 +504,44 @@ mod tests {
             })
         );
         assert!(trace.open().next().unwrap().ready_at.is_none());
+    }
+
+    #[test]
+    fn readiness_is_one_shot_and_submission_requires_readiness() {
+        let mut trace = FrameTrace::new();
+        let id = trace.begin(Duration::ZERO, vec![content(1)]).unwrap();
+        assert!(matches!(
+            trace.submitted(
+                id,
+                SubmissionId(1),
+                OutputTarget::Buffer(1),
+                Route::Composed,
+                Duration::from_millis(1),
+            ),
+            Err(TraceError::InvalidTransition {
+                state: FrameState::Open,
+                operation: "submitted",
+                ..
+            })
+        ));
+        trace.ready(id, Duration::from_millis(1)).unwrap();
+        assert!(matches!(
+            trace.ready(id, Duration::from_millis(2)),
+            Err(TraceError::InvalidTransition {
+                state: FrameState::Open,
+                operation: "ready",
+                ..
+            })
+        ));
+        trace
+            .submitted(
+                id,
+                SubmissionId(1),
+                OutputTarget::Buffer(1),
+                Route::Composed,
+                Duration::from_millis(2),
+            )
+            .unwrap();
     }
 
     #[test]
