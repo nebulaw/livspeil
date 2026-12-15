@@ -14,6 +14,149 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 ## Crate root
 
 ```rust
+/// Exact output-to-content ownership for pending frames.
+#[derive(Clone, Debug)]
+pub struct ContentLedger { /* private fields */ }
+impl ContentLedger {
+    /// Construct an empty ledger.
+    pub fn new() -> Self;
+    /// Current bounded counters.
+    pub const fn stats(&self) -> LedgerStats;
+    /// Number of output targets currently waiting for a terminal boundary.
+    pub fn pending_len(&self) -> usize;
+    /// Capture one exact output submission.
+    pub fn submit(
+        &mut self,
+        target: OutputTarget,
+        route: Route,
+        content: Vec<PresentedContent>,
+    ) -> Result<SubmitResult, LedgerError>;
+    /// Complete the exact target at the output's shown boundary.
+    pub fn shown(
+        &mut self,
+        target: OutputTarget,
+        presented_at: Option<std::time::Duration>,
+        sequence: Option<u64>,
+    ) -> Option<ShownSubmission>;
+    /// Release one exact target without treating it as shown.
+    pub fn released(&mut self, target: OutputTarget) -> Option<ReleasedSubmission>;
+    /// Release every pending target at a pause or output-epoch reset.
+    pub fn reset(&mut self) -> Vec<ReleasedSubmission>;
+}
+// impl Default
+
+/// Why a ledger operation was rejected without changing ledger state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LedgerError {
+    /// The ledger has reached its bounded pending-target limit.
+    TooManyPending,
+    /// A submission has more than the bounded number of content identities.
+    TooManyContent,
+    /// A surface identity cannot be the retained-scene root.
+    InvalidSurface(NodeId),
+    /// A generation of zero cannot identify committed content.
+    InvalidGeneration,
+    /// The same surface was attached twice to one output frame.
+    DuplicateSurface(NodeId),
+    /// Submission identifiers are exhausted.
+    IdExhausted,
+}
+// impl Display, Error
+
+/// Bounded counters exposed to diagnostics without exposing mutable ledger state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LedgerStats {
+    /// Number of accepted submissions.
+    pub submitted: u64,
+    /// Number of submissions that reached the shown boundary.
+    pub shown: u64,
+    /// Number of submissions released before being shown.
+    pub released: u64,
+    /// Number of submissions replaced by a newer target occupant.
+    pub replaced: u64,
+}
+
+/// Maximum number of visible content identities attached to one submission.
+pub const MAX_CONTENT_PER_SUBMISSION: usize = 4096;
+
+/// Maximum number of output targets that may be pending at once.
+pub const MAX_PENDING_SUBMISSIONS: usize = 64;
+
+/// An output target whose identity cannot collide between composed and direct paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OutputTarget {
+    /// A compositor-owned output buffer.
+    Buffer(u64),
+    /// A client-owned buffer shown directly.
+    Client(ContentId),
+}
+
+/// One retained-scene surface contribution in an output submission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PresentedContent {
+    /// Scene surface identity.
+    pub surface: NodeId,
+    /// Content generation captured at the client commit boundary.
+    pub generation: u64,
+}
+
+/// Why a pending submission was released.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleaseReason {
+    /// A newer submission replaced it on the same target.
+    Replaced,
+    /// The output released the target without showing it.
+    OutputReleased,
+    /// The output epoch was reset or paused.
+    Reset,
+}
+
+/// A submission removed before it reached a shown boundary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleasedSubmission {
+    /// The removed submission.
+    pub submission: Submission,
+    /// Why the output stopped carrying it.
+    pub reason: ReleaseReason,
+}
+
+/// A submission removed by the exact output `Shown` boundary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShownSubmission {
+    /// The content identities that were actually shown.
+    pub submission: Submission,
+    /// Monotonic output timestamp, supplied by the adapter.
+    pub presented_at: Option<std::time::Duration>,
+    /// Output sequence, when the backend supplied one.
+    pub sequence: Option<u64>,
+}
+
+/// The content and route captured when a target was submitted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Submission {
+    /// Ledger identity of this submission.
+    pub id: SubmissionId,
+    /// Output target that carries it.
+    pub target: OutputTarget,
+    /// Composed or direct route.
+    pub route: Route,
+    /// Exact surfaces and generations visible in the output frame.
+    pub content: Vec<PresentedContent>,
+}
+
+/// Stable identity assigned to one output submission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SubmissionId(pub u64);
+
+/// Result of submitting a target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubmitResult {
+    /// The newly assigned submission.
+    pub submission: Submission,
+    /// The prior target occupant, if this target was already pending.
+    pub replaced: Option<ReleasedSubmission>,
+}
+
 /// The content class used by the variable-refresh policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ContentKind {
