@@ -185,6 +185,9 @@ pub struct App {
     viewport: Size,
     pub(crate) paint_dirty: bool,
     frame_requested: bool,
+    /// An external surface changed and needs the retained scene presented.
+    /// This is separate from `frame_requested`, which invalidates the UI.
+    picture_frame_requested: bool,
     frame_dt: f32,
     frame_count: u64,
     pub(crate) text_measurer: crate::text_measure::MeasurerSlot,
@@ -263,6 +266,7 @@ impl App {
             viewport: Size::new(800.0, 600.0),
             paint_dirty: false,
             frame_requested: false,
+            picture_frame_requested: false,
             frame_dt: 0.0,
             frame_count: 0,
             text_measurer: crate::text_measure::MeasurerSlot::default(),
@@ -685,6 +689,47 @@ impl App {
         self.frame_requested = true;
     }
 
+    /// Ask a host to present a changed external surface using its retained
+    /// scene. The host falls back to a normal UI frame when there is no
+    /// retained scene or the UI is invalidated at the same time.
+    pub fn request_picture_frame(&mut self) {
+        self.picture_frame_requested = true;
+    }
+
+    /// Whether the UI tree itself needs a new display list.
+    ///
+    /// This deliberately mirrors [`Self::needs_frame`] without the external
+    /// surface wake, so layout, focus, input, animation and configuration
+    /// invalidations cannot reuse a stale scene.
+    #[must_use]
+    pub fn needs_ui_frame(&self) -> bool {
+        (self.root_view.is_some() && !self.root_mounted)
+            || !self.dirty_views.is_empty()
+            || !self.pending.is_empty()
+            || !self.tree.visual_dirty.is_empty()
+            || !self.driver.active.is_empty()
+            || !self.tasks.is_empty()
+            || self.paint_dirty
+            || self.frame_requested
+            || self
+                .tree
+                .root
+                .and_then(|r| self.tree.nodes.get(&r))
+                .is_some_and(|n| self.tree.layout.needs_compute(n.layout))
+    }
+
+    /// Whether an external surface asked for a presentation wake.
+    #[must_use]
+    pub fn picture_frame_requested(&self) -> bool {
+        self.picture_frame_requested
+    }
+
+    /// Consume an external-surface wake after selecting a retained-scene
+    /// output. A normal [`Self::draw_frame`] also consumes it.
+    pub fn take_picture_frame_request(&mut self) -> bool {
+        std::mem::take(&mut self.picture_frame_requested)
+    }
+
     /// Seconds since the previous frame (as given to [`App::draw_frame`]).
     #[must_use]
     pub fn frame_delta(&self) -> f32 {
@@ -701,19 +746,7 @@ impl App {
     /// When this is false the host draws nothing (idle = zero frames).
     #[must_use]
     pub fn needs_frame(&self) -> bool {
-        (self.root_view.is_some() && !self.root_mounted)
-            || !self.dirty_views.is_empty()
-            || !self.pending.is_empty()
-            || !self.tree.visual_dirty.is_empty()
-            || !self.driver.active.is_empty()
-            || !self.tasks.is_empty()
-            || self.paint_dirty
-            || self.frame_requested
-            || self
-                .tree
-                .root
-                .and_then(|r| self.tree.nodes.get(&r))
-                .is_some_and(|n| self.tree.layout.needs_compute(n.layout))
+        self.needs_ui_frame() || self.picture_frame_requested
     }
 
     /// Run one frame: run the animation tasks ([`App::animate`]), re-render
@@ -724,6 +757,7 @@ impl App {
         self.flush_effects();
         self.frame_dt = dt;
         self.frame_requested = false;
+        self.picture_frame_requested = false;
         self.renders_this_frame = 0;
         self.frame_count += 1;
         self.run_tasks(dt);
