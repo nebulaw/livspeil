@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The screen of Live's session (`livspeil wake --session`, D86, D89;
+//! The screen of Live's session (`livspeil wake`, D98, D86, D89;
 //! desk spec slice T1): the Floor drives the monitor, Live draws each
 //! frame into the Floor's scanout buffers.
 //!

@@ -15,6 +15,61 @@ use livspeil_release::{Release, Store, short_date};
 
 use crate::usage;
 
+/// The short output of invoking `livspeil` without a subcommand.
+pub fn status() -> ExitCode {
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Store::of_executable(&exe).map(|(_, release)| release));
+    match own {
+        Some(release) => {
+            println!("Livspeil release {}", release.manifest.id);
+            println!("Commands: wake, try, logs, doctor, version, releases, update, rollback");
+            println!("Room tools: validate, fmt, cook, diff, assets, run");
+        }
+        None => {
+            println!(
+                "Livspeil {} (development tree; no installed release changes)",
+                crate::VERSION
+            );
+            println!("Commands: wake, try, logs, doctor, version, releases, update, rollback");
+            println!("Room tools: validate, fmt, cook, diff, assets, run");
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// `livspeil version`: identify the running release and its changes.
+pub fn version(args: impl Iterator<Item = String>) -> ExitCode {
+    if let Err(code) = no_args("version", args) {
+        return code;
+    }
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Store::of_executable(&exe).map(|(_, release)| release));
+    match own {
+        Some(release) => {
+            let manifest = &release.manifest;
+            println!("Livspeil release {}", manifest.id);
+            println!("Version {}", crate::VERSION);
+            println!("Commit {}", manifest.commit);
+            println!("Built {}", short_date(&manifest.date));
+            if manifest.changes.is_empty() {
+                println!("Changes: none recorded");
+            } else {
+                println!("Changes:");
+                for change in &manifest.changes {
+                    println!("  {change}");
+                }
+            }
+        }
+        None => println!(
+            "Livspeil {} (development tree; no installed release changes)",
+            crate::VERSION
+        ),
+    }
+    ExitCode::SUCCESS
+}
+
 /// The store, and the release this program is part of (if any).
 fn store() -> Result<(Store, Option<Release>), ExitCode> {
     let own = std::env::current_exe()

@@ -5,9 +5,9 @@
 //! `livspeil-desk` shown over a black backdrop, with its window frames,
 //! keys, motion and rules.
 //!
-//! Started with `livspeil wake` (D86), it runs one of three ways (D87,
-//! D89): augmented (a window with sample clients, macOS and Linux),
-//! `--nested` (a Wayland compositor in a window, Linux) and later
+//! Started by `livspeil try` or `livspeil wake` (D98), it runs one of three
+//! ways (D87, D89): augmented (a window with sample clients, macOS and
+//! Linux), `--nested` (a Wayland compositor in a window, Linux) and
 //! `--session` (the real session, Linux). The desktop is the same in all.
 //!
 //! # How the parts fit
@@ -79,7 +79,6 @@ pub mod session_gpu;
 pub mod session_host;
 #[cfg(target_os = "linux")]
 pub mod session_input;
-pub mod session_log;
 mod state_file;
 mod view;
 

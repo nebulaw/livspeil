@@ -60,14 +60,16 @@ where pixels go differ:
 
 The complete protocol and platform mapping is in
 [`specs/floor.md` (part 1)](floor.md). The session runs
-on the seat today (`make session`, `livspeil wake --session`); D98 makes
-plain `livspeil wake` start it (board A43).
+on the seat today (`make session`, now routed through `livspeil wake`); plain
+`livspeil wake` starts the session when run from a local console, while a live
+desktop or remote SSH shell is rejected unless the operator opts in explicitly
+(board A43).
 
 | Way | Command | Platform | Clients | Draws to |
 |---|---|---|---|---|
-| Augmented | `livspeil wake` | macOS, Linux | Sample clients in process (`Blank`), with Live's layers | A window |
-| Nested | `livspeil wake --nested` | Linux | Real Wayland clients on Live's own socket, served by the Floor | A window inside another compositor (Hyprland) |
-| Session | `livspeil wake --session` | Linux | Real Wayland clients | The screen: DRM/KMS on a TTY or from a login manager, like Hyprland |
+| Augmented | `livspeil try --demo` | macOS, Linux | Sample clients in process (`Blank`), with Live's layers | A window |
+| Nested | `livspeil try [APP...]` | Linux | Real Wayland clients on Live's own socket, served by the Floor | A window inside another compositor (Hyprland) |
+| Session | `livspeil wake` | Linux | Real Wayland clients | The screen: DRM/KMS on a TTY or from a login manager, like Hyprland |
 
 A Wayland client is one more `Client` behind Live's message boundary: it
 only asks, through the same requests and policy as the sample clients.
@@ -395,9 +397,9 @@ another's frame and every window looks alike.
 
 One piece of work each, on `main` when the checks pass.
 
-- **N1: nested, real clients.** `livspeil wake --nested` on
+- **N1: nested, real clients.** `livspeil try [APP...]` on
   Linux: the Floor serves a Wayland socket (protocol only, no renderer of
-  its own) on a thread of its own; `--spawn CMD` starts clients with
+  its own) on a thread of its own; each positional `APP` starts a client with
   `WAYLAND_DISPLAY` set. Each `xdg_toplevel` is a Live window: opened,
   titled, sized by its configure from the desk's rect, closed by
   `xdg_toplevel.close`, framed by Live (server-side decorations). Its
@@ -822,7 +824,7 @@ One piece of work each, on `main` when the checks pass.
   (`session/seat.rs`, `session/input.rs`): libinput's keyboard through xkb
   (layouts from `XKB_DEFAULT_*`, keys with their text), pointer motion,
   buttons and scrolling, and Ctrl+Alt+F1 to F12 kept for switching
-  consoles. `livspeil-live --session` (`make session`) runs Live there
+  consoles. `livspeil wake` (`make session` compatibility alias) runs Live there
   with no window (`session_host.rs`):
   - GPU: the one of the screen's render node (`session_gpu.rs`, Vulkan
     with DMA-BUF import), told to the Floor with the layouts it draws.

@@ -15,6 +15,7 @@ publish.workspace = true
 [dependencies]
 livspeil-inspect = { path = "../livspeil-inspect" }
 livspeil-desk = { path = "../livspeil-desk" }
+livspeil-log = { path = "../livspeil-log" }
 livspeil-release = { path = "../livspeil-release" }
 livspeil-ui-core = { path = "../livspeil-ui-core" }
 livspeil-ui-host-winit = { path = "../livspeil-ui-host-winit" }
@@ -33,7 +34,7 @@ uuid = { version = "1", features = ["v7"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 tracing = "0.1"
 
-# Nested Live (`livspeil wake --nested`) serves real Wayland clients
+# Nested Live (`livspeil try`) serves real Wayland clients
 # through the Floor, which is Linux only.
 [target.'cfg(target_os = "linux")'.dependencies]
 livspeil-floor = { path = "../livspeil-floor", features = ["session"] }
