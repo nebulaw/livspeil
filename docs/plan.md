@@ -449,13 +449,19 @@ Now, in this order (owner, 2026-12-15):
    replace the F2 slice 3 to 6 and F7.5 items here once approved; slice 3
    waits for it.
 
-Next: the F7.5 architecture review (D97), then A47, A44 and A46. A49 (motion,
-D103) is implemented and merged; its headless evidence is recorded on the
-board and it has not been verified in a live window or on the physical seat.
+The F7.5 architecture review is complete (A51/D97). Stage 1/S2's headless
+retained scene and atomic `Change` boundary are implemented in
+`livspeil-ui-compositor`; the focused tests, API check and strict clippy pass.
+It is intentionally not wired into Live or the Floor yet, and has no seat
+claim. A49 (motion, D103) is implemented and merged; its headless evidence is
+recorded on the board and it has not been verified in a live window or on the
+physical seat.
 
-Then: the retained scene and atomic window changes (F2.6, F6.3, D104),
-reviewed with F7.5's core; priority under load (F5.1); the open rows of
-F6, F5, F7 and F1.
+Next: review the S2 API against the frame-path contract, then build the
+presenter/content-ledger/frame-trace stage (F2.1 to F2.5) before any Core/Shell
+process split. In parallel, continue A47, A44 and A46 only where their
+evidence does not require the scene rewrite; priority under load (F5.1) and
+the open rows of F6, F5, F7 and F1 follow the frame-path review.
 
 After: app identity (F1.6, D102), then portals and appearance (F1.4);
 F10.1 (R20).
@@ -582,6 +588,12 @@ Each stage leaves a working desktop and deletes what it replaces.
 | 4     | Transactions                                                                       | per-window resize handling                                  | F6.1, F6.3   |
 | 5     | Core and shell processes, the private protocol                                     | Live as one program                                         | F7.5         |
 | 6     | App identity, then portals and appearance                                          |                                                             | F1.6, F1.4   |
+
+Stage 1/S2 status (2026-12-15): `livspeil-ui-compositor` is a headless,
+`Send + Sync` retained tree with atomic changes, shared-theme motion,
+property clamping, bounded departures/events and adversarial tests. It does
+not yet own Desk state, app content, presentation or a renderer; those are
+deliberate Stage 1/S4 and Stage 2 boundaries.
 
 The change to the order so far: F2 slice 3 comes after stage 1, because
 the presenter reads the scene.
