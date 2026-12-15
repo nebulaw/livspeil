@@ -20,10 +20,12 @@ use livspeil_floor::{
     DmabufLayout,
     server::{
         Area, Constraint, ContentKind, Edges, FromFloor, GpuBuffer, MAX_SIDE, Mods, Picture,
-        PresentedWindow, Server, ServerOptions, SurfaceContent, SurfaceFrame, SurfaceLayout,
-        SurfacePart, SurfacePartId, ToFloor, WindowId,
+        PresentationDiscardReason, PresentedWindow, Server, ServerOptions, SurfaceContent,
+        SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
     },
-    testclient::{ClientConfig, LayerClientConfig, LayerTestClient, TestClient},
+    testclient::{
+        ClientConfig, LayerClientConfig, LayerTestClient, PresentationFeedback, TestClient,
+    },
 };
 use smithay::reexports::wayland_protocols::xdg::xdg_output::zv1::client::{
     zxdg_output_manager_v1::{self, ZxdgOutputManagerV1},
@@ -97,6 +99,26 @@ fn server_answering_unrefreshed(
         || {},
     )
     .expect("server")
+}
+
+/// The only fixture that advertises physical presentation feedback. Keeping
+/// this opt-in separate from the ordinary server helper makes accidental
+/// production-style protocol enablement visible at each acceptance test.
+fn presentation_server() -> (Server, Receiver<FromFloor>) {
+    Server::start(
+        ServerOptions {
+            output: (1280, 800),
+            scale: 1.0,
+            listen: false,
+            xwayland: true,
+            presentation: true,
+            layer_shell: false,
+            text_input: false,
+            unrefreshed_answer: NO_UNREFRESHED_ANSWER,
+        },
+        || {},
+    )
+    .expect("presentation server")
 }
 
 struct LayerFx {
@@ -313,6 +335,10 @@ fn text_input_fx() -> Fx {
     fx_from(server_with_text_input())
 }
 
+fn presentation_fx() -> Fx {
+    fx_from(presentation_server())
+}
+
 fn fx_from(server: (Server, Receiver<FromFloor>)) -> Fx {
     fx_with(server, ClientConfig::default())
 }
@@ -508,6 +534,42 @@ impl Fx {
             FromFloor::Opened { window, .. } => Some(*window),
             _ => None,
         })
+    }
+
+    /// Map the fixture window and retire its bootstrap frame so subsequent
+    /// commits can be associated with presentation feedback independently.
+    fn presentation_window(&mut self) -> WindowId {
+        let window = self.opened();
+        self.until(|client| {
+            client.configured && client.frames_drawn > 0 && client.presentation_clock_id.is_some()
+        });
+        let frame = self.take_frame(window);
+        let generation = frame.generation;
+        self.server
+            .send(ToFloor::SurfaceFrameDone { window, frame });
+        self.refresh(window, generation);
+        self.until(|client| client.frames_done > 0);
+        window
+    }
+
+    /// Request feedback and commit one new root buffer, returning its exact
+    /// Floor generation after the real client/server socket exchange.
+    fn next_presentation_generation(&mut self, window: WindowId) -> u64 {
+        let qh = self.queue.handle();
+        assert!(
+            self.client.request_presentation_feedback(&qh),
+            "presentation global was not advertised"
+        );
+        self.client.draw_now(&qh);
+        let frame = self.take_frame(window);
+        let generation = frame.generation;
+        self.server
+            .send(ToFloor::SurfaceFrameDone { window, frame });
+        generation
+    }
+
+    fn wait_for_presentation_feedback(&mut self, count: usize) {
+        self.until(|client| client.presentation_feedbacks.len() >= count);
     }
 }
 
@@ -5677,4 +5739,166 @@ fn n88_drag_icon_is_removed_when_the_seat_pauses() {
         FromFloor::Closed(window) if *window == icon => Some(()),
         _ => None,
     });
+}
+
+/// The opt-in presentation protocol reports the exact wire timestamp,
+/// sequence, refresh interval and zero-copy bit supplied by Live.
+#[test]
+fn presentation_feedback_reports_valid_timing_and_zero_copy() {
+    let mut fx = presentation_fx();
+    let window = fx.presentation_window();
+    let generation = fx.next_presentation_generation(window);
+
+    fx.server.send(ToFloor::Presented {
+        windows: vec![PresentedWindow {
+            window,
+            generation,
+            zero_copy: true,
+        }],
+        time: Some(Duration::new(42, 123_000_000)),
+        sequence: (1_u64 << 32) | 7,
+        refresh_mhz: 60_000,
+    });
+    fx.wait_for_presentation_feedback(1);
+
+    assert_eq!(
+        fx.client.presentation_feedbacks,
+        vec![PresentationFeedback::Presented {
+            time_seconds: 42,
+            time_nanoseconds: 123_000_000,
+            refresh_nanoseconds: 16_666_666,
+            sequence: (1_u64 << 32) | 7,
+            flags: 0x1 | 0x8,
+        }]
+    );
+}
+
+/// A terminal Live discard completes the matching client feedback exactly
+/// once, through the real Floor socket and Smithay presentation callback.
+#[test]
+fn presentation_feedback_reports_exact_discard() {
+    let mut fx = presentation_fx();
+    let window = fx.presentation_window();
+    let generation = fx.next_presentation_generation(window);
+
+    fx.server.send(ToFloor::PresentationDiscarded {
+        content: PresentedWindow {
+            window,
+            generation,
+            zero_copy: false,
+        },
+        reason: PresentationDiscardReason::Dropped,
+    });
+    fx.wait_for_presentation_feedback(1);
+
+    assert_eq!(
+        fx.client.presentation_feedbacks,
+        vec![PresentationFeedback::Discarded]
+    );
+}
+
+/// Exact terminal identities never consume a later generation. Unknown and
+/// duplicate identities are harmless, while each future generation remains
+/// independently completable.
+#[test]
+fn presentation_feedback_preserves_exact_generation_ordering() {
+    let mut fx = presentation_fx();
+    let window = fx.presentation_window();
+    let a = fx.next_presentation_generation(window);
+    let b = fx.next_presentation_generation(window);
+    let c = fx.next_presentation_generation(window);
+
+    let identity = |generation| PresentedWindow {
+        window,
+        generation,
+        zero_copy: false,
+    };
+    fx.server.send(ToFloor::PresentationDiscarded {
+        content: identity(a),
+        reason: PresentationDiscardReason::Replaced,
+    });
+    fx.wait_for_presentation_feedback(1);
+    assert_eq!(
+        fx.client.presentation_feedbacks,
+        vec![PresentationFeedback::Discarded]
+    );
+
+    // Repeating A and naming an unknown generation cannot manufacture a
+    // second terminal event or touch B/C.
+    fx.server.send(ToFloor::PresentationDiscarded {
+        content: identity(a),
+        reason: PresentationDiscardReason::Replaced,
+    });
+    fx.server.send(ToFloor::PresentationDiscarded {
+        content: identity(c.saturating_add(1000)),
+        reason: PresentationDiscardReason::Dropped,
+    });
+    for _ in 0..4 {
+        fx.step();
+    }
+    assert_eq!(fx.client.presentation_feedbacks.len(), 1);
+
+    fx.server.send(ToFloor::Presented {
+        windows: vec![identity(b)],
+        time: Some(Duration::new(7, 8)),
+        sequence: 11,
+        refresh_mhz: 50_000,
+    });
+    fx.wait_for_presentation_feedback(2);
+    assert!(matches!(
+        fx.client.presentation_feedbacks[1],
+        PresentationFeedback::Presented {
+            time_seconds: 7,
+            time_nanoseconds: 8,
+            sequence: 11,
+            flags: 0x1,
+            ..
+        }
+    ));
+
+    // C was a future generation when B completed and must still be pending.
+    assert_eq!(fx.client.presentation_feedbacks.len(), 2);
+    fx.server.send(ToFloor::Presented {
+        windows: vec![identity(c)],
+        time: Some(Duration::new(9, 10)),
+        sequence: 12,
+        refresh_mhz: 50_000,
+    });
+    fx.wait_for_presentation_feedback(3);
+    assert!(matches!(
+        fx.client.presentation_feedbacks[2],
+        PresentationFeedback::Presented {
+            time_seconds: 9,
+            time_nanoseconds: 10,
+            sequence: 12,
+            flags: 0x1,
+            ..
+        }
+    ));
+}
+
+/// A physical report without both monotonic vblank time and refresh timing is
+/// not a presentation claim; Floor safely terminates the feedback as dropped.
+#[test]
+fn presentation_feedback_without_timing_is_discarded() {
+    let mut fx = presentation_fx();
+    let window = fx.presentation_window();
+    let generation = fx.next_presentation_generation(window);
+
+    fx.server.send(ToFloor::Presented {
+        windows: vec![PresentedWindow {
+            window,
+            generation,
+            zero_copy: false,
+        }],
+        time: None,
+        sequence: 3,
+        refresh_mhz: 60_000,
+    });
+    fx.wait_for_presentation_feedback(1);
+
+    assert_eq!(
+        fx.client.presentation_feedbacks,
+        vec![PresentationFeedback::Discarded]
+    );
 }

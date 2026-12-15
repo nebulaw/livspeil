@@ -23,6 +23,7 @@ use smithay_client_toolkit::reexports::protocols::wp::{
     pointer_constraints::zv1::client::{
         zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
     },
+    presentation_time::client::{wp_presentation, wp_presentation_feedback},
     primary_selection::zv1::client::{
         zwp_primary_selection_device_manager_v1, zwp_primary_selection_device_v1,
         zwp_primary_selection_offer_v1, zwp_primary_selection_source_v1,
@@ -162,6 +163,30 @@ pub fn submenu_colour(depth: usize) -> [u8; 4] {
     [40, 160 - step, 220, 255]
 }
 
+/// One terminal result delivered by a `wp_presentation_feedback` object.
+///
+/// The fixture stores wire values rather than host time types so protocol
+/// assertions remain independent of the machine clock and can verify the
+/// compositor's split 64-bit fields exactly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PresentationFeedback {
+    /// The associated surface commit was presented.
+    Presented {
+        /// Presentation timestamp seconds, reconstructed from hi/lo words.
+        time_seconds: u64,
+        /// Presentation timestamp nanoseconds.
+        time_nanoseconds: u32,
+        /// Refresh interval in nanoseconds.
+        refresh_nanoseconds: u32,
+        /// Presentation sequence, reconstructed from hi/lo words.
+        sequence: u64,
+        /// Raw `wp_presentation_feedback.kind` bits.
+        flags: u32,
+    },
+    /// The associated surface commit was superseded or otherwise not shown.
+    Discarded,
+}
+
 /// Fixture client state; inspect it from tests.
 pub struct TestClient {
     registry_state: RegistryState,
@@ -234,6 +259,14 @@ pub struct TestClient {
     /// `linux-drm-syncobj-v1` (explicit sync), when the server offered it
     /// at connection.
     pub syncobj: Option<wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1>,
+    /// `wp_presentation`, when the server offered physical presentation
+    /// feedback.
+    presentation: Option<wp_presentation::WpPresentation>,
+    /// Presentation clock advertised by the server.
+    pub presentation_clock_id: Option<u32>,
+    /// Terminal results received from presentation feedback objects, in wire
+    /// order.
+    pub presentation_feedbacks: Vec<PresentationFeedback>,
     /// `wp_fifo_v1`, when the server offers managed FIFO constraints.
     pub fifo: Option<wp_fifo_v1::WpFifoV1>,
     /// The window's explicit sync object, once asked for.
@@ -420,6 +453,9 @@ impl TestClient {
                 (),
             )
             .ok();
+        let presentation = globals
+            .bind::<wp_presentation::WpPresentation, _, _>(&qh, 1..=2, ())
+            .ok();
         let data_manager = globals
             .bind::<wl_data_device_manager::WlDataDeviceManager, _, _>(&qh, 1..=3, ())
             .ok();
@@ -506,6 +542,9 @@ impl TestClient {
             viewporter,
             dmabuf,
             syncobj,
+            presentation,
+            presentation_clock_id: None,
+            presentation_feedbacks: Vec::new(),
             fifo,
             syncobj_surface: None,
             released: Vec::new(),
@@ -577,6 +616,17 @@ impl TestClient {
     /// Whether it has its pointer object (the seat said it has one).
     pub fn has_pointer(&self) -> bool {
         self.pointer.is_some()
+    }
+
+    /// Request presentation feedback for the next commit on the window's
+    /// surface. The caller must commit the new content after this request.
+    /// Returns `false` when the server did not advertise `wp_presentation`.
+    pub fn request_presentation_feedback(&self, qh: &QueueHandle<TestClient>) -> bool {
+        let Some(presentation) = &self.presentation else {
+            return false;
+        };
+        presentation.feedback(self.window.wl_surface(), qh, ());
+        true
     }
 
     /// Ask to be fullscreen, or with `false` not to be.
