@@ -1077,6 +1077,21 @@ pub struct PresentedWindow {
     pub zero_copy: bool,
 }
 
+/// Why Live ended an exact content generation without showing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresentationDiscardReason {
+    /// A newer submission replaced the one carrying this generation.
+    Replaced,
+    /// The output refused or released the submission.
+    OutputEnded,
+    /// A screen epoch or session pause invalidated the submission.
+    Reset,
+    /// The frame could not be submitted or rendered.
+    Dropped,
+    /// The host is tearing down.
+    Teardown,
+}
+
 /// A client connection, numbered by the server from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ClientKey(pub u64);
@@ -1433,6 +1448,13 @@ pub enum ToFloor {
         /// Refresh rate in millihertz, or zero when unknown.
         refresh_mhz: u32,
     },
+    /// Live terminated one exact content generation without showing it.
+    PresentationDiscarded {
+        /// The exact Floor window and content generation.
+        content: PresentedWindow,
+        /// The terminal cause, bounded to a protocol reason.
+        reason: PresentationDiscardReason,
+    },
     /// Live lost the window's picture (its textures were made again): send it again whole, or its GPU buffer again with its plane.
     Resend(WindowId),
     /// What Live's GPU imports: `linux-dmabuf-v1` is offered with these layouts (DRM format and modifier) and this render node (`dev_t`) as the device clients should draw on.
@@ -1516,6 +1538,8 @@ pub struct FloorSender(_);
 impl FloorSender {
     /// Send `message`.
     pub fn send(&self, message: ToFloor);
+    /// Send a message and preserve channel failure for session error handling.
+    pub fn try_send(&self, message: ToFloor) -> Result<(), String>;
 }
 
 /// The running server.

@@ -6,6 +6,37 @@
 use super::*;
 
 impl ServerState {
+    /// Discard only the queued physical-presentation callbacks for the exact
+    /// generation Live terminated. Unknown and stale identities are harmless;
+    /// later generations remain queued. The callback ledger stays bounded by
+    /// the existing per-window batch and callback limits.
+    pub(super) fn discard_presentation(
+        &mut self,
+        content: PresentedWindow,
+        reason: PresentationDiscardReason,
+    ) {
+        if self._presentation.is_none() {
+            return;
+        }
+        let Some(batches) = self.presentation_callbacks.get_mut(&content.window) else {
+            return;
+        };
+        if let Some(callbacks) = discard_presentation_batch(batches, content.generation) {
+            for callback in callbacks {
+                callback.discarded();
+            }
+        }
+        if batches.is_empty() {
+            self.presentation_callbacks.remove(&content.window);
+        }
+        tracing::debug!(
+            window = content.window.0,
+            generation = content.generation,
+            ?reason,
+            "floor: discarded terminal presentation feedback"
+        );
+    }
+
     /// A refresh showed `window` (Live's [`ToFloor::Presented`]), or no
     /// refresh did for a while ([`ServerState::answer_unrefreshed`]): every
     /// frame callback of its surfaces is answered, those filed with a frame
@@ -1053,6 +1084,15 @@ pub(super) fn superseded_presentation_generations<T>(
         .collect()
 }
 
+/// Remove one exact callback generation, leaving both older and future
+/// generations untouched. Repeated or unknown generations return `None`.
+fn discard_presentation_batch<T>(
+    batches: &mut BTreeMap<u64, Vec<T>>,
+    generation: u64,
+) -> Option<Vec<T>> {
+    batches.remove(&generation)
+}
+
 /// Add callbacks to a content generation without losing callbacks already
 /// captured for a resend of that generation. Returns the batch evicted by the
 /// bounded ledger, if any.
@@ -1080,7 +1120,22 @@ pub(super) fn insert_presentation_batch<T>(
 mod presentation_callback_drain_tests {
     use std::collections::BTreeMap;
 
-    use super::{drain_up_to, insert_presentation_batch, superseded_presentation_generations};
+    use super::{
+        discard_presentation_batch, drain_up_to, insert_presentation_batch,
+        superseded_presentation_generations,
+    };
+
+    #[test]
+    fn terminal_discard_removes_only_exact_generation_once() {
+        let mut batches = BTreeMap::new();
+        batches.insert(4, vec![4]);
+        batches.insert(8, vec![8]);
+
+        assert_eq!(discard_presentation_batch(&mut batches, 4), Some(vec![4]));
+        assert_eq!(discard_presentation_batch(&mut batches, 4), None);
+        assert_eq!(discard_presentation_batch(&mut batches, 99), None);
+        assert_eq!(batches, BTreeMap::from([(8, vec![8])]));
+    }
 
     #[test]
     fn draining_empty_callbacks_with_full_limit_is_safe() {
