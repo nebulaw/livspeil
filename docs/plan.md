@@ -520,12 +520,15 @@ bounded snapshot, and use ordered/idempotent requests without making window
 buffers pass through the Shell. The existing Floor message semantics should
 be adapted behind that protocol rather than exposed as its wire format.
 
-**Decision.** Do not split processes yet. The one next implementation slice
-is Stage 1/S2: introduce the headless retained-scene `Tree` and atomic
-`Change` boundary described below, with the hostile ownership and motion
-tests, but no Live wiring and no Core/Shell process work. It creates the
-Core-owned scene contract needed by the later presenter, output thread and
-private protocol while keeping the current desktop working.
+**Decision.** Do not split processes yet. Stage 1/S2 is now implemented as the
+headless retained-scene `Tree` and atomic `Change` boundary described below,
+with hostile ownership and motion tests. Stage 2 has started: the headless
+presenter, content ledger and frame trace exist, and the session host now uses
+the ledger and exact frame-trace identity at its existing output boundary.
+The next slice is to replace the remaining duplicated `Pacing`/`Refresh`
+decision with `Presenter`; Core/Shell process work remains later. This keeps
+the current desktop working while the Core-owned scene and presentation
+contracts are integrated incrementally.
 
 ### Target
 
@@ -612,12 +615,14 @@ output targets, while `FrameTrace` records commit, ready, submission, shown,
 release and drop transitions with exact ledger identity and route. Both are
 bounded and reject hostile or out-of-order input without mutation. Thirty-four
 compositor tests cover the tree, presenter, ledger and trace together. The
-session host now delegates exact composed/direct target ownership to
-`ContentLedger`, including replacement, release, reset and `Shown` metadata;
-its Floor-facing adapter retains only protocol translation and sampled logs.
-`Presenter` and `FrameTrace` are not wired into the runtime yet, so no seat or
-end-to-end trace claim is made until the presenter and trace consume the same
-identity at the output `Shown` boundary.
+session host now delegates exact composed/direct target ownership and frame
+lifecycle identity to a thin Floor-facing adapter. The adapter carries one
+trace ID from host readiness through ledger submission, output `Shown`,
+replacement, release/refusal and screen-epoch reset; stale screen events are
+ignored and unsent frames are dropped with bounded evidence. Its remaining
+responsibility is protocol translation and sampled logs. `Presenter` is still
+not wired into the runtime, and `wp_presentation`/`commit-timing-v1` remain
+unadvertised, so no seat or protocol-level presentation claim is made yet.
 
 The change to the order so far: F2 slice 3 comes after stage 1, because
 the presenter reads the scene.
