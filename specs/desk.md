@@ -829,11 +829,12 @@ One piece of work each, on `main` when the checks pass.
   - GPU: the one of the screen's render node (`session_gpu.rs`, Vulkan
     with DMA-BUF import), told to the Floor with the layouts it draws.
   - Frames: drawn with the app's frame scheduler on the real clock at the
-    screen's refresh, only when the app needs one, Live holds a free
-    buffer and no frame is on its way: after a present the next waits for
-    the vblank that showed it (`Pacing`). Idle, the host sleeps until the
-    Floor or an app speaks (or a held key repeats). A pause (another
-    console) stops frames until the seat comes back.
+    screen's refresh. The headless `Presenter` is the single runtime policy
+    owner: it waits when there is no work, no output buffer or an in-flight
+    frame, rests after a kept frame, and acknowledges the output boundary
+    before allowing another submission. Idle, the host sleeps until the Floor
+    or an app speaks (or a held key repeats). A pause (another console) stops
+    frames until the seat comes back.
   - Apps: the Floor's Wayland server runs as in nested Live, through the
     same `nested::serve`: `--spawn` programs start once the GPU is known,
     the launcher starts apps, XWayland when an X11 app asks; their
