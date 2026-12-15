@@ -233,7 +233,11 @@ impl Presenter {
         if config.idle_after.is_zero() || config.idle_after > MAX_IDLE {
             return Err(PresenterError::InvalidConfig("idle duration"));
         }
-        Ok(Self {
+        Ok(Self::from_config(config))
+    }
+
+    fn from_config(config: PresenterConfig) -> Self {
+        Self {
             config,
             last_now: None,
             in_flight: false,
@@ -243,13 +247,13 @@ impl Presenter {
             run_since: None,
             last_content: None,
             variable_refresh: false,
-        })
+        }
     }
 
     /// Construct the standard Livspeil policy.
     #[must_use]
     pub fn standard() -> Self {
-        Self::new(PresenterConfig::default()).expect("standard presenter config is valid")
+        Self::from_config(PresenterConfig::default())
     }
 
     /// The currently requested variable-refresh state.
