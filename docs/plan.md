@@ -47,9 +47,10 @@ T07", "slice T1".
 ### Words
 
 - **Live** (Live Mode): using the desktop; also the `livspeil-live`
-  program that draws it, started with `livspeil wake` (D86). It runs in a
-  window (augmented, D87), inside another desktop (`--nested`) or as the
-  session on the machine (`--session`).
+  program that draws it. `livspeil try --demo` runs it in a window with
+  sample clients (augmented, D87), `livspeil try [APP...]` runs real clients
+  nested inside another desktop, and `livspeil wake` runs the session on the
+  machine.
 - **Dream** (Dream Mode): editing the desktop in place (D8); today the
   `livspeil-dream` app, a 2D editor of a room's graph.
 - **Floor**: the Wayland server, XWayland and, in a session, the owner of
@@ -75,8 +76,12 @@ T07", "slice T1".
 
 ## Thesis
 
-Livspeil is an Arch-based OS with a creative platform built in. The desktop is whatever the user authors: from a plain, polished, macOS-like setup out of the box up to a procedural 2D/3D world. Two modes: **Live** (use) and **Dream** (edit, in place).
-The product is the substrate (kernel), the editor (Dream Mode) and the UI system (Livspeil UI). Scenes are demos built with them, and scenes can be published together with their own Charms and widgets (D33).
+Livspeil is an Arch-based OS with a creative platform built in. The desktop is
+whatever the user authors: from a plain, polished, macOS-like setup out of the
+box up to a procedural 2D/3D world. Two modes: **Live** (use) and **Dream**
+(edit, in place). The product is the substrate (kernel), the editor (Dream
+Mode) and the UI system (Livspeil UI). Scenes are demos built with them, and
+scenes can be published together with their own Charms and widgets (D33).
 
 Two tracks follow from it. A desktop people live in must first do
 everything they take for granted from macOS, Windows, KDE and GNOME: run
@@ -88,7 +93,7 @@ Mode, Charms, Rooms and the world. That is **the Livspeil track**, where
 the vision grows. Where the two compete for the same hour the Foundation
 comes first: nobody authors a desktop they cannot use.
 
-## Where we are (2026-12-14)
+## Where we are (2026-12-15)
 
 - Built: the kernel; the UI kit; Dream Mode as a 2D editor of a room's
   graph (DM1 to DM4); the desktop model (Desk); and Live Mode, nested and as
@@ -98,10 +103,14 @@ comes first: nobody authors a desktop they cannot use.
 - Accepted on the seat: Firefox in daily use, menus and popups, X11 apps
   opening focused and fullscreen, the Debug mode's speed (board, done log).
 - Fixed on the seat: Minecraft frames only on input (A40) and feh's
-  flicker (A38). Not good enough: Spotify fullscreen flickers and shows
-  other apps' content (A48), browser video and frame rate (V05). Rendering
-  and frame pacing (F2; slices 1 and 2 built) is the first area to bring to
-  the Foundation's bar.
+  flicker (A38), and fullscreen apps showing other apps' content (A48, by
+  composing them; the driver's cause is A50). Not good enough: browser video
+  and frame rate (V05). Rendering and frame pacing (F2; slices 1 and 2
+  built) is the first area to bring to the Foundation's bar.
+- Completed in the current worktree cycle: A43's command boundary, shared
+  session logs, diagnostics and safe wake/try behavior; A45's bundled font
+  families and release propagation. Both branches are rebased onto and
+  merged into `main`; their focused tests, API checks and strict clippy pass.
 - Since 2026-12-04 the work has been the Foundation for the owner's daily
   use; Dream Mode (L3) is paused.
 
@@ -408,7 +417,7 @@ are written when it starts, the same way as the Foundation's.
   layers spec, D79 to D85, D95): floating and tiling, frames, workspaces,
   the launcher, the menubar (D20), modes (A27). Open: the launcher's look
   (behind Spotlight; to redo), its icons, localised names, desktop actions,
-  and apps installed while Live runs; Motion Jump, workspace wrap, and the
+  and apps installed while Live runs; workspace wrap, and the
   desk spec's L5 and L6; a snapshot for closing windows.
 - **L3 Dream Mode**: built DM1 to DM4 (node editor and inspector on the
   real graph, building, saving and opening rooms); paused since
@@ -428,7 +437,7 @@ are written when it starts, the same way as the Foundation's.
 
 ### Order
 
-Now, in this order (owner, 2026-12-14):
+Now, in this order (owner, 2026-12-15):
 
 1. A39 slice 2 (F9.1): the configuration reference page and its test.
    Done, seat-verified (December 14).
@@ -440,8 +449,8 @@ Now, in this order (owner, 2026-12-14):
    replace the F2 slice 3 to 6 and F7.5 items here once approved; slice 3
    waits for it.
 
-Next: A45 (fonts, D99), A43 (the `livspeil` command, D98), A49 (motion,
-D103), the F7.5 architecture review (D97), then A47, A44 and A46.
+Next: A49 (motion, D103), the F7.5 architecture review (D97), then A47, A44
+and A46.
 
 Then: the retained scene and atomic window changes (F2.6, F6.3, D104),
 reviewed with F7.5's core; priority under load (F5.1); the open rows of
@@ -494,10 +503,14 @@ reads files or waits for a client.
    node has a transform, opacity, clip and corner radius. The presenter
    turns the scene into the existing renderer's draw list, so there is one
    renderer and no UI frame for a moving window.
-3. **Animation is data.** A node property carries a curve, a start, a
-   duration and a start velocity (D103), evaluated by the output thread for
-   the time of the next vblank. Nothing calls back into the shell or an app
-   while it runs.
+3. **The animation core.** Livspeil's counterpart to Core Animation. A
+   node property carries its motion as data (from, to, style, start time,
+   start velocity), evaluated by the output thread for the time of the next
+   vblank; nothing calls back into the shell or an app while it runs.
+   Customizable: each kind of change (open, close, move, resize, workspace)
+   has a style the person sets in `motion.toml`, a timed curve or a spring
+   (Livspeil's own defaults are curves, D103). The shell, and later authors,
+   choose styles and targets; they never run code in the core.
 4. **Changes are transactions.** A set of scene changes, optionally waiting
    until named windows have drawn their new size, with a timeout; applied
    at one refresh (F6.3).
@@ -558,6 +571,8 @@ process (F7.5).
   windows with the UI kit; augmented, nested and session (D86, D87); in a
   session its host paces frames by the Floor's vblanks. Owns the scene,
   textures and what is shown.
+- **Session log** (`livspeil-log`): shared numbered session-log paths,
+  retention and stderr capture used by Live and the CLI.
 - **Floor** (`livspeil-floor`, GPL, Linux): the Wayland server and
   XWayland, and in a session the seat (libseat, libinput, DRM). Owns
   protocol objects and client buffers; lends app buffers and scanout
@@ -573,7 +588,7 @@ process (F7.5).
 
 ## Kernel as built (P0, complete)
 
-Crates: `livspeil-node-api` (MPL-2.0), `livspeil-graph`, `livspeil-params`, `livspeil-cmd`, `livspeil-room`, `livspeil-nodes-core` (nodes with `*.node.toml` specs), `livspeil-script` (out-of-process script workers + Python SDK), `livspeil-wasm-host` (sandboxed WASM node packages, wasmtime 48 LTS), `livspeil-cli` (`validate`, `fmt`, `cook`, `diff`, `assets`, `run`), `livspeil-testkit`.
+Crates: `livspeil-node-api` (MPL-2.0), `livspeil-graph`, `livspeil-params`, `livspeil-cmd`, `livspeil-room`, `livspeil-nodes-core` (nodes with `*.node.toml` specs), `livspeil-script` (out-of-process script workers + Python SDK), `livspeil-wasm-host` (sandboxed WASM node packages, wasmtime 48 LTS), `livspeil-cli` (`validate`, `fmt`, `cook`, `diff`, `assets`, `run`), `livspeil-log` (shared session logs), `livspeil-testkit`.
 
 - Values: Float, Int, Bool, Vec2/3/4, Color (OKLCH), String, Table, Curve (typed: float, colour, vector), Scene (D72); polymorphic ports; Event ports with payloads.
 - Inputs: link > expression (`ch()` inputs, `out()` outputs, `$F/$T/$DT`) > animation > static > default.
@@ -650,8 +665,6 @@ The `CLA` workflow stayed on.
 1. When is the Intel iGPU laptop measured? F3.1, the UI kit's P3 and P5 and the iGPU budget wait for it.
 2. When is the screen-reader pass (Orca, VoiceOver)? Accessibility is built and has never been heard (F11.1).
 3. During size animations, stretch an app's picture to the animated size (as Hyprland does) or keep it at its own size with an empty strip until the app redraws (now)? (F6.1)
-
-4. Where do Dream Mode and the room tools (`validate`, `fmt`, `cook`, `diff`, `assets`, `run`) live in the command layout (D98)? The owner wants them out of the daily `livspeil` command; a better layout is still to be found.
 
 Round 15's first question (what the Floor must do before it can replace Hyprland, D68) is answered by Track F.
 
