@@ -450,8 +450,8 @@ Now, in this order (owner, 2026-12-15):
    waits for it.
 
 Next: the F7.5 architecture review (D97), then A47, A44 and A46. A49 (motion,
-D103) is built locally; its headless evidence is recorded on the board and it
-has not been verified in a live window or on the physical seat.
+D103) is implemented and merged; its headless evidence is recorded on the
+board and it has not been verified in a live window or on the physical seat.
 
 Then: the retained scene and atomic window changes (F2.6, F6.3, D104),
 reviewed with F7.5's core; priority under load (F5.1); the open rows of
