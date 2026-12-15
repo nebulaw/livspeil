@@ -398,19 +398,16 @@ impl DockView {
     /// Show or hide every panel together: each closes toward its own edge
     /// (its content sliding out), the gaps, the margin and the center's
     /// corners close with them and the center grows to the whole dock, all
-    /// on one spring (the large one, without overshoot: a key or a button
-    /// starts it; instant under Reduce Motion). Read [`Self::presence`]
+    /// on one settled large motion (a key or a button starts it; instant
+    /// under Reduce Motion). Read [`Self::presence`]
     /// to move other things in step. A change mid-way retargets from where
     /// it is.
     pub fn set_present(view: View<DockView>, app: &mut App, present: bool) {
-        let spec = app
-            .motion()
-            .resolve(
-                Some(PANEL_SCOPE),
-                MotionClass::Large,
-                PropertyKind::Movement,
-            )
-            .without_overshoot();
+        let spec = app.motion().resolve_settled(
+            Some(PANEL_SCOPE),
+            MotionClass::Large,
+            PropertyKind::Movement,
+        );
         let target = if present { 1.0 } else { 0.0 };
         let moving = view.update(app, |d, cx| {
             let moving = d.presence.animate_to(target, spec);

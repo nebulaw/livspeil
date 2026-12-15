@@ -449,8 +449,9 @@ Now, in this order (owner, 2026-12-15):
    replace the F2 slice 3 to 6 and F7.5 items here once approved; slice 3
    waits for it.
 
-Next: A49 (motion, D103), the F7.5 architecture review (D97), then A47, A44
-and A46.
+Next: the F7.5 architecture review (D97), then A47, A44 and A46. A49 (motion,
+D103) is built locally; its headless evidence is recorded on the board and it
+has not been verified in a live window or on the physical seat.
 
 Then: the retained scene and atomic window changes (F2.6, F6.3, D104),
 reviewed with F7.5's core; priority under load (F5.1); the open rows of
@@ -537,7 +538,7 @@ Each stage leaves a working desktop and deletes what it replaces.
 
 | Stage | Work                                                                               | Deletes                                                     | Delivers     |
 | ----- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------ |
-| 1     | The scene and animation as a headless model, driven by today's thread              | window views in `view.rs`, the springs in `motion.rs` (A49) | F2.6's model |
+| 1     | The scene and animation as a headless model, driven by today's thread              | window views in `view.rs`, duplicated motion in `motion.rs` (future S6) | F2.6's model |
 | 2     | Presenter over the scene, content ledger, frame trace (F2 slices 3, 4, 6)          | `Pacing`, `Refresh`'s decisions, the picture maps           | F2.1 to F2.5 |
 | 3     | Output thread: presenter, composition and pointer leave the UI thread (F2 slice 5) | the UI frame in the app's path                              | F2.6, F5.1   |
 | 4     | Transactions                                                                       | per-window resize handling                                  | F6.1, F6.3   |
@@ -605,7 +606,7 @@ All `crates/livspeil-ui-*` are MPL-2.0 and testable headlessly (CPU reference ra
 
 - M1.1 renderer (#27): wgpu SDF quads, analytic shadows, dual-Kawase backdrop blur (Frost/Glass), CPU reference renderer; screenshot harness.
 - M1.2 text (#29): Parley shaping, editor with IME, glyph atlas; Inter, Noto Georgian/Arabic vendored.
-- M1.3 core, layout, theme, motion (#28): models/views, input and focus, springs, Taffy layout (bug workarounds in #34), tokens, `motion.toml`/`theme.toml`/`keymap.toml` with hot reload.
+- M1.3 core, layout, theme, motion (#28): models/views, input and focus, motion styles with bounded built-in curves and explicit spring support, Taffy layout (bug workarounds in #34), tokens, `motion.toml`/`theme.toml`/`keymap.toml` with hot reload.
 - M1.4 paint bridge (#32), M1.5 winit host (#31), M1.6 widgets (#33), M1.7 AccessKit tree (#30).
 - M1.9 gallery and fully wired host (#35): `cargo run -p livspeil-ui-gallery`; PaintRenderer, AccessKit adapter, IME, cursors, clipboard, caret blink.
 - M1.10 containers (#36): ScrollView (momentum, rubber band), VirtualList (100k rows), Panel, DockView, Menu/MenuBar/ContextMenu, Titlebar with window requests, Bézier wire primitive, NodeCanvas over a `NodeGraphModel` trait with culling, LOD and minimap.

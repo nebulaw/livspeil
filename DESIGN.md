@@ -55,15 +55,15 @@ components.
 - **Livspeil's own motion does not use springs. Springs stay available as a
   style people can choose. Interrupted motion still continues from its
   current position and speed.**
-  Why: the owner dislikes spring motion in the desktop's own UI (D103). The
-  built-in profiles and the two spring rules below are springs today; until
-  board A49, they describe the code.
+  Why: the owner dislikes spring motion in the desktop's own UI (D103).
+  Built-in profiles resolve to bounded timed curves; an explicit spring in
+  `motion.toml` remains available for release-style motion.
   <!-- 2026-12-14: "spring are not banned at all, they will be available like any other animation styles ... we won't use them but they could be there" -->
 
 - **Nothing started by a key, a button or a menu overshoots, for a single
-  press or a held repeat: use `SpringSpec::without_overshoot()`. Only an
-  element released after a pointer drag may keep the profile's damping,
-  carried by the release velocity.**
+  press or a held repeat: use the settled motion policy at the theme/core
+  boundary. Only an element released after a pointer drag may keep the
+  profile's damping, carried by the release velocity.**
   Why: nothing was thrown, so a bounce has no cause.
   <!-- 2026-12-03: "Keyboard moves or workspace slide should not overshoot ... not keybinding should work like that" -->
 

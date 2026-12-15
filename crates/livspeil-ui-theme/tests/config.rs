@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 
 use livspeil_testkit::assert_golden;
 use livspeil_ui_theme::{
-    Clock, Color, ConfigEvent, ConfigFs, ConfigKind, ConfigWatcher, Density, MotionClass,
+    Clock, Color, ConfigEvent, ConfigFs, ConfigKind, ConfigWatcher, Density, Easing, MotionClass,
     MotionConfig, MotionProfile, MotionSpec, PropertyKind, Scheme, SpringSpec, Style, Theme, Tier,
 };
 
@@ -41,15 +41,12 @@ fn spec_example_parses_exactly() {
     assert_eq!(config.profile, "snappy");
     assert_eq!(config.speed, 1.0);
     assert!(!config.reduce_motion);
-    assert_eq!(config.active_profile(), MotionProfile::SNAPPY);
+    assert_eq!(
+        config.profiles["snappy"].micro,
+        Style::Spring(SpringSpec::new(0.10, 0.90))
+    );
     assert_eq!(config.speed(Some("windows")), 1.2);
     assert_eq!(config.speed(Some("menus")), 1.0);
-    // Defaults equal the spec example.
-    let defaults = MotionConfig {
-        overrides: config.overrides.clone(),
-        ..MotionConfig::default()
-    };
-    assert_eq!(defaults, config);
 }
 
 #[test]
@@ -88,14 +85,17 @@ fn resolve_applies_speed_scope_and_reduce_motion() {
         reduce.resolve(None, MotionClass::Standard, PropertyKind::Movement),
         MotionSpec::Instant
     );
-    // Appearance takes the Calm path: same spring as the Calm profile.
+    // Appearance takes the Calm path: the same bounded style as the Calm
+    // profile.
     let calm = MotionConfig::parse("profile = \"calm\"").unwrap();
     assert_eq!(
         reduce.resolve(None, MotionClass::Standard, PropertyKind::Appearance),
         calm.resolve(None, MotionClass::Standard, PropertyKind::Appearance)
     );
-    let s = spring(reduce.resolve(None, MotionClass::Micro, PropertyKind::Appearance));
-    assert!(s.damping >= 1.0);
+    assert!(matches!(
+        reduce.resolve(None, MotionClass::Micro, PropertyKind::Appearance),
+        MotionSpec::Run(Style::Curve { .. })
+    ));
 
     let scoped = MotionConfig::parse(
         "[overrides.shell]\nreduce_motion = true\nprofile = \"fluid\"\nspeed = 0.5\n",
@@ -107,8 +107,39 @@ fn resolve_applies_speed_scope_and_reduce_motion() {
     );
     assert_eq!(
         scoped.resolve(None, MotionClass::Micro, PropertyKind::Movement),
-        MotionSpec::Run(Style::Spring(MotionProfile::SNAPPY.micro))
+        MotionSpec::Run(Style::Curve {
+            duration: 0.10,
+            easing: Easing::CubicBezier(0.2, 0.8, 0.2, 1.0),
+        })
     );
+}
+
+#[test]
+fn builtins_are_bounded_curves() {
+    for profile in [
+        MotionProfile::SNAPPY,
+        MotionProfile::FLUID,
+        MotionProfile::CALM,
+    ] {
+        for style in [profile.micro, profile.standard, profile.large] {
+            let Style::Curve { duration, easing } = style else {
+                panic!("built-in style is not a curve: {style:?}");
+            };
+            assert!(duration.is_finite() && duration > 0.0);
+            for i in 0..=100 {
+                let t = i as f32 / 100.0;
+                let value = easing.apply(t);
+                assert!((0.0..=1.0).contains(&value), "{style:?} at {t}: {value}");
+            }
+        }
+    }
+    for style in [
+        MotionConfig::default().resolve(None, MotionClass::Micro, PropertyKind::Movement),
+        MotionConfig::default().resolve(None, MotionClass::Standard, PropertyKind::Movement),
+        MotionConfig::default().resolve(None, MotionClass::Large, PropertyKind::Movement),
+    ] {
+        assert!(matches!(style, MotionSpec::Run(Style::Curve { .. })));
+    }
 }
 
 #[test]
@@ -125,10 +156,35 @@ micro = { response = 0.2, damping = 0.7 }
 "#,
     )
     .unwrap();
-    assert_eq!(config.active_profile().large, SpringSpec::new(0.2, 1.0));
+    assert_eq!(
+        config.active_profile().large,
+        Style::Spring(SpringSpec::new(0.2, 1.0))
+    );
     let fluid = config.profiles["fluid"];
-    assert_eq!(fluid.micro, SpringSpec::new(0.2, 0.7));
+    assert_eq!(fluid.micro, Style::Spring(SpringSpec::new(0.2, 0.7)));
     assert_eq!(fluid.standard, MotionProfile::FLUID.standard);
+}
+
+#[test]
+fn explicit_springs_remain_available_and_can_be_settled() {
+    let config = MotionConfig::parse(
+        r#"
+profile = "mine"
+[profiles.mine]
+micro = { response = 0.2, damping = 0.5 }
+standard = { response = 0.2, damping = 0.5 }
+large = { response = 0.2, damping = 0.5 }
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        config.resolve(None, MotionClass::Micro, PropertyKind::Movement),
+        MotionSpec::Run(Style::Spring(SpringSpec::new(0.2, 0.5)))
+    );
+    assert_eq!(
+        config.resolve_settled(None, MotionClass::Micro, PropertyKind::Movement),
+        MotionSpec::Run(Style::Spring(SpringSpec::new(0.2, 1.0)))
+    );
 }
 
 #[test]

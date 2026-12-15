@@ -206,7 +206,7 @@ impl DockView {
     pub fn shown_dock(&self) -> Dock;
     /// The margin around the cards now ([`Self::margin`] times the presence).
     pub fn shown_margin(&self) -> f32;
-    /// Show or hide every panel together: each closes toward its own edge (its content sliding out), the gaps, the margin and the center's corners close with them and the center grows to the whole dock, all on one spring (the large one, without ov...
+    /// Show or hide every panel together: each closes toward its own edge (its content sliding out), the gaps, the margin and the center's corners close with them and the center grows to the whole dock, all on one settled large motion (a key or a ...
     pub fn set_present(view: View<DockView>, app: &mut App, present: bool);
     /// Whether a side is collapsed.
     pub fn is_collapsed(&self, edge: DockEdge) -> bool;

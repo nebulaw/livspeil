@@ -131,7 +131,7 @@ Ranked findings from the gallery's goldens on December 3, before D84's neutral c
 | U14 | S | Ink has no legibility treatment. |
 | U15 | S each | Smaller points: type-scale labels off the baseline, cramped rows, and others. |
 | A45 | M · Built (December 15, D99), seat check open | The type families of D99 are vendored and the UI draws in them: Cal Sans UI (the file's family is `Cal Sans Text UI`) for interface and body, Cal Sans for headings (dialog and page titles), Geist Mono, Fraunces and Caveat as the monospace, serif and cursive generics; Inter draws Cyrillic, whole Greek runs and the key symbols, Noto Georgian and Arabic. A release carries `share/fonts/` and links `$XDG_DATA_HOME/fonts/livspeil` to the current one's. | Evidence: `livspeil-ui-text` `tests/families.rs` (face per script, optical size, generics, every family loads by name) and `tests/assets_lock.rs` (files match upstream hashes); `livspeil-release` `fonts.rs` tests; text, widget, Live and Dream goldens regenerated and looked at. Post-rebase validation passes the 27 release tests, text/font tests, UI-shot goldens, widget/gallery suites and strict clippy. Cal Sans UI and Cal Sans compiled in add 1.63 MB, Geist Mono 0.35 MB, to each UI program. Open: the owner looks at it on the seat (text sizes and the tighter line boxes, at their scale), and at `fc-list` after `make release`; the OS image's `/usr/share/fonts/livspeil/` comes with the image (F13), which does not exist yet; `monospace` for other apps still follows their own font settings. |
-| A49 | M · Planned (December 14, D103) | Livspeil's own motion is springs: every built-in profile (`livspeil-ui-theme` `motion.rs`), `without_overshoot` in the UI tree and the dock, the scroll widget. | Curves with a duration that start from the current velocity, so an interrupted motion stays continuous; springs stay as a style in `motion.toml`. Goldens and `specs` motion section with it; `DESIGN.md`'s spring rules rewritten in the same slice. |
+| A49 | M · Built locally (December 15, D103), seat not verified | Built-in `livspeil-ui-theme` profiles are bounded timed curves held as `Style`; custom profile entries still produce analytic springs. `MotionConfig::resolve_settled` is the no-overshoot policy boundary, ordinary `Element::transition` uses it, and explicit `Transition::Motion` retains configured release damping. | Evidence: theme config tests prove every built-in class resolves to a bounded curve, custom springs remain supported, and settled resolution clamps only the settled path; core animation tests prove default bounds, explicit spring overshoot and release/settled separation; dock, scroll and theme suites pass. No live window, pointer device or physical-seat run was performed. |
 
 ## Seat checks waiting for the owner
 
@@ -296,7 +296,7 @@ under variable refresh, NVIDIA's flip timing.
    `HostFacts` is a small trait the nested and session hosts implement
    over what they already own (`Counts`); augmented Live has none. One
    action, `mode.debug` on mod+Shift+D. Motion: a new
-   `Transition::Settled(class)` in ui-core (the profile's spring without
+   `Transition::Settled(class)` in ui-core (the profile's style without
    overshoot), because a key starts it (DESIGN.md).
 3. **Adversarial.** Toggling fast retargets, never queues; the panels are
    dropped only once the desktop has settled back. A viewport too small
@@ -638,9 +638,9 @@ or Reduce Motion changed mid-run.
 | S4 | Desk to changes, not wired | `a_window_sent_away_leaves_toward_its_workspace_and_waits_there` | S2 |
 | S5 | Windows on the tree; departing nodes are inert (needs a subtree `inert` flag on layers) | `j67_a_press_during_a_close_fade_reaches_the_window_under_it` | S4 |
 | S6 | Workspaces on the tree; `motion.rs` deleted | `j68_a_switch_reversed_mid_slide_follows_interrupt` | S5 |
-| S7 | Built-in motion becomes curves (A49), `DESIGN.md` | `no_built_in_default_profile_is_a_spring` | S6 |
+| S7 (done locally, not seat-verified) | Built-in motion becomes curves (A49), `DESIGN.md` | `builtins_are_bounded_curves`; `builtins_are_bounded_but_explicit_release_springs_are_not` | S6 |
 
-**Deleted.** All of `motion.rs`; in `view.rs` the window and group
+**Deleted in the future compositor stage.** All of `motion.rs`; in `view.rs` the window and group
 bookkeeping and the leaving copies; the separate tween and spring math in
 `Driver`; the built-in spring defaults. The per-window view stays as a
 frame painter until stage 2.
@@ -649,16 +649,18 @@ frame painter until stage 2.
 mid-flight) and passes after. The evaluator is `Motion::sample` in
 `livspeil-ui-theme` (`motion/eval.rs`): property tests in
 `tests/evaluator.rs` cover continuity, arrival, overshoot and hostile
-numbers. `Animated` and the scroller run through it; built-in profiles are
-still springs. `livspeil-live`'s `motion.rs` still steps `spring_step`
-itself and treats a curve as instant, so S3's curves reach windows only
-with S5 and S6.
+numbers. `Animated` and the scroller run through it; A49 now makes the
+built-in profiles bounded curves while explicit springs remain supported.
+`livspeil-live`'s `motion.rs` still steps `spring_step` itself and treats a
+curve as instant, so compositor-stage curves reach windows only with S5 and
+S6; A49 is the UI/theme boundary and does not claim the future compositor
+integration.
 
-**Decided by the lead** (change if wrong): a built-in `spring` profile
-stays available; scroll momentum stays friction physics, only the
-rubber-band return and animated scrolls move to curves; default curves
-near `cubic-bezier(0.2, 0.8, 0.2, 1)`, 0.10, 0.16 and 0.24 s, tuned on the
-seat.
+**Decided by the lead** (change if wrong): an explicit spring style stays
+available; scroll momentum stays friction physics, only the rubber-band
+return and animated scrolls move to curves; default curves use
+`cubic-bezier(0.2, 0.8, 0.2, 1)` with 0.10, 0.16 and 0.24 s for snappy,
+tuned on the seat later. A49 does not claim a physical-seat tuning pass.
 
 **Interrupting (D106, owner):** `interrupt = "continue" | "finish"` per
 `ChangeKind`, built in as `continue` except `finish` for `Workspace`. The
