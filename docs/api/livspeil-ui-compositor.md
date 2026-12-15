@@ -26,6 +26,10 @@ impl ContentLedger {
     pub fn pending_len(&self) -> usize;
     /// Whether an output target currently has a pending submission.
     pub fn contains(&self, target: OutputTarget) -> bool;
+    /// Read the exact pending submission for one output target.
+    pub fn pending(&self, target: OutputTarget) -> Option<&Submission>;
+    /// Iterate over all pending submissions in deterministic target order.
+    pub fn pending_submissions(&self) -> impl Iterator<Item = &Submission>;
     /// Capture one exact output submission.
     pub fn submit(
         &mut self,
@@ -42,6 +46,12 @@ impl ContentLedger {
     ) -> Option<ShownSubmission>;
     /// Release one exact target without treating it as shown.
     pub fn released(&mut self, target: OutputTarget) -> Option<ReleasedSubmission>;
+    /// Release one exact target with an adapter-supplied forensic reason.
+    pub fn released_as(
+        &mut self,
+        target: OutputTarget,
+        reason: ReleaseReason,
+    ) -> Option<ReleasedSubmission>;
     /// Release every pending target at a pause or output-epoch reset.
     pub fn reset(&mut self) -> Vec<ReleasedSubmission>;
 }
@@ -111,6 +121,8 @@ pub enum ReleaseReason {
     Replaced,
     /// The output released the target without showing it.
     OutputReleased,
+    /// The output rejected a direct-scanout submission.
+    OutputRefused,
     /// The output epoch was reset or paused.
     Reset,
 }
