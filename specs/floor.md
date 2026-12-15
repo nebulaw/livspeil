@@ -1048,9 +1048,12 @@ compositor's frame callback is the refresh.
 **Hostile and failure cases.** A client that commits callbacks in a loop
 gets one answer per refresh. Hidden clients are throttled. While the seat
 is paused there are no refreshes and no answers, as now. A refused or
-failed flip composes at the next refresh. The presenter is pure, so it
-moves to an output thread when F5.1's tests need it; that move is not in
-this plan.
+failed flip composes at the next refresh. The `OutputController` provides
+the bounded non-blocking owner boundary for presenter state: one newer
+snapshot replaces one pending snapshot, and epochs reject late plans.
+Composition, pointer and GPU resources remain on the host thread until
+their `Rc<RefCell>` ownership is replaced; this slice does not claim the
+future output-thread move.
 
 **Cost.** Per refresh, work proportional to the visible windows with no
 allocation. A covering app shown directly with a still UI costs no
@@ -1066,8 +1069,11 @@ focus, input, animation or configuration invalidation always takes the normal
 UI path, so a retained scene cannot cross a viewport or policy change. The
 headless tests cover unchanged app frame count, changed-picture damage and
 normal-frame fallback under concurrent UI invalidation. The path remains in
-the current host thread; it is not the future Core/Shell output-thread split,
-and physical/real-client acceptance is still open.
+the current host thread. The host's presenter calls now cross the
+`OutputController` boundary, whose one-slot latest-snapshot, epoch reset,
+exact acknowledgement and shutdown behavior are covered by deterministic
+tests. This is not the future Core/Shell output-thread split, and
+physical/real-client acceptance is still open.
 
 `ToFloor::Presented` is the refresh: every
 window the frame shows (`Pictures::visible`, the scene's surface runs,

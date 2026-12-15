@@ -33,6 +33,7 @@ use livspeil_ui_layout::{Rect, Vec2};
 use livspeil_ui_theme::{Motion, MotionClass, MotionConfig, MotionSpec, PropertyKind, Rest, Style};
 
 mod ledger;
+mod output;
 mod presentation;
 mod trace;
 
@@ -40,6 +41,9 @@ pub use ledger::{
     ContentLedger, LedgerError, LedgerStats, MAX_CONTENT_PER_SUBMISSION, MAX_PENDING_SUBMISSIONS,
     OutputTarget, PresentedContent, ReleaseReason, ReleasedSubmission, ShownSubmission, Submission,
     SubmissionId, SubmitResult,
+};
+pub use output::{
+    OutputController, OutputEpoch, OutputError, OutputEvent, OutputPlan, OutputSubmit,
 };
 pub use presentation::{
     ContentKind, Covering, PresentDecision, Presenter, PresenterConfig, PresenterError,

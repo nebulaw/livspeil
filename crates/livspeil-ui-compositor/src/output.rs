@@ -1,0 +1,505 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: MPL-2.0
+
+//! The bounded boundary between scene facts and output policy.
+//!
+//! [`OutputController`] is the first concrete Stage 2 output boundary. It
+//! owns the mutable [`super::Presenter`] and accepts one immutable snapshot at
+//! a time. A worker can submit a newer snapshot without waiting for the
+//! presenter: the bounded mailbox keeps only the newest one. The current Live
+//! host plans synchronously through the same API; a later output worker can
+//! call [`OutputController::submit`] and [`OutputController::try_plan`]
+//! without changing the policy or its ownership.
+//!
+//! Every plan carries an output epoch and sequence. Epoch changes invalidate
+//! all pending work and acknowledgements, so a pause, screen replacement or
+//! worker restart cannot apply an old response to a newer output. All methods
+//! use `try_lock`; the UI/input path never waits for the output boundary.
+
+use std::sync::{Mutex, TryLockError};
+use std::time::Duration;
+
+use super::{PresentDecision, Presenter, PresenterConfig, PresenterError, PresenterInput};
+
+/// A monotonically increasing output lifetime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct OutputEpoch(u64);
+
+impl OutputEpoch {
+    /// The first output epoch.
+    #[must_use]
+    pub const fn initial() -> Self {
+        Self(1)
+    }
+
+    /// The stable numeric value used in traces and logs.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// An exact output plan returned for one immutable snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputPlan {
+    /// Output lifetime in which this plan is valid.
+    pub epoch: OutputEpoch,
+    /// Monotonic request sequence within the epoch.
+    pub sequence: u64,
+    /// The deterministic action selected by the presenter.
+    pub decision: PresentDecision,
+}
+
+/// The result of placing a snapshot in the one-slot mailbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputSubmit {
+    /// The snapshot was accepted without replacing another pending snapshot.
+    Accepted {
+        /// Sequence assigned to the accepted snapshot.
+        sequence: u64,
+    },
+    /// The pending snapshot was replaced by this newer snapshot.
+    Replaced {
+        /// Sequence assigned to the accepted snapshot.
+        sequence: u64,
+        /// Sequence that was intentionally discarded before planning.
+        replaced_sequence: u64,
+    },
+}
+
+/// A terminal or progress event for an exact output plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputEvent {
+    /// The output accepted a composed or direct frame.
+    Submitted,
+    /// The output showed the exact accepted frame.
+    Shown,
+    /// No frame was submitted and the presenter may rest until `now`.
+    Kept {
+        /// Monotonic time at which the refresh was kept.
+        now: Duration,
+    },
+}
+
+/// Why an output-boundary operation could not be applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputError {
+    /// The controller has been shut down and cannot accept more work.
+    Closed,
+    /// An operation referred to an epoch that is no longer active.
+    StaleEpoch {
+        /// Active epoch.
+        current: OutputEpoch,
+        /// Epoch supplied by the caller.
+        received: OutputEpoch,
+    },
+    /// A plan was created before a newer plan became current.
+    StalePlan {
+        /// Current output epoch.
+        epoch: OutputEpoch,
+        /// Sequence supplied by the caller.
+        received: u64,
+    },
+    /// The requested acknowledgement is not legal for the plan's state.
+    InvalidEvent,
+    /// There was no plan to acknowledge.
+    NoPlan,
+    /// All output sequence values have been consumed.
+    SequenceExhausted,
+    /// All output epoch values have been consumed.
+    EpochExhausted,
+    /// The output mutex was contended; callers can retry without blocking.
+    Busy,
+    /// The output mutex was poisoned after a panic in its owner.
+    Poisoned,
+    /// The presenter's monotonic policy rejected the snapshot or event.
+    Presenter(PresenterError),
+}
+
+impl std::fmt::Display for OutputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for OutputError {}
+
+impl From<PresenterError> for OutputError {
+    fn from(error: PresenterError) -> Self {
+        Self::Presenter(error)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Request {
+    epoch: OutputEpoch,
+    sequence: u64,
+    input: PresenterInput,
+}
+
+struct State {
+    presenter: Presenter,
+    epoch: OutputEpoch,
+    next_sequence: u64,
+    pending: Option<Request>,
+    last_plan: Option<OutputPlan>,
+    submitted: Option<OutputPlan>,
+    closed: bool,
+}
+
+/// A `Send + Sync`, non-blocking owner of output policy and its mailbox.
+pub struct OutputController {
+    state: Mutex<State>,
+}
+
+impl std::fmt::Debug for OutputController {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OutputController").finish_non_exhaustive()
+    }
+}
+
+impl OutputController {
+    /// Create a controller with a validated presenter configuration.
+    pub fn new(config: PresenterConfig) -> Result<Self, PresenterError> {
+        Ok(Self {
+            state: Mutex::new(State {
+                presenter: Presenter::new(config)?,
+                epoch: OutputEpoch::initial(),
+                next_sequence: 0,
+                pending: None,
+                last_plan: None,
+                submitted: None,
+                closed: false,
+            }),
+        })
+    }
+
+    /// Create a controller with Livspeil's standard presenter policy.
+    #[must_use]
+    pub fn standard() -> Self {
+        Self {
+            state: Mutex::new(State {
+                presenter: Presenter::standard(),
+                epoch: OutputEpoch::initial(),
+                next_sequence: 0,
+                pending: None,
+                last_plan: None,
+                submitted: None,
+                closed: false,
+            }),
+        }
+    }
+
+    /// The active epoch, or an error if the controller cannot be inspected.
+    pub fn epoch(&self) -> Result<OutputEpoch, OutputError> {
+        Ok(self.lock()?.epoch)
+    }
+
+    /// Change refresh policy without exposing presenter ownership.
+    pub fn set_refresh_mode(&self, mode: super::RefreshMode) -> Result<(), OutputError> {
+        self.lock()?.presenter.set_refresh_mode(mode);
+        Ok(())
+    }
+
+    /// Follow the active output's interval for no-op refresh rests.
+    pub fn set_refresh_interval(&self, interval: Duration) -> Result<(), OutputError> {
+        self.lock()?.presenter.set_refresh_interval(interval)?;
+        Ok(())
+    }
+
+    /// Place the newest immutable snapshot in the bounded mailbox.
+    pub fn submit(
+        &self,
+        epoch: OutputEpoch,
+        input: PresenterInput,
+    ) -> Result<OutputSubmit, OutputError> {
+        let mut state = self.lock()?;
+        Self::ensure_open(&state)?;
+        Self::ensure_epoch(&state, epoch)?;
+        let sequence = Self::next_sequence(&mut state)?;
+        let replaced = state.pending.replace(Request {
+            epoch,
+            sequence,
+            input,
+        });
+        Ok(match replaced {
+            Some(request) => OutputSubmit::Replaced {
+                sequence,
+                replaced_sequence: request.sequence,
+            },
+            None => OutputSubmit::Accepted { sequence },
+        })
+    }
+
+    /// Plan the pending latest snapshot without waiting for another owner.
+    pub fn try_plan(&self) -> Result<Option<OutputPlan>, OutputError> {
+        let mut state = self.lock()?;
+        Self::ensure_open(&state)?;
+        let Some(request) = state.pending.take() else {
+            return Ok(None);
+        };
+        let decision = match state.presenter.decide(request.input) {
+            Ok(decision) => decision,
+            Err(error) => {
+                state.pending = Some(request);
+                return Err(error.into());
+            }
+        };
+        let plan = OutputPlan {
+            epoch: request.epoch,
+            sequence: request.sequence,
+            decision,
+        };
+        state.last_plan = Some(plan);
+        Ok(Some(plan))
+    }
+
+    /// Submit and plan one snapshot in the current owner, without a wait.
+    pub fn decide(&self, input: PresenterInput) -> Result<OutputPlan, OutputError> {
+        let mut state = self.lock()?;
+        Self::ensure_open(&state)?;
+        let sequence = Self::next_sequence(&mut state)?;
+        let decision = state.presenter.decide(input)?;
+        let plan = OutputPlan {
+            epoch: state.epoch,
+            sequence,
+            decision,
+        };
+        state.pending = None;
+        state.last_plan = Some(plan);
+        Ok(plan)
+    }
+
+    /// Apply an event to the exact plan, rejecting stale output responses.
+    pub fn acknowledge(&self, plan: OutputPlan, event: OutputEvent) -> Result<(), OutputError> {
+        let mut state = self.lock()?;
+        Self::ensure_open(&state)?;
+        Self::ensure_epoch(&state, plan.epoch)?;
+        match event {
+            OutputEvent::Submitted => {
+                if state.last_plan != Some(plan)
+                    || state.submitted.is_some()
+                    || plan.decision.route().is_none()
+                {
+                    return Err(OutputError::InvalidEvent);
+                }
+                state.presenter.submitted();
+                state.submitted = Some(plan);
+            }
+            OutputEvent::Shown => {
+                if state.submitted != Some(plan) {
+                    return Err(OutputError::StalePlan {
+                        epoch: state.epoch,
+                        received: plan.sequence,
+                    });
+                }
+                state.presenter.shown();
+                state.submitted = None;
+            }
+            OutputEvent::Kept { now } => {
+                if state.last_plan != Some(plan) || state.submitted.is_some() {
+                    return Err(OutputError::InvalidEvent);
+                }
+                state.presenter.kept(now)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Acknowledge the latest plan as submitted.
+    pub fn submitted(&self) -> Result<(), OutputError> {
+        let plan = self.lock()?.last_plan.ok_or(OutputError::NoPlan)?;
+        self.acknowledge(plan, OutputEvent::Submitted)
+    }
+
+    /// Acknowledge the currently submitted plan as shown.
+    pub fn shown(&self) -> Result<(), OutputError> {
+        let plan = self.lock()?.submitted.ok_or(OutputError::NoPlan)?;
+        self.acknowledge(plan, OutputEvent::Shown)
+    }
+
+    /// Keep the latest plan without submitting a frame.
+    pub fn kept(&self, now: Duration) -> Result<(), OutputError> {
+        let plan = self.lock()?.last_plan.ok_or(OutputError::NoPlan)?;
+        self.acknowledge(plan, OutputEvent::Kept { now })
+    }
+
+    /// Start a fresh output lifetime and invalidate all old work.
+    pub fn reset(&self) -> Result<OutputEpoch, OutputError> {
+        let mut state = self.lock()?;
+        Self::ensure_open(&state)?;
+        state.epoch = OutputEpoch(
+            state
+                .epoch
+                .0
+                .checked_add(1)
+                .ok_or(OutputError::EpochExhausted)?,
+        );
+        state.presenter.reset();
+        state.pending = None;
+        state.last_plan = None;
+        state.submitted = None;
+        Ok(state.epoch)
+    }
+
+    /// Stop accepting work and discard all pending or in-flight policy state.
+    pub fn shutdown(&self) -> Result<(), OutputError> {
+        let mut state = self.lock()?;
+        state.closed = true;
+        state.pending = None;
+        state.last_plan = None;
+        state.submitted = None;
+        Ok(())
+    }
+
+    /// The current covering fact used to fill a later snapshot.
+    pub fn covering(&self) -> Result<Option<super::Covering>, OutputError> {
+        Ok(self.lock()?.presenter.covering())
+    }
+
+    /// Whether a frame is waiting for the output boundary.
+    pub fn in_flight(&self) -> Result<bool, OutputError> {
+        Ok(self.lock()?.presenter.in_flight())
+    }
+
+    /// The current variable-refresh request.
+    pub fn variable_refresh(&self) -> Result<bool, OutputError> {
+        Ok(self.lock()?.presenter.variable_refresh())
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, State>, OutputError> {
+        match self.state.try_lock() {
+            Ok(guard) => Ok(guard),
+            Err(TryLockError::WouldBlock) => Err(OutputError::Busy),
+            Err(TryLockError::Poisoned(_)) => Err(OutputError::Poisoned),
+        }
+    }
+
+    fn ensure_open(state: &State) -> Result<(), OutputError> {
+        if state.closed {
+            Err(OutputError::Closed)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn ensure_epoch(state: &State, epoch: OutputEpoch) -> Result<(), OutputError> {
+        if state.epoch == epoch {
+            Ok(())
+        } else {
+            Err(OutputError::StaleEpoch {
+                current: state.epoch,
+                received: epoch,
+            })
+        }
+    }
+
+    fn next_sequence(state: &mut State) -> Result<u64, OutputError> {
+        state.next_sequence = state
+            .next_sequence
+            .checked_add(1)
+            .ok_or(OutputError::SequenceExhausted)?;
+        Ok(state.next_sequence)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ContentKind, NodeId, PresenterInput, Route};
+
+    fn input(now: u64) -> PresenterInput {
+        PresenterInput {
+            now: Duration::from_millis(now),
+            screen_ready: true,
+            needs_frame: true,
+            buffer_available: true,
+            ..PresenterInput::default()
+        }
+    }
+
+    #[test]
+    fn mailbox_is_bounded_and_keeps_only_the_latest_snapshot() {
+        let output = OutputController::standard();
+        let epoch = output.epoch().unwrap();
+        assert_eq!(
+            output.submit(epoch, input(1)).unwrap(),
+            OutputSubmit::Accepted { sequence: 1 }
+        );
+        assert_eq!(
+            output.submit(epoch, input(2)).unwrap(),
+            OutputSubmit::Replaced {
+                sequence: 2,
+                replaced_sequence: 1
+            }
+        );
+        let plan = output.try_plan().unwrap().unwrap();
+        assert_eq!(plan.sequence, 2);
+        assert_eq!(plan.decision.route(), Some(Route::Composed));
+        assert!(output.try_plan().unwrap().is_none());
+    }
+
+    #[test]
+    fn plans_are_ordered_and_presenter_state_is_single_owner() {
+        let output = OutputController::standard();
+        let first = output.decide(input(1)).unwrap();
+        let second = output.decide(input(2)).unwrap();
+        assert_eq!(first.epoch, second.epoch);
+        assert_eq!((first.sequence, second.sequence), (1, 2));
+        assert!(matches!(first.decision, PresentDecision::Compose { .. }));
+        assert!(matches!(second.decision, PresentDecision::Compose { .. }));
+        output.acknowledge(second, OutputEvent::Submitted).unwrap();
+        assert!(output.in_flight().unwrap());
+        output.acknowledge(second, OutputEvent::Shown).unwrap();
+        assert!(!output.in_flight().unwrap());
+    }
+
+    #[test]
+    fn reset_rejects_late_response_from_the_old_epoch() {
+        let output = OutputController::standard();
+        let plan = output.decide(input(1)).unwrap();
+        output.acknowledge(plan, OutputEvent::Submitted).unwrap();
+        let epoch = output.reset().unwrap();
+        assert_ne!(plan.epoch, epoch);
+        assert_eq!(
+            output.acknowledge(plan, OutputEvent::Shown),
+            Err(OutputError::StaleEpoch {
+                current: epoch,
+                received: plan.epoch
+            })
+        );
+        assert_eq!(output.epoch().unwrap(), epoch);
+    }
+
+    #[test]
+    fn shutdown_is_terminal_and_drops_pending_work() {
+        let output = OutputController::standard();
+        let epoch = output.epoch().unwrap();
+        output.submit(epoch, input(1)).unwrap();
+        output.shutdown().unwrap();
+        assert_eq!(output.try_plan(), Err(OutputError::Closed));
+        assert_eq!(output.submit(epoch, input(2)), Err(OutputError::Closed));
+        assert_eq!(output.reset(), Err(OutputError::Closed));
+    }
+
+    #[test]
+    fn output_controller_is_send_and_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<OutputController>();
+    }
+
+    #[test]
+    fn snapshot_keeps_content_facts_immutable() {
+        let output = OutputController::standard();
+        let epoch = output.epoch().unwrap();
+        let mut facts = input(1);
+        facts.covering = Some(super::super::Covering {
+            surface: NodeId(3),
+            content: ContentKind::Video,
+            new_frame: true,
+        });
+        output.submit(epoch, facts).unwrap();
+        let plan = output.try_plan().unwrap().unwrap();
+        assert!(plan.decision.variable_refresh());
+    }
+}

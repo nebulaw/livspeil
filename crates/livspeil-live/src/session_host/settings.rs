@@ -115,9 +115,13 @@ impl<R: SceneRenderer> Host<R> {
             self.app.request_frame();
         }
         if old.vrr != seat.vrr {
-            self.st
+            if let Err(error) = self
+                .st
                 .presenter
-                .set_refresh_mode(super::refresh_mode(seat.vrr));
+                .set_refresh_mode(super::refresh_mode(seat.vrr))
+            {
+                tracing::error!(%error, "could not update output refresh policy");
+            }
             self.app.request_frame();
         }
         if old.scale != seat.scale {

@@ -620,8 +620,15 @@ The same headless stage now includes `ContentLedger` and `FrameTrace`:
 `ContentLedger` binds canonical surface generations to typed composed/direct
 output targets, while `FrameTrace` records commit, ready, submission, shown,
 release and drop transitions with exact ledger identity and route. Both are
-bounded and reject hostile or out-of-order input without mutation. Thirty-four
-compositor tests cover the tree, presenter, ledger and trace together. The
+bounded and reject hostile or out-of-order input without mutation. The
+`OutputController` now adds a `Send + Sync` output boundary with a one-slot
+latest-snapshot mailbox, explicit output epochs/sequences, non-blocking
+locking, and exact submit/shown/kept acknowledgements. The current session
+host uses the controller at the existing output boundary without changing
+route or rendering behavior; composition, pointer movement and GPU resources
+remain on the host thread because `Pictures`/`Store` are not `Send`. Forty-five
+compositor tests cover the tree, presenter, output boundary, ledger and trace.
+The
 session host now delegates exact composed/direct target ownership and frame
 lifecycle identity to a thin Floor-facing adapter. The adapter carries one
 trace ID from host readiness through ledger submission, output `Shown`,
@@ -639,7 +646,10 @@ keep `wp_presentation` disabled until the complete end-to-end contract is
 accepted; this work does not implement or claim `commit-timing-v1`.
 
 The change to the order so far: F2 slice 3 comes after stage 1, because
-the presenter reads the scene.
+the presenter reads the scene. The bounded output controller is the safe
+boundary for the next worker slice; the actual output-thread move remains
+open until composition and pointer ownership can cross it without sharing
+`Rc<RefCell>` state.
 
 Cost: the shell's surfaces take one more buffer import; app pictures never
 pass through the shell. Not measured or tried: wgpu drawing from two
