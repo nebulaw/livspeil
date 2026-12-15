@@ -205,7 +205,7 @@ draws, not seen here yet):
 | Layer-shell (`zwlr_layer_shell_v1`) | Opt-in path: checked output arrangement, exclusive-zone work area, configure/ack/commit mapping, detached Floor/Live ownership, ordered rendering, keyboard focus, layer-parented XDG popups, and pause-aware lease draining; default hosts do not advertise it | Physical VT/session and toolkit acceptance remain open | Panels, wallpapers, docks, notifications and desktop shells |
 | Input methods (`zwp_text_input_v3` + `zwp_input_method_v2`) | Opt-in paired bridge behind `ServerOptions::text_input`: Smithay focus/serial state, checked caret placement, detached topmost IME popup content and idempotent teardown; protocol fixtures cover paired focus and pause/resume lifecycle, duplicate-pause isolation, stale-serial discard and IME replacement; default hosts do not advertise either global | Physical/real-IME fixture and toolkit acceptance remain open | GTK, Qt, Firefox |
 | Drag and drop between apps | Smithay owns negotiation and transfer; Floor emits client drag icons through a detached, topmost pointer-transparent surface using pointer-plus-`wl_surface.offset` placement; N86–N88 cover drop, source destruction and pause teardown | Dropping files or text from one app on another still needs real toolkit and physical-seat acceptance | All |
-| Presentation timing (`wp_presentation`) | Not advertised in either mode; exact content attribution and exact-generation terminal discards are implemented, with the full adversarial/physical acceptance gate still open | Clients use their own frame timing; session DRM vblank statistics remain available to Livspeil | Video players, games |
+| Presentation timing (`wp_presentation`) | Not advertised in either mode; deterministic real Wayland socket acceptance behind `ServerOptions::presentation` covers valid timing/sequence/refresh with Vsync and ZeroCopy flags, exact-generation discard, future-generation plus duplicate/unknown ordering, and missing timing. Production session/nested advertisement remains disabled while physical output/driver and real-client/seat acceptance are open; `commit-timing-v1` remains out of scope | Clients use their own frame timing; session DRM vblank statistics remain available to Livspeil | Video players, games |
 | FIFO scheduling (`wp_fifo_v1`) | Served through the managed `wp_fifo_manager_v1`; barriers release after Floor/Live frame consumption, before physical presentation | Clients can order commits without assuming display timing; physical presentation feedback is still separate | Video players, games, GTK/Qt render loops |
 | Idle inhibit (`zwp_idle_inhibit_manager_v1`) | Not advertised | Nothing yet (Live never blanks the screen) | Video players |
 | Cursor shapes, apps' own cursors | Not shown (hub: not needed) | Apps cannot change the pointer's shape | All |
@@ -1075,6 +1075,12 @@ refusal, pause or screen reset, and traced pre-submit/render drops; teardown
 also clears pending identities. Floor discards no later generation and never
 routes a discard through `Presented`. Session and nested hosts keep
 `wp_presentation` disabled while the remaining acceptance gate is open.
+Deterministic real Wayland socket acceptance now covers valid
+timing/sequence/refresh with Vsync and ZeroCopy flags, exact-generation
+discard, future-generation plus duplicate/unknown ordering, and missing timing
+for this opt-in feedback path. The `FrameTrace` remains internal evidence
+rather than a separate wire protocol; physical output/driver and real-client/
+seat acceptance remain open, and `commit-timing-v1` remains out of scope.
 Tests: `n02b_p`, `n02b_q`, `n02b_r`, `n02b_s` (Floor), n36
 (nested), T78 (a callback-only client is answered 59.7 times a second on
 the 60 Hz screen).
