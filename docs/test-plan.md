@@ -497,7 +497,7 @@ text console.
 | T23 | Live's own renderer (`PaintRenderer`) draws a frame into a lent buffer | Presented once the GPU is done; the buffer holds its clear colour |
 | T40 | The pointer on the seat over a window (golden `seat-pointer`); a nested mount | The arrow with its tip at the pointer, light with a dark edge, above the window; none drawn in nested Live |
 | T41 | Super+Shift+Q on the seat; Alt+Shift+Q and Super+Shift+Q in nested Live | The seat asks Live to leave; nested Live does not |
-| T42 | Pacing: nothing to draw, no buffer, a present, its vblank, a pause | Draws only with a frame needed, a buffer and none on its way; the vblank or a pause lets the next go |
+| T42 | Presenter: nothing to draw, no buffer, a present, its vblank, a pause | Draws only with a frame needed, a buffer and none on its way; the vblank or a pause acknowledges the Presenter and lets the next go |
 | T43 | Seat keys: a letter, the same with Ctrl, held 600 ms and longer, a stall, a release, a pause | Text with the press but not with Ctrl; the first repeat at 600 ms, then every 40 ms, one after a stall; none after the release or the pause |
 | T44 | The bindings on the seat and in nested Live | Super on the seat with the launcher and Super+Shift+Q, no sample windows; Alt in nested Live with sample windows and no quit |
 | T45 | The automatic scale: 27-inch 1440p, 27-inch 4K, 24-inch 4K, 13-inch laptop, 15.6-inch 1080p, a 65-inch TV, no size, an aspect ratio | 1, 1.5, 1.75, 2, 1.25, 1, 1, 1 |

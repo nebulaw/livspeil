@@ -906,25 +906,30 @@ As built at `a3c695e`:
    per window; a newer one sends the waiting one back at once
    (`Store::set_frame`, `pictures/store.rs:269`), which answers its
    callbacks although it was never shown. Then `app.request_frame()`.
-3. **The session host draws only when four things hold**
-   (`Pacing::may_draw`, `session_host/mod.rs:538`): the UI wants a frame,
-   one of Live's screen buffers is free, no flip is in flight, no rest is
-   due. A draw runs the whole UI frame (`app.draw_frame`) before anything
-   else (`mod.rs:913`).
-4. **Direct scanout** (`scan_out_directly`, `mod.rs:985`):
-   `Pictures::scanout` (`pictures/mod.rs:608`) takes the window's newest
-   buffer and returns its frame to the Floor at once, before the flip;
-   the Floor answers the callbacks then (`frames.rs:538`). A frame without
-   a new buffer cannot be scanned out, so the host composes a whole frame
-   instead (`mod.rs:1021`).
+3. **The session host asks the Presenter for one decision**
+   (`livspeil_ui_compositor::Presenter`): the UI wants a frame, the output
+   epoch is ready, a writable buffer exists, no flip is in flight and no rest
+   is due. The same decision owns the compose-versus-scanout route and VRR
+   request. A draw runs the whole UI frame (`app.draw_frame`) before the
+   output adapter submits anything.
+4. **Direct scanout** (`scan_out_directly`): the host supplies the covering
+   surface, content kind, seat/debug policy and a read-only
+   `Pictures::scanout_eligible` result to `Presenter`. Only its scanout
+   decision lets `Pictures::scanout` take the window's newest buffer and
+   return its frame to the Floor at once, before the flip; the Floor answers
+   the callbacks then. A frame without a new buffer, or a failed transfer,
+   falls back to composition.
 5. **Composition** (`draw_damage`): the frame goes back once Live's GPU
    work is done; a window drawn with no frame waiting gets
    `ToFloor::Repainted` (`pictures/source.rs:382`), which answers the
    callbacks committed without content (`frames.rs:12`).
    (Slice 2 replaced the answers of steps 4 and 5 with the refresh,
    section 6.3, as built.)
-6. **The Floor flips.** `Shown` ends the flight (`Pacing`); `Free` lets
-   the replaced client buffer go back to its app (`pictures/mod.rs:694`).
+6. **The Floor flips.** `Shown` acknowledges the exact submission to
+   `Presenter` and completes its frame trace; `Free` lets the replaced client
+   buffer go back to its app (`pictures/mod.rs:694`) without releasing the
+   presenter's in-flight state. A current-screen `Refused` is the other
+   terminal acknowledgement; stale screen events are ignored.
 
 ### 6.2 What the review found
 
@@ -952,11 +957,13 @@ As built at `a3c695e`:
    (`Showing`, or shown again if the screen let go of it); a waiting
    frame that is not one buffer and a pointer without its plane still
    compose, which the presenter (slice 3) settles.
-4. **The decision is spread over seven places**, reached in turn on each
-   draw: the UI scheduler, `Pacing`, `covering_surface` with the hardware
-   pointer, the Debug mode's No scanout switch, `Pictures::scanout`'s
-   checks, `Refresh` (variable refresh) and `draw_damage`. Each was fixed
-   locally; A38's two slices are the latest.
+4. **The old decision was spread over seven places**, reached in turn on
+   each draw: the UI scheduler, `Pacing`, `covering_surface` with the
+   hardware pointer, the Debug mode's No scanout switch,
+   `Pictures::scanout`'s checks, `Refresh` (variable refresh) and
+   `draw_damage`. Stage 2 replaces those duplicated policy decisions with
+   one `Presenter`; the host remains responsible only for adapting facts and
+   performing ownership-safe output operations.
 5. **A window's content has no single state.** It is spread over
    `Store::frames`, `showing`, `ScreenHolds`, `refused`, `offered`,
    `sampled`, `sync_blocked`, `resend_pending`, the part caches (more than
@@ -1012,8 +1019,8 @@ one place.
    kinds, the variable refresh policy, the Debug mode's switches) and
    returns the refresh's plan: direct (one window's buffer), compose (the
    damage), or nothing; variable refresh on or off; which windows' frames
-   this refresh answers. `Pacing`, `Refresh`, the covering test and the
-   No scanout switch become its inputs and rules.
+   this refresh answers. `Pacing`, `Refresh`, the covering test and the No
+   scanout switch are its inputs and rules.
 4. **One state per window's content**, in one ledger: waiting, submitted,
    on screen, released, and held during a change of state (F6.1). The
    maps of finding 5 become its fields or go.
@@ -1045,11 +1052,11 @@ this plan.
 allocation. A covering app shown directly with a still UI costs no
 composition. A callback-only commit costs nothing beyond its answer.
 
-**As built (slice 2).** `ToFloor::Presented` is the refresh: every
+**As built (Stage 2/presenter).** `ToFloor::Presented` is the refresh: every
 window the frame shows (`Pictures::visible`, the scene's surface runs,
 once each) with its generation. The session host sends it at `Shown` for
 a flip (drawn or direct) and at once for a draw that flipped nothing
-(kept, or the screen already showing the window's buffer). `Pacing` keeps
+(kept, or the screen already showing the window's buffer). `Presenter` keeps
 both to one a refresh. The winit host sends it after each present
 (`SurfaceSource::presented`). The Floor's `refreshed` answers every
 callback of the window, filed with frames sent to Live or still on its
