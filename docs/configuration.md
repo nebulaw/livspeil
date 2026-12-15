@@ -149,9 +149,9 @@ speed = 1.2
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `profile` | string | `"snappy"` | The active profile. It must name a built-in or defined profile. |
-| `speed` | number, 0 to 100 | `1.0` | Spring `response` is divided by `speed`. `0` makes every change instant. |
-| `reduce_motion` | bool | `false` | Movement (position, scale) changes instantly. Appearance (color, opacity) uses the Calm spring and never overshoots. |
-| `[profiles.<name>]` | table | built-ins | `micro`, `standard`, `large`, each `{ response, damping }`. For a built-in name, a missing class keeps the built-in value. A custom profile must define all three. |
+| `speed` | number, 0 to 100 | `1.0` | The active style's time is divided by `speed`. `0` makes every change instant. |
+| `reduce_motion` | bool | `false` | Movement (position, scale) changes instantly. Appearance (color, opacity) uses the Calm style and never overshoots. |
+| `[profiles.<name>]` | table | built-ins | `micro`, `standard`, `large`, each an explicit spring `{ response, damping }` today. For a built-in name, a missing class keeps the built-in style. A custom profile must define all three. |
 | `[overrides.<scope>]` | table | none | `profile`, `speed` (multiplies the global speed) and `reduce_motion` (replaces the global value) for elements in that motion scope. |
 
 Spring parameters:
@@ -161,14 +161,18 @@ Spring parameters:
 - `damping` (ratio, above 0 and at most 10): `1` is critically damped, with
   no overshoot. Values below `1` bounce.
 
-The built-in profiles are:
+The built-in profiles are bounded timed curves:
 
 | Profile | micro | standard | large |
 |---|---|---|---|
-| snappy | 0.10 / 0.90 | 0.16 / 0.86 | 0.26 / 0.82 |
-| fluid | 0.14 / 0.80 | 0.22 / 0.78 | 0.34 / 0.76 |
-| calm | 0.18 / 1.0 | 0.28 / 1.0 | 0.42 / 1.0 |
+| snappy | 0.10 s | 0.16 s | 0.24 s |
+| fluid | 0.14 s | 0.22 s | 0.34 s |
+| calm | 0.18 s | 0.28 s | 0.42 s |
 | off | instant | instant | instant |
+
+All three use the bounded `cubic-bezier(0.2, 0.8, 0.2, 1)` shape. The
+`response`/`damping` syntax remains for an explicit custom spring style, so a
+person can choose spring motion without changing Livspeil's own defaults.
 
 Scopes in use:
 
@@ -181,12 +185,13 @@ A scope without an override uses the global values; `[overrides.windows]`
 does not change the workspace switch. Live Mode uses the `large` class in
 both. Changes made by a key, a button or a menu settle without overshoot
 whatever the damping; only a window let go after a pointer drag keeps the
-profile's damping. A window closes on a spring 0.85 times the response of
-the one it opens on. Under Reduce Motion windows are placed at once, and
+profile's damping. A window closes on a motion 0.85 times the duration or
+response of the one it opens on. Under Reduce Motion windows are placed at once, and
 opening, closing and sending a window fade.
 
-Springs are solved in closed form, so frame rate does not change the motion.
-When a spring gets a new target, it keeps its current value and velocity.
+Styles are evaluated as pure functions of time, so frame rate does not change
+the motion. When a running style gets a new target, it keeps its current value
+and velocity; explicit springs are solved in closed form.
 At most two `large` animations run at once. A third one finishes the oldest.
 Tween transitions also follow `speed` and Reduce Motion. A tween given a new
 target while it moves keeps its value and speed and eases into the new one.
