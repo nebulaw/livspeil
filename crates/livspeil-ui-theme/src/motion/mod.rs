@@ -5,16 +5,17 @@
 //! runs them ([`Motion`]) and `motion.toml`.
 //!
 //! ```toml
-//! profile = "snappy"          # snappy | fluid | calm | off (or a custom profile)
+//! profile = "snappy"          # snappy | fluid | calm | off
 //! speed = 1.0                 # global multiplier; 0 = instant
 //! reduce_motion = false       # replaces movement with fades
 //!
-//! # Custom profile entries may keep the spring style. Built-in profiles use
-//! # bounded timed curves; this syntax remains supported for explicit springs.
-//! [profiles.snappy]
-//! micro    = { response = 0.10, damping = 0.90 }
-//! standard = { response = 0.16, damping = 0.86 }
-//! large    = { response = 0.26, damping = 0.82 }
+//! # Built-in profiles use bounded timed curves. To opt into an explicit
+//! # spring profile, uncomment and rename the following example:
+//! # profile = "springy"
+//! # [profiles.springy]
+//! # micro    = { response = 0.10, damping = 0.90 }
+//! # standard = { response = 0.16, damping = 0.86 }
+//! # large    = { response = 0.26, damping = 0.82 }
 //!
 //! [overrides.windows]
 //! speed = 1.2
