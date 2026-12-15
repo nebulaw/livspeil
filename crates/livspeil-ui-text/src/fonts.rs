@@ -15,10 +15,20 @@ use parley::{FontContext, LayoutContext};
 use crate::error::TextError;
 use crate::style::ColorRole;
 
-/// Family name of the vendored Inter variable font (its name table says
-/// "Inter Variable", which also keeps it apart from a system-installed
-/// static "Inter").
-pub const UI_FAMILY: &str = "Inter Variable";
+/// The UI and body face: Cal Sans UI (D99), by the name in its file.
+pub const UI_FAMILY: &str = "Cal Sans Text UI";
+/// The face for headings and display, with an optical size axis.
+pub const HEADING_FAMILY: &str = "Cal Sans";
+/// The default monospace face.
+pub const MONO_FAMILY: &str = "Geist Mono";
+/// The serif face. Not compiled in: it is used where it is installed.
+pub const SERIF_FAMILY: &str = "Fraunces";
+/// The handwriting face. Not compiled in: it is used where it is installed.
+pub const HANDWRITING_FAMILY: &str = "Caveat";
+/// Draws what the D99 faces lack: Cyrillic, Greek and the key symbols. Its
+/// name table says "Inter Variable", which also keeps it apart from a
+/// system-installed static "Inter".
+pub(crate) const FALLBACK_FAMILY: &str = "Inter Variable";
 
 /// A bundled font file.
 #[cfg(feature = "bundled-fonts")]
@@ -28,30 +38,41 @@ struct Bundled {
 }
 
 #[cfg(feature = "bundled-fonts")]
+macro_rules! bundled {
+    ($dir:literal, $file:literal) => {
+        Bundled {
+            label: $file,
+            data: include_bytes!(concat!("../../../assets/fonts/", $dir, "/", $file)),
+        }
+    };
+}
+
+/// The faces compiled in (D99): the UI's defaults and what they fall back to.
+#[cfg(feature = "bundled-fonts")]
 const BUNDLED: &[Bundled] = &[
-    Bundled {
-        label: "InterVariable.ttf",
-        data: include_bytes!("../../../assets/fonts/inter/InterVariable.ttf"),
-    },
-    Bundled {
-        label: "InterVariable-Italic.ttf",
-        data: include_bytes!("../../../assets/fonts/inter/InterVariable-Italic.ttf"),
-    },
-    Bundled {
-        label: "NotoSansGeorgian-Variable.ttf",
-        data: include_bytes!(
-            "../../../assets/fonts/noto-sans-georgian/NotoSansGeorgian-Variable.ttf"
-        ),
-    },
-    Bundled {
-        label: "NotoSansArabic-Variable.ttf",
-        data: include_bytes!("../../../assets/fonts/noto-sans-arabic/NotoSansArabic-Variable.ttf"),
-    },
+    bundled!("cal-sans-ui", "CalSansTextUIVF.ttf"),
+    bundled!("cal-sans", "CalSansVF.ttf"),
+    bundled!("geist-mono", "GeistMono[wght].ttf"),
+    bundled!("geist-mono", "GeistMono-Italic[wght].ttf"),
+    bundled!("inter", "InterVariable.ttf"),
+    bundled!("inter", "InterVariable-Italic.ttf"),
+    bundled!("noto-sans-georgian", "NotoSansGeorgian-Variable.ttf"),
+    bundled!("noto-sans-arabic", "NotoSansArabic-Variable.ttf"),
+];
+
+/// The families put first in each generic family, where present.
+const GENERIC_DEFAULTS: &[(GenericFamily, &[&str])] = &[
+    (GenericFamily::SansSerif, &[UI_FAMILY, FALLBACK_FAMILY]),
+    (GenericFamily::Monospace, &[MONO_FAMILY, FALLBACK_FAMILY]),
+    (GenericFamily::Serif, &[SERIF_FAMILY]),
+    (GenericFamily::Cursive, &[HANDWRITING_FAMILY]),
 ];
 
 /// Script fallbacks that bundled fonts provide, tried before any system
 /// fallback: (ISO 15924 script, family name).
 const SCRIPT_FALLBACKS: &[([u8; 4], &str)] = &[
+    (*b"Cyrl", FALLBACK_FAMILY),
+    (*b"Grek", FALLBACK_FAMILY),
     (*b"Geor", "Noto Sans Georgian"),
     (*b"Arab", "Noto Sans Arabic"),
 ];
@@ -92,8 +113,7 @@ impl FontSystem {
     }
 
     /// Bundled fonts plus system fonts (for fallback: CJK, emoji, other
-    /// scripts). Inter and the bundled Georgian/Arabic faces take
-    /// precedence over system faces.
+    /// scripts). The bundled faces take precedence over system faces.
     #[cfg(feature = "bundled-fonts")]
     #[must_use]
     pub fn new() -> Self {
@@ -115,9 +135,10 @@ impl FontSystem {
     #[cfg(feature = "bundled-fonts")]
     fn register_bundled(&mut self) {
         for font in BUNDLED {
+            // The blob borrows the program's own bytes: no heap copy.
             // Bundled data is known-good; an empty result cannot happen for
             // these files (checked by tests), so ignoring it is fine.
-            let _ = self.register_font_data(font.data.to_vec(), font.label);
+            let _ = self.register(Blob::new(Arc::new(font.data)), font.label);
         }
     }
 
@@ -133,10 +154,11 @@ impl FontSystem {
     /// # Errors
     /// [`TextError::NoFontsInData`] when no face could be parsed.
     pub fn register_font_data(&mut self, data: Vec<u8>, label: &str) -> Result<usize, TextError> {
-        let added = self
-            .fonts
-            .collection
-            .register_fonts(Blob::new(Arc::new(data)), None);
+        self.register(Blob::new(Arc::new(data)), label)
+    }
+
+    fn register(&mut self, data: Blob<u8>, label: &str) -> Result<usize, TextError> {
+        let added = self.fonts.collection.register_fonts(data, None);
         let faces = added.iter().map(|(_, fonts)| fonts.len()).sum();
         if faces == 0 {
             return Err(TextError::NoFontsInData {
@@ -178,20 +200,23 @@ impl FontSystem {
         self.fonts.collection.family_id(name)
     }
 
-    /// Put registered faces first in the generic sans-serif list and in the
-    /// script fallback lists they cover, keeping system entries after them.
+    /// Put the D99 faces first in the generic families and in the script
+    /// fallback lists they cover, keeping system entries after them.
     fn refresh_fallbacks(&mut self) {
-        if let Some(ui) = self.family(UI_FAMILY) {
-            let mut list = vec![ui];
-            list.extend(
-                self.fonts
-                    .collection
-                    .generic_families(GenericFamily::SansSerif)
-                    .filter(|id| *id != ui),
-            );
+        for (generic, names) in GENERIC_DEFAULTS {
+            let first: Vec<FamilyId> = names.iter().filter_map(|n| self.family(n)).collect();
+            if first.is_empty() {
+                continue;
+            }
+            let rest: Vec<FamilyId> = self
+                .fonts
+                .collection
+                .generic_families(*generic)
+                .filter(|id| !first.contains(id))
+                .collect();
             self.fonts
                 .collection
-                .set_generic_families(GenericFamily::SansSerif, list.into_iter());
+                .set_generic_families(*generic, first.into_iter().chain(rest));
         }
         for (script, name) in SCRIPT_FALLBACKS {
             let Some(id) = self.family(name) else {

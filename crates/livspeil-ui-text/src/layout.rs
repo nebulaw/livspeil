@@ -199,14 +199,18 @@ impl fmt::Debug for GlyphRun {
 }
 
 impl GlyphRun {
-    /// The face's family name (from its name table).
+    /// The face's family name, as the collection knows it: the typographic
+    /// family of the name table, else the legacy one (a variable face's
+    /// legacy name can carry a weight, "Fraunces Black").
     #[must_use]
     pub fn font_family(&self) -> String {
         skrifa::FontRef::from_index(self.font.data.as_ref(), self.font.index)
             .ok()
             .and_then(|f| {
-                f.localized_strings(skrifa::string::StringId::FAMILY_NAME)
-                    .english_or_first()
+                use skrifa::string::StringId;
+                [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME]
+                    .into_iter()
+                    .find_map(|id| f.localized_strings(id).english_or_first())
                     .map(|s| s.to_string())
             })
             .unwrap_or_default()
@@ -302,6 +306,7 @@ impl TextLayout {
     ) -> Self {
         let mut b = fs.layout.ranged_builder(&mut fs.fonts, text, 1.0, true);
         style.push_defaults(&mut b);
+        style.push_script_faces(&mut b, text);
         for span in spans {
             let range = span.range.start.min(text.len())..span.range.end.min(text.len());
             if !range.is_empty() {

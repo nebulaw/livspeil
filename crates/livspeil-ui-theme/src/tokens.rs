@@ -64,38 +64,14 @@ pub struct Radii {
     pub window: f32,
 }
 
-/// Type scale (Inter).
+/// Type scale. Letter spacing is the face's own: Cal Sans cuts it per size
+/// (D99).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypeScale {
     /// 11, 12, 13, 15, 17, 22, 28.
     pub sizes: [f32; 7],
     /// 400, 500, 600.
     pub weights: [u16; 3],
-    /// Letter spacing of each size, in em (Inter's dynamic metrics, see
-    /// [`inter_tracking_em`]).
-    pub tracking: [f32; 7],
-}
-
-impl TypeScale {
-    /// The letter spacing for text of `size` px, in em: the step's value
-    /// when `size` is one of [`TypeScale::sizes`], else Inter's dynamic
-    /// metrics.
-    #[must_use]
-    pub fn tracking_for(&self, size: f32) -> f32 {
-        self.sizes
-            .iter()
-            .position(|s| (s - size).abs() < 1e-3)
-            .map_or_else(|| inter_tracking_em(size), |i| self.tracking[i])
-    }
-}
-
-/// Inter's dynamic metrics: the letter spacing for text of `size_px`, in
-/// em, `-0.0223 + 0.185 * e^(-0.1745 * size_px)`. Small text opens up a
-/// little, large text tightens (about +0.005 em at 11 px, 0 at 12 px,
-/// -0.021 em at 28 px).
-#[must_use]
-pub fn inter_tracking_em(size_px: f32) -> f32 {
-    -0.0223 + 0.185 * (-0.1745 * size_px).exp()
 }
 
 /// Metrics that depend on [`Density`].
@@ -381,7 +357,6 @@ impl Default for Tokens {
             type_scale: TypeScale {
                 sizes: [11.0, 12.0, 13.0, 15.0, 17.0, 22.0, 28.0],
                 weights: [400, 500, 600],
-                tracking: [11.0, 12.0, 13.0, 15.0, 17.0, 22.0, 28.0].map(inter_tracking_em),
             },
             simple: DensityMetrics {
                 body: 13.0,

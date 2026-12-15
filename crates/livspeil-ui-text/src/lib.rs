@@ -3,7 +3,8 @@
 
 //! Livspeil UI text stack (UI spec §4), built on [Parley].
 //!
-//! - [`FontSystem`]: font collection (vendored Inter + Georgian/Arabic
+//! - [`FontSystem`]: font collection (the D99 defaults Cal Sans UI, Cal
+//!   Sans and Geist Mono, with Inter, Noto Georgian and Noto Arabic as
 //!   fallbacks, optionally system fonts) and layout scratch space. Use
 //!   [`FontSystem::test`] for deterministic output: only bundled fonts.
 //! - [`TextStyle`] and [`StyleSpan`]: what text looks like.
@@ -36,7 +37,9 @@ mod truncate;
 pub use atlas::{AtlasEntry, AtlasKey, AtlasRect, DirtyRect, GlyphAtlas};
 pub use editor::{Direction, EditKind, EditOp, Editor, Preedit, Selection};
 pub use error::TextError;
-pub use fonts::{FontSystem, UI_FAMILY};
+pub use fonts::{
+    FontSystem, HANDWRITING_FAMILY, HEADING_FAMILY, MONO_FAMILY, SERIF_FAMILY, UI_FAMILY,
+};
 pub use layout::{
     Affinity, Alignment, GlyphQuad, GlyphRun, LayoutOptions, LineInfo, PositionedGlyph, Rect,
     TextCursor, TextLayout,

@@ -19,7 +19,7 @@ use crate::app::EventCx;
 use crate::entity::{AnyView, Render, View};
 use crate::input::{ClickEvent, DragEvent, ImeEvent, KeyEvent, PointerEvent};
 use crate::layer::Layer;
-use crate::text_measure::{FontFeature, FontSpec};
+use crate::text_measure::{Face, FontFeature, FontSpec};
 
 /// Cheaply clonable string.
 pub type SharedString = Rc<str>;
@@ -234,29 +234,29 @@ impl fmt::Debug for Handlers {
 }
 
 /// The content and font of a text element; unset attributes come from
-/// the theme (body size, regular weight, primary text color).
+/// the theme (body face and size, regular weight, primary text color).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextSpec {
     pub(crate) text: SharedString,
+    pub(crate) face: Face,
     pub(crate) size: Option<f32>,
     pub(crate) weight: Option<f32>,
     pub(crate) features: Vec<FontFeature>,
     pub(crate) color: Option<Color>,
-    pub(crate) tracking: Option<f32>,
+    pub(crate) tracking: f32,
     pub(crate) truncate: bool,
 }
 
 impl TextSpec {
-    /// The resolved font; unset tracking comes from the theme's type scale.
+    /// The resolved font.
     pub(crate) fn font(&self, theme: &livspeil_ui_theme::Theme) -> FontSpec {
         let size = self.size.unwrap_or_else(|| theme.metrics().body);
         FontSpec {
+            face: self.face,
             size,
             weight: self.weight.unwrap_or(FontSpec::REGULAR),
             features: self.features.clone(),
-            tracking: self
-                .tracking
-                .unwrap_or_else(|| theme.tokens.type_scale.tracking_for(size)),
+            tracking: self.tracking,
         }
     }
 }
@@ -311,11 +311,12 @@ pub fn div() -> Element {
 pub fn text(text: impl Into<SharedString>) -> Element {
     Element::new(ElementKind::Text(TextSpec {
         text: text.into(),
+        face: Face::Body,
         size: None,
         weight: None,
         features: Vec::new(),
         color: None,
-        tracking: None,
+        tracking: 0.0,
         truncate: false,
     }))
 }
@@ -714,13 +715,20 @@ impl Element {
         self
     }
 
-    /// Letter spacing in em (text elements). Unset, it follows the
-    /// theme's type scale (Inter's dynamic metrics:
-    /// [`TypeScale::tracking_for`](livspeil_ui_theme::TypeScale::tracking_for)).
+    /// Draw in the face for headings and display (text elements).
+    #[must_use]
+    pub fn heading(mut self) -> Self {
+        if let ElementKind::Text(t) = &mut self.kind {
+            t.face = Face::Heading;
+        }
+        self
+    }
+
+    /// Extra letter spacing in em (text elements; unset, the face's own).
     #[must_use]
     pub fn tracking(mut self, em: f32) -> Self {
         if let ElementKind::Text(t) = &mut self.kind {
-            t.tracking = Some(em);
+            t.tracking = em;
         }
         self
     }

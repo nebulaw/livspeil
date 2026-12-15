@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Glyph rasterization and atlas: determinism, caching, dirty rects,
-//! errors, and a PNG preview (`target/text-preview.png`).
+//! errors, and a PNG preview in the system temporary directory.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -371,11 +371,9 @@ fn preview_png() {
         }
     }
 
-    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/text-preview.png");
-    let out: PathBuf = out;
-    if let Some(dir) = out.parent() {
-        std::fs::create_dir_all(dir).expect("target dir");
-    }
+    let out: PathBuf =
+        std::env::temp_dir().join(format!("livspeil-text-preview-{}.png", std::process::id()));
     canvas.write_png(&out);
     assert!(out.exists());
+    std::fs::remove_file(out).expect("remove preview");
 }

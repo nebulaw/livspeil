@@ -1,18 +1,18 @@
-layout width=81.25 height=28 lines=1 rtl=true
-line 0 text=0..20 "مرحبا Livspeil!" top=0 height=28 baseline=18 x=218.75 width=81.25
-  run text=19..20 rtl font="Inter Variable" size=13 coords=[] color=TextPrimary
-    g1427 x=218.75 y=18 adv=3.734375
-  run text=11..19 ltr font="Inter Variable" size=13 coords=[] color=TextPrimary
-    g281 x=222.484375 y=18 adv=7.34375
-    g689 x=229.84375 y=18 adv=3.15625
-    g980 x=232.984375 y=18 adv=7.3125
-    g871 x=240.296875 y=18 adv=6.859375
-    g843 x=247.15625 y=18 adv=7.953125
-    g614 x=255.109375 y=18 adv=7.578125
-    g689 x=262.6875 y=18 adv=3.15625
-    g736 x=265.84375 y=18 adv=3.15625
-  run text=10..11 rtl font="Inter Variable" size=13 coords=[] color=TextPrimary
-    g1777 x=268.984375 y=18 adv=3.65625
+layout width=80.40625 height=28 lines=1 rtl=true
+line 0 text=0..20 "مرحبا Livspeil!" top=0 height=28 baseline=18 x=219.59375 width=80.40625
+  run text=19..20 rtl font="Cal Sans Text UI" size=13 coords=[] color=TextPrimary
+    g1218 x=219.59375 y=18 adv=3.484375
+  run text=11..19 ltr font="Cal Sans Text UI" size=13 coords=[] color=TextPrimary
+    g89 x=223.078125 y=18 adv=7.140625
+    g350 x=230.21875 y=18 adv=3.34375
+    g466 x=233.5625 y=18 adv=6.8125
+    g427 x=240.375 y=18 adv=6.53125
+    g417 x=246.90625 y=18 adv=8.5
+    g318 x=255.40625 y=18 adv=7.765625
+    g350 x=263.171875 y=18 adv=3.34375
+    g372 x=266.515625 y=18 adv=3.34375
+  run text=10..11 rtl font="Cal Sans Text UI" size=13 coords=[] color=TextPrimary
+    g1195 x=269.859375 y=18 adv=2.78125
   run text=0..10 rtl font="Noto Sans Arabic" size=13 coords=[] color=TextPrimary
     g9 x=272.640625 y=18 adv=3.78125
     g314 x=277.65625 y=18.03125 adv=0

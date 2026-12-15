@@ -120,28 +120,20 @@ pub(crate) fn selection(theme: &Theme, focused: bool) -> Color {
     }
 }
 
-/// The UI font at `size` and `weight` with the theme's tracking for that
-/// size: what a text element of that size draws with.
-pub(crate) fn ui_text_style(theme: &Theme, size: f32, weight: f32) -> livspeil_ui_text::TextStyle {
-    livspeil_ui_text::TextStyle::sized(size)
-        .with_weight(weight)
-        .with_tracking(theme.tokens.type_scale.tracking_for(size))
+/// The UI font at `size` and `weight`: what a text element of that size
+/// draws with.
+pub(crate) fn ui_text_style(size: f32, weight: f32) -> livspeil_ui_text::TextStyle {
+    livspeil_ui_text::TextStyle::sized(size).with_weight(weight)
 }
 
 /// Width and height of `s` set in the UI font at `size` and `weight`.
-pub(crate) fn measure_text(
-    env: &crate::Env,
-    theme: &Theme,
-    s: &str,
-    size: f32,
-    weight: f32,
-) -> (f32, f32) {
+pub(crate) fn measure_text(env: &crate::Env, s: &str, size: f32, weight: f32) -> (f32, f32) {
     use livspeil_ui_text::{LayoutOptions, TextLayout};
     let mut fonts = env.fonts();
     let l = TextLayout::new(
         &mut fonts,
         s,
-        &ui_text_style(theme, size, weight),
+        &ui_text_style(size, weight),
         LayoutOptions::default(),
     );
     (l.width().ceil(), l.height().ceil())
@@ -150,7 +142,6 @@ pub(crate) fn measure_text(
 /// Height of `s` set in the UI font, wrapped at `width`.
 pub(crate) fn measure_wrapped(
     env: &crate::Env,
-    theme: &Theme,
     s: &str,
     size: f32,
     weight: f32,
@@ -161,7 +152,7 @@ pub(crate) fn measure_wrapped(
     let l = TextLayout::new(
         &mut fonts,
         s,
-        &ui_text_style(theme, size, weight),
+        &ui_text_style(size, weight),
         LayoutOptions::wrap(width),
     );
     l.height().ceil()

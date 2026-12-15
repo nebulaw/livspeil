@@ -1,34 +1,34 @@
-layout width=183.328125 height=19 lines=1 rtl=false
-line 0 text=0..26 "Regular Bold Italic Accent" top=0 height=19 baseline=15 x=0 width=183.328125
-  run text=0..8 ltr font="Inter Variable" size=15 coords=[] color=TextPrimary
-    g384 x=0 y=15 adv=9.4375
-    g614 x=9.4375 y=15 adv=8.75
-    g658 x=18.171875 y=15 adv=9.203125
-    g915 x=27.375 y=15 adv=8.875
-    g736 x=36.25 y=15 adv=3.640625
-    g507 x=39.875 y=15 adv=8.421875
-    g852 x=48.296875 y=15 adv=5.640625
-    g1777 x=53.953125 y=15 adv=4.21875
-  run text=8..12 ltr font="Inter Variable" size=15 coords=[0, 8848] color=TextPrimary
-    g65 x=58.171875 y=15 adv=9.921875
-    g790 x=68.09375 y=15 adv=9.203125
-    g736 x=77.296875 y=15 adv=4.0625
-    g597 x=81.359375 y=15 adv=9.453125
-  run text=12..13 ltr font="Inter Variable" size=15 coords=[] color=TextPrimary
-    g1777 x=90.8125 y=15 adv=4.21875
-  run text=13..19 ltr font="Inter Variable" italic size=15 coords=[] color=TextPrimary
-    g197 x=95.03125 y=15 adv=4.25
-    g858 x=99.28125 y=15 adv=4.78125
-    g507 x=104.0625 y=15 adv=9.203125
-    g705 x=113.265625 y=15 adv=3.640625
-    g658 x=116.890625 y=15 adv=3.640625
-    g555 x=120.53125 y=15 adv=8.578125
-  run text=19..20 ltr font="Inter Variable" size=15 coords=[] color=TextPrimary
-    g1777 x=129.109375 y=15 adv=4.21875
-  run text=20..26 ltr font="Inter Variable" size=15 coords=[] color=Accent underline
-    g2 x=133.328125 y=15 adv=10.34375
-    g586 x=143.671875 y=15 adv=8.5625
-    g586 x=152.25 y=15 adv=8.5625
-    g614 x=160.8125 y=15 adv=8.75
-    g773 x=169.5625 y=15 adv=8.859375
-    g889 x=178.421875 y=15 adv=4.90625
+layout width=185.46875 height=18 lines=1 rtl=false
+line 0 text=0..26 "Regular Bold Italic Accent" top=0 height=18 baseline=14 x=0 width=185.46875
+  run text=0..8 ltr font="Cal Sans Text UI" size=15 coords=[] color=TextPrimary
+    g137 x=0 y=14 adv=9.09375
+    g318 x=9.09375 y=14 adv=8.875
+    g338 x=17.984375 y=14 adv=10.109375
+    g442 x=28.078125 y=14 adv=8.96875
+    g372 x=37.046875 y=14 adv=3.859375
+    g281 x=40.90625 y=14 adv=8.5625
+    g420 x=49.46875 y=14 adv=5.6875
+    g1195 x=55.15625 y=14 adv=3.21875
+  run text=8..12 ltr font="Cal Sans Text UI" size=15 coords=[0, 16384, 0, 0, 0] color=TextPrimary
+    g26 x=58.375 y=14 adv=9.90625
+    g393 x=68.28125 y=14 adv=9.796875
+    g372 x=78.078125 y=14 adv=4.546875
+    g313 x=82.640625 y=14 adv=10.46875
+  run text=12..13 ltr font="Cal Sans Text UI" size=15 coords=[] color=TextPrimary
+    g1195 x=93.09375 y=14 adv=3.21875
+  run text=13..19 ltr font="Cal Sans Text UI" italic size=15 coords=[0, 0, 0, 0, 16384] color=TextPrimary
+    g70 x=96.3125 y=14 adv=4.09375
+    g435 x=100.40625 y=14 adv=6.1875
+    g281 x=106.59375 y=14 adv=8.5625
+    g372 x=115.15625 y=14 adv=3.875
+    g350 x=119.03125 y=14 adv=3.859375
+    g307 x=122.890625 y=14 adv=8.578125
+  run text=19..20 ltr font="Cal Sans Text UI" size=15 coords=[] color=TextPrimary
+    g1195 x=131.46875 y=14 adv=3.21875
+  run text=20..26 ltr font="Cal Sans Text UI" size=15 coords=[] color=Accent underline
+    g1 x=134.6875 y=14 adv=10.5625
+    g307 x=145.25 y=14 adv=8.171875
+    g307 x=153.421875 y=14 adv=8.171875
+    g318 x=161.609375 y=14 adv=8.953125
+    g384 x=170.5625 y=14 adv=8.71875
+    g435 x=179.28125 y=14 adv=6.1875

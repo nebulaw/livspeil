@@ -9,6 +9,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::fonts::{FONTS_DIR, Fonts, copy_families};
 use crate::manifest::{Manifest, is_valid_id};
 use crate::{ReleaseError, io, read_limited};
 
@@ -106,7 +107,7 @@ pub enum LinkState {
     IntoStore(PathBuf),
 }
 
-/// What [`Store::install`] did with the command link.
+/// What [`Store::install`] did with a link (the command's, or the fonts').
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkOutcome {
     /// It made it.
@@ -127,6 +128,8 @@ pub struct Install {
     /// Where to make the command link if nothing is there
     /// ([`command_link`]); `None` for no link.
     pub command_link: Option<PathBuf>,
+    /// The type families, copied into `share/fonts/`.
+    pub fonts: Option<Fonts>,
 }
 
 /// What [`Store::install`] did.
@@ -138,6 +141,8 @@ pub struct Installed {
     pub made_current: bool,
     /// The command link.
     pub link: LinkOutcome,
+    /// The font link.
+    pub font_link: LinkOutcome,
 }
 
 /// The installed releases: a folder ([`crate`] shows its layout).
@@ -582,8 +587,7 @@ impl Store {
     fn needs_publication_recovery(
         &self,
         id: &str,
-        link_state: Option<&LinkState>,
-        has_command: bool,
+        link_missing: bool,
     ) -> Result<bool, ReleaseError> {
         if self.newest().is_none_or(|release| release.id() != id) {
             return Ok(false);
@@ -594,7 +598,7 @@ impl Store {
         if self.current().is_none() {
             return Ok(true);
         }
-        Ok(has_command && matches!(link_state, Some(LinkState::Missing)))
+        Ok(link_missing)
     }
 
     /// Whether the durable newest hint names `id` exactly. The release
@@ -652,17 +656,18 @@ impl Store {
         }
     }
 
-    /// Install a release: its programs into `bin/` and its manifest, in a
-    /// hidden folder of the store renamed to the id at the end, so a
+    /// Install a release: its programs into `bin/`, its fonts into
+    /// `share/fonts/` and its manifest, in a hidden folder of the store renamed to the id at the end, so a
     /// release is whole or absent. Then `newest` is rewritten. The first
     /// release (none current) becomes current; later ones do not. The
-    /// command link is made if nothing is at its place.
+    /// command and font links are made if nothing is at their places.
     ///
     /// An exact release left by an interrupted publication is resumed when it
     /// is still the newest release and one of its publication records is
     /// incomplete. A normally completed duplicate remains refused. Nothing
-    /// is written when the id is taken, a program is missing or the command
-    /// link's place holds something that is not a link into the store.
+    /// is written when the id is taken, a program or the font folder is
+    /// missing or a link's place holds something that is not a link into the
+    /// store.
     ///
     /// # Errors
     ///
@@ -683,16 +688,20 @@ impl Store {
                 return Err(ReleaseError::MissingBinary(bin.clone()));
             }
         }
+        if let Some(fonts) = &plan.fonts
+            && !fonts.families.is_dir()
+        {
+            return Err(ReleaseError::MissingFonts(fonts.families.clone()));
+        }
         let _lock = self.lock()?;
         self.recover_rollback_unlocked()?;
         // Resolve the command-link slot while holding the same lock as the
         // release publication. Sampling it before the lock lets concurrent
         // installs both observe `Missing`; the loser would then publish a
         // release and fail afterwards when creating the link.
-        let link_state = match &plan.command_link {
-            Some(link) => Some(self.link_state(link)?),
-            None => None,
-        };
+        let link_state = self.slot(plan.command_link.as_deref())?;
+        let font_link = plan.fonts.as_ref().and_then(|f| f.link.as_deref());
+        let font_state = self.slot(font_link)?;
         let releases = self.releases_dir();
         fs::create_dir_all(&releases).map_err(io(&releases))?;
         self.clean_stale_installs(&releases)?;
@@ -702,13 +711,15 @@ impl Store {
             .binaries
             .iter()
             .any(|b| b.file_name().is_some_and(|n| n == COMMAND));
+        let link_missing = (has_command && matches!(link_state, Some(LinkState::Missing)))
+            || matches!(font_state, Some(LinkState::Missing));
         let dir = releases.join(&id);
         let release = if fs::symlink_metadata(&dir).is_ok() {
             let Some(existing) = self.release(&id) else {
                 return Err(ReleaseError::Exists(id));
             };
             if existing.manifest != plan.manifest
-                || !self.needs_publication_recovery(&id, link_state.as_ref(), has_command)?
+                || !self.needs_publication_recovery(&id, link_missing)?
             {
                 return Err(ReleaseError::Exists(id));
             }
@@ -747,23 +758,44 @@ impl Store {
         if made_current {
             self.set_current(&id)?;
         }
-        let link = match (plan.command_link, link_state) {
-            (Some(link), Some(LinkState::Missing)) if has_command => {
-                if let Some(parent) = link.parent() {
-                    fs::create_dir_all(parent).map_err(io(parent))?;
-                }
-                let target = self.root.join(CURRENT_LINK).join("bin").join(COMMAND);
-                symlink(&target, &link).map_err(io(&link))?;
-                LinkOutcome::Made(link)
-            }
-            (Some(link), Some(LinkState::IntoStore(_))) => LinkOutcome::Kept(link),
-            _ => LinkOutcome::NotMade,
-        };
+        let link = self.make_link(
+            plan.command_link.as_deref().zip(link_state),
+            has_command,
+            &Path::new("bin").join(COMMAND),
+        )?;
+        let font_link = self.make_link(font_link.zip(font_state), true, Path::new(FONTS_DIR))?;
         Ok(Installed {
             release,
             made_current,
             link,
+            font_link,
         })
+    }
+
+    /// What is at a link's place, when a link was asked for.
+    fn slot(&self, link: Option<&Path>) -> Result<Option<LinkState>, ReleaseError> {
+        link.map(|link| self.link_state(link)).transpose()
+    }
+
+    /// Make the link at the slot, to `current/<to>`, if it is `wanted` and
+    /// nothing is there.
+    fn make_link(
+        &self,
+        slot: Option<(&Path, LinkState)>,
+        wanted: bool,
+        to: &Path,
+    ) -> Result<LinkOutcome, ReleaseError> {
+        match slot {
+            Some((link, LinkState::Missing)) if wanted => {
+                if let Some(parent) = link.parent() {
+                    fs::create_dir_all(parent).map_err(io(parent))?;
+                }
+                symlink(&self.root.join(CURRENT_LINK).join(to), link).map_err(io(link))?;
+                Ok(LinkOutcome::Made(link.to_owned()))
+            }
+            Some((link, LinkState::IntoStore(_))) => Ok(LinkOutcome::Kept(link.to_owned())),
+            _ => Ok(LinkOutcome::NotMade),
+        }
     }
 
     /// Write the release into `tmp`.
@@ -780,6 +812,9 @@ impl Store {
             fs::File::open(&dest)
                 .and_then(|file| file.sync_all())
                 .map_err(io(&dest))?;
+        }
+        if let Some(fonts) = &plan.fonts {
+            copy_families(&fonts.families, tmp)?;
         }
         let manifest = tmp.join(MANIFEST_FILE);
         fs::write(&manifest, plan.manifest.to_toml()).map_err(io(&manifest))?;
@@ -1122,6 +1157,7 @@ mod tests {
                 },
                 binaries: self.bins.clone(),
                 command_link: Some(self.link()),
+                fonts: None,
             })
         }
     }
@@ -1231,6 +1267,7 @@ mod tests {
             manifest: f.store.release(id).unwrap().manifest,
             binaries: f.bins.clone(),
             command_link: None,
+            fonts: None,
         });
         assert!(matches!(again, Err(ReleaseError::Exists(_))), "{again:?}");
         assert_eq!(f.store.free_id(id), format!("{id}-2"));
@@ -1249,6 +1286,7 @@ mod tests {
             },
             binaries: bins,
             command_link: None,
+            fonts: None,
         });
         assert!(matches!(missing, Err(ReleaseError::MissingBinary(_))));
         assert_eq!(f.store.releases().len(), before);
@@ -1295,6 +1333,7 @@ mod tests {
             },
             binaries: f.bins.clone(),
             command_link: None,
+            fonts: None,
         });
         assert!(matches!(result, Err(ReleaseError::Manifest { .. })));
         assert!(f.store.release(id).is_none());
@@ -1328,6 +1367,7 @@ mod tests {
             },
             binaries: f.bins.clone(),
             command_link: None,
+            fonts: None,
         });
         assert!(installed.is_ok(), "{installed:?}");
         assert!(!stale.exists(), "dead staging was not reclaimed");
@@ -1347,6 +1387,7 @@ mod tests {
             manifest: installed.release.manifest,
             binaries: f.bins.clone(),
             command_link: Some(f.link()),
+            fonts: None,
         });
         let resumed = resumed.expect("interrupted publication should resume");
         assert_eq!(resumed.release.id(), id);
@@ -1370,6 +1411,7 @@ mod tests {
             manifest: newest.manifest.clone(),
             binaries: f.bins.clone(),
             command_link: Some(f.link()),
+            fonts: None,
         });
         assert!(
             resumed.is_ok(),
@@ -1399,6 +1441,7 @@ mod tests {
             },
             binaries: f.bins.clone(),
             command_link: Some(link.clone()),
+            fonts: None,
         };
         let failed = f.store.install(plan.clone());
         assert!(failed.is_err(), "link publication unexpectedly succeeded");
@@ -1436,6 +1479,7 @@ mod tests {
             },
             binaries: f.bins.clone(),
             command_link: None,
+            fonts: None,
         };
         let a_store = f.store.clone();
         let b_store = f.store.clone();
@@ -1522,6 +1566,7 @@ mod tests {
             },
             binaries: publishing.bins.clone(),
             command_link: None,
+            fonts: None,
         };
         let start = Arc::new(Barrier::new(3));
         let a_store = publishing.store.clone();
@@ -1580,6 +1625,7 @@ mod tests {
             },
             binaries: linked.bins.clone(),
             command_link: Some(link.clone()),
+            fonts: None,
         };
         let start = Arc::new(Barrier::new(3));
         let a_store = linked.store.clone();
@@ -1687,6 +1733,7 @@ mod tests {
                 manifest: ok.release.manifest.clone(),
                 binaries: t.bins.clone(),
                 command_link: None,
+                fonts: None,
             })
             .unwrap();
         assert_eq!(plain.link, LinkOutcome::NotMade);

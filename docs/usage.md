@@ -320,6 +320,13 @@ offers a newer one as it is installed: "Restart now" starts Live again
 into it (nested, the apps close), "Later" makes it current for the next
 start. Old releases stay.
 
+A release also carries the type families (D99) in `share/fonts/`, and
+`~/.local/share/fonts/livspeil` is a link to the current release's, so every
+program can use them: Cal Sans UI, Cal Sans, Geist Mono, SUSE Mono, Space
+Mono, PT Mono, Fraunces, Caveat and the fallbacks. Anything else at that
+path is left alone and the release is refused. If a program does not see a
+change after an update, run `fc-cache`.
+
 ## Try Live Mode
 
 ```sh
