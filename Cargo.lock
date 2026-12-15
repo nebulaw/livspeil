@@ -2344,6 +2344,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "livspeil-ui-compositor"
+version = "0.0.0"
+dependencies = [
+ "livspeil-ui-layout",
+ "livspeil-ui-theme",
+]
+
+[[package]]
 name = "livspeil-ui-core"
 version = "0.0.0"
 dependencies = [
