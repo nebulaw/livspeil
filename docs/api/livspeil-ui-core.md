@@ -519,7 +519,7 @@ impl Element {
     pub fn active(mut self, f: impl FnOnce(Refinement) -> Refinement) -> Self;
     /// Visual changes while focused from the keyboard.
     pub fn focus_visual(mut self, f: impl FnOnce(Refinement) -> Refinement) -> Self;
-    /// Animate visual changes with a spring of the motion profile.
+    /// Animate visual changes with the settled motion policy.
     pub fn transition(mut self, class: MotionClass) -> Self;
     /// Animate visual changes with a tween, or not at all (`None`).
     pub fn transition_with(mut self, t: Option<Transition>) -> Self;
@@ -703,9 +703,9 @@ pub type SharedString = Rc<str>;
 /// How visual changes animate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Transition {
-    /// A spring from the active motion profile (`motion.toml`).
+    /// The active profile style, retaining intentional release damping.
     Motion(MotionClass),
-    /// The profile's spring for the class without overshoot: for motion a key, a button or a menu starts (nothing was thrown, so nothing bounces; `DESIGN.md`).
+    /// The active profile style without overshoot.
     Settled(MotionClass),
     /// A fixed tween.
     Tween(Duration, Easing),

@@ -134,7 +134,10 @@ fn speed_zero_and_off_are_instant() {
     );
     assert_eq!(
         spec,
-        MotionSpec::Run(Style::Spring(SpringSpec::new(0.05, 0.9)))
+        MotionSpec::Run(Style::Curve {
+            duration: 0.05,
+            easing: Easing::CubicBezier(0.2, 0.8, 0.2, 1.0),
+        })
     );
 }
 
@@ -377,7 +380,13 @@ impl Render for Mover {
 
 /// The furthest the mover travels on its way from 0 to 100.
 fn peak_of(transition: livspeil_ui_core::Transition) -> f32 {
+    peak_of_with_motion(transition, MotionConfig::default())
+}
+
+/// The furthest the mover travels under an explicit motion configuration.
+fn peak_of_with_motion(transition: livspeil_ui_core::Transition, motion: MotionConfig) -> f32 {
     let mut app = App::new();
+    app.set_motion(motion);
     let target = app.new_model(0.0_f32);
     let v = app.new_view(Mover { target, transition });
     app.set_root(v);
@@ -401,12 +410,26 @@ fn peak_of(transition: livspeil_ui_core::Transition) -> f32 {
 }
 
 #[test]
-fn a_settled_transition_uses_the_class_spring_without_overshoot() {
+fn builtins_are_bounded_but_explicit_release_springs_are_not() {
     use livspeil_ui_core::Transition;
-    // The default profile's large spring overshoots (damping 0.82)...
-    assert!(peak_of(Transition::Motion(MotionClass::Large)) > 100.5);
-    // ...and its settled form, for motion a key starts, does not.
+    // Livspeil's own default profile is a bounded curve on both paths.
+    assert!(peak_of(Transition::Motion(MotionClass::Large)) <= 100.0 + 1e-3);
     assert!(peak_of(Transition::Settled(MotionClass::Large)) <= 100.0 + 1e-3);
+
+    // A person may still choose a spring, and an explicit release retains its
+    // damping; the ordinary settled boundary removes its overshoot.
+    let custom = MotionConfig::parse(
+        r#"
+profile = "release"
+[profiles.release]
+micro = { response = 0.2, damping = 0.5 }
+standard = { response = 0.2, damping = 0.5 }
+large = { response = 0.2, damping = 0.5 }
+"#,
+    )
+    .unwrap();
+    assert!(peak_of_with_motion(Transition::Motion(MotionClass::Large), custom.clone()) > 100.5);
+    assert!(peak_of_with_motion(Transition::Settled(MotionClass::Large), custom) <= 100.0 + 1e-3);
 }
 
 #[test]

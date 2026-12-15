@@ -17,14 +17,16 @@
 //!   [`DensityMetrics`].
 //! - [`Color`] is OKLab with straight alpha, written in config as OKLCH.
 //! - [`MotionConfig`] says how things move: three classes ([`MotionClass`]:
-//!   micro, standard, large), each a [`SpringSpec`] (response, damping) in
-//!   the active [`MotionProfile`] (calm, fluid, snappy, off), scaled by
-//!   speed, adjusted per scope (`[overrides.<scope>]`, [`ScopeOverride`];
-//!   Live uses `windows` and `workspaces`). [`MotionConfig::resolve`] gives
-//!   the [`MotionSpec`] for a class, a scope and a [`PropertyKind`]: under
-//!   Reduce Motion, [`PropertyKind::Movement`] becomes instant and
-//!   [`PropertyKind::Appearance`] (color, opacity) keeps a spring without
-//!   overshoot.
+//!   micro, standard, large), each a [`Style`] in the active
+//!   [`MotionProfile`] (calm, fluid, snappy, off), scaled by speed and
+//!   adjusted per scope (`[overrides.<scope>]`, [`ScopeOverride`]; Live uses
+//!   `windows` and `workspaces`). Built-in profiles are bounded timed curves;
+//!   custom profile entries may still use [`SpringSpec`] values. The
+//!   [`MotionConfig::resolve`] path preserves that configured style, while
+//!   [`MotionConfig::resolve_settled`] applies the no-overshoot policy for
+//!   ordinary key, button, menu and workspace changes. Under Reduce Motion,
+//!   [`PropertyKind::Movement`] becomes instant and [`PropertyKind::Appearance`]
+//!   (color, opacity) keeps the Calm style without overshoot.
 //! - A [`MotionSpec`] runs a [`Style`]: a spring or a timed curve
 //!   ([`Easing`]). [`Motion`] is the one evaluator for both: value and
 //!   velocity as a pure function of the time passed in, continuing from the
