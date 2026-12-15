@@ -393,6 +393,32 @@ impl PresentationLedger {
             .collect()
     }
 
+    /// Return terminal identities that no longer have a live path to an
+    /// output. A retained generation may be present in multiple submissions
+    /// or unsubmitted traces, so ending one path alone is not sufficient.
+    fn unreferenced_terminal_identities(
+        &self,
+        candidates: impl IntoIterator<Item = PresentedWindow>,
+    ) -> Vec<PresentedWindow> {
+        let mut referenced = HashSet::new();
+        for content in self
+            .inner
+            .pending_submissions()
+            .flat_map(|submission| submission.content.iter())
+            .chain(self.trace.open().flat_map(|record| record.content.iter()))
+        {
+            referenced.insert((content.surface.0, content.generation));
+        }
+
+        let mut terminal: Vec<_> = candidates
+            .into_iter()
+            .filter(|window| !referenced.contains(&(window.window.0, window.generation)))
+            .collect();
+        terminal.sort_by_key(|window| (window.window, window.generation, window.zero_copy));
+        terminal.dedup_by_key(|window| (window.window, window.generation));
+        terminal
+    }
+
     fn content(windows: &[PresentedWindow]) -> Vec<PresentedContent> {
         windows
             .iter()
@@ -437,7 +463,7 @@ impl PresentationLedger {
         }
         self.trace.dropped(id, at, reason)?;
         self.open_traces.remove(&id);
-        Ok(content.to_vec())
+        Ok(self.unreferenced_terminal_identities(content.iter().copied()))
     }
 
     fn submit(
@@ -505,10 +531,10 @@ impl PresentationLedger {
         if let Some(replaced) = result.replaced.as_ref() {
             self.finish_released(replaced, at)?;
             self.trace_submission(frame, &replaced.submission, "replaced-before-release");
-            discarded = Self::windows(replaced.submission.clone());
+            discarded.extend(Self::windows(replaced.submission.clone()));
         }
         self.trace_submission(frame, &result.submission, "submitted");
-        Ok(discarded)
+        Ok(self.unreferenced_terminal_identities(discarded))
     }
 
     fn take(
@@ -561,7 +587,7 @@ impl PresentationLedger {
         if let Some(released) = self.inner.released_as(target, reason) {
             self.finish_released(&released, at)?;
             self.trace_submission(frame, &released.submission, "released-before-shown");
-            return Ok(Self::windows(released.submission));
+            return Ok(self.unreferenced_terminal_identities(Self::windows(released.submission)));
         }
         Ok(Vec::new())
     }
@@ -594,7 +620,7 @@ impl PresentationLedger {
             self.trace.dropped(trace_id, at, DropReason::Reset)?;
             self.open_traces.remove(&trace_id);
         }
-        Ok(discarded)
+        Ok(self.unreferenced_terminal_identities(discarded))
     }
 
     fn terminal_time(&self) -> Duration {
@@ -2338,6 +2364,179 @@ mod tests {
                 reason: livspeil_ui_compositor::ReleaseReason::OutputRefused
             })
         ));
+    }
+
+    #[test]
+    fn releasing_one_of_two_targets_keeps_the_shared_generation_live() {
+        let shared = PresentedWindow {
+            window: WindowId(21),
+            generation: 7,
+            zero_copy: false,
+        };
+        let other = PresentedWindow {
+            window: WindowId(22),
+            generation: 3,
+            zero_copy: true,
+        };
+        let mut ledger = PresentationLedger::default();
+        commit(&mut ledger, Frame::Buffer(0), vec![shared], 1);
+        commit(&mut ledger, Frame::Buffer(1), vec![shared, other], 2);
+
+        assert!(
+            ledger
+                .remove(
+                    Frame::Buffer(0),
+                    Duration::from_millis(4),
+                    ReleaseReason::OutputReleased,
+                )
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            ledger
+                .remove(
+                    Frame::Buffer(1),
+                    Duration::from_millis(5),
+                    ReleaseReason::OutputReleased,
+                )
+                .unwrap(),
+            vec![shared, other]
+        );
+        assert!(
+            ledger
+                .remove(
+                    Frame::Buffer(1),
+                    Duration::from_millis(6),
+                    ReleaseReason::OutputReleased,
+                )
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn replacement_with_the_same_identity_waits_for_its_last_submission() {
+        let shared = PresentedWindow {
+            window: WindowId(31),
+            generation: 9,
+            zero_copy: false,
+        };
+        let mut ledger = PresentationLedger::default();
+        commit(&mut ledger, Frame::Buffer(0), vec![shared], 1);
+        let replacement = ledger.begin(&[shared], Duration::from_millis(3)).unwrap();
+        ledger.ready(replacement, Duration::from_millis(3)).unwrap();
+        assert!(
+            ledger
+                .submit(
+                    Frame::Buffer(0),
+                    replacement,
+                    vec![shared],
+                    Duration::from_millis(4),
+                )
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            ledger
+                .remove(
+                    Frame::Buffer(0),
+                    Duration::from_millis(5),
+                    ReleaseReason::OutputReleased,
+                )
+                .unwrap(),
+            vec![shared]
+        );
+    }
+
+    #[test]
+    fn dropping_one_of_two_open_traces_keeps_the_shared_generation_live() {
+        let shared = PresentedWindow {
+            window: WindowId(41),
+            generation: 12,
+            zero_copy: true,
+        };
+        let mut ledger = PresentationLedger::default();
+        let first = ledger.begin(&[shared], Duration::from_millis(1)).unwrap();
+        let second = ledger.begin(&[shared], Duration::from_millis(2)).unwrap();
+        ledger.ready(first, Duration::from_millis(3)).unwrap();
+        ledger.ready(second, Duration::from_millis(4)).unwrap();
+
+        assert!(
+            ledger
+                .dropped(
+                    first,
+                    Duration::from_millis(5),
+                    DropReason::RenderFailure,
+                    &[shared],
+                )
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            ledger
+                .dropped(
+                    second,
+                    Duration::from_millis(6),
+                    DropReason::RenderFailure,
+                    &[shared],
+                )
+                .unwrap(),
+            vec![shared]
+        );
+    }
+
+    #[test]
+    fn terminal_discards_are_independent_by_window_and_generation() {
+        let first = PresentedWindow {
+            window: WindowId(51),
+            generation: 2,
+            zero_copy: false,
+        };
+        let second_generation = PresentedWindow {
+            window: WindowId(51),
+            generation: 3,
+            zero_copy: false,
+        };
+        let other_window = PresentedWindow {
+            window: WindowId(52),
+            generation: 2,
+            zero_copy: false,
+        };
+        let mut ledger = PresentationLedger::default();
+        commit(&mut ledger, Frame::Buffer(0), vec![first], 1);
+        commit(&mut ledger, Frame::Buffer(1), vec![second_generation], 2);
+        commit(&mut ledger, Frame::Buffer(2), vec![other_window], 3);
+
+        assert_eq!(
+            ledger
+                .remove(
+                    Frame::Buffer(1),
+                    Duration::from_millis(5),
+                    ReleaseReason::OutputReleased,
+                )
+                .unwrap(),
+            vec![second_generation]
+        );
+        assert_eq!(
+            ledger
+                .remove(
+                    Frame::Buffer(2),
+                    Duration::from_millis(6),
+                    ReleaseReason::OutputReleased,
+                )
+                .unwrap(),
+            vec![other_window]
+        );
+        assert_eq!(
+            ledger
+                .remove(
+                    Frame::Buffer(0),
+                    Duration::from_millis(7),
+                    ReleaseReason::OutputReleased,
+                )
+                .unwrap(),
+            vec![first]
+        );
     }
 
     #[test]
