@@ -61,8 +61,8 @@ use livspeil_floor::session::{
 };
 use livspeil_ui_compositor::{
     ContentId, ContentLedger, DropReason, FrameState, FrameTrace, LedgerError, LedgerStats,
-    MAX_OPEN_FRAMES, MAX_PENDING_SUBMISSIONS, NodeId, OutputTarget, PresentedContent, Route,
-    Submission, SubmissionId, TraceError, TraceFrameId, TraceStats,
+    MAX_OPEN_FRAMES, MAX_PENDING_SUBMISSIONS, NodeId, OutputTarget, PresentedContent,
+    ReleaseReason, Route, Submission, SubmissionId, TraceError, TraceFrameId, TraceStats,
 };
 use livspeil_ui_core::{
     App, Damage, DamageHistory, DamageTracker, EntityId, FrameScheduler, Model, PointerGrab,
@@ -523,16 +523,19 @@ impl PresentationLedger {
         sequence: Option<u64>,
         at: Duration,
     ) -> Result<Option<Vec<PresentedWindow>>, PresentationLedgerError> {
-        let shown = self
-            .inner
-            .shown(Self::target(frame), presented_at, sequence);
+        let target = Self::target(frame);
+        let Some(pending) = self.inner.pending(target) else {
+            return Ok(None);
+        };
+        let submission_id = pending.id;
+        let trace_id = *self
+            .trace_by_submission
+            .get(&submission_id)
+            .ok_or(PresentationLedgerError::MissingTrace(submission_id))?;
+        let shown = self.inner.shown(target, presented_at, sequence);
         let Some(shown) = shown else {
             return Ok(None);
         };
-        let trace_id = *self
-            .trace_by_submission
-            .get(&shown.submission.id)
-            .ok_or(PresentationLedgerError::MissingTrace(shown.submission.id))?;
         if let Err(error) = self
             .trace
             .shown(trace_id, at, shown.presented_at, shown.sequence)
@@ -547,8 +550,20 @@ impl PresentationLedger {
         Ok(Some(Self::windows(shown.submission)))
     }
 
-    fn remove(&mut self, frame: Frame, at: Duration) -> Result<(), PresentationLedgerError> {
-        if let Some(released) = self.inner.released(Self::target(frame)) {
+    fn remove(
+        &mut self,
+        frame: Frame,
+        at: Duration,
+        reason: ReleaseReason,
+    ) -> Result<(), PresentationLedgerError> {
+        let target = Self::target(frame);
+        let Some(pending) = self.inner.pending(target) else {
+            return Ok(());
+        };
+        if !self.trace_by_submission.contains_key(&pending.id) {
+            return Err(PresentationLedgerError::MissingTrace(pending.id));
+        }
+        if let Some(released) = self.inner.released_as(target, reason) {
             self.finish_released(&released, at)?;
             self.trace_submission(frame, &released.submission, "released-before-shown");
         }
@@ -556,6 +571,11 @@ impl PresentationLedger {
     }
 
     fn clear(&mut self, at: Duration) -> Result<(), PresentationLedgerError> {
+        for pending in self.inner.pending_submissions() {
+            if !self.trace_by_submission.contains_key(&pending.id) {
+                return Err(PresentationLedgerError::MissingTrace(pending.id));
+            }
+        }
         for released in self.inner.reset() {
             let frame = Self::frame(released.submission.target);
             self.finish_released(&released, at)?;
@@ -1885,14 +1905,14 @@ impl State {
                 if screen_event_is_current(current_screen, *screen) =>
             {
                 self.pending_presentations
-                    .remove(*frame, now)
+                    .remove(*frame, now, ReleaseReason::OutputReleased)
                     .map_err(|error| format!("released presentation trace failed: {error}"))?
             }
             FromSession::Refused { screen, id }
                 if screen_event_is_current(current_screen, *screen) =>
             {
                 self.pending_presentations
-                    .remove(Frame::Client(*id), now)
+                    .remove(Frame::Client(*id), now, ReleaseReason::OutputRefused)
                     .map_err(|error| format!("refused presentation trace failed: {error}"))?;
             }
             FromSession::Resumed => {
@@ -2081,7 +2101,11 @@ mod tests {
         commit(&mut ledger, Frame::Buffer(0), vec![first], 1);
         commit(&mut ledger, Frame::Buffer(1), vec![second], 2);
         ledger
-            .remove(Frame::Buffer(0), Duration::from_millis(3))
+            .remove(
+                Frame::Buffer(0),
+                Duration::from_millis(3),
+                ReleaseReason::OutputReleased,
+            )
             .unwrap();
 
         assert_eq!(ledger.stats().released, 1);
@@ -2105,6 +2129,34 @@ mod tests {
             .dropped(pending, Duration::from_millis(8), DropReason::RenderFailure)
             .unwrap();
         assert_eq!(ledger.trace_stats().dropped, 1);
+
+        commit(
+            &mut ledger,
+            Frame::Client(12),
+            vec![PresentedWindow {
+                window: WindowId(5),
+                generation: 5,
+                zero_copy: true,
+            }],
+            9,
+        );
+        ledger
+            .remove(
+                Frame::Client(12),
+                Duration::from_millis(10),
+                ReleaseReason::OutputRefused,
+            )
+            .unwrap();
+        assert!(matches!(
+            ledger
+                .trace
+                .completed()
+                .last()
+                .and_then(|record| record.outcome),
+            Some(livspeil_ui_compositor::TraceOutcome::Released {
+                reason: livspeil_ui_compositor::ReleaseReason::OutputRefused
+            })
+        ));
     }
 
     #[test]
@@ -2120,7 +2172,11 @@ mod tests {
         assert!(!screen_event_is_current(Some(2), 1));
         if screen_event_is_current(Some(2), 1) {
             ledger
-                .remove(Frame::Client(77), Duration::from_millis(2))
+                .remove(
+                    Frame::Client(77),
+                    Duration::from_millis(2),
+                    ReleaseReason::OutputRefused,
+                )
                 .unwrap();
         }
         assert_eq!(ledger.pending_len(), 1);
@@ -2137,7 +2193,11 @@ mod tests {
         assert!(!screen_event_is_current(Some(2), 1));
         if screen_event_is_current(Some(2), 1) {
             ledger
-                .remove(Frame::Client(77), Duration::from_millis(4))
+                .remove(
+                    Frame::Client(77),
+                    Duration::from_millis(4),
+                    ReleaseReason::OutputRefused,
+                )
                 .unwrap();
         }
         assert_eq!(ledger.pending_len(), 1);
@@ -2147,6 +2207,38 @@ mod tests {
                 .unwrap(),
             Some(vec![window])
         );
+    }
+
+    #[test]
+    fn terminal_paths_preflight_trace_mapping_before_consuming_the_ledger() {
+        let window = PresentedWindow {
+            window: WindowId(13),
+            generation: 1,
+            zero_copy: false,
+        };
+        let mut ledger = PresentationLedger::default();
+        commit(&mut ledger, Frame::Buffer(2), vec![window], 1);
+        ledger.trace_by_submission.clear();
+
+        assert!(matches!(
+            ledger.take(Frame::Buffer(2), None, None, Duration::from_millis(2)),
+            Err(PresentationLedgerError::MissingTrace(_))
+        ));
+        assert_eq!(ledger.pending_len(), 1);
+        assert!(matches!(
+            ledger.remove(
+                Frame::Buffer(2),
+                Duration::from_millis(2),
+                ReleaseReason::OutputReleased,
+            ),
+            Err(PresentationLedgerError::MissingTrace(_))
+        ));
+        assert_eq!(ledger.pending_len(), 1);
+        assert!(matches!(
+            ledger.clear(Duration::from_millis(2)),
+            Err(PresentationLedgerError::MissingTrace(_))
+        ));
+        assert_eq!(ledger.pending_len(), 1);
     }
 
     #[test]

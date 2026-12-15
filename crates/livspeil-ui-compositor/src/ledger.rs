@@ -78,6 +78,8 @@ pub enum ReleaseReason {
     Replaced,
     /// The output released the target without showing it.
     OutputReleased,
+    /// The output rejected a direct-scanout submission.
+    OutputRefused,
     /// The output epoch was reset or paused.
     Reset,
 }
@@ -175,6 +177,17 @@ impl ContentLedger {
         self.pending.contains_key(&target)
     }
 
+    /// Read the exact pending submission for one output target.
+    #[must_use]
+    pub fn pending(&self, target: OutputTarget) -> Option<&Submission> {
+        self.pending.get(&target)
+    }
+
+    /// Iterate over all pending submissions in deterministic target order.
+    pub fn pending_submissions(&self) -> impl Iterator<Item = &Submission> {
+        self.pending.values()
+    }
+
     /// Capture one exact output submission.
     pub fn submit(
         &mut self,
@@ -226,12 +239,18 @@ impl ContentLedger {
 
     /// Release one exact target without treating it as shown.
     pub fn released(&mut self, target: OutputTarget) -> Option<ReleasedSubmission> {
+        self.released_as(target, ReleaseReason::OutputReleased)
+    }
+
+    /// Release one exact target with an adapter-supplied forensic reason.
+    pub fn released_as(
+        &mut self,
+        target: OutputTarget,
+        reason: ReleaseReason,
+    ) -> Option<ReleasedSubmission> {
         let submission = self.pending.remove(&target)?;
         self.stats.released = self.stats.released.saturating_add(1);
-        Some(ReleasedSubmission {
-            submission,
-            reason: ReleaseReason::OutputReleased,
-        })
+        Some(ReleasedSubmission { submission, reason })
     }
 
     /// Release every pending target at a pause or output-epoch reset.
@@ -495,6 +514,33 @@ mod tests {
         assert!(ledger.shown(OutputTarget::Buffer(1), None, None).is_none());
         assert_eq!(ledger.pending_len(), 0);
         assert_eq!(ledger.stats().released, 2);
+    }
+
+    #[test]
+    fn refusal_keeps_distinct_reason_and_pending_identity() {
+        let mut ledger = ContentLedger::new();
+        let submitted = ledger
+            .submit(
+                OutputTarget::Client(super::super::ContentId(4)),
+                Route::Scanout,
+                vec![content(WINDOW, 3)],
+            )
+            .unwrap();
+        assert_eq!(
+            ledger
+                .pending(OutputTarget::Client(super::super::ContentId(4)))
+                .map(|pending| pending.id),
+            Some(submitted.submission.id)
+        );
+        assert_eq!(ledger.pending_submissions().count(), 1);
+        let refused = ledger
+            .released_as(
+                OutputTarget::Client(super::super::ContentId(4)),
+                ReleaseReason::OutputRefused,
+            )
+            .unwrap();
+        assert_eq!(refused.reason, ReleaseReason::OutputRefused);
+        assert!(ledger.pending_submissions().next().is_none());
     }
 
     #[test]
