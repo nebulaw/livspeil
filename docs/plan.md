@@ -592,8 +592,10 @@ Each stage leaves a working desktop and deletes what it replaces.
 Stage 1/S2 status (2026-12-15): `livspeil-ui-compositor` is a headless,
 `Send + Sync` retained tree with atomic changes, shared-theme motion,
 property clamping, bounded departures/events and adversarial tests. It does
-not yet own Desk state, app content, presentation or a renderer; those are
-deliberate Stage 1/S4 and Stage 2 boundaries.
+not yet own Desk state, app content, presentation policy or a renderer; those
+are deliberate Stage 1/S4 and Stage 2 boundaries. Its content ledger is now
+consumed by the session host through a thin Floor-facing adapter; the retained
+tree itself is not yet wired into Live.
 
 Stage 2/presenter status (2026-12-15): the same crate now contains a
 headless `Presenter` policy. It makes one deterministic wait/compose/scanout
@@ -610,9 +612,12 @@ output targets, while `FrameTrace` records commit, ready, submission, shown,
 release and drop transitions with exact ledger identity and route. Both are
 bounded and reject hostile or out-of-order input without mutation. Thirty-four
 compositor tests cover the tree, presenter, ledger and trace together. The
-current Live presentation ledger remains the adapter to replace; no runtime
-or seat claim is made until the trace consumes this identity at the output
-`Shown` boundary.
+session host now delegates exact composed/direct target ownership to
+`ContentLedger`, including replacement, release, reset and `Shown` metadata;
+its Floor-facing adapter retains only protocol translation and sampled logs.
+`Presenter` and `FrameTrace` are not wired into the runtime yet, so no seat or
+end-to-end trace claim is made until the presenter and trace consume the same
+identity at the output `Shown` boundary.
 
 The change to the order so far: F2 slice 3 comes after stage 1, because
 the presenter reads the scene.

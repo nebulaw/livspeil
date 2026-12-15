@@ -42,13 +42,13 @@ impl Inspect for Timing<'_> {
                 .row("missed", v.missed)
                 .row("without a sequence", v.without_sequence);
         });
-        let p = &st.pending_presentations;
+        let p = st.pending_presentations.stats();
         out.section("presentations", "", None, |out| {
             out.row("submitted", p.submitted)
                 .row("shown", p.shown)
-                .row("discarded", p.discarded)
+                .row("released", p.released)
                 .row("replaced", p.replaced)
-                .row("pending", p.pending.len());
+                .row("pending", st.pending_presentations.pending_len());
         });
         let latency = &st.input_latency;
         out.section(

@@ -41,6 +41,8 @@ pub struct PresentedContent {
     pub surface: NodeId,
     /// Content generation captured at the client commit boundary.
     pub generation: u64,
+    /// Whether this contribution reached the output without composition.
+    pub zero_copy: bool,
 }
 
 /// Stable identity assigned to one output submission.
@@ -294,6 +296,7 @@ mod tests {
         PresentedContent {
             surface,
             generation,
+            zero_copy: false,
         }
     }
 

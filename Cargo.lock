@@ -2229,6 +2229,7 @@ dependencies = [
  "livspeil-inspect",
  "livspeil-log",
  "livspeil-release",
+ "livspeil-ui-compositor",
  "livspeil-ui-core",
  "livspeil-ui-host-winit",
  "livspeil-ui-icons",
