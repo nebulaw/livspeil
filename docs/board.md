@@ -183,7 +183,12 @@ what it makes obsolete deleted in the same slice.
    contract is now in `livspeil-ui-compositor::Presenter`: it is deterministic,
    bounded and adversarially tested, but the current Live `Pacing`/`Refresh`
    adapters remain wired until the integration slice replaces them atomically.
-4. **The content ledger** (invariant 4), deleting the maps it replaces.
+4. **The content ledger** (invariant 4), deleting the maps it replaces. A
+   headless `ContentLedger` now binds canonical surface generations to typed
+   composed/direct output targets, preserves replacement identities, and
+   releases only the exact target that reached a terminal boundary. Its
+   bounds and hostile identity cases are tested; the Live adapter still owns
+   the runtime ledger until the integration slice.
 5. **App frames without the UI frame** (invariant 5).
 6. **The frame trace** (invariant 6; F12.1, A42). Then `wp_presentation`
    and `commit-timing-v1` are advertised, exact by invariant 2.
