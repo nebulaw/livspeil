@@ -24,6 +24,8 @@ impl ContentLedger {
     pub const fn stats(&self) -> LedgerStats;
     /// Number of output targets currently waiting for a terminal boundary.
     pub fn pending_len(&self) -> usize;
+    /// Whether an output target currently has a pending submission.
+    pub fn contains(&self, target: OutputTarget) -> bool;
     /// Capture one exact output submission.
     pub fn submit(
         &mut self,

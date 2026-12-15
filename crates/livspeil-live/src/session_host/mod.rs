@@ -49,7 +49,7 @@ mod timing;
 
 pub use settings::Settings;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
@@ -60,8 +60,9 @@ use livspeil_floor::session::{
     DamageRect, Frame, FromSession, PointerInput, SessionOutput, ToSession,
 };
 use livspeil_ui_compositor::{
-    ContentId, ContentLedger, LedgerError, LedgerStats, NodeId, OutputTarget, PresentedContent,
-    Route, Submission,
+    ContentId, ContentLedger, DropReason, FrameState, FrameTrace, LedgerError, LedgerStats,
+    MAX_OPEN_FRAMES, MAX_PENDING_SUBMISSIONS, NodeId, OutputTarget, PresentedContent, Route,
+    Submission, SubmissionId, TraceError, TraceFrameId, TraceStats,
 };
 use livspeil_ui_core::{
     App, Damage, DamageHistory, DamageTracker, EntityId, FrameScheduler, Model, PointerGrab,
@@ -249,9 +250,51 @@ struct VblankStats {
 #[derive(Debug)]
 struct PresentationLedger {
     inner: ContentLedger,
+    trace: FrameTrace,
+    open_traces: HashSet<TraceFrameId>,
+    trace_by_submission: HashMap<SubmissionId, TraceFrameId>,
     session_id: u64,
     trace_counts: HashMap<WindowId, u64>,
     trace_suppressed: u64,
+}
+
+#[derive(Debug)]
+enum PresentationLedgerError {
+    Ledger(LedgerError),
+    Trace(TraceError),
+    MissingTrace(SubmissionId),
+    DuplicateTrace(SubmissionId),
+    TooManySubmissionTraces,
+    TraceContentChanged(TraceFrameId),
+}
+
+impl std::fmt::Display for PresentationLedgerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ledger(error) => write!(f, "content ledger: {error}"),
+            Self::Trace(error) => write!(f, "frame trace: {error}"),
+            Self::MissingTrace(id) => write!(f, "no frame trace for submission {id:?}"),
+            Self::DuplicateTrace(id) => write!(f, "submission {id:?} already has a frame trace"),
+            Self::TooManySubmissionTraces => write!(f, "too many pending submission traces"),
+            Self::TraceContentChanged(id) => {
+                write!(f, "frame trace {id:?} content changed before submission")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PresentationLedgerError {}
+
+impl From<LedgerError> for PresentationLedgerError {
+    fn from(error: LedgerError) -> Self {
+        Self::Ledger(error)
+    }
+}
+
+impl From<TraceError> for PresentationLedgerError {
+    fn from(error: TraceError) -> Self {
+        Self::Trace(error)
+    }
 }
 
 /// A bounded trace must not let a client create unbounded diagnostic state by
@@ -269,6 +312,9 @@ impl PresentationLedger {
     fn new(session_id: u64) -> Self {
         Self {
             inner: ContentLedger::new(),
+            trace: FrameTrace::new(),
+            open_traces: HashSet::new(),
+            trace_by_submission: HashMap::new(),
             session_id,
             trace_counts: HashMap::new(),
             trace_suppressed: 0,
@@ -361,19 +407,109 @@ impl PresentationLedger {
             .collect()
     }
 
-    fn submit(&mut self, frame: Frame, windows: Vec<PresentedWindow>) -> Result<(), LedgerError> {
-        let content = windows
-            .into_iter()
+    fn content(windows: &[PresentedWindow]) -> Vec<PresentedContent> {
+        windows
+            .iter()
+            .copied()
             .map(|window| PresentedContent {
                 surface: NodeId(window.window.0),
                 generation: window.generation,
                 zero_copy: window.zero_copy,
             })
-            .collect();
-        let result = self
-            .inner
-            .submit(Self::target(frame), Self::route(frame), content)?;
+            .collect()
+    }
+
+    fn begin(
+        &mut self,
+        windows: &[PresentedWindow],
+        at: Duration,
+    ) -> Result<TraceFrameId, PresentationLedgerError> {
+        if self.open_traces.len() >= MAX_OPEN_FRAMES {
+            return Err(PresentationLedgerError::Trace(TraceError::TooManyOpen));
+        }
+        let id = self.trace.begin(at, Self::content(windows))?;
+        self.open_traces.insert(id);
+        Ok(id)
+    }
+
+    fn ready(&mut self, id: TraceFrameId, at: Duration) -> Result<(), PresentationLedgerError> {
+        Ok(self.trace.ready(id, at)?)
+    }
+
+    fn dropped(
+        &mut self,
+        id: TraceFrameId,
+        at: Duration,
+        reason: DropReason,
+    ) -> Result<(), PresentationLedgerError> {
+        self.trace.dropped(id, at, reason)?;
+        self.open_traces.remove(&id);
+        Ok(())
+    }
+
+    fn submit(
+        &mut self,
+        frame: Frame,
+        trace_id: TraceFrameId,
+        windows: Vec<PresentedWindow>,
+        at: Duration,
+    ) -> Result<(), PresentationLedgerError> {
+        let content = Self::content(&windows);
+        let target = Self::target(frame);
+        let route = Self::route(frame);
+        let Some(record) = self.trace.open().find(|record| record.id == trace_id) else {
+            return Err(PresentationLedgerError::Trace(TraceError::UnknownFrame(
+                trace_id,
+            )));
+        };
+        if record.state != FrameState::Open || record.ready_at.is_none() {
+            return Err(PresentationLedgerError::Trace(
+                TraceError::InvalidTransition {
+                    frame: trace_id,
+                    state: record.state,
+                    operation: "submitted",
+                },
+            ));
+        }
+        if record.content != content {
+            return Err(PresentationLedgerError::TraceContentChanged(trace_id));
+        }
+        if self.trace_by_submission.len() >= MAX_PENDING_SUBMISSIONS && !self.inner.contains(target)
+        {
+            return Err(PresentationLedgerError::TooManySubmissionTraces);
+        }
+        let result = self.inner.submit(target, route, content)?;
+
+        if let Err(error) = self.trace.submitted(
+            trace_id,
+            result.submission.id,
+            result.submission.target,
+            result.submission.route,
+            at,
+        ) {
+            // The trace is opened and readied by this adapter immediately
+            // before submit, so this is defensive recovery for an invariant
+            // violation rather than a normal renderer path. Remove the
+            // accepted target and terminate the trace before reporting it.
+            let _ = self.inner.released(result.submission.target);
+            let _ = self.trace.dropped(trace_id, at, DropReason::RenderFailure);
+            self.open_traces.remove(&trace_id);
+            return Err(error.into());
+        }
+        if self
+            .trace_by_submission
+            .insert(result.submission.id, trace_id)
+            .is_some()
+        {
+            let _ = self.inner.released(result.submission.target);
+            let _ = self.trace.dropped(trace_id, at, DropReason::RenderFailure);
+            self.open_traces.remove(&trace_id);
+            return Err(PresentationLedgerError::DuplicateTrace(
+                result.submission.id,
+            ));
+        }
         if let Some(replaced) = result.replaced.as_ref() {
+            self.finish_released(replaced, at)?;
             self.trace_submission(frame, &replaced.submission, "replaced-before-release");
         }
         self.trace_submission(frame, &result.submission, "submitted");
@@ -385,25 +521,72 @@ impl PresentationLedger {
         frame: Frame,
         presented_at: Option<Duration>,
         sequence: Option<u64>,
-    ) -> Option<Vec<PresentedWindow>> {
+        at: Duration,
+    ) -> Result<Option<Vec<PresentedWindow>>, PresentationLedgerError> {
         let shown = self
             .inner
-            .shown(Self::target(frame), presented_at, sequence)?;
+            .shown(Self::target(frame), presented_at, sequence);
+        let Some(shown) = shown else {
+            return Ok(None);
+        };
+        let trace_id = *self
+            .trace_by_submission
+            .get(&shown.submission.id)
+            .ok_or(PresentationLedgerError::MissingTrace(shown.submission.id))?;
+        if let Err(error) = self
+            .trace
+            .shown(trace_id, at, shown.presented_at, shown.sequence)
+        {
+            self.trace_by_submission.remove(&shown.submission.id);
+            self.open_traces.remove(&trace_id);
+            return Err(error.into());
+        }
+        self.trace_by_submission.remove(&shown.submission.id);
+        self.open_traces.remove(&trace_id);
         self.trace_submission(frame, &shown.submission, "shown");
-        Some(Self::windows(shown.submission))
+        Ok(Some(Self::windows(shown.submission)))
     }
 
-    fn remove(&mut self, frame: Frame) {
+    fn remove(&mut self, frame: Frame, at: Duration) -> Result<(), PresentationLedgerError> {
         if let Some(released) = self.inner.released(Self::target(frame)) {
+            self.finish_released(&released, at)?;
             self.trace_submission(frame, &released.submission, "released-before-shown");
         }
+        Ok(())
     }
 
-    fn clear(&mut self) {
+    fn clear(&mut self, at: Duration) -> Result<(), PresentationLedgerError> {
         for released in self.inner.reset() {
             let frame = Self::frame(released.submission.target);
+            self.finish_released(&released, at)?;
             self.trace_submission(frame, &released.submission, "screen-epoch-reset");
         }
+        let open: Vec<_> = self.open_traces.iter().copied().collect();
+        for trace_id in open {
+            self.trace.dropped(trace_id, at, DropReason::Reset)?;
+            self.open_traces.remove(&trace_id);
+        }
+        Ok(())
+    }
+
+    fn finish_released(
+        &mut self,
+        released: &livspeil_ui_compositor::ReleasedSubmission,
+        at: Duration,
+    ) -> Result<(), PresentationLedgerError> {
+        let submission_id = released.submission.id;
+        let trace_id = *self
+            .trace_by_submission
+            .get(&submission_id)
+            .ok_or(PresentationLedgerError::MissingTrace(submission_id))?;
+        if let Err(error) = self.trace.released(trace_id, at, released.reason) {
+            self.trace_by_submission.remove(&submission_id);
+            self.open_traces.remove(&trace_id);
+            return Err(error.into());
+        }
+        self.trace_by_submission.remove(&submission_id);
+        self.open_traces.remove(&trace_id);
+        Ok(())
     }
 
     fn pending_len(&self) -> usize {
@@ -412,6 +595,10 @@ impl PresentationLedger {
 
     fn stats(&self) -> LedgerStats {
         self.inner.stats()
+    }
+
+    fn trace_stats(&self) -> TraceStats {
+        self.trace.stats()
     }
 
     fn log(&self) {
@@ -428,6 +615,8 @@ impl PresentationLedger {
             trace_windows = self.trace_counts.len(),
             trace_suppressed = self.trace_suppressed,
             pending = self.pending_len(),
+            trace_open = self.trace.open_len(),
+            trace_completed = self.trace.completed_len(),
             "session presentation ledger"
         );
     }
@@ -1014,7 +1203,8 @@ impl<R: SceneRenderer> Host<R> {
         }
         // From here on the frame goes to the screen.
         let composing = Instant::now();
-        if self.scan_out_directly(&frame.scene, viewport)? {
+        let trace_at = self.start.elapsed();
+        if self.scan_out_directly(&frame.scene, viewport, trace_at)? {
             self.mark(began, composing, dt, Drawn::Scanout, damaged);
             return Ok(());
         }
@@ -1024,7 +1214,7 @@ impl<R: SceneRenderer> Host<R> {
             .scene
             .commands
             .extend(overlay::tint_commands(&self.st.tint));
-        let drawn = self.draw_damage(&frame.scene, viewport, now);
+        let drawn = self.draw_damage(&frame.scene, viewport, now, trace_at);
         frame.scene.commands.truncate(own);
         let drawn = drawn?;
         if !drawn {
@@ -1083,6 +1273,7 @@ impl<R: SceneRenderer> Host<R> {
         &mut self,
         scene: &livspeil_ui_core::Scene,
         viewport: Size,
+        trace_at: Duration,
     ) -> Result<bool, String> {
         let covering = self
             .live
@@ -1099,7 +1290,7 @@ impl<R: SceneRenderer> Host<R> {
             .refresh
             .frame(Instant::now(), covering_kind, new_frame);
         self.ask_vrr(vrr);
-        let Some(screen) = self.st.screen.as_mut() else {
+        let Some(screen) = self.st.screen.as_ref() else {
             return Ok(true);
         };
         // Shown as it is only where `seat.toml`'s `scanout` allows it for
@@ -1130,16 +1321,31 @@ impl<R: SceneRenderer> Host<R> {
                 true
             }
             Some((window, Direct::Present { id, plane, size })) => {
+                let visible = self.pictures.visible(scene, Some(window));
+                let trace_id = self
+                    .st
+                    .pending_presentations
+                    .begin(&visible, trace_at)
+                    .map_err(|error| format!("direct frame trace rejected: {error}"))?;
+                self.st
+                    .pending_presentations
+                    .ready(trace_id, trace_at)
+                    .map_err(|error| format!("direct frame trace was not readied: {error}"))?;
                 if screen.scanout(id, plane, size) {
-                    let visible = self.pictures.visible(scene, Some(window));
                     self.st
                         .pending_presentations
-                        .submit(Frame::Client(id), visible)
+                        .submit(Frame::Client(id), trace_id, visible, self.start.elapsed())
                         .map_err(|error| {
                             format!("direct presentation identity rejected: {error}")
                         })?;
                     self.pacing.presented();
                 } else {
+                    self.st
+                        .pending_presentations
+                        .dropped(trace_id, self.start.elapsed(), DropReason::NoBuffer)
+                        .map_err(|error| {
+                            format!("direct frame trace could not be dropped: {error}")
+                        })?;
                     self.pictures.off_screen(id, false);
                     self.refresh_now(scene, None);
                 }
@@ -1159,6 +1365,7 @@ impl<R: SceneRenderer> Host<R> {
         scene: &livspeil_ui_core::Scene,
         viewport: Size,
         now: u64,
+        trace_at: Duration,
     ) -> Result<bool, String> {
         let (Some(gpu), Some(screen)) = (self.st.gpu.as_ref(), self.st.screen.as_mut()) else {
             return Ok(false);
@@ -1178,6 +1385,16 @@ impl<R: SceneRenderer> Host<R> {
             // Nothing visible changed: the screen keeps what it shows.
             return Ok(false);
         }
+        let visible = self.pictures.visible(scene, None);
+        let trace_id = self
+            .st
+            .pending_presentations
+            .begin(&visible, trace_at)
+            .map_err(|error| format!("composed frame trace rejected: {error}"))?;
+        self.st
+            .pending_presentations
+            .ready(trace_id, trace_at)
+            .map_err(|error| format!("composed frame trace was not readied: {error}"))?;
         let output_damage = physical_damage(&damage, self.st.scale, screen.size());
         let (pictures, app, renderer) = (&mut self.pictures, &mut self.app, &mut self.renderer);
         pictures.begin_frame();
@@ -1189,17 +1406,40 @@ impl<R: SceneRenderer> Host<R> {
                     .map_err(|e| e.to_string())
             });
         pictures.end_frame();
-        let drawn = drawn_result.map_err(|e| format!("session frame failed: {e}"))?;
-        let Some(buffer) = drawn else {
-            return Ok(false);
+        let buffer = match drawn_result {
+            Ok(Some(buffer)) => buffer,
+            Ok(None) => {
+                self.st
+                    .pending_presentations
+                    .dropped(trace_id, self.start.elapsed(), DropReason::NoBuffer)
+                    .map_err(|error| {
+                        format!("composed frame trace could not be dropped: {error}")
+                    })?;
+                return Ok(false);
+            }
+            Err(error) => {
+                self.st
+                    .pending_presentations
+                    .dropped(trace_id, self.start.elapsed(), DropReason::RenderFailure)
+                    .map_err(|trace_error| {
+                        format!(
+                            "session frame failed ({error}); trace cleanup failed: {trace_error}"
+                        )
+                    })?;
+                return Err(format!("session frame failed: {error}"));
+            }
         };
         if let Some(slot) = self.st.drawn_at.get_mut(buffer) {
             *slot = Some(now);
         }
-        let visible = self.pictures.visible(scene, None);
         self.st
             .pending_presentations
-            .submit(Frame::Buffer(buffer), visible)
+            .submit(
+                Frame::Buffer(buffer),
+                trace_id,
+                visible,
+                self.start.elapsed(),
+            )
             .map_err(|error| format!("composed presentation identity rejected: {error}"))?;
         self.pacing.presented();
         // "Present" and buffer releases go out from completion callbacks.
@@ -1396,11 +1636,11 @@ impl State {
         now: Duration,
         (live, pointer_view): (Model<Live>, Option<EntityId>),
     ) -> Result<(), String> {
-        self.note_shown(&message);
+        self.note_shown(&message, now)?;
         match message {
             FromSession::Gpu { render_node } => self.gpu_offered(render_node, sender)?,
             FromSession::Screen(info) => {
-                self.screen_connected(info, sender, app, (live, pointer_view))?;
+                self.screen_connected(info, sender, app, (live, pointer_view), now)?;
             }
             FromSession::CursorDisabled => {
                 self.cursor = Self::cursor_state_after_disable();
@@ -1416,15 +1656,15 @@ impl State {
             }
             FromSession::Key(_) | FromSession::Pointer(_) => self.input(&message, app, now),
             FromSession::Stopped(reason) => return Err(format!("session stopped: {reason}")),
-            FromSession::Paused => self.paused(app, now, &live),
-            message => self.screen_message(&message, app, now, &live),
+            FromSession::Paused => self.paused(app, now, &live)?,
+            message => self.screen_message(&message, app, now, &live)?,
         }
         Ok(())
     }
 
     /// The vblank of a `Shown` screen buffer, and the windows presented in
     /// it, told to the Floor (presentation feedback).
-    fn note_shown(&mut self, message: &FromSession) {
+    fn note_shown(&mut self, message: &FromSession, now: Duration) -> Result<(), String> {
         if let FromSession::Shown {
             screen, sequence, ..
         } = message
@@ -1432,17 +1672,22 @@ impl State {
             self.vblank.record(*screen, *sequence);
         }
         let Some(screen) = self.screen.as_mut() else {
-            return;
+            return Ok(());
         };
         let Some(shown) = screen.message(message) else {
-            return;
+            return Ok(());
         };
         let refresh_mhz = screen.refresh_mhz();
-        if let Some(windows) = self.pending_presentations.take(
-            shown.frame,
-            shown.time,
-            Some(u64::from(shown.sequence)),
-        ) && !windows.is_empty()
+        if let Some(windows) = self
+            .pending_presentations
+            .take(
+                shown.frame,
+                shown.time,
+                Some(u64::from(shown.sequence)),
+                now,
+            )
+            .map_err(|error| format!("shown presentation trace failed: {error}"))?
+            && !windows.is_empty()
         {
             self.floor.send(ToFloor::Presented {
                 windows,
@@ -1451,6 +1696,7 @@ impl State {
                 refresh_mhz,
             });
         }
+        Ok(())
     }
 
     /// The session offered its render node: the host draws with it, once,
@@ -1480,6 +1726,7 @@ impl State {
         sender: &livspeil_floor::session::SessionSender,
         app: &mut App,
         (live, pointer_view): (Model<Live>, Option<EntityId>),
+        now: Duration,
     ) -> Result<(), String> {
         let session_id = self.session_id;
         let current_serial = self.screen.as_ref().map(SessionScreen::serial);
@@ -1515,7 +1762,9 @@ impl State {
             size_mm,
             cursor_plane,
         });
-        self.pending_presentations.clear();
+        self.pending_presentations
+            .clear(now)
+            .map_err(|error| format!("screen reset trace failed: {error}"))?;
         self.drawn_at = vec![None; buffer_count];
         self.apply_scale(sender, app, (live, pointer_view));
         tracing::info!(
@@ -1603,7 +1852,7 @@ impl State {
     /// merely a rendering pause: pointer grabs end and hover state clears
     /// before the seat is handed back to the kernel; otherwise a resumed
     /// session can retain a stale lock or drag.
-    fn paused(&mut self, app: &mut App, now: Duration, live: &Model<Live>) {
+    fn paused(&mut self, app: &mut App, now: Duration, live: &Model<Live>) -> Result<(), String> {
         // Refresh the adapter from App first: a grab request can be made
         // by a frame without a following input event.
         self.input.set_grab(app.pointer_grab());
@@ -1611,10 +1860,13 @@ impl State {
         for event in self.input.focus_lost(now) {
             app.dispatch(event);
         }
-        self.pending_presentations.clear();
+        self.pending_presentations
+            .clear(now)
+            .map_err(|error| format!("pause reset trace failed: {error}"))?;
         tracing::info!(session_id = self.session_id, "session host paused");
         self.pending_inputs.clear();
         self.cursor = None;
+        Ok(())
     }
 
     /// The other messages of the session's screen: buffers shown, freed or
@@ -1625,12 +1877,23 @@ impl State {
         app: &mut App,
         now: Duration,
         live: &Model<Live>,
-    ) {
+    ) -> Result<(), String> {
         self.input.event(message, now);
+        let current_screen = self.screen.as_ref().map(SessionScreen::serial);
         match message {
-            FromSession::Free { frame, .. } => self.pending_presentations.remove(*frame),
-            FromSession::Refused { id, .. } => {
-                self.pending_presentations.remove(Frame::Client(*id));
+            FromSession::Free { screen, frame }
+                if screen_event_is_current(current_screen, *screen) =>
+            {
+                self.pending_presentations
+                    .remove(*frame, now)
+                    .map_err(|error| format!("released presentation trace failed: {error}"))?
+            }
+            FromSession::Refused { screen, id }
+                if screen_event_is_current(current_screen, *screen) =>
+            {
+                self.pending_presentations
+                    .remove(Frame::Client(*id), now)
+                    .map_err(|error| format!("refused presentation trace failed: {error}"))?;
             }
             FromSession::Resumed => {
                 tracing::info!(session_id = self.session_id, "session host resumed");
@@ -1649,7 +1912,12 @@ impl State {
             self.input_latency
                 .record_until(&mut self.pending_inputs, presented_at);
         }
+        Ok(())
     }
+}
+
+fn screen_event_is_current(current_screen: Option<u64>, event_screen: u64) -> bool {
+    current_screen == Some(event_screen)
 }
 
 #[cfg(test)]
@@ -1671,8 +1939,28 @@ mod tests {
         }
     }
 
+    fn commit(
+        ledger: &mut PresentationLedger,
+        frame: Frame,
+        windows: Vec<PresentedWindow>,
+        at: u64,
+    ) -> TraceFrameId {
+        let committed_at = Duration::from_millis(at);
+        let trace_id = ledger.begin(&windows, committed_at).unwrap();
+        ledger.ready(trace_id, committed_at).unwrap();
+        ledger
+            .submit(
+                frame,
+                trace_id,
+                windows,
+                committed_at + Duration::from_millis(1),
+            )
+            .unwrap();
+        trace_id
+    }
+
     #[test]
-    fn presentation_ledger_keeps_delayed_output_identities_separate() {
+    fn frame_trace_preserves_composed_and_direct_identity_until_shown() {
         let first = PresentedWindow {
             window: WindowId(1),
             generation: 10,
@@ -1684,19 +1972,48 @@ mod tests {
             zero_copy: false,
         };
         let mut ledger = PresentationLedger::default();
-        ledger.submit(Frame::Buffer(0), vec![first]).unwrap();
-        ledger.submit(Frame::Buffer(1), vec![second]).unwrap();
+        let composed = commit(&mut ledger, Frame::Buffer(0), vec![first], 1);
+        let direct = commit(&mut ledger, Frame::Client(7), vec![second], 2);
 
         assert_eq!(
-            ledger.take(Frame::Buffer(1), None, None),
+            ledger
+                .take(
+                    Frame::Client(7),
+                    Some(Duration::from_millis(3)),
+                    Some(8),
+                    Duration::from_millis(3),
+                )
+                .unwrap(),
             Some(vec![second])
         );
-        assert_eq!(ledger.take(Frame::Buffer(0), None, None), Some(vec![first]));
-        assert_eq!(ledger.take(Frame::Buffer(1), None, None), None);
+        assert_eq!(
+            ledger
+                .take(Frame::Buffer(0), None, None, Duration::from_millis(4))
+                .unwrap(),
+            Some(vec![first])
+        );
+        assert_eq!(
+            ledger
+                .take(Frame::Client(7), None, None, Duration::from_millis(5))
+                .unwrap(),
+            None
+        );
+        let records: Vec<_> = ledger.trace.completed().collect();
+        assert_eq!(records.len(), 2);
+        assert!(records.iter().any(|record| {
+            record.id == composed
+                && record.route == Some(Route::Composed)
+                && record.submission == Some(SubmissionId(1))
+        }));
+        assert!(records.iter().any(|record| {
+            record.id == direct
+                && record.route == Some(Route::Scanout)
+                && record.submission == Some(SubmissionId(2))
+        }));
     }
 
     #[test]
-    fn presentation_ledger_discards_only_the_replaced_or_reset_submission() {
+    fn replacement_release_and_reset_complete_the_exact_trace() {
         let first = PresentedWindow {
             window: WindowId(7),
             generation: 20,
@@ -1709,24 +2026,46 @@ mod tests {
         };
         let mut ledger = PresentationLedger::new(42);
 
-        ledger.submit(Frame::Buffer(0), vec![first]).unwrap();
-        ledger.submit(Frame::Buffer(0), vec![second]).unwrap();
+        commit(&mut ledger, Frame::Buffer(0), vec![first], 1);
+        commit(&mut ledger, Frame::Buffer(0), vec![second], 3);
         assert_eq!(ledger.stats().released, 1);
         assert_eq!(ledger.stats().replaced, 1);
         assert_eq!(
-            ledger.take(Frame::Buffer(0), None, None),
+            ledger
+                .take(Frame::Buffer(0), None, None, Duration::from_millis(4))
+                .unwrap(),
             Some(vec![second])
         );
         assert_eq!(ledger.stats().shown, 1);
 
-        ledger.submit(Frame::Buffer(1), vec![first]).unwrap();
-        ledger.clear();
+        commit(&mut ledger, Frame::Buffer(1), vec![first], 5);
+        ledger.clear(Duration::from_millis(6)).unwrap();
         assert_eq!(ledger.stats().released, 2);
-        assert_eq!(ledger.take(Frame::Buffer(1), None, None), None);
+        assert_eq!(ledger.trace_stats().released, 2);
+        assert_eq!(ledger.trace.open_len(), 0);
+        assert_eq!(
+            ledger
+                .take(Frame::Buffer(1), None, None, Duration::from_millis(7))
+                .unwrap(),
+            None
+        );
+        let records: Vec<_> = ledger.trace.completed().collect();
+        assert!(matches!(
+            records[0].outcome,
+            Some(livspeil_ui_compositor::TraceOutcome::Released {
+                reason: livspeil_ui_compositor::ReleaseReason::Replaced
+            })
+        ));
+        assert!(matches!(
+            records[2].outcome,
+            Some(livspeil_ui_compositor::TraceOutcome::Released {
+                reason: livspeil_ui_compositor::ReleaseReason::Reset
+            })
+        ));
     }
 
     #[test]
-    fn presentation_ledger_removes_only_the_requested_frame() {
+    fn output_release_and_pre_submission_drop_are_distinct() {
         let first = PresentedWindow {
             window: WindowId(3),
             generation: 30,
@@ -1739,17 +2078,75 @@ mod tests {
         };
         let mut ledger = PresentationLedger::default();
 
-        ledger.submit(Frame::Buffer(0), vec![first]).unwrap();
-        ledger.submit(Frame::Buffer(1), vec![second]).unwrap();
-        ledger.remove(Frame::Buffer(0));
+        commit(&mut ledger, Frame::Buffer(0), vec![first], 1);
+        commit(&mut ledger, Frame::Buffer(1), vec![second], 2);
+        ledger
+            .remove(Frame::Buffer(0), Duration::from_millis(3))
+            .unwrap();
 
         assert_eq!(ledger.stats().released, 1);
-        assert_eq!(ledger.take(Frame::Buffer(0), None, None), None);
         assert_eq!(
-            ledger.take(Frame::Buffer(1), None, None),
+            ledger
+                .take(Frame::Buffer(0), None, None, Duration::from_millis(4))
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            ledger
+                .take(Frame::Buffer(1), None, None, Duration::from_millis(5))
+                .unwrap(),
             Some(vec![second])
         );
         assert_eq!(ledger.stats().shown, 1);
+
+        let pending = ledger.begin(&[], Duration::from_millis(6)).unwrap();
+        ledger.ready(pending, Duration::from_millis(7)).unwrap();
+        ledger
+            .dropped(pending, Duration::from_millis(8), DropReason::RenderFailure)
+            .unwrap();
+        assert_eq!(ledger.trace_stats().dropped, 1);
+    }
+
+    #[test]
+    fn stale_screen_events_cannot_release_a_reused_client_target() {
+        let window = PresentedWindow {
+            window: WindowId(9),
+            generation: 1,
+            zero_copy: true,
+        };
+        let mut ledger = PresentationLedger::default();
+        commit(&mut ledger, Frame::Client(77), vec![window], 1);
+
+        assert!(!screen_event_is_current(Some(2), 1));
+        if screen_event_is_current(Some(2), 1) {
+            ledger
+                .remove(Frame::Client(77), Duration::from_millis(2))
+                .unwrap();
+        }
+        assert_eq!(ledger.pending_len(), 1);
+        assert_eq!(
+            ledger
+                .take(Frame::Client(77), None, None, Duration::from_millis(2))
+                .unwrap(),
+            Some(vec![window])
+        );
+
+        // The client id is reused by the current screen. An old screen's
+        // refusal/free event must not release this new submission.
+        commit(&mut ledger, Frame::Client(77), vec![window], 3);
+        assert!(!screen_event_is_current(Some(2), 1));
+        if screen_event_is_current(Some(2), 1) {
+            ledger
+                .remove(Frame::Client(77), Duration::from_millis(4))
+                .unwrap();
+        }
+        assert_eq!(ledger.pending_len(), 1);
+        assert_eq!(
+            ledger
+                .take(Frame::Client(77), None, None, Duration::from_millis(4))
+                .unwrap(),
+            Some(vec![window])
+        );
     }
 
     #[test]
@@ -1760,39 +2157,78 @@ mod tests {
             zero_copy: false,
         };
         let mut ledger = PresentationLedger::default();
-        ledger.submit(Frame::Buffer(0), vec![window]).unwrap();
+        commit(&mut ledger, Frame::Buffer(0), vec![window], 1);
 
-        ledger.clear();
-        ledger.clear();
+        ledger.clear(Duration::from_millis(2)).unwrap();
+        ledger.clear(Duration::from_millis(3)).unwrap();
 
         assert_eq!(ledger.pending_len(), 0);
         assert_eq!(ledger.stats().released, 1);
-        assert_eq!(ledger.take(Frame::Buffer(0), None, None), None);
+        assert_eq!(ledger.trace.open_len(), 0);
+        assert!(ledger.open_traces.is_empty());
+        assert!(ledger.trace_by_submission.is_empty());
+        assert_eq!(
+            ledger
+                .take(Frame::Buffer(0), None, None, Duration::from_millis(4))
+                .unwrap(),
+            None
+        );
+
+        let pending = ledger.begin(&[], Duration::from_millis(5)).unwrap();
+        ledger.ready(pending, Duration::from_millis(6)).unwrap();
+        ledger.clear(Duration::from_millis(7)).unwrap();
+        assert_eq!(ledger.trace_stats().dropped, 1);
+        assert!(ledger.open_traces.is_empty());
+        assert!(ledger.trace_by_submission.is_empty());
+        assert!(matches!(
+            ledger
+                .trace
+                .completed()
+                .last()
+                .and_then(|record| record.outcome),
+            Some(livspeil_ui_compositor::TraceOutcome::Dropped {
+                reason: livspeil_ui_compositor::DropReason::Reset
+            })
+        ));
     }
 
     #[test]
-    fn presentation_trace_state_is_bounded_by_window_count() {
+    fn presentation_identity_sampling_is_bounded_by_window_count() {
         let mut ledger = PresentationLedger::default();
         let first = (1..=MAX_PRESENTATION_TRACE_WINDOWS)
             .map(|id| PresentedWindow {
-                window: WindowId(u64::try_from(id).expect("test id fits in u64")),
+                window: WindowId(u64::try_from(id).unwrap_or(0)),
                 generation: 1,
                 zero_copy: false,
             })
             .collect();
         let second = ((MAX_PRESENTATION_TRACE_WINDOWS + 1)..=(MAX_PRESENTATION_TRACE_WINDOWS + 64))
             .map(|id| PresentedWindow {
-                window: WindowId(u64::try_from(id).expect("test id fits in u64")),
+                window: WindowId(u64::try_from(id).unwrap_or(0)),
                 generation: 1,
                 zero_copy: false,
             })
             .collect();
 
-        ledger.submit(Frame::Buffer(0), first).unwrap();
-        ledger.submit(Frame::Buffer(1), second).unwrap();
+        commit(&mut ledger, Frame::Buffer(0), first, 1);
+        commit(&mut ledger, Frame::Buffer(1), second, 2);
 
         assert_eq!(ledger.trace_counts.len(), MAX_PRESENTATION_TRACE_WINDOWS);
         assert_eq!(ledger.trace_suppressed, 64);
+    }
+
+    #[test]
+    fn frame_trace_open_state_is_bounded() {
+        let mut ledger = PresentationLedger::default();
+        for index in 0..MAX_OPEN_FRAMES {
+            let at = Duration::from_millis(u64::try_from(index).unwrap_or(0));
+            ledger.begin(&[], at).unwrap();
+        }
+        assert_eq!(ledger.trace.open_len(), MAX_OPEN_FRAMES);
+        assert!(matches!(
+            ledger.begin(&[], Duration::from_secs(1)),
+            Err(PresentationLedgerError::Trace(TraceError::TooManyOpen))
+        ));
     }
 
     #[test]
