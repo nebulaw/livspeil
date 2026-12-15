@@ -54,6 +54,9 @@ const HELD_TILE: f32 = 0.9;
 /// Close enough to rest for an opacity.
 const REST_OPACITY: f32 = 0.004;
 const REST_OPACITY_SPEED: f32 = 0.05;
+/// Damping for the legacy adapter below. Command paths remove overshoot;
+/// pointer release keeps it until the retained-scene driver owns the curve.
+const LEGACY_CURVE_DAMPING: f32 = 0.82;
 
 /// What started a change, which decides its spring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,10 +113,7 @@ pub(crate) struct Springs {
 impl Springs {
     /// The `large` springs of `scope`, from the app's motion settings.
     pub(crate) fn of(app: &App, scope: &str) -> Self {
-        let get = |kind| match app.motion().resolve(Some(scope), MotionClass::Large, kind) {
-            MotionSpec::Run(Style::Spring(s)) if s.response > 0.0 => Some(s),
-            _ => None,
-        };
+        let get = |kind| legacy_spring(app.motion().resolve(Some(scope), MotionClass::Large, kind));
         Springs {
             movement: get(PropertyKind::Movement),
             appearance: get(PropertyKind::Appearance),
@@ -139,6 +139,24 @@ impl Springs {
     fn appearance(self, scale: f32) -> Option<Spring> {
         self.appearance
             .map(|s| Spring::new(s.without_overshoot(), scale))
+    }
+}
+
+/// Adapt the new bounded curve profiles to the pre-retained-scene Live
+/// driver. The driver still stores one spring per legacy view and cannot
+/// sample a curve with the compositor's shared clock; mapping a finite curve
+/// duration to a bounded legacy spring keeps the existing desktop animated
+/// while Stage 1 is introduced. This bridge is deleted with
+/// `livspeil-live::motion` in the compositor migration (S6).
+fn legacy_spring(spec: MotionSpec) -> Option<SpringSpec> {
+    match spec {
+        MotionSpec::Run(Style::Spring(s)) if s.response > 0.0 => Some(s),
+        MotionSpec::Run(Style::Curve { duration, .. })
+            if duration.is_finite() && duration > 0.0 =>
+        {
+            Some(SpringSpec::new(duration, LEGACY_CURVE_DAMPING))
+        }
+        _ => None,
     }
 }
 
@@ -909,11 +927,9 @@ pub(crate) fn fade(
     opacity: f32,
     class: MotionClass,
 ) {
-    let spring = match app.motion().resolve(None, class, PropertyKind::Appearance) {
-        MotionSpec::Run(Style::Spring(s)) if s.response > 0.0 => {
-            Spring::new(s.without_overshoot(), 1.0)
-        }
-        _ => {
+    let spring = match legacy_spring(app.motion().resolve(None, class, PropertyKind::Appearance)) {
+        Some(s) => Spring::new(s.without_overshoot(), 1.0),
+        None => {
             app.stop_animation(owner, key);
             layer.set_opacity(app, opacity);
             return;
