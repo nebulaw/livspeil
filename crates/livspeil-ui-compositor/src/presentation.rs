@@ -10,10 +10,8 @@
 //! supplies monotonic [`Duration`] values and acknowledges submissions with
 //! [`Presenter::submitted`], [`Presenter::kept`] and [`Presenter::shown`].
 //!
-//! This is the policy contract that the current Live session host will adopt
-//! later. Until then the host's legacy `Pacing` and `Refresh` adapters remain
-//! the only wired implementation; keeping this model headless prevents a
-//! second output path from being introduced accidentally.
+//! Live adapts output and scene facts to this policy; the presenter never
+//! acquires output buffers or owns a renderer.
 
 use std::time::Duration;
 
@@ -266,6 +264,34 @@ impl Presenter {
         self.in_flight
     }
 
+    /// The last known covering surface, for a decision without a new scene.
+    #[must_use]
+    pub fn covering(&self) -> Option<Covering> {
+        self.covering.map(|surface| Covering {
+            surface,
+            content: self.kind,
+            new_frame: false,
+        })
+    }
+
+    /// Apply the user's refresh policy from `seat.toml`.
+    pub fn set_refresh_mode(&mut self, mode: RefreshMode) {
+        if self.config.refresh_mode != mode {
+            self.config.refresh_mode = mode;
+            self.variable_refresh = self.refresh_state(self.last_now.unwrap_or_default());
+        }
+    }
+
+    /// Follow the active output's measured refresh interval for no-op rests.
+    pub fn set_refresh_interval(&mut self, interval: Duration) -> Result<(), PresenterError> {
+        if !(MIN_INTERVAL..=MAX_INTERVAL).contains(&interval) {
+            return Err(PresenterError::InvalidConfig("refresh interval"));
+        }
+        self.config.refresh_interval = interval;
+        self.rest_until = None;
+        Ok(())
+    }
+
     /// Decide exactly one output action from the supplied refresh facts.
     pub fn decide(&mut self, input: PresenterInput) -> Result<PresentDecision, PresenterError> {
         self.accept_time(input.now)?;
@@ -326,12 +352,14 @@ impl Presenter {
         self.rest_until = None;
     }
 
-    /// Reset the output boundary after a pause or a new screen epoch.
+    /// Reset the output boundary and covering facts after a pause or new screen epoch.
     pub fn reset(&mut self) {
         self.in_flight = false;
         self.rest_until = None;
         self.last_content = None;
         self.run_since = None;
+        self.covering = None;
+        self.kind = ContentKind::Unknown;
         self.variable_refresh = false;
     }
 
@@ -493,6 +521,97 @@ mod tests {
             presenter.decide(facts).unwrap(),
             PresentDecision::Compose { .. }
         ));
+    }
+
+    #[test]
+    fn fullscreen_refresh_remains_on_for_a_covering_surface_without_frames() {
+        let mut presenter = Presenter::new(PresenterConfig {
+            refresh_mode: RefreshMode::Fullscreen,
+            ..PresenterConfig::default()
+        })
+        .unwrap();
+        let first = presenter
+            .decide(PresenterInput {
+                now: Duration::from_secs(1),
+                screen_ready: true,
+                needs_frame: true,
+                buffer_available: true,
+                covering: Some(Covering {
+                    surface: NodeId(41),
+                    content: ContentKind::Video,
+                    new_frame: true,
+                }),
+                ..PresenterInput::default()
+            })
+            .unwrap();
+        assert!(first.variable_refresh());
+        presenter.kept(Duration::from_secs(1)).unwrap();
+        let idle = presenter
+            .decide(PresenterInput {
+                now: Duration::from_secs(20),
+                screen_ready: true,
+                needs_frame: false,
+                buffer_available: true,
+                covering: presenter.covering(),
+                ..PresenterInput::default()
+            })
+            .unwrap();
+        assert!(matches!(
+            idle,
+            PresentDecision::Wait {
+                reason: WaitReason::NoWork,
+                ..
+            }
+        ));
+        assert!(idle.variable_refresh());
+    }
+
+    #[test]
+    fn ineligible_scanout_falls_back_without_submitting_or_losing_cached_cover() {
+        let mut presenter = Presenter::standard();
+        let frame = presenter
+            .decide(PresenterInput {
+                now: Duration::from_millis(1),
+                screen_ready: true,
+                needs_frame: true,
+                buffer_available: true,
+                covering: Some(Covering {
+                    surface: NodeId(9),
+                    content: ContentKind::Game,
+                    new_frame: true,
+                }),
+                scanout_allowed: false,
+                ..PresenterInput::default()
+            })
+            .unwrap();
+        assert_eq!(frame.route(), Some(Route::Composed));
+        assert!(!presenter.in_flight());
+        assert_eq!(
+            presenter.covering().map(|cover| cover.surface),
+            Some(NodeId(9))
+        );
+    }
+
+    #[test]
+    fn output_interval_controls_noop_rest_and_rejects_hostile_values() {
+        let mut presenter = Presenter::standard();
+        presenter
+            .set_refresh_interval(Duration::from_millis(8))
+            .unwrap();
+        let _ = presenter.decide(input(1)).unwrap();
+        presenter.kept(Duration::from_millis(1)).unwrap();
+        assert!(matches!(
+            presenter.decide(input(2)).unwrap(),
+            PresentDecision::Wait {
+                reason: WaitReason::Rest,
+                retry_at: Some(at),
+                ..
+            } if at == Duration::from_millis(9)
+        ));
+        assert_eq!(
+            presenter.set_refresh_interval(Duration::ZERO),
+            Err(PresenterError::InvalidConfig("refresh interval"))
+        );
     }
 
     #[test]

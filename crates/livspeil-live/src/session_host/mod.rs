@@ -27,7 +27,8 @@
 //! VRR: asked for while an app is the whole screen (as for direct
 //! scanout, whether or not its buffer goes to the screen as it is) and,
 //! by default, draws steadily; off otherwise (`ToSession::Vrr`; the rule
-//! is [`refresh`]). The loop wakes when it should go off after an idle,
+//! is decided by the headless [`Presenter`]). The loop wakes when it should
+//! go off after an idle,
 //! even with nothing to draw.
 //!
 //! Damage: each frame is compared with the one before
@@ -43,7 +44,6 @@
 //! buffers with no copy, explicit sync) are drawn into each frame.
 
 mod overlay;
-mod refresh;
 mod settings;
 mod timing;
 
@@ -60,9 +60,11 @@ use livspeil_floor::session::{
     DamageRect, Frame, FromSession, PointerInput, SessionOutput, ToSession,
 };
 use livspeil_ui_compositor::{
-    ContentId, ContentLedger, DropReason, FrameState, FrameTrace, LedgerError, LedgerStats,
-    MAX_OPEN_FRAMES, MAX_PENDING_SUBMISSIONS, NodeId, OutputTarget, PresentedContent,
+    ContentId, ContentKind as PresentContentKind, ContentLedger, Covering, DropReason, FrameState,
+    FrameTrace, LedgerError, LedgerStats, MAX_OPEN_FRAMES, MAX_PENDING_SUBMISSIONS, NodeId,
+    OutputTarget, PresentDecision, PresentedContent, Presenter, PresenterInput, RefreshMode,
     ReleaseReason, Route, Submission, SubmissionId, TraceError, TraceFrameId, TraceStats,
+    WaitReason,
 };
 use livspeil_ui_core::{
     App, Damage, DamageHistory, DamageTracker, EntityId, FrameScheduler, Model, PointerGrab,
@@ -78,7 +80,7 @@ use crate::nested::serve;
 use crate::nested::server::{FloorSender, PresentedWindow, ServerOptions, ToFloor, WindowId};
 use crate::pictures::Direct;
 use crate::pointer;
-use crate::seat::{Acceleration, Pointer, SeatOptions};
+use crate::seat::{Acceleration, Pointer, SeatOptions, Vrr};
 use crate::session::{SessionScreen, targets};
 use crate::session_environment::SessionEnvironment;
 use crate::session_gpu::SessionGpu;
@@ -105,24 +107,6 @@ const MAX_PENDING_INPUTS: usize = 256;
 /// Input-to-present samples retained for percentile diagnostics. This is a
 /// ring, not a growing history: long-lived sessions keep bounded memory.
 const MAX_INPUT_LATENCY_SAMPLES: usize = 1024;
-
-/// Whether a frame may be drawn now: one frame on its way to the screen
-/// at most, and none sooner than a refresh after one that showed nothing.
-///
-/// A presented frame is released by its vblank. A frame that presents
-/// nothing (it changed nothing, or the screen already shows what it would)
-/// has no vblank to wait for: without a rest, an animation that keeps
-/// asking for frames would draw them back to back as fast as the CPU
-/// goes. So it rests one refresh interval instead.
-#[derive(Debug, Default)]
-pub struct Pacing {
-    /// A frame was presented and its vblank not seen yet.
-    in_flight: bool,
-    /// The screen generation whose events may release `in_flight`.
-    screen: Option<u64>,
-    /// After a frame that presented nothing: the next not before this.
-    not_before: Option<Instant>,
-}
 
 #[derive(Debug, Default)]
 struct PollSignal {
@@ -555,10 +539,10 @@ impl PresentationLedger {
         frame: Frame,
         at: Duration,
         reason: ReleaseReason,
-    ) -> Result<(), PresentationLedgerError> {
+    ) -> Result<bool, PresentationLedgerError> {
         let target = Self::target(frame);
         let Some(pending) = self.inner.pending(target) else {
-            return Ok(());
+            return Ok(false);
         };
         if !self.trace_by_submission.contains_key(&pending.id) {
             return Err(PresentationLedgerError::MissingTrace(pending.id));
@@ -566,8 +550,9 @@ impl PresentationLedger {
         if let Some(released) = self.inner.released_as(target, reason) {
             self.finish_released(&released, at)?;
             self.trace_submission(frame, &released.submission, "released-before-shown");
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
     fn clear(&mut self, at: Duration) -> Result<(), PresentationLedgerError> {
@@ -782,61 +767,6 @@ impl Drop for GpuPoller {
     }
 }
 
-impl Pacing {
-    /// Whether to draw at `now`: the app needs a frame, Live holds a
-    /// buffer, no frame is on its way and none is resting.
-    #[must_use]
-    pub fn may_draw(&self, needs_frame: bool, buffer_free: bool, now: Instant) -> bool {
-        needs_frame && buffer_free && !self.in_flight && self.rest(now).is_none()
-    }
-
-    /// How long the next frame still rests after one that presented
-    /// nothing, if it does.
-    #[must_use]
-    pub fn rest(&self, now: Instant) -> Option<Duration> {
-        self.not_before.filter(|&at| at > now).map(|at| at - now)
-    }
-
-    /// A frame was presented.
-    pub fn presented(&mut self) {
-        self.in_flight = true;
-        self.not_before = None;
-    }
-
-    /// A frame was drawn at `now`; if it presented nothing, the next waits
-    /// `interval` (one refresh).
-    pub fn drew(&mut self, now: Instant, interval: Duration) {
-        if !self.in_flight {
-            self.not_before = Some(now + interval);
-        }
-    }
-
-    /// The Floor showed a frame, replaced the screen, refused a submission,
-    /// or the seat paused or came back: the next frame may go. A `Free` for a
-    /// superseded queued frame does not mean the vblank completed.
-    pub fn message(&mut self, message: &FromSession) {
-        match message {
-            FromSession::Screen(screen)
-                if self.screen.is_none_or(|current| screen.serial > current) =>
-            {
-                self.screen = Some(screen.serial);
-                self.in_flight = false;
-                self.not_before = None;
-            }
-            FromSession::Shown { screen, .. } | FromSession::Refused { screen, .. }
-                if self.screen == Some(*screen) =>
-            {
-                self.in_flight = false;
-            }
-            FromSession::Paused | FromSession::Resumed => {
-                self.in_flight = false;
-                self.not_before = None;
-            }
-            _ => {}
-        }
-    }
-}
-
 /// `seat.toml`'s pointing devices as the Floor takes them.
 fn input_settings(seat: &SeatOptions) -> livspeil_floor::session::InputSettings {
     use livspeil_floor::session::{Acceleration as A, InputSettings, PointerSettings};
@@ -951,7 +881,6 @@ pub fn run<R: SceneRenderer>(
         st,
         pictures,
         nested,
-        pacing: Pacing::default(),
         gpu_poller: None,
         session_environment: None,
         publish_environment,
@@ -984,7 +913,7 @@ pub fn run<R: SceneRenderer>(
             // returns.
             return Ok(());
         }
-        host.settle_refresh();
+        host.reconcile_presenter();
         host.draw()?;
     }
 }
@@ -1015,7 +944,6 @@ struct Host<R> {
     st: State,
     pictures: crate::nested::Pictures,
     nested: crate::nested::Nested,
-    pacing: Pacing,
     gpu_poller: Option<GpuPoller>,
     /// The activation environment, published once the first usable
     /// screen crossed the Floor boundary (see [`run`]).
@@ -1036,41 +964,83 @@ struct Host<R> {
 impl<R: SceneRenderer> Host<R> {
     /// How long the loop may sleep: not at all when a frame may be drawn,
     /// else until the held key's next repeat (at most [`IDLE`]).
-    fn wait(&self) -> Duration {
+    fn wait(&mut self) -> Duration {
         let buffer_free = self
             .st
             .screen
             .as_ref()
             .is_some_and(|s| s.free_buffer().is_some());
-        let now = Instant::now();
         let needs = self.st.scheduler.should_draw(&self.app);
-        if self.pacing.may_draw(needs, buffer_free, now) {
+        let now = self.start.elapsed();
+        let decision =
+            self.presenter_decision(now, needs, buffer_free, self.st.presenter.covering(), false);
+        if decision.route().is_some() {
             return Duration::ZERO;
         }
         let repeat = self
             .st
             .input
             .next_repeat()
-            .map_or(IDLE, |at| at.saturating_sub(self.start.elapsed()).min(IDLE));
-        // A resting frame is due when its rest ends; variable refresh
-        // goes off when the covering app idles, with nothing to draw.
-        let rest = self.pacing.rest(now).filter(|_| needs && buffer_free);
-        let idle = self
-            .st
-            .refresh
-            .deadline()
-            .map(|at| at.saturating_duration_since(now));
-        [rest, idle]
-            .into_iter()
-            .flatten()
-            .fold(repeat, Duration::min)
+            .map_or(IDLE, |at| at.saturating_sub(now).min(IDLE));
+        let retry = match decision {
+            PresentDecision::Wait { retry_at, .. } => retry_at.map(|at| at.saturating_sub(now)),
+            PresentDecision::Compose { .. } | PresentDecision::Scanout { .. } => None,
+        };
+        retry.map_or(repeat, |duration| repeat.min(duration))
     }
 
-    /// Variable refresh as the rule wants it now, with no frame drawn (the
-    /// covering app went idle).
-    fn settle_refresh(&mut self) {
-        let on = self.st.refresh.settle(Instant::now());
-        self.ask_vrr(on);
+    /// Reconcile policy after input and app events, including idle VRR expiry.
+    fn reconcile_presenter(&mut self) {
+        let buffer_free = self
+            .st
+            .screen
+            .as_ref()
+            .is_some_and(|screen| screen.free_buffer().is_some());
+        let decision = self.presenter_decision(
+            self.start.elapsed(),
+            self.st.scheduler.should_draw(&self.app),
+            buffer_free,
+            self.st.presenter.covering(),
+            false,
+        );
+        self.ask_vrr(decision.variable_refresh());
+    }
+
+    fn presenter_decision(
+        &mut self,
+        now: Duration,
+        needs_frame: bool,
+        buffer_available: bool,
+        covering: Option<Covering>,
+        scanout_allowed: bool,
+    ) -> PresentDecision {
+        let decision = self.st.presenter.decide(PresenterInput {
+            now,
+            screen_ready: self.st.screen.is_some(),
+            needs_frame,
+            buffer_available,
+            covering,
+            scanout_allowed,
+            no_scanout: self.st.switches.is_on(crate::mode::Switch::NoScanout),
+        });
+        match decision {
+            Ok(decision) => {
+                self.ask_vrr(decision.variable_refresh());
+                decision
+            }
+            Err(error) => {
+                tracing::error!(
+                    session_id = self.st.session_id,
+                    error = %error,
+                    "presenter rejected monotonic host time"
+                );
+                PresentDecision::Wait {
+                    reason: WaitReason::NoBuffer,
+                    retry_at: None,
+                    variable_refresh: self.st.presenter.variable_refresh(),
+                }
+            }
+        }
     }
 
     /// Ask the Floor for variable refresh `on`, when that changes.
@@ -1085,10 +1055,10 @@ impl<R: SceneRenderer> Host<R> {
     /// let go of or refused, the state's handling, then the pause, resume,
     /// first screen and GPU that the Floor and the pictures follow.
     fn session_message(&mut self, message: FromSession) -> Result<(), String> {
-        self.pacing.message(&message);
         let paused = matches!(&message, FromSession::Paused);
         let resumed = matches!(&message, FromSession::Resumed);
         let accepted_screen = matches!(&message, FromSession::Screen(_));
+        let prior_screen = self.st.screen.as_ref().map(SessionScreen::serial);
         // Apps' buffers the screen showed as they are.
         match &message {
             FromSession::Free {
@@ -1110,13 +1080,23 @@ impl<R: SceneRenderer> Host<R> {
             _ => {}
         }
         let attach = matches!(message, FromSession::Gpu { .. }) && self.st.gpu.is_none();
-        self.st.handle(
+        let output_ack = self.st.handle(
             message,
             &self.sender,
             &mut self.app,
             self.start.elapsed(),
             (self.live, self.pointer_view),
         )?;
+        if paused || resumed {
+            self.st.presenter.reset();
+            self.ask_vrr(false);
+        } else if accepted_screen
+            && self.st.screen.as_ref().map(SessionScreen::serial) != prior_screen
+        {
+            self.ask_vrr(false);
+        } else if output_ack {
+            self.st.presenter.shown();
+        }
         if paused {
             // Return nested client leases before the Floor is told to
             // withdraw its seat. This ordering keeps a VT pause from racing
@@ -1174,17 +1154,29 @@ impl<R: SceneRenderer> Host<R> {
     /// the screen goes to it as it is, else the damage is drawn into the
     /// free buffer.
     fn draw(&mut self) -> Result<(), String> {
-        let Some(screen) = self.st.screen.as_ref() else {
-            return Ok(());
-        };
-        let buffer_free = screen.free_buffer().is_some();
+        let buffer_free = self
+            .st
+            .screen
+            .as_ref()
+            .is_some_and(|screen| screen.free_buffer().is_some());
         let needs = self.st.scheduler.should_draw(&self.app);
-        if self.st.gpu.is_none() || !self.pacing.may_draw(needs, buffer_free, Instant::now()) {
+        let decision = self.presenter_decision(
+            self.start.elapsed(),
+            needs,
+            buffer_free,
+            self.st.presenter.covering(),
+            false,
+        );
+        if self.st.gpu.is_none() || decision.route().is_none() {
             return Ok(());
         }
         let drawn = self.draw_now();
-        let interval = self.st.scheduler.interval();
-        self.pacing.drew(Instant::now(), interval);
+        if !self.st.presenter.in_flight() {
+            self.st
+                .presenter
+                .kept(self.start.elapsed())
+                .map_err(|error| format!("presenter rejected kept-frame time: {error}"))?;
+        }
         drawn
     }
 
@@ -1193,7 +1185,7 @@ impl<R: SceneRenderer> Host<R> {
         if self.st.timing.wanted() {
             let answer = livspeil_inspect::Inspection::of(&timing::Timing {
                 st: &self.st,
-                pacing: &self.pacing,
+                presenter: &self.st.presenter,
             });
             self.st.timing.answer(answer);
         }
@@ -1251,9 +1243,9 @@ impl<R: SceneRenderer> Host<R> {
     }
 
     /// A draw that put nothing new on the screen: its refresh goes to the
-    /// Floor now, with no flip to wait for. `Pacing` keeps such draws to one
+    /// Floor now, with no flip to wait for. Presenter keeps such draws to one
     /// a refresh, so a client committing only callbacks gets one answer a
-    /// refresh.
+    /// refresh; Presenter owns that rest interval.
     fn refresh_now(&self, scene: &livspeil_ui_core::Scene, direct: Option<WindowId>) {
         let refresh_mhz = self
             .st
@@ -1284,11 +1276,8 @@ impl<R: SceneRenderer> Host<R> {
         });
     }
 
-    /// One opaque app picture over the whole screen and nothing on it (the
-    /// pointer on its plane): its buffer goes to the screen as it is
-    /// (direct scanout), no frame drawn. Variable refresh follows it
-    /// (D94) unless `seat.toml` turns it off. True when the screen needs
-    /// no frame drawn.
+    /// Present one opaque covering app directly when Presenter selects
+    /// scanout and the Pictures adapter confirms the candidate is eligible.
     fn scan_out_directly(
         &mut self,
         scene: &livspeil_ui_core::Scene,
@@ -1303,28 +1292,48 @@ impl<R: SceneRenderer> Host<R> {
             .flatten();
         // Whether the covering app brought this frame, before scanout
         // takes it: a redraw of something else is not a frame of the app.
-        let new_frame = covering.is_some_and(|s| self.pictures.changed(s));
-        let covering_kind = covering.map(|s| (s, self.pictures.content(s)));
-        let vrr = self
-            .st
-            .refresh
-            .frame(Instant::now(), covering_kind, new_frame);
-        self.ask_vrr(vrr);
-        let Some(screen) = self.st.screen.as_ref() else {
+        let Some(screen_size) = self.st.screen.as_ref().map(SessionScreen::size) else {
             return Ok(true);
         };
-        // Shown as it is only where `seat.toml`'s `scanout` allows it for
-        // the app's content type (D105), and not under the Debug mode's
-        // No scanout switch; else composed (what covers the screen still
-        // sets variable refresh).
-        let no_scanout = self.st.switches.is_on(crate::mode::Switch::NoScanout);
-        let scanout = self.st.seat.scanout;
-        let allowed = covering_kind.is_some_and(|(_, kind)| !no_scanout && scanout.allows(kind));
-        let direct = covering.filter(|_| allowed).and_then(|s| {
-            self.pictures
-                .scanout(s, screen.size())
-                .map(|direct| (WindowId(s.0), direct))
+        let new_frame = covering.is_some_and(|surface| self.pictures.changed(surface));
+        let covering_facts = covering.map(|surface| Covering {
+            surface: NodeId(surface.0),
+            content: match self.pictures.content(surface) {
+                livspeil_floor::server::ContentKind::None => PresentContentKind::Unknown,
+                livspeil_floor::server::ContentKind::Photo => PresentContentKind::Photo,
+                livspeil_floor::server::ContentKind::Video => PresentContentKind::Video,
+                livspeil_floor::server::ContentKind::Game => PresentContentKind::Game,
+            },
+            new_frame,
         });
+        let no_scanout = self.st.switches.is_on(crate::mode::Switch::NoScanout);
+        let scanout_allowed = covering.is_some_and(|surface| {
+            !no_scanout
+                && self.st.seat.scanout.allows(self.pictures.content(surface))
+                && self.pictures.scanout_eligible(surface, screen_size)
+        });
+        let decision =
+            self.presenter_decision(trace_at, true, true, covering_facts, scanout_allowed);
+        let direct = match decision {
+            PresentDecision::Scanout { surface, .. }
+                if scanout_allowed
+                    && !no_scanout
+                    && covering == Some(livspeil_ui_core::SurfaceId(surface.0)) =>
+            {
+                self.pictures
+                    .scanout(livspeil_ui_core::SurfaceId(surface.0), screen_size)
+                    .map(|direct| (WindowId(surface.0), direct))
+            }
+            _ => None,
+        };
+        if matches!(decision, PresentDecision::Scanout { .. }) && direct.is_none() {
+            tracing::debug!(
+                session_id = self.st.session_id,
+                frame_id = self.st.frames,
+                "scanout candidate unavailable at transfer; selecting composition"
+            );
+            self.select_composition(self.start.elapsed(), covering_facts);
+        }
         if direct.is_some() != self.st.direct {
             self.st.direct = direct.is_some();
             tracing::info!(
@@ -1351,14 +1360,19 @@ impl<R: SceneRenderer> Host<R> {
                     .pending_presentations
                     .ready(trace_id, trace_at)
                     .map_err(|error| format!("direct frame trace was not readied: {error}"))?;
-                if screen.scanout(id, plane, size) {
+                if self
+                    .st
+                    .screen
+                    .as_mut()
+                    .is_some_and(|screen| screen.scanout(id, plane, size))
+                {
                     self.st
                         .pending_presentations
                         .submit(Frame::Client(id), trace_id, visible, self.start.elapsed())
                         .map_err(|error| {
                             format!("direct presentation identity rejected: {error}")
                         })?;
-                    self.pacing.presented();
+                    self.st.presenter.submitted();
                 } else {
                     self.st
                         .pending_presentations
@@ -1368,11 +1382,21 @@ impl<R: SceneRenderer> Host<R> {
                         })?;
                     self.pictures.off_screen(id, false);
                     self.refresh_now(scene, None);
+                    self.select_composition(self.start.elapsed(), covering_facts);
+                    return Ok(false);
                 }
                 true
             }
         };
         Ok(direct_presented)
+    }
+
+    fn select_composition(&mut self, now: Duration, covering: Option<Covering>) {
+        let covering = covering.map(|mut facts| {
+            facts.new_frame = false;
+            facts
+        });
+        let _ = self.presenter_decision(now, true, true, covering, false);
     }
 
     /// Draw what the free buffer missed since it was last drawn (frame
@@ -1461,7 +1485,7 @@ impl<R: SceneRenderer> Host<R> {
                 self.start.elapsed(),
             )
             .map_err(|error| format!("composed presentation identity rejected: {error}"))?;
-        self.pacing.presented();
+        self.st.presenter.submitted();
         // "Present" and buffer releases go out from completion callbacks.
         // The dedicated poller waits for them without blocking input.
         if let Some(poller) = &self.gpu_poller {
@@ -1518,6 +1542,14 @@ fn shown_time(message: &FromSession) -> Option<Duration> {
     }
 }
 
+fn refresh_mode(mode: Vrr) -> RefreshMode {
+    match mode {
+        Vrr::Off => RefreshMode::Off,
+        Vrr::Fullscreen => RefreshMode::Fullscreen,
+        Vrr::Auto => RefreshMode::Auto,
+    }
+}
+
 /// What the loop keeps between frames.
 struct State {
     /// The Wayland server, for the apps' relative motion.
@@ -1548,8 +1580,8 @@ struct State {
     pending_presentations: PresentationLedger,
     /// VRR was asked for.
     vrr: bool,
-    /// When VRR should be on ([`refresh`]).
-    refresh: refresh::Refresh,
+    /// Sole timing, route, and variable-refresh policy owner.
+    presenter: Presenter,
     /// Input timestamps waiting for the first subsequent vblank.
     pending_inputs: VecDeque<Duration>,
     /// Bounded input-to-present diagnostics.
@@ -1583,6 +1615,8 @@ impl State {
     /// The state of a session host starting: no GPU, screen or cursor
     /// yet, drawing at 60 Hz until a screen says its refresh.
     fn new(floor: FloorSender, viewport: Size, seat: SeatOptions, session_id: u64) -> Self {
+        let mut presenter = Presenter::standard();
+        presenter.set_refresh_mode(refresh_mode(seat.vrr));
         Self {
             floor,
             scheduler: FrameScheduler::new(Duration::from_micros(16_667)),
@@ -1599,7 +1633,7 @@ impl State {
             frames: 0,
             direct: false,
             vrr: false,
-            refresh: refresh::Refresh::new(seat.vrr),
+            presenter,
             pending_inputs: VecDeque::new(),
             pending_presentations: PresentationLedger::new(session_id),
             input_latency: InputLatency::default(),
@@ -1655,8 +1689,9 @@ impl State {
         app: &mut App,
         now: Duration,
         (live, pointer_view): (Model<Live>, Option<EntityId>),
-    ) -> Result<(), String> {
-        self.note_shown(&message, now)?;
+    ) -> Result<bool, String> {
+        let shown = self.note_shown(&message, now)?;
+        let mut refused = false;
         match message {
             FromSession::Gpu { render_node } => self.gpu_offered(render_node, sender)?,
             FromSession::Screen(info) => {
@@ -1677,14 +1712,14 @@ impl State {
             FromSession::Key(_) | FromSession::Pointer(_) => self.input(&message, app, now),
             FromSession::Stopped(reason) => return Err(format!("session stopped: {reason}")),
             FromSession::Paused => self.paused(app, now, &live)?,
-            message => self.screen_message(&message, app, now, &live)?,
+            message => refused = self.screen_message(&message, app, now, &live)?,
         }
-        Ok(())
+        Ok(shown || refused)
     }
 
     /// The vblank of a `Shown` screen buffer, and the windows presented in
     /// it, told to the Floor (presentation feedback).
-    fn note_shown(&mut self, message: &FromSession, now: Duration) -> Result<(), String> {
+    fn note_shown(&mut self, message: &FromSession, now: Duration) -> Result<bool, String> {
         if let FromSession::Shown {
             screen, sequence, ..
         } = message
@@ -1692,13 +1727,13 @@ impl State {
             self.vblank.record(*screen, *sequence);
         }
         let Some(screen) = self.screen.as_mut() else {
-            return Ok(());
+            return Ok(false);
         };
         let Some(shown) = screen.message(message) else {
-            return Ok(());
+            return Ok(false);
         };
         let refresh_mhz = screen.refresh_mhz();
-        if let Some(windows) = self
+        let Some(windows) = self
             .pending_presentations
             .take(
                 shown.frame,
@@ -1707,8 +1742,10 @@ impl State {
                 now,
             )
             .map_err(|error| format!("shown presentation trace failed: {error}"))?
-            && !windows.is_empty()
-        {
+        else {
+            return Ok(false);
+        };
+        if !windows.is_empty() {
             self.floor.send(ToFloor::Presented {
                 windows,
                 time: shown.time,
@@ -1716,7 +1753,7 @@ impl State {
                 refresh_mhz,
             });
         }
-        Ok(())
+        Ok(true)
     }
 
     /// The session offered its render node: the host draws with it, once,
@@ -1785,6 +1822,7 @@ impl State {
         self.pending_presentations
             .clear(now)
             .map_err(|error| format!("screen reset trace failed: {error}"))?;
+        self.presenter.reset();
         self.drawn_at = vec![None; buffer_count];
         self.apply_scale(sender, app, (live, pointer_view));
         tracing::info!(
@@ -1798,7 +1836,11 @@ impl State {
         );
         if refresh_mhz > 0 {
             let micros = 1_000_000_000 / u64::from(refresh_mhz);
-            self.scheduler.set_interval(Duration::from_micros(micros));
+            let interval = Duration::from_micros(micros);
+            self.scheduler.set_interval(interval);
+            self.presenter
+                .set_refresh_interval(interval)
+                .map_err(|error| format!("screen refresh interval rejected: {error}"))?;
         }
         // Input timestamps belong to the output epoch that was active when
         // they were received. A hotplug or modeset must not attribute them
@@ -1897,21 +1939,24 @@ impl State {
         app: &mut App,
         now: Duration,
         live: &Model<Live>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         self.input.event(message, now);
         let current_screen = self.screen.as_ref().map(SessionScreen::serial);
+        let mut refused = false;
         match message {
             FromSession::Free { screen, frame }
                 if screen_event_is_current(current_screen, *screen) =>
             {
-                self.pending_presentations
+                let _ = self
+                    .pending_presentations
                     .remove(*frame, now, ReleaseReason::OutputReleased)
-                    .map_err(|error| format!("released presentation trace failed: {error}"))?
+                    .map_err(|error| format!("released presentation trace failed: {error}"))?;
             }
             FromSession::Refused { screen, id }
                 if screen_event_is_current(current_screen, *screen) =>
             {
-                self.pending_presentations
+                refused = self
+                    .pending_presentations
                     .remove(Frame::Client(*id), now, ReleaseReason::OutputRefused)
                     .map_err(|error| format!("refused presentation trace failed: {error}"))?;
             }
@@ -1932,7 +1977,7 @@ impl State {
             self.input_latency
                 .record_until(&mut self.pending_inputs, presented_at);
         }
-        Ok(())
+        Ok(refused)
     }
 }
 
@@ -1943,22 +1988,6 @@ fn screen_event_is_current(current_screen: Option<u64>, event_screen: u64) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use livspeil_floor::session::Screen;
-
-    fn screen(serial: u64) -> Screen {
-        Screen {
-            serial,
-            connector: "test".to_owned(),
-            size: (1280, 800),
-            size_mm: None,
-            refresh_mhz: 60_000,
-            cursor: None,
-            format: 0,
-            modifier: 0,
-            buffers: Vec::new(),
-        }
-    }
-
     fn commit(
         ledger: &mut PresentationLedger,
         frame: Frame,
@@ -2324,99 +2353,6 @@ mod tests {
     }
 
     #[test]
-    fn one_frame_on_its_way_at_most_and_only_when_needed() {
-        let t0 = Instant::now();
-        let mut p = Pacing::default();
-        p.message(&FromSession::Screen(screen(1)));
-        assert!(!p.may_draw(false, true, t0), "nothing to draw");
-        assert!(!p.may_draw(true, false, t0), "no buffer");
-        assert!(p.may_draw(true, true, t0));
-        p.presented();
-        assert!(!p.may_draw(true, true, t0), "waits for the vblank");
-        p.message(&FromSession::Shown {
-            screen: 1,
-            frame: Frame::Buffer(0),
-            sequence: 1,
-            time: None,
-        });
-        assert!(p.may_draw(true, true, t0), "shown: the next may go");
-        p.presented();
-        p.message(&FromSession::Free {
-            screen: 1,
-            frame: Frame::Buffer(1),
-        });
-        assert!(
-            !p.may_draw(true, true, t0),
-            "a queued release is not a vblank"
-        );
-        p.message(&FromSession::Paused);
-        assert!(p.may_draw(true, true, t0), "a pause frees it");
-    }
-
-    /// A frame that presents nothing has no vblank to wait for: the next
-    /// rests one refresh instead of following at once (the busy loop the
-    /// Debug mode's endless tick ran into on the seat).
-    #[test]
-    fn a_frame_that_presents_nothing_rests_a_refresh() {
-        let t0 = Instant::now();
-        let interval = Duration::from_millis(7);
-        let mut p = Pacing::default();
-        p.message(&FromSession::Screen(screen(1)));
-        assert!(p.may_draw(true, true, t0));
-        p.drew(t0, interval);
-        assert!(!p.may_draw(true, true, t0), "kept: no frame at once");
-        assert_eq!(p.rest(t0), Some(interval));
-        let half = t0 + interval / 2;
-        assert!(!p.may_draw(true, true, half));
-        assert_eq!(p.rest(half), Some(interval / 2));
-        let later = t0 + interval;
-        assert!(p.may_draw(true, true, later), "a refresh later it may go");
-        assert_eq!(p.rest(later), None);
-        // A presented frame waits for its vblank, not for a rest.
-        p.presented();
-        p.drew(later, interval);
-        assert_eq!(p.rest(later), None);
-        assert!(!p.may_draw(true, true, later + interval * 3), "the vblank");
-        p.message(&FromSession::Shown {
-            screen: 1,
-            frame: Frame::Buffer(0),
-            sequence: 1,
-            time: None,
-        });
-        assert!(p.may_draw(true, true, later));
-        // A pause ends a rest.
-        p.drew(later, interval);
-        p.message(&FromSession::Paused);
-        assert!(p.may_draw(true, true, later));
-    }
-
-    #[test]
-    fn stale_screen_events_cannot_release_new_screen_pacing() {
-        let t0 = Instant::now();
-        let mut p = Pacing::default();
-        p.message(&FromSession::Screen(screen(1)));
-        p.presented();
-        p.message(&FromSession::Screen(screen(2)));
-        assert!(p.may_draw(true, true, t0), "the new screen starts clean");
-
-        p.presented();
-        p.message(&FromSession::Shown {
-            screen: 1,
-            frame: Frame::Buffer(0),
-            sequence: 1,
-            time: None,
-        });
-        assert!(!p.may_draw(true, true, t0), "an old vblank is ignored");
-        p.message(&FromSession::Shown {
-            screen: 2,
-            frame: Frame::Buffer(0),
-            sequence: 2,
-            time: None,
-        });
-        assert!(p.may_draw(true, true, t0), "the current vblank releases it");
-    }
-
-    #[test]
     fn the_seats_pointer_defaults_are_the_floors() {
         assert_eq!(
             input_settings(&SeatOptions::default()),
@@ -2431,6 +2367,13 @@ mod tests {
             livspeil_floor::session::Acceleration::Flat
         );
         assert!(sent.touchpad.natural_scroll && !sent.mouse.natural_scroll);
+    }
+
+    #[test]
+    fn seat_refresh_modes_map_without_changing_fullscreen_policy() {
+        assert_eq!(refresh_mode(Vrr::Off), RefreshMode::Off);
+        assert_eq!(refresh_mode(Vrr::Auto), RefreshMode::Auto);
+        assert_eq!(refresh_mode(Vrr::Fullscreen), RefreshMode::Fullscreen);
     }
 
     #[test]

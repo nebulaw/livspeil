@@ -115,7 +115,9 @@ impl<R: SceneRenderer> Host<R> {
             self.app.request_frame();
         }
         if old.vrr != seat.vrr {
-            self.st.refresh.set_mode(seat.vrr);
+            self.st
+                .presenter
+                .set_refresh_mode(super::refresh_mode(seat.vrr));
             self.app.request_frame();
         }
         if old.scale != seat.scale {

@@ -670,6 +670,48 @@ impl Pictures {
     /// whole, `size` pixels, and not refused by the screen before. `None`
     /// when it cannot (a shared-memory picture, a buffer cut by its
     /// window, another size): draw the frame instead.
+    ///
+    /// This read-only check is used before the output policy chooses a
+    /// route. `scanout` still performs the ownership transfer and can fail
+    /// safely if importing or synchronization fails afterwards.
+    pub fn scanout_eligible(
+        &mut self,
+        surface: livspeil_ui_core::SurfaceId,
+        size: (u32, u32),
+    ) -> bool {
+        self.tidy();
+        let window = WindowId(surface.0);
+        let store = self.store.borrow();
+        if !store.has(window) || store.waiting(window).is_some() {
+            return false;
+        }
+        if store.has_surface_frame_state(window) {
+            return false;
+        }
+        match store.pending_root_buffer(window) {
+            Some(candidate) => {
+                !self.screen.refused.contains(&candidate.id)
+                    && scanout_geometry_eligible(candidate, size)
+            }
+            None if store.frames.contains_key(&window) => false,
+            None => store.shows_gpu(window).is_some_and(|id| {
+                if self.screen.holds(id) {
+                    return true;
+                }
+                if self.screen.refused.contains(&id) {
+                    return false;
+                }
+                self.imported.get(&id).is_some_and(|imported| {
+                    imported.opaque
+                        && imported
+                            .scan
+                            .as_ref()
+                            .is_some_and(|(_, buffer_size)| *buffer_size == size)
+                })
+            }),
+        }
+    }
+
     pub fn scanout(
         &mut self,
         surface: livspeil_ui_core::SurfaceId,
