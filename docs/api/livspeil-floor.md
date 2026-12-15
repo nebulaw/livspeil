@@ -488,6 +488,26 @@ pub struct LayerClientConfig {
 /// The colour the submenu at `depth` is drawn in (BGRA; 0 is the first submenu, `TestClient::create_submenu`): one of its own at each depth.
 pub fn submenu_colour(depth: usize) -> [u8; 4];
 
+/// One terminal result delivered by a `wp_presentation_feedback` object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PresentationFeedback {
+    /// The associated surface commit was presented.
+    Presented {
+        /// Presentation timestamp seconds, reconstructed from hi/lo words.
+        time_seconds: u64,
+        /// Presentation timestamp nanoseconds.
+        time_nanoseconds: u32,
+        /// Refresh interval in nanoseconds.
+        refresh_nanoseconds: u32,
+        /// Presentation sequence, reconstructed from hi/lo words.
+        sequence: u64,
+        /// Raw `wp_presentation_feedback.kind` bits.
+        flags: u32,
+    },
+    /// The associated surface commit was superseded or otherwise not shown.
+    Discarded,
+}
+
 /// Fixture client state; inspect it from tests.
 pub struct TestClient {
     pub size: (u32, u32),
@@ -539,6 +559,10 @@ pub struct TestClient {
     pub dmabuf: Option<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1>,
     /// `linux-drm-syncobj-v1` (explicit sync), when the server offered it at connection.
     pub syncobj: Option<wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1>,
+    /// Presentation clock advertised by the server.
+    pub presentation_clock_id: Option<u32>,
+    /// Terminal results received from presentation feedback objects, in wire order.
+    pub presentation_feedbacks: Vec<PresentationFeedback>,
     /// `wp_fifo_v1`, when the server offers managed FIFO constraints.
     pub fifo: Option<wp_fifo_v1::WpFifoV1>,
     /// Buffers made with [`TestClient::raw_buffer`] or [`TestClient::attach_dmabuf`] the server released, in order.
@@ -578,6 +602,8 @@ impl TestClient {
     pub fn has_seat(&self) -> bool;
     /// Whether it has its pointer object (the seat said it has one).
     pub fn has_pointer(&self) -> bool;
+    /// Request presentation feedback for the next commit on the window's surface.
+    pub fn request_presentation_feedback(&self, qh: &QueueHandle<TestClient>) -> bool;
     /// Ask to be fullscreen, or with `false` not to be.
     pub fn set_fullscreen(&self, on: bool);
     /// Unmap the window: attach no buffer and commit.
