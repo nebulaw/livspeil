@@ -59,6 +59,10 @@ use std::time::{Duration, Instant};
 use livspeil_floor::session::{
     DamageRect, Frame, FromSession, PointerInput, SessionOutput, ToSession,
 };
+use livspeil_ui_compositor::{
+    ContentId, ContentLedger, LedgerError, LedgerStats, NodeId, OutputTarget, PresentedContent,
+    Route, Submission,
+};
 use livspeil_ui_core::{
     App, Damage, DamageHistory, DamageTracker, EntityId, FrameScheduler, Model, PointerGrab,
     covering_surface,
@@ -235,17 +239,17 @@ struct VblankStats {
     without_sequence: u64,
 }
 
-/// Content identities attached to output submissions until the DRM backend
-/// confirms the exact frame with `Shown`.
-#[derive(Debug, Default)]
+/// The host adapter for the headless output-content ledger.
+///
+/// [`ContentLedger`] owns exact target-to-content identity and terminal
+/// transitions. This adapter translates the Floor-facing window type and
+/// keeps the host's sampled identity log at the platform boundary. Keeping
+/// that translation here prevents the Wayland server's mutable window state
+/// from being consulted after an output callback arrives.
+#[derive(Debug)]
 struct PresentationLedger {
-    pending: HashMap<Frame, PendingPresentation>,
-    next_submission_id: u64,
+    inner: ContentLedger,
     session_id: u64,
-    submitted: u64,
-    shown: u64,
-    discarded: u64,
-    replaced: u64,
     trace_counts: HashMap<WindowId, u64>,
     trace_suppressed: u64,
 }
@@ -255,24 +259,47 @@ struct PresentationLedger {
 /// useful evidence without making logs proportional to frame rate.
 const MAX_PRESENTATION_TRACE_WINDOWS: usize = 4096;
 
-#[derive(Debug)]
-struct PendingPresentation {
-    submission_id: u64,
-    windows: Vec<PresentedWindow>,
+impl Default for PresentationLedger {
+    fn default() -> Self {
+        Self::new(0)
+    }
 }
 
 impl PresentationLedger {
     fn new(session_id: u64) -> Self {
         Self {
+            inner: ContentLedger::new(),
             session_id,
-            ..Self::default()
+            trace_counts: HashMap::new(),
+            trace_suppressed: 0,
         }
     }
 
-    fn next_submission_id(&mut self) -> u64 {
-        let id = self.next_submission_id.max(1);
-        self.next_submission_id = id.saturating_add(1).max(1);
-        id
+    fn target(frame: Frame) -> OutputTarget {
+        match frame {
+            // `SessionScreen` admits at most `MAX_SCANOUT_BUFFERS`, so the
+            // fallback is unreachable for a valid output. Keeping this
+            // conversion non-panicking makes the adapter safe if that bound
+            // changes or a malformed message reaches it.
+            Frame::Buffer(id) => OutputTarget::Buffer(u64::try_from(id).unwrap_or(u64::MAX)),
+            Frame::Client(id) => OutputTarget::Client(ContentId(id)),
+        }
+    }
+
+    fn route(frame: Frame) -> Route {
+        match frame {
+            Frame::Buffer(_) => Route::Composed,
+            Frame::Client(_) => Route::Scanout,
+        }
+    }
+
+    fn frame(target: OutputTarget) -> Frame {
+        match target {
+            // Targets are produced by `target` above. A failed conversion is
+            // only diagnostic metadata; it must not panic during teardown.
+            OutputTarget::Buffer(id) => Frame::Buffer(usize::try_from(id).unwrap_or(usize::MAX)),
+            OutputTarget::Client(ContentId(id)) => Frame::Client(id),
+        }
     }
 
     fn trace(
@@ -307,66 +334,100 @@ impl PresentationLedger {
         }
     }
 
-    fn discard(&mut self, frame: Frame, record: PendingPresentation, outcome: &'static str) {
-        self.discarded = self.discarded.saturating_add(record.windows.len() as u64);
-        for window in record.windows.iter().copied() {
-            self.trace(frame, record.submission_id, window, outcome);
+    fn trace_submission(&mut self, frame: Frame, submission: &Submission, outcome: &'static str) {
+        for content in submission.content.iter().copied() {
+            self.trace(
+                frame,
+                submission.id.0,
+                PresentedWindow {
+                    window: WindowId(content.surface.0),
+                    generation: content.generation,
+                    zero_copy: content.zero_copy,
+                },
+                outcome,
+            );
         }
-    }
-    fn take(&mut self, frame: Frame) -> Option<Vec<PresentedWindow>> {
-        let record = self.pending.remove(&frame)?;
-        self.shown = self.shown.saturating_add(record.windows.len() as u64);
-        for window in record.windows.iter().copied() {
-            self.trace(frame, record.submission_id, window, "shown");
-        }
-        Some(record.windows)
     }
 
-    fn submit(&mut self, frame: Frame, windows: Vec<PresentedWindow>) {
-        let record = PendingPresentation {
-            submission_id: self.next_submission_id(),
-            windows,
-        };
-        if let Some(previous) = self.pending.insert(frame, record) {
-            self.replaced = self.replaced.saturating_add(1);
-            self.discard(frame, previous, "replaced-before-release");
+    fn windows(submission: Submission) -> Vec<PresentedWindow> {
+        submission
+            .content
+            .into_iter()
+            .map(|content| PresentedWindow {
+                window: WindowId(content.surface.0),
+                generation: content.generation,
+                zero_copy: content.zero_copy,
+            })
+            .collect()
+    }
+
+    fn submit(&mut self, frame: Frame, windows: Vec<PresentedWindow>) -> Result<(), LedgerError> {
+        let content = windows
+            .into_iter()
+            .map(|window| PresentedContent {
+                surface: NodeId(window.window.0),
+                generation: window.generation,
+                zero_copy: window.zero_copy,
+            })
+            .collect();
+        let result = self
+            .inner
+            .submit(Self::target(frame), Self::route(frame), content)?;
+        if let Some(replaced) = result.replaced.as_ref() {
+            self.trace_submission(frame, &replaced.submission, "replaced-before-release");
         }
-        self.submitted = self.submitted.saturating_add(1);
-        if let Some(record) = self.pending.get(&frame) {
-            let submission_id = record.submission_id;
-            let windows = record.windows.clone();
-            for window in windows {
-                self.trace(frame, submission_id, window, "submitted");
-            }
-        }
+        self.trace_submission(frame, &result.submission, "submitted");
+        Ok(())
+    }
+
+    fn take(
+        &mut self,
+        frame: Frame,
+        presented_at: Option<Duration>,
+        sequence: Option<u64>,
+    ) -> Option<Vec<PresentedWindow>> {
+        let shown = self
+            .inner
+            .shown(Self::target(frame), presented_at, sequence)?;
+        self.trace_submission(frame, &shown.submission, "shown");
+        Some(Self::windows(shown.submission))
     }
 
     fn remove(&mut self, frame: Frame) {
-        if let Some(record) = self.pending.remove(&frame) {
-            self.discard(frame, record, "released-before-shown");
+        if let Some(released) = self.inner.released(Self::target(frame)) {
+            self.trace_submission(frame, &released.submission, "released-before-shown");
         }
     }
 
     fn clear(&mut self) {
-        let pending = std::mem::take(&mut self.pending);
-        for (frame, record) in pending {
-            self.discard(frame, record, "screen-epoch-reset");
+        for released in self.inner.reset() {
+            let frame = Self::frame(released.submission.target);
+            self.trace_submission(frame, &released.submission, "screen-epoch-reset");
         }
     }
 
+    fn pending_len(&self) -> usize {
+        self.inner.pending_len()
+    }
+
+    fn stats(&self) -> LedgerStats {
+        self.inner.stats()
+    }
+
     fn log(&self) {
-        if self.submitted == 0 && self.discarded == 0 {
+        let stats = self.stats();
+        if stats.submitted == 0 && stats.released == 0 {
             return;
         }
         tracing::info!(
             session_id = self.session_id,
-            submitted = self.submitted,
-            shown = self.shown,
-            discarded = self.discarded,
-            replaced = self.replaced,
+            submitted = stats.submitted,
+            shown = stats.shown,
+            released = stats.released,
+            replaced = stats.replaced,
             trace_windows = self.trace_counts.len(),
             trace_suppressed = self.trace_suppressed,
-            pending = self.pending.len(),
+            pending = self.pending_len(),
             "session presentation ledger"
         );
     }
@@ -953,7 +1014,7 @@ impl<R: SceneRenderer> Host<R> {
         }
         // From here on the frame goes to the screen.
         let composing = Instant::now();
-        if self.scan_out_directly(&frame.scene, viewport) {
+        if self.scan_out_directly(&frame.scene, viewport)? {
             self.mark(began, composing, dt, Drawn::Scanout, damaged);
             return Ok(());
         }
@@ -1018,7 +1079,11 @@ impl<R: SceneRenderer> Host<R> {
     /// (direct scanout), no frame drawn. Variable refresh follows it
     /// (D94) unless `seat.toml` turns it off. True when the screen needs
     /// no frame drawn.
-    fn scan_out_directly(&mut self, scene: &livspeil_ui_core::Scene, viewport: Size) -> bool {
+    fn scan_out_directly(
+        &mut self,
+        scene: &livspeil_ui_core::Scene,
+        viewport: Size,
+    ) -> Result<bool, String> {
         let covering = self
             .live
             .read(&self.app)
@@ -1035,7 +1100,7 @@ impl<R: SceneRenderer> Host<R> {
             .frame(Instant::now(), covering_kind, new_frame);
         self.ask_vrr(vrr);
         let Some(screen) = self.st.screen.as_mut() else {
-            return true;
+            return Ok(true);
         };
         // Shown as it is only where `seat.toml`'s `scanout` allows it for
         // the app's content type (D105), and not under the Debug mode's
@@ -1058,7 +1123,7 @@ impl<R: SceneRenderer> Host<R> {
                 "direct scanout state changed"
             );
         }
-        match direct {
+        let direct_presented = match direct {
             None => false,
             Some((window, Direct::Showing)) => {
                 self.refresh_now(scene, Some(window));
@@ -1069,7 +1134,10 @@ impl<R: SceneRenderer> Host<R> {
                     let visible = self.pictures.visible(scene, Some(window));
                     self.st
                         .pending_presentations
-                        .submit(Frame::Client(id), visible);
+                        .submit(Frame::Client(id), visible)
+                        .map_err(|error| {
+                            format!("direct presentation identity rejected: {error}")
+                        })?;
                     self.pacing.presented();
                 } else {
                     self.pictures.off_screen(id, false);
@@ -1077,7 +1145,8 @@ impl<R: SceneRenderer> Host<R> {
                 }
                 true
             }
-        }
+        };
+        Ok(direct_presented)
     }
 
     /// Draw what the free buffer missed since it was last drawn (frame
@@ -1130,7 +1199,8 @@ impl<R: SceneRenderer> Host<R> {
         let visible = self.pictures.visible(scene, None);
         self.st
             .pending_presentations
-            .submit(Frame::Buffer(buffer), visible);
+            .submit(Frame::Buffer(buffer), visible)
+            .map_err(|error| format!("composed presentation identity rejected: {error}"))?;
         self.pacing.presented();
         // "Present" and buffer releases go out from completion callbacks.
         // The dedicated poller waits for them without blocking input.
@@ -1368,8 +1438,11 @@ impl State {
             return;
         };
         let refresh_mhz = screen.refresh_mhz();
-        if let Some(windows) = self.pending_presentations.take(shown.frame)
-            && !windows.is_empty()
+        if let Some(windows) = self.pending_presentations.take(
+            shown.frame,
+            shown.time,
+            Some(u64::from(shown.sequence)),
+        ) && !windows.is_empty()
         {
             self.floor.send(ToFloor::Presented {
                 windows,
@@ -1611,12 +1684,15 @@ mod tests {
             zero_copy: false,
         };
         let mut ledger = PresentationLedger::default();
-        ledger.submit(Frame::Buffer(0), vec![first]);
-        ledger.submit(Frame::Buffer(1), vec![second]);
+        ledger.submit(Frame::Buffer(0), vec![first]).unwrap();
+        ledger.submit(Frame::Buffer(1), vec![second]).unwrap();
 
-        assert_eq!(ledger.take(Frame::Buffer(1)), Some(vec![second]));
-        assert_eq!(ledger.take(Frame::Buffer(0)), Some(vec![first]));
-        assert_eq!(ledger.take(Frame::Buffer(1)), None);
+        assert_eq!(
+            ledger.take(Frame::Buffer(1), None, None),
+            Some(vec![second])
+        );
+        assert_eq!(ledger.take(Frame::Buffer(0), None, None), Some(vec![first]));
+        assert_eq!(ledger.take(Frame::Buffer(1), None, None), None);
     }
 
     #[test]
@@ -1633,17 +1709,20 @@ mod tests {
         };
         let mut ledger = PresentationLedger::new(42);
 
-        ledger.submit(Frame::Buffer(0), vec![first]);
-        ledger.submit(Frame::Buffer(0), vec![second]);
-        assert_eq!(ledger.discarded, 1);
-        assert_eq!(ledger.replaced, 1);
-        assert_eq!(ledger.take(Frame::Buffer(0)), Some(vec![second]));
-        assert_eq!(ledger.shown, 1);
+        ledger.submit(Frame::Buffer(0), vec![first]).unwrap();
+        ledger.submit(Frame::Buffer(0), vec![second]).unwrap();
+        assert_eq!(ledger.stats().released, 1);
+        assert_eq!(ledger.stats().replaced, 1);
+        assert_eq!(
+            ledger.take(Frame::Buffer(0), None, None),
+            Some(vec![second])
+        );
+        assert_eq!(ledger.stats().shown, 1);
 
-        ledger.submit(Frame::Buffer(1), vec![first]);
+        ledger.submit(Frame::Buffer(1), vec![first]).unwrap();
         ledger.clear();
-        assert_eq!(ledger.discarded, 2);
-        assert_eq!(ledger.take(Frame::Buffer(1)), None);
+        assert_eq!(ledger.stats().released, 2);
+        assert_eq!(ledger.take(Frame::Buffer(1), None, None), None);
     }
 
     #[test]
@@ -1660,14 +1739,17 @@ mod tests {
         };
         let mut ledger = PresentationLedger::default();
 
-        ledger.submit(Frame::Buffer(0), vec![first]);
-        ledger.submit(Frame::Buffer(1), vec![second]);
+        ledger.submit(Frame::Buffer(0), vec![first]).unwrap();
+        ledger.submit(Frame::Buffer(1), vec![second]).unwrap();
         ledger.remove(Frame::Buffer(0));
 
-        assert_eq!(ledger.discarded, 1);
-        assert_eq!(ledger.take(Frame::Buffer(0)), None);
-        assert_eq!(ledger.take(Frame::Buffer(1)), Some(vec![second]));
-        assert_eq!(ledger.shown, 1);
+        assert_eq!(ledger.stats().released, 1);
+        assert_eq!(ledger.take(Frame::Buffer(0), None, None), None);
+        assert_eq!(
+            ledger.take(Frame::Buffer(1), None, None),
+            Some(vec![second])
+        );
+        assert_eq!(ledger.stats().shown, 1);
     }
 
     #[test]
@@ -1678,29 +1760,36 @@ mod tests {
             zero_copy: false,
         };
         let mut ledger = PresentationLedger::default();
-        ledger.submit(Frame::Buffer(0), vec![window]);
+        ledger.submit(Frame::Buffer(0), vec![window]).unwrap();
 
         ledger.clear();
         ledger.clear();
 
-        assert!(ledger.pending.is_empty());
-        assert_eq!(ledger.discarded, 1);
-        assert_eq!(ledger.take(Frame::Buffer(0)), None);
+        assert_eq!(ledger.pending_len(), 0);
+        assert_eq!(ledger.stats().released, 1);
+        assert_eq!(ledger.take(Frame::Buffer(0), None, None), None);
     }
 
     #[test]
     fn presentation_trace_state_is_bounded_by_window_count() {
         let mut ledger = PresentationLedger::default();
-        for id in 0..(MAX_PRESENTATION_TRACE_WINDOWS + 64) {
-            ledger.submit(
-                Frame::Buffer(id),
-                vec![PresentedWindow {
-                    window: WindowId(u64::try_from(id).expect("test id fits in u64")),
-                    generation: 1,
-                    zero_copy: false,
-                }],
-            );
-        }
+        let first = (1..=MAX_PRESENTATION_TRACE_WINDOWS)
+            .map(|id| PresentedWindow {
+                window: WindowId(u64::try_from(id).expect("test id fits in u64")),
+                generation: 1,
+                zero_copy: false,
+            })
+            .collect();
+        let second = ((MAX_PRESENTATION_TRACE_WINDOWS + 1)..=(MAX_PRESENTATION_TRACE_WINDOWS + 64))
+            .map(|id| PresentedWindow {
+                window: WindowId(u64::try_from(id).expect("test id fits in u64")),
+                generation: 1,
+                zero_copy: false,
+            })
+            .collect();
+
+        ledger.submit(Frame::Buffer(0), first).unwrap();
+        ledger.submit(Frame::Buffer(1), second).unwrap();
 
         assert_eq!(ledger.trace_counts.len(), MAX_PRESENTATION_TRACE_WINDOWS);
         assert_eq!(ledger.trace_suppressed, 64);

@@ -18,6 +18,8 @@ livspeil-desk = { path = "../livspeil-desk" }
 livspeil-log = { path = "../livspeil-log" }
 livspeil-release = { path = "../livspeil-release" }
 livspeil-ui-core = { path = "../livspeil-ui-core" }
+# Headless scene, presentation policy and exact output identity ledger.
+livspeil-ui-compositor = { path = "../livspeil-ui-compositor" }
 livspeil-ui-host-winit = { path = "../livspeil-ui-host-winit" }
 # The pointer's picture for the seat's cursor plane.
 livspeil-ui-icons = { path = "../livspeil-ui-icons" }

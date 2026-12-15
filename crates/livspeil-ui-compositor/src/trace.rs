@@ -405,6 +405,7 @@ mod tests {
         PresentedContent {
             surface: WINDOW,
             generation,
+            zero_copy: false,
         }
     }
 
@@ -558,6 +559,7 @@ mod tests {
                 vec![PresentedContent {
                     surface: super::super::NodeId(0),
                     generation: 1,
+                    zero_copy: false,
                 }]
             ),
             Err(TraceError::InvalidContent(LedgerError::InvalidSurface(_)))
