@@ -483,6 +483,44 @@ motion. App windows are views in the UI's tree (`view.rs`), moved by
 springs on that thread (`motion.rs`). So the compositor _is_ the shell's
 UI: a slow or failed UI stops frames, animations and input together.
 
+### F7.5/S2 architecture review (2026-12-15)
+
+The audit confirms the target and the stage order above. The headless Desk
+is already the right policy owner: it has typed commands, client requests,
+events and generation-counted surface handles, and it has no UI, platform or
+GPU dependency. The Floor also has a useful ownership seam: its protocol
+thread owns Wayland objects, client buffers, callbacks and input focus, while
+`FromFloor`/`ToFloor` carry immutable frame snapshots and explicit return
+messages. The session output has a separate, similarly shaped
+`FromSession`/`ToSession` thread boundary.
+
+The seam is not yet a process protocol. `FloorSender` is a calloop channel,
+and the message values include `OwnedFd`, `UnixStream` and other in-process
+handles; they have no versioned envelope, reconnect epoch or snapshot
+handshake. `Nested` is still the adapter that turns Floor messages into
+`Live`'s in-process `Client` objects, owns the content store and routes, and
+mutates the UI `Model<Live>`. `session_host::Host` then runs Floor pumping,
+input dispatch, `app.draw_frame`, composition and presentation bookkeeping in
+one UI thread. These are concrete blockers for a safe Core/Shell split, not
+reasons to replace the existing Floor ledger.
+
+Shell restart is not survivable today: `Live` owns the Desk and client
+routes, `Nested` owns the Floor server receiver and picture store, and
+`Mounted` owns the shell views, launcher, modes and toasts in the same
+process. Dropping that process drops the server and its client connections;
+only remembered floating places are persisted. The future private protocol
+must therefore let a new Shell attach to a still-running Core, read a
+bounded snapshot, and use ordered/idempotent requests without making window
+buffers pass through the Shell. The existing Floor message semantics should
+be adapted behind that protocol rather than exposed as its wire format.
+
+**Decision.** Do not split processes yet. The one next implementation slice
+is Stage 1/S2: introduce the headless retained-scene `Tree` and atomic
+`Change` boundary described below, with the hostile ownership and motion
+tests, but no Live wiring and no Core/Shell process work. It creates the
+Core-owned scene contract needed by the later presenter, output thread and
+private protocol while keeping the current desktop working.
+
 ### Target
 
 | Part              | Holds                                                                                                                     | Must never                                          |
