@@ -6,7 +6,9 @@
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use livspeil_release::{Install, Manifest, Store, command_link, release_id, utc_date};
+use livspeil_release::{
+    Fonts, Install, LinkOutcome, Manifest, Store, command_link, font_link, release_id, utc_date,
+};
 
 mod api;
 mod sweep;
@@ -101,7 +103,7 @@ fn main() -> ExitCode {
 }
 
 /// Build and install the two programs that make up an owner's local
-/// release. The store owns atomic installation and refuses to replace files
+/// release, with the type families (D99). The store owns atomic installation and refuses to replace files
 /// that are not its symlinks; this command only supplies validated inputs.
 fn release(args: Vec<String>) -> bool {
     if !args.is_empty() {
@@ -185,6 +187,10 @@ fn release(args: Vec<String>) -> bool {
         manifest,
         binaries: binaries.to_vec(),
         command_link: command_link(|key| std::env::var(key).ok()),
+        fonts: Some(Fonts {
+            families: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts"),
+            link: font_link(|key| std::env::var(key).ok()),
+        }),
     }) {
         Ok(installed) => {
             println!(
@@ -192,6 +198,12 @@ fn release(args: Vec<String>) -> bool {
                 installed.release.id(),
                 store.root().display()
             );
+            if let LinkOutcome::Made(link) = &installed.font_link {
+                println!(
+                    "the current release's fonts are shown at {}",
+                    link.display()
+                );
+            }
             if installed.made_current {
                 println!("first release is current");
             } else {

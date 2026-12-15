@@ -26,7 +26,7 @@ pub const STRESS_NODES: usize = 500;
 /// Links of the stress graph.
 pub const STRESS_LINKS: usize = 750;
 /// Narrowest card that shows every menu bar title.
-const MENUBAR_CARD: f32 = 248.0;
+const MENUBAR_CARD: f32 = 256.0;
 /// Index of the View menu in the menu bar.
 const VIEW_MENU: usize = 3;
 

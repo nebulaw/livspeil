@@ -389,7 +389,7 @@ fn menu_size(env: &Env, app: &App, menu: &Menu) -> Vec2 {
     let theme = app.theme();
     let m = metrics(theme);
     let mut fonts = env.fonts();
-    let style = style::ui_text_style(theme, m.font, 400.0);
+    let style = style::ui_text_style(m.font, 400.0);
     let measure = |s: &str, fonts: &mut livspeil_ui_text::FontSystem| {
         TextLayout::new(fonts, s, &style, LayoutOptions::default())
             .width()

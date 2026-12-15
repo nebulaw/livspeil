@@ -29,6 +29,21 @@ pub fn stamp(date: &str) -> Option<String>;
 /// The UTC date of `seconds` since the Unix epoch, as manifests keep it.
 pub fn utc_date(seconds: i64) -> String;
 
+/// The fonts' folder inside a release.
+pub const FONTS_DIR: &str = "share/fonts";
+
+/// The fonts to install with a release.
+#[derive(Clone, Debug)]
+pub struct Fonts {
+    /// A folder with one folder of files per family (`assets/fonts`); files beside the family folders are not installed.
+    pub families: PathBuf,
+    /// Where to make the link to the current release's fonts if nothing is there ([`font_link`]); `None` for no link.
+    pub link: Option<PathBuf>,
+}
+
+/// The font link: `fonts/livspeil` in [`data_home`], a folder fontconfig reads by default.
+pub fn font_link(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf>;
+
 /// The most change lines a manifest keeps (the newest first, as `git log` gives them).
 pub const MAX_CHANGES: usize = 1000;
 
@@ -85,6 +100,8 @@ pub struct Install {
     pub binaries: Vec<PathBuf>,
     /// Where to make the command link if nothing is there ([`command_link`]); `None` for no link.
     pub command_link: Option<PathBuf>,
+    /// The type families, copied into `share/fonts/`.
+    pub fonts: Option<Fonts>,
 }
 
 /// What [`Store::install`] did.
@@ -96,12 +113,14 @@ pub struct Installed {
     pub made_current: bool,
     /// The command link.
     pub link: LinkOutcome,
+    /// The font link.
+    pub font_link: LinkOutcome,
 }
 
 /// Live's program.
 pub const LIVE: &str = "livspeil-live";
 
-/// What [`Store::install`] did with the command link.
+/// What [`Store::install`] did with a link (the command's, or the fonts').
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkOutcome {
     /// It made it.
@@ -186,7 +205,7 @@ impl Store {
     pub fn free_id(&self, base: &str) -> String;
     /// What is at `link`: nothing, or a link into the store.
     pub fn link_state(&self, link: &Path) -> Result<LinkState, ReleaseError>;
-    /// Install a release: its programs into `bin/` and its manifest, in a hidden folder of the store renamed to the id at the end, so a release is whole or absent.
+    /// Install a release: its programs into `bin/`, its fonts into `share/fonts/` and its manifest, in a hidden folder of the store renamed to the id at the end, so a release is whole or absent.
     pub fn install(&self, plan: Install) -> Result<Installed, ReleaseError>;
     /// The ids of the releases a `livspeil-live` of this store runs from right now (Linux, from `/proc`; empty elsewhere).
     pub fn running_live(&self) -> Vec<String>;
@@ -242,6 +261,8 @@ pub enum ReleaseError {
     Oldest(String),
     /// A program to install is missing.
     MissingBinary(PathBuf),
+    /// The folder of fonts to install is missing.
+    MissingFonts(PathBuf),
     /// `path` is in the way and is not ours to replace.
     Refused {
         /// The file.

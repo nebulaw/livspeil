@@ -809,6 +809,7 @@ impl Render for Gallery {
         let title = Label::new(page.title())
             .tone(Tone::Primary)
             .render(&theme)
+            .heading()
             .font_size(theme.tokens.type_scale.sizes[5])
             .font_weight(600.0)
             .semantics(|s| s.role(Role::Heading));

@@ -1,13 +1,13 @@
-layout width=74.421875 height=16 lines=1 rtl=false
-line 0 text=0..10 "0.125 1111" top=0 height=16 baseline=13 x=0 width=74.421875
-  run text=0..10 ltr font="Inter Variable" size=13 coords=[] color=TextPrimary
-    g1359 x=0 y=13 adv=8.4375
-    g1376 x=8.4375 y=13 adv=3.484375
-    g1360 x=11.921875 y=13 adv=8.4375
-    g1361 x=20.34375 y=13 adv=8.4375
-    g1364 x=28.78125 y=13 adv=8.4375
-    g1422 x=37.203125 y=13 adv=3.484375
-    g1360 x=40.703125 y=13 adv=8.4375
-    g1360 x=49.125 y=13 adv=8.4375
-    g1360 x=57.5625 y=13 adv=8.4375
-    g1360 x=65.984375 y=13 adv=8.4375
+layout width=73.453125 height=15 lines=1 rtl=false
+line 0 text=0..10 "0.125 1111" top=0 height=15 baseline=12 x=0 width=73.453125
+  run text=0..10 ltr font="Cal Sans Text UI" size=13 coords=[] color=TextPrimary
+    g976 x=0 y=12 adv=8.375
+    g1213 x=8.375 y=12 adv=3.640625
+    g977 x=12.015625 y=12 adv=8.375
+    g978 x=20.390625 y=12 adv=8.375
+    g981 x=28.765625 y=12 adv=8.375
+    g1195 x=37.140625 y=12 adv=2.78125
+    g977 x=39.9375 y=12 adv=8.375
+    g977 x=48.3125 y=12 adv=8.375
+    g977 x=56.6875 y=12 adv=8.375
+    g977 x=65.078125 y=12 adv=8.375
