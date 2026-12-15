@@ -43,17 +43,17 @@ startup and lifecycle tests do not establish general application correctness.
 
 | Mode | Command | Outer display protocol | Client protocol | Pixel destination |
 | --- | --- | --- | --- | --- |
-| Augmented | `livspeil wake` | winit over the host's Wayland/X11/native window system | In-process `Blank` clients; no external client protocol | A winit window |
-| Nested | `livspeil wake --nested` | winit over the existing compositor | Livspeil's Wayland server socket | A winit window |
-| Session | `livspeil wake --session` | None; direct Linux seat and display | Wayland clients through the Floor | DRM/KMS scanout buffers |
+| Augmented | `livspeil try --demo` | winit over the host's Wayland/X11/native window system | In-process `Blank` clients; no external client protocol | A winit window |
+| Nested | `livspeil try [APP...]` | winit over the existing compositor | Livspeil's Wayland server socket | A winit window |
+| Session | `livspeil wake` | None; direct Linux seat and display | Wayland clients through the Floor | DRM/KMS scanout buffers |
 
-`livspeil-live --session` (`make session`) runs Live on the seat (spec slice
-T2): the same Wayland server as nested Live serves apps there, on the
-screen's GPU. The session message layer, scanout backend, input mapping,
-session host and headless tests are implemented. The owner has validated
-real-seat modesetting, vblank behavior and the basic session path on the
-NVIDIA RTX 5070 Ti / DP-1 setup; broader application and driver coverage
-remains.
+`livspeil wake` (internally `livspeil-live --session`; `make session` remains
+a compatibility alias) runs Live on the seat (spec slice T2): the same
+Wayland server as nested Live serves apps there, on the screen's GPU. The
+session message layer, scanout backend, input mapping, session host and
+headless tests are implemented. The owner has validated real-seat
+modesetting, vblank behavior and the basic session path on the NVIDIA RTX
+5070 Ti / DP-1 setup; broader application and driver coverage remains.
 
 ### Augmented mode
 
@@ -444,7 +444,7 @@ are used as evidence.
 ## Part 3: App pictures
 
 How a Wayland app's picture gets from its memory to Live's screen
-(`livspeil wake --nested`), what Hyprland does for the same, what we took
+(`livspeil try [APP...]`), what Hyprland does for the same, what we took
 from it, and what comes next. Decisions D90 to D92; spec slices N1b, N2
 and N2b.
 
@@ -623,14 +623,14 @@ synchronization path.
 ## Part 4: The session screen
 
 Desk spec slice T1 (step 2.3 of the 2026-12-04 desktop plan), test plan section
-T. Live runs from a text console (`livspeil wake --session`): the
+T. Live runs from a text console (`livspeil wake`): the
 Floor drives the monitor, Live draws every frame into the Floor's scanout
 buffers with wgpu. This replaces the older plan, where the Floor drew with
 Smithay's GLES renderer (`floor-tty` without options still runs that
 skeleton; it has never run and stays as research, D89).
 
-Status (2026-12-06): the session output, session host and `livspeil
-wake --session` command path are implemented and tested headless. The owner
+Status (2026-12-06): the session output, session host and `livspeil wake`
+command path are implemented and tested headless. The owner
 validated seat acquisition, modesetting, vblank behavior and the basic
 application path on the NVIDIA RTX 5070 Ti / DP-1 setup. Broader application,
 driver and monitor coverage remains. The low-level validation command is

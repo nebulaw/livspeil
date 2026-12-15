@@ -14,8 +14,8 @@
 //!   renderer) on a thread of its own, talking to Live only by messages:
 //!   `FromFloor` (a toplevel opened, retitled, a picture, closed, a client
 //!   disconnected) and `ToFloor` (configure, close, focus, pointer and key
-//!   input, frame done). `livspeil wake --nested` runs it; `--session`
-//!   will too.
+//!   input, frame done). `livspeil try` runs it; `livspeil wake` will too
+//!   for the session path.
 //! - `session`: the screen of `--session` (desk spec slice T1): messages
 //!   with Live (`FromSession`, `ToSession`), the choices of mode and
 //!   buffer layout, the flip bookkeeping and a probe that needs no DRM

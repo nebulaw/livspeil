@@ -10,9 +10,10 @@ Commands and how-tos: the `livspeil` command line, scripting, Dream Mode, releas
 ## Everyday commands
 
 `make` lists shortcuts for the commands used day to day: `make check` (the
-full local gate), `make api`, `make build`, `make nested SPAWN="alacritty
-alacritty"`, `make session`, `make test-gpu`, `make probe`, `make goldens CRATE=...`, and
-others. Targets marked (owner) open windows; agents use only the headless
+full local gate), `make api`, `make build`, `make try SPAWN="alacritty"`,
+`make wake`, `make session`, `make test-gpu`, `make probe`,
+`make goldens CRATE=...`, and others. Targets marked (owner) open windows;
+agents use only the headless
 ones.
 
 ## Command line
@@ -302,8 +303,10 @@ moves to a newer one only when you say so (D93):
 ```sh
 git tag -a v0.1.0 -m 'Livspeil 0.1.0'  # mark the exact commit to release
 make release                 # build, then install that tagged release
-~/.local/bin/livspeil wake   # run the current release (also --nested)
+~/.local/bin/livspeil wake   # run the current release from a console
+livspeil try --demo          # try it in a window with sample clients
 livspeil releases            # list them; which is current, which runs
+livspeil version              # say which release this command is
 livspeil update              # make the newest current (next start)
 livspeil rollback            # back to the one before
 ```
@@ -320,14 +323,12 @@ start. Old releases stay.
 ## Try Live Mode
 
 ```sh
-cargo run --release -p livspeil-live
-# or, once both are built (cargo build --release -p livspeil-cli -p livspeil-live):
-target/release/livspeil wake
+livspeil try --demo
 ```
 
-This opens Live in a window with sample clients. To use it as your desktop,
-see "On the seat" below; D98 will make plain `livspeil wake` do that (board
-A43, not built yet).
+This opens Live in a window with sample clients. The short command
+`livspeil` lists the commands. `livspeil version` identifies the installed
+release and prints the changes recorded in its manifest.
 
 The desktop (`specs/desk.md`) on a black backdrop, with
 one empty window. Drag its title bar to move it; a press anywhere on it
@@ -384,8 +385,9 @@ workspace = 2                        # opens on workspace 2, made if needed
 
 ```sh
 cargo build --release -p livspeil-cli -p livspeil-live
-target/release/livspeil wake --nested --spawn alacritty
-# more than one: --spawn alacritty --spawn alacritty --spawn gtk4-demo
+target/release/livspeil try alacritty
+# commands with arguments: livspeil try --spawn "vkcube --wsi wayland"
+# more than one: livspeil try --spawn alacritty --spawn gtk4-demo
 ```
 
 Live serves a Wayland socket of its own (the Floor, on a thread of its
@@ -404,11 +406,22 @@ to shared memory).
 
 ### On the seat: Live as the desktop (Linux)
 
-From a text console (Ctrl+Alt+F3; inside tmux is fine):
+From a local text console (Ctrl+Alt+F3; a tmux started on that console is
+fine):
 
 ```sh
-make session                 # starts with no app; SPAWN="alacritty" to open one
+livspeil wake                         # starts with no app
+livspeil wake --spawn alacritty        # start one app
+# make session remains an equivalent Make shortcut; SPAWN="alacritty" opens one
 ```
+
+`wake` probes the display socket rather than trusting inherited display
+variables. This allows a TTY shell left behind after a compositor restart to
+start a new session. A live local display causes it to stop and suggest
+`livspeil try`; a remote SSH invocation is refused because it cannot safely
+own the local seat. For deliberate recovery only, `LIVSPEIL_WAKE_FORCE=1`
+ignores stale display detection and `LIVSPEIL_WAKE_ALLOW_REMOTE=1` explicitly
+allows a remote invocation.
 
 Live takes the screen and the input devices; no other desktop runs. Super
 is the desktop key: Super+Space opens the launcher, the window keys are
@@ -439,7 +452,22 @@ video; not a still picture) where the monitor can switch it without going
 dark. Ctrl+Alt+F1 to F12 switch consoles and back. Super+Shift+Q
 leaves: the apps close and the console returns. Everything Live and the Floor say is kept in
 a numbered, dated log per session in `~/.local/state/livspeil/logs`
-(`latest.log` is the newest; `RUST_LOG=debug make session` for more).
+(`latest.log` is the newest). Read it without starting Live with
+`livspeil logs`, follow it with `livspeil logs -f`, or use `livspeil logs N`
+for session N. `RUST_LOG=debug livspeil wake` enables more detail.
+
+### Check the machine
+
+```sh
+livspeil doctor
+```
+
+Doctor reports the GPU, driver, connected monitor, modes and any
+variable-refresh capability the kernel exposes in sysfs. It is read-only: it
+does not open a DRM device, start libseat, change a mode or take the seat.
+The seat line is deliberately marked unverified because no read-only probe
+can prove that a later libseat acquisition will succeed. Run it from any
+desktop for metadata; `wake` belongs on a local text console.
 
 ### The launcher
 
@@ -449,7 +477,7 @@ the top. Type to filter, Up and Down to choose, Enter to launch, Escape (or
 mod+Space, or a click outside) to close. With nothing typed the apps you
 opened last come first; they are kept in
 `~/.local/state/livspeil/launcher.toml`. Apps start only in nested Live
-(`make nested`, Linux), on the shown workspace; terminal apps (htop) open in
+(`make try`, Linux), on the shown workspace; terminal apps (htop) open in
 Alacritty. In augmented Live the launcher lists your apps but starts none: they
 would open on the desktop Live runs in.
 

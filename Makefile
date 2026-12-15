@@ -6,21 +6,16 @@
 # them (CLAUDE.md); they use the headless targets.
 
 .DEFAULT_GOAL := help
-.PHONY: help check api build release wake nested session dream gallery test-gpu probe goldens
+.PHONY: help check api build release wake try nested session dream gallery test-gpu probe goldens
 
-# Apps for `make nested`, one word each (alacritty, foot). For a command
-# with arguments use ARGS: make nested ARGS='--spawn "vkcube --wsi wayland"'
+# `SPAWN` is one shell command, optionally with arguments: for example
+# `make try SPAWN='vkcube --wsi wayland'`. Use the CLI directly with
+# repeated `--spawn` when more than one command is needed.
 # No application is started implicitly; choose one explicitly with SPAWN.
 SPAWN ?=
 ARGS ?=
 ROOM ?= examples/sun-and-lamp.room
 CRATE ?=
-# Where a session writes its own logs (Live and the Floor), one numbered,
-# dated file per session; latest.log is the newest. Match the runtime's XDG
-# rule: a relative XDG_STATE_HOME is invalid.
-SESSION_STATE_HOME ?= $(if $(filter /%,$(XDG_STATE_HOME)),$(XDG_STATE_HOME),$(if $(HOME),$(HOME)/.local/state,))
-SESSION_LOGS ?= $(if $(SESSION_STATE_HOME),$(SESSION_STATE_HOME)/livspeil/logs,)
-
 # Checks and tests save disk: no debug info, no incremental cache.
 check api test-gpu probe goldens: export CARGO_PROFILE_DEV_DEBUG := 0
 check api test-gpu probe goldens: export CARGO_INCREMENTAL := 0
@@ -42,17 +37,15 @@ build: ## Release build of livspeil and livspeil-live
 release: ## (owner) Build and install the clean Git-tagged commit
 	cargo xtask release
 
-wake: build ## (owner) Live with sample windows
-	target/release/livspeil wake
+wake: build ## (owner, from a console) Live on the seat; logs are created by Livspeil
+	target/release/livspeil wake $(if $(strip $(SPAWN)),--spawn "$(SPAWN)") $(ARGS)
 
-nested: build ## (owner) Nested Live with real apps: SPAWN="alacritty", ARGS=...
-	target/release/livspeil wake --nested $(foreach app,$(SPAWN),--spawn $(app)) $(ARGS)
+try: build ## (owner) Live in a window; SPAWN="app" starts nested clients, or ARGS=--demo
+	target/release/livspeil try $(if $(strip $(SPAWN)),--spawn "$(SPAWN)") $(ARGS)
 
-session: ## (owner, from a console) Live on the seat with real apps: SPAWN=..., Super+Shift+Q leaves; logs in ~/.local/state/livspeil/logs
-	@test -n "$(SESSION_LOGS)" || { echo "session: set HOME or an absolute XDG_STATE_HOME" >&2; exit 2; }
-	$(MAKE) build
-	@echo "session logs: $(SESSION_LOGS) (latest.log is this session's)"
-	target/release/livspeil wake --session $(foreach app,$(SPAWN),--spawn $(app)) $(ARGS)
+nested: try ## (owner) Compatibility name for `make try` with real apps
+
+session: wake ## (owner, from a console) Compatibility name for `make wake`; SPAWN=... starts apps
 
 dream: ## (owner) Dream Mode on ROOM=examples/sun-and-lamp.room
 	cargo run --release -p livspeil-dream -- $(ROOM)

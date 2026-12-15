@@ -2114,6 +2114,7 @@ version = "0.0.0"
 dependencies = [
  "livspeil-cmd",
  "livspeil-graph",
+ "livspeil-log",
  "livspeil-node-api",
  "livspeil-nodes-core",
  "livspeil-release",
@@ -2226,6 +2227,7 @@ dependencies = [
  "livspeil-floor",
  "livspeil-gpu-interop",
  "livspeil-inspect",
+ "livspeil-log",
  "livspeil-release",
  "livspeil-ui-core",
  "livspeil-ui-host-winit",
@@ -2249,6 +2251,14 @@ dependencies = [
  "wayland-client",
  "wgpu",
  "x11rb",
+]
+
+[[package]]
+name = "livspeil-log"
+version = "0.0.0"
+dependencies = [
+ "rustix 1.1.6",
+ "tracing",
 ]
 
 [[package]]
