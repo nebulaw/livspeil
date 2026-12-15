@@ -602,8 +602,15 @@ impl Nested {
                 l.redraw(surface);
                 cx.notify();
             });
+            // A size change changes the UI scene's geometry. Keep it on the
+            // normal UI-frame path even though the new client content also
+            // arrived with this commit.
+            app.request_frame();
         }
-        app.request_frame();
+        // A content commit is an output wake, not a request to rebuild the
+        // desktop scene. The session host can consume this with its retained
+        // frame when layout and policy are otherwise unchanged.
+        app.request_picture_frame();
     }
 
     /// `window` closed: its pictures go, and the desk drops its overlay or

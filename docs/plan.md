@@ -457,9 +457,10 @@ claim. A49 (motion, D103) is implemented and merged; its headless evidence is
 recorded on the board and it has not been verified in a live window or on the
 physical seat.
 
-Next: review the S2 API against the frame-path contract, then build the
-presenter/content-ledger/frame-trace stage (F2.1 to F2.5) before any Core/Shell
-process split. In parallel, continue A47, A44 and A46 only where their
+Next: review the S2 API against the frame-path contract, then complete the
+output-thread separation after the retained-scene, presenter, content-ledger
+and frame-trace slices (F2.1 to F2.5) are accepted. In parallel, continue A47,
+A44 and A46 only where their
 evidence does not require the scene rewrite; priority under load (F5.1) and
 the open rows of F6, F5, F7 and F1 follow the frame-path review.
 

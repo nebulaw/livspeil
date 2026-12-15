@@ -160,6 +160,14 @@ impl App {
     pub fn apply_config_event(&mut self, event: ConfigEvent) -> Result<(), ConfigError>;
     /// Ask for a frame even if nothing is dirty (custom animations).
     pub fn request_frame(&mut self);
+    /// Ask a host to present a changed external surface using its retained scene.
+    pub fn request_picture_frame(&mut self);
+    /// Whether the UI tree itself needs a new display list.
+    pub fn needs_ui_frame(&self) -> bool;
+    /// Whether an external surface asked for a presentation wake.
+    pub fn picture_frame_requested(&self) -> bool;
+    /// Consume an external-surface wake after selecting a retained-scene output.
+    pub fn take_picture_frame_request(&mut self) -> bool;
     /// Seconds since the previous frame (as given to [`App::draw_frame`]).
     pub fn frame_delta(&self) -> f32;
     /// Frames drawn so far.

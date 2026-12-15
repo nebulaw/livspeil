@@ -944,6 +944,7 @@ pub fn run<R: SceneRenderer>(
     let settings = settings::Watch::new(settings, &app);
     let mut host = Host {
         app,
+        retained_frame: RetainedFrame::default(),
         renderer,
         st,
         pictures,
@@ -1005,8 +1006,37 @@ enum Pumped {
 
 /// The session host's loop: the desktop, its renderer, the nested Floor
 /// and the seat session's state, between wake-ups.
+#[derive(Debug, Default)]
+struct RetainedFrame(Option<livspeil_ui_core::Frame>);
+
+impl RetainedFrame {
+    fn replace(&mut self, frame: livspeil_ui_core::Frame) {
+        self.0 = Some(frame);
+    }
+
+    fn is_some(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Take the retained frame only for an external-picture wake. Leaving it
+    /// in place when the UI is invalidated is important: a later normal draw
+    /// owns the replacement, while a failed output attempt can retry the
+    /// same scene without manufacturing a second copy.
+    fn take_content(&mut self, app: &mut App) -> Option<livspeil_ui_core::Frame> {
+        if app.needs_ui_frame() || !app.picture_frame_requested() {
+            return None;
+        }
+        let frame = self.0.take()?;
+        let _ = app.take_picture_frame_request();
+        Some(frame)
+    }
+}
+
 struct Host<R> {
     app: App,
+    /// The last UI-produced frame. External surface commits may reuse its
+    /// scene, but only while the UI has no invalidation of its own.
+    retained_frame: RetainedFrame,
     renderer: R,
     st: State,
     pictures: crate::nested::Pictures,
@@ -1237,7 +1267,10 @@ impl<R: SceneRenderer> Host<R> {
         if self.st.gpu.is_none() || decision.route().is_none() {
             return Ok(());
         }
-        let drawn = self.draw_now();
+        let content_only = !self.app.needs_ui_frame()
+            && self.app.picture_frame_requested()
+            && self.retained_frame.is_some();
+        let drawn = self.draw_now(content_only);
         if !self.st.presenter.in_flight() {
             self.st
                 .presenter
@@ -1248,7 +1281,7 @@ impl<R: SceneRenderer> Host<R> {
     }
 
     /// Draw the due frame: see [`Self::draw`].
-    fn draw_now(&mut self) -> Result<(), String> {
+    fn draw_now(&mut self, content_only: bool) -> Result<(), String> {
         if self.st.timing.wanted() {
             let answer = livspeil_inspect::Inspection::of(&timing::Timing {
                 st: &self.st,
@@ -1258,7 +1291,17 @@ impl<R: SceneRenderer> Host<R> {
         }
         let began = Instant::now();
         let dt = self.st.scheduler.begin(self.start.elapsed());
-        let mut frame = self.app.draw_frame(dt);
+        let mut frame = if content_only {
+            // The retained scene is moved out for this output transaction so
+            // damage tinting cannot clone it or mutate the copy kept for a
+            // future content-only wake. It is restored on every successful
+            // path below.
+            self.retained_frame
+                .take_content(&mut self.app)
+                .ok_or("content-only output has no retained UI frame")?
+        } else {
+            self.app.draw_frame(dt)
+        };
         self.st.scheduler.end(frame.needs_next_frame);
         // Damage: what this frame changed, then what the buffer it goes
         // into missed since it was last drawn.
@@ -1284,6 +1327,7 @@ impl<R: SceneRenderer> Host<R> {
         let composing = Instant::now();
         let trace_at = self.start.elapsed();
         if self.scan_out_directly(&frame.scene, viewport, trace_at)? {
+            self.retained_frame.replace(frame);
             self.mark(began, composing, dt, Drawn::Scanout, damaged);
             return Ok(());
         }
@@ -1306,6 +1350,7 @@ impl<R: SceneRenderer> Host<R> {
             if drawn { Drawn::Composed } else { Drawn::Kept },
             damaged,
         );
+        self.retained_frame.replace(frame);
         Ok(())
     }
 
@@ -2115,6 +2160,66 @@ fn screen_event_is_current(current_screen: Option<u64>, event_screen: u64) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_wake_uses_retained_frame_without_drawing_the_app() {
+        let mut app = App::new();
+        let mut retained = RetainedFrame::default();
+        retained.replace(livspeil_ui_core::Frame::default());
+        app.request_picture_frame();
+
+        let before = app.frame_count();
+        let frame = retained
+            .take_content(&mut app)
+            .expect("content wake should use the retained frame");
+
+        assert_eq!(frame, livspeil_ui_core::Frame::default());
+        assert_eq!(app.frame_count(), before);
+        assert!(!app.needs_frame());
+    }
+
+    #[test]
+    fn retained_scene_still_damages_a_changed_picture() {
+        use livspeil_ui_core::{PaintCmd, Scene, SurfaceRun};
+        use livspeil_ui_layout::{Corners, Rect, Size};
+        use livspeil_ui_theme::Color;
+
+        let scene = Scene {
+            commands: vec![PaintCmd::Surface(SurfaceRun {
+                element: livspeil_ui_core::ElementId(1),
+                rect: Rect::new(10.0, 20.0, 300.0, 200.0),
+                radii: Corners::default(),
+                surface: livspeil_ui_core::SurfaceId(9),
+                placeholder: Color::BLACK,
+            })],
+        };
+        let mut damage = DamageTracker::new();
+        let viewport = Size::new(800.0, 600.0);
+        assert_eq!(damage.damage(&scene, viewport, |_| false), Damage::Full);
+        let changed = damage.damage(&scene, viewport, |surface| {
+            surface == livspeil_ui_core::SurfaceId(9)
+        });
+
+        assert!(!changed.is_empty(), "changed picture must reach damage");
+    }
+
+    #[test]
+    fn ui_invalidation_keeps_content_wake_on_the_normal_frame_path() {
+        let mut app = App::new();
+        let mut retained = RetainedFrame::default();
+        retained.replace(livspeil_ui_core::Frame::default());
+        app.request_picture_frame();
+        app.request_frame();
+
+        assert!(retained.take_content(&mut app).is_none());
+        assert!(app.needs_ui_frame());
+        assert_eq!(app.frame_count(), 0);
+
+        let frame = app.draw_frame(1.0 / 60.0);
+        assert_eq!(app.frame_count(), 1);
+        retained.replace(frame);
+    }
+
     fn commit(
         ledger: &mut PresentationLedger,
         frame: Frame,

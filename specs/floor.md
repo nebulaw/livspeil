@@ -1056,7 +1056,20 @@ this plan.
 allocation. A covering app shown directly with a still UI costs no
 composition. A callback-only commit costs nothing beyond its answer.
 
-**As built (Stage 2/presenter).** `ToFloor::Presented` is the refresh: every
+**As built (Stage 2/presenter).** `Nested::frame` raises an external-picture
+wake distinct from `App::request_frame`. The session host retains the last
+successfully drawn `App::Frame`; if a content wake arrives while the UI has no
+invalidation and a retained frame exists, it consumes that frame's scene in
+the normal damage, `Pictures`, direct-scanout and presentation-ledger path
+without calling `App::draw_frame`. A first frame, resize, scale, layout,
+focus, input, animation or configuration invalidation always takes the normal
+UI path, so a retained scene cannot cross a viewport or policy change. The
+headless tests cover unchanged app frame count, changed-picture damage and
+normal-frame fallback under concurrent UI invalidation. The path remains in
+the current host thread; it is not the future Core/Shell output-thread split,
+and physical/real-client acceptance is still open.
+
+`ToFloor::Presented` is the refresh: every
 window the frame shows (`Pictures::visible`, the scene's surface runs,
 once each) with its generation. The session host sends it at `Shown` for
 a flip (drawn or direct) and at once for a draw that flipped nothing
