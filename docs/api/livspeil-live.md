@@ -24,10 +24,6 @@ Also here, listed in their own module below:
 - `live::Live`
 - `live::OverlayLayer`
 
-Also re-exported here, not expanded (from another crate, or made by a macro):
-
-- `livspeil_log as session_log`
-
 ```rust
 /// Height of the title bar.
 pub const TITLE_BAR: f32 = 36.0;
