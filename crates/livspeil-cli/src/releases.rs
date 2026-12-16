@@ -197,6 +197,17 @@ pub fn rollback(args: impl Iterator<Item = String>) -> ExitCode {
                 "Live starts it the next time it starts; {from} is not offered again. \
                  `livspeil update` goes back to the newest."
             );
+            if store
+                .release(&s.to)
+                .is_some_and(|release| !release.has_fonts())
+            {
+                println!(
+                    "{} was made before the fonts were shipped: if a font link exists, it \
+                     points at nothing until a newer release is current, and text falls \
+                     back to system fonts.",
+                    s.to
+                );
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
