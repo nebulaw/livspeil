@@ -828,7 +828,7 @@ impl FloorSender {
     /// A sender with no server behind it, for tests of code that only
     /// reports to the Floor. Messages queue in the returned receiver, which
     /// must stay alive for sends to succeed.
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn detached() -> (Self, calloop::channel::Channel<ToFloor>) {
         let (sender, receiver) = calloop::channel::channel();

@@ -53,6 +53,7 @@ livspeil-ui-shot = { path = "../livspeil-ui-shot" }
 tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+livspeil-floor = { path = "../livspeil-floor", features = ["session", "testing"] }
 smithay-client-toolkit = { version = "0.19", default-features = false }
 wayland-client = "0.31"
 # The GPU path on this machine's GPU (N36): a device, and DMA-BUFs to show.

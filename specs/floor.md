@@ -1036,9 +1036,12 @@ one place.
    these records rather than added logging.
    A frame's identity is its windows ordered by surface, built in one
    place for begin, submit and drop (the visible list is in stacking
-   order), and an error in this bookkeeping never ends the session: the
-   host logs it, counts it, resets the books as a pause does and keeps
-   drawing (A61).
+   order), and an error in this bookkeeping or in the output controller
+   never ends the session: the host logs it (sampled, with the count),
+   counts it, resets the books and the presenter as a pause does and keeps
+   drawing. A screen `Shown` or `Refused` acknowledges the output whatever
+   the books say, so a degraded frame cannot leave the presenter in flight
+   (A61).
 
 **Owners.** The Floor owns callbacks, barriers and buffers, and answers
 them from one message Live sends per refresh (`Presented`: the vblank and,
