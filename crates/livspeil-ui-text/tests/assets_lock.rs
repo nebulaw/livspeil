@@ -45,6 +45,16 @@ fn every_vendored_font_file_matches_the_lock() {
             .collect();
         assert_eq!(field(line, "sha256"), hash, "{path}");
         assert_eq!(field(line, "license"), "OFL-1.1", "{path}");
+        if path.ends_with("/OFL.txt") {
+            // A licence is the upstream text byte for byte. `upstream-sha256`
+            // is the hash measured from the download, not from this tree, so
+            // regenerating the lock with an edited file still fails here.
+            assert_eq!(
+                field(line, "upstream-sha256"),
+                field(line, "sha256"),
+                "{path}: the licence differs from upstream"
+            );
+        }
         assert!(locked.insert(path.to_owned()), "{path} twice");
     }
 
