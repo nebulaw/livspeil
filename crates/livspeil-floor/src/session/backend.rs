@@ -36,7 +36,7 @@ use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 
 use super::probe::{connector_name, mode_info};
 use super::seat::{Action, SeatInput};
-use super::seat_loss::{SeatLoss, Verdict, is_seat_loss};
+use super::seat_loss::{ErrorClass, SeatLoss, Verdict, classify};
 use super::{
     CLIENT_FRAMEBUFFERS, Candidate, DmabufPlane, Flips, Frame, FromSession, Screen, Step,
     ToSession, choose_layouts, pick_mode,
@@ -1259,7 +1259,9 @@ impl Output {
                         self.surface.page_flip(planes, true)
                     };
                     if let Err(e) = done {
-                        if let Some(freed) = self.seat_loss_steps(&e, "direct scanout flip") {
+                        if let Some(freed) =
+                            self.seat_loss_steps(&e, modeset, "direct scanout flip")
+                        {
                             queue.retain(|s| !s.is_commit());
                             queue.extend(freed);
                             continue;
@@ -1343,7 +1345,7 @@ impl Output {
                         self.surface.page_flip(planes, true)
                     };
                     if let Err(e) = done {
-                        if let Some(freed) = self.seat_loss_steps(&e, "scanout flip") {
+                        if let Some(freed) = self.seat_loss_steps(&e, modeset, "scanout flip") {
                             queue.retain(|s| !s.is_commit());
                             queue.extend(freed);
                             continue;
@@ -1379,7 +1381,7 @@ impl Output {
                     // The commit carries the CRTC's state too (Smithay
                     // puts variable refresh in every flip).
                     if let Err(e) = self.surface.page_flip([cursor.state()], true) {
-                        if let Some(freed) = self.seat_loss_steps(&e, "state commit") {
+                        if let Some(freed) = self.seat_loss_steps(&e, false, "state commit") {
                             queue.retain(|s| !s.is_commit());
                             queue.extend(freed);
                             continue;
@@ -1412,7 +1414,7 @@ impl Output {
             }
             DrmEvent::VBlank(_) => {}
             DrmEvent::Error(e) => {
-                if let Some(freed) = self.seat_loss_steps(e, "DRM event") {
+                if let Some(freed) = self.seat_loss_steps(e, false, "DRM event") {
                     self.steps(freed, None);
                 } else {
                     self.give_up(StopReason::new(StopClass::Drm, e));
@@ -1442,10 +1444,7 @@ impl Output {
                 // Make the state machine inactive before doing anything that
                 // could schedule a DRM operation. libseat may already have
                 // revoked master before this callback reaches us.
-                // The seat's pause is the answer to a suspected loss. The
-                // master may already be gone, so a suspected loss also means
-                // no plane clear here (A63): it would only fail.
-                let master_lost = self.seat_loss.suspected();
+                // The seat's pause is the answer to a suspected loss (A63).
                 self.seat_loss.clear();
                 let steps = self
                     .screen
@@ -1456,13 +1455,12 @@ impl Output {
                     cursor.at = None;
                     // A VT switch must not leave the old hardware cursor
                     // visible to the compositor that takes the seat next.
-                    // Clear it before releasing DRM when libseat still
-                    // reports ownership. If the callback arrives after
-                    // revocation, there is no safe write left to make; the
-                    // next owner is responsible for its normal modeset
-                    // reset, and we keep the cursor logically hidden here.
+                    // libseat sets `is_active` false in the callback that
+                    // got us here, so this clear only runs for a notifier
+                    // that reports the pause before revoking; with no
+                    // master there is no safe write left to make, and the
+                    // next owner resets the planes.
                     if self.session.is_active()
-                        && !master_lost
                         && let Err(error) = self.surface.clear_plane(cursor.plane)
                     {
                         tracing::warn!(%error, "failed to clear cursor plane during VT pause");
@@ -1493,15 +1491,14 @@ impl Output {
                 );
                 self.seat_loss.clear();
                 if let Err(e) = self.drm.activate(false) {
-                    // Switched away again before the master came back: the
-                    // next pause is on its way, not a failure.
-                    if self.seat_loss_steps(&e, "activate").is_none() {
-                        self.give_up(StopReason::new(StopClass::Drm, format!("activate: {e}")));
-                    }
+                    self.give_up(StopReason::new(StopClass::Drm, format!("activate: {e}")));
                     return;
                 }
                 if let Err(e) = self.surface.reset_state() {
-                    if self.seat_loss_steps(&e, "surface reset").is_some() {
+                    // Switched away again before the reset: the next pause
+                    // is on its way. No `Resumed` is sent, so Live can see
+                    // `Paused` twice.
+                    if self.seat_loss_steps(&e, false, "surface reset").is_some() {
                         return;
                     }
                     self.give_up(StopReason::new(
@@ -1591,40 +1588,43 @@ impl Output {
         self.stop = true;
     }
 
-    /// A63: a permission error from DRM means the seat may be going away
-    /// (the kernel takes the master before libseat's pause reaches us).
-    /// Start the bounded grace and return the frames the lost commits held,
-    /// all released once and the next flip set to modeset; `None` when
-    /// `error` is another kind of failure. The seat's own pause then
-    /// finds nothing left to release.
-    fn seat_loss_steps(&mut self, error: &DrmError, what: &str) -> Option<Vec<Step>> {
-        if !is_seat_loss(error) {
-            return None;
-        }
-        tracing::warn!(
-            session_epoch = self.seat_epoch.epoch,
-            seat_active = self.session.is_active(),
-            %error,
-            "{what} lost the DRM master; waiting for the seat's pause"
+    /// A63: the seat-loss rule (`seat_loss.rs`) applied to a failed commit
+    /// (`modeset` says whether it set the mode). `Some(steps)`: the seat is
+    /// lost, the grace started and the frames went back once; the seat's
+    /// pause then finds nothing to release. `None`: ordinary handling.
+    fn seat_loss_steps(
+        &mut self,
+        error: &DrmError,
+        modeset: bool,
+        what: &str,
+    ) -> Option<Vec<Step>> {
+        let class = classify(error);
+        let steps = self.seat_loss.commit_failed(
+            class,
+            modeset,
+            Instant::now(),
+            self.screen.as_mut().map(|s| &mut s.flips),
         );
-        self.seat_loss.suspect(Instant::now());
-        Some(
-            self.screen
-                .as_mut()
-                .map(|s| s.flips.pause())
-                .unwrap_or_default(),
-        )
+        if class != ErrorClass::Other && (steps.is_some() || modeset) {
+            tracing::warn!(
+                session_epoch = self.seat_epoch.epoch,
+                seat_active = self.session.is_active(),
+                %error,
+                "{what} may have lost the DRM master; waiting for the seat's pause"
+            );
+        }
+        steps
     }
 
     /// End the grace of a suspected seat loss: a seat still active after
-    /// it is a real permission fault, and fails closed.
+    /// it is a real permission fault, and fails closed; an inactive seat
+    /// drops a stale suspicion.
     fn check_seat_loss(&mut self) {
         if self
             .seat_loss
-            .verdict(Instant::now(), self.session.is_active())
+            .check(Instant::now(), self.session.is_active())
             == Verdict::Fail
         {
-            self.seat_loss.clear();
             self.give_up(StopReason::new(
                 StopClass::Drm,
                 "DRM refused access and the seat stayed active",
@@ -1645,7 +1645,7 @@ impl Output {
         if self.session.is_active()
             && let Err(error) = self.surface.clear_plane(cursor.plane)
         {
-            if is_seat_loss(&error) {
+            if classify(&error) == ErrorClass::Permission {
                 // The plane clear lost the master: the seat is going away,
                 // and the cursor is not the problem. Keep it; the pause
                 // hides it and the resume resets it.
