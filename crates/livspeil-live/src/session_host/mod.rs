@@ -1252,7 +1252,7 @@ impl<R: SceneRenderer> Host<R> {
             _ => {}
         }
         let attach = matches!(message, FromSession::Gpu { .. }) && self.st.gpu.is_none();
-        let settled = self.st.handle(
+        self.st.handle(
             message,
             &self.sender,
             &mut self.app,
@@ -1268,8 +1268,6 @@ impl<R: SceneRenderer> Host<R> {
             && self.st.screen.as_ref().map(SessionScreen::serial) != prior_screen
         {
             self.ask_vrr(false);
-        } else if let Some((frame, how)) = settled {
-            self.st.acknowledge_output(frame, how)?;
         }
         if paused {
             // Return nested client leases before the Floor is told to
@@ -2089,7 +2087,9 @@ impl State {
         }
     }
 
-    /// Take in one of the session's messages at host time `now`.
+    /// Take in one of the session's messages at host time `now`. What the
+    /// screen says about a frame goes to the books and the output controller
+    /// first ([`Self::apply_screen_event`]), then the message's own effect.
     fn handle(
         &mut self,
         message: FromSession,
@@ -2097,10 +2097,16 @@ impl State {
         app: &mut App,
         now: Duration,
         (live, pointer_view): (Model<Live>, Option<EntityId>),
-    ) -> Result<Option<(Frame, Terminal)>, String> {
-        let mut settled = self
-            .note_shown(&message, now)?
-            .map(|frame| (frame, Terminal::Shown));
+    ) -> Result<(), String> {
+        if let FromSession::Shown {
+            screen, sequence, ..
+        } = &message
+        {
+            self.vblank.record(*screen, *sequence);
+        }
+        if let Some(event) = self.screen_event(&message) {
+            self.apply_screen_event(event, now)?;
+        }
         match message {
             FromSession::Gpu { render_node } => self.gpu_offered(render_node, sender)?,
             FromSession::Screen(info) => {
@@ -2121,40 +2127,83 @@ impl State {
             FromSession::Key(_) | FromSession::Pointer(_) => self.input(&message, app, now),
             FromSession::Stopped(reason) => return Err(format!("session stopped: {reason}")),
             FromSession::Paused => self.paused(app, now, &live)?,
-            message => {
-                settled = self.screen_message(&message, app, now, &live)?.or(settled);
-            }
+            message => self.screen_message(&message, app, now, &live),
         }
-        Ok(settled)
+        Ok(())
     }
 
-    /// The vblank of a `Shown` screen buffer, and the windows presented in
-    /// it, told to the Floor (presentation feedback).
-    fn note_shown(
-        &mut self,
-        message: &FromSession,
-        now: Duration,
-    ) -> Result<Option<Frame>, String> {
-        if let FromSession::Shown {
-            screen, sequence, ..
-        } = message
-        {
-            self.vblank.record(*screen, *sequence);
-        }
-        let Some(screen) = self.screen.as_mut() else {
-            return Ok(None);
-        };
-        let Some(shown) = screen.message(message) else {
-            return Ok(None);
-        };
+    /// What `message` says about a frame of the current screen, if anything.
+    /// The screen filters it: a message of another screen, a buffer it does
+    /// not hold, or a `Shown` it did not expect is no event.
+    fn screen_event(&mut self, message: &FromSession) -> Option<ScreenEvent> {
+        let screen = self.screen.as_mut()?;
+        let shown = screen.message(message);
         let refresh_mhz = screen.refresh_mhz();
-        self.shown_presentation(shown.frame, shown.time, shown.sequence, refresh_mhz, now)
+        let current = Some(screen.serial());
+        match message {
+            FromSession::Shown { .. } => shown.map(|shown| ScreenEvent::Shown {
+                frame: shown.frame,
+                time: shown.time,
+                sequence: shown.sequence,
+                refresh_mhz,
+            }),
+            FromSession::Free { screen, frame } if screen_event_is_current(current, *screen) => {
+                Some(ScreenEvent::Released { frame: *frame })
+            }
+            FromSession::Refused { screen, id } if screen_event_is_current(current, *screen) => {
+                Some(ScreenEvent::Refused { id: *id })
+            }
+            _ => None,
+        }
+    }
+
+    /// The one path from a screen's answer about a frame to the books (what
+    /// Floor is told was presented or discarded) and to the output controller
+    /// (the flight ends). The controller is told whatever the books say: that
+    /// is a fact about the screen event, not about the books.
+    fn apply_screen_event(&mut self, event: ScreenEvent, now: Duration) -> Result<(), String> {
+        match event {
+            ScreenEvent::Shown {
+                frame,
+                time,
+                sequence,
+                refresh_mhz,
+            } => {
+                self.shown_presentation(frame, time, sequence, refresh_mhz, now)?;
+                self.acknowledge_output(frame, Terminal::Shown)
+            }
+            ScreenEvent::Released { frame } => {
+                self.removed_presentation(frame, ReleaseReason::OutputReleased, "released", now)?;
+                self.acknowledge_output(frame, Terminal::Released)
+            }
+            ScreenEvent::Refused { id } => {
+                let frame = Frame::Client(id);
+                self.removed_presentation(frame, ReleaseReason::OutputRefused, "refused", now)?;
+                self.acknowledge_output(frame, Terminal::Refused)
+            }
+        }
+    }
+
+    /// A frame left the output without being shown: close its books.
+    fn removed_presentation(
+        &mut self,
+        frame: Frame,
+        reason: ReleaseReason,
+        what: &str,
+        now: Duration,
+    ) -> Result<(), String> {
+        match self.pending_presentations.remove(frame, now, reason) {
+            Ok(discarded) => {
+                self.discard_presentations(discarded, PresentationDiscardReason::OutputEnded)
+            }
+            Err(error) => {
+                self.degrade_presentations(&format!("{what} presentation trace"), &error, now)
+            }
+        }
     }
 
     /// A screen buffer was shown: tell Floor which windows were presented.
-    /// Always returns the frame, to acknowledge the output: that is a fact
-    /// about the screen event and not about the books. When they fail or know
-    /// no such frame, the frame is still no longer in flight.
+    /// When the books fail or know no such frame, nothing is reported.
     fn shown_presentation(
         &mut self,
         frame: Frame,
@@ -2162,7 +2211,7 @@ impl State {
         sequence: u32,
         refresh_mhz: u32,
         now: Duration,
-    ) -> Result<Option<Frame>, String> {
+    ) -> Result<(), String> {
         let taken = self
             .pending_presentations
             .take(frame, time, Some(u64::from(sequence)), now);
@@ -2181,7 +2230,7 @@ impl State {
                 refresh_mhz,
             });
         }
-        Ok(Some(frame))
+        Ok(())
     }
 
     /// The session offered its render node: the host draws with it, once,
@@ -2357,81 +2406,48 @@ impl State {
         Ok(())
     }
 
-    /// The other messages of the session's screen: buffers shown, freed or
-    /// refused, and the seat back from another console.
+    /// The other messages of the session's screen: the seat back from another
+    /// console, and the input latency of a shown frame.
     fn screen_message(
         &mut self,
         message: &FromSession,
         app: &mut App,
         now: Duration,
         live: &Model<Live>,
-    ) -> Result<Option<(Frame, Terminal)>, String> {
+    ) {
         self.input.event(message, now);
-        let current_screen = self.screen.as_ref().map(SessionScreen::serial);
-        let mut settled = None;
-        match message {
-            FromSession::Free { screen, frame }
-                if screen_event_is_current(current_screen, *screen) =>
-            {
-                match self
-                    .pending_presentations
-                    .remove(*frame, now, ReleaseReason::OutputReleased)
-                {
-                    Ok(discarded) => {
-                        self.discard_presentations(
-                            discarded,
-                            PresentationDiscardReason::OutputEnded,
-                        )?;
-                    }
-                    Err(error) => {
-                        self.degrade_presentations("released presentation trace", &error, now)?;
-                    }
-                }
-                // Let go of without a `Shown`: its flight, if it is the one
-                // in flight, is over.
-                settled = Some((*frame, Terminal::Released));
-            }
-            FromSession::Refused { screen, id }
-                if screen_event_is_current(current_screen, *screen) =>
-            {
-                match self.pending_presentations.remove(
-                    Frame::Client(*id),
-                    now,
-                    ReleaseReason::OutputRefused,
-                ) {
-                    Ok(discarded) => {
-                        self.discard_presentations(
-                            discarded,
-                            PresentationDiscardReason::OutputEnded,
-                        )?;
-                    }
-                    Err(error) => {
-                        self.degrade_presentations("refused presentation trace", &error, now)?;
-                    }
-                }
-                // The output refused a frame it was given, so that frame is
-                // no longer in flight, whatever the books knew of it.
-                settled = Some((Frame::Client(*id), Terminal::Refused));
-            }
-            FromSession::Resumed => {
-                tracing::info!(session_id = self.session_id, "session host resumed");
-                // Floor reset the kernel cursor plane while the seat was
-                // inactive. Re-arm the host-side state so the pointer is
-                // sent again before the first resumed frame.
-                self.cursor = Self::cursor_state_after_resume(live.read(app).hardware_pointer());
-                // Back from another console: draw every buffer whole.
-                self.history.clear();
-                self.drawn_at.iter_mut().for_each(|d| *d = None);
-                app.request_frame();
-            }
-            _ => {}
+        if matches!(message, FromSession::Resumed) {
+            tracing::info!(session_id = self.session_id, "session host resumed");
+            // Floor reset the kernel cursor plane while the seat was
+            // inactive. Re-arm the host-side state so the pointer is
+            // sent again before the first resumed frame.
+            self.cursor = Self::cursor_state_after_resume(live.read(app).hardware_pointer());
+            // Back from another console: draw every buffer whole.
+            self.history.clear();
+            self.drawn_at.iter_mut().for_each(|d| *d = None);
+            app.request_frame();
         }
         if let Some(presented_at) = shown_time(message) {
             self.input_latency
                 .record_until(&mut self.pending_inputs, presented_at);
         }
-        Ok(settled)
     }
+}
+
+/// What a session message says about a frame of the current screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScreenEvent {
+    /// The screen showed `frame`.
+    Shown {
+        frame: Frame,
+        time: Option<Duration>,
+        sequence: u32,
+        refresh_mhz: u32,
+    },
+    /// The screen let go of `frame` (a buffer it no longer scans out).
+    Released { frame: Frame },
+    /// The screen refused the client buffer `id` given to it.
+    Refused { id: u64 },
 }
 
 fn screen_event_is_current(current_screen: Option<u64>, event_screen: u64) -> bool {
@@ -2687,13 +2703,9 @@ mod tests {
             }
             assert!(state.presenter.in_flight().unwrap());
 
-            let later = Duration::from_millis(2);
-            let acked = state
-                .shown_presentation(Frame::Buffer(0), None, 1, 60_000, later)
+            state
+                .apply_screen_event(shown(Frame::Buffer(0)), Duration::from_millis(2))
                 .unwrap();
-            if let Some(frame) = acked {
-                state.acknowledge_output(frame, Terminal::Shown).unwrap();
-            }
             assert!(
                 !state.presenter.in_flight().unwrap(),
                 "lost_books={lost_books}"
@@ -2728,39 +2740,116 @@ mod tests {
         assert_eq!(state.degraded, 2);
     }
 
+    fn shown(frame: Frame) -> ScreenEvent {
+        ScreenEvent::Shown {
+            frame,
+            time: None,
+            sequence: 1,
+            refresh_mhz: 60_000,
+        }
+    }
+
+    /// A frame is in flight on `frame`, planned and submitted as the host does.
+    fn in_flight_on(state: &mut State, frame: Frame, at: u64) {
+        let plan = plan_compose(state, Duration::from_millis(at));
+        state.submitted_to("test", Some(plan), frame).unwrap();
+        assert!(state.presenter.in_flight().unwrap());
+    }
+
     #[test]
     fn a_late_answer_about_an_earlier_frame_does_not_acknowledge_the_next() {
         // Direct-scanout frame A is queued in the output; a degrade resets
-        // the controller; composed frame B is submitted; then A's Shown (and
-        // a Refused) arrive late.
+        // the controller; composed frame B is submitted; then A's Shown, its
+        // Refused and its Free arrive late, through the one path a screen
+        // answer takes.
         let (mut state, _floor) = degraded_state();
-        let at = Duration::from_millis(1);
-        let plan = plan_compose(&state, at);
-        assert!(plan.decision.route().is_some());
-        state
-            .submitted_to("test", Some(plan), Frame::Client(5))
-            .unwrap();
+        let at = Duration::from_millis(5);
+        in_flight_on(&mut state, Frame::Client(5), 1);
         state
             .presenter_step("test", |p| p.reset().map(|_| ()))
             .unwrap();
-        let plan = plan_compose(&state, Duration::from_millis(2));
-        assert!(plan.decision.route().is_some());
-        state
-            .submitted_to("test", Some(plan), Frame::Buffer(0))
-            .unwrap();
+        in_flight_on(&mut state, Frame::Buffer(0), 2);
 
-        for how in [Terminal::Shown, Terminal::Refused] {
-            state.acknowledge_output(Frame::Client(5), how).unwrap();
+        for late in [
+            shown(Frame::Client(5)),
+            ScreenEvent::Refused { id: 5 },
+            ScreenEvent::Released {
+                frame: Frame::Client(5),
+            },
+        ] {
+            state.apply_screen_event(late, at).unwrap();
             assert!(
                 state.presenter.in_flight().unwrap(),
-                "{how:?} acked B early"
+                "{late:?} acked B early"
             );
         }
         state
-            .acknowledge_output(Frame::Buffer(0), Terminal::Shown)
+            .apply_screen_event(shown(Frame::Buffer(0)), at)
             .unwrap();
         assert!(!state.presenter.in_flight().unwrap());
         assert_eq!(state.degraded, 0, "a late answer is not an error");
+        // A duplicate of the answer that did match changes nothing either.
+        state
+            .apply_screen_event(shown(Frame::Buffer(0)), at)
+            .unwrap();
+        assert_eq!(state.degraded, 0);
+    }
+
+    #[test]
+    fn a_refusal_or_release_ends_the_flight_whatever_the_books_know() {
+        for event in [
+            ScreenEvent::Refused { id: 9 },
+            ScreenEvent::Released {
+                frame: Frame::Client(9),
+            },
+        ] {
+            let (mut state, _floor) = degraded_state();
+            in_flight_on(&mut state, Frame::Client(9), 1);
+            // The books never saw this frame.
+            state
+                .apply_screen_event(event, Duration::from_millis(2))
+                .unwrap();
+            assert!(!state.presenter.in_flight().unwrap(), "{event:?}");
+            assert_eq!(state.degraded, 0);
+        }
+    }
+
+    #[test]
+    fn messages_without_a_current_screen_do_not_acknowledge_the_output() {
+        // Through the real handler: no screen is connected, so a Shown, a
+        // Refused and a Free are not for the current screen (a stale screen's
+        // answers are filtered the same way).
+        let (mut state, _floor) = degraded_state();
+        let (sender, _session) = livspeil_floor::session::SessionSender::detached();
+        let mut app = App::new();
+        let live = app.new_model(Live::new(livspeil_desk::Rect::new(0.0, 0.0, 800.0, 600.0)));
+        in_flight_on(&mut state, Frame::Buffer(0), 1);
+        let messages = [
+            FromSession::Shown {
+                screen: 3,
+                frame: Frame::Buffer(0),
+                sequence: 1,
+                time: None,
+            },
+            FromSession::Refused { screen: 3, id: 0 },
+            FromSession::Free {
+                screen: 3,
+                frame: Frame::Buffer(0),
+            },
+        ];
+        for message in messages {
+            state
+                .handle(
+                    message,
+                    &sender,
+                    &mut app,
+                    Duration::from_millis(2),
+                    (live, None),
+                )
+                .unwrap();
+            assert!(state.presenter.in_flight().unwrap());
+        }
+        assert_eq!(state.degraded, 0);
     }
 
     #[test]
