@@ -576,3 +576,58 @@ fn a_new_config_changes_the_rule_for_later_changes() {
         .unwrap();
     assert_eq!(seen_x(&tree), seen);
 }
+
+#[test]
+fn a_failed_batch_after_a_finishing_change_leaves_the_old_motion_untouched() {
+    let (mut tree, seen, speed) = running(MotionConfig::default(), ChangeKind::Workspace);
+    let tick_before = tree.shown(NodeId(1), PropKind::Frame);
+    let bad = Change::Set {
+        node: NodeId(1),
+        prop: Prop::Frame(Rect::new(0.0, 0.0, 100.0, 100.0)),
+        how: How::Animate {
+            kind: ChangeKind::Move,
+            velocity: None,
+            delay: Duration::MAX,
+            tag: Tag(3),
+        },
+    };
+    let result = tree.apply([change_of(ChangeKind::Workspace, -100.0, 2, false), bad]);
+    assert_eq!(result, Err(ApplyError::InvalidMotion));
+    assert_eq!(tree.shown(NodeId(1), PropKind::Frame), tick_before);
+    assert_eq!(seen_x(&tree), seen);
+    assert_eq!(
+        tree.velocity(NodeId(1), PropKind::Frame).unwrap().0[0],
+        speed
+    );
+    assert!(tree.take_events().events.is_empty(), "no Finished queued");
+    // The old motion still runs to its original target.
+    tree.tick(STEP * 200).unwrap();
+    assert_eq!(seen_x(&tree), 300.0);
+}
+
+#[test]
+fn finish_with_nothing_running_is_a_plain_start() {
+    let mut tree = tree_at_rest(configured("interrupt = \"finish\""));
+    tree.apply([change_of(ChangeKind::Move, 300.0, 1, false)])
+        .unwrap();
+    assert_eq!(seen_x(&tree), 0.0);
+    assert_eq!(
+        tree.velocity(NodeId(1), PropKind::Frame).unwrap().0,
+        [0.0; 4]
+    );
+    assert!(tree.take_events().events.is_empty());
+}
+
+#[test]
+fn a_grab_on_an_inert_node_continues() {
+    let (mut tree, seen, speed) = running(MotionConfig::default(), ChangeKind::Workspace);
+    tree.apply([Change::Flags {
+        node: NodeId(1),
+        flags: NodeFlags::INERT,
+    }])
+    .unwrap();
+    tree.take_events();
+    tree.apply([change_of(ChangeKind::Workspace, -100.0, 2, true)])
+        .unwrap();
+    assert_continued(&mut tree, seen, speed, "inert grab");
+}

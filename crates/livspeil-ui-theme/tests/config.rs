@@ -502,16 +502,18 @@ fn interrupt_hot_reloads() {
         "[changes.workspace]\ninterrupt = \"continue\"\n",
     );
     clock.advance(500);
-    let rule = |events: Vec<ConfigEvent>| match events.as_slice() {
-        [ConfigEvent::Motion(m)] => m.resolve_interrupt(ChangeKind::Workspace),
+    let rule = |events: Vec<ConfigEvent>, kind| match events.as_slice() {
+        [ConfigEvent::Motion(m)] => m.resolve_interrupt(kind),
         other => panic!("unexpected {other:?}"),
     };
-    assert_eq!(rule(w.poll()), Interrupt::Continue);
+    assert_eq!(rule(w.poll(), ChangeKind::Workspace), Interrupt::Continue);
     fs.write("/cfg/motion.toml", 2, "interrupt = \"finish\"\n");
     clock.advance(500);
-    assert_eq!(rule(w.poll()), Interrupt::Finish);
-    // Removing the file restores the built-in defaults.
+    // Move continues by default, so only a live config makes it finish.
+    assert_eq!(rule(w.poll(), ChangeKind::Move), Interrupt::Finish);
+    // Removing the file restores the built-in defaults: a watcher that kept
+    // the stale config would still answer Finish for Move.
     fs.remove("/cfg/motion.toml");
     clock.advance(500);
-    assert_eq!(rule(w.poll()), Interrupt::Finish);
+    assert_eq!(rule(w.poll(), ChangeKind::Move), Interrupt::Continue);
 }
