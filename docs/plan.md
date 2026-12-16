@@ -449,8 +449,10 @@ of the cold review (board A52 to A61), then go on with this Order.** Each
 track is built by an agent, read cold by another, and merged by a third.
 Waves, so that tracks do not edit the same files: (1) A61 (the session
 ended on the trace comparison), A52 and A53 (the scene), A59 (commands and
-fonts); (2) A54 and A55 (the output boundary, ledger and trace), then A58's
-`interrupt` (S3); (3) A56 and A60 (presentation feedback, stale screen);
+fonts); (2) A54 and A55 (the output boundary, ledger and trace), A63 (a
+console switch ended the session: DRM permission errors that come from
+losing the seat are a pause, not a failure; F7.1), then A58's `interrupt`
+(S3); (3) A56 and A60 (presentation feedback, stale screen);
 (4) A57 (splitting the session host, pure moves); (5) windows and
 workspaces on the scene (S5, S6), which retires Live's spring adapter. The
 seat checks run again after waves 1 and 3.
@@ -458,7 +460,9 @@ seat checks run again after waves 1 and 3.
 Now, in this order (2026-12-17):
 1. The seat checks of F2 (board, "Seat checks waiting"): the presenter
    replaced the whole frame path.
-2. The cold review's blockers, before what builds on them: A52 (the scene's
+2. The two seat failures of December 17, A61 (merged) and A63 (a console
+   switch ended the session), then the cold review's blockers, before what
+   builds on them: A52 (the scene's
    velocity bugs) before the scene is wired into Live; A54 to A56 (the
    output boundary, ledger and trace, presentation feedback) before the
    output thread moves or `wp_presentation` is advertised; A57 (splitting
