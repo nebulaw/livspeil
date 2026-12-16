@@ -728,6 +728,18 @@ Ctrl+Alt+F1 to F12 switch consoles (the session pauses: the Floor drops
 master, every buffer goes back to Live and nothing is drawn; on return the
 next present sets the mode again) and a key returns to the text console.
 
+The kernel takes the DRM master before libseat's pause callback reaches the
+session thread, so the flip in flight can fail with `EACCES` or `EPERM`
+while the seat still reads as active (A63). That is not a screen failure:
+`session/seat_loss.rs` is the one rule. A permission error from a flip, a
+state commit, a DRM event, a plane clear, or the activate and reset on the
+way back pauses the frame ledger at once (every frame back to Live once, the
+next flip sets the mode) and starts a grace of one second (`SEAT_LOSS_GRACE`)
+for the seat's pause. The pause clears the suspicion and skips the cursor
+plane clear (it cannot succeed without the master); a seat still active
+when the grace ends fails closed as `drm`. Other errors (`EINVAL`,
+`ENODEV`) are unchanged. Ctrl+Alt+F-key switching is the common trigger.
+
 ### Not done
 
 - Hotplug, a second monitor, a mode chosen by the person.
