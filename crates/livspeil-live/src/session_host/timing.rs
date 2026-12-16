@@ -52,7 +52,11 @@ impl Inspect for Timing<'_> {
                 .row("shown", p.shown)
                 .row("released", p.released)
                 .row("replaced", p.replaced)
-                .row("pending", st.pending_presentations.pending_len());
+                .row("pending", st.pending_presentations.pending_len())
+                .row(
+                    "bookkeeping errors",
+                    st.pending_presentations.bookkeeping_errors,
+                );
         });
         let trace = st.pending_presentations.trace_stats();
         out.section("frame trace", "", None, |out| {

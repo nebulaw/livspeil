@@ -1034,6 +1034,11 @@ one place.
 6. **Every frame carries its identity** (window, generation, submission,
    vblank) through each step, so the frame trace (F12.1) is a ring of
    these records rather than added logging.
+   A frame's identity is its windows ordered by surface, built in one
+   place for begin, submit and drop (the visible list is in stacking
+   order), and an error in this bookkeeping never ends the session: the
+   host logs it, counts it, resets the books as a pause does and keeps
+   drawing (A61).
 
 **Owners.** The Floor owns callbacks, barriers and buffers, and answers
 them from one message Live sends per refresh (`Presented`: the vblank and,
