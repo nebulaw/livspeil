@@ -16,6 +16,7 @@
 mod assets;
 mod cook;
 mod diff;
+mod display;
 mod doctor;
 mod logs;
 mod releases;
@@ -375,7 +376,7 @@ enum WakeDecision {
 }
 
 fn wake_decision(env: impl Fn(&str) -> Option<String>) -> WakeDecision {
-    let live_display = has_live_display(&env);
+    let live_display = display::has_live_display(&env);
     wake_decision_with_live_display(env, live_display)
 }
 
@@ -404,40 +405,6 @@ fn is_enabled(value: Option<String>) -> bool {
                 "0" | "false" | "no"
             )
     })
-}
-
-/// Environment variables can survive a compositor restart or a TTY handoff.
-/// Only a live local display endpoint should prevent `wake` from taking the
-/// seat; a stale name is harmless and should not strand the owner on a TTY.
-fn has_live_display(env: &impl Fn(&str) -> Option<String>) -> bool {
-    #[cfg(unix)]
-    {
-        if let Some(display) = env("WAYLAND_DISPLAY").filter(|value| !value.trim().is_empty()) {
-            let path = if display.starts_with('/') {
-                Some(std::path::PathBuf::from(display))
-            } else {
-                env("XDG_RUNTIME_DIR")
-                    .filter(|value| !value.trim().is_empty())
-                    .map(|runtime| std::path::Path::new(&runtime).join(display))
-            };
-            if path.is_some_and(|path| std::os::unix::net::UnixStream::connect(path).is_ok()) {
-                return true;
-            }
-        }
-
-        if let Some(display) = env("DISPLAY").filter(|value| !value.trim().is_empty())
-            && let Some(number) = display
-                .strip_prefix(':')
-                .and_then(|value| value.split('.').next())
-                .and_then(|value| value.parse::<u32>().ok())
-        {
-            let path = std::path::Path::new("/tmp/.X11-unix").join(format!("X{number}"));
-            if std::os::unix::net::UnixStream::connect(path).is_ok() {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 /// The desktop is its own program (it draws, so this headless tool does
