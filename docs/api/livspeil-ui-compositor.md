@@ -691,6 +691,9 @@ pub const MAX_TICK_GAP: Duration = Duration::from_secs(60);
 /// The maximum number of nodes in a tree, the root included.
 pub const MAX_NODES: usize = 65_536;
 
+/// How far above the highest id ever created a new node's id may be.
+pub const MAX_ID_JUMP: u64 = MAX_CHANGES as u64;
+
 /// Why an atomic change batch was rejected.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ApplyError {
@@ -710,8 +713,6 @@ pub enum ApplyError {
     InvalidContent(ContentId),
     /// A property value has NaN or infinity.
     NonFiniteProperty(PropKind),
-    /// The property and its value variant do not agree.
-    PropertyMismatch { expected: PropKind, actual: PropKind },
     /// Motion contains invalid delay or velocity.
     InvalidMotion,
     /// Too many nodes are currently leaving (the whole subtree counts).
@@ -720,6 +721,8 @@ pub enum ApplyError {
     TooManyNodes,
     /// The id is not above every id ever created.
     ReusedNode(NodeId),
+    /// The id is more than [`crate::MAX_ID_JUMP`] above the highest id ever created; one hostile create must not use up the id space.
+    IdTooFar(NodeId),
     /// The node, or the parent it would join, is leaving and cannot change parent or gain children.
     Departing(NodeId),
     /// The flags request sets a bit the scene owns (frozen, departing).
@@ -838,7 +841,7 @@ pub enum How {
         /// The semantic reason for choosing a motion profile.
         kind: ChangeKind,
         /// Velocity at the instant the change is accepted.
-        velocity: Velocity,
+        velocity: Option<Velocity>,
         /// Delay before the property begins moving.
         delay: Duration,
         /// Correlates the resulting event with a caller operation.
@@ -869,6 +872,7 @@ pub enum TickError {
     /// Time must be monotonic.
     TimeWentBackwards { previous: Duration, requested: Duration },
 }
+// impl Display, Error
 
 /// What [`crate::Tree::take_events`] hands back.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use crate::node::{Node, Plan};
 use crate::{
     ApplyError, Change, Content, Event, How, MAX_CHANGES, MAX_COORD, MAX_DELAY, MAX_DEPARTING,
-    MAX_NODES, NodeFlags, NodeId, Prop, ROOT, Tree,
+    MAX_ID_JUMP, MAX_NODES, NodeFlags, NodeId, Prop, ROOT, Tree,
 };
 
 /// The undo log and pending events of one batch.
@@ -41,9 +41,25 @@ impl Txn {
     }
 }
 
+/// A batch in progress. Unless it is committed, dropping it (an error return
+/// or an unwinding panic alike) puts every journaled original back.
+struct Batch<'a> {
+    tree: &'a mut Tree,
+    txn: Option<Txn>,
+}
+
+impl Drop for Batch<'_> {
+    fn drop(&mut self) {
+        if let Some(txn) = self.txn.take() {
+            self.tree.rollback(txn);
+        }
+    }
+}
+
 impl Tree {
-    /// Apply a bounded batch atomically. Any error leaves nodes, motion,
-    /// indexes and pending events exactly as they were before this call.
+    /// Apply a bounded batch atomically. Any error, and any panic in the
+    /// caller's iterator or in a change, leaves nodes, motion, indexes and
+    /// pending events exactly as they were before this call.
     ///
     /// # Errors
     /// The first failing change, see [`ApplyError`].
@@ -51,19 +67,21 @@ impl Tree {
     where
         I: IntoIterator<Item = Change>,
     {
-        let mut txn = Txn::new(self.high_water);
+        let mut batch = Batch {
+            txn: Some(Txn::new(self.high_water)),
+            tree: self,
+        };
         for (index, change) in changes.into_iter().enumerate() {
-            let result = if index >= MAX_CHANGES {
-                Err(ApplyError::TooManyChanges)
-            } else {
-                self.apply_one(&mut txn, change)
-            };
-            if let Err(error) = result {
-                self.rollback(txn);
-                return Err(error);
+            if index >= MAX_CHANGES {
+                return Err(ApplyError::TooManyChanges);
+            }
+            if let Some(txn) = batch.txn.as_mut() {
+                batch.tree.apply_one(txn, change)?;
             }
         }
-        txn.commit(self);
+        if let Some(txn) = batch.txn.take() {
+            txn.commit(batch.tree);
+        }
         Ok(())
     }
 
@@ -138,6 +156,9 @@ impl Tree {
         if node.0 <= self.high_water {
             return Err(ApplyError::ReusedNode(node));
         }
+        if node.0 - self.high_water > MAX_ID_JUMP {
+            return Err(ApplyError::IdTooFar(node));
+        }
         if self.nodes.len() >= MAX_NODES {
             return Err(ApplyError::TooManyNodes);
         }
@@ -210,7 +231,8 @@ impl Tree {
                 delay,
                 tag,
             } => {
-                if delay > MAX_DELAY || velocity.0.iter().any(|v| !v.is_finite()) {
+                if delay > MAX_DELAY || velocity.is_some_and(|v| v.0.iter().any(|c| !c.is_finite()))
+                {
                     return Err(ApplyError::InvalidMotion);
                 }
                 let style = match self.motion.resolve_settled(
@@ -226,7 +248,7 @@ impl Tree {
                 };
                 let plan = Plan {
                     style,
-                    velocity: velocity.0.map(|v| v.clamp(-MAX_COORD, MAX_COORD)),
+                    velocity: velocity.map(|v| v.0.map(|c| c.clamp(-MAX_COORD, MAX_COORD))),
                     delay,
                     tag,
                     finish_old: kind == crate::ChangeKind::Workspace,

@@ -19,10 +19,11 @@ pub enum How {
     Animate {
         /// The semantic reason for choosing a motion profile.
         kind: ChangeKind,
-        /// Velocity at the instant the change is accepted. Zero continues the
-        /// running velocity of a motion this replaces (none: starts at rest); a
-        /// non-zero velocity, such as a gesture release, replaces it.
-        velocity: Velocity,
+        /// Velocity at the instant the change is accepted. `None` continues
+        /// the running velocity of a motion this replaces (none running:
+        /// starts at rest); `Some` replaces it, so a release at exactly zero
+        /// (`Some(Velocity::ZERO)`) starts from rest.
+        velocity: Option<Velocity>,
         /// Delay before the property begins moving.
         delay: Duration,
         /// Correlates the resulting event with a caller operation.
@@ -184,11 +185,6 @@ pub enum ApplyError {
     InvalidContent(ContentId),
     /// A property value has NaN or infinity.
     NonFiniteProperty(PropKind),
-    /// The property and its value variant do not agree.
-    PropertyMismatch {
-        expected: PropKind,
-        actual: PropKind,
-    },
     /// Motion contains invalid delay or velocity.
     InvalidMotion,
     /// Too many nodes are currently leaving (the whole subtree counts).
@@ -198,6 +194,9 @@ pub enum ApplyError {
     /// The id is not above every id ever created. Ids only grow, so a removed
     /// id is never reused (see [`crate::Tree::next_id`]).
     ReusedNode(NodeId),
+    /// The id is more than [`crate::MAX_ID_JUMP`] above the highest id ever
+    /// created; one hostile create must not use up the id space.
+    IdTooFar(NodeId),
     /// The node, or the parent it would join, is leaving and cannot change
     /// parent or gain children.
     Departing(NodeId),
@@ -207,7 +206,29 @@ pub enum ApplyError {
 
 impl fmt::Display for ApplyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            Self::TooManyChanges => write!(f, "the batch has too many changes"),
+            Self::UnknownNode(n) => write!(f, "node {} does not exist", n.0),
+            Self::DuplicateNode(n) => write!(f, "node {} already exists", n.0),
+            Self::RootRemoval => write!(f, "the root cannot be changed this way"),
+            Self::Cycle { node, parent } => {
+                write!(
+                    f,
+                    "node {} cannot move below its own subtree ({})",
+                    node.0, parent.0
+                )
+            }
+            Self::MissingParent(n) => write!(f, "parent {} does not exist", n.0),
+            Self::InvalidContent(c) => write!(f, "content id {} is invalid", c.0),
+            Self::NonFiniteProperty(k) => write!(f, "{k:?} is not a finite number"),
+            Self::InvalidMotion => write!(f, "the motion has an invalid delay or velocity"),
+            Self::TooManyDeparting => write!(f, "too many nodes are leaving"),
+            Self::TooManyNodes => write!(f, "the scene is full"),
+            Self::ReusedNode(n) => write!(f, "node id {} was used before", n.0),
+            Self::IdTooFar(n) => write!(f, "node id {} is too far above the last id", n.0),
+            Self::Departing(n) => write!(f, "node {} is leaving", n.0),
+            Self::ReservedFlags(n) => write!(f, "node {} flags set scene-owned bits", n.0),
+        }
     }
 }
 
@@ -222,3 +243,16 @@ pub enum TickError {
         requested: Duration,
     },
 }
+
+impl fmt::Display for TickError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TimeWentBackwards {
+                previous,
+                requested,
+            } => write!(f, "time went backwards from {previous:?} to {requested:?}"),
+        }
+    }
+}
+
+impl std::error::Error for TickError {}

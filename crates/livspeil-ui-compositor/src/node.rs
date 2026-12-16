@@ -47,7 +47,8 @@ pub(crate) struct MotionState {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Plan {
     pub(crate) style: Style,
-    pub(crate) velocity: [f32; 4],
+    /// `None` continues the running velocity; `Some` replaces it.
+    pub(crate) velocity: Option<[f32; 4]>,
     pub(crate) delay: Duration,
     pub(crate) tag: Tag,
     /// A workspace switch finishes the property's old motion first.
@@ -101,7 +102,9 @@ impl Node {
 
     /// Start moving the seen value toward `prop`. The new motion begins at the
     /// seen value; its velocity is the running one unless the caller supplied
-    /// a non-zero one (a gesture release), which replaces it.
+    /// one (a gesture release, possibly exactly zero), which replaces it. A
+    /// workspace switch lands the old motion at its target first, which is an
+    /// arrival (`Finished`), and starts from the caller's velocity only.
     pub(crate) fn retarget(
         &mut self,
         id: NodeId,
@@ -115,20 +118,21 @@ impl Node {
         let old = self.motions[slot];
         let finish_old = plan.finish_old && old.is_some() && !self.flags.contains(NodeFlags::INERT);
         if let Some(old) = old {
-            events.push(Event::Cancelled {
-                node: id,
-                prop: kind,
-                tag: old.tag,
+            let (node, prop, tag) = (id, kind, old.tag);
+            events.push(if finish_old {
+                Event::Finished { node, prop, tag }
+            } else {
+                Event::Cancelled { node, prop, tag }
             });
         }
         if finish_old {
             self.shown.set(self.model.get(kind));
         }
         let from = self.shown.get(kind).values();
-        let caller_moves = plan.velocity.iter().any(|v| *v != 0.0);
-        let velocity = match old {
-            Some(old) if !caller_moves && !finish_old => old.velocity,
-            _ => plan.velocity,
+        let velocity = match (plan.velocity, old) {
+            (Some(v), _) => v,
+            (None, Some(old)) if !finish_old => old.velocity,
+            (None, _) => [0.0; 4],
         };
         self.model.set(prop);
         if plan.style.is_instant() {
@@ -148,7 +152,12 @@ impl Node {
                     velocity,
                     style: plan.style,
                 },
-                velocity,
+                // Nothing moves during a delay, so it has no velocity yet.
+                velocity: if plan.delay.is_zero() {
+                    velocity
+                } else {
+                    [0.0; 4]
+                },
                 started: self.frozen_at.unwrap_or(now),
                 delay: plan.delay,
                 tag: plan.tag,
@@ -201,7 +210,11 @@ impl Node {
             } else {
                 let elapsed = now.saturating_sub(motion.started);
                 let t = elapsed.saturating_sub(motion.delay).as_secs_f32();
-                motion.origin.sample(target, t, REST)
+                let mut sample = motion.origin.sample(target, t, REST);
+                if elapsed < motion.delay {
+                    sample.velocity = [0.0; 4];
+                }
+                sample
             };
             if sample.done {
                 self.shown.set(Prop::from_values(kind, target));

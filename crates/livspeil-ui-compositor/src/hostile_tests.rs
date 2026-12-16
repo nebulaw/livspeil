@@ -24,7 +24,7 @@ fn close(node: u64) -> Change {
         prop: Prop::Opacity(0.0),
         how: How::Animate {
             kind: ChangeKind::Close,
-            velocity: Velocity::ZERO,
+            velocity: None,
             delay: Duration::ZERO,
             tag: Tag(node),
         },
@@ -328,7 +328,7 @@ fn non_finite_and_extreme_values_never_reach_the_scene() {
             prop: Prop::Opacity(0.0),
             how: How::Animate {
                 kind: ChangeKind::Fade,
-                velocity: Velocity([bad, 0.0, 0.0, 0.0]),
+                velocity: Some(Velocity([bad, 0.0, 0.0, 0.0])),
                 delay: Duration::ZERO,
                 tag: Tag(0),
             },
@@ -340,7 +340,7 @@ fn non_finite_and_extreme_values_never_reach_the_scene() {
         prop: Prop::Opacity(0.0),
         how: How::Animate {
             kind: ChangeKind::Fade,
-            velocity: Velocity::ZERO,
+            velocity: None,
             delay: Duration::MAX,
             tag: Tag(0),
         },
@@ -352,7 +352,7 @@ fn non_finite_and_extreme_values_never_reach_the_scene() {
         prop: Prop::Frame(Rect::new(500.0, 0.0, 10.0, 10.0)),
         how: How::Animate {
             kind: ChangeKind::Move,
-            velocity: Velocity([f32::MAX, 0.0, 0.0, 0.0]),
+            velocity: Some(Velocity([f32::MAX, 0.0, 0.0, 0.0])),
             delay: Duration::ZERO,
             tag: Tag(0),
         },
@@ -446,4 +446,94 @@ fn an_idle_tree_does_no_work() {
     let before = tree.flatten();
     tree.tick(Duration::from_secs(50)).unwrap();
     assert_eq!(tree.flatten(), before);
+}
+
+#[test]
+fn a_panicking_iterator_leaves_no_half_applied_batch() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let mut tree = Tree::new();
+    tree.apply([create(1, 0), create(2, 1), close(2)]).unwrap();
+    tree.tick(Duration::from_millis(16)).unwrap();
+    let nodes = tree.flatten();
+    let next = tree.next_id();
+    let events = tree.events.clone().take();
+    let mut served = 0;
+    let hostile = std::iter::from_fn(|| {
+        served += 1;
+        match served {
+            1 => Some(create(5, 0)),
+            2 => Some(Change::Remove { node: NodeId(1) }),
+            3 => Some(create(6, 0)),
+            _ => panic!("producer died"),
+        }
+    });
+    let caught = catch_unwind(AssertUnwindSafe(|| tree.apply(hostile)));
+    assert!(caught.is_err());
+    assert_eq!(tree.flatten(), nodes);
+    assert_eq!(tree.next_id(), next);
+    assert_eq!(tree.events.clone().take(), events);
+    assert_eq!(tree.active.len(), 1);
+    run(&mut tree);
+    assert_eq!(
+        tree.shown(NodeId(2), PropKind::Opacity),
+        Some(Prop::Opacity(0.0))
+    );
+}
+
+#[test]
+fn a_failed_batch_restores_a_removed_subtree_with_grandchildren() {
+    let mut tree = Tree::new();
+    tree.apply([
+        create(1, 0),
+        create(2, 1),
+        create(3, 2),
+        create(4, 2),
+        create(5, 1),
+    ])
+    .unwrap();
+    let nodes = tree.flatten();
+    let next = tree.next_id();
+    assert_eq!(
+        tree.apply([
+            Change::Remove { node: NodeId(1) },
+            create(6, 0),
+            Change::Remove { node: NodeId(404) },
+        ]),
+        Err(ApplyError::UnknownNode(NodeId(404)))
+    );
+    assert_eq!(tree.flatten(), nodes);
+    assert_eq!(tree.next_id(), next);
+    assert!(tree.take_events().is_empty());
+}
+
+#[test]
+fn one_hostile_create_cannot_use_up_the_id_space() {
+    let mut tree = Tree::new();
+    assert_eq!(
+        tree.apply([create(u64::MAX - 1, 0)]),
+        Err(ApplyError::IdTooFar(NodeId(u64::MAX - 1)))
+    );
+    assert_eq!(tree.next_id(), NodeId(1));
+    tree.apply([create(MAX_ID_JUMP, 0)]).unwrap();
+    assert_eq!(
+        tree.apply([create(MAX_ID_JUMP * 2 + 1, 0)]),
+        Err(ApplyError::IdTooFar(NodeId(MAX_ID_JUMP * 2 + 1)))
+    );
+    tree.apply([create(MAX_ID_JUMP * 2, 0)]).unwrap();
+}
+
+#[test]
+fn errors_say_what_went_wrong() {
+    assert_eq!(
+        ApplyError::UnknownNode(NodeId(7)).to_string(),
+        "node 7 does not exist"
+    );
+    assert!(
+        TickError::TimeWentBackwards {
+            previous: Duration::from_secs(2),
+            requested: Duration::from_secs(1)
+        }
+        .to_string()
+        .contains("backwards")
+    );
 }
