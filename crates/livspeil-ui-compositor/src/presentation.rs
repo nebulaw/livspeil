@@ -24,6 +24,7 @@ const MAX_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_GAP: Duration = Duration::from_secs(1);
 const MAX_STEADY: Duration = Duration::from_secs(60);
 const MAX_IDLE: Duration = Duration::from_secs(60);
+const MAX_IN_FLIGHT: Duration = Duration::from_secs(60);
 
 /// The content class used by the variable-refresh policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -170,6 +171,10 @@ pub struct PresenterConfig {
     pub idle_after: Duration,
     /// Variable-refresh policy.
     pub refresh_mode: RefreshMode,
+    /// How long a submitted frame may wait for the output's answer before the
+    /// presenter gives up on it: a lost `Shown` must not stall the output for
+    /// ever.
+    pub in_flight_timeout: Duration,
 }
 
 impl Default for PresenterConfig {
@@ -180,6 +185,7 @@ impl Default for PresenterConfig {
             steady_for: Duration::from_secs(1),
             idle_after: Duration::from_millis(500),
             refresh_mode: RefreshMode::Auto,
+            in_flight_timeout: Duration::from_secs(1),
         }
     }
 }
@@ -206,12 +212,20 @@ impl std::fmt::Display for PresenterError {
 
 impl std::error::Error for PresenterError {}
 
+/// The frame waiting for the output's answer, and when to stop waiting.
+#[derive(Clone, Copy, Debug)]
+struct InFlight {
+    target: OutputTarget,
+    deadline: Duration,
+}
+
 /// Headless, single-owner output policy.
 #[derive(Clone, Debug)]
 pub struct Presenter {
     config: PresenterConfig,
     last_now: Option<Duration>,
-    in_flight: Option<OutputTarget>,
+    in_flight: Option<InFlight>,
+    watchdog_expirations: u64,
     rest_until: Option<Duration>,
     covering: Option<NodeId>,
     kind: ContentKind,
@@ -235,6 +249,9 @@ impl Presenter {
         if config.idle_after.is_zero() || config.idle_after > MAX_IDLE {
             return Err(PresenterError::InvalidConfig("idle duration"));
         }
+        if config.in_flight_timeout.is_zero() || config.in_flight_timeout > MAX_IN_FLIGHT {
+            return Err(PresenterError::InvalidConfig("in-flight timeout"));
+        }
         Ok(Self::from_config(config))
     }
 
@@ -243,6 +260,7 @@ impl Presenter {
             config,
             last_now: None,
             in_flight: None,
+            watchdog_expirations: 0,
             rest_until: None,
             covering: None,
             kind: ContentKind::Unknown,
@@ -270,10 +288,16 @@ impl Presenter {
         self.in_flight.is_some()
     }
 
+    /// How many times a frame in flight outlived its deadline and was given up.
+    #[must_use]
+    pub const fn watchdog_expirations(&self) -> u64 {
+        self.watchdog_expirations
+    }
+
     /// The target of the frame waiting for the output boundary, if any.
     #[must_use]
-    pub const fn in_flight_target(&self) -> Option<OutputTarget> {
-        self.in_flight
+    pub fn in_flight_target(&self) -> Option<OutputTarget> {
+        self.in_flight.map(|flight| flight.target)
     }
 
     /// The last known covering surface, for a decision without a new scene.
@@ -307,6 +331,7 @@ impl Presenter {
     /// Decide exactly one output action from the supplied refresh facts.
     pub fn decide(&mut self, input: PresenterInput) -> Result<PresentDecision, PresenterError> {
         self.accept_time(input.now)?;
+        self.expire_in_flight(input.now);
         self.observe_covering(input.now, input.covering);
         self.variable_refresh = self.refresh_state(input.now);
 
@@ -321,8 +346,8 @@ impl Presenter {
         if !input.needs_frame {
             return Ok(wait(WaitReason::NoWork, self.refresh_deadline(input.now)));
         }
-        if self.in_flight.is_some() {
-            return Ok(wait(WaitReason::InFlight, None));
+        if let Some(flight) = self.in_flight {
+            return Ok(wait(WaitReason::InFlight, Some(flight.deadline)));
         }
         if let Some(until) = self.rest_until.filter(|until| *until > input.now) {
             return Ok(wait(WaitReason::Rest, Some(until)));
@@ -346,7 +371,11 @@ impl Presenter {
 
     /// Record that a composed or direct frame was submitted to `target`.
     pub fn submitted(&mut self, target: OutputTarget) {
-        self.in_flight = Some(target);
+        let now = self.last_now.unwrap_or_default();
+        self.in_flight = Some(InFlight {
+            target,
+            deadline: now.saturating_add(self.config.in_flight_timeout),
+        });
         self.rest_until = None;
     }
 
@@ -362,7 +391,7 @@ impl Presenter {
     /// frame in flight ends its flight: an event for any other target (a late
     /// answer about an earlier frame) changes nothing and returns `false`.
     pub fn settle(&mut self, target: OutputTarget) -> bool {
-        if self.in_flight != Some(target) {
+        if self.in_flight_target() != Some(target) {
             return false;
         }
         self.in_flight = None;
@@ -379,6 +408,15 @@ impl Presenter {
         self.covering = None;
         self.kind = ContentKind::Unknown;
         self.variable_refresh = false;
+    }
+
+    /// Give up on a frame whose answer never came: the output may have lost
+    /// it, and nothing else would ever end its flight.
+    fn expire_in_flight(&mut self, now: Duration) {
+        if self.in_flight.is_some_and(|flight| flight.deadline <= now) {
+            self.in_flight = None;
+            self.watchdog_expirations = self.watchdog_expirations.saturating_add(1);
+        }
     }
 
     fn accept_time(&mut self, now: Duration) -> Result<(), PresenterError> {
@@ -679,6 +717,34 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_answer_expires_after_the_deadline_and_the_wait_names_it() {
+        let mut presenter = Presenter::standard();
+        presenter.decide(input(1)).unwrap();
+        presenter.submitted(TARGET);
+        let deadline = Duration::from_millis(1) + PresenterConfig::default().in_flight_timeout;
+        assert!(matches!(
+            presenter.decide(input(500)).unwrap(),
+            PresentDecision::Wait {
+                reason: WaitReason::InFlight,
+                retry_at: Some(at),
+                ..
+            } if at == deadline
+        ));
+        assert_eq!(presenter.watchdog_expirations(), 0);
+        let after = u64::try_from(deadline.as_millis()).unwrap();
+        assert!(matches!(
+            presenter.decide(input(after)).unwrap(),
+            PresentDecision::Compose { .. }
+        ));
+        assert!(!presenter.in_flight());
+        assert_eq!(presenter.watchdog_expirations(), 1);
+        assert!(
+            !presenter.settle(TARGET),
+            "the answer that arrives late is ignored"
+        );
+    }
+
+    #[test]
     fn declared_video_starts_vrr_and_idles_it_off() {
         let mut presenter = Presenter::standard();
         let first = presenter.decide(covering(1, ContentKind::Video)).unwrap();
@@ -763,5 +829,15 @@ mod tests {
             Presenter::new(config),
             Err(PresenterError::InvalidConfig("idle duration"))
         ));
+        for timeout in [Duration::ZERO, Duration::from_secs(61)] {
+            let config = PresenterConfig {
+                in_flight_timeout: timeout,
+                ..PresenterConfig::default()
+            };
+            assert!(matches!(
+                Presenter::new(config),
+                Err(PresenterError::InvalidConfig("in-flight timeout"))
+            ));
+        }
     }
 }

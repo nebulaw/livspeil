@@ -208,8 +208,10 @@ impl OutputController {
     pub fn settle(
         &self,
         target: OutputTarget,
-        _how: Terminal,
+        how: Terminal,
     ) -> Result<Settled, OutputError>;
+    /// The output boundary's counters.
+    pub fn stats(&self) -> Result<OutputStats, OutputError>;
     /// Keep the latest plan without submitting a frame.
     pub fn kept(&self, now: Duration) -> Result<(), OutputError>;
     /// Start a fresh output lifetime and invalidate all old work.
@@ -298,6 +300,19 @@ pub struct OutputPlan {
     pub decision: PresentDecision,
 }
 
+/// Bounded counters of the output boundary, for logs and the Debug mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutputStats {
+    /// Frames in flight that outlived their deadline and were given up.
+    pub watchdog_expirations: u64,
+    /// Shown or refused answers that matched no frame in flight (late, duplicate or from before a reset).
+    pub ignored_events: u64,
+    /// Frames the output refused.
+    pub refused: u64,
+    /// Frames the output released without showing.
+    pub released: u64,
+}
+
 /// The result of placing a snapshot in the one-slot mailbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputSubmit {
@@ -331,6 +346,8 @@ pub enum Terminal {
     Shown,
     /// The output refused the frame (a direct-scanout candidate it could not use).
     Refused,
+    /// The output let go of the frame's target without showing it.
+    Released,
 }
 
 /// The content class used by the variable-refresh policy.
@@ -401,8 +418,10 @@ impl Presenter {
     pub const fn variable_refresh(&self) -> bool;
     /// Whether a submitted frame is waiting for the output boundary.
     pub const fn in_flight(&self) -> bool;
+    /// How many times a frame in flight outlived its deadline and was given up.
+    pub const fn watchdog_expirations(&self) -> u64;
     /// The target of the frame waiting for the output boundary, if any.
-    pub const fn in_flight_target(&self) -> Option<OutputTarget>;
+    pub fn in_flight_target(&self) -> Option<OutputTarget>;
     /// The last known covering surface, for a decision without a new scene.
     pub fn covering(&self) -> Option<Covering>;
     /// Apply the user's refresh policy from `seat.toml`.
@@ -440,6 +459,8 @@ pub struct PresenterConfig {
     pub idle_after: Duration,
     /// Variable-refresh policy.
     pub refresh_mode: RefreshMode,
+    /// How long a submitted frame may wait for the output's answer before the presenter gives up on it: a lost `Shown` must not stall the output for ever.
+    pub in_flight_timeout: Duration,
 }
 // impl Default
 
