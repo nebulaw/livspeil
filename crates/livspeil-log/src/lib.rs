@@ -76,7 +76,8 @@ pub fn default_logs_dir() -> Option<PathBuf> {
 /// missing): the next number, never an existing file. `latest.log` then
 /// links to it, and old session logs are removed.
 pub fn create(dir: &Path, now: SystemTime) -> io::Result<SessionLog> {
-    fs::create_dir_all(dir)?;
+    create_private_dir(dir)?;
+    remove_stray_staging(dir);
     let mut number =
         files(dir)?
             .into_iter()
@@ -205,6 +206,31 @@ pub fn log_panics() {
         tracing::error!(%message, %location, %thread, %backtrace, "panic");
         previous(info);
     }));
+}
+
+/// Create the log directory (and missing parents) readable by its owner only.
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
+/// Remove `.latest.log.<pid>` links a crash left between the symlink and the
+/// rename (at most [`MAX_FILES`] entries are looked at).
+fn remove_stray_staging(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!(".{LATEST}.");
+    for entry in entries.take(MAX_FILES).flatten() {
+        let stray = entry.file_name().to_string_lossy().starts_with(&prefix)
+            && entry.file_type().is_ok_and(|kind| kind.is_symlink());
+        if stray {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Create a new session log readable by its owner only (it holds app stderr).
@@ -347,6 +373,11 @@ mod tests {
             NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = fs::remove_dir_all(&dir);
+        #[cfg(unix)]
+        {
+            fs::create_dir_all(&dir).unwrap();
+            std::os::unix::fs::symlink("gone", dir.join(".latest.log.99999")).unwrap();
+        }
 
         let first = create(&dir, at(0)).unwrap();
         let second = create(&dir, at(0)).unwrap();
@@ -373,6 +404,10 @@ mod tests {
             assert_eq!(mode, 0o600, "session logs are private");
         }
         assert!(
+            fs::symlink_metadata(dir.join(".latest.log.99999")).is_err(),
+            "a staging link a crash left is removed"
+        );
+        assert!(
             fs::read_dir(&dir).unwrap().all(|entry| !entry
                 .unwrap()
                 .file_name()
@@ -383,6 +418,25 @@ mod tests {
 
         drop(first);
         drop(second);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_log_directory_is_created_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "livspeil-log-dir-{}-{}",
+            std::process::id(),
+            NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let nested = dir.join("a/logs");
+        drop(create(&nested, at(0)).unwrap());
+        for made in [&nested, &dir.join("a")] {
+            let mode = fs::metadata(made).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", made.display());
+        }
         let _ = fs::remove_dir_all(dir);
     }
 }

@@ -464,8 +464,8 @@ a numbered, dated log per session in `~/.local/state/livspeil/logs`
 (`latest.log` is the newest). Read it without starting Live with
 `livspeil logs`, follow it with `livspeil logs -f`, or use `livspeil logs N`
 for session N (`-f` prints a separator line when a new session starts). Logs
-are readable by you only (mode 0600), and control characters in them
-(escape sequences, C1 controls) are shown as `^[`, `<U+009B>` and so on when
+are readable by you only (mode 0600, in a 0700 folder), and control
+characters in them (escape sequences, C1 controls, bidi overrides) are shown as `^[`, `<U+009B>` and so on when
 the output is a terminal. `RUST_LOG=debug livspeil wake` enables more detail.
 
 ### Check the machine

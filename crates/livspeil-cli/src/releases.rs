@@ -202,9 +202,9 @@ pub fn rollback(args: impl Iterator<Item = String>) -> ExitCode {
                 .is_some_and(|release| !release.has_fonts())
             {
                 println!(
-                    "{} was made before the fonts were shipped: the font link points at \
-                     nothing until a newer release is current, and text falls back to \
-                     system fonts.",
+                    "{} was made before the fonts were shipped: if a font link exists, it \
+                     points at nothing until a newer release is current, and text falls \
+                     back to system fonts.",
                     s.to
                 );
             }
