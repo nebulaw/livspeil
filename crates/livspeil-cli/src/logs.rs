@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
+use crate::terminal_text::TerminalFilter;
 use crate::usage;
 
 const HELP: &str = "livspeil logs: read a Livspeil session log
@@ -24,7 +25,10 @@ session, wait for the next session; when a new session starts, follow it.
 /// Show a session log, optionally continuing as it grows.
 pub fn run(args: impl Iterator<Item = String>) -> ExitCode {
     let args = args.collect::<Vec<_>>();
-    if args.len() == 1 && matches!(args[0].as_str(), "-h" | "--help") {
+    if args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "-h" | "--help"))
+    {
         print!("{HELP}");
         return ExitCode::SUCCESS;
     }
@@ -124,28 +128,23 @@ fn print_file(path: &Path) -> io::Result<()> {
     let mut file = File::open(path)?;
     let stdout = io::stdout();
     let mut output = stdout.lock();
-    let sanitize = output.is_terminal();
+    let mut filter = TerminalFilter::new(output.is_terminal());
     let mut buffer = [0_u8; 16 * 1024];
     loop {
         let count = file.read(&mut buffer)?;
-        if count != 0 {
-            if sanitize {
-                output.write_all(&sanitize_terminal(&buffer[..count]))?;
-            } else {
-                output.write_all(&buffer[..count])?;
-            }
-            output.flush()?;
-            continue;
+        if count == 0 {
+            output.write_all(&filter.finish())?;
+            return output.flush();
         }
-        return Ok(());
+        output.write_all(&filter.apply(&buffer[..count]))?;
     }
 }
 
 fn follow_latest(dir: &Path) -> io::Result<()> {
     let stdout = io::stdout();
     let mut output = stdout.lock();
-    let sanitize = output.is_terminal();
-    let mut current = None;
+    let mut filter = TerminalFilter::new(output.is_terminal());
+    let mut current: Option<PathBuf> = None;
     let mut offset = 0_u64;
     loop {
         let next = match livspeil_log::latest(dir) {
@@ -154,11 +153,19 @@ fn follow_latest(dir: &Path) -> io::Result<()> {
             Err(error) => return Err(error),
         };
         if next != current {
+            if current.is_some()
+                && let Some(path) = next.as_deref()
+            {
+                output.write_all(&filter.finish())?;
+                writeln!(output, "\n--- new session: {} ---", session_name(path))?;
+                output.flush()?;
+            }
+            filter.reset();
             current = next;
             offset = 0;
         }
         if let Some(path) = current.as_deref() {
-            match copy_available(path, &mut offset, &mut output, sanitize) {
+            match copy_available(path, &mut offset, &mut output, &mut filter) {
                 Ok(true) => output.flush()?,
                 Ok(false) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -169,13 +176,22 @@ fn follow_latest(dir: &Path) -> io::Result<()> {
     }
 }
 
+/// The session's file name, passed through the same filter as log text.
+fn session_name(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    String::from_utf8_lossy(&TerminalFilter::new(true).apply(name.as_bytes())).into_owned()
+}
+
 fn follow_path(path: &Path) -> io::Result<()> {
     let stdout = io::stdout();
     let mut output = stdout.lock();
-    let sanitize = output.is_terminal();
+    let mut filter = TerminalFilter::new(output.is_terminal());
     let mut offset = 0_u64;
     loop {
-        match copy_available(path, &mut offset, &mut output, sanitize) {
+        match copy_available(path, &mut offset, &mut output, &mut filter) {
             Ok(true) => output.flush()?,
             Ok(false) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -189,12 +205,13 @@ fn copy_available<W: Write>(
     path: &Path,
     offset: &mut u64,
     output: &mut W,
-    sanitize: bool,
+    filter: &mut TerminalFilter,
 ) -> io::Result<bool> {
     let mut file = File::open(path)?;
     let length = file.metadata()?.len();
     if *offset > length {
         *offset = 0;
+        filter.reset();
     }
     file.seek(SeekFrom::Start(*offset))?;
     let mut buffer = [0_u8; 16 * 1024];
@@ -204,45 +221,9 @@ fn copy_available<W: Write>(
         if count == 0 {
             break;
         }
-        if sanitize {
-            output.write_all(&sanitize_terminal(&buffer[..count]))?;
-        } else {
-            output.write_all(&buffer[..count])?;
-        }
+        output.write_all(&filter.apply(&buffer[..count]))?;
         *offset += count as u64;
         wrote = true;
     }
     Ok(wrote)
-}
-
-/// Keep normal UTF-8 bytes unchanged while making terminal control bytes
-/// visible. This prevents app stderr from emitting OSC title/clipboard
-/// sequences when a user views logs directly in a terminal.
-fn sanitize_terminal(bytes: &[u8]) -> Vec<u8> {
-    let mut sanitized = Vec::with_capacity(bytes.len());
-    for &byte in bytes {
-        match byte {
-            b'\n' | b'\t' | 0x20..=0x7e | 0x80..=0xff => sanitized.push(byte),
-            0x00..=0x1f if byte == 0x1b => sanitized.extend_from_slice(b"^["),
-            0x00..=0x1f => {
-                sanitized.push(b'^');
-                sanitized.push(byte.saturating_add(b'@'));
-            }
-            0x7f => sanitized.extend_from_slice(b"^?"),
-        }
-    }
-    sanitized
-}
-
-#[cfg(test)]
-mod tests {
-    use super::sanitize_terminal;
-
-    #[test]
-    fn terminal_controls_are_visible_without_changing_text() {
-        assert_eq!(
-            sanitize_terminal(b"title\x1b]0;clipboard\x07\n\ttext\x7f"),
-            b"title^[]0;clipboard^G\n\ttext^?"
-        );
-    }
 }

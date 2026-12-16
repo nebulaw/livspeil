@@ -92,7 +92,7 @@ pub fn create(dir: &Path, now: SystemTime) -> io::Result<SessionLog> {
             })?;
     for _ in 0..64 {
         let path = dir.join(file_name(number, now));
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
+        match open_private(&path) {
             Ok(file) => {
                 link_latest(dir, &path);
                 prune(dir, KEEP);
@@ -207,14 +207,32 @@ pub fn log_panics() {
     }));
 }
 
+/// Create a new session log readable by its owner only (it holds app stderr).
+fn open_private(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+/// Point `latest.log` at `path`. The link is built beside it and renamed over
+/// it, so a reader never sees it missing; a `latest.log` that is not a
+/// symlink is left alone.
 fn link_latest(dir: &Path, path: &Path) {
     let link = dir.join(LATEST);
-    if fs::symlink_metadata(&link).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-        let _ = fs::remove_file(&link);
+    if fs::symlink_metadata(&link).is_ok_and(|metadata| !metadata.file_type().is_symlink()) {
+        return;
     }
     #[cfg(unix)]
     if let Some(name) = path.file_name() {
-        let _ = std::os::unix::fs::symlink(name, link);
+        let staging = dir.join(format!(".{LATEST}.{}", std::process::id()));
+        let _ = fs::remove_file(&staging);
+        if std::os::unix::fs::symlink(name, &staging).is_ok()
+            && fs::rename(&staging, &link).is_err()
+        {
+            let _ = fs::remove_file(&staging);
+        }
     }
 }
 
@@ -346,6 +364,21 @@ mod tests {
         assert_eq!(
             fs::read_link(dir.join(LATEST)).unwrap(),
             last.file_name().unwrap()
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&last).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "session logs are private");
+        }
+        assert!(
+            fs::read_dir(&dir).unwrap().all(|entry| !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".latest")),
+            "no staging link is left behind"
         );
 
         drop(first);

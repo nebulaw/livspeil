@@ -21,6 +21,7 @@ mod doctor;
 mod logs;
 mod releases;
 mod run;
+mod terminal_text;
 
 use std::fs;
 use std::path::Path;
