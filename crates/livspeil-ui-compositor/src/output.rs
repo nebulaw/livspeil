@@ -19,7 +19,9 @@
 use std::sync::{Mutex, TryLockError};
 use std::time::Duration;
 
-use super::{PresentDecision, Presenter, PresenterConfig, PresenterError, PresenterInput};
+use super::{
+    OutputTarget, PresentDecision, Presenter, PresenterConfig, PresenterError, PresenterInput,
+};
 
 /// A monotonically increasing output lifetime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -70,15 +72,35 @@ pub enum OutputSubmit {
 /// A terminal or progress event for an exact output plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputEvent {
-    /// The output accepted a composed or direct frame.
-    Submitted,
-    /// The output showed the exact accepted frame.
-    Shown,
+    /// The output accepted a composed or direct frame on `target`.
+    Submitted {
+        /// The output target that carries the frame.
+        target: OutputTarget,
+    },
     /// No frame was submitted and the presenter may rest until `now`.
     Kept {
         /// Monotonic time at which the refresh was kept.
         now: Duration,
     },
+}
+
+/// How the output ended the flight of a frame it had accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Terminal {
+    /// The output showed the frame.
+    Shown,
+    /// The output refused the frame (a direct-scanout candidate it could not use).
+    Refused,
+}
+
+/// What a terminal event did to the controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settled {
+    /// The event ended the flight of the frame in flight.
+    Applied,
+    /// No frame on that target was in flight (a late, duplicate or already
+    /// reset event); nothing changed.
+    NotInFlight,
 }
 
 /// Why an output-boundary operation could not be applied.
@@ -143,7 +165,6 @@ struct State {
     next_sequence: u64,
     pending: Option<Request>,
     last_plan: Option<OutputPlan>,
-    submitted: Option<OutputPlan>,
     closed: bool,
 }
 
@@ -168,7 +189,6 @@ impl OutputController {
                 next_sequence: 0,
                 pending: None,
                 last_plan: None,
-                submitted: None,
                 closed: false,
             }),
         })
@@ -184,7 +204,6 @@ impl OutputController {
                 next_sequence: 0,
                 pending: None,
                 last_plan: None,
-                submitted: None,
                 closed: false,
             }),
         }
@@ -276,28 +295,17 @@ impl OutputController {
         Self::ensure_open(&state)?;
         Self::ensure_epoch(&state, plan.epoch)?;
         match event {
-            OutputEvent::Submitted => {
+            OutputEvent::Submitted { target } => {
                 if state.last_plan != Some(plan)
-                    || state.submitted.is_some()
+                    || state.presenter.in_flight()
                     || plan.decision.route().is_none()
                 {
                     return Err(OutputError::InvalidEvent);
                 }
-                state.presenter.submitted();
-                state.submitted = Some(plan);
-            }
-            OutputEvent::Shown => {
-                if state.submitted != Some(plan) {
-                    return Err(OutputError::StalePlan {
-                        epoch: state.epoch,
-                        received: plan.sequence,
-                    });
-                }
-                state.presenter.shown();
-                state.submitted = None;
+                state.presenter.submitted(target);
             }
             OutputEvent::Kept { now } => {
-                if state.last_plan != Some(plan) || state.submitted.is_some() {
+                if state.last_plan != Some(plan) || state.presenter.in_flight() {
                     return Err(OutputError::InvalidEvent);
                 }
                 state.presenter.kept(now)?;
@@ -306,16 +314,24 @@ impl OutputController {
         Ok(())
     }
 
-    /// Acknowledge the latest plan as submitted.
-    pub fn submitted(&self) -> Result<(), OutputError> {
+    /// Acknowledge the latest plan as submitted on `target`.
+    pub fn submitted(&self, target: OutputTarget) -> Result<(), OutputError> {
         let plan = self.lock()?.last_plan.ok_or(OutputError::NoPlan)?;
-        self.acknowledge(plan, OutputEvent::Submitted)
+        self.acknowledge(plan, OutputEvent::Submitted { target })
     }
 
-    /// Acknowledge the currently submitted plan as shown.
-    pub fn shown(&self) -> Result<(), OutputError> {
-        let plan = self.lock()?.submitted.ok_or(OutputError::NoPlan)?;
-        self.acknowledge(plan, OutputEvent::Shown)
+    /// The output ended the flight of the frame on `target`. Only the frame
+    /// in flight is affected: an event for an earlier frame (after a reset
+    /// that left it queued in the output) is ignored, so it cannot
+    /// acknowledge the frame submitted since.
+    pub fn settle(&self, target: OutputTarget, _how: Terminal) -> Result<Settled, OutputError> {
+        let mut state = self.lock()?;
+        Self::ensure_open(&state)?;
+        Ok(if state.presenter.settle(target) {
+            Settled::Applied
+        } else {
+            Settled::NotInFlight
+        })
     }
 
     /// Keep the latest plan without submitting a frame.
@@ -338,7 +354,6 @@ impl OutputController {
         state.presenter.reset();
         state.pending = None;
         state.last_plan = None;
-        state.submitted = None;
         Ok(state.epoch)
     }
 
@@ -348,7 +363,6 @@ impl OutputController {
         state.closed = true;
         state.pending = None;
         state.last_plan = None;
-        state.submitted = None;
         Ok(())
     }
 
@@ -408,6 +422,8 @@ mod tests {
     use super::*;
     use crate::{ContentKind, NodeId, PresenterInput, Route};
 
+    const BUFFER: OutputTarget = OutputTarget::Buffer(0);
+
     fn input(now: u64) -> PresenterInput {
         PresenterInput {
             now: Duration::from_millis(now),
@@ -448,9 +464,11 @@ mod tests {
         assert_eq!((first.sequence, second.sequence), (1, 2));
         assert!(matches!(first.decision, PresentDecision::Compose { .. }));
         assert!(matches!(second.decision, PresentDecision::Compose { .. }));
-        output.acknowledge(second, OutputEvent::Submitted).unwrap();
+        output
+            .acknowledge(second, OutputEvent::Submitted { target: BUFFER })
+            .unwrap();
         assert!(output.in_flight().unwrap());
-        output.acknowledge(second, OutputEvent::Shown).unwrap();
+        assert_eq!(output.settle(BUFFER, Terminal::Shown), Ok(Settled::Applied));
         assert!(!output.in_flight().unwrap());
     }
 
@@ -458,17 +476,56 @@ mod tests {
     fn reset_rejects_late_response_from_the_old_epoch() {
         let output = OutputController::standard();
         let plan = output.decide(input(1)).unwrap();
-        output.acknowledge(plan, OutputEvent::Submitted).unwrap();
+        output
+            .acknowledge(plan, OutputEvent::Submitted { target: BUFFER })
+            .unwrap();
         let epoch = output.reset().unwrap();
         assert_ne!(plan.epoch, epoch);
         assert_eq!(
-            output.acknowledge(plan, OutputEvent::Shown),
+            output.acknowledge(plan, OutputEvent::Submitted { target: BUFFER }),
             Err(OutputError::StaleEpoch {
                 current: epoch,
                 received: plan.epoch
             })
         );
+        assert_eq!(
+            output.settle(BUFFER, Terminal::Shown),
+            Ok(Settled::NotInFlight)
+        );
         assert_eq!(output.epoch().unwrap(), epoch);
+    }
+
+    #[test]
+    fn a_late_event_for_an_earlier_frame_does_not_acknowledge_the_next() {
+        // A (direct scanout) is in flight; a degrade resets the controller;
+        // composed frame B is submitted; A's late Shown arrives.
+        let output = OutputController::standard();
+        let direct = OutputTarget::Client(crate::ContentId(5));
+        let a = output.decide(input(1)).unwrap();
+        output
+            .acknowledge(a, OutputEvent::Submitted { target: direct })
+            .unwrap();
+        output.reset().unwrap();
+        let b = output.decide(input(2)).unwrap();
+        output
+            .acknowledge(b, OutputEvent::Submitted { target: BUFFER })
+            .unwrap();
+
+        assert_eq!(
+            output.settle(direct, Terminal::Shown),
+            Ok(Settled::NotInFlight)
+        );
+        assert_eq!(
+            output.settle(direct, Terminal::Refused),
+            Ok(Settled::NotInFlight)
+        );
+        assert!(output.in_flight().unwrap(), "B is still in flight");
+        assert_eq!(output.settle(BUFFER, Terminal::Shown), Ok(Settled::Applied));
+        assert_eq!(
+            output.settle(BUFFER, Terminal::Shown),
+            Ok(Settled::NotInFlight)
+        );
+        assert!(!output.in_flight().unwrap());
     }
 
     #[test]

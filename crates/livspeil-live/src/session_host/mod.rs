@@ -63,7 +63,7 @@ use livspeil_ui_compositor::{
     ContentId, ContentKind as PresentContentKind, ContentLedger, Covering, DropReason, FrameState,
     FrameTrace, LedgerError, LedgerStats, MAX_OPEN_FRAMES, MAX_PENDING_SUBMISSIONS, NodeId,
     OutputController, OutputTarget, PresentDecision, PresentedContent, PresenterInput, RefreshMode,
-    ReleaseReason, Route, Submission, SubmissionId, TraceError, TraceFrameId, TraceStats,
+    ReleaseReason, Route, Submission, SubmissionId, Terminal, TraceError, TraceFrameId, TraceStats,
     WaitReason,
 };
 use livspeil_ui_core::{
@@ -1223,7 +1223,7 @@ impl<R: SceneRenderer> Host<R> {
             _ => {}
         }
         let attach = matches!(message, FromSession::Gpu { .. }) && self.st.gpu.is_none();
-        let output_ack = self.st.handle(
+        let settled = self.st.handle(
             message,
             &self.sender,
             &mut self.app,
@@ -1239,8 +1239,8 @@ impl<R: SceneRenderer> Host<R> {
             && self.st.screen.as_ref().map(SessionScreen::serial) != prior_screen
         {
             self.ask_vrr(false);
-        } else if output_ack {
-            self.st.acknowledge_output()?;
+        } else if let Some((frame, how)) = settled {
+            self.st.acknowledge_output(frame, how)?;
         }
         if paused {
             // Return nested client leases before the Floor is told to
@@ -1524,7 +1524,7 @@ impl<R: SceneRenderer> Host<R> {
                         self.start.elapsed(),
                     )?;
                     self.st
-                        .presenter_step("direct output submission", OutputController::submitted)?;
+                        .submitted_to("direct output submission", Frame::Client(id))?;
                 } else {
                     self.st.drop_presentation(
                         trace_id,
@@ -1637,7 +1637,7 @@ impl<R: SceneRenderer> Host<R> {
             self.start.elapsed(),
         )?;
         self.st
-            .presenter_step("composed output submission", OutputController::submitted)?;
+            .submitted_to("composed output submission", Frame::Buffer(buffer))?;
         // "Present" and buffer releases go out from completion callbacks.
         // The dedicated poller waits for them without blocking input.
         if let Some(poller) = &self.gpu_poller {
@@ -1847,13 +1847,21 @@ impl State {
         Ok(())
     }
 
-    /// Acknowledge that the output showed (or refused) its frame, when one
-    /// was in flight.
-    fn acknowledge_output(&mut self) -> Result<(), String> {
-        if !self.presenter.in_flight().unwrap_or(true) {
-            return Ok(());
-        }
-        self.presenter_step("output shown acknowledgement", OutputController::shown)
+    /// The frame on `frame` reached the output: it is now in flight.
+    fn submitted_to(&mut self, context: &str, frame: Frame) -> Result<(), String> {
+        let target = PresentationLedger::target(frame);
+        self.presenter_step(context, |presenter| presenter.submitted(target))
+    }
+
+    /// The output showed or refused `frame`. Only the frame in flight is
+    /// acknowledged: a late answer about an earlier frame (queued in the
+    /// output while a degrade reset the controller and another frame was
+    /// submitted) is ignored, so it cannot end the flight of the new one.
+    fn acknowledge_output(&mut self, frame: Frame, how: Terminal) -> Result<(), String> {
+        let target = PresentationLedger::target(frame);
+        self.presenter_step("output acknowledgement", |presenter| {
+            presenter.settle(target, how).map(|_| ())
+        })
     }
 
     fn note_degraded(&mut self, context: &str, error: &dyn std::fmt::Display) {
@@ -2013,9 +2021,10 @@ impl State {
         app: &mut App,
         now: Duration,
         (live, pointer_view): (Model<Live>, Option<EntityId>),
-    ) -> Result<bool, String> {
-        let shown = self.note_shown(&message, now)?;
-        let mut refused = false;
+    ) -> Result<Option<(Frame, Terminal)>, String> {
+        let mut settled = self
+            .note_shown(&message, now)?
+            .map(|frame| (frame, Terminal::Shown));
         match message {
             FromSession::Gpu { render_node } => self.gpu_offered(render_node, sender)?,
             FromSession::Screen(info) => {
@@ -2036,14 +2045,23 @@ impl State {
             FromSession::Key(_) | FromSession::Pointer(_) => self.input(&message, app, now),
             FromSession::Stopped(reason) => return Err(format!("session stopped: {reason}")),
             FromSession::Paused => self.paused(app, now, &live)?,
-            message => refused = self.screen_message(&message, app, now, &live)?,
+            message => {
+                settled = self
+                    .screen_message(&message, app, now, &live)?
+                    .map(|frame| (frame, Terminal::Refused))
+                    .or(settled);
+            }
         }
-        Ok(shown || refused)
+        Ok(settled)
     }
 
     /// The vblank of a `Shown` screen buffer, and the windows presented in
     /// it, told to the Floor (presentation feedback).
-    fn note_shown(&mut self, message: &FromSession, now: Duration) -> Result<bool, String> {
+    fn note_shown(
+        &mut self,
+        message: &FromSession,
+        now: Duration,
+    ) -> Result<Option<Frame>, String> {
         if let FromSession::Shown {
             screen, sequence, ..
         } = message
@@ -2051,19 +2069,19 @@ impl State {
             self.vblank.record(*screen, *sequence);
         }
         let Some(screen) = self.screen.as_mut() else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(shown) = screen.message(message) else {
-            return Ok(false);
+            return Ok(None);
         };
         let refresh_mhz = screen.refresh_mhz();
         self.shown_presentation(shown.frame, shown.time, shown.sequence, refresh_mhz, now)
     }
 
     /// A screen buffer was shown: tell Floor which windows were presented.
-    /// Always acknowledges the output (`true`): that is a fact about the
-    /// screen event and not about the books. When they fail or know no such
-    /// frame, the frame is still no longer in flight.
+    /// Always returns the frame, to acknowledge the output: that is a fact
+    /// about the screen event and not about the books. When they fail or know
+    /// no such frame, the frame is still no longer in flight.
     fn shown_presentation(
         &mut self,
         frame: Frame,
@@ -2071,7 +2089,7 @@ impl State {
         sequence: u32,
         refresh_mhz: u32,
         now: Duration,
-    ) -> Result<bool, String> {
+    ) -> Result<Option<Frame>, String> {
         let taken = self
             .pending_presentations
             .take(frame, time, Some(u64::from(sequence)), now);
@@ -2090,7 +2108,7 @@ impl State {
                 refresh_mhz,
             });
         }
-        Ok(true)
+        Ok(Some(frame))
     }
 
     /// The session offered its render node: the host draws with it, once,
@@ -2274,10 +2292,10 @@ impl State {
         app: &mut App,
         now: Duration,
         live: &Model<Live>,
-    ) -> Result<bool, String> {
+    ) -> Result<Option<Frame>, String> {
         self.input.event(message, now);
         let current_screen = self.screen.as_ref().map(SessionScreen::serial);
-        let mut refused = false;
+        let mut refused = None;
         match message {
             FromSession::Free { screen, frame }
                 if screen_event_is_current(current_screen, *screen) =>
@@ -2317,7 +2335,7 @@ impl State {
                 }
                 // The output refused a frame it was given, so that frame is
                 // no longer in flight, whatever the books knew of it.
-                refused = true;
+                refused = Some(Frame::Client(*id));
             }
             FromSession::Resumed => {
                 tracing::info!(session_id = self.session_id, "session host resumed");
@@ -2588,7 +2606,7 @@ mod tests {
             state
                 .submit_presentation(Frame::Buffer(0), trace, submitted, at)
                 .unwrap();
-            state.presenter.submitted().unwrap();
+            state.submitted_to("test", Frame::Buffer(0)).unwrap();
             if lost_books {
                 state.pending_presentations.trace_by_submission.clear();
             }
@@ -2598,8 +2616,8 @@ mod tests {
             let acked = state
                 .shown_presentation(Frame::Buffer(0), None, 1, 60_000, later)
                 .unwrap();
-            if acked {
-                state.presenter.shown().unwrap();
+            if let Some(frame) = acked {
+                state.acknowledge_output(frame, Terminal::Shown).unwrap();
             }
             assert!(
                 !state.presenter.in_flight().unwrap(),
@@ -2617,10 +2635,10 @@ mod tests {
         let (mut state, _floor) = degraded_state();
         // No plan exists, so submitting and acknowledging are refused.
         state
-            .presenter_step("test", OutputController::submitted)
+            .submitted_to("test", Frame::Buffer(0))
             .expect("a presenter error must not be fatal");
         state
-            .presenter_step("test", OutputController::shown)
+            .presenter_step("test", |presenter| presenter.kept(Duration::ZERO))
             .expect("a presenter error must not be fatal");
         assert_eq!(state.degraded, 2);
         assert!(matches!(
@@ -2628,8 +2646,45 @@ mod tests {
             PresentDecision::Compose { .. }
         ));
         // A stale acknowledgement with nothing in flight is not an error.
-        state.acknowledge_output().unwrap();
+        state
+            .acknowledge_output(Frame::Buffer(0), Terminal::Shown)
+            .unwrap();
         assert_eq!(state.degraded, 2);
+    }
+
+    #[test]
+    fn a_late_answer_about_an_earlier_frame_does_not_acknowledge_the_next() {
+        // Direct-scanout frame A is queued in the output; a degrade resets
+        // the controller; composed frame B is submitted; then A's Shown (and
+        // a Refused) arrive late.
+        let (mut state, _floor) = degraded_state();
+        let at = Duration::from_millis(1);
+        assert!(matches!(
+            plan_compose(&state, at),
+            PresentDecision::Compose { .. }
+        ));
+        state.submitted_to("test", Frame::Client(5)).unwrap();
+        state
+            .presenter_step("test", |p| p.reset().map(|_| ()))
+            .unwrap();
+        assert!(matches!(
+            plan_compose(&state, Duration::from_millis(2)),
+            PresentDecision::Compose { .. }
+        ));
+        state.submitted_to("test", Frame::Buffer(0)).unwrap();
+
+        for how in [Terminal::Shown, Terminal::Refused] {
+            state.acknowledge_output(Frame::Client(5), how).unwrap();
+            assert!(
+                state.presenter.in_flight().unwrap(),
+                "{how:?} acked B early"
+            );
+        }
+        state
+            .acknowledge_output(Frame::Buffer(0), Terminal::Shown)
+            .unwrap();
+        assert!(!state.presenter.in_flight().unwrap());
+        assert_eq!(state.degraded, 0, "a late answer is not an error");
     }
 
     #[test]

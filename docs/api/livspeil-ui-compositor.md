@@ -202,10 +202,14 @@ impl OutputController {
         plan: OutputPlan,
         event: OutputEvent,
     ) -> Result<(), OutputError>;
-    /// Acknowledge the latest plan as submitted.
-    pub fn submitted(&self) -> Result<(), OutputError>;
-    /// Acknowledge the currently submitted plan as shown.
-    pub fn shown(&self) -> Result<(), OutputError>;
+    /// Acknowledge the latest plan as submitted on `target`.
+    pub fn submitted(&self, target: OutputTarget) -> Result<(), OutputError>;
+    /// The output ended the flight of the frame on `target`.
+    pub fn settle(
+        &self,
+        target: OutputTarget,
+        _how: Terminal,
+    ) -> Result<Settled, OutputError>;
     /// Keep the latest plan without submitting a frame.
     pub fn kept(&self, now: Duration) -> Result<(), OutputError>;
     /// Start a fresh output lifetime and invalidate all old work.
@@ -271,10 +275,11 @@ pub enum OutputError {
 /// A terminal or progress event for an exact output plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputEvent {
-    /// The output accepted a composed or direct frame.
-    Submitted,
-    /// The output showed the exact accepted frame.
-    Shown,
+    /// The output accepted a composed or direct frame on `target`.
+    Submitted {
+        /// The output target that carries the frame.
+        target: OutputTarget,
+    },
     /// No frame was submitted and the presenter may rest until `now`.
     Kept {
         /// Monotonic time at which the refresh was kept.
@@ -308,6 +313,24 @@ pub enum OutputSubmit {
         /// Sequence that was intentionally discarded before planning.
         replaced_sequence: u64,
     },
+}
+
+/// What a terminal event did to the controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settled {
+    /// The event ended the flight of the frame in flight.
+    Applied,
+    /// No frame on that target was in flight (a late, duplicate or already reset event); nothing changed.
+    NotInFlight,
+}
+
+/// How the output ended the flight of a frame it had accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Terminal {
+    /// The output showed the frame.
+    Shown,
+    /// The output refused the frame (a direct-scanout candidate it could not use).
+    Refused,
 }
 
 /// The content class used by the variable-refresh policy.
@@ -378,6 +401,8 @@ impl Presenter {
     pub const fn variable_refresh(&self) -> bool;
     /// Whether a submitted frame is waiting for the output boundary.
     pub const fn in_flight(&self) -> bool;
+    /// The target of the frame waiting for the output boundary, if any.
+    pub const fn in_flight_target(&self) -> Option<OutputTarget>;
     /// The last known covering surface, for a decision without a new scene.
     pub fn covering(&self) -> Option<Covering>;
     /// Apply the user's refresh policy from `seat.toml`.
@@ -392,12 +417,12 @@ impl Presenter {
         &mut self,
         input: PresenterInput,
     ) -> Result<PresentDecision, PresenterError>;
-    /// Record that a composed or direct frame was submitted.
-    pub fn submitted(&mut self);
+    /// Record that a composed or direct frame was submitted to `target`.
+    pub fn submitted(&mut self, target: OutputTarget);
     /// Record that no visible frame was submitted at `now`.
     pub fn kept(&mut self, now: Duration) -> Result<(), PresenterError>;
-    /// Record that the output showed or refused the current submission.
-    pub fn shown(&mut self);
+    /// Record that the output showed, refused or released `target`.
+    pub fn settle(&mut self, target: OutputTarget) -> bool;
     /// Reset the output boundary and covering facts after a pause or new screen epoch.
     pub fn reset(&mut self);
 }

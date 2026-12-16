@@ -8,14 +8,16 @@
 //! pacing state and the variable-refresh policy, but it does not own a
 //! clock, a renderer, a DMA-BUF, a Wayland client, or a thread. The caller
 //! supplies monotonic [`Duration`] values and acknowledges submissions with
-//! [`Presenter::submitted`], [`Presenter::kept`] and [`Presenter::shown`].
+//! [`Presenter::submitted`], [`Presenter::kept`] and [`Presenter::settle`].
+//! A flight is identified by its [`OutputTarget`], so a late event for an
+//! earlier frame cannot end the flight of a later one.
 //!
 //! Live adapts output and scene facts to this policy; the presenter never
 //! acquires output buffers or owns a renderer.
 
 use std::time::Duration;
 
-use super::NodeId;
+use super::{NodeId, OutputTarget};
 
 const MIN_INTERVAL: Duration = Duration::from_micros(1);
 const MAX_INTERVAL: Duration = Duration::from_secs(1);
@@ -209,7 +211,7 @@ impl std::error::Error for PresenterError {}
 pub struct Presenter {
     config: PresenterConfig,
     last_now: Option<Duration>,
-    in_flight: bool,
+    in_flight: Option<OutputTarget>,
     rest_until: Option<Duration>,
     covering: Option<NodeId>,
     kind: ContentKind,
@@ -240,7 +242,7 @@ impl Presenter {
         Self {
             config,
             last_now: None,
-            in_flight: false,
+            in_flight: None,
             rest_until: None,
             covering: None,
             kind: ContentKind::Unknown,
@@ -265,6 +267,12 @@ impl Presenter {
     /// Whether a submitted frame is waiting for the output boundary.
     #[must_use]
     pub const fn in_flight(&self) -> bool {
+        self.in_flight.is_some()
+    }
+
+    /// The target of the frame waiting for the output boundary, if any.
+    #[must_use]
+    pub const fn in_flight_target(&self) -> Option<OutputTarget> {
         self.in_flight
     }
 
@@ -313,7 +321,7 @@ impl Presenter {
         if !input.needs_frame {
             return Ok(wait(WaitReason::NoWork, self.refresh_deadline(input.now)));
         }
-        if self.in_flight {
+        if self.in_flight.is_some() {
             return Ok(wait(WaitReason::InFlight, None));
         }
         if let Some(until) = self.rest_until.filter(|until| *until > input.now) {
@@ -336,29 +344,35 @@ impl Presenter {
         })
     }
 
-    /// Record that a composed or direct frame was submitted.
-    pub fn submitted(&mut self) {
-        self.in_flight = true;
+    /// Record that a composed or direct frame was submitted to `target`.
+    pub fn submitted(&mut self, target: OutputTarget) {
+        self.in_flight = Some(target);
         self.rest_until = None;
     }
 
     /// Record that no visible frame was submitted at `now`.
     pub fn kept(&mut self, now: Duration) -> Result<(), PresenterError> {
         self.accept_time(now)?;
-        self.in_flight = false;
+        self.in_flight = None;
         self.rest_until = Some(now.saturating_add(self.config.refresh_interval));
         Ok(())
     }
 
-    /// Record that the output showed or refused the current submission.
-    pub fn shown(&mut self) {
-        self.in_flight = false;
+    /// Record that the output showed, refused or released `target`. Only the
+    /// frame in flight ends its flight: an event for any other target (a late
+    /// answer about an earlier frame) changes nothing and returns `false`.
+    pub fn settle(&mut self, target: OutputTarget) -> bool {
+        if self.in_flight != Some(target) {
+            return false;
+        }
+        self.in_flight = None;
         self.rest_until = None;
+        true
     }
 
     /// Reset the output boundary and covering facts after a pause or new screen epoch.
     pub fn reset(&mut self) {
-        self.in_flight = false;
+        self.in_flight = None;
         self.rest_until = None;
         self.last_content = None;
         self.run_since = None;
@@ -444,6 +458,7 @@ mod tests {
     use super::*;
 
     const SURFACE: NodeId = NodeId(7);
+    const TARGET: OutputTarget = OutputTarget::Buffer(0);
 
     fn input(now: u64) -> PresenterInput {
         PresenterInput {
@@ -626,7 +641,7 @@ mod tests {
             presenter.decide(facts).unwrap(),
             PresentDecision::Compose { .. }
         ));
-        presenter.submitted();
+        presenter.submitted(TARGET);
         assert!(matches!(
             presenter.decide(input(2)).unwrap(),
             PresentDecision::Wait {
@@ -634,7 +649,7 @@ mod tests {
                 ..
             }
         ));
-        presenter.shown();
+        assert!(presenter.settle(TARGET));
         presenter.kept(Duration::from_millis(3)).unwrap();
         assert!(matches!(
             presenter.decide(input(4)).unwrap(),
@@ -647,6 +662,20 @@ mod tests {
             presenter.decide(input(20)).unwrap(),
             PresentDecision::Compose { .. }
         ));
+    }
+
+    #[test]
+    fn only_the_frame_in_flight_ends_its_flight() {
+        let mut presenter = Presenter::standard();
+        presenter.submitted(OutputTarget::Buffer(1));
+        assert!(!presenter.settle(OutputTarget::Buffer(0)));
+        assert!(!presenter.settle(OutputTarget::Client(crate::ContentId(1))));
+        assert_eq!(presenter.in_flight_target(), Some(OutputTarget::Buffer(1)));
+        assert!(presenter.settle(OutputTarget::Buffer(1)));
+        assert!(
+            !presenter.settle(OutputTarget::Buffer(1)),
+            "a duplicate is ignored"
+        );
     }
 
     #[test]
