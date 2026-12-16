@@ -750,9 +750,7 @@ impl<R: SceneRenderer> Host<R> {
             (self.live, self.pointer_view),
         )?;
         if paused || resumed {
-            self.st.presenter_step("output epoch reset", |presenter| {
-                presenter.reset().map(|_| ())
-            })?;
+            self.st.restart_output("output epoch reset")?;
             self.ask_vrr(false);
         } else if accepted_screen
             && self.st.screen.as_ref().map(SessionScreen::serial) != prior_screen
@@ -836,11 +834,7 @@ impl<R: SceneRenderer> Host<R> {
             && self.app.picture_frame_requested()
             && self.retained_frame.is_some();
         let drawn = self.draw_now(content_only);
-        if !self.st.presenter.in_flight().unwrap_or(false) {
-            let at = self.start.elapsed();
-            self.st
-                .presenter_step("kept-frame time", |presenter| presenter.kept(at))?;
-        }
+        self.st.keep_if_idle(self.start.elapsed())?;
         drawn
     }
 
@@ -993,9 +987,7 @@ impl<R: SceneRenderer> Host<R> {
             self.presenter_decision(trace_at, true, true, covering_facts, scanout_allowed);
         let decision = decided.decision;
         // The plan to compose under, when this turn ends in composition.
-        let mut compose = decided
-            .plan
-            .filter(|plan| plan.decision.route() == Some(Route::Composed));
+        let mut compose = decided.plan.and_then(composed_plan);
         let direct = match decision {
             PresentDecision::Scanout { surface, .. }
                 if scanout_allowed
@@ -1040,15 +1032,12 @@ impl<R: SceneRenderer> Host<R> {
                     .as_mut()
                     .is_some_and(|screen| screen.scanout(id, plane, size))
                 {
-                    self.st.submit_presentation(
+                    self.st.frame_submitted(
+                        "direct output submission",
                         Frame::Client(id),
                         trace_id,
-                        self.start.elapsed(),
-                    )?;
-                    self.st.submitted_to(
-                        "direct output submission",
                         decided.plan,
-                        Frame::Client(id),
+                        self.start.elapsed(),
                     )?;
                 } else {
                     self.st.drop_presentation(
@@ -1084,7 +1073,7 @@ impl<R: SceneRenderer> Host<R> {
         });
         self.presenter_decision(now, true, true, covering, false)
             .plan
-            .filter(|plan| plan.decision.route() == Some(Route::Composed))
+            .and_then(composed_plan)
     }
 
     /// Draw what the free buffer missed since it was last drawn (frame
@@ -1163,10 +1152,13 @@ impl<R: SceneRenderer> Host<R> {
         if let Some(slot) = self.st.drawn_at.get_mut(buffer) {
             *slot = Some(now);
         }
-        self.st
-            .submit_presentation(Frame::Buffer(buffer), trace_id, self.start.elapsed())?;
-        self.st
-            .submitted_to("composed output submission", plan, Frame::Buffer(buffer))?;
+        self.st.frame_submitted(
+            "composed output submission",
+            Frame::Buffer(buffer),
+            trace_id,
+            plan,
+            self.start.elapsed(),
+        )?;
         // "Present" and buffer releases go out from completion callbacks.
         // The dedicated poller waits for them without blocking input.
         if let Some(poller) = &self.gpu_poller {
@@ -1386,6 +1378,37 @@ impl State {
             return Err(format!("output controller cannot recover: {error}"));
         }
         Ok(())
+    }
+
+    /// A frame reached the output: its books first (what Floor is told
+    /// later comes from them), then the controller, under the plan its
+    /// route came from. Either failing degrades and never ends the session.
+    fn frame_submitted(
+        &mut self,
+        context: &str,
+        frame: Frame,
+        trace: Option<TraceFrameId>,
+        plan: Option<OutputPlan>,
+        at: Duration,
+    ) -> Result<(), String> {
+        self.submit_presentation(frame, trace, at)?;
+        self.submitted_to(context, plan, frame)
+    }
+
+    /// Rest until the next refresh when nothing is in flight. A query the
+    /// controller cannot answer (`Busy`) is not "nothing in flight": the
+    /// frame may be real, so nothing is kept and nothing is reset.
+    fn keep_if_idle(&mut self, at: Duration) -> Result<(), String> {
+        if !idle(self.presenter.in_flight()) {
+            return Ok(());
+        }
+        self.presenter_step("kept-frame time", |presenter| presenter.kept(at))
+    }
+
+    /// Start a fresh output epoch (pause, resume, a new screen): whatever
+    /// was in flight is no longer awaited.
+    fn restart_output(&mut self, context: &str) -> Result<(), String> {
+        self.presenter_step(context, |presenter| presenter.reset().map(|_| ()))
     }
 
     /// The frame on `frame` reached the output: it is now in flight.
@@ -1773,9 +1796,7 @@ impl State {
             cursor_plane,
         });
         self.reset_presentations(now, PresentationDiscardReason::Reset)?;
-        self.presenter_step("screen output epoch reset", |presenter| {
-            presenter.reset().map(|_| ())
-        })?;
+        self.restart_output("screen output epoch reset")?;
         self.drawn_at = vec![None; buffer_count];
         self.apply_scale(sender, app, (live, pointer_view));
         tracing::info!(
@@ -1924,6 +1945,18 @@ enum ScreenEvent {
     Released { frame: Frame },
     /// The screen refused the client buffer `id` given to it.
     Refused { id: u64 },
+}
+
+/// Whether nothing is in flight, from a query that may fail: only a definite
+/// answer of "no" counts.
+fn idle(in_flight: Result<bool, OutputError>) -> bool {
+    in_flight == Ok(false)
+}
+
+/// The plan, when its route composes the scene (the plan a composed frame is
+/// submitted under); a scanout or a wait is not one.
+fn composed_plan(plan: OutputPlan) -> Option<OutputPlan> {
+    (plan.decision.route() == Some(Route::Composed)).then_some(plan)
 }
 
 pub(super) fn screen_event_is_current(current_screen: Option<u64>, event_screen: u64) -> bool {
@@ -2120,6 +2153,87 @@ mod tests {
             let plan = plan_compose(&state, Duration::from_millis(20));
             assert!(plan.decision.route().is_some());
         }
+    }
+
+    #[test]
+    fn an_unanswerable_in_flight_query_is_not_idle() {
+        assert!(idle(Ok(false)));
+        assert!(!idle(Ok(true)));
+        assert!(!idle(Err(OutputError::Busy)));
+        assert!(!idle(Err(OutputError::Poisoned)));
+    }
+
+    #[test]
+    fn only_a_composing_plan_is_used_for_a_composed_frame() {
+        let (state, _floor) = degraded_state();
+        let compose = plan_compose(&state, Duration::from_millis(1));
+        assert_eq!(composed_plan(compose), Some(compose));
+        let scanout = OutputPlan {
+            decision: PresentDecision::Scanout {
+                surface: NodeId(3),
+                variable_refresh: false,
+            },
+            ..compose
+        };
+        let wait = OutputPlan {
+            decision: PresentDecision::Wait {
+                reason: WaitReason::NoWork,
+                retry_at: None,
+                variable_refresh: false,
+            },
+            ..compose
+        };
+        assert_eq!(composed_plan(scanout), None);
+        assert_eq!(composed_plan(wait), None);
+    }
+
+    #[test]
+    fn a_frame_is_booked_and_then_submitted_and_a_missing_plan_degrades_once() {
+        let (mut state, _floor) = degraded_state();
+        let stack = [window(1, 1)];
+        let at = Duration::from_millis(1);
+        let plan = plan_compose(&state, at);
+        let trace = state.begin_presentation(&stack, at).unwrap();
+        state
+            .frame_submitted("test", Frame::Buffer(0), trace, Some(plan), at)
+            .unwrap();
+        assert_eq!(state.pending_presentations.pending_len(), 1);
+        assert_eq!(state.presenter.in_flight(), Ok(true));
+        assert_eq!(state.degraded, 0);
+
+        // No plan for the route: the controller degrades once (a fresh
+        // epoch) and the session goes on.
+        state
+            .apply_screen_event(shown(Frame::Buffer(0)), at)
+            .unwrap();
+        let trace = state.begin_presentation(&stack, at).unwrap();
+        state
+            .frame_submitted("test", Frame::Buffer(0), trace, None, at)
+            .unwrap();
+        assert_eq!(state.presenter.in_flight(), Ok(false));
+        assert_eq!(state.degraded, 1);
+    }
+
+    #[test]
+    fn keeping_waits_for_idle_and_pause_or_resume_restarts_the_output() {
+        let (mut state, _floor) = degraded_state();
+        let plan = plan_compose(&state, Duration::from_millis(1));
+        state
+            .submitted_to("test", Some(plan), Frame::Buffer(0))
+            .unwrap();
+        // In flight: nothing is kept, nothing degrades.
+        state.keep_if_idle(Duration::from_millis(2)).unwrap();
+        assert_eq!((state.degraded, state.presenter.in_flight()), (0, Ok(true)));
+        // A pause or resume ends the flight and starts a new epoch.
+        let epoch = state.presenter.epoch().unwrap();
+        state.restart_output("test").unwrap();
+        assert_ne!(state.presenter.epoch().unwrap(), epoch);
+        assert_eq!(state.presenter.in_flight(), Ok(false));
+        // Idle: the refresh rests.
+        state.keep_if_idle(Duration::from_millis(3)).unwrap();
+        let waiting = plan_compose(&state, Duration::from_millis(4));
+        assert!(waiting.decision.route().is_none(), "{waiting:?}");
+        assert_eq!(state.degraded, 0);
     }
 
     #[test]

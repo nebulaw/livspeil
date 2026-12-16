@@ -148,7 +148,8 @@ pub struct OutputStats {
     pub released: u64,
 }
 
-/// A `Send + Sync`, non-blocking owner of output policy and its mailbox.
+/// A `Send + Sync` owner of output policy: planning and queries never wait,
+/// events from the output wait for the lock and are never lost.
 pub struct OutputController {
     state: Mutex<State>,
 }
