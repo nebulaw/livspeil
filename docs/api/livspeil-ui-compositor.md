@@ -35,7 +35,8 @@ impl ContentLedger {
         &mut self,
         target: OutputTarget,
         route: Route,
-        content: Vec<PresentedContent>,
+        content: SharedContent,
+        trace: Option<TraceFrameId>,
     ) -> Result<SubmitResult, LedgerError>;
     /// Complete the exact target at the output's shown boundary.
     pub fn shown(
@@ -70,6 +71,8 @@ pub enum LedgerError {
     InvalidGeneration,
     /// The same surface was attached twice to one output frame.
     DuplicateSurface(NodeId),
+    /// Content is not in strictly ascending surface order.
+    UnorderedContent,
     /// Submission identifiers are exhausted.
     IdExhausted,
 }
@@ -136,6 +139,9 @@ pub struct ReleasedSubmission {
     pub reason: ReleaseReason,
 }
 
+/// The content of one frame, validated and shared: the trace record, the submission and the shown or released report all hold the same slice, so a frame's identity is built once and never copied per stage.
+pub type SharedContent = Arc<[PresentedContent]>;
+
 /// A submission removed by the exact output `Shown` boundary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShownSubmission {
@@ -157,7 +163,9 @@ pub struct Submission {
     /// Composed or direct route.
     pub route: Route,
     /// Exact surfaces and generations visible in the output frame.
-    pub content: Vec<PresentedContent>,
+    pub content: SharedContent,
+    /// The frame-trace record of the frame this submission carries, which ends together with it (see `FrameTrace::close_released`).
+    pub trace: Option<TraceFrameId>,
 }
 
 /// Stable identity assigned to one output submission.
@@ -172,6 +180,11 @@ pub struct SubmitResult {
     /// The prior target occupant, if this target was already pending.
     pub replaced: Option<ReleasedSubmission>,
 }
+
+/// Validate `content` and share it: sorted by surface, at most [`MAX_CONTENT_PER_SUBMISSION`] entries, no root surface, no zero generation and no surface twice.
+pub fn shared_content(
+    mut content: Vec<PresentedContent>,
+) -> Result<SharedContent, LedgerError>;
 
 /// A `Send + Sync`, non-blocking owner of output policy and its mailbox.
 pub struct OutputController { /* private fields */ }
@@ -489,6 +502,15 @@ pub enum WaitReason {
     NoBuffer,
 }
 
+/// The result of [`FrameTrace::begin`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Begun {
+    /// The new record.
+    pub id: TraceFrameId,
+    /// The record dropped to make room, if the open bound was reached.
+    pub evicted: Option<FrameRecord>,
+}
+
 /// Why an open lifecycle was dropped before submission or presentation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropReason {
@@ -500,6 +522,8 @@ pub enum DropReason {
     NoBuffer,
     /// The renderer rejected the content.
     RenderFailure,
+    /// The open-record bound was reached and this was the oldest record that had not reached the output.
+    Evicted,
 }
 
 /// One complete or in-flight frame record.
@@ -508,7 +532,7 @@ pub struct FrameRecord {
     /// Trace identity.
     pub id: TraceFrameId,
     /// Content generations captured at commit time.
-    pub content: Vec<PresentedContent>,
+    pub content: SharedContent,
     /// Time at which the app commit entered the trace.
     pub committed_at: Duration,
     /// Time at which content became ready for the presenter.
@@ -553,8 +577,10 @@ impl FrameTrace {
     pub fn begin(
         &mut self,
         committed_at: Duration,
-        content: Vec<PresentedContent>,
-    ) -> Result<TraceFrameId, TraceError>;
+        content: Vec<super::PresentedContent>,
+    ) -> Result<Begun, TraceError>;
+    /// The content of an open record, shared (no copy).
+    pub fn content_of(&self, id: TraceFrameId) -> Option<SharedContent>;
     /// Mark content ready for the presenter.
     pub fn ready(&mut self, id: TraceFrameId, at: Duration) -> Result<(), TraceError>;
     /// Attach the exact ledger submission and output route.
@@ -588,6 +614,18 @@ impl FrameTrace {
         at: Duration,
         reason: DropReason,
     ) -> Result<(), TraceError>;
+    /// End the record of a submission the ledger released, with the ledger's own reason.
+    pub fn close_released(
+        &mut self,
+        released: &ReleasedSubmission,
+        at: Duration,
+    ) -> Result<(), TraceError>;
+    /// End the record of a submission the ledger showed.
+    pub fn close_shown(
+        &mut self,
+        shown: &ShownSubmission,
+        at: Duration,
+    ) -> Result<(), TraceError>;
     /// In-flight records, ordered by trace identity.
     pub fn open(&self) -> impl Iterator<Item = &FrameRecord>;
     /// Completed records, oldest first.
@@ -601,6 +639,9 @@ impl FrameTrace {
 }
 // impl Default
 
+/// Maximum number of content entries held by all completed records together.
+pub const MAX_COMPLETED_ENTRIES: usize = 65_536;
+
 /// Maximum number of completed records retained for forensic inspection.
 pub const MAX_COMPLETED_FRAMES: usize = 2048;
 
@@ -610,10 +651,10 @@ pub const MAX_OPEN_FRAMES: usize = 256;
 /// Why a trace operation was rejected without changing a record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TraceError {
-    /// The open-record bound was reached.
-    TooManyOpen,
     /// Trace identities are exhausted.
     IdExhausted,
+    /// The open-record bound was reached and every open record has been submitted, so none can be evicted.
+    TooManyOpen,
     /// Content identity failed the ledger's validation rules.
     InvalidContent(LedgerError),
     /// An operation referred to a frame already terminal or never opened.
@@ -627,6 +668,8 @@ pub enum TraceError {
         /// Requested operation.
         operation: &'static str,
     },
+    /// A ledger end named a submission this record does not carry.
+    SubmissionMismatch(TraceFrameId),
     /// An event arrived before the previous event for the same frame.
     TimeWentBackwards {
         /// Previous accepted time.
@@ -676,6 +719,8 @@ pub struct TraceStats {
     pub dropped: u64,
     /// Completed records evicted from the ring.
     pub evicted: u64,
+    /// Open records dropped to make room for a newer one.
+    pub evicted_open: u64,
 }
 
 /// The root node is reserved and cannot be created or removed by a caller.

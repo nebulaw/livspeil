@@ -16,8 +16,9 @@
 //! asks for the matching [`ShownSubmission`] or [`ReleasedSubmission`] later.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use super::{ContentId, NodeId, Route};
+use super::{ContentId, NodeId, Route, TraceFrameId};
 
 /// Maximum number of output targets that may be pending at once.
 pub const MAX_PENDING_SUBMISSIONS: usize = 64;
@@ -45,6 +46,11 @@ pub struct PresentedContent {
     pub zero_copy: bool,
 }
 
+/// The content of one frame, validated and shared: the trace record, the
+/// submission and the shown or released report all hold the same slice, so a
+/// frame's identity is built once and never copied per stage.
+pub type SharedContent = Arc<[PresentedContent]>;
+
 /// Stable identity assigned to one output submission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SubmissionId(pub u64);
@@ -59,7 +65,10 @@ pub struct Submission {
     /// Composed or direct route.
     pub route: Route,
     /// Exact surfaces and generations visible in the output frame.
-    pub content: Vec<PresentedContent>,
+    pub content: SharedContent,
+    /// The frame-trace record of the frame this submission carries, which
+    /// ends together with it (see `FrameTrace::close_released`).
+    pub trace: Option<TraceFrameId>,
 }
 
 /// A submission removed before it reached a shown boundary.
@@ -118,6 +127,8 @@ pub enum LedgerError {
     InvalidGeneration,
     /// The same surface was attached twice to one output frame.
     DuplicateSurface(NodeId),
+    /// Content is not in strictly ascending surface order.
+    UnorderedContent,
     /// Submission identifiers are exhausted.
     IdExhausted,
 }
@@ -193,9 +204,10 @@ impl ContentLedger {
         &mut self,
         target: OutputTarget,
         route: Route,
-        content: Vec<PresentedContent>,
+        content: SharedContent,
+        trace: Option<TraceFrameId>,
     ) -> Result<SubmitResult, LedgerError> {
-        let content = validate_content(content)?;
+        check_content(&content)?;
         if !self.pending.contains_key(&target) && self.pending.len() >= MAX_PENDING_SUBMISSIONS {
             return Err(LedgerError::TooManyPending);
         }
@@ -205,6 +217,7 @@ impl ContentLedger {
             target,
             route,
             content,
+            trace,
         };
         let replaced = self.pending.insert(target, submission.clone()).map(|old| {
             self.stats.released = self.stats.released.saturating_add(1);
@@ -287,13 +300,24 @@ impl Default for ContentLedger {
     }
 }
 
-pub(crate) fn validate_content(
-    mut content: Vec<PresentedContent>,
-) -> Result<Vec<PresentedContent>, LedgerError> {
+/// Validate `content` and share it: sorted by surface, at most
+/// [`MAX_CONTENT_PER_SUBMISSION`] entries, no root surface, no zero
+/// generation and no surface twice.
+pub fn shared_content(mut content: Vec<PresentedContent>) -> Result<SharedContent, LedgerError> {
     if content.len() > MAX_CONTENT_PER_SUBMISSION {
         return Err(LedgerError::TooManyContent);
     }
     content.sort_unstable_by_key(|entry| entry.surface);
+    check_content(&content)?;
+    Ok(content.into())
+}
+
+/// The same rules as [`shared_content`] for content already in surface order
+/// (a shared slice is never reordered): rejects what is not strictly ordered.
+fn check_content(content: &[PresentedContent]) -> Result<(), LedgerError> {
+    if content.len() > MAX_CONTENT_PER_SUBMISSION {
+        return Err(LedgerError::TooManyContent);
+    }
     for (index, entry) in content.iter().enumerate() {
         if entry.surface == NodeId(0) {
             return Err(LedgerError::InvalidSurface(entry.surface));
@@ -301,14 +325,16 @@ pub(crate) fn validate_content(
         if entry.generation == 0 {
             return Err(LedgerError::InvalidGeneration);
         }
-        if content
-            .get(index + 1)
-            .is_some_and(|next| next.surface == entry.surface)
-        {
-            return Err(LedgerError::DuplicateSurface(entry.surface));
+        if let Some(next) = content.get(index + 1) {
+            if next.surface == entry.surface {
+                return Err(LedgerError::DuplicateSurface(entry.surface));
+            }
+            if next.surface < entry.surface {
+                return Err(LedgerError::UnorderedContent);
+            }
         }
     }
-    Ok(content)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -316,6 +342,17 @@ mod tests {
     use super::*;
 
     const WINDOW: NodeId = NodeId(7);
+
+    impl ContentLedger {
+        fn submit_vec(
+            &mut self,
+            target: OutputTarget,
+            route: Route,
+            content: Vec<PresentedContent>,
+        ) -> Result<SubmitResult, LedgerError> {
+            self.submit(target, route, shared_content(content)?, None)
+        }
+    }
 
     fn content(surface: NodeId, generation: u64) -> PresentedContent {
         PresentedContent {
@@ -329,14 +366,14 @@ mod tests {
     fn delayed_targets_keep_their_exact_generations_separate() {
         let mut ledger = ContentLedger::new();
         let first = ledger
-            .submit(
+            .submit_vec(
                 OutputTarget::Buffer(1),
                 Route::Composed,
                 vec![content(WINDOW, 10)],
             )
             .unwrap();
         let second = ledger
-            .submit(
+            .submit_vec(
                 OutputTarget::Buffer(2),
                 Route::Composed,
                 vec![content(WINDOW, 11)],
@@ -350,7 +387,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(shown.submission.id, second.submission.id);
-        assert_eq!(shown.submission.content, vec![content(WINDOW, 11)]);
+        assert_eq!(*shown.submission.content, [content(WINDOW, 11)]);
         assert_eq!(
             ledger
                 .released(OutputTarget::Buffer(1))
@@ -366,14 +403,14 @@ mod tests {
     fn replacement_returns_the_discarded_identity_before_new_submission_is_shown() {
         let mut ledger = ContentLedger::new();
         let first = ledger
-            .submit(
+            .submit_vec(
                 OutputTarget::Client(ContentId(3)),
                 Route::Scanout,
                 vec![content(WINDOW, 1)],
             )
             .unwrap();
         let second = ledger
-            .submit(
+            .submit_vec(
                 OutputTarget::Client(ContentId(3)),
                 Route::Scanout,
                 vec![content(WINDOW, 2)],
@@ -397,14 +434,14 @@ mod tests {
     fn target_kinds_cannot_collide_and_late_boundaries_are_ignored() {
         let mut ledger = ContentLedger::new();
         ledger
-            .submit(
+            .submit_vec(
                 OutputTarget::Buffer(3),
                 Route::Composed,
                 vec![content(WINDOW, 3)],
             )
             .unwrap();
         ledger
-            .submit(
+            .submit_vec(
                 OutputTarget::Client(ContentId(3)),
                 Route::Scanout,
                 vec![content(WINDOW, 4)],
@@ -418,7 +455,7 @@ mod tests {
     fn invalid_content_is_rejected_atomically() {
         let mut ledger = ContentLedger::new();
         ledger
-            .submit(
+            .submit_vec(
                 OutputTarget::Buffer(1),
                 Route::Composed,
                 vec![content(WINDOW, 5)],
@@ -426,7 +463,7 @@ mod tests {
             .unwrap();
         let before = ledger.stats();
         assert_eq!(
-            ledger.submit(
+            ledger.submit_vec(
                 OutputTarget::Buffer(1),
                 Route::Composed,
                 vec![content(NodeId(0), 6)],
@@ -440,8 +477,8 @@ mod tests {
                 .shown(OutputTarget::Buffer(1), None, None)
                 .unwrap()
                 .submission
-                .content,
-            vec![content(WINDOW, 5)]
+                .content[..],
+            [content(WINDOW, 5)]
         );
     }
 
@@ -449,7 +486,7 @@ mod tests {
     fn duplicate_surfaces_and_zero_generations_are_rejected() {
         let mut ledger = ContentLedger::new();
         assert_eq!(
-            ledger.submit(
+            ledger.submit_vec(
                 OutputTarget::Buffer(1),
                 Route::Composed,
                 vec![content(WINDOW, 1), content(WINDOW, 2)],
@@ -457,7 +494,7 @@ mod tests {
             Err(LedgerError::DuplicateSurface(WINDOW))
         );
         assert_eq!(
-            ledger.submit(
+            ledger.submit_vec(
                 OutputTarget::Buffer(1),
                 Route::Composed,
                 vec![content(WINDOW, 0)],
@@ -471,7 +508,7 @@ mod tests {
     fn content_capacity_is_bounded_before_the_target_is_replaced() {
         let mut ledger = ContentLedger::new();
         ledger
-            .submit(
+            .submit_vec(
                 OutputTarget::Buffer(1),
                 Route::Composed,
                 vec![content(WINDOW, 1)],
@@ -481,7 +518,7 @@ mod tests {
             .map(|surface| content(NodeId(surface), 1))
             .collect();
         assert_eq!(
-            ledger.submit(OutputTarget::Buffer(1), Route::Composed, oversized),
+            ledger.submit_vec(OutputTarget::Buffer(1), Route::Composed, oversized),
             Err(LedgerError::TooManyContent)
         );
         assert_eq!(ledger.pending_len(), 1);
@@ -490,8 +527,8 @@ mod tests {
                 .shown(OutputTarget::Buffer(1), None, None)
                 .unwrap()
                 .submission
-                .content,
-            vec![content(WINDOW, 1)]
+                .content[..],
+            [content(WINDOW, 1)]
         );
     }
 
@@ -500,7 +537,7 @@ mod tests {
         let mut ledger = ContentLedger::new();
         for target in [OutputTarget::Buffer(1), OutputTarget::Buffer(2)] {
             ledger
-                .submit(target, Route::Composed, vec![content(WINDOW, 1)])
+                .submit_vec(target, Route::Composed, vec![content(WINDOW, 1)])
                 .unwrap();
         }
         let released = ledger.reset();
@@ -520,7 +557,7 @@ mod tests {
     fn refusal_keeps_distinct_reason_and_pending_identity() {
         let mut ledger = ContentLedger::new();
         let submitted = ledger
-            .submit(
+            .submit_vec(
                 OutputTarget::Client(super::super::ContentId(4)),
                 Route::Scanout,
                 vec![content(WINDOW, 3)],
@@ -548,7 +585,7 @@ mod tests {
         let mut ledger = ContentLedger::new();
         for id in 0..MAX_PENDING_SUBMISSIONS {
             ledger
-                .submit(
+                .submit_vec(
                     OutputTarget::Buffer(id as u64),
                     Route::Composed,
                     vec![content(NodeId(id as u64 + 1), 1)],
@@ -556,7 +593,7 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(
-            ledger.submit(
+            ledger.submit_vec(
                 OutputTarget::Buffer(MAX_PENDING_SUBMISSIONS as u64),
                 Route::Composed,
                 vec![content(NodeId(10_000), 1)],
@@ -570,15 +607,15 @@ mod tests {
     fn content_is_canonically_sorted_for_deterministic_traces() {
         let mut ledger = ContentLedger::new();
         let shown = ledger
-            .submit(
+            .submit_vec(
                 OutputTarget::Buffer(1),
                 Route::Composed,
                 vec![content(NodeId(9), 1), content(NodeId(2), 1)],
             )
             .unwrap();
         assert_eq!(
-            shown.submission.content,
-            vec![content(NodeId(2), 1), content(NodeId(9), 1)]
+            shown.submission.content[..],
+            [content(NodeId(2), 1), content(NodeId(9), 1)]
         );
     }
 
