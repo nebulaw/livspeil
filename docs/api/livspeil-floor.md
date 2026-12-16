@@ -2237,6 +2237,10 @@ pub enum Step {
     /// The driver refused to show client buffer `id`: tell Live, which draws it instead.
     Refused(u64),
 }
+impl Step {
+    /// A step that commits to the display (and so needs the DRM master), as opposed to one that only tells Live about a frame.
+    pub fn is_commit(&self) -> bool;
+}
 
 /// What the screen shows, or is about to: one of its buffers, or a client's buffer as it is (direct scanout).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

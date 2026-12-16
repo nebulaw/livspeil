@@ -539,6 +539,18 @@ pub enum Step {
     Refused(u64),
 }
 
+impl Step {
+    /// A step that commits to the display (and so needs the DRM master),
+    /// as opposed to one that only tells Live about a frame.
+    #[must_use]
+    pub fn is_commit(&self) -> bool {
+        matches!(
+            self,
+            Step::Flip { .. } | Step::FlipClient { .. } | Step::State
+        )
+    }
+}
+
 /// What the screen shows, or is about to: one of its buffers, or a
 /// client's buffer as it is (direct scanout).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1373,6 +1385,30 @@ mod tests {
                 damage: None
             }])
         );
+    }
+
+    #[test]
+    fn a63_only_display_commits_need_the_master() {
+        use Step::*;
+        assert!(State.is_commit());
+        assert!(
+            Flip {
+                buffer: 0,
+                modeset: false,
+                damage: None
+            }
+            .is_commit()
+        );
+        assert!(
+            FlipClient {
+                id: 1,
+                modeset: false
+            }
+            .is_commit()
+        );
+        for step in [Free(0), Shown(0), FreeClient(1), ShownClient(1), Refused(1)] {
+            assert!(!step.is_commit(), "{step:?}");
+        }
     }
 
     #[test]
