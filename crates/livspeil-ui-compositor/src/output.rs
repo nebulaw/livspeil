@@ -4,16 +4,15 @@
 //! The bounded boundary between scene facts and output policy.
 //!
 //! [`OutputController`] is the first concrete Stage 2 output boundary. It
-//! owns the mutable [`super::Presenter`] and accepts one immutable snapshot at
-//! a time. A worker can submit a newer snapshot without waiting for the
-//! presenter: the bounded mailbox keeps only the newest one. The current Live
-//! host plans synchronously through the same API; a later output worker can
-//! call [`OutputController::submit`] and [`OutputController::try_plan`]
-//! without changing the policy or its ownership.
+//! owns the mutable [`super::Presenter`]: the host plans one immutable
+//! snapshot at a time with [`OutputController::decide`] and acknowledges the
+//! plan its route came from. (A one-slot mailbox for an output worker is not
+//! here: nothing used it. Stage 3 adds it when a worker exists.)
 //!
-//! Every plan carries an output epoch and sequence. Epoch changes invalidate
-//! all pending work and acknowledgements, so a pause, screen replacement or
-//! worker restart cannot apply an old response to a newer output. All methods
+//! Every plan carries an output epoch and a sequence. Epoch changes
+//! invalidate all work and acknowledgements, so a pause, screen replacement
+//! or worker restart cannot apply an old response to a newer output; a plan
+//! is submitted at most once, and sequences only move forward. All methods
 //! The UI side (planning and queries) uses `try_lock` and never waits for
 //! the output boundary. Events from the output (a submission, a terminal
 //! answer, a reset, shutdown) take a blocking lock: the lock is held only for
@@ -54,38 +53,6 @@ pub struct OutputPlan {
     pub sequence: u64,
     /// The deterministic action selected by the presenter.
     pub decision: PresentDecision,
-}
-
-/// The result of placing a snapshot in the one-slot mailbox.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OutputSubmit {
-    /// The snapshot was accepted without replacing another pending snapshot.
-    Accepted {
-        /// Sequence assigned to the accepted snapshot.
-        sequence: u64,
-    },
-    /// The pending snapshot was replaced by this newer snapshot.
-    Replaced {
-        /// Sequence assigned to the accepted snapshot.
-        sequence: u64,
-        /// Sequence that was intentionally discarded before planning.
-        replaced_sequence: u64,
-    },
-}
-
-/// A terminal or progress event for an exact output plan.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OutputEvent {
-    /// The output accepted a composed or direct frame on `target`.
-    Submitted {
-        /// The output target that carries the frame.
-        target: OutputTarget,
-    },
-    /// No frame was submitted and the presenter may rest until `now`.
-    Kept {
-        /// Monotonic time at which the refresh was kept.
-        now: Duration,
-    },
 }
 
 /// How the output ended the flight of a frame it had accepted.
@@ -130,8 +97,6 @@ pub enum OutputError {
     },
     /// The requested acknowledgement is not legal for the plan's state.
     InvalidEvent,
-    /// There was no plan to acknowledge.
-    NoPlan,
     /// All output sequence values have been consumed.
     SequenceExhausted,
     /// All output epoch values have been consumed.
@@ -158,19 +123,11 @@ impl From<PresenterError> for OutputError {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Request {
-    epoch: OutputEpoch,
-    sequence: u64,
-    input: PresenterInput,
-}
-
 struct State {
     presenter: Presenter,
     epoch: OutputEpoch,
     next_sequence: u64,
-    pending: Option<Request>,
-    last_plan: Option<OutputPlan>,
+    submitted_through: u64,
     ignored_events: u64,
     refused: u64,
     released: u64,
@@ -210,8 +167,7 @@ impl OutputController {
                 presenter: Presenter::new(config)?,
                 epoch: OutputEpoch::initial(),
                 next_sequence: 0,
-                pending: None,
-                last_plan: None,
+                submitted_through: 0,
                 ignored_events: 0,
                 refused: 0,
                 released: 0,
@@ -228,8 +184,7 @@ impl OutputController {
                 presenter: Presenter::standard(),
                 epoch: OutputEpoch::initial(),
                 next_sequence: 0,
-                pending: None,
-                last_plan: None,
+                submitted_through: 0,
                 ignored_events: 0,
                 refused: 0,
                 released: 0,
@@ -255,54 +210,8 @@ impl OutputController {
         Ok(())
     }
 
-    /// Place the newest immutable snapshot in the bounded mailbox.
-    pub fn submit(
-        &self,
-        epoch: OutputEpoch,
-        input: PresenterInput,
-    ) -> Result<OutputSubmit, OutputError> {
-        let mut state = self.lock()?;
-        Self::ensure_open(&state)?;
-        Self::ensure_epoch(&state, epoch)?;
-        let sequence = Self::next_sequence(&mut state)?;
-        let replaced = state.pending.replace(Request {
-            epoch,
-            sequence,
-            input,
-        });
-        Ok(match replaced {
-            Some(request) => OutputSubmit::Replaced {
-                sequence,
-                replaced_sequence: request.sequence,
-            },
-            None => OutputSubmit::Accepted { sequence },
-        })
-    }
-
-    /// Plan the pending latest snapshot without waiting for another owner.
-    pub fn try_plan(&self) -> Result<Option<OutputPlan>, OutputError> {
-        let mut state = self.lock()?;
-        Self::ensure_open(&state)?;
-        let Some(request) = state.pending.take() else {
-            return Ok(None);
-        };
-        let decision = match state.presenter.decide(request.input) {
-            Ok(decision) => decision,
-            Err(error) => {
-                state.pending = Some(request);
-                return Err(error.into());
-            }
-        };
-        let plan = OutputPlan {
-            epoch: request.epoch,
-            sequence: request.sequence,
-            decision,
-        };
-        state.last_plan = Some(plan);
-        Ok(Some(plan))
-    }
-
-    /// Submit and plan one snapshot in the current owner, without a wait.
+    /// Plan one snapshot without waiting for another owner (`Busy` when the
+    /// output holds the controller).
     pub fn decide(&self, input: PresenterInput) -> Result<OutputPlan, OutputError> {
         let mut state = self.lock()?;
         Self::ensure_open(&state)?;
@@ -313,40 +222,29 @@ impl OutputController {
             sequence,
             decision,
         };
-        state.pending = None;
-        state.last_plan = Some(plan);
         Ok(plan)
     }
 
-    /// Apply an event to the exact plan, rejecting stale output responses.
-    pub fn acknowledge(&self, plan: OutputPlan, event: OutputEvent) -> Result<(), OutputError> {
+    /// Acknowledge that the frame planned by `plan` was submitted on
+    /// `target`. The plan must be the one the route came from: of the current
+    /// epoch, carrying a route, newer than every plan already submitted, and
+    /// nothing may be in flight.
+    pub fn submitted(&self, plan: OutputPlan, target: OutputTarget) -> Result<(), OutputError> {
         let mut state = self.lock_wait()?;
         Self::ensure_open(&state)?;
         Self::ensure_epoch(&state, plan.epoch)?;
-        match event {
-            OutputEvent::Submitted { target } => {
-                if state.last_plan != Some(plan)
-                    || state.presenter.in_flight()
-                    || plan.decision.route().is_none()
-                {
-                    return Err(OutputError::InvalidEvent);
-                }
-                state.presenter.submitted(target);
-            }
-            OutputEvent::Kept { now } => {
-                if state.last_plan != Some(plan) || state.presenter.in_flight() {
-                    return Err(OutputError::InvalidEvent);
-                }
-                state.presenter.kept(now)?;
-            }
+        if plan.decision.route().is_none() || state.presenter.in_flight() {
+            return Err(OutputError::InvalidEvent);
         }
+        if plan.sequence <= state.submitted_through {
+            return Err(OutputError::StalePlan {
+                epoch: state.epoch,
+                received: plan.sequence,
+            });
+        }
+        state.presenter.submitted(target);
+        state.submitted_through = plan.sequence;
         Ok(())
-    }
-
-    /// Acknowledge the latest plan as submitted on `target`.
-    pub fn submitted(&self, target: OutputTarget) -> Result<(), OutputError> {
-        let plan = self.lock_wait()?.last_plan.ok_or(OutputError::NoPlan)?;
-        self.acknowledge(plan, OutputEvent::Submitted { target })
     }
 
     /// The output ended the flight of the frame on `target`. Only the frame
@@ -387,10 +285,15 @@ impl OutputController {
         })
     }
 
-    /// Keep the latest plan without submitting a frame.
+    /// No frame was submitted at `now`: rest until the next refresh.
     pub fn kept(&self, now: Duration) -> Result<(), OutputError> {
-        let plan = self.lock_wait()?.last_plan.ok_or(OutputError::NoPlan)?;
-        self.acknowledge(plan, OutputEvent::Kept { now })
+        let mut state = self.lock_wait()?;
+        Self::ensure_open(&state)?;
+        if state.presenter.in_flight() {
+            return Err(OutputError::InvalidEvent);
+        }
+        state.presenter.kept(now)?;
+        Ok(())
     }
 
     /// Start a fresh output lifetime and invalidate all old work.
@@ -405,8 +308,6 @@ impl OutputController {
                 .ok_or(OutputError::EpochExhausted)?,
         );
         state.presenter.reset();
-        state.pending = None;
-        state.last_plan = None;
         Ok(state.epoch)
     }
 
@@ -414,8 +315,7 @@ impl OutputController {
     pub fn shutdown(&self) -> Result<(), OutputError> {
         let mut state = self.lock_wait()?;
         state.closed = true;
-        state.pending = None;
-        state.last_plan = None;
+        state.presenter.reset();
         Ok(())
     }
 
@@ -480,7 +380,7 @@ impl OutputController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ContentKind, NodeId, PresenterInput, Route};
+    use crate::{ContentId, ContentKind, NodeId, PresenterInput, Route, WaitReason};
 
     const BUFFER: OutputTarget = OutputTarget::Buffer(0);
 
@@ -494,25 +394,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn mailbox_is_bounded_and_keeps_only_the_latest_snapshot() {
-        let output = OutputController::standard();
-        let epoch = output.epoch().unwrap();
-        assert_eq!(
-            output.submit(epoch, input(1)).unwrap(),
-            OutputSubmit::Accepted { sequence: 1 }
-        );
-        assert_eq!(
-            output.submit(epoch, input(2)).unwrap(),
-            OutputSubmit::Replaced {
-                sequence: 2,
-                replaced_sequence: 1
-            }
-        );
-        let plan = output.try_plan().unwrap().unwrap();
-        assert_eq!(plan.sequence, 2);
-        assert_eq!(plan.decision.route(), Some(Route::Composed));
-        assert!(output.try_plan().unwrap().is_none());
+    fn submitted(output: &OutputController, now: u64, target: OutputTarget) -> OutputPlan {
+        let plan = output.decide(input(now)).unwrap();
+        output.submitted(plan, target).unwrap();
+        plan
     }
 
     #[test]
@@ -524,25 +409,73 @@ mod tests {
         assert_eq!((first.sequence, second.sequence), (1, 2));
         assert!(matches!(first.decision, PresentDecision::Compose { .. }));
         assert!(matches!(second.decision, PresentDecision::Compose { .. }));
-        output
-            .acknowledge(second, OutputEvent::Submitted { target: BUFFER })
-            .unwrap();
+        output.submitted(second, BUFFER).unwrap();
         assert!(output.in_flight().unwrap());
         assert_eq!(output.settle(BUFFER, Terminal::Shown), Ok(Settled::Applied));
         assert!(!output.in_flight().unwrap());
     }
 
     #[test]
+    fn the_plan_a_route_came_from_is_acknowledged_whatever_was_planned_since() {
+        // The host decides several times a turn; a later wait must not
+        // invalidate the earlier plan whose route is being submitted.
+        let output = OutputController::standard();
+        let routed = output.decide(input(1)).unwrap();
+        let waiting = output
+            .decide(PresenterInput {
+                needs_frame: false,
+                ..input(2)
+            })
+            .unwrap();
+        assert!(waiting.decision.route().is_none());
+        assert_eq!(
+            output.submitted(waiting, BUFFER),
+            Err(OutputError::InvalidEvent)
+        );
+        output.submitted(routed, BUFFER).unwrap();
+        assert!(output.in_flight().unwrap());
+    }
+
+    #[test]
+    fn plans_are_submitted_once_and_only_forwards() {
+        let output = OutputController::standard();
+        let first = submitted(&output, 1, BUFFER);
+        output.settle(BUFFER, Terminal::Shown).unwrap();
+        let received = first.sequence;
+        // Duplicate or reordered acknowledgement of a submitted plan.
+        assert_eq!(
+            output.submitted(first, BUFFER),
+            Err(OutputError::StalePlan {
+                epoch: first.epoch,
+                received
+            })
+        );
+        let second = output.decide(input(30)).unwrap();
+        let third = output.decide(input(31)).unwrap();
+        output.submitted(third, BUFFER).unwrap();
+        output.settle(BUFFER, Terminal::Shown).unwrap();
+        assert!(matches!(
+            output.submitted(second, BUFFER),
+            Err(OutputError::StalePlan { .. })
+        ));
+        // A second submission while one is in flight.
+        let fourth = output.decide(input(60)).unwrap();
+        output.submitted(fourth, BUFFER).unwrap();
+        let fifth = output.decide(input(61)).unwrap();
+        assert_eq!(
+            output.submitted(fifth, BUFFER),
+            Err(OutputError::InvalidEvent)
+        );
+    }
+
+    #[test]
     fn reset_rejects_late_response_from_the_old_epoch() {
         let output = OutputController::standard();
-        let plan = output.decide(input(1)).unwrap();
-        output
-            .acknowledge(plan, OutputEvent::Submitted { target: BUFFER })
-            .unwrap();
+        let plan = submitted(&output, 1, BUFFER);
         let epoch = output.reset().unwrap();
         assert_ne!(plan.epoch, epoch);
         assert_eq!(
-            output.acknowledge(plan, OutputEvent::Submitted { target: BUFFER }),
+            output.submitted(plan, BUFFER),
             Err(OutputError::StaleEpoch {
                 current: epoch,
                 received: plan.epoch
@@ -560,16 +493,10 @@ mod tests {
         // A (direct scanout) is in flight; a degrade resets the controller;
         // composed frame B is submitted; A's late Shown arrives.
         let output = OutputController::standard();
-        let direct = OutputTarget::Client(crate::ContentId(5));
-        let a = output.decide(input(1)).unwrap();
-        output
-            .acknowledge(a, OutputEvent::Submitted { target: direct })
-            .unwrap();
+        let direct = OutputTarget::Client(ContentId(5));
+        submitted(&output, 1, direct);
         output.reset().unwrap();
-        let b = output.decide(input(2)).unwrap();
-        output
-            .acknowledge(b, OutputEvent::Submitted { target: BUFFER })
-            .unwrap();
+        submitted(&output, 2, BUFFER);
 
         assert_eq!(
             output.settle(direct, Terminal::Shown),
@@ -589,13 +516,25 @@ mod tests {
     }
 
     #[test]
+    fn a_shown_with_nothing_in_flight_is_ignored_and_counted() {
+        let output = OutputController::standard();
+        assert_eq!(
+            output.settle(BUFFER, Terminal::Shown),
+            Ok(Settled::NotInFlight)
+        );
+        assert_eq!(
+            output.settle(BUFFER, Terminal::Released),
+            Ok(Settled::NotInFlight)
+        );
+        let stats = output.stats().unwrap();
+        assert_eq!(stats.ignored_events, 1, "an ordinary Free is not counted");
+    }
+
+    #[test]
     fn output_events_wait_for_the_lock_and_are_not_lost() {
         use std::sync::Arc;
         let output = Arc::new(OutputController::standard());
-        let plan = output.decide(input(1)).unwrap();
-        output
-            .acknowledge(plan, OutputEvent::Submitted { target: BUFFER })
-            .unwrap();
+        submitted(&output, 1, BUFFER);
         let guard = output.state.lock().unwrap();
         // The UI side never waits.
         assert_eq!(output.decide(input(2)), Err(OutputError::Busy));
@@ -613,13 +552,10 @@ mod tests {
     #[test]
     fn a_lost_answer_is_given_up_at_the_deadline_and_counted() {
         let output = OutputController::standard();
-        let plan = output.decide(input(1)).unwrap();
-        output
-            .acknowledge(plan, OutputEvent::Submitted { target: BUFFER })
-            .unwrap();
+        submitted(&output, 1, BUFFER);
         let waiting = output.decide(input(100)).unwrap();
         let PresentDecision::Wait {
-            reason: crate::WaitReason::InFlight,
+            reason: WaitReason::InFlight,
             retry_at: Some(deadline),
             ..
         } = waiting.decision
@@ -642,23 +578,44 @@ mod tests {
     fn a_refused_or_released_target_ends_its_flight() {
         for how in [Terminal::Refused, Terminal::Released] {
             let output = OutputController::standard();
-            let plan = output.decide(input(1)).unwrap();
-            output
-                .acknowledge(plan, OutputEvent::Submitted { target: BUFFER })
-                .unwrap();
+            submitted(&output, 1, BUFFER);
             assert_eq!(output.settle(BUFFER, how), Ok(Settled::Applied));
             assert!(!output.in_flight().unwrap(), "{how:?}");
         }
     }
 
     #[test]
-    fn shutdown_is_terminal_and_drops_pending_work() {
+    fn kept_rests_the_presenter_and_is_refused_while_a_frame_is_in_flight() {
         let output = OutputController::standard();
-        let epoch = output.epoch().unwrap();
-        output.submit(epoch, input(1)).unwrap();
+        submitted(&output, 1, BUFFER);
+        assert_eq!(
+            output.kept(Duration::from_millis(2)),
+            Err(OutputError::InvalidEvent)
+        );
+        output.settle(BUFFER, Terminal::Shown).unwrap();
+        output.kept(Duration::from_millis(3)).unwrap();
+        let plan = output.decide(input(4)).unwrap();
+        assert!(matches!(
+            plan.decision,
+            PresentDecision::Wait {
+                reason: WaitReason::Rest,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn shutdown_is_terminal_and_drops_in_flight_work() {
+        let output = OutputController::standard();
+        let plan = submitted(&output, 1, BUFFER);
         output.shutdown().unwrap();
-        assert_eq!(output.try_plan(), Err(OutputError::Closed));
-        assert_eq!(output.submit(epoch, input(2)), Err(OutputError::Closed));
+        assert!(!output.in_flight().unwrap());
+        assert_eq!(output.decide(input(2)), Err(OutputError::Closed));
+        assert_eq!(output.submitted(plan, BUFFER), Err(OutputError::Closed));
+        assert_eq!(
+            output.settle(BUFFER, Terminal::Shown),
+            Err(OutputError::Closed)
+        );
         assert_eq!(output.reset(), Err(OutputError::Closed));
     }
 
@@ -671,15 +628,13 @@ mod tests {
     #[test]
     fn snapshot_keeps_content_facts_immutable() {
         let output = OutputController::standard();
-        let epoch = output.epoch().unwrap();
         let mut facts = input(1);
         facts.covering = Some(super::super::Covering {
             surface: NodeId(3),
             content: ContentKind::Video,
             new_frame: true,
         });
-        output.submit(epoch, facts).unwrap();
-        let plan = output.try_plan().unwrap().unwrap();
+        let plan = output.decide(facts).unwrap();
         assert!(plan.decision.variable_refresh());
     }
 }
