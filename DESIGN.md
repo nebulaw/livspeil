@@ -47,8 +47,10 @@ components.
   at once and starts the new one from there. Motion continues by default;
   switching workspaces finishes. A finger or pointer grabbing something in
   motion always continues from what is seen.
-  Status (2026-12-17): the setting is not built (board A58); a workspace
-  switch finishes through Live's own legacy path and window motion continues.
+  Status (2026-12-17): built in the theme (`interrupt`, `[changes.<kind>]`)
+  and the scene tree (`How::Grab`); Live does not use the tree yet, so a
+  workspace switch still finishes through Live's own legacy path and window
+  motion continues (board A58).
   Why: fast input is a power-user tool; animations must adapt to the keys,
   not hold them up.
   <!-- 2026-12-03: "the animations should jump back or adapt based on the key inputs, so they won't wait for the ongoing animation that is the power user tool for me" -->

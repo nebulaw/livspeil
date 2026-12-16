@@ -136,6 +136,10 @@ layer = "pinned"
 profile = "snappy"          # snappy | fluid | calm | off, or a custom profile
 speed = 1.0                 # global multiplier; 0 = instant
 reduce_motion = false       # replaces movement with fades
+interrupt = "continue"      # continue | finish, for every kind of change
+
+[changes.workspace]
+interrupt = "finish"         # one kind: open close send move resize workspace fade
 
 # Built-in profiles use bounded curves. To opt into a spring, use a custom
 # profile, for example:
@@ -154,8 +158,20 @@ speed = 1.2
 | `profile` | string | `"snappy"` | The active profile. It must name a built-in or defined profile. |
 | `speed` | number, 0 to 100 | `1.0` | The active style's time is divided by `speed`. `0` makes every change instant. |
 | `reduce_motion` | bool | `false` | Movement (position, scale) changes instantly. Appearance (color, opacity) uses the Calm style and never overshoots. |
+| `interrupt` | `"continue"` or `"finish"` | per kind, see below | What a new change does to a motion still running on the same property, for every kind of change that has no setting of its own. |
+| `[changes.<kind>]` | table | none | `interrupt` for one kind of change: `open`, `close`, `send`, `move`, `resize`, `workspace` or `fade`. An unknown kind is an error with its line. |
 | `[profiles.<name>]` | table | built-ins | `micro`, `standard`, `large`, each an explicit spring `{ response, damping }` today. For a built-in name, a missing class keeps the built-in style. A custom profile must define all three. |
 | `[overrides.<scope>]` | table | none | `profile`, `speed` (multiplies the global speed) and `reduce_motion` (replaces the global value) for elements in that motion scope. |
+
+Interrupting (`interrupt`): `continue` starts the new motion from what is
+seen, at its speed; `finish` lands the running motion at its end at once
+(its `Finished` event, not a cancel) and starts the new one from there. The
+kind of the new change decides. The first rule that has a value wins: your
+`[changes.<kind>] interrupt`, your top-level `interrupt`, the built-in
+default for the kind (`finish` for `workspace`), the built-in default for
+all (`continue`). A finger or pointer grabbing something in motion always
+continues, whatever is set. A node that takes no input while it leaves never
+jumps.
 
 Spring parameters:
 
