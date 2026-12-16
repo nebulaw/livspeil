@@ -80,3 +80,6 @@ pub use tree::{FlatNode, Tree};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod motion_tests;

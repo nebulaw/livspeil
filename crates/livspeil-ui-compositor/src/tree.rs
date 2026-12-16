@@ -32,9 +32,11 @@ pub struct FlatNode {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct MotionState {
-    from: [f32; 4],
+    /// Where the motion began and how it moves; immutable once started, so
+    /// every sample is a pure function of the elapsed time.
+    origin: Motion<[f32; 4]>,
+    /// The velocity at the last tick (the origin's until the first one).
     velocity: [f32; 4],
-    style: Style,
     started: Duration,
     delay: Duration,
     tag: Tag,
@@ -49,6 +51,8 @@ struct Node {
     shown: Properties,
     motions: [Option<MotionState>; PropKind::COUNT],
     flags: NodeFlags,
+    /// When this node's clock stopped, while it is frozen.
+    frozen_at: Option<Duration>,
 }
 
 /// The retained scene and its deterministic animation state.
@@ -78,6 +82,7 @@ impl Tree {
             shown: Properties::default(),
             motions: [None; PropKind::COUNT],
             flags: NodeFlags::NONE,
+            frozen_at: None,
         };
         Self {
             nodes: BTreeMap::from([(ROOT, root)]),
@@ -120,6 +125,15 @@ impl Tree {
     #[must_use]
     pub fn shown(&self, node: NodeId, prop: PropKind) -> Option<Prop> {
         self.nodes.get(&node).map(|n| n.shown.get(prop))
+    }
+
+    /// The velocity a property is moving at now, zero when it is at rest.
+    #[must_use]
+    pub fn velocity(&self, node: NodeId, prop: PropKind) -> Option<Velocity> {
+        let node = self.nodes.get(&node)?;
+        Some(Velocity(
+            node.motions[prop.index()].map_or([0.0; 4], |m| m.velocity),
+        ))
     }
 
     /// Flatten the scene depth-first, with parents before children.
@@ -177,7 +191,7 @@ impl Tree {
             Change::Set { node, prop, how } => self.set(node, prop, how),
             Change::Freeze { node, frozen } => {
                 self.require(node)?;
-                self.set_flag_subtree(node, NodeFlags::FROZEN, frozen);
+                self.freeze_subtree(node, frozen);
                 Ok(())
             }
             Change::Flags { node, flags } => {
@@ -214,6 +228,7 @@ impl Tree {
                 shown: Properties::default(),
                 motions: [None; PropKind::COUNT],
                 flags: NodeFlags::NONE,
+                frozen_at: None,
             },
         );
         self.nodes
@@ -351,6 +366,14 @@ impl Tree {
                 .get(kind)
                 .values()
         });
+        // A retarget keeps the running velocity. A caller velocity that is
+        // not zero (a gesture release) replaces it; zero means "continue".
+        // A finished-then-restarted workspace motion has no running velocity.
+        let velocity = if velocity.iter().any(|v| *v != 0.0) || finish_old.is_some() {
+            velocity
+        } else {
+            old.map_or(velocity, |old| old.velocity)
+        };
         let node_ref = self.nodes.get_mut(&node).expect("required node");
         if let Some(finished) = finish_old {
             node_ref.shown.set(finished);
@@ -365,16 +388,44 @@ impl Tree {
                 tag,
             });
         } else {
+            // A frozen node's clock is stopped at `frozen_at`; a motion
+            // started meanwhile begins there, and thawing shifts it.
             node_ref.motions[slot] = Some(MotionState {
-                from,
+                origin: Motion {
+                    from,
+                    velocity,
+                    style,
+                },
                 velocity,
-                style,
-                started: self.now,
+                started: node_ref.frozen_at.unwrap_or(self.now),
                 delay,
                 tag,
             });
         }
         Ok(())
+    }
+
+    /// Stop or restart the clocks under `node`. Thawing moves every motion's
+    /// start forward by the time spent frozen, so it continues where it stopped.
+    fn freeze_subtree(&mut self, node: NodeId, frozen: bool) {
+        let now = self.now;
+        for id in self.subtree(node) {
+            let Some(entry) = self.nodes.get_mut(&id) else {
+                continue;
+            };
+            if frozen {
+                entry.frozen_at.get_or_insert(now);
+                entry.flags.0 |= NodeFlags::FROZEN.0;
+            } else {
+                if let Some(at) = entry.frozen_at.take() {
+                    let paused = now.saturating_sub(at);
+                    for motion in entry.motions.iter_mut().flatten() {
+                        motion.started += paused;
+                    }
+                }
+                entry.flags.0 &= !NodeFlags::FROZEN.0;
+            }
+        }
     }
 
     fn set_flag_subtree(&mut self, node: NodeId, flag: NodeFlags, enabled: bool) {
@@ -495,12 +546,7 @@ impl Tree {
                         done: true,
                     }
                 } else {
-                    Motion {
-                        from: motion.from,
-                        velocity: motion.velocity,
-                        style: motion.style,
-                    }
-                    .sample(
+                    motion.origin.sample(
                         target,
                         (elapsed - motion.delay.as_secs_f32()).max(0.0),
                         REST,

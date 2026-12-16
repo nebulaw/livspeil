@@ -982,6 +982,8 @@ impl Tree {
     pub fn model(&self, node: NodeId, prop: PropKind) -> Option<Prop>;
     /// Read the property currently seen by the presenter and hit tester.
     pub fn shown(&self, node: NodeId, prop: PropKind) -> Option<Prop>;
+    /// The velocity a property is moving at now, zero when it is at rest.
+    pub fn velocity(&self, node: NodeId, prop: PropKind) -> Option<Velocity>;
     /// Flatten the scene depth-first, with parents before children.
     pub fn flatten(&self) -> Vec<FlatNode>;
     /// Apply a bounded batch atomically.
