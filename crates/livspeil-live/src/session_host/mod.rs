@@ -419,8 +419,12 @@ impl PresentationLedger {
         terminal
     }
 
+    /// The identity of a frame's windows as the trace and the content ledger
+    /// store it: ordered by surface, whatever order the caller has (the
+    /// visible list is in stacking order). Every build and every comparison
+    /// goes through here, so the two sides cannot disagree about order.
     fn content(windows: &[PresentedWindow]) -> Vec<PresentedContent> {
-        windows
+        let mut content: Vec<_> = windows
             .iter()
             .copied()
             .map(|window| PresentedContent {
@@ -428,7 +432,9 @@ impl PresentationLedger {
                 generation: window.generation,
                 zero_copy: window.zero_copy,
             })
-            .collect()
+            .collect();
+        content.sort_by_key(|entry| entry.surface);
+        content
     }
 
     fn begin(
@@ -2257,6 +2263,45 @@ mod tests {
             )
             .unwrap();
         trace_id
+    }
+
+    fn window(id: u64, generation: u64) -> PresentedWindow {
+        PresentedWindow {
+            window: WindowId(id),
+            generation,
+            zero_copy: false,
+        }
+    }
+
+    #[test]
+    fn stacking_order_does_not_change_the_identity_of_a_frame() {
+        // A lower-numbered window raised above a higher one (A61): the
+        // visible list is in stacking order, not in window-id order.
+        let stacks = [
+            vec![window(2, 1), window(1, 1)],
+            vec![window(3, 1), window(1, 1), window(2, 1)],
+        ];
+        for (index, stack) in stacks.into_iter().enumerate() {
+            let mut ledger = PresentationLedger::default();
+            let at = Duration::from_millis(1);
+            let trace = ledger.begin(&stack, at).unwrap();
+            ledger.ready(trace, at).unwrap();
+            ledger
+                .submit(Frame::Buffer(index), trace, stack.clone(), at)
+                .unwrap();
+            let shown = ledger
+                .take(Frame::Buffer(index), None, None, at)
+                .unwrap()
+                .unwrap();
+            assert_eq!(shown.len(), stack.len());
+
+            let trace = ledger.begin(&stack, at).unwrap();
+            ledger.ready(trace, at).unwrap();
+            let discarded = ledger
+                .dropped(trace, at, DropReason::NoBuffer, &stack)
+                .unwrap();
+            assert_eq!(discarded.len(), stack.len());
+        }
     }
 
     #[test]
