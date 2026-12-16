@@ -136,6 +136,13 @@ fn logs_reads_the_requested_session_from_the_xdg_state_home() {
 }
 
 #[test]
+fn logs_follow_help_does_not_follow() {
+    let out = livspeil_with_env(&["logs", "-f", "--help"], &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("USAGE"));
+}
+
+#[test]
 fn logs_without_a_state_directory_reports_no_logs() {
     let tmp = TempDir::new("logs-empty");
     let state = tmp.0.join("missing-state");
