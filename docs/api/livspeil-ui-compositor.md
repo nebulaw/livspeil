@@ -679,7 +679,7 @@ pub struct TraceStats {
 /// The root node is reserved and cannot be created or removed by a caller.
 pub const ROOT: NodeId = NodeId(0);
 
-/// The maximum number of nodes kept after they start leaving.
+/// The maximum number of nodes kept after they start leaving, the whole subtree of each leaving node included.
 pub const MAX_DEPARTING: usize = 64;
 
 /// The maximum number of queued scene events.
@@ -687,6 +687,9 @@ pub const MAX_EVENTS: usize = 1024;
 
 /// A tick gap larger than this settles all motion instead of extrapolating it.
 pub const MAX_TICK_GAP: Duration = Duration::from_secs(60);
+
+/// The maximum number of nodes in a tree, the root included.
+pub const MAX_NODES: usize = 65_536;
 
 /// Why an atomic change batch was rejected.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -711,8 +714,16 @@ pub enum ApplyError {
     PropertyMismatch { expected: PropKind, actual: PropKind },
     /// Motion contains invalid delay or velocity.
     InvalidMotion,
-    /// Too many nodes are currently leaving.
+    /// Too many nodes are currently leaving (the whole subtree counts).
     TooManyDeparting,
+    /// The tree is at [`crate::MAX_NODES`].
+    TooManyNodes,
+    /// The id is not above every id ever created.
+    ReusedNode(NodeId),
+    /// The node, or the parent it would join, is leaving and cannot change parent or gain children.
+    Departing(NodeId),
+    /// The flags request sets a bit the scene owns (frozen, departing).
+    ReservedFlags(NodeId),
 }
 // impl Display, Error
 
@@ -751,7 +762,7 @@ pub enum Change {
         /// Whether the subtree is frozen.
         frozen: bool,
     },
-    /// Replace the node's compositor flags.
+    /// Replace the node's caller-owned flags (inert).
     Flags {
         /// Node to update.
         node: NodeId,
@@ -859,6 +870,21 @@ pub enum TickError {
     TimeWentBackwards { previous: Duration, requested: Duration },
 }
 
+/// What [`crate::Tree::take_events`] hands back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Events {
+    /// The queued events, oldest first.
+    pub events: Vec<Event>,
+    /// How many events were dropped since the previous take.
+    pub dropped: u64,
+}
+impl Events {
+    /// Whether nothing happened and nothing was lost.
+    pub fn is_empty(&self) -> bool;
+    /// Whether the consumer must resynchronise from the tree.
+    pub const fn needs_resync(&self) -> bool;
+}
+
 /// Content classification for a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Content {
@@ -881,6 +907,25 @@ pub struct NodeId(pub u64);
 /// A caller-chosen tag returned with motion events.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Tag(pub u64);
+
+/// One node in the flattened scene, with both model and currently seen state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlatNode {
+    /// Stable identity.
+    pub node: NodeId,
+    /// Parent identity, or `None` for the root.
+    pub parent: Option<NodeId>,
+    /// Depth-first depth.
+    pub depth: usize,
+    /// Content classification.
+    pub content: Content,
+    /// Compositor flags.
+    pub flags: NodeFlags,
+    /// Target properties.
+    pub model: Properties,
+    /// Properties currently visible.
+    pub shown: Properties,
+}
 
 /// A property value.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -947,28 +992,16 @@ impl Velocity {
     pub const ZERO: Self = Self([0.0; 4]);
 }
 
-/// One node in the flattened scene, with both model and currently seen state.
-#[derive(Clone, Debug, PartialEq)]
-pub struct FlatNode {
-    /// Stable identity.
-    pub node: NodeId,
-    /// Parent identity, or `None` for the root.
-    pub parent: Option<NodeId>,
-    /// Depth-first depth.
-    pub depth: usize,
-    /// Content classification.
-    pub content: Content,
-    /// Compositor flags.
-    pub flags: NodeFlags,
-    /// Target properties.
-    pub model: Properties,
-    /// Properties currently visible.
-    pub shown: Properties,
-}
-
 /// The retained scene and its deterministic animation state.
 #[derive(Clone, Debug)]
 pub struct Tree { /* private fields */ }
+impl Tree {
+    /// Apply a bounded batch atomically.
+    pub fn apply<I>(&mut self, changes: I) -> Result<(), ApplyError>
+    where
+        I: IntoIterator<Item = Change>,
+    {}
+}
 impl Tree {
     /// Make a tree with one immutable root group at time zero.
     pub fn new() -> Self;
@@ -978,23 +1011,28 @@ impl Tree {
     pub fn set_motion(&mut self, motion: MotionConfig);
     /// The current monotonic scene time.
     pub const fn now(&self) -> Duration;
+    /// The number of nodes, the root included.
+    pub fn len(&self) -> usize;
+    /// Always false: the root exists for the tree's whole life.
+    pub fn is_empty(&self) -> bool;
+    /// Whether anything is moving or leaving; an idle tree's tick does nothing.
+    pub fn is_animating(&self) -> bool;
+    /// The smallest id a new node may take.
+    pub const fn next_id(&self) -> NodeId;
     /// Read a target property.
     pub fn model(&self, node: NodeId, prop: PropKind) -> Option<Prop>;
     /// Read the property currently seen by the presenter and hit tester.
     pub fn shown(&self, node: NodeId, prop: PropKind) -> Option<Prop>;
+    /// The node's flags.
+    pub fn flags(&self, node: NodeId) -> Option<NodeFlags>;
     /// The velocity a property is moving at now, zero when it is at rest.
     pub fn velocity(&self, node: NodeId, prop: PropKind) -> Option<Velocity>;
     /// Flatten the scene depth-first, with parents before children.
     pub fn flatten(&self) -> Vec<FlatNode>;
-    /// Apply a bounded batch atomically.
-    pub fn apply<I>(&mut self, changes: I) -> Result<(), ApplyError>
-    where
-        I: IntoIterator<Item = Change>,
-    {}
     /// Advance all unfrozen motion to `now`.
     pub fn tick(&mut self, now: Duration) -> Result<(), TickError>;
-    /// Drain all currently queued events in FIFO order.
-    pub fn take_events(&mut self) -> Vec<Event>;
+    /// Drain all currently queued events in FIFO order, with the count of events lost to overflow since the last drain.
+    pub fn take_events(&mut self) -> Events;
 }
 // impl Default
 ```

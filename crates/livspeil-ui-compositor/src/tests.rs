@@ -184,6 +184,16 @@ fn departing_nodes_are_bounded_and_removed_after_motion() {
                 parent: ROOT,
                 content: Content::Group
             },
+            frame(
+                1000,
+                100.0,
+                How::Animate {
+                    kind: ChangeKind::Close,
+                    velocity: Velocity::ZERO,
+                    delay: Duration::ZERO,
+                    tag: Tag(1000),
+                },
+            ),
             Change::Retire { node: NodeId(1000) },
         ]),
         Err(ApplyError::TooManyDeparting)
