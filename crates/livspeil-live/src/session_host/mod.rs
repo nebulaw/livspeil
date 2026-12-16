@@ -288,6 +288,12 @@ impl From<TraceError> for PresentationLedgerError {
 /// useful evidence without making logs proportional to frame rate.
 const MAX_PRESENTATION_TRACE_WINDOWS: usize = 4096;
 
+/// Whether the `count`th event of a kind is logged: the first few, then each
+/// power of two, so a storm costs a logarithmic number of lines.
+fn sampled(count: u64) -> bool {
+    count <= 4 || count.is_power_of_two()
+}
+
 impl Default for PresentationLedger {
     fn default() -> Self {
         Self::new(0)
@@ -351,7 +357,7 @@ impl PresentationLedger {
             self.trace_suppressed = self.trace_suppressed.saturating_add(1);
             return;
         };
-        if count <= 4 || count.is_power_of_two() {
+        if sampled(count) {
             tracing::debug!(
                 session_id = self.session_id,
                 ?frame,
@@ -419,8 +425,12 @@ impl PresentationLedger {
         terminal
     }
 
+    /// The identity of a frame's windows as the trace and the content ledger
+    /// store it: ordered by surface, whatever order the caller has (the
+    /// visible list is in stacking order). Every build and every comparison
+    /// goes through here, so the two sides cannot disagree about order.
     fn content(windows: &[PresentedWindow]) -> Vec<PresentedContent> {
-        windows
+        let mut content: Vec<_> = windows
             .iter()
             .copied()
             .map(|window| PresentedContent {
@@ -428,7 +438,9 @@ impl PresentationLedger {
                 generation: window.generation,
                 zero_copy: window.zero_copy,
             })
-            .collect()
+            .collect();
+        content.sort_by_key(|entry| entry.surface);
+        content
     }
 
     fn begin(
@@ -621,6 +633,37 @@ impl PresentationLedger {
             self.open_traces.remove(&trace_id);
         }
         Ok(self.unreferenced_terminal_identities(discarded))
+    }
+
+    /// Reset to empty without being able to fail, returning every identity
+    /// that was still referenced, once each. The list is taken before
+    /// anything is cleared, because [`Self::clear`] empties the content
+    /// ledger first and can fail afterwards. When the books are
+    /// inconsistent (the reason this is called) the pending state is then
+    /// abandoned, because the compositor core must not fail on bookkeeping
+    /// (D97).
+    fn recover(&mut self, at: Duration) -> Vec<PresentedWindow> {
+        let at = at.max(self.terminal_time());
+        let mut windows: Vec<PresentedWindow> = self
+            .inner
+            .pending_submissions()
+            .flat_map(|submission| submission.content.iter())
+            .chain(self.trace.open().flat_map(|record| record.content.iter()))
+            .map(|content| PresentedWindow {
+                window: WindowId(content.surface.0),
+                generation: content.generation,
+                zero_copy: content.zero_copy,
+            })
+            .collect();
+        windows.sort_by_key(|window| (window.window, window.generation, window.zero_copy));
+        windows.dedup_by_key(|window| (window.window, window.generation));
+        if self.clear(at).is_err() {
+            self.inner = ContentLedger::new();
+            self.trace = FrameTrace::new();
+            self.open_traces.clear();
+            self.trace_by_submission.clear();
+        }
+        windows
     }
 
     fn terminal_time(&self) -> Duration {
@@ -1188,20 +1231,16 @@ impl<R: SceneRenderer> Host<R> {
             (self.live, self.pointer_view),
         )?;
         if paused || resumed {
-            self.st
-                .presenter
-                .reset()
-                .map_err(|error| format!("output epoch reset failed: {error}"))?;
+            self.st.presenter_step("output epoch reset", |presenter| {
+                presenter.reset().map(|_| ())
+            })?;
             self.ask_vrr(false);
         } else if accepted_screen
             && self.st.screen.as_ref().map(SessionScreen::serial) != prior_screen
         {
             self.ask_vrr(false);
         } else if output_ack {
-            self.st
-                .presenter
-                .shown()
-                .map_err(|error| format!("output shown acknowledgement failed: {error}"))?;
+            self.st.acknowledge_output()?;
         }
         if paused {
             // Return nested client leases before the Floor is told to
@@ -1281,10 +1320,9 @@ impl<R: SceneRenderer> Host<R> {
             && self.retained_frame.is_some();
         let drawn = self.draw_now(content_only);
         if !self.st.presenter.in_flight().unwrap_or(false) {
+            let at = self.start.elapsed();
             self.st
-                .presenter
-                .kept(self.start.elapsed())
-                .map_err(|error| format!("presenter rejected kept-frame time: {error}"))?;
+                .presenter_step("kept-frame time", |presenter| presenter.kept(at))?;
         }
         drawn
     }
@@ -1472,49 +1510,28 @@ impl<R: SceneRenderer> Host<R> {
             }
             Some((window, Direct::Present { id, plane, size })) => {
                 let visible = self.pictures.visible(scene, Some(window));
-                let trace_id = self
-                    .st
-                    .pending_presentations
-                    .begin(&visible, trace_at)
-                    .map_err(|error| format!("direct frame trace rejected: {error}"))?;
-                self.st
-                    .pending_presentations
-                    .ready(trace_id, trace_at)
-                    .map_err(|error| format!("direct frame trace was not readied: {error}"))?;
+                let trace_id = self.st.begin_presentation(&visible, trace_at)?;
                 if self
                     .st
                     .screen
                     .as_mut()
                     .is_some_and(|screen| screen.scanout(id, plane, size))
                 {
-                    let replaced = self
-                        .st
-                        .pending_presentations
-                        .submit(Frame::Client(id), trace_id, visible, self.start.elapsed())
-                        .map_err(|error| {
-                            format!("direct presentation identity rejected: {error}")
-                        })?;
+                    self.st.submit_presentation(
+                        Frame::Client(id),
+                        trace_id,
+                        visible,
+                        self.start.elapsed(),
+                    )?;
                     self.st
-                        .discard_presentations(replaced, PresentationDiscardReason::Replaced)?;
-                    self.st
-                        .presenter
-                        .submitted()
-                        .map_err(|error| format!("direct output submission failed: {error}"))?;
+                        .presenter_step("direct output submission", OutputController::submitted)?;
                 } else {
-                    let discarded = self
-                        .st
-                        .pending_presentations
-                        .dropped(
-                            trace_id,
-                            self.start.elapsed(),
-                            DropReason::NoBuffer,
-                            &visible,
-                        )
-                        .map_err(|error| {
-                            format!("direct frame trace could not be dropped: {error}")
-                        })?;
-                    self.st
-                        .discard_presentations(discarded, PresentationDiscardReason::Dropped)?;
+                    self.st.drop_presentation(
+                        trace_id,
+                        DropReason::NoBuffer,
+                        &visible,
+                        self.start.elapsed(),
+                    )?;
                     self.pictures.off_screen(id, false);
                     self.refresh_now(scene, None);
                     self.select_composition(self.start.elapsed(), covering_facts);
@@ -1546,10 +1563,13 @@ impl<R: SceneRenderer> Host<R> {
         now: u64,
         trace_at: Duration,
     ) -> Result<bool, String> {
-        let (Some(gpu), Some(screen)) = (self.st.gpu.as_ref(), self.st.screen.as_mut()) else {
-            return Ok(false);
-        };
-        let Some(buffer) = screen.free_buffer() else {
+        let Some(buffer) = self
+            .st
+            .screen
+            .as_ref()
+            .filter(|_| self.st.gpu.is_some())
+            .and_then(SessionScreen::free_buffer)
+        else {
             return Ok(false);
         };
         let age = self
@@ -1565,15 +1585,16 @@ impl<R: SceneRenderer> Host<R> {
             return Ok(false);
         }
         let visible = self.pictures.visible(scene, None);
-        let trace_id = self
-            .st
-            .pending_presentations
-            .begin(&visible, trace_at)
-            .map_err(|error| format!("composed frame trace rejected: {error}"))?;
-        self.st
-            .pending_presentations
-            .ready(trace_id, trace_at)
-            .map_err(|error| format!("composed frame trace was not readied: {error}"))?;
+        let trace_id = self.st.begin_presentation(&visible, trace_at)?;
+        let (Some(gpu), Some(screen)) = (self.st.gpu.as_ref(), self.st.screen.as_mut()) else {
+            self.st.drop_presentation(
+                trace_id,
+                DropReason::NoBuffer,
+                &visible,
+                self.start.elapsed(),
+            )?;
+            return Ok(false);
+        };
         let output_damage = physical_damage(&damage, self.st.scale, screen.size());
         let (pictures, app, renderer) = (&mut self.pictures, &mut self.app, &mut self.renderer);
         pictures.begin_frame();
@@ -1585,59 +1606,38 @@ impl<R: SceneRenderer> Host<R> {
                     .map_err(|e| e.to_string())
             });
         pictures.end_frame();
-        let buffer =
-            match drawn_result {
-                Ok(Some(buffer)) => buffer,
-                Ok(None) => {
-                    let discarded = self
-                        .st
-                        .pending_presentations
-                        .dropped(
-                            trace_id,
-                            self.start.elapsed(),
-                            DropReason::NoBuffer,
-                            &visible,
-                        )
-                        .map_err(|error| {
-                            format!("composed frame trace could not be dropped: {error}")
-                        })?;
-                    self.st
-                        .discard_presentations(discarded, PresentationDiscardReason::Dropped)?;
-                    return Ok(false);
-                }
-                Err(error) => {
-                    let discarded = self.st
-                    .pending_presentations
-                    .dropped(trace_id, self.start.elapsed(), DropReason::RenderFailure, &visible)
-                    .map_err(|trace_error| {
-                        format!(
-                            "session frame failed ({error}); trace cleanup failed: {trace_error}"
-                        )
-                    })?;
-                    self.st
-                        .discard_presentations(discarded, PresentationDiscardReason::Dropped)?;
-                    return Err(format!("session frame failed: {error}"));
-                }
-            };
+        let buffer = match drawn_result {
+            Ok(Some(buffer)) => buffer,
+            Ok(None) => {
+                self.st.drop_presentation(
+                    trace_id,
+                    DropReason::NoBuffer,
+                    &visible,
+                    self.start.elapsed(),
+                )?;
+                return Ok(false);
+            }
+            Err(error) => {
+                self.st.drop_presentation(
+                    trace_id,
+                    DropReason::RenderFailure,
+                    &visible,
+                    self.start.elapsed(),
+                )?;
+                return Err(format!("session frame failed: {error}"));
+            }
+        };
         if let Some(slot) = self.st.drawn_at.get_mut(buffer) {
             *slot = Some(now);
         }
-        let replaced = self
-            .st
-            .pending_presentations
-            .submit(
-                Frame::Buffer(buffer),
-                trace_id,
-                visible,
-                self.start.elapsed(),
-            )
-            .map_err(|error| format!("composed presentation identity rejected: {error}"))?;
+        self.st.submit_presentation(
+            Frame::Buffer(buffer),
+            trace_id,
+            visible,
+            self.start.elapsed(),
+        )?;
         self.st
-            .discard_presentations(replaced, PresentationDiscardReason::Replaced)?;
-        self.st
-            .presenter
-            .submitted()
-            .map_err(|error| format!("composed output submission failed: {error}"))?;
+            .presenter_step("composed output submission", OutputController::submitted)?;
         // "Present" and buffer releases go out from completion callbacks.
         // The dedicated poller waits for them without blocking input.
         if let Some(poller) = &self.gpu_poller {
@@ -1753,11 +1753,20 @@ struct State {
     /// last mark.
     timeline: crate::mode::Timeline,
     missed_marked: u64,
+    /// Bookkeeping and presenter errors absorbed by [`State::degrade`].
+    degraded: u64,
 }
 
 impl Drop for State {
     fn drop(&mut self) {
         self.input_latency.log(self.session_id);
+        if self.degraded > 0 {
+            tracing::warn!(
+                session_id = self.session_id,
+                degraded = self.degraded,
+                "presentation errors absorbed this session"
+            );
+        }
         self.vblank.log(self.session_id);
         let terminal_time = self.pending_presentations.terminal_time();
         match self.pending_presentations.clear(terminal_time) {
@@ -1790,6 +1799,138 @@ impl State {
                 .map_err(|error| format!("presentation discard message failed: {error}"))?;
         }
         Ok(())
+    }
+
+    /// Reset the presentation books and tell Floor each identity that was
+    /// pending, once. Cannot fail on the books; only a dead Floor channel
+    /// is an error.
+    fn reset_presentations(
+        &mut self,
+        now: Duration,
+        reason: PresentationDiscardReason,
+    ) -> Result<(), String> {
+        let discarded = self.pending_presentations.recover(now);
+        self.discard_presentations(discarded, reason)
+    }
+
+    /// The one rule for an error in presentation bookkeeping (a ledger or
+    /// trace mismatch, an unknown frame, too many open): never end the
+    /// session over it (D97). Log it with the identity (sampled, so a storm
+    /// stays bounded), count it, reset the books as a pause does, and let
+    /// the caller keep drawing.
+    fn degrade_presentations(
+        &mut self,
+        context: &str,
+        error: &dyn std::fmt::Display,
+        now: Duration,
+    ) -> Result<(), String> {
+        self.note_degraded(context, error);
+        self.reset_presentations(now, PresentationDiscardReason::Reset)
+    }
+
+    /// The same rule for an error of the output controller (`Busy`,
+    /// `InvalidEvent`, no plan): log, count, start a fresh output epoch and
+    /// continue. Only a controller that cannot even reset stays an error,
+    /// since the output can then not be driven at all.
+    fn presenter_step(
+        &mut self,
+        context: &str,
+        step: impl FnOnce(&OutputController) -> Result<(), livspeil_ui_compositor::OutputError>,
+    ) -> Result<(), String> {
+        let Err(error) = step(&self.presenter) else {
+            return Ok(());
+        };
+        self.note_degraded(context, &error);
+        if let Err(error) = self.presenter.reset() {
+            return Err(format!("output controller cannot recover: {error}"));
+        }
+        Ok(())
+    }
+
+    /// Acknowledge that the output showed (or refused) its frame, when one
+    /// was in flight.
+    fn acknowledge_output(&mut self) -> Result<(), String> {
+        if !self.presenter.in_flight().unwrap_or(true) {
+            return Ok(());
+        }
+        self.presenter_step("output shown acknowledgement", OutputController::shown)
+    }
+
+    fn note_degraded(&mut self, context: &str, error: &dyn std::fmt::Display) {
+        self.degraded = self.degraded.saturating_add(1);
+        if sampled(self.degraded) {
+            tracing::error!(
+                session_id = self.session_id,
+                frame_id = self.frames,
+                context,
+                %error,
+                degraded = self.degraded,
+                "presentation failed; resetting its state and continuing"
+            );
+        }
+    }
+
+    /// Open and ready the trace of a frame about to be drawn. `None` when the
+    /// books failed (degraded, see [`Self::degrade_presentations`]): the
+    /// frame is still drawn, only its identity is not tracked.
+    fn begin_presentation(
+        &mut self,
+        visible: &[PresentedWindow],
+        at: Duration,
+    ) -> Result<Option<TraceFrameId>, String> {
+        let begun = self
+            .pending_presentations
+            .begin(visible, at)
+            .and_then(|id| self.pending_presentations.ready(id, at).map(|()| id));
+        match begun {
+            Ok(id) => Ok(Some(id)),
+            Err(error) => {
+                self.degrade_presentations("frame trace begin", &error, at)?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Record that the frame reached an output, and tell Floor what it
+    /// replaced. A bookkeeping failure degrades; the frame stays out.
+    fn submit_presentation(
+        &mut self,
+        frame: Frame,
+        trace: Option<TraceFrameId>,
+        visible: Vec<PresentedWindow>,
+        at: Duration,
+    ) -> Result<(), String> {
+        let Some(trace) = trace else {
+            return Ok(());
+        };
+        match self.pending_presentations.submit(frame, trace, visible, at) {
+            Ok(replaced) => {
+                self.discard_presentations(replaced, PresentationDiscardReason::Replaced)
+            }
+            Err(error) => self.degrade_presentations("frame submit", &error, at),
+        }
+    }
+
+    /// End the trace of a frame that never reached an output.
+    fn drop_presentation(
+        &mut self,
+        trace: Option<TraceFrameId>,
+        reason: DropReason,
+        visible: &[PresentedWindow],
+        at: Duration,
+    ) -> Result<(), String> {
+        let Some(trace) = trace else {
+            return Ok(());
+        };
+        match self
+            .pending_presentations
+            .dropped(trace, at, reason, visible)
+        {
+            Ok(discarded) => {
+                self.discard_presentations(discarded, PresentationDiscardReason::Dropped)
+            }
+            Err(error) => self.degrade_presentations("frame drop", &error, at),
+        }
     }
 
     /// The state of a session host starting: no GPU, screen or cursor
@@ -1826,6 +1967,7 @@ impl State {
             tint: Vec::new(),
             timeline: crate::mode::Timeline::default(),
             missed_marked: 0,
+            degraded: 0,
         }
     }
 
@@ -1915,23 +2057,36 @@ impl State {
             return Ok(false);
         };
         let refresh_mhz = screen.refresh_mhz();
-        let Some(windows) = self
+        self.shown_presentation(shown.frame, shown.time, shown.sequence, refresh_mhz, now)
+    }
+
+    /// A screen buffer was shown: tell Floor which windows were presented.
+    /// Always acknowledges the output (`true`): that is a fact about the
+    /// screen event and not about the books. When they fail or know no such
+    /// frame, the frame is still no longer in flight.
+    fn shown_presentation(
+        &mut self,
+        frame: Frame,
+        time: Option<Duration>,
+        sequence: u32,
+        refresh_mhz: u32,
+        now: Duration,
+    ) -> Result<bool, String> {
+        let taken = self
             .pending_presentations
-            .take(
-                shown.frame,
-                shown.time,
-                Some(u64::from(shown.sequence)),
-                now,
-            )
-            .map_err(|error| format!("shown presentation trace failed: {error}"))?
-        else {
-            return Ok(false);
+            .take(frame, time, Some(u64::from(sequence)), now);
+        let windows = match taken {
+            Ok(windows) => windows.unwrap_or_default(),
+            Err(error) => {
+                self.degrade_presentations("shown presentation trace", &error, now)?;
+                Vec::new()
+            }
         };
         if !windows.is_empty() {
             self.floor.send(ToFloor::Presented {
                 windows,
-                time: shown.time,
-                sequence: u64::from(shown.sequence),
+                time,
+                sequence: u64::from(sequence),
                 refresh_mhz,
             });
         }
@@ -2001,14 +2156,10 @@ impl State {
             size_mm,
             cursor_plane,
         });
-        let discarded = self
-            .pending_presentations
-            .clear(now)
-            .map_err(|error| format!("screen reset trace failed: {error}"))?;
-        self.discard_presentations(discarded, PresentationDiscardReason::Reset)?;
-        self.presenter
-            .reset()
-            .map_err(|error| format!("screen output epoch reset failed: {error}"))?;
+        self.reset_presentations(now, PresentationDiscardReason::Reset)?;
+        self.presenter_step("screen output epoch reset", |presenter| {
+            presenter.reset().map(|_| ())
+        })?;
         self.drawn_at = vec![None; buffer_count];
         self.apply_scale(sender, app, (live, pointer_view));
         tracing::info!(
@@ -2024,9 +2175,9 @@ impl State {
             let micros = 1_000_000_000 / u64::from(refresh_mhz);
             let interval = Duration::from_micros(micros);
             self.scheduler.set_interval(interval);
-            self.presenter
-                .set_refresh_interval(interval)
-                .map_err(|error| format!("screen refresh interval rejected: {error}"))?;
+            self.presenter_step("screen refresh interval", |presenter| {
+                presenter.set_refresh_interval(interval)
+            })?;
         }
         // Input timestamps belong to the output epoch that was active when
         // they were received. A hotplug or modeset must not attribute them
@@ -2108,11 +2259,7 @@ impl State {
         for event in self.input.focus_lost(now) {
             app.dispatch(event);
         }
-        let discarded = self
-            .pending_presentations
-            .clear(now)
-            .map_err(|error| format!("pause reset trace failed: {error}"))?;
-        self.discard_presentations(discarded, PresentationDiscardReason::Reset)?;
+        self.reset_presentations(now, PresentationDiscardReason::Reset)?;
         tracing::info!(session_id = self.session_id, "session host paused");
         self.pending_inputs.clear();
         self.cursor = None;
@@ -2135,21 +2282,42 @@ impl State {
             FromSession::Free { screen, frame }
                 if screen_event_is_current(current_screen, *screen) =>
             {
-                let discarded = self
+                match self
                     .pending_presentations
                     .remove(*frame, now, ReleaseReason::OutputReleased)
-                    .map_err(|error| format!("released presentation trace failed: {error}"))?;
-                self.discard_presentations(discarded, PresentationDiscardReason::OutputEnded)?;
+                {
+                    Ok(discarded) => {
+                        self.discard_presentations(
+                            discarded,
+                            PresentationDiscardReason::OutputEnded,
+                        )?;
+                    }
+                    Err(error) => {
+                        self.degrade_presentations("released presentation trace", &error, now)?;
+                    }
+                }
             }
             FromSession::Refused { screen, id }
                 if screen_event_is_current(current_screen, *screen) =>
             {
-                let discarded = self
-                    .pending_presentations
-                    .remove(Frame::Client(*id), now, ReleaseReason::OutputRefused)
-                    .map_err(|error| format!("refused presentation trace failed: {error}"))?;
-                refused = !discarded.is_empty();
-                self.discard_presentations(discarded, PresentationDiscardReason::OutputEnded)?;
+                match self.pending_presentations.remove(
+                    Frame::Client(*id),
+                    now,
+                    ReleaseReason::OutputRefused,
+                ) {
+                    Ok(discarded) => {
+                        self.discard_presentations(
+                            discarded,
+                            PresentationDiscardReason::OutputEnded,
+                        )?;
+                    }
+                    Err(error) => {
+                        self.degrade_presentations("refused presentation trace", &error, now)?;
+                    }
+                }
+                // The output refused a frame it was given, so that frame is
+                // no longer in flight, whatever the books knew of it.
+                refused = true;
             }
             FromSession::Resumed => {
                 tracing::info!(session_id = self.session_id, "session host resumed");
@@ -2257,6 +2425,232 @@ mod tests {
             )
             .unwrap();
         trace_id
+    }
+
+    fn window(id: u64, generation: u64) -> PresentedWindow {
+        PresentedWindow {
+            window: WindowId(id),
+            generation,
+            zero_copy: false,
+        }
+    }
+
+    #[test]
+    fn stacking_order_does_not_change_the_identity_of_a_frame() {
+        // A lower-numbered window raised above a higher one (A61): the
+        // visible list is in stacking order, not in window-id order.
+        let stacks = [
+            vec![window(2, 1), window(1, 1)],
+            vec![window(3, 1), window(1, 1), window(2, 1)],
+        ];
+        for (index, stack) in stacks.into_iter().enumerate() {
+            let mut ledger = PresentationLedger::default();
+            let at = Duration::from_millis(1);
+            let trace = ledger.begin(&stack, at).unwrap();
+            ledger.ready(trace, at).unwrap();
+            ledger
+                .submit(Frame::Buffer(index), trace, stack.clone(), at)
+                .unwrap();
+            let shown = ledger
+                .take(Frame::Buffer(index), None, None, at)
+                .unwrap()
+                .unwrap();
+            assert_eq!(shown.len(), stack.len());
+
+            let trace = ledger.begin(&stack, at).unwrap();
+            ledger.ready(trace, at).unwrap();
+            let discarded = ledger
+                .dropped(trace, at, DropReason::NoBuffer, &stack)
+                .unwrap();
+            assert_eq!(discarded.len(), stack.len());
+        }
+    }
+
+    fn degraded_state() -> (State, impl Sized) {
+        let (floor, receiver) = FloorSender::detached();
+        let state = State::new(floor, Size::new(100.0, 100.0), SeatOptions::default(), 7);
+        (state, receiver)
+    }
+
+    /// One frame through begin, submit and shown on `state`, in `stack`
+    /// order; true when the frame's identity came back.
+    fn presents(state: &mut State, buffer: usize, stack: &[PresentedWindow], at: u64) -> bool {
+        let at = Duration::from_millis(at);
+        let trace = state.begin_presentation(stack, at).unwrap();
+        state
+            .submit_presentation(Frame::Buffer(buffer), trace, stack.to_vec(), at)
+            .unwrap();
+        state
+            .pending_presentations
+            .take(Frame::Buffer(buffer), None, None, at)
+            .ok()
+            .flatten()
+            .is_some_and(|shown| shown.len() == stack.len())
+    }
+
+    #[test]
+    fn a_bookkeeping_error_in_submit_degrades_and_later_frames_present() {
+        let (mut state, _floor) = degraded_state();
+        let stack = [window(2, 1), window(1, 1)];
+        // A frame whose trace was opened for other windows than it submits.
+        let at = Duration::from_millis(1);
+        let trace = state.begin_presentation(&stack, at).unwrap();
+        state
+            .submit_presentation(Frame::Buffer(0), trace, vec![window(1, 1)], at)
+            .expect("a content mismatch must not be fatal");
+        assert_eq!(state.degraded, 1);
+        assert_eq!(state.pending_presentations.pending_len(), 0);
+        assert_eq!(state.pending_presentations.trace.open_len(), 0);
+
+        assert!(presents(&mut state, 0, &stack, 2));
+        assert_eq!(state.degraded, 1);
+    }
+
+    #[test]
+    fn a_bookkeeping_error_in_drop_or_shown_degrades_and_pending_identities_are_discarded_once() {
+        let (mut state, _floor) = degraded_state();
+        let stack = [window(2, 1), window(1, 1)];
+        let at = Duration::from_millis(1);
+        // A pending frame, then a drop of a frame the books never saw.
+        let trace = state.begin_presentation(&stack, at).unwrap();
+        state
+            .submit_presentation(Frame::Buffer(0), trace, stack.to_vec(), at)
+            .unwrap();
+        state
+            .drop_presentation(Some(TraceFrameId(99)), DropReason::NoBuffer, &stack, at)
+            .expect("an unknown frame must not be fatal");
+        assert_eq!(state.degraded, 1);
+        assert_eq!(state.pending_presentations.pending_len(), 0);
+
+        // The books lose a submission's trace: shown fails, then recovers.
+        let trace = state.begin_presentation(&stack, at).unwrap();
+        state
+            .submit_presentation(Frame::Buffer(1), trace, stack.to_vec(), at)
+            .unwrap();
+        state.pending_presentations.trace_by_submission.clear();
+        let error = state
+            .pending_presentations
+            .take(Frame::Buffer(1), None, None, at)
+            .unwrap_err();
+        state.degrade_presentations("test", &error, at).unwrap();
+        assert_eq!(state.degraded, 2);
+        assert_eq!(state.pending_presentations.pending_len(), 0);
+        assert!(presents(&mut state, 1, &stack, 3));
+    }
+
+    #[test]
+    fn recovering_inconsistent_books_returns_each_identity_once() {
+        let mut ledger = PresentationLedger::default();
+        let shared = window(1, 1);
+        commit(&mut ledger, Frame::Buffer(0), vec![shared, window(2, 1)], 1);
+        commit(&mut ledger, Frame::Buffer(1), vec![shared], 2);
+        ledger.trace_by_submission.clear();
+        assert!(ledger.clear(Duration::from_millis(3)).is_err());
+        let discarded = ledger.recover(Duration::from_millis(3));
+        assert_eq!(discarded, vec![shared, window(2, 1)]);
+        assert_eq!(ledger.pending_len(), 0);
+        assert!(ledger.recover(Duration::from_millis(4)).is_empty());
+    }
+
+    fn plan_compose(state: &State, at: Duration) -> PresentDecision {
+        state
+            .presenter
+            .decide(PresenterInput {
+                now: at,
+                screen_ready: true,
+                needs_frame: true,
+                buffer_available: true,
+                covering: None,
+                scanout_allowed: false,
+                no_scanout: false,
+            })
+            .unwrap()
+            .decision
+    }
+
+    #[test]
+    fn a_degraded_frame_is_still_acknowledged_by_the_screen_event() {
+        for lost_books in [false, true] {
+            let (mut state, _floor) = degraded_state();
+            let stack = [window(2, 1), window(1, 1)];
+            let at = Duration::from_millis(1);
+            assert!(matches!(
+                plan_compose(&state, at),
+                PresentDecision::Compose { .. }
+            ));
+            // The frame is drawn and reaches the output, whatever the books say.
+            let trace = state.begin_presentation(&stack, at).unwrap();
+            let submitted = if lost_books {
+                vec![window(1, 1)]
+            } else {
+                stack.to_vec()
+            };
+            state
+                .submit_presentation(Frame::Buffer(0), trace, submitted, at)
+                .unwrap();
+            state.presenter.submitted().unwrap();
+            if lost_books {
+                state.pending_presentations.trace_by_submission.clear();
+            }
+            assert!(state.presenter.in_flight().unwrap());
+
+            let later = Duration::from_millis(2);
+            let acked = state
+                .shown_presentation(Frame::Buffer(0), None, 1, 60_000, later)
+                .unwrap();
+            if acked {
+                state.presenter.shown().unwrap();
+            }
+            assert!(
+                !state.presenter.in_flight().unwrap(),
+                "lost_books={lost_books}"
+            );
+            assert!(matches!(
+                plan_compose(&state, Duration::from_millis(20)),
+                PresentDecision::Compose { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn a_presenter_error_degrades_and_the_next_frame_is_planned() {
+        let (mut state, _floor) = degraded_state();
+        // No plan exists, so submitting and acknowledging are refused.
+        state
+            .presenter_step("test", OutputController::submitted)
+            .expect("a presenter error must not be fatal");
+        state
+            .presenter_step("test", OutputController::shown)
+            .expect("a presenter error must not be fatal");
+        assert_eq!(state.degraded, 2);
+        assert!(matches!(
+            plan_compose(&state, Duration::from_millis(1)),
+            PresentDecision::Compose { .. }
+        ));
+        // A stale acknowledgement with nothing in flight is not an error.
+        state.acknowledge_output().unwrap();
+        assert_eq!(state.degraded, 2);
+    }
+
+    #[test]
+    fn an_error_storm_logs_a_bounded_number_of_lines() {
+        let lines = (1..=1_000_000u64).filter(|count| sampled(*count)).count();
+        assert!(lines <= 30, "{lines} lines for a million errors");
+        assert!(sampled(1) && sampled(4) && !sampled(5) && sampled(8));
+    }
+
+    #[test]
+    fn recover_keeps_the_identities_when_clear_fails_part_way() {
+        let mut ledger = PresentationLedger::default();
+        let (a, b) = (window(1, 1), window(2, 1));
+        commit(&mut ledger, Frame::Buffer(0), vec![a], 1);
+        commit(&mut ledger, Frame::Buffer(1), vec![b], 2);
+        // clear() empties the content ledger, then meets a trace it cannot find.
+        ledger.open_traces.insert(TraceFrameId(999));
+        let discarded = ledger.recover(Duration::from_millis(3));
+        assert_eq!(discarded, vec![a, b]);
+        assert_eq!(ledger.pending_len(), 0);
+        assert_eq!(ledger.trace.open_len(), 0);
     }
 
     #[test]

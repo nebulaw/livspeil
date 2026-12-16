@@ -934,6 +934,9 @@ As built at `a3c695e`:
    buffer go back to its app (`pictures/mod.rs:694`) without releasing the
    presenter's in-flight state. A current-screen `Refused` is the other
    terminal acknowledgement; stale screen events are ignored.
+   A degrade in the submit path discards the identities of a frame that
+   really goes to the screen with reason Reset, so the Floor sends no
+   `Presented` for it.
 
 ### 6.2 What the review found
 
@@ -1034,6 +1037,14 @@ one place.
 6. **Every frame carries its identity** (window, generation, submission,
    vblank) through each step, so the frame trace (F12.1) is a ring of
    these records rather than added logging.
+   A frame's identity is its windows ordered by surface, built in one
+   place for begin, submit and drop (the visible list is in stacking
+   order), and an error in this bookkeeping or in the output controller
+   never ends the session: the host logs it (sampled, with the count),
+   counts it, resets the books and the presenter as a pause does and keeps
+   drawing. A screen `Shown` or `Refused` acknowledges the output whatever
+   the books say, so a degraded frame cannot leave the presenter in flight
+   (A61).
 
 **Owners.** The Floor owns callbacks, barriers and buffers, and answers
 them from one message Live sends per refresh (`Presented`: the vblank and,
