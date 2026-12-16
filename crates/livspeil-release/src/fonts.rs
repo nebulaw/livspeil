@@ -108,6 +108,14 @@ mod tests {
         }
 
         fn install(&self, commit: &str) -> Result<crate::Installed, ReleaseError> {
+            self.install_with(commit, true)
+        }
+
+        fn install_with(
+            &self,
+            commit: &str,
+            with_fonts: bool,
+        ) -> Result<crate::Installed, ReleaseError> {
             let date = "2026-12-14T12:00:00Z";
             self.store.install(Install {
                 manifest: Manifest {
@@ -121,7 +129,7 @@ mod tests {
                 },
                 binaries: vec![self.root.join("build/livspeil")],
                 command_link: None,
-                fonts: Some(Fonts {
+                fonts: with_fonts.then(|| Fonts {
                     families: self.root.join("fonts"),
                     link: Some(self.link()),
                 }),
@@ -155,6 +163,39 @@ mod tests {
         assert_eq!(fs::read_to_string(&shown).unwrap(), "licence");
         f.store.make_current(second.release.id()).unwrap();
         assert_eq!(fs::read_to_string(&shown).unwrap(), "newer");
+    }
+
+    #[test]
+    fn rolling_back_to_a_release_without_fonts_leaves_a_dangling_link_and_nothing_else() {
+        let f = Fx::new("old-release");
+        let old = f.install_with("0a0b0c0d", false).unwrap();
+        assert!(!old.release.has_fonts());
+        assert_eq!(old.font_link, LinkOutcome::NotMade);
+        let new = f.install_with("6472ce2a", true).unwrap();
+        assert!(new.release.has_fonts());
+        f.store.make_current(new.release.id()).unwrap();
+        let shown = f.link().join("geist-mono/OFL.txt");
+        assert_eq!(fs::read_to_string(&shown).unwrap(), "licence");
+
+        let switch = f.store.rollback().unwrap();
+        assert_eq!(switch.to, old.release.id());
+        // The link is still ours and still a link; it points at nothing now.
+        let meta = fs::symlink_metadata(f.link()).unwrap();
+        assert!(meta.file_type().is_symlink());
+        assert!(!f.link().exists());
+        assert!(f.store.release(&switch.to).is_some_and(|r| !r.has_fonts()));
+        // Nothing of the user's was touched, and the newer release is intact.
+        assert!(
+            new.release
+                .dir
+                .join(FONTS_DIR)
+                .join("geist-mono/OFL.txt")
+                .is_file()
+        );
+
+        // Going forward again brings the fonts back through the same link.
+        f.store.make_current(new.release.id()).unwrap();
+        assert_eq!(fs::read_to_string(&shown).unwrap(), "licence");
     }
 
     #[test]

@@ -1562,6 +1562,9 @@ pub struct ServerError(pub String);
 pub struct FloorSender(_);
 // (and private fields)
 impl FloorSender {
+    /// A sender with no server behind it, for tests of code that only reports to the Floor.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn detached() -> (Self, calloop::channel::Channel<ToFloor>);
     /// Send `message`.
     pub fn send(&self, message: ToFloor);
     /// Send a message and preserve channel failure for session error handling.

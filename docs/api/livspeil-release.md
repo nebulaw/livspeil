@@ -162,6 +162,8 @@ impl Release {
     pub fn id(&self) -> &str;
     /// The path of its program `name` (`<dir>/bin/<name>`).
     pub fn bin(&self, name: &str) -> PathBuf;
+    /// Whether it carries the type families (`share/fonts`); a release made before D99 does not, and the font link then points at nothing.
+    pub fn has_fonts(&self) -> bool;
     /// Whether it was built after `other` (by the moment, then by id).
     pub fn is_newer_than(&self, other: &Release) -> bool;
 }
