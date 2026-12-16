@@ -19,7 +19,9 @@ pub enum How {
     Animate {
         /// The semantic reason for choosing a motion profile.
         kind: ChangeKind,
-        /// Velocity at the instant the change is accepted.
+        /// Velocity at the instant the change is accepted. Zero continues the
+        /// running velocity of a motion this replaces (none: starts at rest); a
+        /// non-zero velocity, such as a gesture release, replaces it.
         velocity: Velocity,
         /// Delay before the property begins moving.
         delay: Duration,
