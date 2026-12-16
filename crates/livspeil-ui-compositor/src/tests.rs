@@ -106,7 +106,7 @@ fn a_retarget_starts_from_the_seen_value_and_velocity() {
         100.0,
         How::Animate {
             kind: ChangeKind::Move,
-            velocity: Velocity::ZERO,
+            velocity: None,
             delay: Duration::ZERO,
             tag: Tag(1),
         },
@@ -119,7 +119,7 @@ fn a_retarget_starts_from_the_seen_value_and_velocity() {
         200.0,
         How::Animate {
             kind: ChangeKind::Move,
-            velocity: Velocity::ZERO,
+            velocity: None,
             delay: Duration::ZERO,
             tag: Tag(2),
         },
@@ -138,7 +138,7 @@ fn backwards_time_is_rejected_and_a_huge_gap_settles() {
             100.0,
             How::Animate {
                 kind: ChangeKind::Move,
-                velocity: Velocity::ZERO,
+                velocity: None,
                 delay: Duration::ZERO,
                 tag: Tag(1),
             },
@@ -169,7 +169,7 @@ fn departing_nodes_are_bounded_and_removed_after_motion() {
             100.0,
             How::Animate {
                 kind: ChangeKind::Close,
-                velocity: Velocity::ZERO,
+                velocity: None,
                 delay: Duration::ZERO,
                 tag: Tag(id),
             },
@@ -189,7 +189,7 @@ fn departing_nodes_are_bounded_and_removed_after_motion() {
                 100.0,
                 How::Animate {
                     kind: ChangeKind::Close,
-                    velocity: Velocity::ZERO,
+                    velocity: None,
                     delay: Duration::ZERO,
                     tag: Tag(1000),
                 },
@@ -219,7 +219,7 @@ fn send_sync_and_reduce_motion_are_safe() {
             10.0,
             How::Animate {
                 kind: ChangeKind::Move,
-                velocity: Velocity::ZERO,
+                velocity: None,
                 delay: Duration::ZERO,
                 tag: Tag(7),
             },

@@ -12,7 +12,13 @@
 //!
 //! Batches run under an undo journal, so a commit costs the batch and the
 //! nodes it touches, and a failed batch restores the scene exactly. Ids only
-//! grow: a removed id is never reused. Every property has one model value and, while it is moving, one seen value
+//! grow: a removed id is never reused, and one create may not jump more than
+//! [`MAX_ID_JUMP`] above the highest id so far. Producer-chosen ids are a
+//! stage 4 convenience; stage 5 replaces them with compositor-allocated ids
+//! (a producer cookie mapped to an internal monotonic id) so a restarted
+//! shell can recover its scene.
+//!
+//! Every property has one model value and, while it is moving, one seen value
 //! and velocity. A new animation starts from the seen value, not the previous
 //! target. Motion is evaluated by the shared [`livspeil_ui_theme::Motion`]
 //! evaluator. Departing nodes are bounded and events are a bounded queue, so
@@ -73,7 +79,9 @@ pub const MAX_EVENTS: usize = 1024;
 pub const MAX_TICK_GAP: Duration = Duration::from_secs(60);
 /// The maximum number of nodes in a tree, the root included.
 pub const MAX_NODES: usize = 65_536;
-const MAX_CHANGES: usize = 4096;
+/// How far above the highest id ever created a new node's id may be.
+pub const MAX_ID_JUMP: u64 = MAX_CHANGES as u64;
+pub(crate) const MAX_CHANGES: usize = 4096;
 const MAX_DELAY: Duration = Duration::from_secs(60);
 const MAX_COORD: f32 = 10_000_000.0;
 const MAX_SCALE: f32 = 1000.0;
