@@ -934,6 +934,9 @@ As built at `a3c695e`:
    buffer go back to its app (`pictures/mod.rs:694`) without releasing the
    presenter's in-flight state. A current-screen `Refused` is the other
    terminal acknowledgement; stale screen events are ignored.
+   A degrade in the submit path discards the identities of a frame that
+   really goes to the screen with reason Reset, so the Floor sends no
+   `Presented` for it.
 
 ### 6.2 What the review found
 
