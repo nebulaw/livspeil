@@ -179,6 +179,16 @@ impl std::fmt::Display for StopReason {
 pub struct SessionSender(pub(super) calloop::channel::Sender<ToSession>);
 
 impl SessionSender {
+    /// A sender with no session behind it, for tests of code that only
+    /// reports to the session. Messages queue in the returned receiver,
+    /// which must stay alive for sends to succeed.
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn detached() -> (Self, calloop::channel::Channel<ToSession>) {
+        let (sender, receiver) = calloop::channel::channel();
+        (Self(sender), receiver)
+    }
+
     /// Send `message`.
     pub fn send(&self, message: ToSession) {
         let _ = self.0.send(message);

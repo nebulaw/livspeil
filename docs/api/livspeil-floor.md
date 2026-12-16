@@ -1646,6 +1646,9 @@ impl SessionOutput {
 pub struct SessionSender(pub(super) _);
 // (and private fields)
 impl SessionSender {
+    /// A sender with no session behind it, for tests of code that only reports to the session.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn detached() -> (Self, calloop::channel::Channel<ToSession>);
     /// Send `message`.
     pub fn send(&self, message: ToSession);
 }
