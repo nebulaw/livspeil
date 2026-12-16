@@ -10,19 +10,33 @@
 //! released or dropped. Invalid transitions and backwards timestamps are
 //! rejected without mutating the record.
 //!
-//! Completed records are kept in a bounded ring. Open records have a separate
-//! bound because a client that commits forever without reaching the output
-//! must not exhaust memory. The caller chooses the meaning of timestamps;
-//! the trace only requires that each record's times are monotonic.
+//! Completed records are kept in a ring bounded by count and by the total
+//! number of content entries they hold, so a few huge frames cannot pin
+//! megabytes. Open records have a separate bound: a client that commits
+//! forever without reaching the output must not exhaust memory, and must not
+//! stop the trace either, so the oldest record that never reached the output
+//! is dropped (reason [`DropReason::Evicted`], counted, and handed back to the
+//! caller) to make room. The caller chooses the meaning of timestamps; the
+//! trace only requires that each record's times are monotonic.
+//!
+//! A ledger end ([`ReleasedSubmission`], [`ShownSubmission`]) carries the
+//! trace id of its frame; [`FrameTrace::close_released`] and
+//! [`FrameTrace::close_shown`] are the only way the ledger's end becomes the
+//! trace's, so the two cannot disagree about how a frame ended.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
-use super::ledger::validate_content;
-use super::{LedgerError, OutputTarget, PresentedContent, ReleaseReason, Route, SubmissionId};
+use super::ledger::{SharedContent, shared_content};
+use super::{
+    LedgerError, OutputTarget, ReleaseReason, ReleasedSubmission, Route, ShownSubmission,
+    SubmissionId,
+};
 
 /// Maximum number of completed records retained for forensic inspection.
 pub const MAX_COMPLETED_FRAMES: usize = 2048;
+/// Maximum number of content entries held by all completed records together.
+pub const MAX_COMPLETED_ENTRIES: usize = 65_536;
 /// Maximum number of frame lifecycles that may be open simultaneously.
 pub const MAX_OPEN_FRAMES: usize = 256;
 
@@ -56,6 +70,9 @@ pub enum DropReason {
     NoBuffer,
     /// The renderer rejected the content.
     RenderFailure,
+    /// The open-record bound was reached and this was the oldest record that
+    /// had not reached the output.
+    Evicted,
 }
 
 /// The terminal evidence attached to a completed frame.
@@ -86,7 +103,7 @@ pub struct FrameRecord {
     /// Trace identity.
     pub id: TraceFrameId,
     /// Content generations captured at commit time.
-    pub content: Vec<PresentedContent>,
+    pub content: SharedContent,
     /// Time at which the app commit entered the trace.
     pub committed_at: Duration,
     /// Time at which content became ready for the presenter.
@@ -109,10 +126,11 @@ pub struct FrameRecord {
 /// Why a trace operation was rejected without changing a record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TraceError {
-    /// The open-record bound was reached.
-    TooManyOpen,
     /// Trace identities are exhausted.
     IdExhausted,
+    /// The open-record bound was reached and every open record has been
+    /// submitted, so none can be evicted.
+    TooManyOpen,
     /// Content identity failed the ledger's validation rules.
     InvalidContent(LedgerError),
     /// An operation referred to a frame already terminal or never opened.
@@ -126,6 +144,8 @@ pub enum TraceError {
         /// Requested operation.
         operation: &'static str,
     },
+    /// A ledger end named a submission this record does not carry.
+    SubmissionMismatch(TraceFrameId),
     /// An event arrived before the previous event for the same frame.
     TimeWentBackwards {
         /// Previous accepted time.
@@ -156,6 +176,17 @@ pub struct TraceStats {
     pub dropped: u64,
     /// Completed records evicted from the ring.
     pub evicted: u64,
+    /// Open records dropped to make room for a newer one.
+    pub evicted_open: u64,
+}
+
+/// The result of [`FrameTrace::begin`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Begun {
+    /// The new record.
+    pub id: TraceFrameId,
+    /// The record dropped to make room, if the open bound was reached.
+    pub evicted: Option<FrameRecord>,
 }
 
 /// A bounded frame lifecycle trace.
@@ -163,6 +194,7 @@ pub struct TraceStats {
 pub struct FrameTrace {
     open: BTreeMap<TraceFrameId, FrameRecord>,
     completed: VecDeque<FrameRecord>,
+    completed_entries: usize,
     next_id: u64,
     stats: TraceStats,
 }
@@ -174,17 +206,25 @@ impl FrameTrace {
         Self::default()
     }
 
-    /// Start a trace at the app commit boundary.
+    /// Start a trace at the app commit boundary. When the open-record bound
+    /// is reached the oldest record that has not reached the output is
+    /// dropped to make room and returned, so the caller can release what it
+    /// held for it.
     pub fn begin(
         &mut self,
         committed_at: Duration,
-        content: Vec<PresentedContent>,
-    ) -> Result<TraceFrameId, TraceError> {
-        if self.open.len() >= MAX_OPEN_FRAMES {
-            return Err(TraceError::TooManyOpen);
-        }
-        let content = validate_content(content).map_err(TraceError::InvalidContent)?;
+        content: Vec<super::PresentedContent>,
+    ) -> Result<Begun, TraceError> {
+        let content = shared_content(content).map_err(TraceError::InvalidContent)?;
         let id = self.allocate_id()?;
+        let evicted = if self.open.len() >= MAX_OPEN_FRAMES {
+            Some(
+                self.evict_oldest_unsubmitted(committed_at)
+                    .ok_or(TraceError::TooManyOpen)?,
+            )
+        } else {
+            None
+        };
         self.open.insert(
             id,
             FrameRecord {
@@ -202,7 +242,13 @@ impl FrameTrace {
             },
         );
         self.stats.started = self.stats.started.saturating_add(1);
-        Ok(id)
+        Ok(Begun { id, evicted })
+    }
+
+    /// The content of an open record, shared (no copy).
+    #[must_use]
+    pub fn content_of(&self, id: TraceFrameId) -> Option<SharedContent> {
+        self.open.get(&id).map(|record| record.content.clone())
     }
 
     /// Mark content ready for the presenter.
@@ -295,6 +341,43 @@ impl FrameTrace {
         Ok(())
     }
 
+    /// End the record of a submission the ledger released, with the ledger's
+    /// own reason. A submission without a trace is a no-op.
+    pub fn close_released(
+        &mut self,
+        released: &ReleasedSubmission,
+        at: Duration,
+    ) -> Result<(), TraceError> {
+        let Some(id) = released.submission.trace else {
+            return Ok(());
+        };
+        self.expect_submission(id, released.submission.id)?;
+        self.released(id, at, released.reason)
+    }
+
+    /// End the record of a submission the ledger showed. A submission without
+    /// a trace is a no-op.
+    pub fn close_shown(&mut self, shown: &ShownSubmission, at: Duration) -> Result<(), TraceError> {
+        let Some(id) = shown.submission.trace else {
+            return Ok(());
+        };
+        self.expect_submission(id, shown.submission.id)?;
+        self.shown(id, at, shown.presented_at, shown.sequence)
+    }
+
+    fn expect_submission(
+        &self,
+        id: TraceFrameId,
+        submission: SubmissionId,
+    ) -> Result<(), TraceError> {
+        let record = self.open.get(&id).ok_or(TraceError::UnknownFrame(id))?;
+        if record.submission == Some(submission) {
+            Ok(())
+        } else {
+            Err(TraceError::SubmissionMismatch(id))
+        }
+    }
+
     /// In-flight records, ordered by trace identity.
     pub fn open(&self) -> impl Iterator<Item = &FrameRecord> {
         self.open.values()
@@ -347,12 +430,38 @@ impl FrameTrace {
         let Some(record) = self.open.remove(&id) else {
             return Err(TraceError::UnknownFrame(id));
         };
-        if self.completed.len() == MAX_COMPLETED_FRAMES {
-            self.completed.pop_front();
+        self.completed_entries = self.completed_entries.saturating_add(record.content.len());
+        self.completed.push_back(record);
+        while self.completed.len() > MAX_COMPLETED_FRAMES
+            || self.completed_entries > MAX_COMPLETED_ENTRIES
+        {
+            let Some(old) = self.completed.pop_front() else {
+                break;
+            };
+            self.completed_entries = self.completed_entries.saturating_sub(old.content.len());
             self.stats.evicted = self.stats.evicted.saturating_add(1);
         }
-        self.completed.push_back(record);
         Ok(())
+    }
+
+    /// Drop the oldest record that is still `Open` (never reached the
+    /// output). Submitted records are bounded by the ledger and are never
+    /// evicted: the ledger still names them.
+    fn evict_oldest_unsubmitted(&mut self, at: Duration) -> Option<FrameRecord> {
+        let id = self
+            .open
+            .values()
+            .find(|record| record.state == FrameState::Open)
+            .map(|record| record.id)?;
+        let mut record = self.open.remove(&id)?;
+        record.state = FrameState::Dropped;
+        record.outcome = Some(TraceOutcome::Dropped {
+            reason: DropReason::Evicted,
+        });
+        record.last_at = record.last_at.max(at);
+        self.stats.dropped = self.stats.dropped.saturating_add(1);
+        self.stats.evicted_open = self.stats.evicted_open.saturating_add(1);
+        Some(record)
     }
 
     fn allocate_id(&mut self) -> Result<TraceFrameId, TraceError> {
@@ -370,6 +479,7 @@ impl Default for FrameTrace {
         Self {
             open: BTreeMap::new(),
             completed: VecDeque::new(),
+            completed_entries: 0,
             next_id: 1,
             stats: TraceStats::default(),
         }
@@ -396,6 +506,7 @@ fn invalid_transition(record: &FrameRecord, operation: &'static str) -> TraceErr
 
 #[cfg(test)]
 mod tests {
+    use super::super::PresentedContent;
     use super::*;
 
     const WINDOW: super::super::NodeId = super::super::NodeId(7);
@@ -413,7 +524,8 @@ mod tests {
         let mut trace = FrameTrace::new();
         let id = trace
             .begin(Duration::from_millis(1), vec![content(10)])
-            .unwrap();
+            .unwrap()
+            .id;
         trace.ready(id, Duration::from_millis(2)).unwrap();
         trace
             .submitted(
@@ -434,7 +546,7 @@ mod tests {
             .unwrap();
         let record = trace.completed().next().unwrap();
         assert_eq!(record.id, id);
-        assert_eq!(record.content, vec![content(10)]);
+        assert_eq!(record.content[..], [content(10)]);
         assert_eq!(record.route, Some(Route::Composed));
         assert_eq!(record.submission, Some(SubmissionId(4)));
         assert_eq!(record.state, FrameState::Shown);
@@ -444,7 +556,7 @@ mod tests {
     #[test]
     fn release_and_drop_have_distinct_terminal_evidence() {
         let mut trace = FrameTrace::new();
-        let released = trace.begin(Duration::ZERO, vec![content(1)]).unwrap();
+        let released = trace.begin(Duration::ZERO, vec![content(1)]).unwrap().id;
         trace.ready(released, Duration::ZERO).unwrap();
         trace
             .submitted(
@@ -464,7 +576,8 @@ mod tests {
             .unwrap();
         let dropped = trace
             .begin(Duration::from_millis(3), vec![content(2)])
-            .unwrap();
+            .unwrap()
+            .id;
         trace
             .dropped(dropped, Duration::from_millis(4), DropReason::NoBuffer)
             .unwrap();
@@ -486,7 +599,8 @@ mod tests {
         let mut trace = FrameTrace::new();
         let id = trace
             .begin(Duration::from_millis(5), vec![content(1)])
-            .unwrap();
+            .unwrap()
+            .id;
         assert!(matches!(
             trace.shown(id, Duration::from_millis(6), None, None),
             Err(TraceError::InvalidTransition {
@@ -509,7 +623,7 @@ mod tests {
     #[test]
     fn readiness_is_one_shot_and_submission_requires_readiness() {
         let mut trace = FrameTrace::new();
-        let id = trace.begin(Duration::ZERO, vec![content(1)]).unwrap();
+        let id = trace.begin(Duration::ZERO, vec![content(1)]).unwrap().id;
         assert!(matches!(
             trace.submitted(
                 id,
@@ -547,7 +661,7 @@ mod tests {
     #[test]
     fn late_events_for_terminal_or_unknown_frames_are_rejected() {
         let mut trace = FrameTrace::new();
-        let id = trace.begin(Duration::ZERO, vec![]).unwrap();
+        let id = trace.begin(Duration::ZERO, vec![]).unwrap().id;
         trace
             .dropped(id, Duration::from_millis(1), DropReason::Reset)
             .unwrap();
@@ -565,7 +679,7 @@ mod tests {
     fn completed_records_are_a_bounded_oldest_first_ring() {
         let mut trace = FrameTrace::new();
         for _ in 0..=MAX_COMPLETED_FRAMES {
-            let id = trace.begin(Duration::ZERO, vec![]).unwrap();
+            let id = trace.begin(Duration::ZERO, vec![]).unwrap().id;
             trace
                 .dropped(id, Duration::from_millis(1), DropReason::Superseded)
                 .unwrap();
@@ -575,17 +689,186 @@ mod tests {
         assert_eq!(trace.completed().next().unwrap().id, TraceFrameId(2));
     }
 
+    /// A ledger submission and its trace record, both open on `target`.
+    fn submitted_pair(
+        trace: &mut FrameTrace,
+        ledger: &mut crate::ContentLedger,
+        target: OutputTarget,
+        generation: u64,
+        at: u64,
+    ) -> TraceFrameId {
+        let at = Duration::from_millis(at);
+        let id = trace.begin(at, vec![content(generation)]).unwrap().id;
+        trace.ready(id, at).unwrap();
+        let shared = trace.content_of(id).unwrap();
+        let result = ledger
+            .submit(target, Route::Composed, shared, Some(id))
+            .unwrap();
+        trace
+            .submitted(id, result.submission.id, target, Route::Composed, at)
+            .unwrap();
+        id
+    }
+
     #[test]
-    fn open_records_are_bounded_separately_from_completed_history() {
+    fn open_records_that_never_reach_the_output_do_not_stop_the_trace() {
         let mut trace = FrameTrace::new();
         for _ in 0..MAX_OPEN_FRAMES {
-            trace.begin(Duration::ZERO, vec![]).unwrap();
+            let begun = trace.begin(Duration::ZERO, vec![content(1)]).unwrap();
+            assert!(begun.evicted.is_none());
+        }
+        let begun = trace
+            .begin(Duration::from_millis(5), vec![content(2)])
+            .unwrap();
+        let evicted = begun.evicted.expect("the oldest open record makes room");
+        assert_eq!(evicted.id, TraceFrameId(1));
+        assert_eq!(
+            evicted.outcome,
+            Some(TraceOutcome::Dropped {
+                reason: DropReason::Evicted
+            })
+        );
+        assert_eq!(trace.open_len(), MAX_OPEN_FRAMES);
+        assert_eq!(trace.stats().evicted_open, 1);
+        // The evicted record is gone: it can no longer be advanced.
+        assert_eq!(
+            trace.ready(TraceFrameId(1), Duration::from_millis(6)),
+            Err(TraceError::UnknownFrame(TraceFrameId(1)))
+        );
+    }
+
+    #[test]
+    fn eviction_never_takes_a_submitted_record() {
+        let mut trace = FrameTrace::new();
+        let mut ledger = crate::ContentLedger::new();
+        let submitted = submitted_pair(&mut trace, &mut ledger, OutputTarget::Buffer(0), 1, 1);
+        for _ in 1..MAX_OPEN_FRAMES {
+            trace
+                .begin(Duration::from_millis(2), vec![content(1)])
+                .unwrap();
+        }
+        let begun = trace
+            .begin(Duration::from_millis(3), vec![content(2)])
+            .unwrap();
+        assert_ne!(begun.evicted.unwrap().id, submitted);
+        assert!(trace.open().any(|record| record.id == submitted));
+    }
+
+    #[test]
+    fn only_submitted_records_left_means_the_bound_is_kept_with_an_error() {
+        let mut trace = FrameTrace::new();
+        for index in 0..MAX_OPEN_FRAMES as u64 {
+            let id = trace.begin(Duration::ZERO, vec![content(1)]).unwrap().id;
+            trace.ready(id, Duration::ZERO).unwrap();
+            trace
+                .submitted(
+                    id,
+                    SubmissionId(index + 1),
+                    OutputTarget::Buffer(index),
+                    Route::Composed,
+                    Duration::ZERO,
+                )
+                .unwrap();
         }
         assert_eq!(
-            trace.begin(Duration::ZERO, vec![]),
+            trace.begin(Duration::ZERO, vec![content(1)]),
             Err(TraceError::TooManyOpen)
         );
         assert_eq!(trace.open_len(), MAX_OPEN_FRAMES);
+    }
+
+    #[test]
+    fn a_ledger_release_closes_the_trace_with_the_ledgers_own_reason() {
+        let mut trace = FrameTrace::new();
+        let mut ledger = crate::ContentLedger::new();
+        let first = submitted_pair(&mut trace, &mut ledger, OutputTarget::Buffer(0), 1, 1);
+        // Replacing the target releases the first submission.
+        let id = trace
+            .begin(Duration::from_millis(2), vec![content(2)])
+            .unwrap()
+            .id;
+        trace.ready(id, Duration::from_millis(2)).unwrap();
+        let replaced = ledger
+            .submit(
+                OutputTarget::Buffer(0),
+                Route::Composed,
+                trace.content_of(id).unwrap(),
+                Some(id),
+            )
+            .unwrap();
+        trace
+            .close_released(&replaced.replaced.unwrap(), Duration::from_millis(3))
+            .unwrap();
+        let record = trace.completed().find(|record| record.id == first).unwrap();
+        assert_eq!(
+            record.outcome,
+            Some(TraceOutcome::Released {
+                reason: ReleaseReason::Replaced
+            })
+        );
+        // A reset releases what is left, each with its own record.
+        trace
+            .submitted(
+                id,
+                replaced.submission.id,
+                OutputTarget::Buffer(0),
+                Route::Composed,
+                Duration::from_millis(3),
+            )
+            .unwrap();
+        for released in ledger.reset() {
+            trace
+                .close_released(&released, Duration::from_millis(4))
+                .unwrap();
+        }
+        assert_eq!(trace.open_len(), 0);
+        assert_eq!(trace.stats().released, 2);
+    }
+
+    #[test]
+    fn a_ledger_end_for_another_submission_is_refused() {
+        let mut trace = FrameTrace::new();
+        let mut ledger = crate::ContentLedger::new();
+        let id = submitted_pair(&mut trace, &mut ledger, OutputTarget::Buffer(0), 1, 1);
+        let mut released = ledger.released(OutputTarget::Buffer(0)).unwrap();
+        released.submission.id = SubmissionId(99);
+        assert_eq!(
+            trace.close_released(&released, Duration::from_millis(2)),
+            Err(TraceError::SubmissionMismatch(id))
+        );
+        assert_eq!(trace.open_len(), 1, "the record is untouched");
+        // A second close of a closed record is refused, not applied twice.
+        released.submission.id = SubmissionId(1);
+        trace
+            .close_released(&released, Duration::from_millis(3))
+            .unwrap();
+        assert_eq!(
+            trace.close_released(&released, Duration::from_millis(4)),
+            Err(TraceError::UnknownFrame(id))
+        );
+    }
+
+    #[test]
+    fn retained_content_is_bounded_by_entries_not_only_by_records() {
+        let mut trace = FrameTrace::new();
+        let per_frame = crate::MAX_CONTENT_PER_SUBMISSION;
+        let frames = MAX_COMPLETED_ENTRIES / per_frame + 5;
+        for index in 0..frames {
+            let entries: Vec<_> = (1..=per_frame as u64)
+                .map(|surface| PresentedContent {
+                    surface: super::super::NodeId(surface),
+                    generation: 1,
+                    zero_copy: false,
+                })
+                .collect();
+            let at = Duration::from_millis(index as u64);
+            let id = trace.begin(at, entries).unwrap().id;
+            trace.dropped(id, at, DropReason::Superseded).unwrap();
+        }
+        let kept: usize = trace.completed().map(|record| record.content.len()).sum();
+        assert!(kept <= MAX_COMPLETED_ENTRIES, "{kept} entries retained");
+        assert_eq!(trace.completed_len(), MAX_COMPLETED_ENTRIES / per_frame);
+        assert_eq!(trace.stats().evicted, 5);
     }
 
     #[test]
@@ -602,7 +885,7 @@ mod tests {
             ),
             Err(TraceError::InvalidContent(LedgerError::InvalidSurface(_)))
         ));
-        let id = trace.begin(Duration::ZERO, vec![]).unwrap();
+        let id = trace.begin(Duration::ZERO, vec![]).unwrap().id;
         assert_eq!(id, TraceFrameId(1));
     }
 

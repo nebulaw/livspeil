@@ -1037,14 +1037,21 @@ one place.
 6. **Every frame carries its identity** (window, generation, submission,
    vblank) through each step, so the frame trace (F12.1) is a ring of
    these records rather than added logging.
-   A frame's identity is its windows ordered by surface, built in one
-   place for begin, submit and drop (the visible list is in stacking
-   order), and an error in this bookkeeping or in the output controller
+   A frame's identity is its windows ordered by surface, built once by
+   `begin` into a shared slice that the trace record, the content ledger's
+   submission and the shown or released report all read (the visible list
+   is in stacking order). Each submission carries its trace id, and
+   `FrameTrace::close_released` and `close_shown` are the only way a
+   ledger end closes a record, so the host keeps no map of its own. When
+   open records reach their bound the oldest one that never reached an
+   output is dropped (`Evicted`, counted) and its identities reported;
+   completed records are bounded by count and by total entries. An error in this bookkeeping or in the output controller
    never ends the session: the host logs it (sampled, with the count),
    counts it, resets the books and the presenter as a pause does and keeps
-   drawing. A screen `Shown` or `Refused` acknowledges the output whatever
-   the books say, so a degraded frame cannot leave the presenter in flight
-   (A61).
+   drawing. A screen `Shown`, `Refused` or `Free` of the frame in flight
+   ends its flight whatever the books say, so a degraded frame cannot leave
+   the presenter in flight (A61); an answer about any other target (late,
+   duplicate, from before a reset) is ignored and counted (A54).
 
 **Owners.** The Floor owns callbacks, barriers and buffers, and answers
 them from one message Live sends per refresh (`Presented`: the vblank and,
@@ -1060,8 +1067,14 @@ compositor's frame callback is the refresh.
 gets one answer per refresh. Hidden clients are throttled. While the seat
 is paused there are no refreshes and no answers, as now. A refused or
 failed flip composes at the next refresh. The `OutputController` provides
-the bounded non-blocking owner boundary for presenter state: one newer
-snapshot replaces one pending snapshot, and epochs reject late plans.
+the owner boundary for presenter state: planning and queries never wait
+(`try_lock`, `Busy`), events from the output (submission, answers, reset,
+shutdown) wait for the lock and are never lost, epochs and strictly
+increasing plan sequences reject late and duplicate plans, a frame in flight
+is identified by its output target and has a deadline
+(`in_flight_timeout`) after which the presenter gives it up (counted), and
+the host submits under the plan its route came from. The one-slot snapshot
+mailbox was deleted; Stage 3 adds it with the output worker.
 Composition, pointer and GPU resources remain on the host thread until
 their `Rc<RefCell>` ownership is replaced; this slice does not claim the
 future output-thread move.
@@ -1081,8 +1094,8 @@ UI path, so a retained scene cannot cross a viewport or policy change. The
 headless tests cover unchanged app frame count, changed-picture damage and
 normal-frame fallback under concurrent UI invalidation. The path remains in
 the current host thread. The host's presenter calls now cross the
-`OutputController` boundary, whose one-slot latest-snapshot, epoch reset,
-exact acknowledgement and shutdown behavior are covered by deterministic
+`OutputController` boundary, whose epoch reset, exact acknowledgement,
+contention, watchdog and shutdown behavior are covered by deterministic
 tests. This is not the future Core/Shell output-thread split, and
 physical/real-client acceptance is still open.
 
