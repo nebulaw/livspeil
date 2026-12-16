@@ -12,7 +12,9 @@ Commands and how-tos: the `livspeil` command line, scripting, Dream Mode, releas
 `make` lists shortcuts for the commands used day to day: `make check` (the
 full local gate), `make api`, `make build`, `make try SPAWN="alacritty"`,
 `make wake`, `make session`, `make test-gpu`, `make probe`,
-`make goldens CRATE=...`, and others. Targets marked (owner) open windows;
+`make goldens CRATE=...`, and others. `SPAWN` is one command with its
+arguments (`SPAWN="a b"` runs `a` with the argument `b`, not two
+applications; for several applications use the CLI with repeated `--spawn`). Targets marked (owner) open windows;
 agents use only the headless
 ones.
 
@@ -461,7 +463,10 @@ leaves: the apps close and the console returns. Everything Live and the Floor sa
 a numbered, dated log per session in `~/.local/state/livspeil/logs`
 (`latest.log` is the newest). Read it without starting Live with
 `livspeil logs`, follow it with `livspeil logs -f`, or use `livspeil logs N`
-for session N. `RUST_LOG=debug livspeil wake` enables more detail.
+for session N (`-f` prints a separator line when a new session starts). Logs
+are readable by you only (mode 0600), and control characters in them
+(escape sequences, C1 controls) are shown as `^[`, `<U+009B>` and so on when
+the output is a terminal. `RUST_LOG=debug livspeil wake` enables more detail.
 
 ### Check the machine
 
@@ -469,8 +474,10 @@ for session N. `RUST_LOG=debug livspeil wake` enables more detail.
 livspeil doctor
 ```
 
-Doctor reports the GPU, driver, connected monitor, modes and any
-variable-refresh capability the kernel exposes in sysfs. It is read-only: it
+Doctor reports the GPU, driver, connected monitor and modes. Variable
+refresh is listed as not probed (the kernel has no read-only file for it).
+Whether a desktop is running is decided as `wake` does, by connecting to its
+display socket, so a stale `WAYLAND_DISPLAY` does not count. It is read-only: it
 does not open a DRM device, start libseat, change a mode or take the seat.
 The seat line is deliberately marked unverified because no read-only probe
 can prove that a later libseat acquisition will succeed. Run it from any
