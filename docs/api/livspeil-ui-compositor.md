@@ -186,7 +186,7 @@ pub fn shared_content(
     mut content: Vec<PresentedContent>,
 ) -> Result<SharedContent, LedgerError>;
 
-/// A `Send + Sync`, non-blocking owner of output policy and its mailbox.
+/// A `Send + Sync` owner of output policy: planning and queries never wait, events from the output wait for the lock and are never lost.
 pub struct OutputController { /* private fields */ }
 impl OutputController {
     /// Create a controller with a validated presenter configuration.

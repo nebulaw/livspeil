@@ -1045,7 +1045,8 @@ one place.
    ledger end closes a record, so the host keeps no map of its own. When
    open records reach their bound the oldest one that never reached an
    output is dropped (`Evicted`, counted) and its identities reported;
-   completed records are bounded by count and by total entries. An error in this bookkeeping or in the output controller
+   completed records are bounded by count and by total entries. An error
+   in this bookkeeping or in the output controller
    never ends the session: the host logs it (sampled, with the count),
    counts it, resets the books and the presenter as a pause does and keeps
    drawing. A screen `Shown`, `Refused` or `Free` of the frame in flight
