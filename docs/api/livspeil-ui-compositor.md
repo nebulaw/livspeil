@@ -186,24 +186,14 @@ impl OutputController {
     pub fn set_refresh_mode(&self, mode: super::RefreshMode) -> Result<(), OutputError>;
     /// Follow the active output's interval for no-op refresh rests.
     pub fn set_refresh_interval(&self, interval: Duration) -> Result<(), OutputError>;
-    /// Place the newest immutable snapshot in the bounded mailbox.
-    pub fn submit(
-        &self,
-        epoch: OutputEpoch,
-        input: PresenterInput,
-    ) -> Result<OutputSubmit, OutputError>;
-    /// Plan the pending latest snapshot without waiting for another owner.
-    pub fn try_plan(&self) -> Result<Option<OutputPlan>, OutputError>;
-    /// Submit and plan one snapshot in the current owner, without a wait.
+    /// Plan one snapshot without waiting for another owner (`Busy` when the output holds the controller).
     pub fn decide(&self, input: PresenterInput) -> Result<OutputPlan, OutputError>;
-    /// Apply an event to the exact plan, rejecting stale output responses.
-    pub fn acknowledge(
+    /// Acknowledge that the frame planned by `plan` was submitted on `target`.
+    pub fn submitted(
         &self,
         plan: OutputPlan,
-        event: OutputEvent,
+        target: OutputTarget,
     ) -> Result<(), OutputError>;
-    /// Acknowledge the latest plan as submitted on `target`.
-    pub fn submitted(&self, target: OutputTarget) -> Result<(), OutputError>;
     /// The output ended the flight of the frame on `target`.
     pub fn settle(
         &self,
@@ -212,7 +202,7 @@ impl OutputController {
     ) -> Result<Settled, OutputError>;
     /// The output boundary's counters.
     pub fn stats(&self) -> Result<OutputStats, OutputError>;
-    /// Keep the latest plan without submitting a frame.
+    /// No frame was submitted at `now`: rest until the next refresh.
     pub fn kept(&self, now: Duration) -> Result<(), OutputError>;
     /// Start a fresh output lifetime and invalidate all old work.
     pub fn reset(&self) -> Result<OutputEpoch, OutputError>;
@@ -259,8 +249,6 @@ pub enum OutputError {
     },
     /// The requested acknowledgement is not legal for the plan's state.
     InvalidEvent,
-    /// There was no plan to acknowledge.
-    NoPlan,
     /// All output sequence values have been consumed.
     SequenceExhausted,
     /// All output epoch values have been consumed.
@@ -273,21 +261,6 @@ pub enum OutputError {
     Presenter(PresenterError),
 }
 // impl Display, Error, From
-
-/// A terminal or progress event for an exact output plan.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OutputEvent {
-    /// The output accepted a composed or direct frame on `target`.
-    Submitted {
-        /// The output target that carries the frame.
-        target: OutputTarget,
-    },
-    /// No frame was submitted and the presenter may rest until `now`.
-    Kept {
-        /// Monotonic time at which the refresh was kept.
-        now: Duration,
-    },
-}
 
 /// An exact output plan returned for one immutable snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,23 +284,6 @@ pub struct OutputStats {
     pub refused: u64,
     /// Frames the output released without showing.
     pub released: u64,
-}
-
-/// The result of placing a snapshot in the one-slot mailbox.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OutputSubmit {
-    /// The snapshot was accepted without replacing another pending snapshot.
-    Accepted {
-        /// Sequence assigned to the accepted snapshot.
-        sequence: u64,
-    },
-    /// The pending snapshot was replaced by this newer snapshot.
-    Replaced {
-        /// Sequence assigned to the accepted snapshot.
-        sequence: u64,
-        /// Sequence that was intentionally discarded before planning.
-        replaced_sequence: u64,
-    },
 }
 
 /// What a terminal event did to the controller.

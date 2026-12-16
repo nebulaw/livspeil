@@ -62,9 +62,9 @@ use livspeil_floor::session::{
 use livspeil_ui_compositor::{
     ContentId, ContentKind as PresentContentKind, ContentLedger, Covering, DropReason, FrameState,
     FrameTrace, LedgerError, LedgerStats, MAX_OPEN_FRAMES, MAX_PENDING_SUBMISSIONS, NodeId,
-    OutputController, OutputTarget, PresentDecision, PresentedContent, PresenterInput, RefreshMode,
-    ReleaseReason, Route, Submission, SubmissionId, Terminal, TraceError, TraceFrameId, TraceStats,
-    WaitReason,
+    OutputController, OutputError, OutputPlan, OutputTarget, PresentDecision, PresentedContent,
+    PresenterInput, RefreshMode, ReleaseReason, Route, Submission, SubmissionId, Terminal,
+    TraceError, TraceFrameId, TraceStats, WaitReason,
 };
 use livspeil_ui_core::{
     App, Damage, DamageHistory, DamageTracker, EntityId, FrameScheduler, Model, PointerGrab,
@@ -1101,6 +1101,23 @@ struct Host<R> {
     settings: settings::Watch,
 }
 
+/// What the output controller decided for one snapshot, and the plan to
+/// acknowledge when the decision's route is taken. `plan` is `None` when the
+/// controller refused the snapshot (the decision is then a wait).
+#[derive(Clone, Copy, Debug)]
+struct Decided {
+    decision: PresentDecision,
+    plan: Option<OutputPlan>,
+}
+
+/// How a turn's scanout attempt ended.
+enum ScanOut {
+    /// An app's buffer went to the screen as it is.
+    Presented,
+    /// Compose the scene, under this plan (none: not allowed this turn).
+    Compose(Option<OutputPlan>),
+}
+
 impl<R: SceneRenderer> Host<R> {
     /// How long the loop may sleep: not at all when a frame may be drawn,
     /// else until the held key's next repeat (at most [`IDLE`]).
@@ -1112,13 +1129,15 @@ impl<R: SceneRenderer> Host<R> {
             .is_some_and(|s| s.free_buffer().is_some());
         let needs = self.st.scheduler.should_draw(&self.app);
         let now = self.start.elapsed();
-        let decision = self.presenter_decision(
-            now,
-            needs,
-            buffer_free,
-            self.st.presenter.covering().unwrap_or(None),
-            false,
-        );
+        let decision = self
+            .presenter_decision(
+                now,
+                needs,
+                buffer_free,
+                self.st.presenter.covering().unwrap_or(None),
+                false,
+            )
+            .decision;
         if decision.route().is_some() {
             return Duration::ZERO;
         }
@@ -1148,7 +1167,7 @@ impl<R: SceneRenderer> Host<R> {
             self.st.presenter.covering().unwrap_or(None),
             false,
         );
-        self.ask_vrr(decision.variable_refresh());
+        self.ask_vrr(decision.decision.variable_refresh());
     }
 
     fn presenter_decision(
@@ -1158,8 +1177,8 @@ impl<R: SceneRenderer> Host<R> {
         buffer_available: bool,
         covering: Option<Covering>,
         scanout_allowed: bool,
-    ) -> PresentDecision {
-        let decision = match self.st.presenter.decide(PresenterInput {
+    ) -> Decided {
+        let decided = match self.st.presenter.decide(PresenterInput {
             now,
             screen_ready: self.st.screen.is_some(),
             needs_frame,
@@ -1168,22 +1187,32 @@ impl<R: SceneRenderer> Host<R> {
             scanout_allowed,
             no_scanout: self.st.switches.is_on(crate::mode::Switch::NoScanout),
         }) {
-            Ok(plan) => plan.decision,
+            Ok(plan) => Decided {
+                decision: plan.decision,
+                plan: Some(plan),
+            },
             Err(error) => {
                 tracing::error!(
                     session_id = self.st.session_id,
                     error = %error,
                     "output controller rejected host snapshot"
                 );
-                PresentDecision::Wait {
-                    reason: WaitReason::NoBuffer,
-                    retry_at: None,
-                    variable_refresh: self.st.presenter.variable_refresh().unwrap_or(self.st.vrr),
+                Decided {
+                    decision: PresentDecision::Wait {
+                        reason: WaitReason::NoBuffer,
+                        retry_at: None,
+                        variable_refresh: self
+                            .st
+                            .presenter
+                            .variable_refresh()
+                            .unwrap_or(self.st.vrr),
+                    },
+                    plan: None,
                 }
             }
         };
-        self.ask_vrr(decision.variable_refresh());
-        decision
+        self.ask_vrr(decided.decision.variable_refresh());
+        decided
     }
 
     /// Ask the Floor for variable refresh `on`, when that changes.
@@ -1312,7 +1341,7 @@ impl<R: SceneRenderer> Host<R> {
             self.st.presenter.covering().unwrap_or(None),
             false,
         );
-        if self.st.gpu.is_none() || decision.route().is_none() {
+        if self.st.gpu.is_none() || decision.decision.route().is_none() {
             return Ok(());
         }
         let content_only = !self.app.needs_ui_frame()
@@ -1373,18 +1402,19 @@ impl<R: SceneRenderer> Host<R> {
         // From here on the frame goes to the screen.
         let composing = Instant::now();
         let trace_at = self.start.elapsed();
-        if self.scan_out_directly(&frame.scene, viewport, trace_at)? {
+        let ScanOut::Compose(plan) = self.scan_out_directly(&frame.scene, viewport, trace_at)?
+        else {
             self.retained_frame.replace(frame);
             self.mark(began, composing, dt, Drawn::Scanout, damaged);
             return Ok(());
-        }
+        };
         // The tint goes on top for this frame only.
         let own = frame.scene.commands.len();
         frame
             .scene
             .commands
             .extend(overlay::tint_commands(&self.st.tint));
-        let drawn = self.draw_damage(&frame.scene, viewport, now, trace_at);
+        let drawn = self.draw_damage(&frame.scene, viewport, now, trace_at, plan);
         frame.scene.commands.truncate(own);
         let drawn = drawn?;
         if !drawn {
@@ -1442,7 +1472,7 @@ impl<R: SceneRenderer> Host<R> {
         scene: &livspeil_ui_core::Scene,
         viewport: Size,
         trace_at: Duration,
-    ) -> Result<bool, String> {
+    ) -> Result<ScanOut, String> {
         let covering = self
             .live
             .read(&self.app)
@@ -1452,7 +1482,7 @@ impl<R: SceneRenderer> Host<R> {
         // Whether the covering app brought this frame, before scanout
         // takes it: a redraw of something else is not a frame of the app.
         let Some(screen_size) = self.st.screen.as_ref().map(SessionScreen::size) else {
-            return Ok(true);
+            return Ok(ScanOut::Presented);
         };
         let new_frame = covering.is_some_and(|surface| self.pictures.changed(surface));
         let covering_facts = covering.map(|surface| Covering {
@@ -1471,8 +1501,13 @@ impl<R: SceneRenderer> Host<R> {
                 && self.st.seat.scanout.allows(self.pictures.content(surface))
                 && self.pictures.scanout_eligible(surface, screen_size)
         });
-        let decision =
+        let decided =
             self.presenter_decision(trace_at, true, true, covering_facts, scanout_allowed);
+        let decision = decided.decision;
+        // The plan to compose under, when this turn ends in composition.
+        let mut compose = decided
+            .plan
+            .filter(|plan| plan.decision.route() == Some(Route::Composed));
         let direct = match decision {
             PresentDecision::Scanout { surface, .. }
                 if scanout_allowed
@@ -1491,7 +1526,7 @@ impl<R: SceneRenderer> Host<R> {
                 frame_id = self.st.frames,
                 "scanout candidate unavailable at transfer; selecting composition"
             );
-            self.select_composition(self.start.elapsed(), covering_facts);
+            compose = self.select_composition(self.start.elapsed(), covering_facts);
         }
         if direct.is_some() != self.st.direct {
             self.st.direct = direct.is_some();
@@ -1523,8 +1558,11 @@ impl<R: SceneRenderer> Host<R> {
                         visible,
                         self.start.elapsed(),
                     )?;
-                    self.st
-                        .submitted_to("direct output submission", Frame::Client(id))?;
+                    self.st.submitted_to(
+                        "direct output submission",
+                        decided.plan,
+                        Frame::Client(id),
+                    )?;
                 } else {
                     self.st.drop_presentation(
                         trace_id,
@@ -1534,21 +1572,33 @@ impl<R: SceneRenderer> Host<R> {
                     )?;
                     self.pictures.off_screen(id, false);
                     self.refresh_now(scene, None);
-                    self.select_composition(self.start.elapsed(), covering_facts);
-                    return Ok(false);
+                    let compose = self.select_composition(self.start.elapsed(), covering_facts);
+                    return Ok(ScanOut::Compose(compose));
                 }
                 true
             }
         };
-        Ok(direct_presented)
+        Ok(if direct_presented {
+            ScanOut::Presented
+        } else {
+            ScanOut::Compose(compose)
+        })
     }
 
-    fn select_composition(&mut self, now: Duration, covering: Option<Covering>) {
+    /// Plan composition after a scanout candidate fell through; the plan to
+    /// submit the composed frame under, when the controller allows one.
+    fn select_composition(
+        &mut self,
+        now: Duration,
+        covering: Option<Covering>,
+    ) -> Option<OutputPlan> {
         let covering = covering.map(|mut facts| {
             facts.new_frame = false;
             facts
         });
-        let _ = self.presenter_decision(now, true, true, covering, false);
+        self.presenter_decision(now, true, true, covering, false)
+            .plan
+            .filter(|plan| plan.decision.route() == Some(Route::Composed))
     }
 
     /// Draw what the free buffer missed since it was last drawn (frame
@@ -1562,7 +1612,13 @@ impl<R: SceneRenderer> Host<R> {
         viewport: Size,
         now: u64,
         trace_at: Duration,
+        plan: Option<OutputPlan>,
     ) -> Result<bool, String> {
+        // Composition needs the plan its route came from; without one the
+        // controller did not allow a frame this turn.
+        if plan.is_none() {
+            return Ok(false);
+        }
         let Some(buffer) = self
             .st
             .screen
@@ -1637,7 +1693,7 @@ impl<R: SceneRenderer> Host<R> {
             self.start.elapsed(),
         )?;
         self.st
-            .submitted_to("composed output submission", Frame::Buffer(buffer))?;
+            .submitted_to("composed output submission", plan, Frame::Buffer(buffer))?;
         // "Present" and buffer releases go out from completion callbacks.
         // The dedicated poller waits for them without blocking input.
         if let Some(poller) = &self.gpu_poller {
@@ -1860,9 +1916,17 @@ impl State {
     }
 
     /// The frame on `frame` reached the output: it is now in flight.
-    fn submitted_to(&mut self, context: &str, frame: Frame) -> Result<(), String> {
+    fn submitted_to(
+        &mut self,
+        context: &str,
+        plan: Option<OutputPlan>,
+        frame: Frame,
+    ) -> Result<(), String> {
         let target = PresentationLedger::target(frame);
-        self.presenter_step(context, |presenter| presenter.submitted(target))
+        let Some(plan) = plan else {
+            return self.presenter_step(context, |_| Err(OutputError::InvalidEvent));
+        };
+        self.presenter_step(context, |presenter| presenter.submitted(plan, target))
     }
 
     /// The output showed or refused `frame`. Only the frame in flight is
@@ -2582,7 +2646,7 @@ mod tests {
         assert!(ledger.recover(Duration::from_millis(4)).is_empty());
     }
 
-    fn plan_compose(state: &State, at: Duration) -> PresentDecision {
+    fn plan_compose(state: &State, at: Duration) -> OutputPlan {
         state
             .presenter
             .decide(PresenterInput {
@@ -2595,7 +2659,6 @@ mod tests {
                 no_scanout: false,
             })
             .unwrap()
-            .decision
     }
 
     #[test]
@@ -2604,10 +2667,8 @@ mod tests {
             let (mut state, _floor) = degraded_state();
             let stack = [window(2, 1), window(1, 1)];
             let at = Duration::from_millis(1);
-            assert!(matches!(
-                plan_compose(&state, at),
-                PresentDecision::Compose { .. }
-            ));
+            let plan = plan_compose(&state, at);
+            assert!(plan.decision.route().is_some());
             // The frame is drawn and reaches the output, whatever the books say.
             let trace = state.begin_presentation(&stack, at).unwrap();
             let submitted = if lost_books {
@@ -2618,7 +2679,9 @@ mod tests {
             state
                 .submit_presentation(Frame::Buffer(0), trace, submitted, at)
                 .unwrap();
-            state.submitted_to("test", Frame::Buffer(0)).unwrap();
+            state
+                .submitted_to("test", Some(plan), Frame::Buffer(0))
+                .unwrap();
             if lost_books {
                 state.pending_presentations.trace_by_submission.clear();
             }
@@ -2635,28 +2698,29 @@ mod tests {
                 !state.presenter.in_flight().unwrap(),
                 "lost_books={lost_books}"
             );
-            assert!(matches!(
-                plan_compose(&state, Duration::from_millis(20)),
-                PresentDecision::Compose { .. }
-            ));
+            let plan = plan_compose(&state, Duration::from_millis(20));
+            assert!(plan.decision.route().is_some());
         }
     }
 
     #[test]
     fn a_presenter_error_degrades_and_the_next_frame_is_planned() {
         let (mut state, _floor) = degraded_state();
-        // No plan exists, so submitting and acknowledging are refused.
+        // No plan to submit under is refused.
         state
-            .submitted_to("test", Frame::Buffer(0))
+            .submitted_to("test", None, Frame::Buffer(0))
             .expect("a presenter error must not be fatal");
+        // A plan submitted twice is a bookkeeping error too.
+        let plan = plan_compose(&state, Duration::from_millis(1));
         state
-            .presenter_step("test", |presenter| presenter.kept(Duration::ZERO))
+            .submitted_to("test", Some(plan), Frame::Buffer(0))
+            .unwrap();
+        state
+            .submitted_to("test", Some(plan), Frame::Buffer(0))
             .expect("a presenter error must not be fatal");
         assert_eq!(state.degraded, 2);
-        assert!(matches!(
-            plan_compose(&state, Duration::from_millis(1)),
-            PresentDecision::Compose { .. }
-        ));
+        let plan = plan_compose(&state, Duration::from_millis(1));
+        assert!(plan.decision.route().is_some());
         // A stale acknowledgement with nothing in flight is not an error.
         state
             .acknowledge_output(Frame::Buffer(0), Terminal::Shown)
@@ -2671,19 +2735,19 @@ mod tests {
         // a Refused) arrive late.
         let (mut state, _floor) = degraded_state();
         let at = Duration::from_millis(1);
-        assert!(matches!(
-            plan_compose(&state, at),
-            PresentDecision::Compose { .. }
-        ));
-        state.submitted_to("test", Frame::Client(5)).unwrap();
+        let plan = plan_compose(&state, at);
+        assert!(plan.decision.route().is_some());
+        state
+            .submitted_to("test", Some(plan), Frame::Client(5))
+            .unwrap();
         state
             .presenter_step("test", |p| p.reset().map(|_| ()))
             .unwrap();
-        assert!(matches!(
-            plan_compose(&state, Duration::from_millis(2)),
-            PresentDecision::Compose { .. }
-        ));
-        state.submitted_to("test", Frame::Buffer(0)).unwrap();
+        let plan = plan_compose(&state, Duration::from_millis(2));
+        assert!(plan.decision.route().is_some());
+        state
+            .submitted_to("test", Some(plan), Frame::Buffer(0))
+            .unwrap();
 
         for how in [Terminal::Shown, Terminal::Refused] {
             state.acknowledge_output(Frame::Client(5), how).unwrap();
