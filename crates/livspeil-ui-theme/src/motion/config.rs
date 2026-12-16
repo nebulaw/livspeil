@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use toml::Spanned;
 
+use super::interrupt::{ChangeKind, Interrupt};
 use super::style::{Easing, MotionSpec, SpringSpec, Style};
 use crate::error::ConfigError;
 
@@ -157,6 +158,10 @@ pub struct MotionConfig {
     pub profiles: BTreeMap<String, MotionProfile>,
     /// Per-scope overrides.
     pub overrides: BTreeMap<String, ScopeOverride>,
+    /// The person's `interrupt` for every kind of change, if set.
+    pub interrupt: Option<Interrupt>,
+    /// The person's `interrupt` for single kinds (`[changes.<kind>]`).
+    pub change_interrupt: BTreeMap<ChangeKind, Interrupt>,
 }
 
 impl Default for MotionConfig {
@@ -171,6 +176,8 @@ impl Default for MotionConfig {
             reduce_motion: false,
             profiles,
             overrides: BTreeMap::new(),
+            interrupt: None,
+            change_interrupt: BTreeMap::new(),
         }
     }
 }
@@ -261,6 +268,20 @@ impl MotionConfig {
         self.resolve(scope, class, kind).without_overshoot()
     }
 
+    /// What a new change of `kind` does to a running motion (D106). The
+    /// person's setting for the kind wins over their setting for all kinds,
+    /// which wins over the built-in default for the kind, which wins over
+    /// the built-in default for all (`continue`). A grab by finger or
+    /// pointer never asks: it always continues.
+    #[must_use]
+    pub fn resolve_interrupt(&self, kind: ChangeKind) -> Interrupt {
+        self.change_interrupt
+            .get(&kind)
+            .copied()
+            .or(self.interrupt)
+            .unwrap_or_else(|| kind.builtin_interrupt())
+    }
+
     /// Parse `motion.toml` source, merging it over the defaults.
     ///
     /// Parsing is strict: unknown keys, wrong types, unknown profile names
@@ -316,6 +337,20 @@ impl MotionConfig {
         if let Some(reduce) = raw.reduce_motion {
             config.reduce_motion = reduce;
         }
+        if let Some(all) = raw.interrupt {
+            config.interrupt = Some(interrupt_from_raw(all, &err)?);
+        }
+        for (name, raw_change) in raw.changes {
+            let span = raw_change.span();
+            let Some(kind) = ChangeKind::from_name(&name) else {
+                return Err(err(span, unknown_change(&name)));
+            };
+            if let Some(value) = raw_change.into_inner().interrupt {
+                config
+                    .change_interrupt
+                    .insert(kind, interrupt_from_raw(value, &err)?);
+            }
+        }
         for (scope, raw_over) in raw.overrides {
             let raw_over = raw_over.into_inner();
             let mut over = ScopeOverride {
@@ -342,6 +377,26 @@ impl MotionConfig {
 fn unknown_profile(name: &str, config: &MotionConfig) -> String {
     let known: Vec<&str> = config.profiles.keys().map(String::as_str).collect();
     format!("unknown profile `{name}` (known: {})", known.join(", "))
+}
+
+fn unknown_change(name: &str) -> String {
+    let known: Vec<&str> = ChangeKind::ALL.into_iter().map(ChangeKind::name).collect();
+    format!(
+        "unknown kind of change `{name}` (known: {})",
+        known.join(", ")
+    )
+}
+
+fn interrupt_from_raw(value: Spanned<String>, err: &ErrFn<'_>) -> Result<Interrupt, ConfigError> {
+    Interrupt::from_name(value.get_ref()).ok_or_else(|| {
+        err(
+            value.span(),
+            format!(
+                "interrupt must be `continue` or `finish`, got `{}`",
+                value.get_ref()
+            ),
+        )
+    })
 }
 
 type ErrFn<'a> = dyn Fn(std::ops::Range<usize>, String) -> ConfigError + 'a;
@@ -382,6 +437,9 @@ struct RawMotion {
     profile: Option<Spanned<String>>,
     speed: Option<Spanned<f64>>,
     reduce_motion: Option<bool>,
+    interrupt: Option<Spanned<String>>,
+    #[serde(default)]
+    changes: BTreeMap<String, Spanned<RawChange>>,
     #[serde(default)]
     profiles: BTreeMap<String, Spanned<RawProfile>>,
     #[serde(default)]
@@ -409,4 +467,10 @@ struct RawOverride {
     profile: Option<Spanned<String>>,
     speed: Option<Spanned<f64>>,
     reduce_motion: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawChange {
+    interrupt: Option<Spanned<String>>,
 }

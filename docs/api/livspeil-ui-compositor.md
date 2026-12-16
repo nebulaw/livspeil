@@ -13,6 +13,10 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 
 ## Crate root
 
+Also re-exported here, not expanded (from another crate, or made by a macro):
+
+- `change::ChangeKind`
+
 ```rust
 /// Exact output-to-content ownership for pending frames.
 #[derive(Clone, Debug)]
@@ -782,25 +786,6 @@ pub enum Change {
         /// Node to remove.
         node: NodeId,
     },
-}
-
-/// Semantic motion categories used to select a configured style.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChangeKind {
-    /// A node appeared.
-    Open,
-    /// A node is leaving.
-    Close,
-    /// A node moved between groups or workspaces.
-    Send,
-    /// A node moved.
-    Move,
-    /// A node changed size.
-    Resize,
-    /// The shown workspace changed.
-    Workspace,
-    /// Appearance changed.
-    Fade,
 }
 
 /// A fact emitted by motion or lifecycle changes.

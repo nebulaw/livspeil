@@ -62,6 +62,7 @@ pub use motion::config::{
     MOTION_FILE, MotionClass, MotionConfig, MotionProfile, PropertyKind, ScopeOverride,
 };
 pub use motion::eval::{MAX_MOTION_SECONDS, Motion, Rest, Sample, spring_step};
+pub use motion::interrupt::{ChangeKind, Interrupt};
 pub use motion::style::{Easing, MotionSpec, SpringSpec, Style};
 pub use theme_file::THEME_FILE;
 pub use tokens::{

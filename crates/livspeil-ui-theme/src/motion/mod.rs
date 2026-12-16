@@ -8,6 +8,10 @@
 //! profile = "snappy"          # snappy | fluid | calm | off
 //! speed = 1.0                 # global multiplier; 0 = instant
 //! reduce_motion = false       # replaces movement with fades
+//! interrupt = "continue"      # continue | finish, for every kind of change
+//!
+//! [changes.workspace]
+//! interrupt = "finish"         # one kind: open close send move resize workspace fade
 //!
 //! # Built-in profiles use bounded timed curves. To opt into an explicit
 //! # spring profile, uncomment and rename the following example:
@@ -23,4 +27,5 @@
 
 pub(crate) mod config;
 pub(crate) mod eval;
+pub(crate) mod interrupt;
 pub(crate) mod style;

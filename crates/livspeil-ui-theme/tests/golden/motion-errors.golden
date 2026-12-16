@@ -1,4 +1,4 @@
-unknown-key: motion.toml:2:1: unknown field `sped`, expected one of `profile`, `speed`, `reduce_motion`, `profiles`, `overrides`
+unknown-key: motion.toml:2:1: unknown field `sped`, expected one of `profile`, `speed`, `reduce_motion`, `interrupt`, `changes`, `profiles`, `overrides`
 wrong-type: motion.toml:1:9: invalid type: string "fast", expected f64
 unknown-profile: motion.toml:2:11: unknown profile `bouncy` (known: calm, fluid, off, snappy)
 negative-speed: motion.toml:1:9: speed must be between 0 and 100, got -1
