@@ -6,7 +6,7 @@
 //! saved original back. A commit therefore costs the size of the batch and the
 //! nodes it touches, never the size of the scene.
 
-use livspeil_ui_theme::{Easing, MotionSpec, Style};
+use livspeil_ui_theme::{Easing, Interrupt, MotionSpec, Style};
 use std::collections::BTreeMap;
 
 use crate::node::{Node, Plan};
@@ -230,7 +230,16 @@ impl Tree {
                 velocity,
                 delay,
                 tag,
+            }
+            | How::Grab {
+                kind,
+                velocity,
+                delay,
+                tag,
             } => {
+                // D106: the kind of the new change decides, a grab always continues.
+                let finish_old = !matches!(how, How::Grab { .. })
+                    && self.motion.resolve_interrupt(kind) == Interrupt::Finish;
                 if delay > MAX_DELAY || velocity.is_some_and(|v| v.0.iter().any(|c| !c.is_finite()))
                 {
                     return Err(ApplyError::InvalidMotion);
@@ -251,7 +260,7 @@ impl Tree {
                     velocity: velocity.map(|v| v.0.map(|c| c.clamp(-MAX_COORD, MAX_COORD))),
                     delay,
                     tag,
-                    finish_old: kind == crate::ChangeKind::Workspace,
+                    finish_old,
                 };
                 self.edit(txn, node, |n| {
                     n.retarget(node, prop, plan, now, &mut events);

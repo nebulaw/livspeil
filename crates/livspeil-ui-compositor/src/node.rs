@@ -51,7 +51,7 @@ pub(crate) struct Plan {
     pub(crate) velocity: Option<[f32; 4]>,
     pub(crate) delay: Duration,
     pub(crate) tag: Tag,
-    /// A workspace switch finishes the property's old motion first.
+    /// The resolved `interrupt` (D106): land the property's old motion first.
     pub(crate) finish_old: bool,
 }
 
@@ -102,8 +102,8 @@ impl Node {
 
     /// Start moving the seen value toward `prop`. The new motion begins at the
     /// seen value; its velocity is the running one unless the caller supplied
-    /// one (a gesture release, possibly exactly zero), which replaces it. A
-    /// workspace switch lands the old motion at its target first, which is an
+    /// one (a gesture release, possibly exactly zero), which replaces it. With
+    /// `interrupt = finish` the new motion lands the old one at its target first, which is an
     /// arrival (`Finished`), and starts from the caller's velocity only.
     pub(crate) fn retarget(
         &mut self,

@@ -832,6 +832,17 @@ pub enum How {
         /// Correlates the resulting event with a caller operation.
         tag: Tag,
     },
+    /// Like [`How::Animate`], for a motion a finger or pointer takes over (D106): it always continues from what is seen, whatever `interrupt` says for `kind`, and `velocity: None` keeps the running velocity.
+    Grab {
+        /// The semantic reason for choosing a motion profile.
+        kind: ChangeKind,
+        /// As in [`How::Animate`].
+        velocity: Option<Velocity>,
+        /// Delay before the property begins moving.
+        delay: Duration,
+        /// Correlates the resulting event with a caller operation.
+        tag: Tag,
+    },
 }
 
 /// Flags owned by the compositor core.
