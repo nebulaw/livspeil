@@ -6,7 +6,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use livspeil_ui_theme::MotionClass;
+pub use livspeil_ui_theme::ChangeKind;
 
 use crate::{Content, ContentId, NodeId, Prop, PropKind, Tag, Velocity};
 
@@ -29,35 +29,6 @@ pub enum How {
         /// Correlates the resulting event with a caller operation.
         tag: Tag,
     },
-}
-
-/// Semantic motion categories used to select a configured style.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChangeKind {
-    /// A node appeared.
-    Open,
-    /// A node is leaving.
-    Close,
-    /// A node moved between groups or workspaces.
-    Send,
-    /// A node moved.
-    Move,
-    /// A node changed size.
-    Resize,
-    /// The shown workspace changed.
-    Workspace,
-    /// Appearance changed.
-    Fade,
-}
-
-impl ChangeKind {
-    pub(crate) fn class(self) -> MotionClass {
-        match self {
-            Self::Open | Self::Close | Self::Fade => MotionClass::Micro,
-            Self::Send | Self::Move | Self::Resize => MotionClass::Standard,
-            Self::Workspace => MotionClass::Large,
-        }
-    }
 }
 
 /// A batch operation on the scene.
