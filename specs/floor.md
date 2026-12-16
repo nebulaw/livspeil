@@ -739,6 +739,14 @@ for the seat's pause. The pause clears the suspicion and skips the cursor
 plane clear (it cannot succeed without the master); a seat still active
 when the grace ends fails closed as `drm`. Other errors (`EINVAL`,
 `ENODEV`) are unchanged. Ctrl+Alt+F-key switching is the common trigger.
+Smithay runs a TEST_ONLY commit first and folds its errno into `TestFailed`,
+so a modeset that loses the master shows up as `TestFailed`: on a modeset
+that error also starts the grace, but the frame is still refused as before
+(a direct-scanout refusal stays a `Refused`); a genuine refusal costs only a
+grace that the pause clears or that fails closed. A suspicion still pending
+when the seat reads inactive is stale and is dropped at the next check, so
+it cannot keep the loop awake. A `reset_state` failure on the way back sends
+no `Resumed`, so Live can see `Paused` twice.
 
 ### Not done
 
