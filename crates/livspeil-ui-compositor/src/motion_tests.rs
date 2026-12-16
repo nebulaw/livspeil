@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use livspeil_ui_layout::Rect;
 use livspeil_ui_theme::{
-    Motion, MotionClass, MotionConfig, MotionProfile, MotionSpec, PropertyKind, SpringSpec, Style,
+    Interrupt, Motion, MotionClass, MotionConfig, MotionProfile, MotionSpec, PropertyKind,
+    SpringSpec, Style,
 };
 
 use super::*;
@@ -368,4 +369,210 @@ fn nothing_moves_during_a_delay_so_there_is_no_velocity() {
     .unwrap();
     tree.tick(STEP * 5).unwrap();
     assert!(tree.velocity(NodeId(1), PropKind::Frame).unwrap().0[0] > 0.0);
+}
+
+// ---- interrupt (D106) -------------------------------------------------
+
+fn change_of(kind: ChangeKind, x: f32, tag: u64, grab: bool) -> Change {
+    let (velocity, delay, tag) = (None, Duration::ZERO, Tag(tag));
+    Change::Set {
+        node: NodeId(1),
+        prop: Prop::Frame(Rect::new(x, 0.0, 100.0, 100.0)),
+        how: if grab {
+            How::Grab {
+                kind,
+                velocity,
+                delay,
+                tag,
+            }
+        } else {
+            How::Animate {
+                kind,
+                velocity,
+                delay,
+                tag,
+            }
+        },
+    }
+}
+
+fn configured(toml: &str) -> MotionConfig {
+    MotionConfig::parse(toml).unwrap()
+}
+
+/// A node moving to x = 300 under `config`; the second change toward -100
+/// is applied by the caller. Returns the tree, what was seen and the speed.
+fn running(config: MotionConfig, kind: ChangeKind) -> (Tree, f32, f32) {
+    let mut tree = tree_at_rest(config);
+    tree.apply([change_of(kind, 300.0, 1, false)]).unwrap();
+    tree.tick(STEP * 4).unwrap();
+    let speed = tree.velocity(NodeId(1), PropKind::Frame).unwrap().0[0];
+    let seen = seen_x(&tree);
+    assert!(seen > 0.0 && seen < 300.0 && speed > 0.0);
+    tree.take_events();
+    (tree, seen, speed)
+}
+
+fn assert_continued(tree: &mut Tree, seen: f32, speed: f32, why: &str) {
+    assert_eq!(seen_x(tree), seen, "{why}: starts from what is seen");
+    let v = tree.velocity(NodeId(1), PropKind::Frame).unwrap().0[0];
+    assert_eq!(v, speed, "{why}: keeps its speed");
+    assert_eq!(
+        tree.take_events().events,
+        [Event::Cancelled {
+            node: NodeId(1),
+            prop: PropKind::Frame,
+            tag: Tag(1)
+        }],
+        "{why}"
+    );
+}
+
+fn assert_finished(tree: &mut Tree, why: &str) {
+    assert_eq!(seen_x(tree), 300.0, "{why}: the old motion landed");
+    assert_eq!(
+        tree.velocity(NodeId(1), PropKind::Frame).unwrap().0,
+        [0.0; 4],
+        "{why}"
+    );
+    assert_eq!(
+        tree.take_events().events,
+        [Event::Finished {
+            node: NodeId(1),
+            prop: PropKind::Frame,
+            tag: Tag(1)
+        }],
+        "{why}"
+    );
+}
+
+#[test]
+fn every_kind_obeys_every_setting_and_the_builtin() {
+    for kind in ChangeKind::ALL {
+        let name = kind.name();
+        let builtin = kind.builtin_interrupt() == Interrupt::Finish;
+        let cases = [
+            ("builtin", MotionConfig::default(), builtin),
+            ("all=finish", configured("interrupt = \"finish\""), true),
+            (
+                "all=continue",
+                configured("interrupt = \"continue\""),
+                false,
+            ),
+            (
+                "kind=finish",
+                configured(&format!("[changes.{name}]\ninterrupt = \"finish\"")),
+                true,
+            ),
+            (
+                "kind=continue",
+                configured(&format!("[changes.{name}]\ninterrupt = \"continue\"")),
+                false,
+            ),
+        ];
+        for (label, config, finish) in cases {
+            let why = format!("{name} {label}");
+            let (mut tree, seen, speed) = running(config, kind);
+            tree.apply([change_of(kind, -100.0, 2, false)]).unwrap();
+            if finish {
+                assert_finished(&mut tree, &why);
+            } else {
+                assert_continued(&mut tree, seen, speed, &why);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_kind_of_the_new_change_decides() {
+    // Running as a move; the new change is a workspace switch: it finishes.
+    let (mut tree, ..) = running(MotionConfig::default(), ChangeKind::Move);
+    tree.apply([change_of(ChangeKind::Workspace, -100.0, 2, false)])
+        .unwrap();
+    assert_finished(&mut tree, "move then workspace");
+    // Running as a workspace switch; the new change is a move: it continues.
+    let (mut tree, seen, speed) = running(MotionConfig::default(), ChangeKind::Workspace);
+    tree.apply([change_of(ChangeKind::Move, -100.0, 2, false)])
+        .unwrap();
+    assert_continued(&mut tree, seen, speed, "workspace then move");
+}
+
+#[test]
+fn a_grab_always_continues_even_where_the_rule_finishes() {
+    for config in [
+        MotionConfig::default(),
+        configured("interrupt = \"finish\""),
+        configured("[changes.workspace]\ninterrupt = \"finish\""),
+    ] {
+        let (mut tree, seen, speed) = running(config, ChangeKind::Workspace);
+        tree.apply([change_of(ChangeKind::Workspace, -100.0, 2, true)])
+            .unwrap();
+        assert_continued(&mut tree, seen, speed, "grab");
+    }
+}
+
+#[test]
+fn a_grab_with_a_release_velocity_replaces_the_running_one() {
+    let (mut tree, seen, _) = running(MotionConfig::default(), ChangeKind::Workspace);
+    tree.apply([Change::Set {
+        node: NodeId(1),
+        prop: Prop::Frame(Rect::new(-100.0, 0.0, 100.0, 100.0)),
+        how: How::Grab {
+            kind: ChangeKind::Workspace,
+            velocity: Some(Velocity([-700.0, 0.0, 0.0, 0.0])),
+            delay: Duration::ZERO,
+            tag: Tag(2),
+        },
+    }])
+    .unwrap();
+    assert_eq!(seen_x(&tree), seen, "not landed first");
+    assert_eq!(
+        tree.velocity(NodeId(1), PropKind::Frame).unwrap().0[0],
+        -700.0
+    );
+}
+
+#[test]
+fn a_person_setting_for_one_kind_beats_their_setting_for_all() {
+    let config = configured("interrupt = \"finish\"\n[changes.move]\ninterrupt = \"continue\"");
+    let (mut tree, seen, speed) = running(config.clone(), ChangeKind::Move);
+    tree.apply([change_of(ChangeKind::Move, -100.0, 2, false)])
+        .unwrap();
+    assert_continued(&mut tree, seen, speed, "kind beats all");
+    let (mut tree, ..) = running(config, ChangeKind::Resize);
+    tree.apply([change_of(ChangeKind::Resize, -100.0, 2, false)])
+        .unwrap();
+    assert_finished(&mut tree, "all beats the built-in for another kind");
+    // Their setting for all also beats the built-in finish of a workspace.
+    let (mut tree, seen, speed) = running(
+        configured("interrupt = \"continue\""),
+        ChangeKind::Workspace,
+    );
+    tree.apply([change_of(ChangeKind::Workspace, -100.0, 2, false)])
+        .unwrap();
+    assert_continued(&mut tree, seen, speed, "all beats the built-in kind");
+}
+
+#[test]
+fn an_inert_node_never_jumps_whatever_the_setting() {
+    let (mut tree, seen, speed) = running(configured("interrupt = \"finish\""), ChangeKind::Move);
+    tree.apply([Change::Flags {
+        node: NodeId(1),
+        flags: NodeFlags::INERT,
+    }])
+    .unwrap();
+    tree.take_events();
+    tree.apply([change_of(ChangeKind::Move, -100.0, 2, false)])
+        .unwrap();
+    assert_continued(&mut tree, seen, speed, "inert");
+}
+
+#[test]
+fn a_new_config_changes_the_rule_for_later_changes() {
+    let (mut tree, ..) = running(MotionConfig::default(), ChangeKind::Workspace);
+    tree.set_motion(configured("[changes.workspace]\ninterrupt = \"continue\""));
+    let seen = seen_x(&tree);
+    tree.apply([change_of(ChangeKind::Workspace, -100.0, 2, false)])
+        .unwrap();
+    assert_eq!(seen_x(&tree), seen);
 }
