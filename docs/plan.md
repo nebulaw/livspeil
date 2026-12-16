@@ -444,6 +444,17 @@ content-only presentation, the bounded output boundary) is built and
 integrated in the session host. None of stage 2, A43, A45 or A49 has been
 on the seat, and a cold review of December 17 found what is below.
 
+**Current goal (owner, 2026-12-17): finish the cleaning, fixes and refactors
+of the cold review (board A52 to A61), then go on with this Order.** Each
+track is built by an agent, read cold by another, and merged by a third.
+Waves, so that tracks do not edit the same files: (1) A61 (the session
+ended on the trace comparison), A52 and A53 (the scene), A59 (commands and
+fonts); (2) A54 and A55 (the output boundary, ledger and trace), then A58's
+`interrupt` (S3); (3) A56 and A60 (presentation feedback, stale screen);
+(4) A57 (splitting the session host, pure moves); (5) windows and
+workspaces on the scene (S5, S6), which retires Live's spring adapter. The
+seat checks run again after waves 1 and 3.
+
 Now, in this order (2026-12-17):
 1. The seat checks of F2 (board, "Seat checks waiting"): the presenter
    replaced the whole frame path.
