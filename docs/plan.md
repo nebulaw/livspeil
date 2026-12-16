@@ -233,10 +233,10 @@ refresh and an overlay that never disturbs their frames.
   compositor's retained scene runs it (D104). Check: an animation with the
   shell's thread stalled has a frame at every refresh.
 - Today: Open; the first area. Slices 1 and 2 built; A40 and A38 done and
-  seat-verified. Open: A48, V05, and the
+  seat-verified. Open: V05, and the
   ownership and timing rows R02, R03, R05, R06, R08, R09, R11, T02 and T03 on the
   board. Not
-  served yet: `wp_presentation`, `commit-timing-v1`, tearing control
+  served yet: `commit-timing-v1` (`wp_presentation` is built and unadvertised until accepted, A56), tearing control
   (A41), Live's GPU fence exported into release points; `fifo-v1` is answered when Live takes a frame, not when it is
   shown.
 - The architecture review (step 2): proposed 2026-12-12 in `specs/floor.md`,
@@ -437,32 +437,27 @@ are written when it starts, the same way as the Foundation's.
 
 ### Order
 
-Now, in this order (owner, 2026-12-15):
+Done: A39 (D100) and A48 (D105, December 14); the desktop architecture is
+approved (D97, D104); A43, A45 and A49 are merged; stage 1's scene (S2) is
+built headless, and stage 2 (presenter, content ledger, frame trace,
+content-only presentation, the bounded output boundary) is built and
+integrated in the session host. None of stage 2, A43, A45 or A49 has been
+on the seat, and a cold review of December 17 found what is below.
 
-1. A39 slice 2 (F9.1): the configuration reference page and its test.
-   Done, seat-verified (December 14).
-2. A48 (P0): Spotify and feh fullscreen showing other apps' content.
-   Done, seat-verified (December 14, D105): composed unless a game or a
-   video, as Hyprland does; the driver-side cause is A50.
-   Finding 9 of F2 stays with slice 3.
-3. The owner's review of the desktop architecture (below). Its stages
-   replace the F2 slice 3 to 6 and F7.5 items here once approved; slice 3
-   waits for it.
-
-The F7.5 architecture review is complete (A51/D97). Stage 1/S2's headless
-retained scene and atomic `Change` boundary are implemented in
-`livspeil-ui-compositor`; the focused tests, API check and strict clippy pass.
-It is intentionally not wired into Live or the Floor yet, and has no seat
-claim. A49 (motion, D103) is implemented and merged; its headless evidence is
-recorded on the board and it has not been verified in a live window or on the
-physical seat.
-
-Next: review the S2 API against the frame-path contract, then complete the
-output-thread separation after the retained-scene, presenter, content-ledger
-and frame-trace slices (F2.1 to F2.5) are accepted. In parallel, continue A47,
-A44 and A46 only where their
-evidence does not require the scene rewrite; priority under load (F5.1) and
-the open rows of F6, F5, F7 and F1 follow the frame-path review.
+Now, in this order (2026-12-17):
+1. The seat checks of F2 (board, "Seat checks waiting"): the presenter
+   replaced the whole frame path.
+2. The cold review's blockers, before what builds on them: A52 (the scene's
+   velocity bugs) before the scene is wired into Live; A54 to A56 (the
+   output boundary, ledger and trace, presentation feedback) before the
+   output thread moves or `wp_presentation` is advertised; A57 (splitting
+   the session host) with F7.5.
+3. A58: `interrupt` (D106) and the windows and workspaces on the scene
+   (S3, S5, S6), which also retire Live's spring adapter.
+4. Then the output thread (stage 3: F2.6, F5.1), transactions (stage 4:
+   F6.3) and the core and shell as processes (stage 5: F7.5).
+In parallel, only where they do not need the scene: A47, A44, A46, A59, A60
+and V05.
 
 After: app identity (F1.6, D102), then portals and appearance (F1.4);
 F10.1 (R20).
@@ -476,7 +471,7 @@ The phases of earlier roadmaps, for old references: P0 is L4 (done), P1 is
 L1, P2 is L3, P3 is the Foundation with L2, P4 is L5, L6 and the tiers, P5
 is The Room, the ISO, the installer and the store.
 
-## Desktop architecture (proposed 2026-12-14, for the owner's review)
+## Desktop architecture (approved 2026-12-14, D97 and D104; stages 1 and 2 built)
 
 The whole desktop as it should be built (D97, D104; F2's invariants in
 [`specs/floor.md`](../specs/floor.md), part 6). Desktop only: the system
@@ -626,8 +621,7 @@ latest-snapshot mailbox, explicit output epochs/sequences, non-blocking
 locking, and exact submit/shown/kept acknowledgements. The current session
 host uses the controller at the existing output boundary without changing
 route or rendering behavior; composition, pointer movement and GPU resources
-remain on the host thread because `Pictures`/`Store` are not `Send`. Forty-five
-compositor tests cover the tree, presenter, output boundary, ledger and trace.
+remain on the host thread because `Pictures`/`Store` are not `Send`. Compositor tests cover the tree, presenter, output boundary, ledger and trace.
 The
 session host now delegates exact composed/direct target ownership and frame
 lifecycle identity to a thin Floor-facing adapter. The adapter carries one

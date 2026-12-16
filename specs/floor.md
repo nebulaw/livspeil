@@ -1107,3 +1107,11 @@ the 60 Hz screen).
 **Deleted.** `ToFloor::Repainted`; callbacks answered by frame returns;
 `Pacing` and `Refresh` as separate rules; composing because a frame had no
 buffer; the loop's own scanout logic; `show_pending` as the test stand-in.
+
+**Review of 2026-12-17 (board A54 to A56).** Invariant 1 is the target, not
+yet the code: callbacks and FIFO barriers have three triggers today (the
+refresh message at the vblank, `refresh_now` after a draw that flipped
+nothing, the Floor's once-a-second answer for mapped windows no refresh
+showed). `refresh_now` can discard the feedback of a frame in flight, and a
+generation overwritten before Live draws it is never reported discarded;
+both are latent while `wp_presentation` stays unadvertised.
