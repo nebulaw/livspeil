@@ -14,9 +14,13 @@
 //! Every plan carries an output epoch and sequence. Epoch changes invalidate
 //! all pending work and acknowledgements, so a pause, screen replacement or
 //! worker restart cannot apply an old response to a newer output. All methods
-//! use `try_lock`; the UI/input path never waits for the output boundary.
+//! The UI side (planning and queries) uses `try_lock` and never waits for
+//! the output boundary. Events from the output (a submission, a terminal
+//! answer, a reset, shutdown) take a blocking lock: the lock is held only for
+//! policy bookkeeping, never across a call out, and losing such an event
+//! would leave a frame in flight until its watchdog deadline.
 
-use std::sync::{Mutex, TryLockError};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 
 use super::{
@@ -91,6 +95,8 @@ pub enum Terminal {
     Shown,
     /// The output refused the frame (a direct-scanout candidate it could not use).
     Refused,
+    /// The output let go of the frame's target without showing it.
+    Released,
 }
 
 /// What a terminal event did to the controller.
@@ -165,7 +171,24 @@ struct State {
     next_sequence: u64,
     pending: Option<Request>,
     last_plan: Option<OutputPlan>,
+    ignored_events: u64,
+    refused: u64,
+    released: u64,
     closed: bool,
+}
+
+/// Bounded counters of the output boundary, for logs and the Debug mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutputStats {
+    /// Frames in flight that outlived their deadline and were given up.
+    pub watchdog_expirations: u64,
+    /// Shown or refused answers that matched no frame in flight (late,
+    /// duplicate or from before a reset).
+    pub ignored_events: u64,
+    /// Frames the output refused.
+    pub refused: u64,
+    /// Frames the output released without showing.
+    pub released: u64,
 }
 
 /// A `Send + Sync`, non-blocking owner of output policy and its mailbox.
@@ -189,6 +212,9 @@ impl OutputController {
                 next_sequence: 0,
                 pending: None,
                 last_plan: None,
+                ignored_events: 0,
+                refused: 0,
+                released: 0,
                 closed: false,
             }),
         })
@@ -204,6 +230,9 @@ impl OutputController {
                 next_sequence: 0,
                 pending: None,
                 last_plan: None,
+                ignored_events: 0,
+                refused: 0,
+                released: 0,
                 closed: false,
             }),
         }
@@ -216,13 +245,13 @@ impl OutputController {
 
     /// Change refresh policy without exposing presenter ownership.
     pub fn set_refresh_mode(&self, mode: super::RefreshMode) -> Result<(), OutputError> {
-        self.lock()?.presenter.set_refresh_mode(mode);
+        self.lock_wait()?.presenter.set_refresh_mode(mode);
         Ok(())
     }
 
     /// Follow the active output's interval for no-op refresh rests.
     pub fn set_refresh_interval(&self, interval: Duration) -> Result<(), OutputError> {
-        self.lock()?.presenter.set_refresh_interval(interval)?;
+        self.lock_wait()?.presenter.set_refresh_interval(interval)?;
         Ok(())
     }
 
@@ -291,7 +320,7 @@ impl OutputController {
 
     /// Apply an event to the exact plan, rejecting stale output responses.
     pub fn acknowledge(&self, plan: OutputPlan, event: OutputEvent) -> Result<(), OutputError> {
-        let mut state = self.lock()?;
+        let mut state = self.lock_wait()?;
         Self::ensure_open(&state)?;
         Self::ensure_epoch(&state, plan.epoch)?;
         match event {
@@ -316,7 +345,7 @@ impl OutputController {
 
     /// Acknowledge the latest plan as submitted on `target`.
     pub fn submitted(&self, target: OutputTarget) -> Result<(), OutputError> {
-        let plan = self.lock()?.last_plan.ok_or(OutputError::NoPlan)?;
+        let plan = self.lock_wait()?.last_plan.ok_or(OutputError::NoPlan)?;
         self.acknowledge(plan, OutputEvent::Submitted { target })
     }
 
@@ -324,25 +353,49 @@ impl OutputController {
     /// in flight is affected: an event for an earlier frame (after a reset
     /// that left it queued in the output) is ignored, so it cannot
     /// acknowledge the frame submitted since.
-    pub fn settle(&self, target: OutputTarget, _how: Terminal) -> Result<Settled, OutputError> {
-        let mut state = self.lock()?;
+    ///
+    /// Every terminal answer ends the flight the same way; `how` is kept
+    /// only in the counters, so refusals and losses stay visible.
+    pub fn settle(&self, target: OutputTarget, how: Terminal) -> Result<Settled, OutputError> {
+        let mut state = self.lock_wait()?;
         Self::ensure_open(&state)?;
-        Ok(if state.presenter.settle(target) {
-            Settled::Applied
+        if state.presenter.settle(target) {
+            match how {
+                Terminal::Shown => {}
+                Terminal::Refused => state.refused = state.refused.saturating_add(1),
+                Terminal::Released => state.released = state.released.saturating_add(1),
+            }
+            Ok(Settled::Applied)
         } else {
-            Settled::NotInFlight
+            // A buffer's ordinary `Free` after its `Shown` is a `Released`
+            // that matches nothing; that is not an anomaly worth counting.
+            if how != Terminal::Released {
+                state.ignored_events = state.ignored_events.saturating_add(1);
+            }
+            Ok(Settled::NotInFlight)
+        }
+    }
+
+    /// The output boundary's counters.
+    pub fn stats(&self) -> Result<OutputStats, OutputError> {
+        let state = self.lock()?;
+        Ok(OutputStats {
+            watchdog_expirations: state.presenter.watchdog_expirations(),
+            ignored_events: state.ignored_events,
+            refused: state.refused,
+            released: state.released,
         })
     }
 
     /// Keep the latest plan without submitting a frame.
     pub fn kept(&self, now: Duration) -> Result<(), OutputError> {
-        let plan = self.lock()?.last_plan.ok_or(OutputError::NoPlan)?;
+        let plan = self.lock_wait()?.last_plan.ok_or(OutputError::NoPlan)?;
         self.acknowledge(plan, OutputEvent::Kept { now })
     }
 
     /// Start a fresh output lifetime and invalidate all old work.
     pub fn reset(&self) -> Result<OutputEpoch, OutputError> {
-        let mut state = self.lock()?;
+        let mut state = self.lock_wait()?;
         Self::ensure_open(&state)?;
         state.epoch = OutputEpoch(
             state
@@ -359,7 +412,7 @@ impl OutputController {
 
     /// Stop accepting work and discard all pending or in-flight policy state.
     pub fn shutdown(&self) -> Result<(), OutputError> {
-        let mut state = self.lock()?;
+        let mut state = self.lock_wait()?;
         state.closed = true;
         state.pending = None;
         state.last_plan = None;
@@ -381,12 +434,19 @@ impl OutputController {
         Ok(self.lock()?.presenter.variable_refresh())
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, State>, OutputError> {
+    /// The UI side's lock: never waits; `Busy` when the output holds it.
+    fn lock(&self) -> Result<MutexGuard<'_, State>, OutputError> {
         match self.state.try_lock() {
             Ok(guard) => Ok(guard),
             Err(TryLockError::WouldBlock) => Err(OutputError::Busy),
             Err(TryLockError::Poisoned(_)) => Err(OutputError::Poisoned),
         }
+    }
+
+    /// The output side's lock: waits for the other owner, which holds it for
+    /// bookkeeping only.
+    fn lock_wait(&self) -> Result<MutexGuard<'_, State>, OutputError> {
+        self.state.lock().map_err(|_| OutputError::Poisoned)
     }
 
     fn ensure_open(state: &State) -> Result<(), OutputError> {
@@ -526,6 +586,69 @@ mod tests {
             Ok(Settled::NotInFlight)
         );
         assert!(!output.in_flight().unwrap());
+    }
+
+    #[test]
+    fn output_events_wait_for_the_lock_and_are_not_lost() {
+        use std::sync::Arc;
+        let output = Arc::new(OutputController::standard());
+        let plan = output.decide(input(1)).unwrap();
+        output
+            .acknowledge(plan, OutputEvent::Submitted { target: BUFFER })
+            .unwrap();
+        let guard = output.state.lock().unwrap();
+        // The UI side never waits.
+        assert_eq!(output.decide(input(2)), Err(OutputError::Busy));
+        assert_eq!(output.in_flight(), Err(OutputError::Busy));
+        let worker = {
+            let output = Arc::clone(&output);
+            std::thread::spawn(move || output.settle(BUFFER, Terminal::Released))
+        };
+        std::thread::sleep(Duration::from_millis(30));
+        drop(guard);
+        assert_eq!(worker.join().unwrap(), Ok(Settled::Applied));
+        assert!(!output.in_flight().unwrap());
+    }
+
+    #[test]
+    fn a_lost_answer_is_given_up_at_the_deadline_and_counted() {
+        let output = OutputController::standard();
+        let plan = output.decide(input(1)).unwrap();
+        output
+            .acknowledge(plan, OutputEvent::Submitted { target: BUFFER })
+            .unwrap();
+        let waiting = output.decide(input(100)).unwrap();
+        let PresentDecision::Wait {
+            reason: crate::WaitReason::InFlight,
+            retry_at: Some(deadline),
+            ..
+        } = waiting.decision
+        else {
+            panic!("expected a bounded in-flight wait, got {waiting:?}");
+        };
+        let at = u64::try_from(deadline.as_millis()).unwrap();
+        let planned = output.decide(input(at)).unwrap();
+        assert_eq!(planned.decision.route(), Some(Route::Composed));
+        assert_eq!(output.stats().unwrap().watchdog_expirations, 1);
+        // The answer that finally arrives matches nothing.
+        assert_eq!(
+            output.settle(BUFFER, Terminal::Shown),
+            Ok(Settled::NotInFlight)
+        );
+        assert_eq!(output.stats().unwrap().ignored_events, 1);
+    }
+
+    #[test]
+    fn a_refused_or_released_target_ends_its_flight() {
+        for how in [Terminal::Refused, Terminal::Released] {
+            let output = OutputController::standard();
+            let plan = output.decide(input(1)).unwrap();
+            output
+                .acknowledge(plan, OutputEvent::Submitted { target: BUFFER })
+                .unwrap();
+            assert_eq!(output.settle(BUFFER, how), Ok(Settled::Applied));
+            assert!(!output.in_flight().unwrap(), "{how:?}");
+        }
     }
 
     #[test]

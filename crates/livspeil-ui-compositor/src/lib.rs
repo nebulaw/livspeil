@@ -43,8 +43,8 @@ pub use ledger::{
     SubmissionId, SubmitResult,
 };
 pub use output::{
-    OutputController, OutputEpoch, OutputError, OutputEvent, OutputPlan, OutputSubmit, Settled,
-    Terminal,
+    OutputController, OutputEpoch, OutputError, OutputEvent, OutputPlan, OutputStats, OutputSubmit,
+    Settled, Terminal,
 };
 pub use presentation::{
     ContentKind, Covering, PresentDecision, Presenter, PresenterConfig, PresenterError,

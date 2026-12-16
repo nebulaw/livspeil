@@ -1767,6 +1767,18 @@ impl Drop for State {
                 "presentation errors absorbed this session"
             );
         }
+        if let Ok(stats) = self.presenter.stats()
+            && (stats.watchdog_expirations > 0 || stats.ignored_events > 0 || stats.refused > 0)
+        {
+            tracing::warn!(
+                session_id = self.session_id,
+                watchdog_expirations = stats.watchdog_expirations,
+                ignored_events = stats.ignored_events,
+                refused = stats.refused,
+                released = stats.released,
+                "output boundary counters"
+            );
+        }
         self.vblank.log(self.session_id);
         let terminal_time = self.pending_presentations.terminal_time();
         match self.pending_presentations.clear(terminal_time) {
@@ -2046,10 +2058,7 @@ impl State {
             FromSession::Stopped(reason) => return Err(format!("session stopped: {reason}")),
             FromSession::Paused => self.paused(app, now, &live)?,
             message => {
-                settled = self
-                    .screen_message(&message, app, now, &live)?
-                    .map(|frame| (frame, Terminal::Refused))
-                    .or(settled);
+                settled = self.screen_message(&message, app, now, &live)?.or(settled);
             }
         }
         Ok(settled)
@@ -2292,10 +2301,10 @@ impl State {
         app: &mut App,
         now: Duration,
         live: &Model<Live>,
-    ) -> Result<Option<Frame>, String> {
+    ) -> Result<Option<(Frame, Terminal)>, String> {
         self.input.event(message, now);
         let current_screen = self.screen.as_ref().map(SessionScreen::serial);
-        let mut refused = None;
+        let mut settled = None;
         match message {
             FromSession::Free { screen, frame }
                 if screen_event_is_current(current_screen, *screen) =>
@@ -2314,6 +2323,9 @@ impl State {
                         self.degrade_presentations("released presentation trace", &error, now)?;
                     }
                 }
+                // Let go of without a `Shown`: its flight, if it is the one
+                // in flight, is over.
+                settled = Some((*frame, Terminal::Released));
             }
             FromSession::Refused { screen, id }
                 if screen_event_is_current(current_screen, *screen) =>
@@ -2335,7 +2347,7 @@ impl State {
                 }
                 // The output refused a frame it was given, so that frame is
                 // no longer in flight, whatever the books knew of it.
-                refused = Some(Frame::Client(*id));
+                settled = Some((Frame::Client(*id), Terminal::Refused));
             }
             FromSession::Resumed => {
                 tracing::info!(session_id = self.session_id, "session host resumed");
@@ -2354,7 +2366,7 @@ impl State {
             self.input_latency
                 .record_until(&mut self.pending_inputs, presented_at);
         }
-        Ok(refused)
+        Ok(settled)
     }
 }
 
