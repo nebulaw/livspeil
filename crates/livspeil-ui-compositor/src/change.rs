@@ -94,7 +94,8 @@ pub enum Change {
         /// Whether the subtree is frozen.
         frozen: bool,
     },
-    /// Replace the node's compositor flags.
+    /// Replace the node's caller-owned flags (inert). The frozen and
+    /// departing bits belong to `Freeze` and `Retire` and are rejected here.
     Flags {
         /// Node to update.
         node: NodeId,
@@ -190,8 +191,18 @@ pub enum ApplyError {
     },
     /// Motion contains invalid delay or velocity.
     InvalidMotion,
-    /// Too many nodes are currently leaving.
+    /// Too many nodes are currently leaving (the whole subtree counts).
     TooManyDeparting,
+    /// The tree is at [`crate::MAX_NODES`].
+    TooManyNodes,
+    /// The id is not above every id ever created. Ids only grow, so a removed
+    /// id is never reused (see [`crate::Tree::next_id`]).
+    ReusedNode(NodeId),
+    /// The node, or the parent it would join, is leaving and cannot change
+    /// parent or gain children.
+    Departing(NodeId),
+    /// The flags request sets a bit the scene owns (frozen, departing).
+    ReservedFlags(NodeId),
 }
 
 impl fmt::Display for ApplyError {

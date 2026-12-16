@@ -121,35 +121,15 @@ impl Prop {
         }
     }
 
+    /// Validate a caller value: non-finite input is rejected, finite input
+    /// is clamped by the one bounds rule, [`clamp_values`].
     pub(crate) fn sanitize(self) -> Result<Self, ApplyError> {
+        let kind = self.kind();
         let values = self.values();
         if values.iter().any(|v| !v.is_finite()) {
-            return Err(ApplyError::NonFiniteProperty(self.kind()));
+            return Err(ApplyError::NonFiniteProperty(kind));
         }
-        let clamp_coord = |v: f32| v.clamp(-MAX_COORD, MAX_COORD);
-        let out = match self {
-            Self::Frame(r) => Self::Frame(Rect::new(
-                clamp_coord(r.x),
-                clamp_coord(r.y),
-                r.width.clamp(0.0, MAX_COORD),
-                r.height.clamp(0.0, MAX_COORD),
-            )),
-            Self::Translate(v) => Self::Translate(Vec2::new(clamp_coord(v.x), clamp_coord(v.y))),
-            Self::Scale(v) => Self::Scale(Vec2::new(
-                v.x.clamp(0.0, MAX_SCALE),
-                v.y.clamp(0.0, MAX_SCALE),
-            )),
-            Self::Opacity(v) => Self::Opacity(v.clamp(0.0, 1.0)),
-            Self::Dim(v) => Self::Dim(v.clamp(0.0, 1.0)),
-            Self::Radius(v) => Self::Radius(v.clamp(0.0, MAX_RADIUS)),
-            Self::Clip(r) => Self::Clip(Rect::new(
-                clamp_coord(r.x),
-                clamp_coord(r.y),
-                r.width.clamp(0.0, MAX_COORD),
-                r.height.clamp(0.0, MAX_COORD),
-            )),
-        };
-        Ok(out)
+        Ok(Self::from_values(kind, clamp_values(kind, values)))
     }
 }
 
@@ -202,39 +182,33 @@ impl Default for Properties {
     }
 }
 
-pub(crate) fn clamp_values(kind: PropKind, mut values: [f32; 4]) -> [f32; 4] {
-    let sanitize = |v: f32, max: f32| {
-        if v.is_finite() {
-            v.clamp(-max, max)
-        } else {
-            0.0
-        }
-    };
+/// The bounds of each component of a property, and the value a component
+/// takes when it is not a number. Components a property does not use are zero.
+fn bounds(kind: PropKind) -> [(f32, f32, f32); 4] {
+    const NONE: (f32, f32, f32) = (0.0, 0.0, 0.0);
+    let coord = (-MAX_COORD, MAX_COORD, 0.0);
+    let size = (0.0, MAX_COORD, 0.0);
+    let scale = (0.0, MAX_SCALE, 1.0);
     match kind {
-        PropKind::Frame | PropKind::Clip => {
-            values[0] = sanitize(values[0], MAX_COORD);
-            values[1] = sanitize(values[1], MAX_COORD);
-            values[2] = if values[2].is_finite() {
-                values[2].clamp(0.0, MAX_COORD)
-            } else {
-                0.0
-            };
-            values[3] = if values[3].is_finite() {
-                values[3].clamp(0.0, MAX_COORD)
-            } else {
-                0.0
-            };
-        }
-        PropKind::Translate => {
-            values[0] = sanitize(values[0], MAX_COORD);
-            values[1] = sanitize(values[1], MAX_COORD);
-        }
-        PropKind::Scale => {
-            values[0] = values[0].clamp(0.0, MAX_SCALE);
-            values[1] = values[1].clamp(0.0, MAX_SCALE);
-        }
-        PropKind::Opacity | PropKind::Dim => values[0] = values[0].clamp(0.0, 1.0),
-        PropKind::Radius => values[0] = values[0].clamp(0.0, MAX_RADIUS),
+        PropKind::Frame | PropKind::Clip => [coord, coord, size, size],
+        PropKind::Translate => [coord, coord, NONE, NONE],
+        PropKind::Scale => [scale, scale, NONE, NONE],
+        PropKind::Opacity | PropKind::Dim => [(0.0, 1.0, 0.0), NONE, NONE, NONE],
+        PropKind::Radius => [(0.0, MAX_RADIUS, 0.0), NONE, NONE, NONE],
     }
-    values
+}
+
+/// The one rule that keeps property values inside their bounds, used for
+/// caller input and for every sampled frame. A value that is not a number
+/// becomes the component's neutral value instead of propagating.
+pub(crate) fn clamp_values(kind: PropKind, values: [f32; 4]) -> [f32; 4] {
+    let mut out = [0.0; 4];
+    for (i, (lo, hi, neutral)) in bounds(kind).into_iter().enumerate() {
+        out[i] = if values[i].is_finite() {
+            values[i].clamp(lo, hi)
+        } else {
+            neutral
+        };
+    }
+    out
 }
