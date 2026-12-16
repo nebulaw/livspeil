@@ -171,7 +171,9 @@ kind of the new change decides. The first rule that has a value wins: your
 default for the kind (`finish` for `workspace`), the built-in default for
 all (`continue`). A finger or pointer grabbing something in motion always
 continues, whatever is set. A node that takes no input while it leaves never
-jumps.
+jumps. Live Mode does not apply `interrupt` yet: it still finishes a
+workspace switch by its own path until windows and workspaces move onto the
+scene (board A58, S6).
 
 Spring parameters:
 
