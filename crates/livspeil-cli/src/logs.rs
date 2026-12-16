@@ -140,11 +140,44 @@ fn print_file(path: &Path) -> io::Result<()> {
     }
 }
 
+/// The session `logs -f` is following.
+#[derive(Default)]
+struct Followed {
+    current: Option<PathBuf>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Observed {
+    Same,
+    First,
+    Switched,
+}
+
+impl Followed {
+    /// Note what `latest()` returned. None (between sessions) changes
+    /// nothing; a different session after an earlier one is a switch.
+    fn observe(&mut self, next: Option<PathBuf>) -> Observed {
+        let Some(path) = next else {
+            return Observed::Same;
+        };
+        if self.current.as_deref() == Some(path.as_path()) {
+            return Observed::Same;
+        }
+        let first = self.current.is_none();
+        self.current = Some(path);
+        if first {
+            Observed::First
+        } else {
+            Observed::Switched
+        }
+    }
+}
+
 fn follow_latest(dir: &Path) -> io::Result<()> {
     let stdout = io::stdout();
     let mut output = stdout.lock();
     let mut filter = TerminalFilter::new(output.is_terminal());
-    let mut current: Option<PathBuf> = None;
+    let mut session = Followed::default();
     let mut offset = 0_u64;
     loop {
         let next = match livspeil_log::latest(dir) {
@@ -152,18 +185,21 @@ fn follow_latest(dir: &Path) -> io::Result<()> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
-        if next != current {
-            if current.is_some()
-                && let Some(path) = next.as_deref()
-            {
-                output.write_all(&filter.finish())?;
-                writeln!(output, "\n--- new session: {} ---", session_name(path))?;
-                output.flush()?;
+        match session.observe(next) {
+            Observed::Same => {}
+            change @ (Observed::First | Observed::Switched) => {
+                if change == Observed::Switched
+                    && let Some(path) = session.current.as_deref()
+                {
+                    output.write_all(&filter.finish())?;
+                    writeln!(output, "\n--- new session: {} ---", session_name(path))?;
+                    output.flush()?;
+                }
+                filter.reset();
+                offset = 0;
             }
-            filter.reset();
-            current = next;
-            offset = 0;
         }
+        let current = session.current.clone();
         if let Some(path) = current.as_deref() {
             match copy_available(path, &mut offset, &mut output, &mut filter) {
                 Ok(true) => output.flush()?,
@@ -226,4 +262,31 @@ fn copy_available<W: Write>(
         wrote = true;
     }
     Ok(wrote)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Followed, Observed};
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_gap_in_latest_does_not_hide_or_repeat_the_separator() {
+        let (a, b) = (PathBuf::from("a.log"), PathBuf::from("b.log"));
+        let mut f = Followed::default();
+        assert_eq!(f.observe(None), Observed::Same);
+        assert_eq!(f.observe(Some(a.clone())), Observed::First);
+        assert_eq!(f.observe(Some(a.clone())), Observed::Same);
+        assert_eq!(f.observe(None), Observed::Same);
+        assert_eq!(
+            f.observe(Some(a)),
+            Observed::Same,
+            "same session after a gap"
+        );
+        assert_eq!(f.observe(None), Observed::Same);
+        assert_eq!(
+            f.observe(Some(b)),
+            Observed::Switched,
+            "new session after a gap"
+        );
+    }
 }

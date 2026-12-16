@@ -7,7 +7,11 @@
 //! (OSC title or clipboard writes, CSI). Text is decoded as UTF-8 (lossily),
 //! and every control character except newline and tab is shown in a visible
 //! form: C0 as `^X`, DEL as `^?`, C1 (U+0080..=U+009F, whose UTF-8 form many
-//! terminals act on) as `<U+009B>`. Multi-byte sequences split across reads
+//! terminals act on) and the bidi override and isolate controls (U+202A to
+//! U+202E, U+2066 to U+2069, which can reorder what a reader sees) as
+//! `<U+009B>`. Every other character passes, including the Unicode format
+//! characters that only affect shaping (zero-width joiners, marks, U+200E and
+//! U+200F) and line or paragraph separators (U+2028, U+2029). Multi-byte sequences split across reads
 //! are carried over, not mangled.
 
 /// A streaming filter: feed chunks in file order, call [`Self::finish`] at the
@@ -87,7 +91,9 @@ fn show(text: &str, out: &mut Vec<u8>) {
                 out.push(b'^');
                 out.push(ch as u8 + b'@');
             }
-            c if c.is_control() => {
+            c if c.is_control()
+                || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') =>
+            {
                 out.extend_from_slice(format!("<U+{:04X}>", c as u32).as_bytes())
             }
             c => out.extend_from_slice(c.encode_utf8(&mut utf8).as_bytes()),
@@ -124,6 +130,15 @@ mod tests {
             all(&["a\u{9b}31m\u{9d}0;x\u{9c}".as_bytes()]),
             "a<U+009B>31m<U+009D>0;x<U+009C>"
         );
+    }
+
+    #[test]
+    fn bidi_overrides_and_isolates_are_visible_but_plain_rtl_text_is_not() {
+        assert_eq!(
+            all(&["a\u{202e}b\u{2066}c\u{2069}\u{202a}".as_bytes()]),
+            "a<U+202E>b<U+2066>c<U+2069><U+202A>"
+        );
+        assert_eq!(all(&["שלום \u{200f}x".as_bytes()]), "שלום \u{200f}x");
     }
 
     #[test]
