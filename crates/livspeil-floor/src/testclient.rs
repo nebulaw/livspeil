@@ -92,6 +92,17 @@ impl ProvidesBoundGlobal<xdg_wm_base::XdgWmBase, 6> for PopupShell {
     }
 }
 
+/// A `wl_surface.enter` or `leave` a test client was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputTold {
+    /// The surface it is about.
+    pub surface: wayland_client::backend::ObjectId,
+    /// `enter`, or `leave`.
+    pub entered: bool,
+    /// Whether the client had committed content to the surface by then.
+    pub drawn: bool,
+}
+
 /// What the fixture window looks like and how it is titled.
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
@@ -252,6 +263,8 @@ pub struct TestClient {
     /// `wp_fractional_scale_v1`).
     pub scale_told: i32,
     pub fraction_told: Option<u32>,
+    /// Every `wl_surface.enter` and `leave` it was sent, in wire order.
+    pub outputs_told: Vec<OutputTold>,
     seat: Option<wl_seat::WlSeat>,
     viewporter: Option<wp_viewporter::WpViewporter>,
     /// `linux-dmabuf-v1`, when the server offered it at connection.
@@ -405,6 +418,9 @@ impl TestClient {
     ) -> Result<(TestClient, EventQueue<TestClient>), ClientError> {
         let (globals, event_queue) = registry_queue_init(conn).map_err(err)?;
         let qh = event_queue.handle();
+        // Outputs before the first surface, as apps bind them: a server that
+        // speaks of the output too early is heard.
+        let output_state = OutputState::new(&globals, &qh);
         let compositor = CompositorState::bind(&globals, &qh).map_err(err)?;
         let subcompositor = globals
             .bind::<wl_subcompositor::WlSubcompositor, _, _>(&qh, 1..=1, ())
@@ -500,7 +516,7 @@ impl TestClient {
             registry_state: RegistryState::new(&globals),
             compositor,
             subcompositor,
-            output_state: OutputState::new(&globals, &qh),
+            output_state,
             shm,
             pool,
             window,
@@ -538,6 +554,7 @@ impl TestClient {
             scrolled: 0.0,
             scale_told: 1,
             fraction_told: None,
+            outputs_told: Vec::new(),
             seat,
             viewporter,
             dmabuf,
@@ -643,6 +660,14 @@ impl TestClient {
         let surface = self.window.wl_surface();
         surface.attach(None, 0, 0);
         self.window.commit();
+    }
+
+    /// Destroy the window's `xdg_toplevel` and `xdg_surface` and keep its
+    /// `wl_surface` (a client made without `decorations`, whose decoration
+    /// object would have to go first).
+    pub fn drop_role(&self) {
+        self.window.xdg_toplevel().destroy();
+        self.window.xdg_surface().destroy();
     }
 }
 

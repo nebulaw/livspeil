@@ -112,6 +112,29 @@ impl TestClient {
         self.popup.as_ref().map(|popup| popup.wl_surface().clone())
     }
 
+    /// The server said `surface` entered or left the output.
+    pub(super) fn told_output(&mut self, surface: &wl_surface::WlSurface, entered: bool) {
+        let popup = self
+            .popup
+            .as_ref()
+            .is_some_and(|popup| popup.wl_surface() == surface);
+        self.outputs_told.push(OutputTold {
+            surface: surface.id(),
+            entered,
+            drawn: if popup {
+                self.popup_configured
+            } else {
+                self.frames_drawn > 0
+            },
+        });
+    }
+
+    /// The window's surface.
+    #[must_use]
+    pub fn window_surface(&self) -> wl_surface::WlSurface {
+        self.window.wl_surface().clone()
+    }
+
     /// Another surface, with no role (its pictures are not shown).
     pub fn create_surface(&self, qh: &QueueHandle<TestClient>) -> wl_surface::WlSurface {
         self.compositor.create_surface(qh)
