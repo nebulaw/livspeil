@@ -9,15 +9,14 @@
 //! the Floor about variable refresh; `messages` takes in the Floor's
 //! messages; `draw` runs one due frame; `scanout` hands an app's buffer to
 //! the screen as it is; `damage` composes the damaged part of the scene
-//! into a free buffer; `submit` is the one sequence both use to put a frame
-//! on the output and book it.
+//! into a free buffer. Both put their frame on the output through the one
+//! sequence of `State::submit_frame`.
 
 mod damage;
 mod draw;
 mod messages;
 mod presenter;
 mod scanout;
-mod submit;
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -26,6 +25,7 @@ use livspeil_ui_compositor::PresentDecision;
 use livspeil_ui_core::{App, EntityId, Model};
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource};
 
+use super::end::{GpuFailure, SessionEnd};
 use super::gpu_poller::GpuPoller;
 use super::retained_frame::RetainedFrame;
 use super::settings;
@@ -82,15 +82,8 @@ impl<R: SceneRenderer> Host<R> {
             .is_some_and(|s| s.free_buffer().is_some());
         let needs = self.st.scheduler.should_draw(&self.app);
         let now = self.start.elapsed();
-        let decision = self
-            .presenter_decision(
-                now,
-                needs,
-                buffer_free,
-                self.st.presenter.covering().unwrap_or(None),
-                false,
-            )
-            .decision;
+        let covering = self.st.presenter.covering();
+        let decision = self.presenter_decision(now, needs, buffer_free, covering, false);
         if decision.route().is_some() {
             return Duration::ZERO;
         }
@@ -106,9 +99,14 @@ impl<R: SceneRenderer> Host<R> {
         retry.map_or(repeat, |duration| repeat.min(duration))
     }
 
+    /// Why the GPU can no longer be used, once it cannot.
+    pub(in crate::session_host) fn gpu_failure(&self) -> Option<GpuFailure> {
+        self.gpu_poller.as_ref().and_then(GpuPoller::failure)
+    }
+
     /// Key repeats, the pointer, the apps' messages and the pictures'
     /// upkeep; whether the desktop asked to quit.
-    pub(in crate::session_host) fn pump(&mut self) -> Result<Pumped, String> {
+    pub(in crate::session_host) fn pump(&mut self) -> Result<Pumped, SessionEnd> {
         for event in self.st.input.repeats(self.start.elapsed()) {
             self.app.dispatch(event);
         }
@@ -122,7 +120,7 @@ impl<R: SceneRenderer> Host<R> {
             return Ok(Pumped::Quit);
         }
         if self.nested.is_stopped() {
-            return Err("nested Floor server stopped; see the preceding server error".into());
+            return Err(SessionEnd::Floor);
         }
         Ok(Pumped::Go)
     }

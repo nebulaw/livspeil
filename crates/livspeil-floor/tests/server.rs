@@ -1324,6 +1324,46 @@ fn n02b_m_xdg_popup_grab_routes_pointer_and_keys_and_ends_on_a_press_outside() {
     fx.until(|client| client.popup_done);
 }
 
+/// N129: a menu closed by its role alone goes from the window's tree, and
+/// its surface made a menu again is drawn and takes the pointer where the
+/// new menu is.
+#[test]
+fn n129_a_menu_on_a_reused_surface_takes_the_pointer() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured && client.has_seat());
+    let qh = fx.queue.handle();
+    fx.client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    fx.until(|client| client.popup_configured);
+    let parts = |fx: &mut Fx| {
+        let frame = fx.take_frame(window);
+        let offsets: Vec<_> = frame.parts.iter().map(|part| part.offset).collect();
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+        offsets
+    };
+    while parts(&mut fx) != [(0, 0), (30, 20)] {}
+
+    let surface = fx.client.drop_popup_role().expect("the menu");
+    while parts(&mut fx) != [(0, 0)] {}
+
+    fx.client
+        .recreate_popup(&qh, &surface, (60, 30), (200, 100))
+        .expect("a menu again");
+    fx.until(|client| client.popup_configured);
+    while parts(&mut fx) != [(0, 0), (200, 100)] {}
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 205.0,
+        y: 105.0,
+    });
+    fx.until(|client| client.pointer_surface.is_some());
+    fx.step();
+    assert_eq!(fx.client.pointer_surface, Some(surface.id()));
+    assert_eq!(fx.client.pointer_at, (5.0, 5.0));
+}
+
 /// A menu and its submenu, opened without a grab (as Firefox does).
 fn menu_chain(fx: &mut Fx) {
     let qh = fx.queue.handle();

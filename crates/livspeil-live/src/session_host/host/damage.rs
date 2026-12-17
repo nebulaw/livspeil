@@ -7,12 +7,15 @@
 use std::time::Duration;
 
 use livspeil_floor::session::{DamageRect, Frame};
-use livspeil_ui_compositor::OutputPlan;
-use livspeil_ui_core::Damage;
+use livspeil_ui_compositor::PresentDecision;
+use livspeil_ui_core::{App, Damage, Scene};
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource};
 use livspeil_ui_layout::Size;
 
+use super::super::end::GpuFailure;
+use super::super::state::{Outgoing, State};
 use super::Host;
+use crate::nested::Pictures;
 use crate::session::SessionScreen;
 
 impl<R: SceneRenderer> Host<R> {
@@ -20,15 +23,14 @@ impl<R: SceneRenderer> Host<R> {
     /// `now`) into it and submit it; true when a frame was submitted.
     pub(super) fn draw_damage(
         &mut self,
-        scene: &livspeil_ui_core::Scene,
+        scene: &Scene,
         viewport: Size,
         now: u64,
         trace_at: Duration,
-        plan: Option<OutputPlan>,
-    ) -> Result<bool, String> {
-        // Composition needs the plan its route came from; without one the
-        // controller did not allow a frame this turn.
-        if plan.is_none() {
+        decision: PresentDecision,
+    ) -> Result<bool, GpuFailure> {
+        if decision.route().is_none() {
+            // The controller allowed no frame this turn.
             return Ok(false);
         }
         let Some(buffer) = self
@@ -53,12 +55,21 @@ impl<R: SceneRenderer> Host<R> {
             return Ok(false);
         }
         let visible = self.pictures.visible(scene, None);
-        let submitted = self.submit_frame(
-            &visible,
-            trace_at,
-            "composed output submission",
-            plan,
-            |host| host.render_damage(scene, &damage, now),
+        let start = self.start;
+        let mut painter = Painter {
+            pictures: &mut self.pictures,
+            app: &mut self.app,
+            renderer: &mut self.renderer,
+        };
+        let submitted = self.st.submit_frame(
+            Outgoing {
+                visible: &visible,
+                begun: trace_at,
+                context: "composed output submission",
+                decision,
+            },
+            || start.elapsed(),
+            |st| painter.render_damage(st, scene, &damage, now),
         )?;
         // "Present" and buffer releases go out from completion callbacks.
         // The dedicated poller waits for them without blocking input.
@@ -67,24 +78,38 @@ impl<R: SceneRenderer> Host<R> {
         }
         Ok(submitted)
     }
+}
 
+/// What draws a scene: the renderer, the app, and the apps' pictures.
+struct Painter<'a, R> {
+    pictures: &'a mut Pictures,
+    app: &'a mut App,
+    renderer: &'a mut R,
+}
+
+impl<R: SceneRenderer> Painter<'_, R> {
     /// Render `damage` of `scene` into a free screen buffer, which then
     /// holds frame `now`. `None` when the screen or its GPU is gone or no
     /// buffer is free.
     fn render_damage(
         &mut self,
-        scene: &livspeil_ui_core::Scene,
+        st: &mut State,
+        scene: &Scene,
         damage: &Damage,
         now: u64,
-    ) -> Result<Option<Frame>, String> {
-        let (Some(gpu), Some(screen)) = (self.st.gpu.as_ref(), self.st.screen.as_mut()) else {
+    ) -> Result<Option<Frame>, GpuFailure> {
+        let (Some(gpu), Some(screen)) = (st.gpu.as_ref(), st.screen.as_mut()) else {
             return Ok(None);
         };
-        let output_damage = physical_damage(damage, self.st.scale, screen.size());
-        let (pictures, app, renderer) = (&mut self.pictures, &mut self.app, &mut self.renderer);
+        let output_damage = physical_damage(damage, st.scale, screen.size());
+        let Painter {
+            pictures,
+            app,
+            renderer,
+        } = self;
         pictures.begin_frame();
         let drawn_result =
-            screen.render_damaged(&gpu.context.queue, self.st.scale, output_damage, |target| {
+            screen.render_damaged(&gpu.context.queue, st.scale, output_damage, |target| {
                 let mut source = |request| pictures.picture(app, request);
                 renderer
                     .render_damaged(&gpu.context, target, scene, &mut source, damage)
@@ -94,9 +119,9 @@ impl<R: SceneRenderer> Host<R> {
         let buffer = match drawn_result {
             Ok(Some(buffer)) => buffer,
             Ok(None) => return Ok(None),
-            Err(error) => return Err(format!("session frame failed: {error}")),
+            Err(error) => return Err(GpuFailure::Frame(error)),
         };
-        if let Some(slot) = self.st.drawn_at.get_mut(buffer) {
+        if let Some(slot) = st.drawn_at.get_mut(buffer) {
             *slot = Some(now);
         }
         Ok(Some(Frame::Buffer(buffer)))

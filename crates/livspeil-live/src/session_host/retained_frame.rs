@@ -16,15 +16,18 @@ impl RetainedFrame {
         self.0 = Some(frame);
     }
 
-    pub(super) fn is_some(&self) -> bool {
-        self.0.is_some()
+    /// The frame to put on the output: the retained one when only an app's
+    /// picture changed, else one the UI draws now (`dt` seconds after the
+    /// last). A content wake with nothing retained draws the UI.
+    pub(super) fn take_or_draw(&mut self, app: &mut App, dt: f32) -> livspeil_ui_core::Frame {
+        self.take_content(app).unwrap_or_else(|| app.draw_frame(dt))
     }
 
     /// Take the retained frame only for an external-picture wake. Leaving it
     /// in place when the UI is invalidated is important: a later normal draw
     /// owns the replacement, while a failed output attempt can retry the
     /// same scene without manufacturing a second copy.
-    pub(super) fn take_content(&mut self, app: &mut App) -> Option<livspeil_ui_core::Frame> {
+    fn take_content(&mut self, app: &mut App) -> Option<livspeil_ui_core::Frame> {
         if app.needs_ui_frame() || !app.picture_frame_requested() {
             return None;
         }
@@ -54,6 +57,17 @@ mod tests {
         assert_eq!(frame, livspeil_ui_core::Frame::default());
         assert_eq!(app.frame_count(), before);
         assert!(!app.needs_frame());
+    }
+
+    #[test]
+    fn a_content_wake_without_a_retained_frame_draws_the_ui() {
+        let mut app = App::new();
+        app.request_picture_frame();
+
+        let _ = RetainedFrame::default().take_or_draw(&mut app, 1.0 / 60.0);
+
+        assert_eq!(app.frame_count(), 1);
+        assert!(!app.needs_frame(), "the wake was answered");
     }
 
     #[test]

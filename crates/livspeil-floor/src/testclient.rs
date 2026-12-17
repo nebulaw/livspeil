@@ -48,7 +48,7 @@ use smithay_client_toolkit::{
         WaylandSurface,
         wlr_layer::{
             Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
-            LayerSurfaceConfigure,
+            LayerSurfaceConfigure, SurfaceKind,
         },
         xdg::{
             XdgPositioner, XdgShell, XdgSurface,
@@ -90,6 +90,17 @@ impl ProvidesBoundGlobal<xdg_wm_base::XdgWmBase, 6> for PopupShell {
     fn bound_global(&self) -> Result<xdg_wm_base::XdgWmBase, GlobalError> {
         Ok(self.0.clone())
     }
+}
+
+/// A `wl_surface.enter` or `leave` a test client was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputTold {
+    /// The surface it is about.
+    pub surface: wayland_client::backend::ObjectId,
+    /// `enter`, or `leave`.
+    pub entered: bool,
+    /// Whether the client had committed content to the surface by then.
+    pub drawn: bool,
 }
 
 /// What the fixture window looks like and how it is titled.
@@ -248,10 +259,14 @@ pub struct TestClient {
     pub button_mods: Vec<u32>,
     pub scrolled: f64,
     /// The integer scale the server last asked for
-    /// (`preferred_buffer_scale`), and the exact one (in 120ths,
+    /// (its output's, once the window is on it), and the exact one (in 120ths,
     /// `wp_fractional_scale_v1`).
     pub scale_told: i32,
     pub fraction_told: Option<u32>,
+    /// The exact scale it had been told when it drew its first picture.
+    pub fraction_when_drawn: Option<u32>,
+    /// Every `wl_surface.enter` and `leave` it was sent, in wire order.
+    pub outputs_told: Vec<OutputTold>,
     seat: Option<wl_seat::WlSeat>,
     viewporter: Option<wp_viewporter::WpViewporter>,
     /// `linux-dmabuf-v1`, when the server offered it at connection.
@@ -315,6 +330,8 @@ pub struct TestClient {
     pub cancelled: u32,
     pointer: Option<wl_pointer::WlPointer>,
     popup: Option<Popup>,
+    /// Menus whose role is destroyed and whose surface is not.
+    roleless_popups: Vec<Popup>,
     /// Submenus: the first a popup of the popup, each next one a popup of
     /// the one before.
     submenus: Vec<Popup>,
@@ -405,6 +422,9 @@ impl TestClient {
     ) -> Result<(TestClient, EventQueue<TestClient>), ClientError> {
         let (globals, event_queue) = registry_queue_init(conn).map_err(err)?;
         let qh = event_queue.handle();
+        // Outputs before the first surface, as apps bind them: a server that
+        // speaks of the output too early is heard.
+        let output_state = OutputState::new(&globals, &qh);
         let compositor = CompositorState::bind(&globals, &qh).map_err(err)?;
         let subcompositor = globals
             .bind::<wl_subcompositor::WlSubcompositor, _, _>(&qh, 1..=1, ())
@@ -430,7 +450,6 @@ impl TestClient {
         if let (Some(object), Some(kind)) = (&content_type, cfg.content) {
             object.set_content_type(kind);
         }
-        window.commit();
         let pool = SlotPool::new((cfg.size.0 * cfg.size.1 * 4) as usize, &shm).map_err(err)?;
         let seat = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=5, ()).ok();
         let text_input_manager = globals
@@ -496,11 +515,14 @@ impl TestClient {
             .bind::<wp_fifo_manager_v1::WpFifoManagerV1, _, _>(&qh, 1..=1, ())
             .ok()
             .map(|manager| manager.get_fifo(window.wl_surface(), &qh, ()));
+        // The first commit once everything is asked for, so the server's first
+        // answer finds all of it, the scale too.
+        window.commit();
         let client = TestClient {
             registry_state: RegistryState::new(&globals),
             compositor,
             subcompositor,
-            output_state: OutputState::new(&globals, &qh),
+            output_state,
             shm,
             pool,
             window,
@@ -538,6 +560,8 @@ impl TestClient {
             scrolled: 0.0,
             scale_told: 1,
             fraction_told: None,
+            fraction_when_drawn: None,
+            outputs_told: Vec::new(),
             seat,
             viewporter,
             dmabuf,
@@ -569,6 +593,7 @@ impl TestClient {
             cancelled: 0,
             pointer: None,
             popup: None,
+            roleless_popups: Vec::new(),
             submenus: Vec::new(),
             subsurfaces: Vec::new(),
             constraints,
@@ -644,6 +669,22 @@ impl TestClient {
         surface.attach(None, 0, 0);
         self.window.commit();
     }
+
+    /// Bind the server's output once more, as a client's second toolkit in
+    /// one process does. False when there is none.
+    pub fn bind_output_again(&self, qh: &QueueHandle<TestClient>) -> bool {
+        self.registry_state
+            .bind_one::<wl_output::WlOutput, _, _>(qh, 1..=4, ())
+            .is_ok()
+    }
+
+    /// Destroy the window's `xdg_toplevel` and `xdg_surface` and keep its
+    /// `wl_surface` (a client made without `decorations`, whose decoration
+    /// object would have to go first).
+    pub fn drop_role(&self) {
+        self.window.xdg_toplevel().destroy();
+        self.window.xdg_surface().destroy();
+    }
 }
 
 impl Dispatch<zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1, ()>
@@ -653,6 +694,20 @@ impl Dispatch<zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDevice
         _: &mut Self,
         _: &zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
         _: zwp_primary_selection_device_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+/// The second binding of an output ([`TestClient::bind_output_again`]); what
+/// it says of the output is the first's to keep.
+impl Dispatch<wl_output::WlOutput, ()> for TestClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_output::WlOutput,
+        _: wl_output::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,

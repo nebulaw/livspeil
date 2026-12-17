@@ -38,7 +38,7 @@ use livspeil_floor::session::{
     FlipTap, Frame, HeadlessOptions, HeadlessRecord, PointerInput, Vblank,
 };
 use livspeil_live::config::ConfigFiles;
-use livspeil_live::session_host::{Output, Settings, run};
+use livspeil_live::session_host::{Output, SessionEnd, Settings, run};
 use livspeil_live::{HostMode, Live, mount_for_mode};
 use livspeil_ui_core::App;
 use livspeil_ui_host_winit::PaintRenderer;
@@ -257,9 +257,11 @@ fn host_on(
         Output::Headless(options),
     );
     match &ended {
-        Err(e) if e.contains("ran its time") => {}
-        Err(e) if e.contains("render node") || e.contains("Vulkan") || e.contains("GPU") => {
-            eprintln!("SKIPPING: {e}");
+        Err(SessionEnd::Screen(why)) if why.contains("ran its time") => {}
+        // Only a machine with no usable GPU is skipped: a session that did
+        // not start, or ended on its GPU or its screen, is a failure to see.
+        Err(SessionEnd::NoGpu(why)) => {
+            eprintln!("SKIPPING: {why}");
             return None;
         }
         other => panic!("the session ended otherwise: {other:?}"),
@@ -375,8 +377,8 @@ fn t71_x11_vulkan_fullscreen_shows_every_frame_with_no_input() {
     }
 }
 
-/// T72: the same through Vulkan on Wayland (fails on A44: mpv never
-/// draws on Livspeil's Wayland).
+/// T72: the same through Vulkan on Wayland (A44: mpv ended with a
+/// protocol error when told it was on the output before it had drawn).
 #[test]
 #[ignore = "a probe: needs a GPU and mpv"]
 fn t72_wayland_vulkan_fullscreen_shows_every_frame_with_no_input() {
