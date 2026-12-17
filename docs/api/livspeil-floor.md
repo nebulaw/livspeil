@@ -1694,7 +1694,12 @@ pub struct OutputOptions {
 
 /// Why the screen could not be taken.
 #[derive(Debug)]
-pub struct SessionError(pub String);
+pub enum SessionError {
+    /// No GPU here has a render node to draw on: the machine lacks it.
+    NoRenderNode(String),
+    /// Anything else: the seat, a driver, a device.
+    Failed(String),
+}
 // impl Display, Error
 
 /// The session's screen, driven from its own thread.
@@ -2222,7 +2227,10 @@ pub enum FromSession {
     /// The session paused (a VT switch away): every buffer is Live's and nothing is shown until [`FromSession::Resumed`].
     Paused,
     /// The session is active again: present a frame (it sets the mode).
-    Resumed,
+    Resumed {
+        /// The seat's epoch from here on: every frame drawn now carries it ([`ToSession::Present`]), and the Floor drops one of an older epoch, which was on its way when the seat went.
+        epoch: u64,
+    },
     /// The cursor plane is put aside, as a commit with it was refused: Live draws the pointer into its frames ([`PointerIn::Frame`]) until [`FromSession::CursorRestored`].
     CursorDisabled,
     /// The cursor plane may be used again: Live sends the pointer's picture and place and draws a frame without it.
@@ -2243,6 +2251,8 @@ pub enum FromSession {
 pub struct Screen {
     /// Its number: [`ToSession::Present`] names it, so a buffer of an older screen is never mistaken for one of this.
     pub serial: u64,
+    /// The seat's epoch as the screen is lent, until the next [`FromSession::Resumed`].
+    pub epoch: u64,
     /// The connector's name (`DP-1`).
     pub connector: String,
     /// The mode's size in pixels.
@@ -2303,6 +2313,8 @@ pub enum ToSession {
     Present {
         /// The screen's number.
         screen: u64,
+        /// The seat's epoch as the frame was submitted, not as it is sent: the GPU may finish it after the seat went and came back.
+        epoch: u64,
         /// The buffer.
         buffer: usize,
         /// Damage in physical pixels.
@@ -2314,6 +2326,8 @@ pub enum ToSession {
     Scanout {
         /// The screen's number.
         screen: u64,
+        /// The seat's epoch, as in [`ToSession::Present`].
+        epoch: u64,
         /// The client buffer, numbered by Live.
         id: u64,
         /// Its plane.
@@ -2505,7 +2519,7 @@ impl Flips {
     pub fn resume(&mut self);
 }
 
-/// [`Flips::present`] of a buffer Live does not hold.
+/// [`Flips::present`] of a buffer the screen does not have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotLive(pub usize);
 ```

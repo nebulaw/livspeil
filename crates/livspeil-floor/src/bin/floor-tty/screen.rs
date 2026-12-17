@@ -216,13 +216,15 @@ pub fn run(limit: Duration, connector: Option<String>) -> Result<String, String>
     let mut paused = false;
     let mut n = 0u64;
     let mut report = Report::default();
-    let present = |held: &mut Vec<bool>, n: &mut u64| -> Option<usize> {
+    let mut epoch = screen.epoch;
+    let present = |held: &mut Vec<bool>, n: &mut u64, epoch: u64| -> Option<usize> {
         let buffer = held.iter().position(|h| *h)?;
         draw(&device, &queue, &targets[buffer], &bar, *n);
         *n += 1;
         held[buffer] = false;
         output.send(ToSession::Present {
             screen: screen.serial,
+            epoch,
             buffer,
             // The validation pattern redraws the complete bar every frame.
             // Omitting damage requests the backend's safe full-frame path.
@@ -233,7 +235,7 @@ pub fn run(limit: Duration, connector: Option<String>) -> Result<String, String>
         Some(buffer)
     };
     // The buffer presented and not shown or given back yet.
-    let mut waiting = present(&mut held, &mut n);
+    let mut waiting = present(&mut held, &mut n, epoch);
     while Instant::now() < until {
         let Some(message) = next(&rx, until)? else {
             break;
@@ -268,7 +270,10 @@ pub fn run(limit: Duration, connector: Option<String>) -> Result<String, String>
                 held.iter_mut().for_each(|h| *h = true);
                 waiting = None;
             }
-            FromSession::Resumed => paused = false,
+            FromSession::Resumed { epoch: now } => {
+                paused = false;
+                epoch = now;
+            }
             FromSession::Stopped(why) => return Err(why),
             FromSession::CursorDisabled | FromSession::CursorRestored { .. } => {
                 // The validation client does not render a pointer; the
@@ -286,7 +291,7 @@ pub fn run(limit: Duration, connector: Option<String>) -> Result<String, String>
             | FromSession::Pointer(_) => {}
         }
         if !paused && waiting.is_none() {
-            waiting = present(&mut held, &mut n);
+            waiting = present(&mut held, &mut n, epoch);
         }
     }
     drop(output);

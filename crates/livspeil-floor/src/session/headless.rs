@@ -185,7 +185,9 @@ impl SessionOutput {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<(SessionOutput, mpsc::Receiver<FromSession>), SessionError> {
         if options.refresh_mhz == 0 {
-            return Err(SessionError("a headless screen needs a refresh".into()));
+            return Err(SessionError::Failed(
+                "a headless screen needs a refresh".into(),
+            ));
         }
         let (node, gbm) = open_render_node(options.render_node.as_deref())?;
         let (tx, rx) = mpsc::channel();
@@ -197,7 +199,7 @@ impl SessionOutput {
         let thread = std::thread::Builder::new()
             .name("livspeil-headless-screen".to_owned())
             .spawn(move || run(options, node, gbm, outbox, channel))
-            .map_err(|e| SessionError(format!("headless screen thread: {e}")))?;
+            .map_err(|e| SessionError::Failed(format!("headless screen thread: {e}")))?;
         Ok((SessionOutput::from_parts(SessionSender(sender), thread), rx))
     }
 }
@@ -226,7 +228,9 @@ fn open_render_node(path: Option<&Path>) -> Result<(u64, GbmDevice<std::fs::File
             return Ok((node.dev_id(), gbm));
         }
     }
-    Err(SessionError("no render node opens with GBM".into()))
+    Err(SessionError::NoRenderNode(
+        "no render node opens with GBM".into(),
+    ))
 }
 
 #[derive(Clone)]
@@ -262,7 +266,7 @@ impl Planes {
         let plane = self
             .of
             .get(&frame)
-            .ok_or_else(|| SessionError(format!("no plane was kept for {frame:?}")))?;
+            .ok_or_else(|| SessionError::Failed(format!("no plane was kept for {frame:?}")))?;
         copy(plane)
     }
 
@@ -293,7 +297,7 @@ fn copy(plane: &DmabufPlane) -> Result<DmabufPlane, SessionError> {
         fd: plane
             .fd
             .try_clone()
-            .map_err(|e| SessionError(format!("copy a buffer's file: {e}")))?,
+            .map_err(|e| SessionError::Failed(format!("copy a buffer's file: {e}")))?,
         ..*plane
     })
 }
@@ -428,6 +432,7 @@ impl Headless {
             }
             ToSession::Scanout {
                 screen,
+                epoch,
                 id,
                 plane,
                 size,
@@ -437,6 +442,7 @@ impl Headless {
                 }
                 self.screen.message(ToSession::Scanout {
                     screen,
+                    epoch,
                     id,
                     plane,
                     size,
@@ -454,8 +460,8 @@ impl Headless {
     }
 
     fn allocate(&mut self, candidate: &Candidate) -> Result<Screen, SessionError> {
-        let format =
-            Fourcc::try_from(candidate.format).map_err(|e| SessionError(format!("format: {e}")))?;
+        let format = Fourcc::try_from(candidate.format)
+            .map_err(|e| SessionError::Failed(format!("format: {e}")))?;
         let (w, h) = self.options.size;
         let modifiers: Vec<Modifier> = candidate
             .modifiers
@@ -475,13 +481,15 @@ impl Headless {
                     modifiers.iter().copied(),
                     GbmBufferFlags::RENDERING,
                 )
-                .map_err(|e| SessionError(format!("GBM buffer: {e}")))?;
+                .map_err(|e| SessionError::Failed(format!("GBM buffer: {e}")))?;
             if bo.plane_count() != 1 {
-                return Err(SessionError("a buffer of more than one plane".into()));
+                return Err(SessionError::Failed(
+                    "a buffer of more than one plane".into(),
+                ));
             }
             let fd = bo
                 .fd_for_plane(0)
-                .map_err(|e| SessionError(format!("export: {e}")))?;
+                .map_err(|e| SessionError::Failed(format!("export: {e}")))?;
             planes.push(DmabufPlane {
                 fd,
                 format: candidate.format,
@@ -493,7 +501,9 @@ impl Headless {
         }
         let modifier = planes.first().map_or(MOD_INVALID, |p| p.modifier);
         if planes.iter().any(|p| p.modifier != modifier) {
-            return Err(SessionError("GBM picked different modifiers".into()));
+            return Err(SessionError::Failed(
+                "GBM picked different modifiers".into(),
+            ));
         }
         if self.options.on_flip.is_some() {
             for (buffer, plane) in planes.iter().enumerate() {
@@ -504,6 +514,7 @@ impl Headless {
         self.screen.lend(SERIAL, BUFFERS);
         Ok(Screen {
             serial: SERIAL,
+            epoch: self.screen.epoch(),
             connector: "HEADLESS-1".into(),
             size: self.options.size,
             size_mm: None,

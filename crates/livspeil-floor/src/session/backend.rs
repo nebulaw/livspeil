@@ -88,18 +88,25 @@ impl Default for OutputOptions {
 
 /// Why the screen could not be taken.
 #[derive(Debug)]
-pub struct SessionError(pub String);
+pub enum SessionError {
+    /// No GPU here has a render node to draw on: the machine lacks it.
+    NoRenderNode(String),
+    /// Anything else: the seat, a driver, a device.
+    Failed(String),
+}
 
 impl std::fmt::Display for SessionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            Self::NoRenderNode(why) | Self::Failed(why) => f.write_str(why),
+        }
     }
 }
 
 impl std::error::Error for SessionError {}
 
 fn ctx(what: &str, e: impl std::fmt::Display) -> SessionError {
-    SessionError(format!("{what}: {e}"))
+    SessionError::Failed(format!("{what}: {e}"))
 }
 
 /// The session's screen, driven from its own thread. Dropping it gives
@@ -238,13 +245,15 @@ impl SessionOutput {
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let _ = sender.send(ToSession::Shutdown);
                 reap_startup_worker(thread);
-                Err(SessionError(format!(
+                Err(SessionError::Failed(format!(
                     "the session did not start within {STARTUP_TIMEOUT:?}"
                 )))
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 let _ = thread.join();
-                Err(SessionError("the session stopped while starting".into()))
+                Err(SessionError::Failed(
+                    "the session stopped while starting".into(),
+                ))
             }
         }
     }
@@ -604,7 +613,7 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
             .map_err(|e| ctx("udev", e))?
             .into_iter()
             .next()
-            .ok_or_else(|| SessionError(format!("no GPU on seat {seat}")))?,
+            .ok_or_else(|| SessionError::NoRenderNode(format!("no GPU on seat {seat}")))?,
     };
     tracing::info!("seat {seat}, GPU {}", path.display());
     let fd = session
@@ -622,7 +631,9 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
         .and_then(|n| n.node_with_type(NodeType::Render))
         .and_then(Result::ok)
         .map(|n| n.dev_id())
-        .ok_or_else(|| SessionError(format!("{} has no render node", path.display())))?;
+        .ok_or_else(|| {
+            SessionError::NoRenderNode(format!("{} has no render node", path.display()))
+        })?;
     let pick = pick_output(&drm, options.connector.as_deref())?;
     let info = mode_info(&pick.mode);
     tracing::info!(
@@ -780,7 +791,7 @@ fn pick_output(drm: &DrmDevice, wanted: Option<&str>) -> Result<Pick, SessionErr
             });
         }
     }
-    Err(SessionError(match wanted {
+    Err(SessionError::Failed(match wanted {
         Some(w) => format!("connector {w} is not connected or has no free CRTC"),
         None => "no connected connector with a free CRTC".into(),
     }))
@@ -795,16 +806,26 @@ impl Output {
             } => self.targets(render_node, &layouts),
             ToSession::Present {
                 screen,
+                epoch,
                 buffer,
                 damage,
                 pointer,
-            } => self.present(screen, buffer, damage, pointer),
+            } => {
+                if self.admits(screen, epoch, Frame::Buffer(buffer)) {
+                    self.present(buffer, damage, pointer);
+                }
+            }
             ToSession::Scanout {
                 screen,
+                epoch,
                 id,
                 plane,
                 size,
-            } => self.scanout(screen, id, plane, size),
+            } => {
+                if self.admits(screen, epoch, Frame::Client(id)) {
+                    self.scanout(screen, id, plane, size);
+                }
+            }
             ToSession::Vrr(on) => {
                 self.vrr_wanted = on;
                 self.apply_vrr();
@@ -854,14 +875,6 @@ impl Output {
     /// framebuffer the first time, then flip it as a frame. Refused when
     /// the primary plane does not take it.
     fn scanout(&mut self, screen: u64, id: u64, plane: DmabufPlane, size: (u32, u32)) {
-        let Some(serial) = self.screen.as_ref().map(|s| s.serial) else {
-            return;
-        };
-        if serial != screen {
-            tracing::debug!("a client buffer for screen {screen}, not the current one");
-            self.outbox.send(FromSession::Refused { screen, id });
-            return;
-        }
         if !self.clients.iter().any(|(c, _)| *c == id) {
             // Its layout, for the seat's evidence (A48).
             let (format, modifier, stride) = (plane.format, plane.modifier, plane.stride);
@@ -1044,7 +1057,7 @@ impl Output {
                 )
                 .map_err(|e| ctx("GBM buffer", e))?;
             if bo.plane_count() != 1 {
-                return Err(SessionError(format!(
+                return Err(SessionError::Failed(format!(
                     "{} planes, not one",
                     bo.plane_count()
                 )));
@@ -1053,7 +1066,9 @@ impl Output {
             if let Some(first) = buffers.first()
                 && u64::from(first.bo.modifier()) != modifier
             {
-                return Err(SessionError("GBM picked different modifiers".into()));
+                return Err(SessionError::Failed(
+                    "GBM picked different modifiers".into(),
+                ));
             }
             let bo = GbmBuffer::from_bo(bo, false);
             let fb = framebuffer_from_bo(&self.drm_fd, &bo, false)
@@ -1065,7 +1080,7 @@ impl Output {
         if !self.surface.is_legacy() {
             let first = buffers
                 .first()
-                .ok_or_else(|| SessionError("no buffers".into()))?;
+                .ok_or_else(|| SessionError::Failed("no buffers".into()))?;
             self.surface
                 .test_state([self.plane_state(first)], true)
                 .map_err(|e| ctx("atomic test with the mode", e))?;
@@ -1130,6 +1145,7 @@ impl Output {
         }
         self.outbox.send(FromSession::Screen(Screen {
             serial: self.serial,
+            epoch: self.recovery.seat.epoch,
             connector: self.name.clone(),
             size: self.size,
             size_mm: self.size_mm,

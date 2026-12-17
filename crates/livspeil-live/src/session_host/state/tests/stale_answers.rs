@@ -11,7 +11,7 @@ use super::*;
 
 #[test]
 fn a_pause_and_a_resume_each_end_the_flight_and_its_books() {
-    for message in [FromSession::Paused, FromSession::Resumed] {
+    for message in [FromSession::Paused, FromSession::Resumed { epoch: 2 }] {
         let mut seat = Seat::new();
         let frame = seat.host_submits(None);
         let at = seat.tick();
@@ -83,26 +83,36 @@ fn answers_from_an_old_screen_do_not_end_a_newer_flight() {
     }
 }
 
-/// A known gap, pinned as it is: the Floor does not know that a frame was
-/// sent before the host read of a pause. If the seat goes and comes back
-/// while the host is busy, the Floor flips such a frame, and that vblank ends
-/// the next flight on the same target. The seat's epoch in `Resumed`,
-/// `Present` and `Scanout` closes it (board A64): the Floor drops the old
-/// frame.
+/// The host sends a frame before it reads of a pause and of the resume after
+/// it. The Floor drops it by its epoch, so it cannot end the next flight on
+/// the same target; whether the Floor reads it before the host goes on or
+/// after.
 #[test]
-fn a_frame_the_floor_took_after_its_resume_still_ends_a_newer_flight() {
+fn a_frame_sent_before_a_pause_does_not_end_a_newer_flight() {
     for client in [None, Some(5)] {
-        let mut seat = Seat::new();
-        let old = seat.host_submits(client);
-        seat.floor.fault(Fault::Pause);
-        seat.floor.fault(Fault::Resume);
-        seat.floor_reads();
-        seat.host_reads();
+        for (late, switches) in [(false, 1), (true, 1), (true, 3)] {
+            let case = format!("client {client:?}, late {late}, switches {switches}");
+            let mut seat = Seat::new();
+            let old = seat.host_submits(client);
+            for _ in 0..switches {
+                seat.floor.fault(Fault::Pause);
+                seat.floor.fault(Fault::Resume);
+            }
+            if !late {
+                seat.floor_reads();
+            }
+            seat.host_reads();
 
-        let new = seat.host_submits(client);
-        assert_eq!(new, old, "the same target again");
-        seat.floor.vblank();
-        seat.host_reads();
-        assert!(!seat.in_flight(), "the gap is closed for {new:?}");
+            let new = seat.host_submits(client);
+            assert_eq!(new, old, "{case}: the same target again");
+            // The old one is still on its way, ahead of the new one.
+            seat.floor_reads();
+            seat.host_reads();
+            assert!(seat.in_flight(), "{case}: an old answer ended it");
+            assert_eq!(seat.floor.tries(), 1, "{case}: only the new one");
+            seat.floor.vblank();
+            seat.host_reads();
+            assert!(!seat.in_flight(), "{case}: its own answer ends it");
+        }
     }
 }

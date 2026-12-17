@@ -159,14 +159,10 @@ pub fn run<R: SceneRenderer>(
     let wake = move || {
         let _ = session_wake.send(());
     };
-    let cannot_start = |e| format!("cannot start the session output: {e}");
     let (output, messages) = match output {
-        Output::Seat => SessionOutput::start(Default::default(), wake)
-            .map_err(|e| SessionEnd::Start(cannot_start(e)))?,
-        // A headless screen needs nothing but a render node.
-        Output::Headless(options) => SessionOutput::start_headless(options, wake)
-            .map_err(|e| SessionEnd::NoGpu(cannot_start(e)))?,
-    };
+        Output::Seat => SessionOutput::start(Default::default(), wake),
+        Output::Headless(options) => SessionOutput::start_headless(options, wake),
+    }?;
     let (live, pointer_view) = (mounted.live, mounted.pointer);
     #[allow(clippy::cast_possible_truncation)]
     let server = ServerOptions {

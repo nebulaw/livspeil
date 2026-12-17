@@ -5,6 +5,8 @@
 //! The presentation books and the output controller have no place in it,
 //! because bookkeeping never ends the session (D97).
 
+use livspeil_floor::session::SessionError;
+
 use crate::session::RenderError;
 
 /// Why the session ended by itself. Its text is what the log and the console
@@ -41,6 +43,16 @@ impl std::fmt::Display for SessionEnd {
 }
 
 impl std::error::Error for SessionEnd {}
+
+impl From<SessionError> for SessionEnd {
+    fn from(error: SessionError) -> Self {
+        let why = format!("cannot start the session output: {error}");
+        match error {
+            SessionError::NoRenderNode(_) => Self::NoGpu(why),
+            SessionError::Failed(_) => Self::Start(why),
+        }
+    }
+}
 
 impl From<GpuFailure> for SessionEnd {
     fn from(failure: GpuFailure) -> Self {
@@ -98,6 +110,18 @@ mod tests {
         let frame = GpuFailure::Frame(RenderError::Draw("no memory".into()));
         assert_eq!(frame.clone().first_cause(Some(lost.clone())), lost);
         assert_eq!(frame.clone().first_cause(None), frame);
+    }
+
+    #[test]
+    fn only_a_missing_render_node_is_a_missing_gpu() {
+        let none = SessionEnd::from(SessionError::NoRenderNode("none".into()));
+        assert!(matches!(none, SessionEnd::NoGpu(_)), "{none:?}");
+        let failed = SessionEnd::from(SessionError::Failed("no thread".into()));
+        assert!(matches!(failed, SessionEnd::Start(_)), "{failed:?}");
+        assert_eq!(
+            failed.to_string(),
+            "cannot start the session output: no thread"
+        );
     }
 
     #[test]

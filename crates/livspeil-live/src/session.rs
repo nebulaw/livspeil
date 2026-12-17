@@ -20,10 +20,7 @@
 //! host drives those callbacks from a submission-triggered completion
 //! poller, away from input and scene rendering.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::Arc;
 use std::time::Duration;
 
 use livspeil_floor::{
@@ -145,15 +142,11 @@ pub struct SessionScreen {
     refresh_mhz: u32,
     targets: Vec<Target>,
     paused: bool,
-    /// Invalidates GPU completion callbacks when the seat is paused. A
-    /// callback from before a pause must not present a target that was
-    /// returned to Live and reused after resume.
-    epoch: Arc<AtomicU64>,
+    /// The seat's epoch, as the Floor said it last. A frame carries the one
+    /// it was submitted in, so the Floor can drop one whose GPU work ends
+    /// after the seat went and came back.
+    epoch: u64,
     send: Arc<dyn Fn(ToSession) + Send + Sync>,
-}
-
-fn completion_is_current(epoch: &AtomicU64, submitted: u64) -> bool {
-    epoch.load(Ordering::Acquire) == submitted
 }
 
 impl std::fmt::Debug for SessionScreen {
@@ -221,7 +214,7 @@ impl SessionScreen {
             refresh_mhz: screen.refresh_mhz,
             targets,
             paused: false,
-            epoch: Arc::new(AtomicU64::new(0)),
+            epoch: screen.epoch,
             send: Arc::new(send),
         })
     }
@@ -298,15 +291,15 @@ impl SessionScreen {
                 None
             }
             FromSession::Paused => {
-                self.epoch.fetch_add(1, Ordering::AcqRel);
                 self.paused = true;
                 for t in &mut self.targets {
                     t.state.free();
                 }
                 None
             }
-            FromSession::Resumed => {
+            FromSession::Resumed { epoch } => {
                 self.paused = false;
+                self.epoch = self.epoch.max(*epoch);
                 None
             }
             _ => None,
@@ -323,6 +316,7 @@ impl SessionScreen {
         }
         (self.send)(ToSession::Scanout {
             screen: self.serial,
+            epoch: self.epoch,
             id,
             plane,
             size,
@@ -406,13 +400,7 @@ impl SessionScreen {
             return Ok(None);
         };
         let send = self.send.clone();
-        let epoch = self.epoch.load(Ordering::Acquire);
-        let current_epoch = self.epoch.clone();
-        queue.on_submitted_work_done(move || {
-            if completion_is_current(&current_epoch, epoch) {
-                send(present);
-            }
-        });
+        queue.on_submitted_work_done(move || send(present));
         Ok(Some(buffer))
     }
 
@@ -427,6 +415,7 @@ impl SessionScreen {
         let target = self.targets.get_mut(buffer)?;
         target.state.render().then_some(ToSession::Present {
             screen: self.serial,
+            epoch: self.epoch,
             buffer,
             damage,
             pointer,
@@ -481,7 +470,7 @@ impl SessionScreen {
             refresh_mhz: 60_000,
             targets: (0..count).map(|_| target()).collect(),
             paused: false,
-            epoch: Arc::new(AtomicU64::new(0)),
+            epoch: 0,
             send: Arc::new(send),
             device,
         }
@@ -499,8 +488,6 @@ impl SessionScreen {
 
 #[cfg(test)]
 mod target_state_tests {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
     use super::TargetState;
 
     #[test]
@@ -525,14 +512,5 @@ mod target_state_tests {
             state.free();
             assert_eq!(state, TargetState::Held);
         }
-    }
-
-    #[test]
-    fn pause_epoch_invalidates_old_gpu_completions() {
-        let epoch = AtomicU64::new(0);
-        let submitted = epoch.load(Ordering::Acquire);
-        epoch.fetch_add(1, Ordering::AcqRel);
-
-        assert!(!super::completion_is_current(&epoch, submitted));
     }
 }

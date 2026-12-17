@@ -81,14 +81,15 @@ impl SeatInput {
         session: &LibSeatSession,
     ) -> Result<(SeatInput, LibinputInputBackend), SessionError> {
         let names = KeymapNames::from_env(|k| std::env::var(k).ok());
-        let keyboard = Keyboard::new(&names).map_err(|e| SessionError(format!("keymap: {e}")))?;
+        let keyboard =
+            Keyboard::new(&names).map_err(|e| SessionError::Failed(format!("keymap: {e}")))?;
         let mut libinput = Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(
             session.clone().into(),
         );
         let seat = session.seat();
         libinput
             .udev_assign_seat(&seat)
-            .map_err(|()| SessionError(format!("libinput cannot read seat {seat}")))?;
+            .map_err(|()| SessionError::Failed(format!("libinput cannot read seat {seat}")))?;
         tracing::info!("input: libinput on seat {seat}, keymap {names:?}");
         let source = LibinputInputBackend::new(libinput.clone());
         Ok((

@@ -182,6 +182,11 @@ impl VirtualScreen {
         self.due();
     }
 
+    /// The seat's epoch, for a screen lent now.
+    pub(super) fn epoch(&self) -> u64 {
+        self.recovery.seat.epoch
+    }
+
     /// The ledger of the screen's frames, once one was lent.
     pub(super) fn flips(&self) -> Option<&Flips> {
         self.screen.as_ref().map(|(_, flips)| flips)
@@ -265,15 +270,26 @@ impl VirtualScreen {
         match message {
             ToSession::Present {
                 screen,
+                epoch,
                 buffer,
                 damage,
                 pointer,
-            } => self.present(screen, buffer, damage, pointer),
-            ToSession::Scanout {
-                screen, id, size, ..
             } => {
-                let current = self.parts().is_some_and(|(serial, ..)| serial == screen);
-                if current && size == self.size {
+                if self.admits(screen, epoch, Frame::Buffer(buffer)) {
+                    self.present(buffer, damage, pointer);
+                }
+            }
+            ToSession::Scanout {
+                screen,
+                epoch,
+                id,
+                size,
+                ..
+            } => {
+                if !self.admits(screen, epoch, Frame::Client(id)) {
+                    return;
+                }
+                if size == self.size {
                     self.present_client(id);
                 } else {
                     self.tell(FromSession::Refused { screen, id });

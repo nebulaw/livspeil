@@ -1,7 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! How often the seat went and came back.
+//! How often the seat went and came back, and which frames that leaves
+//! behind.
+
+/// What a frame's epoch says about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Admission {
+    /// It was sent since the seat came back last.
+    Current,
+    /// It was sent before Live read of a pause. The pause gave every buffer
+    /// back, so Live has this one already and may be drawing into it again:
+    /// nothing is answered, as an answer would be taken for the newer frame's.
+    Older,
+    /// No seat came back with that epoch: Live is wrong about it.
+    Unknown,
+}
 
 /// Deduplicate libseat lifecycle callbacks before they reach DRM and the
 /// client-facing ownership state machine. Backends may report the same seat
@@ -26,6 +40,15 @@ impl Default for SeatEpoch {
 }
 
 impl SeatEpoch {
+    /// What a frame sent in `epoch` is now.
+    pub(super) fn admission(&self, epoch: u64) -> Admission {
+        match epoch.cmp(&self.epoch) {
+            std::cmp::Ordering::Equal => Admission::Current,
+            std::cmp::Ordering::Less => Admission::Older,
+            std::cmp::Ordering::Greater => Admission::Unknown,
+        }
+    }
+
     pub(super) fn transition(&mut self, active: bool) -> bool {
         if self.active == active {
             self.duplicate_callbacks = self.duplicate_callbacks.saturating_add(1);

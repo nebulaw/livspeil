@@ -153,6 +153,7 @@ impl Fx {
     /// The screen the Floor would lend: number 7, 165 Hz.
     fn screen(&self) -> Screen {
         Screen {
+            epoch: 0,
             serial: 7,
             connector: "DP-1".into(),
             size: (W, H),
@@ -391,7 +392,7 @@ fn t22_a_failed_draw_keeps_the_buffer_and_a_pause_gives_all_back() {
     assert_eq!(screen.free_buffer(), None);
     let drawn = screen.render(&fx.queue, 1.0, |_| -> Result<(), ()> { panic!("paused") });
     assert_eq!(drawn, Ok(None));
-    screen.message(&FromSession::Resumed);
+    screen.message(&FromSession::Resumed { epoch: 2 });
     assert_eq!(screen.free_buffer(), Some(0));
 }
 

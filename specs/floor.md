@@ -260,11 +260,14 @@ scanout and modeset commits remain full-frame. DRM reports the vblank as
 `Shown`, and the replaced buffer returns as `Free`. While the seat is paused,
 all buffers return to Live and no modeset or flip is attempted.
 
-Live also epochs GPU completion callbacks. Entering a paused state invalidates
-callbacks submitted before the VT switch before their targets become reusable;
-an old callback therefore cannot present a buffer that Live has already drawn
-into after resume. This is part of the target-ownership contract, not merely a
-backend timing assumption.
+Every frame carries the seat's epoch (`session/seat_epoch.rs`), which grows at
+each real pause and activation. The Floor says it in `Screen` and `Resumed`;
+Live puts it in `Present` and `Scanout` as the frame is submitted, not when
+its GPU work ends. A frame of an older epoch is dropped without an answer: the
+pause gave its buffer back already, Live may be drawing into it again, and an
+answer would be taken for the newer frame's. A frame of an epoch that never
+was goes back and is logged. Every other present is answered: a buffer the
+Floor still has is answered when its turn comes, one on the screen at once.
 
 Apps on the seat go through the same Floor Wayland server as nested Live
 (`nested::serve`): their buffers are imported on the screen's GPU and drawn
@@ -1145,12 +1148,9 @@ in one turn, and a scanout the screen does not take is composed in the same
 turn under that same decision. A pause, a resume and a new screen end the
 flight and its books together (`State::restart_output`). An answer from
 before a pause is read before the pause, and one of an old screen is filtered
-by the screen's serial, so neither ends a newer flight. One case is open: a
-frame the host sent before it read of a pause and the resume after it is
-flipped by the Floor, and that answer ends the next flight on the same target
-(`state/tests/stale_answers.rs`). The seat epoch will close it (board A64,
-slice 3b, not built): the Floor will send it in `Resumed`, the host will put it
-in `Present` and `Scanout`, and the Floor will drop a frame of an older one.
+by the screen's serial, so neither ends a newer flight. A frame the host
+sent before it read of a pause and the resume after it has an older seat epoch,
+and the Floor drops it (`state/tests/stale_answers.rs`).
 The session ends only on a `SessionEnd`: there is no usable GPU, it could not
 start, or its GPU (D107), its screen or the Floor failed; never on this
 bookkeeping (D97).

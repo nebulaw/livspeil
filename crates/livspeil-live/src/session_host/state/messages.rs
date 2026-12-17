@@ -439,7 +439,7 @@ impl State {
         live: &Model<Live>,
     ) {
         self.input.event(message, now);
-        if matches!(message, FromSession::Resumed) {
+        if matches!(message, FromSession::Resumed { .. }) {
             tracing::info!(session_id = self.session_id, "session host resumed");
             self.restart_output(now);
             // Floor reset the kernel cursor plane while the seat was

@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use super::recovery::{Due, Reaction, Recovery};
+use super::seat_epoch::Admission;
 use super::seat_loss::ErrorClass;
 use super::{DamageRect, Flips, Frame, FromSession, Held, PointerIn, Step};
 
@@ -144,28 +145,42 @@ pub(super) trait ScreenDriver {
         if let Some((_, flips, _)) = self.parts() {
             flips.resume();
         }
-        self.tell(FromSession::Resumed);
+        let epoch = self.recovery().seat.epoch;
+        self.tell(FromSession::Resumed { epoch });
         let now = self.now();
         if self.recovery().cursor.seat_back(now) {
             self.cursor_restored();
         }
     }
 
-    /// Live presents `buffer` of screen `screen`.
-    fn present(
-        &mut self,
-        screen: u64,
-        buffer: usize,
-        damage: Option<Vec<DamageRect>>,
-        pointer: PointerIn,
-    ) {
+    /// Whether `frame`, sent for screen `screen` in seat epoch `epoch`, is for
+    /// the screen as it is now. One for an older screen or epoch is dropped
+    /// without an answer: Live got its buffer back with the new screen or the
+    /// pause.
+    fn admits(&mut self, screen: u64, epoch: u64, frame: Frame) -> bool {
         let Some((serial, flips, recovery)) = self.parts() else {
+            return false;
+        };
+        let admission = recovery.seat.admission(epoch);
+        if serial == screen && admission == Admission::Current {
+            return true;
+        }
+        tracing::debug!(screen, epoch, ?frame, ?admission, "a frame is dropped");
+        let held_by_live = match frame {
+            Frame::Buffer(buffer) => flips.held(buffer) == Some(Held::Live),
+            Frame::Client(id) => !flips.uses_client(id),
+        };
+        if serial == screen && admission == Admission::Unknown && held_by_live {
+            self.tell(FromSession::Free { screen, frame });
+        }
+        false
+    }
+
+    /// Live presents `buffer`, of this screen and epoch ([`Self::admits`]).
+    fn present(&mut self, buffer: usize, damage: Option<Vec<DamageRect>>, pointer: PointerIn) {
+        let Some((_, flips, recovery)) = self.parts() else {
             return;
         };
-        if serial != screen {
-            tracing::debug!("present of screen {screen}, not the current one");
-            return;
-        }
         // Drawn before Live heard that the plane is aside: shown, it would
         // have no pointer. It goes back, and the next one has it.
         let no_pointer = pointer == PointerIn::Plane && !recovery.cursor.usable();
@@ -175,7 +190,7 @@ pub(super) trait ScreenDriver {
             match flips.present_with_damage(buffer, damage, pointer) {
                 Ok(steps) => steps,
                 Err(e) => {
-                    tracing::warn!("Live presented buffer {} it does not hold", e.0);
+                    tracing::warn!("Live presented buffer {}, which is none", e.0);
                     return;
                 }
             }

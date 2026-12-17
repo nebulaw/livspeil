@@ -13,12 +13,18 @@ use crate::session::refusals::TRIES;
 struct Rig {
     screen: VirtualScreen,
     messages: Receiver<FromSession>,
+    /// The seat's epoch, as Live read it last.
+    epoch: u64,
 }
 
 impl Rig {
     fn new() -> Self {
         let (screen, messages) = VirtualScreen::scripted(3);
-        Rig { screen, messages }
+        Rig {
+            screen,
+            messages,
+            epoch: 0,
+        }
     }
 
     fn present(&mut self, buffer: usize) {
@@ -28,6 +34,7 @@ impl Rig {
     fn present_with(&mut self, buffer: usize, pointer: PointerIn) {
         self.screen.message(ToSession::Present {
             screen: 1,
+            epoch: self.epoch,
             buffer,
             damage: None,
             pointer,
@@ -47,6 +54,7 @@ impl Rig {
     fn scanout(&mut self, id: u64) {
         self.screen.message(ToSession::Scanout {
             screen: 1,
+            epoch: self.epoch,
             id,
             plane: DmabufPlane {
                 fd: std::fs::File::open("/dev/null").expect("a file").into(),
@@ -64,11 +72,12 @@ impl Rig {
     }
 
     /// What was said since the last look, in short.
-    fn said(&self) -> Vec<String> {
+    fn said(&mut self) -> Vec<String> {
         let frame = |frame| match frame {
             Frame::Buffer(b) => format!("{b}"),
             Frame::Client(id) => format!("app {id}"),
         };
+        let epoch = &mut self.epoch;
         self.messages
             .try_iter()
             .map(|message| match message {
@@ -77,7 +86,10 @@ impl Rig {
                 FromSession::Refused { id, .. } => format!("refused app {id}"),
                 FromSession::Stopped(why) => format!("stopped: {why}"),
                 FromSession::Paused => "paused".into(),
-                FromSession::Resumed => "resumed".into(),
+                FromSession::Resumed { epoch: now } => {
+                    *epoch = now;
+                    "resumed".into()
+                }
                 FromSession::CursorDisabled => "cursor aside".into(),
                 FromSession::CursorRestored { .. } => "cursor back".into(),
                 other => format!("{other:?}"),
@@ -415,4 +427,78 @@ fn a_console_switch_tries_the_plane_again_at_once() {
     assert_eq!(rig.said(), ["resumed", "cursor back"]);
     rig.screen.pass(SECOND * 600);
     assert_eq!(rig.said(), [""; 0], "told once");
+}
+
+#[test]
+fn a_frame_of_an_older_epoch_is_dropped_without_an_answer() {
+    let mut rig = Rig::new();
+    rig.screen.fault(Fault::Pause);
+    rig.present(0);
+    rig.screen.fault(Fault::Resume);
+    // Live has not read of it: what it sends is of the epoch before.
+    rig.present(0);
+    rig.scanout(9);
+    assert_eq!(rig.screen.tries(), 0);
+    assert_eq!(rig.said(), ["paused", "resumed"]);
+
+    // Read: the same buffer again, and a late frame of the old epoch behind.
+    rig.present(0);
+    let now = std::mem::replace(&mut rig.epoch, 0);
+    rig.present(0);
+    rig.epoch = now;
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["shown 0"], "once");
+    // Away and back again, quickly, with a frame on the screen.
+    for fault in [Fault::Pause, Fault::Resume, Fault::Pause, Fault::Resume] {
+        rig.screen.fault(fault);
+    }
+    rig.present(1);
+    assert_eq!(
+        rig.said(),
+        ["free 0", "paused", "resumed", "paused", "resumed"]
+    );
+}
+
+#[test]
+fn a_frame_of_an_epoch_that_never_was_goes_back() {
+    let mut rig = Rig::new();
+    rig.present(1);
+    rig.epoch = 7;
+    rig.present(0);
+    rig.scanout(9);
+    rig.present(1);
+    assert_eq!(rig.said(), ["free 0", "free app 9"], "1 is in a flip");
+    assert_eq!(rig.screen.tries(), 1);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["shown 1"]);
+}
+
+#[test]
+fn a_repeated_resume_is_said_once() {
+    let mut rig = Rig::new();
+    rig.screen.fault(Fault::Pause);
+    rig.screen.fault(Fault::Resume);
+    rig.screen.fault(Fault::Resume);
+    assert_eq!(rig.said(), ["paused", "resumed"]);
+}
+
+#[test]
+fn a_present_of_a_buffer_the_floor_still_has_is_answered() {
+    let mut rig = Rig::new();
+    rig.present(0);
+    rig.present(1);
+    rig.present(0);
+    rig.present(1);
+    rig.screen.vblank();
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["shown 0", "free 0", "shown 1"], "once each");
+    rig.present(1);
+    assert_eq!(rig.said(), ["shown 1"], "it is on the screen");
+    rig.scanout(9);
+    rig.scanout(9);
+    rig.screen.vblank();
+    rig.scanout(9);
+    assert_eq!(rig.said(), ["free 1", "shown app 9", "shown app 9"]);
+    rig.present(8);
+    assert_eq!(rig.said(), [""; 0], "no such buffer");
 }

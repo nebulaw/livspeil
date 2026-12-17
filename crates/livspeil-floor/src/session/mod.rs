@@ -50,7 +50,11 @@
 //! which goes back to Live unshown (newest wins, the lowest latency).
 //! When the session pauses (a VT switch away) every buffer goes back to
 //! Live and nothing is shown until it resumes; the next present sets the
-//! mode again.
+//! mode again. A frame sent before Live read of the pause names the seat's
+//! epoch it was drawn in and is dropped.
+//!
+//! Every present is answered: shown, given back, or, when Live presents a
+//! buffer that the Floor still has, by what becomes of that buffer.
 //!
 //! # Input
 //!
@@ -176,7 +180,12 @@ pub enum FromSession {
     /// nothing is shown until [`FromSession::Resumed`].
     Paused,
     /// The session is active again: present a frame (it sets the mode).
-    Resumed,
+    Resumed {
+        /// The seat's epoch from here on: every frame drawn now carries it
+        /// ([`ToSession::Present`]), and the Floor drops one of an older
+        /// epoch, which was on its way when the seat went.
+        epoch: u64,
+    },
     /// The cursor plane is put aside, as a commit with it was refused: Live
     /// draws the pointer into its frames ([`PointerIn::Frame`]) until
     /// [`FromSession::CursorRestored`]. The plane keeps showing the pointer
@@ -204,6 +213,9 @@ pub struct Screen {
     /// Its number: [`ToSession::Present`] names it, so a buffer of an
     /// older screen is never mistaken for one of this.
     pub serial: u64,
+    /// The seat's epoch as the screen is lent, until the next
+    /// [`FromSession::Resumed`].
+    pub epoch: u64,
     /// The connector's name (`DP-1`).
     pub connector: String,
     /// The mode's size in pixels.
@@ -284,6 +296,9 @@ pub enum ToSession {
     Present {
         /// The screen's number.
         screen: u64,
+        /// The seat's epoch as the frame was submitted, not as it is sent:
+        /// the GPU may finish it after the seat went and came back.
+        epoch: u64,
         /// The buffer.
         buffer: usize,
         /// Damage in physical pixels. `None` means the whole buffer.
@@ -301,6 +316,8 @@ pub enum ToSession {
     Scanout {
         /// The screen's number.
         screen: u64,
+        /// The seat's epoch, as in [`ToSession::Present`].
+        epoch: u64,
         /// The client buffer, numbered by Live.
         id: u64,
         /// Its plane.
@@ -638,7 +655,7 @@ struct PendingFrame {
     damage: Option<Vec<DamageRect>>,
 }
 
-/// [`Flips::present`] of a buffer Live does not hold.
+/// [`Flips::present`] of a buffer the screen does not have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotLive(pub usize);
 
@@ -839,8 +856,7 @@ impl Flips {
     /// back, a frame that waited); otherwise it flips.
     ///
     /// # Errors
-    /// When Live does not hold `buffer` (it is not one, or Live presented
-    /// it already): nothing changes.
+    /// When the screen has no such buffer: nothing changes.
     pub fn present(&mut self, buffer: usize) -> Result<Vec<Step>, NotLive> {
         self.present_with_damage(buffer, None, PointerIn::Plane)
     }
@@ -848,14 +864,30 @@ impl Flips {
     /// Live presents `buffer` with the physical rectangles changed since its
     /// previous contents. `None` means the whole buffer changed. `pointer`
     /// says who shows the pointer with it.
+    ///
+    /// A buffer the Floor still has is not shown twice: one waiting or
+    /// flipping is answered when its turn comes, one on the screen at once
+    /// (what Live drew into it is seen already).
+    ///
+    /// # Errors
+    /// As [`Flips::present`].
     pub fn present_with_damage(
         &mut self,
         buffer: usize,
         damage: Option<Vec<DamageRect>>,
         pointer: PointerIn,
     ) -> Result<Vec<Step>, NotLive> {
-        if self.held(buffer) != Some(Held::Live) {
-            return Err(NotLive(buffer));
+        match self.held(buffer).ok_or(NotLive(buffer))? {
+            Held::Live => {}
+            Held::Shown => return Ok(vec![Step::Shown(buffer)]),
+            Held::Flipping => return Ok(Vec::new()),
+            Held::Ready => {
+                // Drawn over while it waits: what changed is not known.
+                if let Some(ready) = &mut self.ready {
+                    ready.damage = None;
+                }
+                return Ok(Vec::new());
+            }
         }
         if let Some(slot) = self.pointers.get_mut(buffer) {
             *slot = pointer;
@@ -864,9 +896,12 @@ impl Flips {
     }
 
     /// Live presents client buffer `id` to be shown as it is: as
-    /// [`Flips::present`]. A buffer already waiting, flipping or shown is
-    /// ignored: Live still owns it and must not receive a duplicate release.
+    /// [`Flips::present`]. One already waiting or flipping is answered when its
+    /// turn comes, one on the screen at once: none is released twice.
     pub fn present_client(&mut self, id: u64) -> Vec<Step> {
+        if self.shown == Some(Frame::Client(id)) {
+            return vec![Step::ShownClient(id)];
+        }
         if self.uses_client(id) {
             return Vec::new();
         }
@@ -1158,7 +1193,7 @@ mod tests {
             }])
         );
         // Presented twice, or a buffer that is not one: refused.
-        assert_eq!(f.present(0), Err(NotLive(0)));
+        assert_eq!(f.present(0), Ok(vec![]), "its vblank answers");
         assert_eq!(f.present(3), Err(NotLive(3)));
         assert_eq!(f.flipped(), vec![Step::Shown(0)]);
         assert_eq!(
@@ -1668,7 +1703,7 @@ mod tests {
         assert!(f.uses_client(7));
         assert_eq!(f.flipped(), vec![Free(0), ShownClient(7)]);
         // The newest wins while one flips; presenting an already-held client
-        // buffer is idempotent and must not manufacture a duplicate release.
+        // buffer is answered again and must not manufacture a duplicate release.
         assert_eq!(
             f.present_client(8),
             vec![FlipClient {
@@ -1677,7 +1712,7 @@ mod tests {
             }]
         );
         assert_eq!(f.flipped(), vec![FreeClient(7), ShownClient(8)]);
-        assert_eq!(f.present_client(8), vec![]);
+        assert_eq!(f.present_client(8), vec![ShownClient(8)]);
         assert_eq!(
             f.present_client(9),
             vec![FlipClient {
@@ -1686,7 +1721,7 @@ mod tests {
             }]
         );
         assert_eq!(f.present_client(10), vec![]);
-        assert_eq!(f.present_client(8), vec![]);
+        assert_eq!(f.present_client(9), vec![], "its vblank answers");
         assert_eq!(
             f.flipped(),
             vec![

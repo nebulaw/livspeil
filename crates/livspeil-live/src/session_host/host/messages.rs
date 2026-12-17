@@ -23,7 +23,7 @@ impl<R: SceneRenderer> Host<R> {
         message: FromSession,
     ) -> Result<(), SessionEnd> {
         let paused = matches!(&message, FromSession::Paused);
-        let resumed = matches!(&message, FromSession::Resumed);
+        let resumed = matches!(&message, FromSession::Resumed { .. });
         let accepted_screen = matches!(&message, FromSession::Screen(_));
         let prior_screen = self.st.screen.as_ref().map(SessionScreen::serial);
         // Apps' buffers the screen showed as they are.
