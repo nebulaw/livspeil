@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! F2's presentation probes (`specs/floor.md`, part 6; `docs/test-plan.md`
-//! rows T70 to T83): the real session host, the real Floor and a real app, on
+//! rows T70 to T84): the real session host, the real Floor and a real app, on
 //! a headless screen. Run them with
 //!
 //! ```text
@@ -653,7 +653,14 @@ fn t75_x11_wheel_client() {
                     != 0;
                 let _ = writeln!(file, "xi2-button {} emulated={emulated}", press.detail);
             }
-            Ok(Event::XinputEnter(_) | Event::XinputDeviceChanged(_)) => scroll.forget(),
+            Ok(Event::XinputEnter(enter)) => {
+                let _ = writeln!(file, "xi2-enter mode {}", u16::from(enter.mode));
+                scroll.forget();
+            }
+            Ok(Event::XinputDeviceChanged(changed)) => {
+                let _ = writeln!(file, "xi2-device {}", changed.sourceid);
+                scroll.forget();
+            }
             Ok(Event::XinputMotion(motion)) => {
                 for (axis, moved) in scroll.read(&motion) {
                     let _ = writeln!(file, "xi2-scroll {axis}:{moved}");
@@ -1080,6 +1087,36 @@ fn t83_the_wheel_reaches_an_xi2_app_while_the_mouse_moves() {
         [(time, by), turn]
     };
     let input = turns_down(10, 120).into_iter().flat_map(moved).collect();
+    if let Some(lines) = xi2_wheel(false, input) {
+        assert!(
+            (9.0..=10.0).contains(&scrolled(&lines)),
+            "ten clicks down, events {lines:?}"
+        );
+    }
+}
+
+/// A click of the left button, let go 20 ms later.
+fn click(at: Duration) -> [(Duration, PointerInput); 2] {
+    [(at, true), (at + Duration::from_millis(20), false)].map(|(time, pressed)| {
+        let button = PointerInput::Button {
+            button: 0x110,
+            pressed,
+            time,
+        };
+        (time, button)
+    })
+}
+
+/// T84 (A47): a click before each turn of the wheel, the pointer standing
+/// still all along.
+#[test]
+#[ignore = "a probe: needs a GPU and XWayland"]
+fn t84_the_wheel_reaches_an_xi2_app_after_a_click() {
+    let clicked = |turn: (Duration, PointerInput)| {
+        let before = turn.0.saturating_sub(Duration::from_millis(50));
+        click(before).into_iter().chain([turn])
+    };
+    let input = turns_down(10, 120).into_iter().flat_map(clicked).collect();
     if let Some(lines) = xi2_wheel(false, input) {
         assert!(
             (9.0..=10.0).contains(&scrolled(&lines)),

@@ -4933,6 +4933,63 @@ fn button_at(fx: &Fx, window: WindowId, (x, y): (f64, f64), button: u32, pressed
     fx.server.send(ToFloor::PointerButton { button, pressed });
 }
 
+/// N157: the same with clicks. Live says the place before each press and
+/// each release, so the wheel after an ordinary click, or while a button is
+/// held, needs the pointer to have stood still for the client too.
+#[test]
+fn n157_a_click_on_a_still_pointer_sends_no_motion() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(TestClient::has_pointer);
+    let at = (35.0, 25.0);
+    turn_at(&fx, window, at);
+    fx.until(|c| c.scrolled >= 15.0);
+    let motions = fx.client.motions;
+
+    button_at(&fx, window, at, 0x110, true);
+    turn_at(&fx, window, at);
+    fx.until(|c| c.scrolled >= 30.0);
+    assert_eq!(fx.client.motions, motions, "with the button held");
+
+    button_at(&fx, window, at, 0x110, false);
+    turn_at(&fx, window, at);
+    fx.until(|c| c.scrolled >= 45.0);
+    assert_eq!(fx.client.buttons, [(0x110, true), (0x110, false)]);
+    assert_eq!(fx.client.motions, motions, "after the click");
+}
+
+/// N157: the pointer leaves with a button held, which the client hears as a
+/// move out of the window, and comes back to the old place before or after
+/// the button is let go. The client is told, so the next click lands where
+/// the pointer is.
+#[test]
+fn n157_a_place_left_with_a_button_held_is_told_again() {
+    for back_before_the_release in [true, false] {
+        let mut fx = fx();
+        let window = fx.opened();
+        fx.until(TestClient::has_pointer);
+        let at = (35.0, 25.0);
+        button_at(&fx, window, at, 0x110, true);
+        fx.until(|c| c.buttons == [(0x110, true)]);
+        fx.server.send(ToFloor::PointerLeave);
+        fx.until(|c| c.pointer_at != at);
+        if back_before_the_release {
+            button_at(&fx, window, at, 0x110, false);
+        } else {
+            fx.server.send(ToFloor::PointerButton {
+                button: 0x110,
+                pressed: false,
+            });
+        }
+        button_at(&fx, window, at, 0x110, true);
+        fx.until(|c| c.buttons.len() == 3);
+        assert_eq!(
+            fx.client.pointer_at, at,
+            "back before the release: {back_before_the_release}"
+        );
+    }
+}
+
 /// The fixture's client has a menu open that holds the grab, and the
 /// pointer moved from it to a second client's window, which the grab keeps
 /// from hearing it. The second client, its window and that place.

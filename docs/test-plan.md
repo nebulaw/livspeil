@@ -459,7 +459,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N154 | A toplevel's role destroyed while a buffer waits for the picture that is out | The client has the buffer back |
 | N155 | An input method's popup dismissed, its parent having lost the keyboard, while its picture is out | Charged until the frame comes back |
 | N156 | With a menu open and nothing else due (`tests/server.rs`): the window commits a GPU buffer, with and without a frame callback; the menu does, the window idle; a GPU buffer comes while the window's picture is out and a shared-memory buffer waits for it | One frame for each commit, with that buffer and the other part kept; the late picture's return sends nothing |
-| N157 | Live says the pointer's place again before each turn of the wheel, the pointer standing still; then a real move, a leave and the same place again, and a menu opened under the still pointer (A47) | The wheel with no motion; one motion for the move; an enter after the leave; the menu takes the next turn |
+| N157 | Live says the pointer's place again before each turn of the wheel and each press and release, the pointer standing still; then a real move, a leave and the same place again, and a menu opened under the still pointer; a leave with a button held and the old place again, before or after the release (A47) | The wheel with no motion, after a click and with a button held too; one motion for the move; an enter after the leave; the menu takes the next turn; the client is told the place it left, so a click lands there |
 | N158 | A move of the mouse with its relative motion; then one against the screen's edge, which moves no pointer (A47) | One pointer frame each: the place and the relative motion together, then the relative motion alone |
 | N159 | A menu's grab or a drag keeps the pointer from the window under it; the menu's client closes it by itself, the pointer leaves and returns to the same place, or the seat pauses and resumes; then the wheel or a right click at that place (A47) | The window under the pointer gets it, and the menu a right click opens stays open |
 | N160 | Through real XWayland (`server/state/removal_tests.rs`, on the Floor's own state): an X11 window destroyed while open, unmapped or withdrawn first, a new one made at once with its X11 id; one hidden, shown and hidden again, then destroyed; one with the keyboard destroyed while Live has its picture (A46) | Closed once for each time it was open, and gone; the new one is a window of its own; the keyboard is nobody's, and nothing is kept or charged once the picture is back |
@@ -483,6 +483,7 @@ without the Xwayland binary.
 | X04 | An X11 window sends the fullscreen message: add, remove, toggle, toggle (`fullscreen::x04_an_x11_window_follows_the_fullscreen_message`) | The desktop and the window's state follow each (A34) |
 | X05 | An X11 app makes a window it never shows, then destroys it (`floor_report::x05_windows_an_x11_app_never_shows_are_reported_apart`) | The Floor report lists it under "X11 windows not shown", one row with its class, size and place; the windows count only what is open; destroyed, it is gone (A46) |
 | X06 | An X11 app opens and destroys 20 windows (`floor_report::x06_destroyed_x11_windows_leave_the_floor`) | The report is as long as before the first. Before: all 20 stayed until the session ended |
+| X07 | The X11 window with the keyboard is destroyed, another X11 app's window being open (`floor_report::x07_after_the_focused_x11_window_is_destroyed_the_next_has_the_keyboard`) | The next window has the focus on the desktop and the X server's input focus (A46) |
 
 
 ## R. Local releases (D93)
@@ -588,7 +589,7 @@ screen (`session_host::Output::Headless`: GBM buffers on the render node,
 flips completed by a timer at the mode's refresh, 60 Hz except for T82's
 case at 165, a cursor plane, no input, nothing published outside the
 process; pointer input from a script, as the seat sends it). T70 to T73 play a generated 60 fps video of 300 frames in mpv
-fullscreen; T75 to T77 and T83 run an X11 client and T78 a Wayland client that
+fullscreen; T75 to T77, T83 and T84 run an X11 client and T78 a Wayland client that
 is the test binary itself; T79 runs VS Code (or `LIVSPEIL_PROBE_APP`).
 Every app starts on a D-Bus session bus of its own (`dbus-run-session`):
 on the owner's bus Spotify handed its arguments to the owner's running
@@ -606,6 +607,7 @@ keyring. Each skips (said) without a GPU, XWayland, its app or
 | T76 | The same read through XInput 2 as Chromium, Electron and CEF apps (Spotify) read it (A47): by the difference from the axis' last position, which a change of the pointer's X11 device makes the app forget | The first click gives the position, the other four scroll a click each. Scrolled nothing before A47's fix: a motion to the same place before each click changed the device |
 | T77 | Sixteen eighths of a click (a high-resolution wheel) over an X11 window of 800 by 600, read as T76 (A47) | Two clicks' scroll less the first eighth. Nothing before A47's fix |
 | T83 | Ten clicks, the mouse moving one pixel before each, read as T76 (A47) | Nine clicks' scroll: only the first is lost. Nothing while the place and the relative motion were two pointer frames |
+| T84 | Ten clicks of the wheel, the left button pressed and let go before each, the pointer standing still, read as T76 (A47) | Nine clicks' scroll: only the first is lost. XWayland changes no device for a button, so nothing is lost to it |
 | T78 | A Wayland window drawn once, then commits of a frame callback alone, each after the last answer (F2 slice 2) | About one answer a refresh: 50 to 62 a second on the 60 Hz screen (59.7 as built), not the hidden windows' one a second |
 | T79 | VS Code fullscreen on X11 with a fresh profile, telemetry and updates off (A48; Electron as Spotify is CEF) | Once the app's buffer is shown as it is, every flip is the app's: no frame of Live's between them |
 | T80 | `seat.toml` (a file of the probe's) saved while feh is fullscreen: `vrr = "off"`, at 6 s `"fullscreen"`, at 10 s a mistake (A39, D100) | Off before the save, on for every vblank after it, and the mistake's notice drawn over feh (Live composes again, so variable refresh ends) |

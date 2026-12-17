@@ -143,7 +143,7 @@ impl X11App {
     }
 }
 
-fn focused(fx: &Fx, title: &str) -> bool {
+pub(super) fn focused(fx: &Fx, title: &str) -> bool {
     fx.window(title)
         .is_some_and(|s| fx.desktop().focus() == Some(s.id()))
 }

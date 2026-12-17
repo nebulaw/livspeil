@@ -12,7 +12,7 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::fullscreen::X11App;
+use super::fullscreen::{X11App, focused};
 use super::{Fx, fx};
 
 /// The section of the X11 windows their apps do not show.
@@ -108,6 +108,32 @@ fn x05_windows_an_x11_app_never_shows_are_reported_apart() {
     report_until(&mut fx, "destroyed, it is gone", |rows| {
         !rows.is_empty() && rows.iter().all(|r| !r.value.contains("Helper"))
     });
+}
+
+/// X07: the X11 window with the keyboard is destroyed: the next window gets
+/// the keyboard, from the desktop, the Floor and the X server alike, though
+/// the Floor forgets the window before Live says it lost the keyboard.
+#[test]
+fn x07_after_the_focused_x11_window_is_destroyed_the_next_has_the_keyboard() {
+    let mut fx = fx();
+    let Some(first) = X11App::start(&mut fx) else {
+        return;
+    };
+    let next = first.open("next", false);
+    fx.until("the first app's window", |fx| focused(fx, "next"));
+    let second = X11App::start(&mut fx).expect("XWayland runs");
+    let window = second.open("gone", false);
+    fx.until("the second app's window", |fx| focused(fx, "gone"));
+    let keyboard = || {
+        let focus = first.conn.get_input_focus().expect("ask").reply();
+        focus.expect("the X server's focus").focus
+    };
+    fx.until("it has the keyboard", |_| keyboard() == window);
+
+    second.conn.destroy_window(window).expect("destroy");
+    second.conn.flush().expect("flush");
+    fx.until("the desktop's focus moves on", |fx| focused(fx, "next"));
+    fx.until("the keyboard moves on", |_| keyboard() == next);
 }
 
 /// X06: windows an X11 app opened and destroyed leave the Floor: after

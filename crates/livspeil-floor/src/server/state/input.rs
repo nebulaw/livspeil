@@ -5,7 +5,7 @@
 
 use super::*;
 
-/// The place the seat was last told for the pointer (see
+/// The place the seat was last told for the pointer, none once it left (see
 /// [`ServerState::place_pointer`]).
 #[derive(Debug, PartialEq)]
 pub(super) struct PointerPlace {
@@ -29,6 +29,7 @@ impl ServerState {
             serial: SERIALS.next_serial(),
             time: self.time(),
         };
+        self.pointer_place = None;
         pointer.motion(self, None, &event);
         pointer.frame(self);
     }
@@ -486,10 +487,11 @@ impl ServerState {
     /// if the place did, since a motion is a change of X11 device too (see
     /// [`Self::pointer_motion`]).
     ///
-    /// Nothing is held back unless the surface there has the pointer, with
-    /// no grab: a menu's grab or a drag keeps the pointer from the surface
-    /// under it, ends only when it hears a motion, and gives the pointer to
-    /// the place it heard last.
+    /// Nothing is held back unless the surface there has the pointer: a
+    /// menu's grab or a drag keeps the pointer from the surface under it,
+    /// ends only when it hears a motion, and gives the pointer to the place
+    /// it heard last. A held button keeps the pointer on its surface, even
+    /// while the pointer is away, so a leave forgets the place.
     fn place_pointer(
         &mut self,
         pointer: &PointerHandle<Self>,
@@ -511,8 +513,7 @@ impl ServerState {
             target: (surface.clone(), popup_offset),
             at: (x, y),
         };
-        if !pointer.is_grabbed()
-            && pointer.current_focus().as_ref() == Some(&surface)
+        if pointer.current_focus().as_ref() == Some(&surface)
             && self.pointer_place.as_ref() == Some(&place)
         {
             return false;
@@ -726,6 +727,7 @@ impl ServerState {
             serial: SERIALS.next_serial(),
             time: self.time(),
         };
+        self.pointer_place = None;
         pointer.motion(self, None, &event);
         pointer.frame(self);
         self.update_constraint();
