@@ -5,6 +5,8 @@
 
 use super::*;
 use crate::nested::server::ToFloor;
+use crate::session::RenderError;
+use crate::session_host::end::GpuFailure;
 use livspeil_ui_compositor::{ContentKind, Covering};
 
 /// The Floor's end: its next message. Dropped, the Floor is gone.
@@ -43,8 +45,8 @@ fn submit(
     stack: &[PresentedWindow],
     at: u64,
     plan: OutputPlan,
-    put: Result<Option<Frame>, String>,
-) -> Result<bool, String> {
+    put: Result<Option<Frame>, GpuFailure>,
+) -> Result<bool, GpuFailure> {
     state.submit_frame(
         Outgoing {
             visible: stack,
@@ -55,6 +57,10 @@ fn submit(
         || ms(at),
         |_| put,
     )
+}
+
+fn render_failure() -> GpuFailure {
+    GpuFailure::Frame(RenderError::Draw("out of memory".into()))
 }
 
 /// Nothing awaits the screen, the books are empty, and no error was absorbed.
@@ -83,14 +89,8 @@ fn no_buffer_leaves_nothing_in_flight_and_the_next_frame_is_planned() {
 fn a_render_failure_is_returned_and_leaves_nothing_in_flight() {
     let (mut state, floor) = state_and_floor();
     let plan = plan_compose(&state, ms(1));
-    let failed = submit(
-        &mut state,
-        &[window(1, 4)],
-        1,
-        plan,
-        Err("the device is lost".into()),
-    );
-    assert_eq!(failed, Err("the device is lost".into()));
+    let failed = submit(&mut state, &[window(1, 4)], 1, plan, Err(render_failure()));
+    assert_eq!(failed, Err(render_failure()));
     assert_nothing_in_flight(&state);
     let dropped = PresentationDiscardReason::Dropped;
     assert_eq!(told(&floor), (vec![], vec![(4, dropped)]));
@@ -137,9 +137,7 @@ fn a_transfer_the_screen_did_not_take_composes_in_the_same_turn() {
 
     // Known gap, pinned as it is ("A64 plan", finding c): the generation
     // was reported discarded by the transfer, then is presented.
-    state
-        .apply_screen_event(shown(Frame::Buffer(0)), ms(2))
-        .unwrap();
+    state.apply_screen_event(shown(Frame::Buffer(0)), ms(2));
     let dropped = PresentationDiscardReason::Dropped;
     assert_eq!(told(&floor), (vec![8], vec![(8, dropped)]));
 }
@@ -158,14 +156,20 @@ fn a_late_shown_after_the_watchdog_reports_its_windows_and_keeps_the_new_flight(
     submit(&mut state, &[window(1, 5)], 2_000, second, put).unwrap();
 
     // The first frame was shown after all.
-    state
-        .apply_screen_event(shown(Frame::Buffer(0)), ms(2_001))
-        .unwrap();
+    state.apply_screen_event(shown(Frame::Buffer(0)), ms(2_001));
     assert_eq!(told(&floor), (vec![4], vec![]));
     assert_eq!(state.presenter.in_flight(), Ok(true));
-    state
-        .apply_screen_event(shown(Frame::Buffer(1)), ms(2_010))
-        .unwrap();
+    state.apply_screen_event(shown(Frame::Buffer(1)), ms(2_010));
     assert_eq!(told(&floor), (vec![5], vec![]));
+    assert_nothing_in_flight(&state);
+}
+
+#[test]
+fn a_dead_floor_does_not_hide_a_render_failure() {
+    let (mut state, floor) = state_and_floor();
+    drop(floor);
+    let plan = plan_compose(&state, ms(1));
+    let failed = submit(&mut state, &[window(1, 4)], 1, plan, Err(render_failure()));
+    assert_eq!(failed, Err(render_failure()));
     assert_nothing_in_flight(&state);
 }

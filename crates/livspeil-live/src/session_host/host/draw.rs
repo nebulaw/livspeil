@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use livspeil_ui_host_winit::SceneRenderer;
 
+use super::super::end::GpuFailure;
 use super::super::{overlay, timing};
 use super::Host;
 use super::scanout::ScanOut;
@@ -18,7 +19,7 @@ impl<R: SceneRenderer> Host<R> {
     /// Draw a frame when one is due and a buffer is free: an app covering
     /// the screen goes to it as it is, else the damage is drawn into the
     /// free buffer.
-    pub(in crate::session_host) fn draw(&mut self) -> Result<(), String> {
+    pub(in crate::session_host) fn draw(&mut self) -> Result<(), GpuFailure> {
         let buffer_free = self
             .st
             .screen
@@ -35,16 +36,13 @@ impl<R: SceneRenderer> Host<R> {
         if self.st.gpu.is_none() || decision.decision.route().is_none() {
             return Ok(());
         }
-        let content_only = !self.app.needs_ui_frame()
-            && self.app.picture_frame_requested()
-            && self.retained_frame.is_some();
-        let drawn = self.draw_now(content_only);
-        self.st.keep_if_idle(self.start.elapsed())?;
+        let drawn = self.draw_now();
+        self.st.keep_if_idle(self.start.elapsed());
         drawn
     }
 
     /// Draw the due frame: see [`Self::draw`].
-    fn draw_now(&mut self, content_only: bool) -> Result<(), String> {
+    fn draw_now(&mut self) -> Result<(), GpuFailure> {
         if self.st.timing.wanted() {
             let answer = livspeil_inspect::Inspection::of(&timing::Timing {
                 st: &self.st,
@@ -54,17 +52,10 @@ impl<R: SceneRenderer> Host<R> {
         }
         let began = Instant::now();
         let dt = self.st.scheduler.begin(self.start.elapsed());
-        let mut frame = if content_only {
-            // The retained scene is moved out for this output transaction so
-            // damage tinting cannot clone it or mutate the copy kept for a
-            // future content-only wake. It is restored on every successful
-            // path below.
-            self.retained_frame
-                .take_content(&mut self.app)
-                .ok_or("content-only output has no retained UI frame")?
-        } else {
-            self.app.draw_frame(dt)
-        };
+        // The frame is moved out for this output transaction so damage
+        // tinting cannot clone it or mutate the copy kept for a future
+        // content-only wake. It is put back on every successful path below.
+        let mut frame = self.retained_frame.take_or_draw(&mut self.app, dt);
         self.st.scheduler.end(frame.needs_next_frame);
         // Damage: what this frame changed, then what the buffer it goes
         // into missed since it was last drawn.

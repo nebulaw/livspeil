@@ -12,18 +12,19 @@ use std::time::Duration;
 
 use livspeil_ui_host_winit::wgpu;
 
+use super::end::GpuFailure;
+
 #[derive(Debug, Default)]
 struct PollSignal {
     stop: bool,
     submitted: bool,
-    error: Option<String>,
+    failure: Option<GpuFailure>,
 }
 
 impl PollSignal {
-    fn record_failure(&mut self, error: String) {
-        if self.error.is_none() {
-            self.error = Some(error);
-        }
+    /// Keep the first failure: later ones follow from it.
+    fn record_failure(&mut self, failure: GpuFailure) {
+        self.failure.get_or_insert(failure);
     }
 }
 
@@ -46,7 +47,7 @@ impl GpuPoller {
         device.set_device_lost_callback(move |reason, message| {
             let (lock, wake) = &*callback_signal;
             if let Ok(mut state) = lock.lock() {
-                state.record_failure(format!("GPU device lost ({reason:?}): {message}"));
+                state.record_failure(GpuFailure::Lost(format!("({reason:?}): {message}")));
                 wake.notify_one();
             }
             let _ = wake_tx.send(());
@@ -89,9 +90,7 @@ impl GpuPoller {
                             }
                             Err(error) => {
                                 if let Ok(mut state) = lock.lock() {
-                                    state.record_failure(format!(
-                                        "GPU completion polling failed: {error}"
-                                    ));
+                                    state.record_failure(GpuFailure::Poll(error.to_string()));
                                     wake.notify_one();
                                 }
                                 return;
@@ -107,9 +106,9 @@ impl GpuPoller {
         })
     }
 
-    pub(super) fn failure(&self) -> Option<String> {
+    pub(super) fn failure(&self) -> Option<GpuFailure> {
         let (lock, _) = &*self.signal;
-        lock.lock().ok().and_then(|state| state.error.clone())
+        lock.lock().ok().and_then(|state| state.failure.clone())
     }
 
     pub(super) fn submitted(&self) {
@@ -154,8 +153,9 @@ mod tests {
     #[test]
     fn gpu_poll_failure_is_latched_without_replacing_the_first_cause() {
         let mut signal = PollSignal::default();
-        signal.record_failure("device lost".to_owned());
-        signal.record_failure("poll failed".to_owned());
-        assert_eq!(signal.error.as_deref(), Some("device lost"));
+        let lost = GpuFailure::Lost("(Unknown): hung".to_owned());
+        signal.record_failure(lost.clone());
+        signal.record_failure(GpuFailure::Poll("no device".to_owned()));
+        assert_eq!(signal.failure, Some(lost));
     }
 }

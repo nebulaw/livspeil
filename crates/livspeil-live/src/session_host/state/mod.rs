@@ -108,6 +108,8 @@ pub(super) struct State {
     pub(super) missed_marked: u64,
     /// Bookkeeping and presenter errors absorbed by [`State::degrade_presentations`].
     pub(super) degraded: u64,
+    /// Discards the Floor did not take, which only a stopped Floor does.
+    floor_refusals: u64,
 }
 
 impl Drop for State {
@@ -136,11 +138,7 @@ impl Drop for State {
         let terminal_time = self.pending_presentations.terminal_time();
         match self.pending_presentations.clear(terminal_time) {
             Ok(discarded) => {
-                if let Err(error) =
-                    self.discard_presentations(discarded, PresentationDiscardReason::Teardown)
-                {
-                    tracing::warn!(%error, "could not send terminal presentation discards during teardown");
-                }
+                self.discard_presentations(discarded, PresentationDiscardReason::Teardown);
             }
             Err(error) => {
                 tracing::warn!(%error, "could not clear presentation ledger during teardown")
@@ -191,6 +189,7 @@ impl State {
             timeline: crate::mode::Timeline::default(),
             missed_marked: 0,
             degraded: 0,
+            floor_refusals: 0,
         }
     }
 
