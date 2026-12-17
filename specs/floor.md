@@ -210,7 +210,7 @@ draws, not seen here yet):
 | Idle inhibit (`zwp_idle_inhibit_manager_v1`) | Not advertised | Nothing yet (Live never blanks the screen) | Video players |
 | Cursor shapes, apps' own cursors | Not shown (hub: not needed) | Apps cannot change the pointer's shape | All |
 | Multi-plane buffers, buffer transforms | Linear non-disjoint NV12 is sampled and converted in Live when advertised; tiled/disjoint/other multi-plane layouts and transforms are not served | Hardware video formats, camera buffers, rotated buffers and physical output acceptance remain open | Video players |
-| Pointer lock and relative motion | Served; relative motion with every move | Seen: Minecraft's mouse look (through XWayland) failed before 3a24f5e; retest pending | Games |
+| Pointer lock and relative motion | Served; relative motion with every move | Seen: Minecraft's mouse look (through XWayland) failed before 2c4d22a; retest pending | Games |
 
 ### Session mode
 
@@ -612,10 +612,10 @@ not share an unrelated X11 server lifetime; production startup keeps the
 capability enabled. The dedicated Firefox XWayland probe opens and renders
 through the X11 path; its Wayland wire log has no surface commits because it
 is not a Wayland client, while Alacritty through the same path also passes.
-At revision `2fd5b22`, the isolated native probe reached 188 host frames
+At revision `99b4883`, the isolated native probe reached 188 host frames
 (179 GPU compositions) and the XWayland probe reached 192 direct GPU-buffer
 frames on the RTX 5070 Ti, with no protocol errors or import refusals.
-The current Firefox fractional-scale probe at `a0f8239` configured output
+The current Firefox fractional-scale probe at `0350184` configured output
 scale 1.50, bound `wp_fractional_scale_manager_v1`, asserted the expected
 1132×744 logical picture, and reached 184 host frames (170 GPU compositions)
 with physical DMA-BUFs at least 1698×1116. This validates the compositor's
@@ -951,7 +951,7 @@ nested and the session modes. Slices and tests: the board's F2 plan.
 
 ### 6.1 How a frame travels today
 
-As built at `a3c695e`:
+As built at `d2d7d98`:
 
 1. **The app commits** a buffer, or only a frame callback request.
    `commit_window_root` (`server/state/compositor.rs:340`) marks the window
