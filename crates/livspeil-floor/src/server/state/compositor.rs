@@ -40,10 +40,13 @@ impl CompositorHandler for ServerState {
             // Whatever it was, and in whatever order its client destroyed it.
             state.output.leave(surface);
             state.remove_popup(surface);
+            let is_icon = |w: &Window| matches!(w.shell, Shell::DndIcon(_)) && w.is(surface);
+            if state.windows.iter().any(is_icon) {
+                state.dismiss_dnd_icon();
+            }
             if let Some(part_id) = state.surface_parts.remove(&object) {
                 let mut changed_window = None;
                 let mut destroyed_window = None;
-                let mut destroyed_dnd_icon = None;
                 let mut unsent = Vec::new();
                 for window in &mut state.windows {
                     if window
@@ -52,9 +55,6 @@ impl CompositorHandler for ServerState {
                         .is_some_and(|root| root.id() == object)
                     {
                         destroyed_window = Some(window.id);
-                        if matches!(&window.shell, Shell::DndIcon(_)) {
-                            destroyed_dnd_icon = Some((window.id, window.client, window.mapped));
-                        }
                         unsent.extend(window.content.unmap());
                         for (_, mut part) in window.child_content.drain() {
                             unsent.extend(part.unmap());
@@ -67,20 +67,6 @@ impl CompositorHandler for ServerState {
                 state.give_back_unsent(unsent);
                 if let Some(window) = destroyed_window {
                     state.forget_surface_frame_state(window);
-                }
-                if let Some((window, client, mapped)) = destroyed_dnd_icon {
-                    if let Some(index) = state
-                        .windows
-                        .iter()
-                        .position(|candidate| candidate.id == window)
-                    {
-                        state.windows.remove(index);
-                    }
-                    state.forget_surface_frame_state(window);
-                    if mapped {
-                        state.out.send(FromFloor::Closed(window));
-                    }
-                    tracing::debug!(?window, ?client, "floor: drag icon surface destroyed");
                 }
                 if let Some(window) = changed_window {
                     state.pending_surface_frames.insert(window);

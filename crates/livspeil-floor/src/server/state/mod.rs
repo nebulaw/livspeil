@@ -404,8 +404,10 @@ struct UnsentGpu {
 }
 
 impl PartState {
-    /// Store a new DMA-BUF commit in place of any picture, handing back the
-    /// commit it replaces if Live never received that one.
+    /// Store a new DMA-BUF commit in place of all the part showed or kept
+    /// waiting, handing back the commit it replaces if Live never received
+    /// that one. A picture Live still has is older than this commit: the next
+    /// one is read whole, not into it.
     #[must_use]
     fn set_gpu(
         &mut self,
@@ -414,7 +416,11 @@ impl PartState {
         release: Option<DrmSyncPoint>,
     ) -> Option<UnsentGpu> {
         let replaced = self.take_unsent_gpu();
+        if let Some((older, _)) = self.held.take() {
+            older.release();
+        }
         self.picture = None;
+        self.whole = true;
         self.gpu = Some((buffer, commit));
         self.gpu_release = release;
         self.gpu_unsent = true;

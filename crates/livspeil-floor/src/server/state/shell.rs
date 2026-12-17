@@ -175,19 +175,25 @@ impl ServerState {
         self.tell_opened(index, size);
     }
 
-    /// Window `index` is gone, its role destroyed or the surface dismissed:
-    /// its buffers go back to its client, nothing is kept by its number, and
-    /// Live is told it closed if it was open.
+    /// Window `index` is gone, its role destroyed or the surface dismissed.
     pub(super) fn remove_window(&mut self, index: usize) -> Window {
-        let mut window = self.windows.remove(index);
+        self.close_window(index);
+        self.windows.remove(index)
+    }
+
+    /// Window `index` shows nothing any more: its buffers go back to its
+    /// client, nothing is kept by its number, and Live is told it closed if
+    /// it was open.
+    pub(super) fn close_window(&mut self, index: usize) {
+        let window = &mut self.windows[index];
+        let id = window.id;
         let (told, unsent) = window.unmap();
         self.give_back_unsent(unsent);
-        self.leave_output(&window);
-        self.forget_surface_frame_state(window.id);
+        self.leave_output(&self.windows[index]);
+        self.forget_surface_frame_state(id);
         if told {
-            self.out.send(FromFloor::Closed(window.id));
+            self.out.send(FromFloor::Closed(id));
         }
-        window
     }
 
     /// `window` shows nothing any more: neither it nor its menus, whose
