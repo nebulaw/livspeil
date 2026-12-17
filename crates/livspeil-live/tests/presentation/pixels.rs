@@ -27,7 +27,8 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// `None` (said) without a Vulkan device that imports DMA-BUFs.
+    /// `None` (said) on a machine with no GPU that imports DMA-BUFs. One
+    /// that has it and then fails is a failure to see, not a skip.
     pub fn new() -> Option<Reader> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN,
@@ -46,17 +47,17 @@ impl Reader {
                     return None;
                 }
             };
-        let (device, queue) =
-            match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_features: wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF,
-                ..wgpu::DeviceDescriptor::default()
-            })) {
-                Ok(made) => made,
-                Err(e) => {
-                    eprintln!("SKIPPING: no GPU that imports DMA-BUFs: {e}");
-                    return None;
-                }
-            };
+        let imports = wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;
+        if !adapter.features().contains(imports) {
+            let name = adapter.get_info().name;
+            eprintln!("SKIPPING: {name} cannot import DMA-BUFs");
+            return None;
+        }
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: imports,
+            ..wgpu::DeviceDescriptor::default()
+        }))
+        .expect("a device of the GPU that imports DMA-BUFs");
         let refused = Arc::new(Mutex::new(None));
         let refusal = refused.clone();
         device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
