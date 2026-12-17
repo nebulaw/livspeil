@@ -467,7 +467,8 @@ One piece of work each, on `main` when the checks pass.
   a new size goes once the client answered the last configure (acked and
   committed) or after 100 ms; focus and states go at once. Scale: Live
   sends its scale with the output; clients are told it as
-  `preferred_buffer_scale` (rounded up) and `wp_fractional_scale_v1`, and
+  `wp_fractional_scale_v1` and, rounded up, as their output's scale
+  (`preferred_buffer_scale` is not sent: board A67), and
   `wp_viewporter` is served; a picture's logical size comes from its buffer
   scale and viewport and is the window's size, so a client drawing at
   Live's scale is shown one pixel for one. Next: DMA-BUF (N2).

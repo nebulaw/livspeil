@@ -22,8 +22,7 @@ Start a work round for: $ARGUMENTS
    track.
 4. **Brief and launch.** Launch the `implementer` agent once per track,
    in the background. Each brief is self-contained: worktree path and
-   branch, the commit trailer including
-   `Claude-Session: ${CLAUDE_SESSION_ID}` if a session URL is known,
+   branch, no commit trailers of any kind (`CLAUDE.md`),
    context (crates, docs, types it builds on), numbered tasks with
    acceptance tests, what is out of scope, and the report format.
 5. **Tell the user** in two or three lines: the tracks, their branches,

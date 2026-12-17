@@ -9,6 +9,8 @@
 //! clock, a renderer, a DMA-BUF, a Wayland client, or a thread. The caller
 //! supplies monotonic [`Duration`] values and acknowledges submissions with
 //! [`Presenter::submitted`], [`Presenter::kept`] and [`Presenter::settle`].
+//! A decision never fails: a time before the last one and a refresh no screen
+//! has are replaced and counted ([`Presenter::clamped`]).
 //! A flight is identified by its [`OutputTarget`], so a late event for an
 //! earlier frame cannot end the flight of a later one.
 //!
@@ -19,7 +21,9 @@ use std::time::Duration;
 
 use super::{NodeId, OutputTarget};
 
-const MIN_INTERVAL: Duration = Duration::from_micros(1);
+/// The fastest refresh believed (2 kHz): a screen that claims a nonsense one
+/// must not turn the rest after a kept frame into a spin.
+const MIN_INTERVAL: Duration = Duration::from_micros(500);
 const MAX_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_GAP: Duration = Duration::from_secs(1);
 const MAX_STEADY: Duration = Duration::from_secs(60);
@@ -193,13 +197,6 @@ impl Default for PresenterConfig {
 /// A malformed presenter configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PresenterError {
-    /// A supplied time moved backwards.
-    TimeWentBackwards {
-        /// Previous accepted time.
-        previous: Duration,
-        /// Rejected time.
-        attempted: Duration,
-    },
     /// A duration was outside the bounded policy range.
     InvalidConfig(&'static str),
 }
@@ -226,6 +223,7 @@ pub struct Presenter {
     last_now: Option<Duration>,
     in_flight: Option<InFlight>,
     watchdog_expirations: u64,
+    clamped: u64,
     rest_until: Option<Duration>,
     covering: Option<NodeId>,
     kind: ContentKind,
@@ -261,6 +259,7 @@ impl Presenter {
             last_now: None,
             in_flight: None,
             watchdog_expirations: 0,
+            clamped: 0,
             rest_until: None,
             covering: None,
             kind: ContentKind::Unknown,
@@ -294,6 +293,13 @@ impl Presenter {
         self.watchdog_expirations
     }
 
+    /// How many times and refresh intervals outside what the policy takes were
+    /// replaced by ones it does.
+    #[must_use]
+    pub const fn clamped(&self) -> u64 {
+        self.clamped
+    }
+
     /// The target of the frame waiting for the output boundary, if any.
     #[must_use]
     pub fn in_flight_target(&self) -> Option<OutputTarget> {
@@ -319,21 +325,26 @@ impl Presenter {
     }
 
     /// Follow the active output's measured refresh interval for no-op rests.
-    pub fn set_refresh_interval(&mut self, interval: Duration) -> Result<(), PresenterError> {
-        if !(MIN_INTERVAL..=MAX_INTERVAL).contains(&interval) {
-            return Err(PresenterError::InvalidConfig("refresh interval"));
-        }
-        self.config.refresh_interval = interval;
+    /// One no screen has is counted: too fast, it is clamped; too slow, the
+    /// last one stays, since clamping it would rest a second after each kept
+    /// frame.
+    pub fn set_refresh_interval(&mut self, interval: Duration) {
+        let believed = if interval > MAX_INTERVAL {
+            self.config.refresh_interval
+        } else {
+            interval.max(MIN_INTERVAL)
+        };
+        self.count_clamped(believed != interval);
+        self.config.refresh_interval = believed;
         self.rest_until = None;
-        Ok(())
     }
 
     /// Decide exactly one output action from the supplied refresh facts.
-    pub fn decide(&mut self, input: PresenterInput) -> Result<PresentDecision, PresenterError> {
-        self.accept_time(input.now)?;
-        self.expire_in_flight(input.now);
-        self.observe_covering(input.now, input.covering);
-        self.variable_refresh = self.refresh_state(input.now);
+    pub fn decide(&mut self, input: PresenterInput) -> PresentDecision {
+        let now = self.accept_time(input.now);
+        self.expire_in_flight(now);
+        self.observe_covering(now, input.covering);
+        self.variable_refresh = self.refresh_state(now);
 
         let wait = |reason, retry_at| PresentDecision::Wait {
             reason,
@@ -341,32 +352,32 @@ impl Presenter {
             variable_refresh: self.variable_refresh,
         };
         if !input.screen_ready {
-            return Ok(wait(WaitReason::NoScreen, None));
+            return wait(WaitReason::NoScreen, None);
         }
         if !input.needs_frame {
-            return Ok(wait(WaitReason::NoWork, self.refresh_deadline(input.now)));
+            return wait(WaitReason::NoWork, self.refresh_deadline(now));
         }
         if let Some(flight) = self.in_flight {
-            return Ok(wait(WaitReason::InFlight, Some(flight.deadline)));
+            return wait(WaitReason::InFlight, Some(flight.deadline));
         }
-        if let Some(until) = self.rest_until.filter(|until| *until > input.now) {
-            return Ok(wait(WaitReason::Rest, Some(until)));
+        if let Some(until) = self.rest_until.filter(|until| *until > now) {
+            return wait(WaitReason::Rest, Some(until));
         }
         if !input.buffer_available {
-            return Ok(wait(WaitReason::NoBuffer, None));
+            return wait(WaitReason::NoBuffer, None);
         }
         if let Some(covering) = input.covering
             && input.scanout_allowed
             && !input.no_scanout
         {
-            return Ok(PresentDecision::Scanout {
+            return PresentDecision::Scanout {
                 surface: covering.surface,
                 variable_refresh: self.variable_refresh,
-            });
+            };
         }
-        Ok(PresentDecision::Compose {
+        PresentDecision::Compose {
             variable_refresh: self.variable_refresh,
-        })
+        }
     }
 
     /// Record that a composed or direct frame was submitted to `target`.
@@ -379,12 +390,14 @@ impl Presenter {
         self.rest_until = None;
     }
 
-    /// Record that no visible frame was submitted at `now`.
-    pub fn kept(&mut self, now: Duration) -> Result<(), PresenterError> {
-        self.accept_time(now)?;
-        self.in_flight = None;
-        self.rest_until = Some(now.saturating_add(self.config.refresh_interval));
-        Ok(())
+    /// Record that no visible frame was submitted at `now`: rest until the
+    /// next refresh. Nothing changes while a frame is in flight, whose answer
+    /// is the next refresh.
+    pub fn kept(&mut self, now: Duration) {
+        let now = self.accept_time(now);
+        if self.in_flight.is_none() {
+            self.rest_until = Some(now.saturating_add(self.config.refresh_interval));
+        }
     }
 
     /// Record that the output showed, refused or released `target`. Only the
@@ -419,17 +432,17 @@ impl Presenter {
         }
     }
 
-    fn accept_time(&mut self, now: Duration) -> Result<(), PresenterError> {
-        if let Some(previous) = self.last_now
-            && now < previous
-        {
-            return Err(PresenterError::TimeWentBackwards {
-                previous,
-                attempted: now,
-            });
-        }
-        self.last_now = Some(now);
-        Ok(())
+    /// The time to decide at: `now`, or the last time when `now` is before
+    /// it, which is counted.
+    fn accept_time(&mut self, now: Duration) -> Duration {
+        let accepted = self.last_now.map_or(now, |last| last.max(now));
+        self.count_clamped(accepted != now);
+        self.last_now = Some(accepted);
+        accepted
+    }
+
+    fn count_clamped(&mut self, clamped: bool) {
+        self.clamped = self.clamped.saturating_add(u64::from(clamped));
     }
 
     fn observe_covering(&mut self, now: Duration, covering: Option<Covering>) {
@@ -523,7 +536,7 @@ mod tests {
     fn one_decision_never_composes_without_a_ready_screen_or_buffer() {
         let mut presenter = Presenter::standard();
         assert!(matches!(
-            presenter.decide(PresenterInput::default()).unwrap(),
+            presenter.decide(PresenterInput::default()),
             PresentDecision::Wait {
                 reason: WaitReason::NoScreen,
                 ..
@@ -534,7 +547,7 @@ mod tests {
             ..input(1)
         };
         assert!(matches!(
-            presenter.decide(no_buffer).unwrap(),
+            presenter.decide(no_buffer),
             PresentDecision::Wait {
                 reason: WaitReason::NoBuffer,
                 ..
@@ -545,12 +558,10 @@ mod tests {
     #[test]
     fn no_work_is_a_wait_even_when_a_buffer_is_free() {
         let mut presenter = Presenter::standard();
-        let decision = presenter
-            .decide(PresenterInput {
-                needs_frame: false,
-                ..input(1)
-            })
-            .unwrap();
+        let decision = presenter.decide(PresenterInput {
+            needs_frame: false,
+            ..input(1)
+        });
         assert!(matches!(
             decision,
             PresentDecision::Wait {
@@ -566,7 +577,7 @@ mod tests {
         let mut facts = covering(1, ContentKind::Game);
         facts.scanout_allowed = true;
         assert!(matches!(
-            presenter.decide(facts).unwrap(),
+            presenter.decide(facts),
             PresentDecision::Scanout {
                 surface: SURFACE,
                 ..
@@ -575,7 +586,7 @@ mod tests {
         presenter.reset();
         facts.no_scanout = true;
         assert!(matches!(
-            presenter.decide(facts).unwrap(),
+            presenter.decide(facts),
             PresentDecision::Compose { .. }
         ));
     }
@@ -587,32 +598,28 @@ mod tests {
             ..PresenterConfig::default()
         })
         .unwrap();
-        let first = presenter
-            .decide(PresenterInput {
-                now: Duration::from_secs(1),
-                screen_ready: true,
-                needs_frame: true,
-                buffer_available: true,
-                covering: Some(Covering {
-                    surface: NodeId(41),
-                    content: ContentKind::Video,
-                    new_frame: true,
-                }),
-                ..PresenterInput::default()
-            })
-            .unwrap();
+        let first = presenter.decide(PresenterInput {
+            now: Duration::from_secs(1),
+            screen_ready: true,
+            needs_frame: true,
+            buffer_available: true,
+            covering: Some(Covering {
+                surface: NodeId(41),
+                content: ContentKind::Video,
+                new_frame: true,
+            }),
+            ..PresenterInput::default()
+        });
         assert!(first.variable_refresh());
-        presenter.kept(Duration::from_secs(1)).unwrap();
-        let idle = presenter
-            .decide(PresenterInput {
-                now: Duration::from_secs(20),
-                screen_ready: true,
-                needs_frame: false,
-                buffer_available: true,
-                covering: presenter.covering(),
-                ..PresenterInput::default()
-            })
-            .unwrap();
+        presenter.kept(Duration::from_secs(1));
+        let idle = presenter.decide(PresenterInput {
+            now: Duration::from_secs(20),
+            screen_ready: true,
+            needs_frame: false,
+            buffer_available: true,
+            covering: presenter.covering(),
+            ..PresenterInput::default()
+        });
         assert!(matches!(
             idle,
             PresentDecision::Wait {
@@ -626,21 +633,19 @@ mod tests {
     #[test]
     fn ineligible_scanout_falls_back_without_submitting_or_losing_cached_cover() {
         let mut presenter = Presenter::standard();
-        let frame = presenter
-            .decide(PresenterInput {
-                now: Duration::from_millis(1),
-                screen_ready: true,
-                needs_frame: true,
-                buffer_available: true,
-                covering: Some(Covering {
-                    surface: NodeId(9),
-                    content: ContentKind::Game,
-                    new_frame: true,
-                }),
-                scanout_allowed: false,
-                ..PresenterInput::default()
-            })
-            .unwrap();
+        let frame = presenter.decide(PresenterInput {
+            now: Duration::from_millis(1),
+            screen_ready: true,
+            needs_frame: true,
+            buffer_available: true,
+            covering: Some(Covering {
+                surface: NodeId(9),
+                content: ContentKind::Game,
+                new_frame: true,
+            }),
+            scanout_allowed: false,
+            ..PresenterInput::default()
+        });
         assert_eq!(frame.route(), Some(Route::Composed));
         assert!(!presenter.in_flight());
         assert_eq!(
@@ -650,25 +655,67 @@ mod tests {
     }
 
     #[test]
-    fn output_interval_controls_noop_rest_and_rejects_hostile_values() {
+    fn output_interval_controls_noop_rest() {
         let mut presenter = Presenter::standard();
-        presenter
-            .set_refresh_interval(Duration::from_millis(8))
-            .unwrap();
-        let _ = presenter.decide(input(1)).unwrap();
-        presenter.kept(Duration::from_millis(1)).unwrap();
+        presenter.set_refresh_interval(Duration::from_millis(8));
+        let _ = presenter.decide(input(1));
+        presenter.kept(Duration::from_millis(1));
         assert!(matches!(
-            presenter.decide(input(2)).unwrap(),
+            presenter.decide(input(2)),
             PresentDecision::Wait {
                 reason: WaitReason::Rest,
                 retry_at: Some(at),
                 ..
             } if at == Duration::from_millis(9)
         ));
-        assert_eq!(
-            presenter.set_refresh_interval(Duration::ZERO),
-            Err(PresenterError::InvalidConfig("refresh interval"))
-        );
+        assert_eq!(presenter.clamped(), 0);
+    }
+
+    /// How long a kept frame rests.
+    fn rest(presenter: &mut Presenter) -> Duration {
+        let _ = presenter.decide(input(1));
+        presenter.kept(Duration::from_millis(1));
+        let PresentDecision::Wait {
+            reason: WaitReason::Rest,
+            retry_at: Some(until),
+            ..
+        } = presenter.decide(input(1))
+        else {
+            panic!("a kept frame rests");
+        };
+        until - Duration::from_millis(1)
+    }
+
+    #[test]
+    fn an_out_of_range_refresh_is_clamped() {
+        let mut presenter = Presenter::standard();
+        presenter.set_refresh_interval(Duration::ZERO);
+        assert_eq!(presenter.clamped(), 1);
+        assert_eq!(rest(&mut presenter), MIN_INTERVAL);
+    }
+
+    #[test]
+    fn a_refresh_slower_than_any_screens_keeps_the_last_one() {
+        let mut presenter = Presenter::standard();
+        let last = Duration::from_millis(8);
+        presenter.set_refresh_interval(last);
+        for interval in [MAX_INTERVAL + Duration::from_nanos(1), Duration::MAX] {
+            presenter.set_refresh_interval(interval);
+            assert_eq!(rest(&mut presenter), last);
+        }
+        assert_eq!(presenter.clamped(), 2);
+    }
+
+    #[test]
+    fn a_kept_frame_does_not_end_a_flight() {
+        let mut presenter = Presenter::standard();
+        let _ = presenter.decide(input(1));
+        presenter.submitted(TARGET);
+        presenter.kept(Duration::from_millis(2));
+        assert_eq!(presenter.in_flight_target(), Some(TARGET));
+        // And leaves no rest behind it.
+        assert!(presenter.settle(TARGET));
+        assert!(presenter.decide(input(3)).route().is_some());
     }
 
     #[test]
@@ -676,28 +723,28 @@ mod tests {
         let mut presenter = Presenter::standard();
         let facts = input(1);
         assert!(matches!(
-            presenter.decide(facts).unwrap(),
+            presenter.decide(facts),
             PresentDecision::Compose { .. }
         ));
         presenter.submitted(TARGET);
         assert!(matches!(
-            presenter.decide(input(2)).unwrap(),
+            presenter.decide(input(2)),
             PresentDecision::Wait {
                 reason: WaitReason::InFlight,
                 ..
             }
         ));
         assert!(presenter.settle(TARGET));
-        presenter.kept(Duration::from_millis(3)).unwrap();
+        presenter.kept(Duration::from_millis(3));
         assert!(matches!(
-            presenter.decide(input(4)).unwrap(),
+            presenter.decide(input(4)),
             PresentDecision::Wait {
                 reason: WaitReason::Rest,
                 ..
             }
         ));
         assert!(matches!(
-            presenter.decide(input(20)).unwrap(),
+            presenter.decide(input(20)),
             PresentDecision::Compose { .. }
         ));
     }
@@ -719,11 +766,11 @@ mod tests {
     #[test]
     fn a_lost_answer_expires_after_the_deadline_and_the_wait_names_it() {
         let mut presenter = Presenter::standard();
-        presenter.decide(input(1)).unwrap();
+        presenter.decide(input(1));
         presenter.submitted(TARGET);
         let deadline = Duration::from_millis(1) + PresenterConfig::default().in_flight_timeout;
         assert!(matches!(
-            presenter.decide(input(500)).unwrap(),
+            presenter.decide(input(500)),
             PresentDecision::Wait {
                 reason: WaitReason::InFlight,
                 retry_at: Some(at),
@@ -733,7 +780,7 @@ mod tests {
         assert_eq!(presenter.watchdog_expirations(), 0);
         let after = u64::try_from(deadline.as_millis()).unwrap();
         assert!(matches!(
-            presenter.decide(input(after)).unwrap(),
+            presenter.decide(input(after)),
             PresentDecision::Compose { .. }
         ));
         assert!(!presenter.in_flight());
@@ -747,10 +794,10 @@ mod tests {
     #[test]
     fn declared_video_starts_vrr_and_idles_it_off() {
         let mut presenter = Presenter::standard();
-        let first = presenter.decide(covering(1, ContentKind::Video)).unwrap();
+        let first = presenter.decide(covering(1, ContentKind::Video));
         assert!(first.variable_refresh());
         assert!(presenter.variable_refresh());
-        let idle = presenter.decide(input(600)).unwrap();
+        let idle = presenter.decide(input(600));
         assert!(!idle.variable_refresh());
         assert!(!presenter.variable_refresh());
     }
@@ -759,14 +806,12 @@ mod tests {
     fn unknown_content_needs_a_steady_run_but_a_photo_never_enables_vrr() {
         let mut presenter = Presenter::standard();
         for at in (0..=1_016).step_by(16) {
-            let _ = presenter
-                .decide(covering(at, ContentKind::Unknown))
-                .unwrap();
+            let _ = presenter.decide(covering(at, ContentKind::Unknown));
         }
         assert!(presenter.variable_refresh());
         presenter.reset();
         for at in (1_024..=2_000).step_by(16) {
-            let _ = presenter.decide(covering(at, ContentKind::Photo)).unwrap();
+            let _ = presenter.decide(covering(at, ContentKind::Photo));
         }
         assert!(!presenter.variable_refresh());
     }
@@ -775,9 +820,7 @@ mod tests {
     fn a_new_covering_surface_restarts_unknown_content_detection() {
         let mut presenter = Presenter::standard();
         for at in (0..=1_016).step_by(16) {
-            let _ = presenter
-                .decide(covering(at, ContentKind::Unknown))
-                .unwrap();
+            let _ = presenter.decide(covering(at, ContentKind::Unknown));
         }
         assert!(presenter.variable_refresh());
         let other = PresenterInput {
@@ -788,27 +831,33 @@ mod tests {
             }),
             ..input(1_016)
         };
-        let _ = presenter.decide(other).unwrap();
+        let _ = presenter.decide(other);
         assert!(!presenter.variable_refresh());
     }
 
     #[test]
-    fn backwards_time_is_rejected_without_mutating_the_policy() {
+    fn time_going_backwards_is_clamped_and_still_decides() {
         let mut presenter = Presenter::standard();
-        let before = presenter.decide(covering(100, ContentKind::Video)).unwrap();
-        let error = presenter.decide(covering(99, ContentKind::Photo));
-        assert_eq!(
-            error,
-            Err(PresenterError::TimeWentBackwards {
-                previous: Duration::from_millis(100),
-                attempted: Duration::from_millis(99),
-            })
-        );
-        assert_eq!(presenter.variable_refresh(), before.variable_refresh());
-        assert_eq!(
-            presenter.decide(covering(100, ContentKind::Video)).unwrap(),
-            before
-        );
+        let first = presenter.decide(covering(100, ContentKind::Video));
+        assert_eq!(first.route(), Some(Route::Composed));
+        // Decided as at the last time: the same answer, and a deadline
+        // measured from it.
+        assert_eq!(presenter.decide(covering(99, ContentKind::Video)), first);
+        assert_eq!(presenter.clamped(), 1);
+        presenter.submitted(TARGET);
+        let deadline = Duration::from_millis(100) + PresenterConfig::default().in_flight_timeout;
+        assert!(matches!(
+            presenter.decide(input(0)),
+            PresentDecision::Wait {
+                reason: WaitReason::InFlight,
+                retry_at: Some(at),
+                ..
+            } if at == deadline
+        ));
+        assert_eq!(presenter.clamped(), 2);
+        // Time moves on from the last one it took.
+        let _ = presenter.decide(input(100));
+        assert_eq!(presenter.clamped(), 2);
     }
 
     #[test]

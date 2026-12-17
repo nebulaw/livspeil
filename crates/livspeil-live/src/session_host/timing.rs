@@ -36,10 +36,7 @@ impl Inspect for Timing<'_> {
             .row("refresh", format!("{} ({hz:.1} Hz)", ms(interval)))
             .row("direct scanout", st.direct)
             .row("variable refresh", st.vrr)
-            .row(
-                "frame in flight",
-                self.presenter.in_flight().unwrap_or(false),
-            );
+            .row("frame in flight", self.presenter.in_flight());
         let v = &st.vblank;
         out.section("vblanks", "", None, |out| {
             out.row("shown", v.shown)

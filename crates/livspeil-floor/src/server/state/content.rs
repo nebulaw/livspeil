@@ -173,11 +173,8 @@ impl ServerState {
         w.content.offset = view.offset;
         w.content.view = Some(view);
         let id = w.id;
-        let was_mapped = w.mapped;
-        if !was_mapped {
-            self.activate_layer(index);
-            self.windows[index].mapped = true;
-            self.tell_opened(index, view.logical);
+        if !w.mapped {
+            self.map_window(index, view.logical);
         }
         self.next_lend += 1;
         picture.lend = self.next_lend;

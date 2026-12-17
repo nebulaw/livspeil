@@ -81,7 +81,7 @@ struct Target {
 }
 
 /// Failure while acquiring/releasing a scanout target or drawing into it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RenderError<E> {
     /// The renderer callback failed before a frame could be presented.
     Draw(E),
@@ -241,6 +241,11 @@ impl SessionScreen {
     #[must_use]
     pub fn refresh_mhz(&self) -> u32 {
         self.refresh_mhz
+    }
+
+    /// How many buffers it has.
+    pub(crate) fn buffer_count(&self) -> usize {
+        self.targets.len()
     }
 
     /// A buffer Live holds and may draw into now, if any (none while the
@@ -410,6 +415,52 @@ impl SessionScreen {
             }
         });
         Ok(Some(buffer))
+    }
+}
+
+#[cfg(test)]
+impl SessionScreen {
+    /// A screen of `count` buffers on a device that draws nothing, for tests
+    /// of what its messages change.
+    pub(crate) fn without_a_gpu(serial: u64, count: usize) -> SessionScreen {
+        let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let target = || Target {
+            texture: texture.clone(),
+            view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            state: TargetState::Held,
+            sync_state: ExternalTargetState::Uninitialized,
+        };
+        SessionScreen {
+            serial,
+            size: (1, 1),
+            refresh_mhz: 60_000,
+            targets: (0..count).map(|_| target()).collect(),
+            paused: false,
+            epoch: Arc::new(AtomicU64::new(0)),
+            send: Arc::new(|_| {}),
+            device,
+        }
+    }
+
+    /// What [`Self::render_damaged`] does to the lease of the buffer it
+    /// draws into, without the drawing.
+    pub(crate) fn lease_for_a_frame(&mut self) -> Option<usize> {
+        let buffer = self.free_buffer()?;
+        self.targets[buffer].state.render().then_some(buffer)
     }
 }
 
