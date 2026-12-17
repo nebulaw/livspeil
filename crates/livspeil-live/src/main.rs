@@ -204,6 +204,9 @@ fn main() -> ExitCode {
         }
         return code;
     }
+    // Only a session has a log of its own, and only Linux runs one.
+    #[cfg(not(target_os = "linux"))]
+    let _ = session_log;
 
     // Frame times on the real GPU: F3 shows them, F4 writes the log;
     // `LIVSPEIL_HUD=1` starts with them shown.

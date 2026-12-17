@@ -117,20 +117,26 @@ fn version_reports_a_development_build_without_a_release_store() {
 }
 
 #[test]
-fn logs_reads_the_requested_session_from_the_xdg_state_home() {
+fn logs_reads_the_requested_session_from_the_platform_state_dir() {
     let tmp = TempDir::new("logs");
     let state = tmp.0.join("state");
-    let logs = state.join("livspeil/logs");
+    let env = [("XDG_STATE_HOME", s(&state)), ("HOME", s(&tmp.0))];
+    // Where this platform keeps state: `XDG_STATE_HOME` on Linux,
+    // `~/Library/Logs` on macOS.
+    let state_dir = livspeil_log::state_dir(|key| {
+        env.iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value.to_string())
+    })
+    .unwrap();
+    let logs = state_dir.join("livspeil/logs");
     fs::create_dir_all(&logs).unwrap();
     fs::write(
         logs.join("session-0007-2026-12-14T12-00-00Z.log"),
         "session seven\n",
     )
     .unwrap();
-    let out = livspeil_with_env(
-        &["logs", "7"],
-        &[("XDG_STATE_HOME", s(&state)), ("HOME", s(&tmp.0))],
-    );
+    let out = livspeil_with_env(&["logs", "7"], &env);
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "session seven\n");
 }

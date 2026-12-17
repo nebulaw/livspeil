@@ -2122,6 +2122,7 @@ dependencies = [
  "livspeil-script",
  "livspeil-testkit",
  "livspeil-wasm-host",
+ "rustix 1.1.6",
  "serde_json",
  "tempfile",
 ]

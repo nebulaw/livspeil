@@ -65,6 +65,7 @@ pub fn command(app: &AppEntry) -> Vec<String> {
 }
 
 /// Bound arbitrary command text before it crosses the logging boundary.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn bounded_log_text(text: &str) -> String {
     let mut result = String::new();
     let _ = append_log_text(&mut result, text, MAX_COMMAND_LOG_BYTES);
