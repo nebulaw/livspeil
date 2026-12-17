@@ -619,6 +619,19 @@ impl Pictures {
         });
     }
 
+    /// A refresh drew and kept the screen: the Floor answers the frame
+    /// callbacks of `windows` (from [`Pictures::visible`]) and nothing else.
+    /// Presentation feedback is never touched, because no frame of theirs
+    /// reached the screen.
+    pub fn refreshed_without_flip(&self, windows: &[PresentedWindow]) {
+        if windows.is_empty() {
+            return;
+        }
+        self.store.borrow().send(ToFloor::Refreshed {
+            windows: windows.iter().map(|shown| shown.window).collect(),
+        });
+    }
+
     /// Call `poll` whenever a buffer's release waits for Live's GPU: the
     /// host polls the device then, so the release does not wait for the
     /// next frame drawn. Without it, releases go out when the host next

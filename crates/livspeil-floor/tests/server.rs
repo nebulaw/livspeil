@@ -5877,6 +5877,40 @@ fn presentation_feedback_preserves_exact_generation_ordering() {
     ));
 }
 
+/// A refresh that showed nothing new (`ToFloor::Refreshed`) answers frame
+/// callbacks only: the feedback of the frame still in flight stays queued
+/// until its own vblank report.
+#[test]
+fn refresh_without_new_content_leaves_presentation_feedback_queued() {
+    let mut fx = presentation_fx();
+    let window = fx.presentation_window();
+    let generation = fx.next_presentation_generation(window);
+
+    fx.server.send(ToFloor::Refreshed {
+        windows: vec![window],
+    });
+    for _ in 0..6 {
+        fx.step();
+    }
+    assert!(fx.client.presentation_feedbacks.is_empty());
+
+    fx.server.send(ToFloor::Presented {
+        windows: vec![PresentedWindow {
+            window,
+            generation,
+            zero_copy: false,
+        }],
+        time: Some(Duration::new(5, 6)),
+        sequence: 1,
+        refresh_mhz: 60_000,
+    });
+    fx.wait_for_presentation_feedback(1);
+    assert!(matches!(
+        fx.client.presentation_feedbacks[0],
+        PresentationFeedback::Presented { .. }
+    ));
+}
+
 /// A physical report without both monotonic vblank time and refresh timing is
 /// not a presentation claim; Floor safely terminates the feedback as dropped.
 #[test]
