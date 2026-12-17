@@ -467,12 +467,13 @@ new (owner, 2026-12-18). The Debug mode's speed (A66) is on the shelf.
 Now, in this order (2026-12-18):
 1. The wheel (A47) and the X11 windows that never left the Floor (A46),
    then Eden 0.1.3.
-2. A64 to its end: the seat epoch (a console switch cannot end a newer
-   frame), one record of a frame's flight, frames that failed to show are
-   shown again, the host's state split by owner.
-3. The audit's rows still "In progress" (R02 to R11, S01 to S07, T01 to T07,
-   V02, V05): each is closed with its test, or gets a failing test and a fix.
-   P0 first.
+2. What the audit of December 18 found, by how likely and how bad: a refused
+   or lost frame never ends the session or stays unshown (A73, with A64's
+   slices 3b and 6), a monitor switched off and on (A74), file descriptors
+   (A75), GPU memory (A76, A77), XWayland starting again (A78). Then the
+   rules that hold but have no test (R04, T01, R09) and A02.
+3. The rest of A64: one record of a frame's flight, and the host's state
+   split by owner.
 4. The rest of A58: Desk, windows and workspaces on the scene (S4, S5, S6),
    which also retire Live's spring adapter. `interrupt` (S3, D106) is built
    in the theme and the scene.
