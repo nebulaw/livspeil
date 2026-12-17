@@ -1658,6 +1658,29 @@ impl SessionSender {
     pub fn send(&self, message: ToSession);
 }
 
+/// A test's look at what the headless screen shows: called on the screen's thread at the vblank that puts a frame on the screen, with the buffer itself.
+#[derive(Clone)]
+pub struct FlipTap(_);
+// (and private fields)
+impl FlipTap {
+    /// Call `tap` at each flip.
+    pub fn new(tap: impl Fn(FlippedFrame) + Send + Sync + 'static) -> Self;
+}
+// impl Debug
+
+/// A frame a headless screen just put up ([`FlipTap`]).
+#[derive(Debug)]
+pub struct FlippedFrame {
+    /// The vblank's number, as in [`Vblank::sequence`].
+    pub sequence: u32,
+    /// A buffer of the screen's or a client's.
+    pub frame: Frame,
+    /// The buffer's plane (a copy of its file).
+    pub plane: DmabufPlane,
+    /// Its size in pixels.
+    pub size: (u32, u32),
+}
+
 /// A headless screen's mode and run.
 #[derive(Clone, Debug)]
 pub struct HeadlessOptions {
@@ -1675,6 +1698,8 @@ pub struct HeadlessOptions {
     pub record: HeadlessRecord,
     /// Pointer input to send, each at its time after the start, as the seat sends what libinput reads (the screen has no devices).
     pub input: Vec<(Duration, PointerInput)>,
+    /// Called with each frame a flip puts on the screen, to read it.
+    pub on_flip: Option<FlipTap>,
 }
 // impl Default
 

@@ -12,12 +12,14 @@
 //! only the driver is replaced: a commit in flight completes at the next
 //! tick of a timer running at the mode's refresh, and that tick is the
 //! vblank. Each vblank is recorded ([`HeadlessRecord`]) for the test to
-//! read. There is no DRM master, no modeset, no devices (pointer input
+//! read; a test that needs the pixels too gets each flipped buffer at
+//! that moment ([`FlipTap`]). There is no DRM master, no modeset, no devices (pointer input
 //! comes from [`HeadlessOptions::input`]) and no cursor image; nothing is
 //! published outside the process. After
 //! [`HeadlessOptions::run_for`] the screen says [`FromSession::Stopped`]
 //! and stops, which ends the session host's loop.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -61,6 +63,42 @@ pub struct HeadlessOptions {
     /// Pointer input to send, each at its time after the start, as the
     /// seat sends what libinput reads (the screen has no devices).
     pub input: Vec<(Duration, PointerInput)>,
+    /// Called with each frame a flip puts on the screen, to read it.
+    pub on_flip: Option<FlipTap>,
+}
+
+/// A test's look at what the headless screen shows: called on the
+/// screen's thread at the vblank that puts a frame on the screen, with
+/// the buffer itself. The screen holds that buffer until a later flip
+/// replaces it, and flips only on this thread, so nobody draws into it
+/// while the tap reads: these are the pixels a monitor would show.
+#[derive(Clone)]
+pub struct FlipTap(Arc<dyn Fn(FlippedFrame) + Send + Sync>);
+
+impl FlipTap {
+    /// Call `tap` at each flip. A slow one delays the next vblank.
+    pub fn new(tap: impl Fn(FlippedFrame) + Send + Sync + 'static) -> Self {
+        FlipTap(Arc::new(tap))
+    }
+}
+
+impl std::fmt::Debug for FlipTap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FlipTap")
+    }
+}
+
+/// A frame a headless screen just put up ([`FlipTap`]).
+#[derive(Debug)]
+pub struct FlippedFrame {
+    /// The vblank's number, as in [`Vblank::sequence`].
+    pub sequence: u32,
+    /// A buffer of the screen's or a client's.
+    pub frame: Frame,
+    /// The buffer's plane (a copy of its file).
+    pub plane: DmabufPlane,
+    /// Its size in pixels.
+    pub size: (u32, u32),
 }
 
 impl Default for HeadlessOptions {
@@ -73,6 +111,7 @@ impl Default for HeadlessOptions {
             render_node: None,
             record: HeadlessRecord::default(),
             input: Vec::new(),
+            on_flip: None,
         }
     }
 }
@@ -195,6 +234,17 @@ impl Outbox {
     }
 }
 
+/// `plane` with a file of its own.
+fn copy(plane: &DmabufPlane) -> Result<DmabufPlane, SessionError> {
+    Ok(DmabufPlane {
+        fd: plane
+            .fd
+            .try_clone()
+            .map_err(|e| SessionError(format!("copy a buffer's file: {e}")))?,
+        ..*plane
+    })
+}
+
 /// The screen's thread state.
 struct Headless {
     options: HeadlessOptions,
@@ -203,6 +253,9 @@ struct Headless {
     outbox: Outbox,
     /// The lent buffers (kept alive while Live may draw into them).
     buffers: Vec<GbmBuffer>,
+    /// The planes of every buffer a flip may show, for the tap: the
+    /// screen's own, and clients' by number until forgotten.
+    planes: HashMap<Frame, DmabufPlane>,
     flips: Option<Flips>,
     /// A commit is in flight; the next tick completes it.
     in_flight: bool,
@@ -236,6 +289,7 @@ fn run(
         gbm,
         outbox,
         buffers: Vec::new(),
+        planes: HashMap::new(),
         flips: None,
         in_flight: false,
         sequence: 0,
@@ -326,8 +380,14 @@ impl Headless {
                 self.steps(steps);
             }
             ToSession::Scanout {
-                screen, id, size, ..
+                screen,
+                id,
+                plane,
+                size,
             } if screen == SERIAL => {
+                if self.options.on_flip.is_some() {
+                    self.planes.insert(Frame::Client(id), plane);
+                }
                 let steps = match self.flips.as_mut() {
                     Some(flips) if size == self.options.size => flips.present_client(id),
                     Some(_) => vec![Step::Refused(id)],
@@ -344,11 +404,11 @@ impl Headless {
                     self.state_changed();
                 }
             }
+            ToSession::Forget(id) => {
+                self.planes.remove(&Frame::Client(id));
+            }
             ToSession::Shutdown => self.signal.stop(),
-            ToSession::Present { .. }
-            | ToSession::Scanout { .. }
-            | ToSession::Forget(_)
-            | ToSession::Input(_) => {}
+            ToSession::Present { .. } | ToSession::Scanout { .. } | ToSession::Input(_) => {}
         }
     }
 
@@ -403,6 +463,11 @@ impl Headless {
         if planes.iter().any(|p| p.modifier != modifier) {
             return Err(SessionError("GBM picked different modifiers".into()));
         }
+        if self.options.on_flip.is_some() {
+            for (buffer, plane) in planes.iter().enumerate() {
+                self.planes.insert(Frame::Buffer(buffer), copy(plane)?);
+            }
+        }
         self.buffers = buffers;
         self.flips = Some(Flips::new(BUFFERS));
         Ok(Screen {
@@ -438,9 +503,25 @@ impl Headless {
             });
             // A commit that ended without showing a frame carried state.
             vblank.state = vblank.flipped.is_none();
+            self.tap(vblank);
             self.steps(steps);
         }
         self.options.record.push(vblank);
+    }
+
+    /// Hand the frame `vblank` put on the screen to the test's tap.
+    fn tap(&self, vblank: Vblank) {
+        let (Some(tap), Some(frame)) = (&self.options.on_flip, vblank.flipped) else {
+            return;
+        };
+        if let Some(plane) = self.planes.get(&frame).and_then(|p| copy(p).ok()) {
+            (tap.0)(FlippedFrame {
+                sequence: vblank.sequence,
+                frame,
+                plane,
+                size: self.options.size,
+            });
+        }
     }
 
     /// Do `steps` as the seat backend does, with the timer for a driver.
