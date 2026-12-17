@@ -5,13 +5,15 @@
 //! input, the damage history, the presentation books and the output
 //! controller, and how each of the Floor's messages changes them.
 //!
-//! Three files, one owner each: this one holds the data and its startup and
-//! teardown; `messages` takes in the Floor's messages; `output` keeps the
-//! presentation books and drives the output controller, under the one rule
-//! that a bookkeeping error never ends the session (D97).
+//! One owner per file: this one holds the data and its startup and teardown;
+//! `messages` takes in the Floor's messages; `output` keeps the presentation
+//! books and drives the output controller, under the one rule that a
+//! bookkeeping error never ends the session (D97); `submit` is the one
+//! sequence by which a frame, composed or direct, reaches the output.
 
 mod messages;
 mod output;
+mod submit;
 #[cfg(test)]
 mod tests;
 
@@ -19,9 +21,7 @@ mod tests;
 use messages::ScreenEvent;
 #[cfg(test)]
 pub(super) use messages::screen_event_is_current;
-pub(super) use output::composed_plan;
-#[cfg(test)]
-use output::idle;
+pub(super) use submit::Outgoing;
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -105,6 +105,8 @@ pub(super) struct State {
     pub(super) missed_marked: u64,
     /// Bookkeeping and presenter errors absorbed by [`State::degrade_presentations`].
     pub(super) degraded: u64,
+    /// Discards the Floor did not take, which only a stopped Floor does.
+    floor_refusals: u64,
 }
 
 impl Drop for State {
@@ -117,8 +119,11 @@ impl Drop for State {
                 "presentation errors absorbed this session"
             );
         }
-        if let Ok(stats) = self.presenter.stats()
-            && (stats.watchdog_expirations > 0 || stats.ignored_events > 0 || stats.refused > 0)
+        let stats = self.presenter.stats();
+        if stats.watchdog_expirations > 0
+            || stats.ignored_events > 0
+            || stats.refused > 0
+            || stats.clamped > 0
         {
             tracing::warn!(
                 session_id = self.session_id,
@@ -126,6 +131,7 @@ impl Drop for State {
                 ignored_events = stats.ignored_events,
                 refused = stats.refused,
                 released = stats.released,
+                clamped = stats.clamped,
                 "output boundary counters"
             );
         }
@@ -133,11 +139,7 @@ impl Drop for State {
         let terminal_time = self.pending_presentations.terminal_time();
         match self.pending_presentations.clear(terminal_time) {
             Ok(discarded) => {
-                if let Err(error) =
-                    self.discard_presentations(discarded, PresentationDiscardReason::Teardown)
-                {
-                    tracing::warn!(%error, "could not send terminal presentation discards during teardown");
-                }
+                self.discard_presentations(discarded, PresentationDiscardReason::Teardown);
             }
             Err(error) => {
                 tracing::warn!(%error, "could not clear presentation ledger during teardown")
@@ -156,10 +158,8 @@ impl State {
         seat: SeatOptions,
         session_id: u64,
     ) -> Self {
-        let presenter = OutputController::standard();
-        if let Err(error) = presenter.set_refresh_mode(refresh_mode(seat.vrr)) {
-            tracing::error!(%error, "could not set initial output refresh policy");
-        }
+        let mut presenter = OutputController::standard();
+        presenter.set_refresh_mode(refresh_mode(seat.vrr));
         Self {
             floor,
             scheduler: FrameScheduler::new(Duration::from_micros(16_667)),
@@ -188,6 +188,7 @@ impl State {
             timeline: crate::mode::Timeline::default(),
             missed_marked: 0,
             degraded: 0,
+            floor_refusals: 0,
         }
     }
 

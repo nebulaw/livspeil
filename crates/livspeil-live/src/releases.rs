@@ -5,7 +5,7 @@
 //! newer installed release, and [`check`] offers it.
 //!
 //! The offer is a sticky toast (it never takes the keyboard from an app):
-//! the release, how many changes it brings and the newest of them, and two
+//! the release by name (D108), how many changes it brings and the newest of them, and two
 //! choices. "Restart now" makes it current and calls the host's restart
 //! (Live starts again into it with the same arguments); "Later" makes it
 //! current, so the next start uses it. Closing the toast decides nothing:
@@ -14,13 +14,17 @@
 //! and offers nothing. The host wakes [`check`] when the store's `newest`
 //! file changes ([`ReleaseMonitor::newest_file`], watched under
 //! [`RELEASES_TAG`]).
+//!
+//! A session on the seat also records that it started from its release
+//! ([`record_session_start`]): only a release someone has used can be
+//! approved (D108).
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use livspeil_release::{
-    CURRENT_LINK, LIVE, Manifest, Release, ReleaseError, Store, Switch, short_date,
+    CURRENT_LINK, LIVE, Manifest, Release, ReleaseError, Store, Switch, short_date, utc_now,
 };
 use livspeil_ui_core::{App, View};
 use livspeil_ui_widgets::{Toast, ToastTone, Toasts};
@@ -111,6 +115,33 @@ impl ReleaseMonitor {
     }
 }
 
+/// Record that a session runs from this program's release, as the evidence
+/// `livspeil release approve` asks for. Called once the session's screen is
+/// up. It writes on a thread of its own and only logs a failure, so it never
+/// delays or ends the session (D97); a development build records nothing.
+pub fn record_session_start() {
+    let record = || {
+        let exe = std::env::current_exe();
+        match exe.ok().and_then(|exe| record_start_of(&exe)) {
+            Some(Ok(id)) => tracing::info!(release = %id, "session start recorded"),
+            Some(Err(e)) => tracing::warn!(error = %e, "session start not recorded"),
+            None => {}
+        }
+    };
+    let thread = std::thread::Builder::new().name("livspeil-release".into());
+    if let Err(e) = thread.spawn(record) {
+        tracing::warn!(error = %e, "session start not recorded");
+    }
+}
+
+/// Record a start of the release the program at `exe` is part of, if it is
+/// part of one; its id.
+fn record_start_of(exe: &Path) -> Option<Result<String, ReleaseError>> {
+    let (store, release) = Store::of_executable(exe)?;
+    let recorded = store.record_start(&release, &utc_now());
+    Some(recorded.map(|()| release.manifest.id))
+}
+
 /// How a host restarts Live into the current release.
 pub type Restart = Rc<dyn Fn(&mut App)>;
 
@@ -128,7 +159,7 @@ pub fn check(
         return;
     };
     let newer = offer.newer;
-    let mut text = format!("The release of {}", short_date(&newer.date));
+    let mut text = format!("{} ({})", newer.title(), short_date(&newer.date));
     text.push_str(&match newer.changes.len() {
         0 => ".".to_owned(),
         1 => format!(": {}.", newer.changes[0]),
@@ -182,6 +213,10 @@ mod tests {
             Manifest {
                 id: id.into(),
                 commit: commit.into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: None,
                 date: date.into(),
                 previous: None,
@@ -222,5 +257,30 @@ mod tests {
         assert!(switch.changed());
         assert_eq!(switch.to, new);
         assert!(monitor.poll().is_none());
+    }
+
+    #[test]
+    fn a_sessions_start_is_recorded_in_its_release_only() {
+        let root = tempfile::tempdir().unwrap();
+        let id = "20261205-1000-aaaaaaaa";
+        release(root.path(), id, "2026-12-05T10:00:00+04:00", "aaaaaaaa");
+        let exe = root.path().join("releases").join(id).join("bin/livspeil");
+        let (store, release) = Store::of_executable(&exe).unwrap();
+        assert!(!store.has_started(&release));
+        assert_eq!(record_start_of(&exe).unwrap().unwrap(), id);
+        assert!(store.has_started(&release));
+        // A cargo build, as this test is, is part of no release.
+        let own = std::env::current_exe().unwrap();
+        assert!(record_start_of(&own).is_none());
+    }
+
+    #[test]
+    fn a_start_that_cannot_be_recorded_is_an_error_and_not_a_panic() {
+        let root = tempfile::tempdir().unwrap();
+        let id = "20261205-1000-aaaaaaaa";
+        release(root.path(), id, "2026-12-05T10:00:00+04:00", "aaaaaaaa");
+        let dir = root.path().join("releases").join(id);
+        fs::create_dir(dir.join("started")).unwrap();
+        assert!(record_start_of(&dir.join("bin/livspeil")).unwrap().is_err());
     }
 }

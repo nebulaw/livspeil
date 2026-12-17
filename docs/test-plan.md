@@ -33,6 +33,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73 (the Floor; N56 to N62 and N64 skipped without render node 226:128 or syncobj eventfd) |
+| `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151, N153 to N155 (what clients are charged for shared-memory pictures) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
 | `crates/livspeil-ui-host-winit/src/input.rs`, `platform.rs`, `crates/livspeil-ui-core/src/grab.rs` (unit tests) | The pointer grab of N3: raw motion only while held, the end on focus loss, the grab modes |
@@ -433,6 +434,31 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N119 | Through nested Live: an app that says game opens, then disconnects | Live's pictures know it as a game; forgotten once it closed |
 | N120 | Through nested Live with `wp_presentation` on: two commits with feedback, each shown by a refresh built from Live's own store (`presentation::n120_feedback_follows_the_generation_the_floor_queued_at_commit`) | Each refresh completes its own commit's feedback with the time and sequence given: the generation Live reports is the one the Floor queued at commit (A56). The vblank time is supplied by the test; a real vblank needs the GPU session probes. |
 | N121 | The same, on a window with a subsurface (whole-tree frames): two commits with feedback and no refresh between them (`presentation::n121_a_frame_replaced_before_a_draw_ends_its_feedback_at_once`) | The first commit's feedback ends discarded at once, from the store's report of the replaced frame; the refresh then presents the second (A56) |
+| N122 | The Floor at scale 1.5: a window of a client with fractional scale, and one asking to be fullscreen, from its first commit to its second picture (A44; `tests/outputs.rs`) | Told its scale before it draws; one `wl_surface.enter`, after its first content |
+| N123 | The output changes twice while a window has nothing drawn | The window learns the last scale and enters once, after its content; a surface with no role never does |
+| N124 | A window takes its content away, twice; one does with its menu open; another's role is destroyed under its surface | One `leave` each, the menu's too |
+| N125 | A menu whose role is destroyed and surface kept; a layer surface mapped, unmapped, mapped again, then its role destroyed | Each enters with its content and leaves once each time it loses it |
+| N126 | Eight menus opened and closed, by: role then surface, the role alone, the surface first, disconnecting; a menu closed before its open submenu; a layer surface's menus, closed by themselves and with the layer surface's role (`server/state/output_tests.rs`, on the Floor's own state) | The output's set of surfaces does not grow: the menu, and any opened from it, is gone from it at once, and nothing is left once the client is |
+| N127 | Two X11 windows (XWayland on its own display): another surface takes the place of an open window's, then the window is unmapped | The replaced surface leaves the output, then the window's own |
+| N128 | A client binds an output again once its window has content, and again once it has none | Told at once that the window is on it, and that it left; nothing for the empty window |
+| N129 | A menu's role is destroyed, and its surface made a menu again elsewhere (`tests/server.rs`) | The window is drawn without the first menu; the second is drawn and takes the pointer where it is |
+| N140 | A69, read from the Debug mode's Floor report (`tests/pictures.rs`, as are the rows to N155 but where said): a menu closed while Live holds the frame that shows it, by role then surface, and by the role alone; the frame comes back, then the window is unmapped | Nothing is lent once the frame is back, and nothing charged once the window is unmapped |
+| N141 | A window unmapped while its picture is out | Charged until the frame comes back, then nothing is |
+| N142 | A subsurface unmapped, or destroyed, while its picture is out | As N140 |
+| N143 | A toplevel's or a layer surface's role destroyed and its surface kept: with the picture back at the Floor, and with it out | Nothing charged once the window is gone and the picture is back |
+| N144 | A frame returned twice, with another picture out; a frame returned for another window; a frame with wrong part ids | The second return, and the wrong window's, settle nothing; a lending is settled by its number, whatever the part ids say |
+| N145 | A client disconnects with the pictures of its six subsurfaces out | They stay charged until the frame comes back, then only the other client is |
+| N146 | A window unmapped, then mapped again at another size, its old picture still out | The late return settles the old picture alone: the new one stays out, the next commit waits for it and is read into it |
+| N147 | Menus of 16 MB opened and closed with their frame out, more than the client's 512 MiB in all | The client goes on, and nothing is left charged |
+| N148 | A window resized, twice, while its picture is out | Each picture is charged its own size until it is settled |
+| N149 | A drag icon dismissed while its picture is out | Charged until the frame comes back |
+| N150 | The lending ledger alone (`server/state/pictures.rs`): numbers made up, used before and for another window; one picture lent again and again | A number settles its own lending, once, and is never given again; the picture is charged once |
+| N151 | A window's content becomes a GPU buffer while its picture is out | The picture is not kept when it comes back, nor charged |
+| N152 | A toplevel's role destroyed while Live has its frame, its callback unanswered and its presentation feedback waiting; a layer surface's role destroyed (`server/state/removal_tests.rs`, on the Floor's own state) | The feedback is discarded, and no record is left under the window's number |
+| N153 | While a window's picture is out: a GPU buffer, then a shared-memory one that changes a corner; and a shared-memory buffer, then a GPU one | The next picture is read whole, not into the older one; the buffer that waited is released and never shown over the GPU one |
+| N154 | A toplevel's role destroyed while a buffer waits for the picture that is out | The client has the buffer back |
+| N155 | An input method's popup dismissed, its parent having lost the keyboard, while its picture is out | Charged until the frame comes back |
+| N156 | With a menu open and nothing else due (`tests/server.rs`): the window commits a GPU buffer, with and without a frame callback; the menu does, the window idle; a GPU buffer comes while the window's picture is out and a shared-memory buffer waits for it | One frame for each commit, with that buffer and the other part kept; the late picture's return sends nothing |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
@@ -456,9 +482,12 @@ without the Xwayland binary.
 ## R. Local releases (D93)
 
 `crates/livspeil-release` (unit tests: ids, manifests, installing,
-switching, rollback, the command link), `crates/livspeil-live/src/releases.rs`
+switching, rollback, the command link) and its `tests/` (R30 to R69, on
+temporary Git repositories that read nobody's configuration),
+`crates/livspeil-cli/tests/release.rs` (R70 to R80, the commands as typed),
+`crates/livspeil-live/src/releases.rs`
 (unit tests: the monitor), `crates/livspeil-live/tests/releases.rs` (R01 to
-R03) and `tests/goldens.rs` (R10). Stores are temporary folders, never the
+R05) and `tests/goldens.rs` (R10). Stores are temporary folders, never the
 owner's.
 
 | Id | Case | Expected |
@@ -466,8 +495,15 @@ owner's.
 | R01 | Live run from release A; B installed after it; check twice | B offered once in a sticky toast with "Restart now" and "Later"; Later makes B current, no restart, not offered again |
 | R02 | The same, nested; Restart now | B current, the restart hook runs once, into `current/bin/livspeil-live` |
 | R03 | Live run from a cargo build | Not a release: nothing offered |
-| R10 | The offer over a window (golden `release-offer`) | "Update ready", the date, 3 changes and the newest, the two actions in a row under the text, neutral |
-| R20 | Owner: create a Git tag, run `make release`; run `~/.local/bin/livspeil wake`; commit something; try `make release` without a tag, then tag and release again | The tagged release records its tag; an untagged commit is refused; the second tagged release is offered within seconds; Later, then quit and start: the new one runs (`livspeil release`); `livspeil rollback` goes back; Restart now starts Live again into the newest |
+| R04 | The offered release is rejected while the toast shows; Restart now | Not made current, no restart, a notice says why |
+| R05 | A rejected newer release is installed | Not offered |
+| R10 | The offer over a window (golden `release-offer`) | "Update ready", "Eden 0.1.2, candidate 2" and the date, 3 changes and the newest, the two actions in a row under the text, neutral |
+| R20 | Owner: in the tree, `cargo run -p livspeil-cli -- release bump patch` (the installed v0.1.1 has no `bump`; the same for `approve` and `reject` after a rejection goes back to it), `make release`, `livspeil update`, then `livspeil wake` from a console; then `livspeil release approve`, or `livspeil release reject "reason"`, fix, `make release` again | `livspeil releases` shows "Eden 0.1.2, candidate 1"; approving makes the tag `v0.1.2` on its commit; rejecting goes back, and the next build is candidate 2 |
+| R30 to R37 | Releases without a version next to new ones; candidate numbers, also two installs at once; rejected and unreadable verdicts; the start record | The old ones list, update and roll back, and their reader takes the new manifests; numbers are unique; nothing leads to a rejected release; going back leads to the nearest release that was used; an unreadable verdict is neither offered nor lost |
+| R40 to R49 | `bump`: the commit, a dirty tree, a detached HEAD, a refused commit, several at once, finding the source, no Git, a hostile folder name, a hook that adds files | Only the two files are committed, without a tag; a refusal leaves files, commits and tags as they were; a half-done bump, a failed restore and a commit a hook added to are each named, with the way out |
+| R50 to R56 | What `make release` checks before and after the build | A numbered candidate of the commit; a dirty, moved, tagged or approved one is refused |
+| R60 to R69 | `approve` and `reject`: cut short half way, run again, both at once, a tag elsewhere, Git failing, nothing before to go back to | One verdict, the tag on the built commit or none, the manifest unchanged |
+| R70 to R80 | The commands as typed: without an id while another release runs, a mistyped id as the only word, a tag in another clone, names and standings, control characters | Nothing is guessed: a verdict needs a clear release and a reason; the output says which release is current and whether it is untried |
 
 ## T. The session's screen (Linux)
 
@@ -540,12 +576,12 @@ text console.
 | T69 | Variable refresh (`session_host::refresh`): a 60 fps game, a 24 fps video, a slideshow, a short scroll and another after a pause, a 200 ms hitch then idling, redraws of something else, another window or none, `fullscreen` and `off`; a window that says game or video, says photo while drawing steadily, starts saying game mid-run | On after a second of steady frames and from then; on; never, no deadline; never (the run starts again); on through the hitch, off exactly at the idle deadline; never; off at once; on while covered and off, never; on with the first frame, off when idle, on again with the next; never; on at its next frame and kept |
 | T57 | (owner) On the seat: open and close the launcher, move and raise windows, type in Alacritty, leave to another console and come back | Nothing left behind anywhere (no trails, stale corners, half-drawn windows or shadows); after coming back the whole screen is right |
 
-T70 to T81 are the presentation and input probes of F2 and F5 (`crates/livspeil-live/tests/presentation.rs`,
+T70 to T82 are the presentation and input probes of F2 and F5 (`crates/livspeil-live/tests/presentation.rs`,
 `--ignored`): Live's real session host, Floor and XWayland on a headless
 screen (`session_host::Output::Headless`: GBM buffers on the render node,
-flips completed by a 60 Hz timer, a cursor plane, no input, nothing
-published outside the process; pointer input from a script, as the seat
-sends it). T70 to T73 play a generated 60 fps video of 300 frames in mpv
+flips completed by a timer at the mode's refresh, 60 Hz except for T82's
+case at 165, a cursor plane, no input, nothing published outside the
+process; pointer input from a script, as the seat sends it). T70 to T73 play a generated 60 fps video of 300 frames in mpv
 fullscreen; T75 to T77 run an X11 client and T78 a Wayland client that
 is the test binary itself; T79 runs VS Code (or `LIVSPEIL_PROBE_APP`).
 Every app starts on a D-Bus session bus of its own (`dbus-run-session`):
@@ -558,7 +594,7 @@ keyring. Each skips (said) without a GPU, XWayland, its app or
 | --- | --- | --- |
 | T70 | mpv fullscreen on X11 with GLX (as Minecraft draws), no input (A40) | The 300 frames play in about 5 s with almost none dropped. Before the fix: two of mpv's buffers shown, then nothing for the rest of the run |
 | T71 | The same with Vulkan on X11 (A40) | As T70 |
-| T72 | The same with Vulkan on Wayland | As T70. Fails on A44 until mpv draws on Livspeil's Wayland |
+| T72 | The same with Vulkan on Wayland | As T70. Before A44's fix mpv ended with a protocol error at its start |
 | T73 | T71's video once mpv's buffer is shown as it is (A38, F2.4) | Live composes no frame of its own between mpv's first and last buffer shown directly |
 | T75 | Five wheel clicks down over a fullscreen X11 window (A47) | Five core presses of button 5 |
 | T76 | The same read through XInput 2, as Chromium and Electron apps read it (A47) | Five motions of the scroll valuator, one per click |
@@ -568,6 +604,7 @@ keyring. Each skips (said) without a GPU, XWayland, its app or
 | T80 | `seat.toml` (a file of the probe's) saved while feh is fullscreen: `vrr = "off"`, at 6 s `"fullscreen"`, at 10 s a mistake (A39, D100) | Off before the save, on for every vblank after it, and the mistake's notice drawn over feh (Live composes again, so variable refresh ends) |
 | T81 | feh's fullscreen slideshow on XWayland with the default `seat.toml` (D105): no buffer of feh's shown as it is (0 direct flips), the slideshow composed (56 flips); the other probes set `scanout = "on"` to test that path |
 | T74 | feh fullscreen through 12 images of the screen's size, 0.4 s each, no input (A38) | Each image reaches the screen as one flip of feh's buffer, with no frame of Live's between two images. Before the fix: a frame of Live's after every image |
+| T82 | The pixels of every frame that reaches the screen while feh's fullscreen slideshow plays eight images, each one flat colour, read back at its vblank (A65): composed by default (D105), images of the screen's size and smaller ones of different sizes, at 1280x720 and 60 Hz and at 2560x1440 and 165 Hz; and feh's own buffers with `scanout = "on"` | Each frame shows one image whole and in the middle, with black around a smaller one, and each image follows the one before it: nothing between them. The composed runs show only Live's buffers, the direct one only feh's. Every flip the screen recorded was read; one that could not be fails. What counts as a fault (black, one row of another image, an earlier image again, a wrong size or place, the other route, an unread frame) has tests that need no GPU and run with the gate |
 
 Not automated: the seat, the modeset, flips and vblanks themselves
 (`SessionOutput` needs the screen), pause and resume by a VT switch.

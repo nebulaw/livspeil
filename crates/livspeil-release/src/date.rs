@@ -148,6 +148,18 @@ pub fn utc_date(seconds: i64) -> String {
     )
 }
 
+/// The UTC date now, as manifests keep it.
+#[must_use]
+pub fn utc_now() -> String {
+    let seconds = |d: std::time::Duration| i64::try_from(d.as_secs()).unwrap_or(i64::MAX);
+    utc_date(
+        match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            Ok(after) => seconds(after),
+            Err(before) => -seconds(before.duration()),
+        },
+    )
+}
+
 /// `YYYYMMDD-HHMM` of `date`, in its own (local) time.
 #[must_use]
 pub fn stamp(date: &str) -> Option<String> {

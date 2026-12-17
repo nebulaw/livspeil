@@ -9,7 +9,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::{ReleaseError, data_home, io};
+use crate::error::io;
+use crate::{ReleaseError, data_home};
 
 /// The fonts' folder inside a release.
 pub const FONTS_DIR: &str = "share/fonts";
@@ -121,6 +122,10 @@ mod tests {
                 manifest: Manifest {
                     id: release_id(date, commit, false).unwrap(),
                     commit: commit.into(),
+                    version: None,
+                    name: None,
+                    candidate: None,
+                    source: None,
                     tag: None,
                     date: date.into(),
                     previous: None,

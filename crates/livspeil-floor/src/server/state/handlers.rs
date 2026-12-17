@@ -43,7 +43,6 @@ impl InputMethodHandler for ServerState {
         };
         let id = WindowId(self.next_window);
         self.next_window = self.next_window.saturating_add(1).max(1);
-        self.output.enter(popup.wl_surface());
         self.send_scale(popup.wl_surface());
         let mut window = Window::new_input_method(id, client, popup);
         window.position = position;
@@ -173,20 +172,7 @@ impl BufferHandler for ServerState {
         if let Some(id) = self.gpu_ids.remove(&buffer.id()) {
             // No commit will name it again: its client may have its
             // memory back (what Live made of it stays its own).
-            if let Some(g) = self.gpu.remove(&id) {
-                let GpuState {
-                    client,
-                    bytes,
-                    held,
-                    ..
-                } = g;
-                for h in held {
-                    signal(h.release);
-                }
-                self.gpu_budget.release(client, bytes);
-            }
-            self.gpu_sent.remove(&id);
-            self.out.send(FromFloor::Forget(id));
+            self.forget_gpu(id);
         }
     }
 }

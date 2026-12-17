@@ -5,14 +5,21 @@
 resolver = "3"
 members = ["crates/*", "xtask"]
 
+# The one source of the version (D108); every crate inherits it. Raise it
+# with `livspeil release bump`, never by hand.
 [workspace.package]
-version = "0.0.0"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.97.1"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/nebulaw/livspeil"
 authors = ["Livspeil contributors"]
 publish = false
+
+# What this stage of Livspeil is called (D108): "Eden" is every 0.x version,
+# 1.0 gets a name of its own.
+[workspace.metadata.livspeil]
+name = "Eden"
 
 # Debug builds stay usable: dependencies (shaping, rasterizing, layout, the
 # GPU layer) are optimized; only this workspace's code is unoptimized.

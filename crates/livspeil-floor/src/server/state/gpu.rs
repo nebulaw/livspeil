@@ -60,7 +60,7 @@ impl ServerState {
         }
 
         let bytes = Self::dmabuf_bytes(buffer)?;
-        if !self.gpu_budget.reserve(client, bytes) {
+        let Some(charge) = self.gpu_budget.charge(client, bytes) else {
             tracing::warn!(
                 ?client,
                 bytes,
@@ -68,7 +68,7 @@ impl ServerState {
                 "floor: DMA-BUF storage budget exhausted"
             );
             return None;
-        }
+        };
         self.next_gpu += 1;
         let id = self.next_gpu;
         self.gpu_ids.insert(buffer.id(), id);
@@ -76,8 +76,7 @@ impl ServerState {
             id,
             GpuState {
                 buffer: buffer.clone(),
-                client,
-                bytes,
+                charge,
                 commits: 1,
                 held: Vec::new(),
                 released: false,
@@ -246,15 +245,25 @@ impl ServerState {
         }
     }
 
-    /// Settle what unmapping gave up: the client's picture budget and its
-    /// unsent DMA-BUF commits.
-    pub(super) fn settle_dropped(&mut self, client: ClientKey, dropped: Dropped) {
-        if dropped.bytes != 0 {
-            self.release_picture(client, dropped.bytes);
-        }
-        for unsent in dropped.unsent {
+    /// Give back every DMA-BUF commit of `unsent`: what unmapping gave up.
+    pub(super) fn give_back_unsent(&mut self, unsent: impl IntoIterator<Item = UnsentGpu>) {
+        for unsent in unsent {
             self.drop_unsent_gpu(Some(unsent), None);
         }
+    }
+
+    /// GPU buffer `id` is gone, with its client or by its request: its
+    /// commits' release points are signalled, it is charged no longer, and
+    /// Live forgets it.
+    pub(super) fn forget_gpu(&mut self, id: u64) {
+        if let Some(gpu) = self.gpu.remove(&id) {
+            self.gpu_ids.remove(&gpu.buffer.id());
+            for held in gpu.held {
+                signal(held.release);
+            }
+        }
+        self.gpu_sent.remove(&id);
+        self.out.send(FromFloor::Forget(id));
     }
 
     /// Live is done with commit `upto` of GPU buffer `id` and the earlier
@@ -681,54 +690,11 @@ pub(super) fn dmabuf_layout_admitted(
         && (1..=super::super::MAX_SIDE).contains(&height)
 }
 
-impl GpuBudget {
-    pub(super) fn reserve(&mut self, client: ClientKey, bytes: usize) -> bool {
-        let client_total = self.by_client.get(&client).copied().unwrap_or(0);
-        let fits = bytes <= MAX_DMABUF_BYTES.saturating_sub(self.total)
-            && bytes <= MAX_DMABUF_BYTES_PER_CLIENT.saturating_sub(client_total);
-        if !fits {
-            return false;
-        }
-        self.total += bytes;
-        self.by_client.insert(client, client_total + bytes);
-        true
-    }
-
-    pub(super) fn release(&mut self, client: ClientKey, bytes: usize) {
-        self.total = self.total.saturating_sub(bytes);
-        let Some(client_total) = self.by_client.get_mut(&client) else {
-            return;
-        };
-        *client_total = client_total.saturating_sub(bytes);
-        if *client_total == 0 {
-            self.by_client.remove(&client);
-        }
-    }
-}
-
 #[cfg(test)]
-mod gpu_budget_tests {
-    use super::{
-        ClientKey, Fourcc, GpuBudget, MAX_DMABUF_BYTES_PER_CLIENT, dmabuf_layout_admitted,
-    };
+mod admission_tests {
+    use super::{Fourcc, dmabuf_layout_admitted};
     use crate::server::MAX_SIDE;
     use std::collections::HashMap;
-
-    #[test]
-    fn imported_storage_is_bounded_fairly_and_reusable() {
-        let first = ClientKey(1);
-        let second = ClientKey(2);
-        let mut budget = GpuBudget::default();
-
-        assert!(budget.reserve(first, MAX_DMABUF_BYTES_PER_CLIENT));
-        assert!(!budget.reserve(first, 1), "one client cannot monopolize it");
-        assert!(budget.reserve(second, MAX_DMABUF_BYTES_PER_CLIENT));
-        assert!(!budget.reserve(ClientKey(3), 1), "global cap is enforced");
-
-        budget.release(first, MAX_DMABUF_BYTES_PER_CLIENT);
-        assert!(budget.reserve(ClientKey(3), 1));
-        assert_eq!(budget.total, MAX_DMABUF_BYTES_PER_CLIENT + 1);
-    }
 
     #[test]
     fn admission_rejects_unadvertised_planes_layouts_and_dimensions() {

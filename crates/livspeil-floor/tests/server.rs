@@ -38,7 +38,7 @@ use wayland_client::{
     Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle,
     backend::WaylandError,
     globals::{GlobalListContents, registry_queue_init},
-    protocol::wl_buffer::WlBuffer,
+    protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
     protocol::{wl_output, wl_output::WlOutput, wl_registry::WlRegistry},
 };
 use wayland_protocols_misc::zwp_input_method_v2::client::{
@@ -1322,6 +1322,46 @@ fn n02b_m_xdg_popup_grab_routes_pointer_and_keys_and_ends_on_a_press_outside() {
     // A press where no client window is (Live's own UI) closes it.
     fx.server.send(ToFloor::PressedOutside);
     fx.until(|client| client.popup_done);
+}
+
+/// N129: a menu closed by its role alone goes from the window's tree, and
+/// its surface made a menu again is drawn and takes the pointer where the
+/// new menu is.
+#[test]
+fn n129_a_menu_on_a_reused_surface_takes_the_pointer() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured && client.has_seat());
+    let qh = fx.queue.handle();
+    fx.client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    fx.until(|client| client.popup_configured);
+    let parts = |fx: &mut Fx| {
+        let frame = fx.take_frame(window);
+        let offsets: Vec<_> = frame.parts.iter().map(|part| part.offset).collect();
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+        offsets
+    };
+    while parts(&mut fx) != [(0, 0), (30, 20)] {}
+
+    let surface = fx.client.drop_popup_role().expect("the menu");
+    while parts(&mut fx) != [(0, 0)] {}
+
+    fx.client
+        .recreate_popup(&qh, &surface, (60, 30), (200, 100))
+        .expect("a menu again");
+    fx.until(|client| client.popup_configured);
+    while parts(&mut fx) != [(0, 0), (200, 100)] {}
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x: 205.0,
+        y: 105.0,
+    });
+    fx.until(|client| client.pointer_surface.is_some());
+    fx.step();
+    assert_eq!(fx.client.pointer_surface, Some(surface.id()));
+    assert_eq!(fx.client.pointer_at, (5.0, 5.0));
 }
 
 /// A menu and its submenu, opened without a grab (as Firefox does).
@@ -4360,6 +4400,101 @@ fn frame_with_buffer(fx: &mut Fx, window: WindowId) -> SurfaceFrame {
         fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
     }
     panic!("no frame of {window:?} carried a GPU buffer");
+}
+
+/// A window of shared memory with its menu open, every frame given back and
+/// none asked for.
+fn fx_with_menu() -> (Fx, WindowId, WlSurface) {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    let menu = fx
+        .client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    fx.until(|client| client.popup_configured);
+    let frame = frame_of(&mut fx, window, 2);
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    let more = frames_sent(&mut fx, window);
+    assert!(more.is_empty(), "not idle: {more:?}");
+    (fx, window, menu)
+}
+
+/// Every frame `window` was sent for what its client did so far.
+fn frames_sent(fx: &mut Fx, window: WindowId) -> Vec<SurfaceFrame> {
+    settle(fx);
+    let mut frames = Vec::new();
+    while fx.log.iter().any(|m| unshown_frame(&fx.shown, m, window)) {
+        frames.push(fx.take_frame(window));
+    }
+    frames
+}
+
+/// The one frame `window` was sent, its parts as `kinds` says, given back.
+fn one_frame(fx: &mut Fx, window: WindowId, kinds: &str) {
+    let mut frames = frames_sent(fx, window);
+    let sent: Vec<String> = frames.iter().map(content_kinds).collect();
+    assert_eq!(sent, [kinds]);
+    let frame = frames.remove(0);
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+/// N156 (A69): a window with a menu open goes over to GPU buffers: each
+/// commit is sent in a frame of its own, whether or not it asks for a
+/// callback, with nothing else there to schedule one.
+#[test]
+fn n156_a_gpu_commit_under_an_open_menu_is_sent_once() {
+    let (mut fx, window, _menu) = fx_with_menu();
+    let qh = fx.queue.handle();
+    for asks in [false, true, false] {
+        let plane = file(480 * 300 * 4);
+        let (fd, client) = (plane.as_fd(), &mut fx.client);
+        if asks {
+            client.attach_dmabuf_with_frame(&qh, fd, 480, 300, 480 * 4, ARGB, LINEAR)
+        } else {
+            client.attach_dmabuf(&qh, fd, 480, 300, 480 * 4, ARGB, LINEAR)
+        }
+        .expect("dmabuf buffer");
+        one_frame(&mut fx, window, "BK");
+    }
+}
+
+/// N156: the menu's own GPU commit, its window idle.
+#[test]
+fn n156_a_menus_gpu_commit_over_an_idle_window_is_sent_once() {
+    let (mut fx, window, menu) = fx_with_menu();
+    let qh = fx.queue.handle();
+    let plane = file(80 * 40 * 4);
+    fx.client
+        .attach_dmabuf_to(&qh, &menu, plane.as_fd(), 80, 40, 80 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    one_frame(&mut fx, window, "KB");
+}
+
+/// N156: the window's picture is out and a shared-memory buffer waits for it
+/// when the GPU buffer comes. The GPU buffer is sent at once, and the
+/// picture's return sends nothing.
+#[test]
+fn n156_a_gpu_commit_under_an_open_menu_replaces_a_buffer_that_waited() {
+    let (mut fx, window, _menu) = fx_with_menu();
+    let qh = fx.queue.handle();
+    fx.client.paint(&qh, (0, 0, 480, 300), |_, _| 50);
+    let mut out = frames_sent(&mut fx, window);
+    assert_eq!(out.iter().map(content_kinds).collect::<Vec<_>>(), ["PK"]);
+    fx.client.paint(&qh, (0, 0, 480, 300), |_, _| 60);
+    assert!(frames_sent(&mut fx, window).is_empty(), "it waits");
+    let plane = file(480 * 300 * 4);
+    fx.client
+        .attach_dmabuf(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    one_frame(&mut fx, window, "BK");
+    let frame = out.remove(0);
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    assert!(
+        frames_sent(&mut fx, window).is_empty(),
+        "sent on the return"
+    );
 }
 
 /// A client that sends `bad` is cut off, and the server takes the next.

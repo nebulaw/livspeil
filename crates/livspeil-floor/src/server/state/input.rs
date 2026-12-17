@@ -252,25 +252,7 @@ impl ServerState {
         ) else {
             return;
         };
-        let mut window = self.windows.remove(index);
-        let id = window.id;
-        let client = window.client;
-        let lends = std::iter::once(window.content.lent)
-            .chain(window.child_content.values().map(|content| content.lent))
-            .flatten()
-            .collect::<Vec<_>>();
-        for lend in lends {
-            self.release_lent_picture_for_window(lend, id);
-        }
-        let (mapped, dropped) = window.unmap();
-        self.settle_dropped(client, dropped);
-        if let Some(surface) = window.surface.as_ref() {
-            self.output.leave(surface);
-        }
-        self.forget_surface_frame_state(id);
-        if mapped {
-            self.out.send(FromFloor::Closed(id));
-        }
+        let Window { id, client, .. } = self.remove_window(index);
         tracing::debug!(?id, ?client, "floor: input-method popup dismissed");
     }
 
@@ -286,25 +268,7 @@ impl ServerState {
         else {
             return;
         };
-        let mut window = self.windows.remove(index);
-        let id = window.id;
-        let client = window.client;
-        let lends = std::iter::once(window.content.lent)
-            .chain(window.child_content.values().map(|content| content.lent))
-            .flatten()
-            .collect::<Vec<_>>();
-        for lend in lends {
-            self.release_lent_picture_for_window(lend, id);
-        }
-        let (mapped, dropped) = window.unmap();
-        self.settle_dropped(client, dropped);
-        if let Some(surface) = window.surface.as_ref() {
-            self.output.leave(surface);
-        }
-        self.forget_surface_frame_state(id);
-        if mapped {
-            self.out.send(FromFloor::Closed(id));
-        }
+        let Window { id, client, .. } = self.remove_window(index);
         tracing::debug!(?id, ?client, "floor: drag icon dismissed");
     }
 
@@ -320,7 +284,6 @@ impl ServerState {
         };
         let id = WindowId(self.next_window);
         self.next_window = self.next_window.saturating_add(1).max(1);
-        self.output.enter(&icon);
         self.send_scale(&icon);
         self.windows.push(Window::new_dnd_icon(
             id,

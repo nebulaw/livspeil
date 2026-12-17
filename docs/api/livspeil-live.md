@@ -1013,6 +1013,9 @@ impl ReleaseMonitor {
     pub fn select(&mut self, id: &str) -> Result<Switch, ReleaseError>;
 }
 
+/// Record that a session runs from this program's release, as the evidence `livspeil release approve` asks for.
+pub fn record_session_start();
+
 /// How a host restarts Live into the current release.
 pub type Restart = Rc<dyn Fn(&mut App)>;
 
@@ -1191,7 +1194,7 @@ pub struct Shown {
 // impl Inspect
 
 /// Failure while acquiring/releasing a scanout target or drawing into it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RenderError<E> {
     /// The renderer callback failed before a frame could be presented.
     Draw(E),
@@ -1269,6 +1272,36 @@ impl SessionGpu {
 ## `session_host`
 
 ```rust
+/// What the GPU failed at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GpuFailure {
+    /// The driver took the device away, with its reason.
+    Lost(String),
+    /// Waiting for finished work failed, so no frame would be presented.
+    Poll(String),
+    /// A frame could not be drawn.
+    Frame(RenderError<String>),
+}
+// impl Display, Error
+
+/// Why the session ended by itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionEnd {
+    /// No GPU here can draw on the session's screen: no render node, no device for it, or one that cannot import the screen's buffers.
+    NoGpu(String),
+    /// The session could not be set up: the seat, or the Wayland server.
+    Start(String),
+    /// The GPU failed (D107).
+    Gpu(GpuFailure),
+    /// The screen stopped, or a screen that was connected cannot be drawn on.
+    Screen(String),
+    /// The Floor's Wayland server stopped.
+    Floor,
+    /// The screen's thread is gone and did not say why.
+    OutputGone,
+}
+// impl Display, Error, From
+
 /// What the session's settings come from.
 #[derive(Clone, Debug, Default)]
 pub struct Settings {
@@ -1287,7 +1320,7 @@ pub fn run<R: SceneRenderer>(
     spawn: &[String],
     settings: Settings,
     output: Output,
-) -> Result<(), String>;
+) -> Result<(), SessionEnd>;
 
 /// The screen a session runs on.
 #[derive(Debug)]

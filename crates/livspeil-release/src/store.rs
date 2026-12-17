@@ -5,13 +5,18 @@
 
 use std::fs;
 use std::fs::OpenOptions;
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::ReleaseError;
+use crate::error::io;
+use crate::files::{
+    read_limited, sync_parent, temporary_nonce, validate_atomic_target, write_atomic,
+};
 use crate::fonts::{FONTS_DIR, Fonts, copy_families};
 use crate::manifest::{Manifest, is_valid_id};
-use crate::{ReleaseError, io, read_limited};
+use crate::verdict::{Standing, VERDICT_FILE};
+use crate::version::Product;
 
 /// The folder of the store holding one folder per release.
 pub const RELEASES_DIR: &str = "releases";
@@ -39,14 +44,6 @@ pub const LIVE: &str = "livspeil-live";
 const MAX_SKIPPED: u64 = 64 * 1024;
 /// The two release ids in a rollback intent, plus newlines.
 const MAX_ROLLBACK_INTENT: u64 = 256;
-
-/// A process-local component of temporary names.
-///
-/// The process id separates independent processes and this counter separates
-/// concurrent operations in one process.  Temporary names are never reused by
-/// a live process, so one operation cannot remove or overwrite another one's
-/// staging object merely because both target the same release or metadata.
-static TEMP_NONCE: AtomicU64 = AtomicU64::new(0);
 
 /// An installed release.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,7 +125,8 @@ pub enum LinkOutcome {
 /// A release to install.
 #[derive(Clone, Debug)]
 pub struct Install {
-    /// Its manifest; the id names its folder.
+    /// Its manifest; the id names its folder. One with a version gets its
+    /// candidate number when it is installed.
     pub manifest: Manifest,
     /// The programs, copied into `bin/` under their own names.
     pub binaries: Vec<PathBuf>,
@@ -161,7 +159,7 @@ pub struct Store {
 /// An advisory store lock. The file is intentionally retained as an empty
 /// inode; only the OS lock has ownership semantics, so a crashed process does
 /// not leave a stale lock that blocks future releases.
-struct StoreLock(fs::File);
+pub(crate) struct StoreLock(fs::File);
 
 impl Drop for StoreLock {
     fn drop(&mut self) {
@@ -226,7 +224,7 @@ impl Store {
     }
 
     /// Serialize mutations that publish shared store state.
-    fn lock(&self) -> Result<StoreLock, ReleaseError> {
+    pub(crate) fn lock(&self) -> Result<StoreLock, ReleaseError> {
         fs::create_dir_all(&self.root).map_err(io(&self.root))?;
         let path = self.root.join(LOCK_FILE);
         let file = OpenOptions::new()
@@ -315,6 +313,21 @@ impl Store {
         write_atomic(&self.root.join(SKIPPED_FILE), &text)
     }
 
+    /// Keep `releases` out of Live's offers.
+    pub(crate) fn skip(&self, releases: &[Release]) -> Result<(), ReleaseError> {
+        let mut skipped = self.skipped();
+        let before = skipped.len();
+        for release in releases {
+            if !skipped.iter().any(|s| s == release.id()) {
+                skipped.push(release.id().to_owned());
+            }
+        }
+        if skipped.len() == before {
+            return Ok(());
+        }
+        self.set_skipped(&skipped)
+    }
+
     fn rollback_intent_path(&self) -> PathBuf {
         self.root.join(ROLLBACK_INTENT_FILE)
     }
@@ -369,7 +382,7 @@ impl Store {
     /// Finish a rollback left in progress by a crash or a post-rename
     /// failure. Some means the caller should report this recovered switch;
     /// None means there was no pending transaction.
-    fn recover_rollback_unlocked(&self) -> Result<Option<Switch>, ReleaseError> {
+    pub(crate) fn recover_rollback_unlocked(&self) -> Result<Option<Switch>, ReleaseError> {
         let Some((from, to)) = self.rollback_intent()? else {
             return Ok(None);
         };
@@ -405,14 +418,74 @@ impl Store {
     }
 
     /// The release to offer a program of release `running`: the newest
-    /// installed one built after it that `rollback` did not go back from.
+    /// installed one built after it that `rollback` did not go back from
+    /// and the owner did not reject.
     #[must_use]
     pub fn offer(&self, running: &Release) -> Option<Release> {
         let skipped = self.skipped();
+        self.releases().into_iter().rev().find(|r| {
+            r.is_newer_than(running)
+                && !skipped.iter().any(|s| s == r.id())
+                && self.standing(r).may_be_offered()
+        })
+    }
+
+    /// The release `livspeil update` leads to: the newest one that may be
+    /// offered.
+    #[must_use]
+    pub fn newest_offered(&self) -> Option<Release> {
         self.releases()
             .into_iter()
             .rev()
-            .find(|r| r.is_newer_than(running) && !skipped.iter().any(|s| s == r.id()))
+            .find(|r| self.standing(r).may_be_offered())
+    }
+
+    /// The release a command is about: `id`, or without one the current
+    /// release. A running Live of another release makes that a guess, and a
+    /// verdict is final, so then the id is needed.
+    ///
+    /// # Errors
+    ///
+    /// The release is not installed, none is current, or it is not clear
+    /// which is meant.
+    pub fn named_or_current(&self, id: Option<&str>) -> Result<Release, ReleaseError> {
+        if let Some(id) = id {
+            return self.installed(id);
+        }
+        let current = self.installed(&self.current().ok_or(ReleaseError::NoCurrent)?)?;
+        let called = |id: &str| match self.release(id) {
+            Some(release) => format!("{} ({id})", release.manifest.title()),
+            None => id.to_owned(),
+        };
+        let running = self.running_live();
+        match running.iter().find(|id| *id != current.id()) {
+            Some(other) => Err(ReleaseError::WhichRelease {
+                running: called(other),
+                current: called(current.id()),
+            }),
+            None => Ok(current),
+        }
+    }
+
+    /// The installed release `id`, or why there is none.
+    pub(crate) fn installed(&self, id: &str) -> Result<Release, ReleaseError> {
+        if !is_valid_id(id) {
+            return Err(ReleaseError::BadId(id.to_owned()));
+        }
+        self.release(id)
+            .ok_or_else(|| ReleaseError::Unknown(id.to_owned()))
+    }
+
+    /// Refuse a release that may not be offered.
+    fn refuse_unless_offered(&self, release: &Release) -> Result<(), ReleaseError> {
+        match self.standing(release) {
+            Standing::Candidate | Standing::Approved => Ok(()),
+            Standing::Rejected(reason) => Err(ReleaseError::Rejected {
+                title: release.manifest.title(),
+                reason,
+            }),
+            Standing::Unreadable(why) => Err(unreadable(release, why)),
+        }
     }
 
     /// Make `id` current: a new link beside `current`, renamed over it,
@@ -420,10 +493,12 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// `id` is not installed, `current` is something other than a link,
-    /// or the store cannot be written.
+    /// `id` is not installed or was rejected (also since it was offered),
+    /// `current` is something other than a link, or the store cannot be
+    /// written.
     pub fn make_current(&self, id: &str) -> Result<Switch, ReleaseError> {
         let _lock = self.lock()?;
+        self.refuse_unless_offered(&self.installed(id)?)?;
         self.make_current_unlocked(id)
     }
 
@@ -439,13 +514,7 @@ impl Store {
     }
 
     fn set_current(&self, id: &str) -> Result<Switch, ReleaseError> {
-        if self.release(id).is_none() {
-            return Err(if is_valid_id(id) {
-                ReleaseError::Unknown(id.to_owned())
-            } else {
-                ReleaseError::BadId(id.to_owned())
-            });
-        }
+        self.installed(id)?;
         let link = self.root.join(CURRENT_LINK);
         validate_current_target(&link)?;
         let from = self.current();
@@ -467,20 +536,25 @@ impl Store {
         })
     }
 
-    /// Make the newest release current (`livspeil update`).
+    /// Make the newest release that was not rejected current (`livspeil
+    /// update`).
     ///
     /// # Errors
     ///
-    /// None is installed, or [`Store::make_current`] fails.
+    /// None is installed or all are rejected, or [`Store::make_current`]
+    /// fails.
     pub fn update(&self) -> Result<Switch, ReleaseError> {
         let _lock = self.lock()?;
-        let newest = self.newest().ok_or(ReleaseError::NoReleases)?;
+        self.newest().ok_or(ReleaseError::NoReleases)?;
+        let newest = self.newest_offered().ok_or(ReleaseError::NothingOffered)?;
         self.make_current_unlocked(newest.id())
     }
 
-    /// Make the release before the current one current (`livspeil
-    /// rollback`); the one left is skipped, so Live does not offer it
-    /// again (installing a newer one, or `update`, ends that).
+    /// Go back to an earlier release (`livspeil rollback`): the nearest one
+    /// before the current that is known to work ([`Store::was_used`]) and was
+    /// not rejected, else the nearest that was not rejected. The one left and
+    /// any passed over are skipped, so Live does not offer them again
+    /// (installing a newer one, or `update`, ends that).
     ///
     /// # Errors
     ///
@@ -491,20 +565,31 @@ impl Store {
         if let Some(switch) = self.recover_rollback_unlocked()? {
             return Ok(switch);
         }
+        self.rollback_unlocked()
+    }
+
+    /// A rollback once the caller holds the lock and has finished one left
+    /// in progress.
+    pub(crate) fn rollback_unlocked(&self) -> Result<Switch, ReleaseError> {
         let current = self.current().ok_or(ReleaseError::NoCurrent)?;
         let list = self.releases();
         let at = list
             .iter()
             .position(|r| r.id() == current)
             .ok_or_else(|| ReleaseError::Unknown(current.clone()))?;
-        let Some(before) = at.checked_sub(1).map(|i| &list[i]) else {
+        // Going back is the way out of a release that does not work, so it
+        // leads to one that did rather than to one nobody has tried.
+        let open = |r: &Release| self.standing(r).may_be_returned_to();
+        let earlier = &list[..at];
+        let back = earlier
+            .iter()
+            .rposition(|r| open(r) && self.was_used(r))
+            .or_else(|| earlier.iter().rposition(open));
+        let Some(back) = back else {
             return Err(ReleaseError::Oldest(current));
         };
-        let mut skipped = self.skipped();
-        if !skipped.contains(&current) {
-            skipped.push(current.clone());
-            self.set_skipped(&skipped)?;
-        }
+        let before = &list[back];
+        self.skip(&list[back + 1..=at])?;
         // Persist the rollback intent before replacing `current`. If the
         // switch fails, a retry sees the same current release in `skipped`
         // and can complete the operation without losing the intent. The
@@ -679,7 +764,7 @@ impl Store {
     /// # Errors
     ///
     /// Those cases, and the store not being writable.
-    pub fn install(&self, plan: Install) -> Result<Installed, ReleaseError> {
+    pub fn install(&self, mut plan: Install) -> Result<Installed, ReleaseError> {
         let id = plan.manifest.id.clone();
         if !is_valid_id(&id) {
             return Err(ReleaseError::BadId(id));
@@ -702,6 +787,7 @@ impl Store {
         }
         let _lock = self.lock()?;
         self.recover_rollback_unlocked()?;
+        self.number(&mut plan.manifest)?;
         // Resolve the command-link slot while holding the same lock as the
         // release publication. Sampling it before the lock lets concurrent
         // installs both observe `Missing`; the loser would then publish a
@@ -777,6 +863,61 @@ impl Store {
             link,
             font_link,
         })
+    }
+
+    /// The number of the next candidate of `product`'s version: one more
+    /// than the highest installed, so a number is never used twice, also
+    /// after a rejection.
+    ///
+    /// # Errors
+    ///
+    /// A release of that version is approved, or has a verdict that does
+    /// not read (it may be an approval).
+    pub fn next_candidate(&self, product: &Product) -> Result<u32, ReleaseError> {
+        self.require_open(product)?;
+        let numbers = self.of_version(product).map(|r| r.manifest.candidate);
+        Ok(numbers.flatten().max().unwrap_or(0).saturating_add(1))
+    }
+
+    /// Refuse a version one of whose releases is approved, or may be (its
+    /// verdict does not read).
+    pub(crate) fn require_open(&self, product: &Product) -> Result<(), ReleaseError> {
+        let mut unread = None;
+        for release in self.of_version(product) {
+            match self.standing(&release) {
+                Standing::Approved => {
+                    return Err(ReleaseError::VersionApproved {
+                        product: product.clone(),
+                        id: release.id().to_owned(),
+                    });
+                }
+                Standing::Unreadable(why) => unread = Some(unreadable(&release, why)),
+                Standing::Candidate | Standing::Rejected(_) => {}
+            }
+        }
+        unread.map_or(Ok(()), Err)
+    }
+
+    /// The installed releases of `product`'s version.
+    fn of_version(&self, product: &Product) -> impl Iterator<Item = Release> {
+        let version = product.version;
+        self.releases()
+            .into_iter()
+            .filter(move |r| r.manifest.product().is_some_and(|p| p.version == version))
+    }
+
+    /// Give the manifest of a release being installed its candidate number,
+    /// under the store's lock, so two installs never share one. One already
+    /// installed (an install being resumed) keeps its own.
+    fn number(&self, manifest: &mut Manifest) -> Result<(), ReleaseError> {
+        if let Some(existing) = self.release(&manifest.id) {
+            manifest.candidate = existing.manifest.candidate;
+        } else if manifest.version.is_some()
+            && let Some(product) = manifest.product()
+        {
+            manifest.candidate = Some(self.next_candidate(&product)?);
+        }
+        Ok(())
     }
 
     /// What is at a link's place, when a link was asked for.
@@ -884,6 +1025,14 @@ fn running_live_in(_root: &Path) -> Vec<String> {
     Vec::new()
 }
 
+/// A release whose verdict does not read, as an error.
+pub(crate) fn unreadable(release: &Release, why: String) -> ReleaseError {
+    ReleaseError::Verdict {
+        path: release.dir.join(VERDICT_FILE),
+        why,
+    }
+}
+
 /// `<root>/releases/<id>/bin/<name>` into root and id.
 fn split_executable(exe: &Path) -> Option<(PathBuf, String)> {
     let bin = exe.parent()?;
@@ -927,10 +1076,6 @@ fn remove_our_link(path: &Path) -> Result<(), ReleaseError> {
     }
 }
 
-fn temporary_nonce() -> u64 {
-    TEMP_NONCE.fetch_add(1, Ordering::Relaxed)
-}
-
 /// The process id in `.install-<id>-<pid>-<nonce>`.
 fn staging_pid(name: &str) -> Option<u32> {
     let mut parts = name.rsplitn(3, '-');
@@ -953,62 +1098,6 @@ fn process_alive(_: u32) -> bool {
     true
 }
 
-/// Write `text` to `path` through a file beside it, renamed over it.
-fn write_atomic(path: &Path, text: &str) -> Result<(), ReleaseError> {
-    let tmp = atomic_temp_path(path);
-    write_atomic_at(path, text, &tmp)
-}
-
-fn atomic_temp_path(path: &Path) -> PathBuf {
-    let name = path
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    path.with_file_name(format!(
-        ".{name}.{}-{}.tmp",
-        std::process::id(),
-        temporary_nonce()
-    ))
-}
-
-fn write_atomic_at(path: &Path, text: &str, tmp: &Path) -> Result<(), ReleaseError> {
-    validate_atomic_target(path)?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(tmp)
-        .map_err(io(tmp))?;
-    if let Err(error) = file.write_all(text.as_bytes()) {
-        let _ = fs::remove_file(tmp);
-        return Err(io(tmp)(error));
-    }
-    if let Err(error) = file.sync_all() {
-        let _ = fs::remove_file(tmp);
-        return Err(io(tmp)(error));
-    }
-    drop(file);
-    fs::rename(tmp, path).map_err(|e| {
-        let _ = fs::remove_file(tmp);
-        io(path)(e)
-    })?;
-    sync_parent(path)
-}
-
-/// An atomic rename never follows a target symlink, but replacing an object
-/// that is not one of the store's regular metadata files would still be an
-/// unsafe surprise. Validate before staging so callers fail before a release
-/// publication has made progress.
-fn validate_atomic_target(path: &Path) -> Result<(), ReleaseError> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_file() => Ok(()),
-        Ok(_) => Err(ReleaseError::Refused {
-            path: path.to_owned(),
-            why: "is not a regular metadata file; move it away".into(),
-        }),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(io(path)(error)),
-    }
-}
-
 /// `current` is a symlink slot, unlike the text metadata files. A real file
 /// or directory in its place is never ours to replace.
 fn validate_current_target(path: &Path) -> Result<(), ReleaseError> {
@@ -1021,50 +1110,6 @@ fn validate_current_target(path: &Path) -> Result<(), ReleaseError> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(error) => Err(io(path)(error)),
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    static INJECTED_SYNC_PARENT_FAILURE: std::cell::RefCell<Option<PathBuf>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(test)]
-fn take_injected_sync_parent_failure(path: &Path) -> bool {
-    INJECTED_SYNC_PARENT_FAILURE.with(|failure| {
-        let mut failure = failure.borrow_mut();
-        if failure.as_deref().is_some_and(|target| target == path) {
-            *failure = None;
-            true
-        } else {
-            false
-        }
-    })
-}
-
-#[cfg(test)]
-fn fail_next_sync_parent(path: &Path) {
-    INJECTED_SYNC_PARENT_FAILURE.with(|failure| {
-        *failure.borrow_mut() = Some(path.to_owned());
-    });
-}
-
-/// Persist a directory entry after an atomic rename. Linux and the other
-/// Unix targets supported by the release store allow a directory to be
-/// opened and synced like this; it closes the rename's crash-consistency
-/// window without changing the store's public API.
-fn sync_parent(path: &Path) -> Result<(), ReleaseError> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    #[cfg(test)]
-    if take_injected_sync_parent_failure(path) {
-        return Err(ReleaseError::Io {
-            path: parent.to_owned(),
-            source: std::io::Error::other("injected directory sync failure"),
-        });
-    }
-    fs::File::open(parent)
-        .and_then(|directory| directory.sync_all())
-        .map_err(io(parent))
 }
 
 #[cfg(unix)]
@@ -1094,6 +1139,7 @@ fn make_executable(_: &Path) -> Result<(), ReleaseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::{atomic_temp_path, fail_next_sync_parent, write_atomic_at};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Barrier};
     use std::thread;
@@ -1168,6 +1214,10 @@ mod tests {
                 manifest: Manifest {
                     id,
                     commit: commit.into(),
+                    version: None,
+                    name: None,
+                    candidate: None,
+                    source: None,
                     tag: None,
                     date,
                     previous: self.store.newest().map(|r| r.id().to_owned()),
@@ -1344,6 +1394,10 @@ mod tests {
             manifest: Manifest {
                 id: id.into(),
                 commit: "not-a-commit".into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: None,
                 date: "2026-12-06T00:03:00+04:00".into(),
                 previous: None,
@@ -1378,6 +1432,10 @@ mod tests {
             manifest: Manifest {
                 id: id.into(),
                 commit: "abcdef01".into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: None,
                 date: "2026-12-06T00:04:00+04:00".into(),
                 previous: None,
@@ -1452,6 +1510,10 @@ mod tests {
             manifest: Manifest {
                 id: "20261206-0007-abcdef0".into(),
                 commit: "abcdef01".into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: None,
                 date: "2026-12-06T00:07:00+04:00".into(),
                 previous: None,
@@ -1490,6 +1552,10 @@ mod tests {
             manifest: Manifest {
                 id: id.into(),
                 commit: commit.into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: None,
                 date: "2026-12-06T00:10:00+04:00".into(),
                 previous: None,
@@ -1577,6 +1643,10 @@ mod tests {
             manifest: Manifest {
                 id: id.into(),
                 commit: commit.into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: None,
                 date: date.into(),
                 previous: None,
@@ -1636,6 +1706,10 @@ mod tests {
             manifest: Manifest {
                 id: id.into(),
                 commit: commit.into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: None,
                 date: date.into(),
                 previous: None,

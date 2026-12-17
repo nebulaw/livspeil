@@ -779,8 +779,15 @@ impl ServerState {
     /// Make window `index` the X11 window `x`'s, as XWayland associated
     /// `surface` with it: what the surface committed before is shown.
     fn associate(&mut self, index: usize, surface: WlSurface) {
-        self.output.enter(&surface);
-        self.windows[index].surface = Some(surface.clone());
+        let window = &mut self.windows[index];
+        let replaced = window.surface.replace(surface.clone());
+        if let Some(replaced) = replaced.filter(|replaced| replaced != &surface) {
+            self.output.leave(&replaced);
+        }
+        if window.mapped {
+            // Open already: this surface is the window's content from now.
+            self.output.enter(&surface);
+        }
         if let Some(kept) = self.unpaired.remove(&surface.id()) {
             let whole = Area::whole(u32::MAX, u32::MAX);
             self.apply(
@@ -815,23 +822,13 @@ impl ServerState {
         let Some(index) = self.x11_index(x) else {
             return;
         };
-        let w = &mut self.windows[index];
-        if let Some(surface) = w.surface.take()
-            && let Some(kept) = self.unpaired.remove(&surface.id())
-        {
+        self.close_window(index);
+        let surface = self.windows[index].surface.take();
+        if let Some(kept) = surface.and_then(|surface| self.unpaired.remove(&surface.id())) {
             kept.drop_now();
         }
-        let w = &mut self.windows[index];
-        let id = w.id;
-        let client = w.client;
-        let (told, dropped) = w.unmap();
-        self.settle_dropped(client, dropped);
-        self.forget_surface_frame_state(id);
         if destroyed {
             self.windows.remove(index);
-        }
-        if told {
-            self.out.send(FromFloor::Closed(id));
         }
         self.update_constraint();
     }

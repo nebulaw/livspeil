@@ -37,11 +37,17 @@ impl CompositorHandler for ServerState {
         add_destruction_hook::<Self, _>(surface, |state, surface| {
             let object = surface.id();
             state.surfaces.remove(&object);
+            // Whatever it was, and in whatever order its client destroyed it.
+            state.output.leave(surface);
+            state.remove_popup(surface);
+            let is_icon = |w: &Window| matches!(w.shell, Shell::DndIcon(_)) && w.is(surface);
+            if state.windows.iter().any(is_icon) {
+                state.dismiss_dnd_icon();
+            }
             if let Some(part_id) = state.surface_parts.remove(&object) {
                 let mut changed_window = None;
                 let mut destroyed_window = None;
-                let mut destroyed_dnd_icon = None;
-                let mut released = Vec::new();
+                let mut unsent = Vec::new();
                 for window in &mut state.windows {
                     if window
                         .surface
@@ -49,71 +55,18 @@ impl CompositorHandler for ServerState {
                         .is_some_and(|root| root.id() == object)
                     {
                         destroyed_window = Some(window.id);
-                        if matches!(&window.shell, Shell::DndIcon(_)) {
-                            destroyed_dnd_icon = Some((window.id, window.client, window.mapped));
-                        }
-                        let mut dropped = window.content.unmap();
+                        unsent.extend(window.content.unmap());
                         for (_, mut part) in window.child_content.drain() {
-                            dropped.add(part.unmap());
+                            unsent.extend(part.unmap());
                         }
-                        released.push((window.client, dropped));
                     } else if let Some(mut part) = window.child_content.remove(&part_id) {
-                        released.push((window.client, part.unmap()));
+                        unsent.extend(part.unmap());
                         changed_window = Some(window.id);
                     }
-                    if let Some(popup_index) = window
-                        .popups
-                        .iter()
-                        .position(|popup| popup.surface.wl_surface().id() == object)
-                    {
-                        let parents = popup_parents(window.surface.as_ref(), &window.popups);
-                        let old = std::mem::take(&mut window.popups);
-                        let mut retained = Vec::with_capacity(old.len());
-                        let mut removed = 0usize;
-                        for (index, popup) in old.into_iter().enumerate() {
-                            let in_subtree = index == popup_index
-                                || popup_descends_from(&parents, index, popup_index)
-                                    .is_some_and(|descendant| descendant);
-                            if in_subtree {
-                                removed += 1;
-                            } else {
-                                retained.push(popup);
-                            }
-                        }
-                        window.popups = retained;
-                        changed_window = Some(window.id);
-                        tracing::debug!(window = ?window.id, removed, "floor server: popup destroyed");
-                        if removed > 1 {
-                            tracing::debug!(
-                                window = ?window.id,
-                                removed,
-                                "floor: removed popup subtree after parent destruction"
-                            );
-                        }
-                    }
                 }
-                for (client, dropped) in released {
-                    state.settle_dropped(client, dropped);
-                }
+                state.give_back_unsent(unsent);
                 if let Some(window) = destroyed_window {
                     state.forget_surface_frame_state(window);
-                }
-                if let Some((window, client, mapped)) = destroyed_dnd_icon {
-                    if let Some(index) = state
-                        .windows
-                        .iter()
-                        .position(|candidate| candidate.id == window)
-                    {
-                        let window = state.windows.remove(index);
-                        if let Some(surface) = window.surface.as_ref() {
-                            state.output.leave(surface);
-                        }
-                    }
-                    state.forget_surface_frame_state(window);
-                    if mapped {
-                        state.out.send(FromFloor::Closed(window));
-                    }
-                    tracing::debug!(?window, ?client, "floor: drag icon surface destroyed");
                 }
                 if let Some(window) = changed_window {
                     state.pending_surface_frames.insert(window);
@@ -331,7 +284,6 @@ impl ServerState {
         for child in subtree_below(surface) {
             self.collect_child(index, &child);
         }
-        self.pending_surface_frames.insert(self.windows[index].id);
     }
 
     /// A commit to window `index`'s root surface: the synchronized children
@@ -340,11 +292,7 @@ impl ServerState {
     fn commit_window_root(&mut self, index: usize, root: &WlSurface) {
         // Its synchronized children apply with it: the root's own subtree
         // (bounded), not every surface of every client.
-        let children = subtree_below(root);
-        if !children.is_empty() {
-            self.pending_surface_frames.insert(self.windows[index].id);
-        }
-        for child in children {
+        for child in subtree_below(root) {
             self.collect_child(index, &child);
         }
         if let Some(toplevel) = self.windows[index].toplevel()
@@ -420,24 +368,12 @@ impl ServerState {
                 if self.admitted_dmabuf(&buffer).is_some() =>
             {
                 let window = self.windows[index].id;
-                let tree_frame = self.surface_tree_signature(index).len() > 1;
-                if !tree_frame {
-                    self.pending_surface_frames.remove(&window);
-                }
                 let client = self.windows[index].client;
                 let Some((number, commit)) = self.next_commit(&buffer, client) else {
                     signal(release);
                     buffer.release();
                     return;
                 };
-                let bytes = self.windows[index]
-                    .content
-                    .picture
-                    .take()
-                    .map_or(0, |picture| picture.pixels.len());
-                if bytes != 0 {
-                    self.release_picture(client, bytes);
-                }
                 let view = self
                     .admitted_dmabuf(&buffer)
                     .map(|d| d.size())
@@ -447,9 +383,7 @@ impl ServerState {
                     return;
                 };
                 if !self.windows[index].mapped {
-                    self.activate_layer(index);
-                    self.windows[index].mapped = true;
-                    self.tell_opened(index, view.logical);
+                    self.map_window(index, view.logical);
                 }
                 self.windows[index].offset = view.offset;
                 self.windows[index].content.offset = view.offset;
@@ -458,9 +392,11 @@ impl ServerState {
                     .content
                     .set_gpu(buffer.clone(), commit, release);
                 self.drop_unsent_gpu(replaced, Some(&buffer));
-                if tree_frame {
+                if self.root_waits_for_tree(index) {
                     return;
                 }
+                // Sent alone now, with what a frame still due would carry.
+                self.pending_surface_frames.remove(&window);
                 if !self.can_hold(number, 1) {
                     self.pending_surface_frames.insert(window);
                     return;
@@ -508,10 +444,10 @@ impl ServerState {
             Some(BufferAssignment::Removed) => {
                 signal(release);
                 let window = self.windows[index].id;
-                let client = self.windows[index].client;
                 let is_layer = self.windows[index].layer.is_some();
-                let (told, dropped) = self.windows[index].unmap();
-                self.settle_dropped(client, dropped);
+                let (told, unsent) = self.windows[index].unmap();
+                self.leave_output(&self.windows[index]);
+                self.give_back_unsent(unsent);
                 if is_layer {
                     if let Some(layer) = self.windows[index].layer.as_mut() {
                         layer.active = false;

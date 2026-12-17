@@ -58,6 +58,9 @@ tempfile = "3"
 livspeil-floor = { path = "../livspeil-floor", features = ["session", "testing"] }
 smithay-client-toolkit = { version = "0.19", default-features = false }
 wayland-client = "0.31"
+# A device that draws nothing, for the host's tests that need a screen and no
+# GPU.
+wgpu = { version = "30", default-features = false, features = ["noop"] }
 # The GPU path on this machine's GPU (N36): a device, and DMA-BUFs to show.
 gbm = { version = "0.18", default-features = false }
 # An X11 client for the XWayland cases (section X), connected only to the

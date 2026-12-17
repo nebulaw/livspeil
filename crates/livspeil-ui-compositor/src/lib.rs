@@ -56,9 +56,7 @@ pub use ledger::{
     OutputTarget, PresentedContent, ReleaseReason, ReleasedSubmission, SharedContent,
     ShownSubmission, Submission, SubmissionId, SubmitResult, shared_content,
 };
-pub use output::{
-    OutputController, OutputEpoch, OutputError, OutputPlan, OutputStats, Settled, Terminal,
-};
+pub use output::{OutputController, OutputError, OutputStats, Settled, Terminal};
 pub use presentation::{
     ContentKind, Covering, PresentDecision, Presenter, PresenterConfig, PresenterError,
     PresenterInput, RefreshMode, Route, WaitReason,

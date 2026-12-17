@@ -28,6 +28,8 @@ pub struct LayerTestClient {
     pub configured: bool,
     pub configures: u32,
     pub drawn: bool,
+    /// Every `wl_surface.enter` and `leave` it was sent, in wire order.
+    pub outputs_told: Vec<OutputTold>,
     pub closed: bool,
     /// Whether this layer currently owns the keyboard focus.
     pub keyboard_focus: bool,
@@ -66,6 +68,9 @@ impl LayerTestClient {
     ) -> Result<(Self, EventQueue<Self>), ClientError> {
         let (globals, event_queue) = registry_queue_init(conn).map_err(err)?;
         let qh = event_queue.handle();
+        // Outputs before the first surface, as apps bind them: a server that
+        // speaks of the output too early is heard.
+        let output_state = OutputState::new(&globals, &qh);
         let compositor = CompositorState::bind(&globals, &qh).map_err(err)?;
         let layer_shell = LayerShell::bind(&globals, &qh).map_err(err)?;
         let popup_shell = PopupShell(
@@ -90,7 +95,7 @@ impl LayerTestClient {
                 registry_state: RegistryState::new(&globals),
                 _compositor: compositor,
                 popup_shell,
-                output_state: OutputState::new(&globals, &qh),
+                output_state,
                 shm,
                 pool,
                 layer,
@@ -101,6 +106,7 @@ impl LayerTestClient {
                 configured: false,
                 configures: 0,
                 drawn: false,
+                outputs_told: Vec::new(),
                 closed: false,
                 keyboard_focus: false,
                 keys: Vec::new(),
@@ -118,6 +124,13 @@ impl LayerTestClient {
         self.layer.wl_surface().attach(None, 0, 0);
         self.layer.commit();
         self.drawn = false;
+    }
+
+    /// Destroy the layer surface's role and keep its `wl_surface`.
+    pub fn drop_role(&self) {
+        if let SurfaceKind::Wlr(layer) = self.layer.kind() {
+            layer.destroy();
+        }
     }
 
     /// Draw a new buffer after an unmap/remap transition.
@@ -154,6 +167,11 @@ impl LayerTestClient {
         popup.wl_surface().commit();
         self.popup = Some(popup);
         true
+    }
+
+    /// Destroy the popup's role and surface.
+    pub fn destroy_popup(&mut self) {
+        self.popup.take();
     }
 
     pub(super) fn draw(&mut self, qh: &QueueHandle<Self>) {
@@ -215,18 +233,28 @@ impl CompositorHandler for LayerTestClient {
         &mut self,
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
-        _surface: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         _output: &wl_output::WlOutput,
     ) {
+        self.outputs_told.push(OutputTold {
+            surface: surface.id(),
+            entered: true,
+            drawn: self.drawn,
+        });
     }
 
     fn surface_leave(
         &mut self,
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
-        _surface: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         _output: &wl_output::WlOutput,
     ) {
+        self.outputs_told.push(OutputTold {
+            surface: surface.id(),
+            entered: false,
+            drawn: self.drawn,
+        });
     }
 }
 

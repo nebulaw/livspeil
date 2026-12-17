@@ -3,6 +3,7 @@
 
 //! The server's state, its protocol handlers and its loop.
 
+mod budget;
 mod clients;
 mod compositor;
 mod content;
@@ -13,17 +14,24 @@ mod handlers;
 mod input;
 mod inspect;
 mod live;
+#[cfg(test)]
+mod output_tests;
+mod pictures;
 mod popups;
+#[cfg(test)]
+mod removal_tests;
 mod shell;
 mod x11;
 
+use budget::{Budget, Charge};
 use content::*;
 use frames::*;
 use gpu::*;
+use pictures::{Lendings, StoredPicture};
 use popups::*;
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, hash_map::Entry};
 use std::fs::{File, OpenOptions};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
@@ -290,9 +298,9 @@ struct Held {
 #[derive(Debug)]
 struct GpuState {
     buffer: WlBuffer,
-    client: ClientKey,
-    /// A conservative byte estimate of the imported client allocation.
-    bytes: usize,
+    /// A conservative byte estimate of the imported allocation, charged to
+    /// its client while the buffer lives.
+    charge: Charge,
     /// The number of its last commit (from 1).
     commits: u64,
     /// Its commits Live has not given back.
@@ -332,14 +340,6 @@ pub(crate) struct ClientState {
 type Gone = Arc<std::sync::Mutex<Vec<ClientKey>>>;
 type SurfaceTreeSignature = Vec<(SurfacePartId, (i32, i32))>;
 
-#[derive(Clone, Copy, Debug)]
-struct LentPicture {
-    client: ClientKey,
-    window: WindowId,
-    part: SurfacePartId,
-    bytes: usize,
-}
-
 impl ClientData for ClientState {
     fn initialized(&self, _client: ClientId) {}
 
@@ -359,8 +359,10 @@ impl ClientData for ClientState {
 #[derive(Debug, Default)]
 struct PartState {
     /// The newest shared-memory picture owned by the Floor.
-    picture: Option<Picture>,
-    /// The lending currently owned by Live.
+    picture: Option<StoredPicture>,
+    /// The lending whose return this part waits for. The lending itself is
+    /// filed in [`Lendings`]: one this part stopped waiting for is settled
+    /// there all the same.
     lent: Option<u64>,
     /// A newer SHM buffer waiting while Live owns the previous picture.
     held: Option<(WlBuffer, Area)>,
@@ -394,21 +396,6 @@ struct PartState {
     tree_presented: bool,
 }
 
-/// What unmapping a surface gave up: picture bytes to return to the
-/// client's budget, and DMA-BUF commits that never reached Live.
-#[derive(Debug, Default)]
-struct Dropped {
-    bytes: usize,
-    unsent: Vec<UnsentGpu>,
-}
-
-impl Dropped {
-    fn add(&mut self, other: Dropped) {
-        self.bytes = self.bytes.saturating_add(other.bytes);
-        self.unsent.extend(other.unsent);
-    }
-}
-
 /// A DMA-BUF commit the Floor accepted but never handed to Live.
 #[derive(Debug)]
 struct UnsentGpu {
@@ -417,8 +404,10 @@ struct UnsentGpu {
 }
 
 impl PartState {
-    /// Store a new DMA-BUF commit, handing back the commit it replaces if
-    /// Live never received that one.
+    /// Store a new DMA-BUF commit in place of all the part showed or kept
+    /// waiting, handing back the commit it replaces if Live never received
+    /// that one. A picture Live still has is older than this commit: the next
+    /// one is read whole, not into it.
     #[must_use]
     fn set_gpu(
         &mut self,
@@ -427,11 +416,26 @@ impl PartState {
         release: Option<DrmSyncPoint>,
     ) -> Option<UnsentGpu> {
         let replaced = self.take_unsent_gpu();
+        if let Some((older, _)) = self.held.take() {
+            older.release();
+        }
+        self.picture = None;
+        self.whole = true;
         self.gpu = Some((buffer, commit));
         self.gpu_release = release;
         self.gpu_unsent = true;
         self.dirty = true;
         replaced
+    }
+
+    /// Take the picture the next buffer, shown as `view`, may be read into.
+    /// One of another size, or no longer what the surface showed, is dropped
+    /// before another is made.
+    fn take_kept(&mut self, view: View) -> Option<StoredPicture> {
+        let whole = std::mem::take(&mut self.whole);
+        self.picture.take().filter(|StoredPicture { picture, .. }| {
+            !whole && (picture.width, picture.height) == (view.crop.width, view.crop.height)
+        })
     }
 
     /// The current DMA-BUF commit was put in Live's hold ledger.
@@ -485,28 +489,24 @@ impl PartState {
         }
     }
 
-    /// Drop content that cannot remain visible after unmapping.
-    fn unmap(&mut self) -> Dropped {
+    /// Drop content that cannot remain visible after unmapping, handing back
+    /// a DMA-BUF commit Live never received.
+    #[must_use]
+    fn unmap(&mut self) -> Option<UnsentGpu> {
         let unsent = self.clear_gpu();
         self.offset = (0, 0);
         self.view = None;
         if let Some((buffer, _)) = self.held.take() {
             buffer.release();
         }
-        let bytes = self
-            .picture
-            .take()
-            .map_or(0, |picture| picture.pixels.len());
+        self.picture = None;
         self.lent = None;
         self.generation = 0;
         self.whole = true;
         self.dirty = false;
         self.presented = false;
         self.tree_presented = false;
-        Dropped {
-            bytes,
-            unsent: unsent.into_iter().collect(),
-        }
+        unsent
     }
 }
 
@@ -688,28 +688,19 @@ impl Window {
     }
 
     /// Forget its picture and buffers (it was unmapped): the next picture
-    /// is read whole. Returns whether Live was told it is open, and what
-    /// the server must settle ([`ServerState::settle_dropped`]).
-    fn unmap(&mut self) -> (bool, Dropped) {
-        let mut dropped = self.content.unmap();
+    /// is read whole. Returns whether Live was told it is open, and the
+    /// DMA-BUF commits to give back ([`ServerState::give_back_unsent`]).
+    #[must_use]
+    fn unmap(&mut self) -> (bool, Vec<UnsentGpu>) {
+        let mut unsent: Vec<UnsentGpu> = self.content.unmap().into_iter().collect();
         for (_, mut part) in self.child_content.drain() {
-            dropped.add(part.unmap());
+            unsent.extend(part.unmap());
         }
-        (std::mem::take(&mut self.mapped), dropped)
-    }
-
-    fn retained_picture_bytes(&self) -> usize {
-        self.content
-            .picture
-            .as_ref()
-            .map_or(0, |picture| picture.pixels.len())
-            .saturating_add(
-                self.child_content
-                    .values()
-                    .filter_map(|part| part.picture.as_ref())
-                    .map(|picture| picture.pixels.len())
-                    .sum(),
-            )
+        // Its menus' content went with the rest.
+        for popup in &mut self.popups {
+            popup.mapped = false;
+        }
+        (std::mem::take(&mut self.mapped), unsent)
     }
 }
 
@@ -744,18 +735,6 @@ enum PopupParent {
     Root,
     Popup(usize),
     Missing,
-}
-
-#[derive(Debug, Default)]
-struct ShmBudget {
-    total: usize,
-    by_client: HashMap<ClientKey, usize>,
-}
-
-#[derive(Debug, Default)]
-struct GpuBudget {
-    total: usize,
-    by_client: HashMap<ClientKey, usize>,
 }
 
 /// The server's state.
@@ -820,14 +799,12 @@ pub(crate) struct ServerState {
     dnd_source: Option<WlDataSource>,
     /// Room for reading rows that are not packed, kept between reads.
     scratch: Vec<u8>,
-    /// The last lending's number.
-    next_lend: u64,
-    /// SHM picture storage retained by Floor or lent to Live.
-    shm: ShmBudget,
-    /// Conservative byte accounting for imported DMA-BUF objects.
-    gpu_budget: GpuBudget,
-    /// SHM pictures currently owned by Live, keyed by server-issued lend.
-    lent_pictures: HashMap<u64, LentPicture>,
+    /// Shared-memory pictures, kept by the Floor or lent to Live.
+    shm: Budget,
+    /// Imported DMA-BUF objects, estimated conservatively.
+    gpu_budget: Budget,
+    /// The shared-memory pictures Live has.
+    lendings: Lendings,
     dmabuf: DmabufState,
     /// The `linux-dmabuf-v1` global, once Live said what it imports.
     dmabuf_global: Option<DmabufGlobal>,
@@ -909,6 +886,24 @@ struct Data {
     display: Display<ServerState>,
 }
 
+impl Data {
+    /// After each turn of the loop: what the turn left to send or tidy.
+    fn settle(&mut self) {
+        if let Err(e) = self.display.flush_clients() {
+            tracing::debug!("floor server: flush: {e}");
+        }
+        self.state.popup_manager.cleanup();
+        self.state.flush_surface_frames();
+        self.state.prune_input_method_popups();
+        self.state.prune_dnd_icons();
+        self.state.tell_gone();
+        // A client may have destroyed its constraint.
+        self.state.update_constraint();
+        self.state.reopen_if_due();
+        self.state.prune_devices();
+    }
+}
+
 /// Run the server until it is told to stop; report how it started on
 /// `ready` and why it stopped on `out`.
 pub(crate) fn run(
@@ -942,7 +937,23 @@ fn serve(
     channel: Channel<ToFloor>,
     ready: &SyncSender<Result<Option<String>, ServerError>>,
 ) -> Result<(), ServerError> {
-    let mut event_loop: EventLoop<'static, Data> =
+    let (mut event_loop, mut data, socket) = open(options, out, channel)?;
+    let _ = ready.send(Ok(socket));
+    event_loop
+        .run(None, &mut data, Data::settle)
+        .map_err(|e| fail("event loop", e))
+}
+
+/// The server before its first turn: its loop, what the loop owns, and the
+/// socket's name when it listens.
+type Opened = (EventLoop<'static, Data>, Data, Option<String>);
+
+fn open(
+    options: ServerOptions,
+    out: Outbox,
+    channel: Channel<ToFloor>,
+) -> Result<Opened, ServerError> {
+    let event_loop: EventLoop<'static, Data> =
         EventLoop::try_new().map_err(|e| fail("event loop", e))?;
     let mut display: Display<ServerState> = Display::new().map_err(|e| fail("display", e))?;
     let dh = display.handle();
@@ -997,24 +1008,7 @@ fn serve(
         })
         .map_err(|e| fail("message source", e))?;
 
-    let mut data = Data { state, display };
-    let _ = ready.send(Ok(socket));
-    event_loop
-        .run(None, &mut data, |data| {
-            if let Err(e) = data.display.flush_clients() {
-                tracing::debug!("floor server: flush: {e}");
-            }
-            data.state.popup_manager.cleanup();
-            data.state.flush_surface_frames();
-            data.state.prune_input_method_popups();
-            data.state.prune_dnd_icons();
-            data.state.tell_gone();
-            // A client may have destroyed its constraint.
-            data.state.update_constraint();
-            data.state.reopen_if_due();
-            data.state.prune_devices();
-        })
-        .map_err(|e| fail("event loop", e))
+    Ok((event_loop, Data { state, display }, socket))
 }
 
 /// Resolve a surface's root without allowing an untrusted parent chain to

@@ -23,6 +23,20 @@ fn visible_scene(window: WindowId) -> livspeil_ui_core::Scene {
     }
 }
 
+/// Show client `i`'s pictures until it has nothing left to draw by itself.
+/// Opening a window costs two commits: the client's first picture, and its
+/// redraw for the configure that follows (activated, at its size), which it
+/// makes once a refresh answers the first. Only when both were shown and
+/// given back is the next picture in the store the one a test commits.
+fn settle(fx: &mut Fx, i: usize, window: WindowId) {
+    let mut shown = 0;
+    fx.until("the opening pictures are shown", |fx| {
+        shown += u32::from(fx.nested.store().borrow_mut().show_pending(window));
+        fx.client(i).frames_drawn >= 2 && shown >= fx.client(i).frames_drawn
+    });
+    fx.step();
+}
+
 /// Two commits, each shown by its own refresh: the generation Live reads
 /// back from its store is the one the Floor queued at that commit, so each
 /// refresh completes exactly its own commit's feedback on the wire.
@@ -30,11 +44,8 @@ fn visible_scene(window: WindowId) -> livspeil_ui_core::Scene {
 fn n120_feedback_follows_the_generation_the_floor_queued_at_commit() {
     let mut fx = fx_presentation();
     let i = fx.open("one");
-    fx.until("drawn", |fx| fx.client(i).frames_drawn > 0);
     let window = WindowId(1);
-    // Start from a settled window: the first picture shown and given back.
-    fx.nested.store().borrow_mut().show_pending(window);
-    fx.step();
+    settle(&mut fx, i, window);
     fx.clients[i].client.presentation_feedbacks.clear();
 
     for (round, sequence) in [(1_u64, 7_u64), (2, 8)] {
@@ -77,8 +88,8 @@ fn n120_feedback_follows_the_generation_the_floor_queued_at_commit() {
 fn n121_a_frame_replaced_before_a_draw_ends_its_feedback_at_once() {
     let mut fx = fx_presentation();
     let i = fx.open("one");
-    fx.until("drawn", |fx| fx.client(i).frames_drawn > 0);
     let window = WindowId(1);
+    settle(&mut fx, i, window);
     let qh = fx.clients[i].queue.handle();
     let child = fx.clients[i]
         .client

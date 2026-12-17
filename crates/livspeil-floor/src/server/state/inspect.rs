@@ -97,25 +97,28 @@ impl Inspect for ServerState {
 impl ServerState {
     /// Memory clients hold, by client, and the buffers in flight to Live.
     fn inspect_memory(&self, out: &mut Inspector<'_>) {
-        let by_client = |out: &mut Inspector<'_>, map: &HashMap<ClientKey, usize>| {
-            let mut clients: Vec<_> = map.iter().filter(|(_, b)| **b > 0).collect();
-            clients.sort_unstable_by_key(|(c, _)| c.0);
-            for (client, bytes) in clients {
+        let by_client = |out: &mut Inspector<'_>, budget: &Budget| {
+            for (client, bytes) in budget.by_client() {
                 out.row_about(
                     &format!("client {}", client.0),
-                    mib(*bytes),
+                    mib(bytes),
                     Subject::Client(client.0),
                 );
             }
         };
-        out.section("shared memory held", mib(self.shm.total), None, |out| {
-            by_client(out, &self.shm.by_client);
+        out.section("shared memory held", mib(self.shm.total()), None, |out| {
+            by_client(out, &self.shm);
         });
-        out.section("GPU memory held", mib(self.gpu_budget.total), None, |out| {
-            by_client(out, &self.gpu_budget.by_client);
-        });
+        out.section(
+            "GPU memory held",
+            mib(self.gpu_budget.total()),
+            None,
+            |out| {
+                by_client(out, &self.gpu_budget);
+            },
+        );
         out.section("in flight", "", None, |out| {
-            out.row("pictures lent to Live", self.lent_pictures.len())
+            out.row("pictures lent to Live", self.lendings.len())
                 .row("GPU buffers known", self.gpu.len())
                 .row("GPU buffers sent", self.gpu_sent.len())
                 .row("explicit-sync waits", self.waits.len())

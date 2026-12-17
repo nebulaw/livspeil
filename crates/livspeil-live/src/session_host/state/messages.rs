@@ -10,6 +10,8 @@ use livspeil_floor::session::{Frame, FromSession, PointerInput, ToSession};
 use livspeil_ui_compositor::{ReleaseReason, Terminal};
 use livspeil_ui_core::{App, EntityId, Model};
 
+use super::super::end::SessionEnd;
+use super::super::presentation_ledger::PresentationLedger;
 use super::super::settings;
 use super::super::stats::MAX_PENDING_INPUTS;
 use super::State;
@@ -55,7 +57,7 @@ impl State {
         app: &mut App,
         now: Duration,
         (live, pointer_view): (Model<Live>, Option<EntityId>),
-    ) -> Result<(), String> {
+    ) -> Result<(), SessionEnd> {
         if let FromSession::Shown {
             screen, sequence, ..
         } = &message
@@ -63,7 +65,7 @@ impl State {
             self.vblank.record(*screen, *sequence);
         }
         if let Some(event) = self.screen_event(&message) {
-            self.apply_screen_event(event, now)?;
+            self.apply_screen_event(event, now);
         }
         match message {
             FromSession::Gpu { render_node } => self.gpu_offered(render_node, sender)?,
@@ -83,8 +85,10 @@ impl State {
                 );
             }
             FromSession::Key(_) | FromSession::Pointer(_) => self.input(&message, app, now),
-            FromSession::Stopped(reason) => return Err(format!("session stopped: {reason}")),
-            FromSession::Paused => self.paused(app, now, &live)?,
+            FromSession::Stopped(reason) => {
+                return Err(SessionEnd::Screen(format!("session stopped: {reason}")));
+            }
+            FromSession::Paused => self.paused(app, now, &live),
             message => self.screen_message(&message, app, now, &live),
         }
         Ok(())
@@ -119,11 +123,7 @@ impl State {
     /// Floor is told was presented or discarded) and to the output controller
     /// (the flight ends). The controller is told whatever the books say: that
     /// is a fact about the screen event, not about the books.
-    pub(super) fn apply_screen_event(
-        &mut self,
-        event: ScreenEvent,
-        now: Duration,
-    ) -> Result<(), String> {
+    pub(super) fn apply_screen_event(&mut self, event: ScreenEvent, now: Duration) {
         match event {
             ScreenEvent::Shown {
                 frame,
@@ -131,19 +131,28 @@ impl State {
                 sequence,
                 refresh_mhz,
             } => {
-                self.shown_presentation(frame, time, sequence, refresh_mhz, now)?;
-                self.acknowledge_output(frame, Terminal::Shown)
+                self.shown_presentation(frame, time, sequence, refresh_mhz, now);
+                self.settle(frame, Terminal::Shown);
             }
             ScreenEvent::Released { frame } => {
-                self.removed_presentation(frame, ReleaseReason::OutputReleased, "released", now)?;
-                self.acknowledge_output(frame, Terminal::Released)
+                self.removed_presentation(frame, ReleaseReason::OutputReleased, "released", now);
+                self.settle(frame, Terminal::Released);
             }
             ScreenEvent::Refused { id } => {
                 let frame = Frame::Client(id);
-                self.removed_presentation(frame, ReleaseReason::OutputRefused, "refused", now)?;
-                self.acknowledge_output(frame, Terminal::Refused)
+                self.removed_presentation(frame, ReleaseReason::OutputRefused, "refused", now);
+                self.settle(frame, Terminal::Refused);
             }
         }
+    }
+
+    /// Only the frame in flight ends: a late answer about an earlier frame
+    /// (queued in the output while a degrade reset the controller and another
+    /// frame was submitted) is counted and changes nothing.
+    fn settle(&mut self, frame: Frame, how: Terminal) {
+        let _ = self
+            .presenter
+            .settle(PresentationLedger::target(frame), how);
     }
 
     /// A frame left the output without being shown: close its books.
@@ -153,13 +162,13 @@ impl State {
         reason: ReleaseReason,
         what: &str,
         now: Duration,
-    ) -> Result<(), String> {
+    ) {
         match self.pending_presentations.remove(frame, now, reason) {
             Ok(discarded) => {
-                self.discard_presentations(discarded, PresentationDiscardReason::OutputEnded)
+                self.discard_presentations(discarded, PresentationDiscardReason::OutputEnded);
             }
             Err(error) => {
-                self.degrade_presentations(&format!("{what} presentation trace"), &error, now)
+                self.degrade_presentations(&format!("{what} presentation trace"), &error, now);
             }
         }
     }
@@ -173,14 +182,14 @@ impl State {
         sequence: u32,
         refresh_mhz: u32,
         now: Duration,
-    ) -> Result<(), String> {
+    ) {
         let taken = self
             .pending_presentations
             .take(frame, time, Some(u64::from(sequence)), now);
         let windows = match taken {
             Ok(windows) => windows.unwrap_or_default(),
             Err(error) => {
-                self.degrade_presentations("shown presentation trace", &error, now)?;
+                self.degrade_presentations("shown presentation trace", &error, now);
                 Vec::new()
             }
         };
@@ -192,7 +201,6 @@ impl State {
                 refresh_mhz,
             });
         }
-        Ok(())
     }
 
     /// The session offered its render node: the host draws with it, once,
@@ -201,13 +209,14 @@ impl State {
         &mut self,
         render_node: u64,
         sender: &livspeil_floor::session::SessionSender,
-    ) -> Result<(), String> {
+    ) -> Result<(), SessionEnd> {
         if self.gpu.is_some() {
             return Ok(());
         }
-        let selected = SessionGpu::for_render_node(render_node)?;
-        let message = targets(&selected.adapter, &selected.context.device)
-            .ok_or("the selected GPU cannot import session DMA-BUF targets")?;
+        let selected = SessionGpu::for_render_node(render_node).map_err(SessionEnd::NoGpu)?;
+        let message = targets(&selected.adapter, &selected.context.device).ok_or_else(|| {
+            SessionEnd::NoGpu("the selected GPU cannot import session DMA-BUF targets".into())
+        })?;
         sender.send(message);
         self.gpu = Some(selected);
         Ok(())
@@ -230,7 +239,7 @@ impl State {
         app: &mut App,
         (live, pointer_view): (Model<Live>, Option<EntityId>),
         now: Duration,
-    ) -> Result<(), String> {
+    ) -> Result<(), SessionEnd> {
         let session_id = self.session_id;
         if !self.accepts_screen(screen_info.serial) {
             tracing::debug!(
@@ -244,18 +253,18 @@ impl State {
         let selected = self
             .gpu
             .as_ref()
-            .ok_or("Floor sent a screen before its GPU")?;
+            .ok_or_else(|| SessionEnd::Screen("Floor sent a screen before its GPU".into()))?;
         let size_px = screen_info.size;
         let size_mm = screen_info.size_mm;
         let connector = screen_info.connector.clone();
-        let buffer_count = screen_info.buffers.len();
         let cursor_plane = screen_info.cursor;
-        let refresh_mhz = screen_info.refresh_mhz;
         let callback_sender = sender.clone();
         let imported = SessionScreen::new(&selected.context.device, screen_info, move |message| {
             callback_sender.send(message);
         })
-        .map_err(|e| format!("cannot import session scanout buffers: {e}"))?;
+        // Not `NoGpu`: the Floor made these buffers in a layout this device
+        // said it imports, so a refusal is a fault of ours or the driver's.
+        .map_err(|e| SessionEnd::Screen(format!("cannot import session scanout buffers: {e}")))?;
         // The desktop is laid out in logical pixels: the screen's over its
         // scale (`seat.toml`, or the monitor's density). New buffers: each
         // is drawn whole first.
@@ -264,9 +273,7 @@ impl State {
             size_mm,
             cursor_plane,
         });
-        self.reset_presentations(now, PresentationDiscardReason::Reset)?;
-        self.restart_output("screen output epoch reset")?;
-        self.drawn_at = vec![None; buffer_count];
+        self.take_screen(imported, now);
         self.apply_scale(sender, app, (live, pointer_view));
         tracing::info!(
             session_id,
@@ -277,21 +284,27 @@ impl State {
             scale = self.scale,
             "session screen connected",
         );
-        if refresh_mhz > 0 {
-            let micros = 1_000_000_000 / u64::from(refresh_mhz);
+        app.request_frame();
+        Ok(())
+    }
+
+    /// `screen` takes the place of the one before: nothing of the old one is
+    /// awaited, no buffer of the new one holds a frame, and the pace is the
+    /// new one's.
+    pub(super) fn take_screen(&mut self, screen: SessionScreen, now: Duration) {
+        self.restart_output(now);
+        self.drawn_at = vec![None; screen.buffer_count()];
+        // Input timestamps belong to the output that was active when they
+        // were received: a hotplug or modeset must not attribute them to the
+        // first vblank of a new screen.
+        self.pending_inputs.clear();
+        if screen.refresh_mhz() > 0 {
+            let micros = 1_000_000_000 / u64::from(screen.refresh_mhz());
             let interval = Duration::from_micros(micros);
             self.scheduler.set_interval(interval);
-            self.presenter_step("screen refresh interval", |presenter| {
-                presenter.set_refresh_interval(interval)
-            })?;
+            self.presenter.set_refresh_interval(interval);
         }
-        // Input timestamps belong to the output epoch that was active when
-        // they were received. A hotplug or modeset must not attribute them
-        // to the first vblank of a new screen.
-        self.pending_inputs.clear();
-        app.request_frame();
-        self.screen = Some(imported);
-        Ok(())
+        self.screen = Some(screen);
     }
 
     /// Put the pointer on the screen's cursor plane, when there is one
@@ -357,7 +370,7 @@ impl State {
     /// merely a rendering pause: pointer grabs end and hover state clears
     /// before the seat is handed back to the kernel; otherwise a resumed
     /// session can retain a stale lock or drag.
-    fn paused(&mut self, app: &mut App, now: Duration, live: &Model<Live>) -> Result<(), String> {
+    fn paused(&mut self, app: &mut App, now: Duration, live: &Model<Live>) {
         // Refresh the adapter from App first: a grab request can be made
         // by a frame without a following input event.
         self.input.set_grab(app.pointer_grab());
@@ -365,11 +378,10 @@ impl State {
         for event in self.input.focus_lost(now) {
             app.dispatch(event);
         }
-        self.reset_presentations(now, PresentationDiscardReason::Reset)?;
+        self.restart_output(now);
         tracing::info!(session_id = self.session_id, "session host paused");
         self.pending_inputs.clear();
         self.cursor = None;
-        Ok(())
     }
 
     /// The other messages of the session's screen: the seat back from another
@@ -384,6 +396,7 @@ impl State {
         self.input.event(message, now);
         if matches!(message, FromSession::Resumed) {
             tracing::info!(session_id = self.session_id, "session host resumed");
+            self.restart_output(now);
             // Floor reset the kernel cursor plane while the seat was
             // inactive. Re-arm the host-side state so the pointer is
             // sent again before the first resumed frame.

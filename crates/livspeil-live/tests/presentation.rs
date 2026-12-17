@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! F2's presentation probes (`specs/floor.md`, part 6; `docs/test-plan.md`
-//! rows T70 to T73): the real session host, the real Floor and a real app, on
+//! rows T70 to T82): the real session host, the real Floor and a real app, on
 //! a headless screen. Run them with
 //!
 //! ```text
@@ -34,14 +34,21 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use livspeil_desk::Rect;
-use livspeil_floor::session::{Frame, HeadlessOptions, HeadlessRecord, PointerInput, Vblank};
+use livspeil_floor::session::{
+    FlipTap, Frame, HeadlessOptions, HeadlessRecord, PointerInput, Vblank,
+};
 use livspeil_live::config::ConfigFiles;
-use livspeil_live::session_host::{Output, Settings, run};
+use livspeil_live::session_host::{Output, SessionEnd, Settings, run};
 use livspeil_live::{HostMode, Live, mount_for_mode};
 use livspeil_ui_core::App;
 use livspeil_ui_host_winit::PaintRenderer;
 use livspeil_ui_paint::{FontSystem, PaintBridge};
 use livspeil_ui_widgets::Env;
+
+#[path = "presentation/pixels.rs"]
+mod pixels;
+#[path = "presentation/slideshow.rs"]
+mod slideshow;
 
 /// The headless screen's size.
 const SIZE: (u32, u32) = (1280, 720);
@@ -151,21 +158,55 @@ fn host_seat(
     seat: &str,
 ) -> Option<Vec<Vblank>> {
     let dir = tempfile::tempdir().expect("temporary directory");
-    let file = dir.path().join("seat.toml");
+    host_with(command, input, seat_file(dir.path(), seat))
+}
+
+/// Settings from a `seat.toml` holding `seat`, written in `dir`.
+fn seat_file(dir: &Path, seat: &str) -> Settings {
+    let file = dir.join("seat.toml");
     std::fs::write(&file, seat).expect("seat.toml");
-    let settings = Settings {
+    Settings {
         files: ConfigFiles {
             seat: Some(file),
             ..ConfigFiles::default()
         },
         scale: None,
-    };
-    host_with(command, input, settings)
+    }
+}
+
+/// The headless screen a probe runs on.
+#[derive(Clone, Debug)]
+struct Display {
+    size: (u32, u32),
+    refresh_mhz: u32,
+    /// Called with each frame the screen shows, to read its pixels.
+    on_flip: Option<FlipTap>,
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Display {
+            size: SIZE,
+            refresh_mhz: 60_000,
+            on_flip: None,
+        }
+    }
 }
 
 /// [`host`] with `settings`: by default no settings file is watched, so a
 /// probe never reads the owner's.
 fn host_with(
+    command: &str,
+    input: Vec<(Duration, PointerInput)>,
+    settings: Settings,
+) -> Option<Vec<Vblank>> {
+    host_on(Display::default(), command, input, settings)
+}
+
+/// [`host_with`] on a screen of another size or rate, or one whose
+/// frames are read.
+fn host_on(
+    display: Display,
     command: &str,
     input: Vec<(Duration, PointerInput)>,
     settings: Settings,
@@ -185,18 +226,19 @@ fn host_with(
     renderer.install_measurer(&mut app);
     let env = Env::new(&mut app, livspeil_ui_text::FontSystem::new());
     #[allow(clippy::cast_precision_loss)]
-    let size = (SIZE.0 as f32, SIZE.1 as f32);
+    let size = (display.size.0 as f32, display.size.1 as f32);
     let live = Live::new(Rect::new(0.0, 0.0, size.0, size.1));
     let mounted = mount_for_mode(&mut app, &env, live, 0.0, HostMode::Session);
     let record = HeadlessRecord::default();
     let options = HeadlessOptions {
-        size: SIZE,
-        refresh_mhz: 60_000,
+        size: display.size,
+        refresh_mhz: display.refresh_mhz,
         cursor: true,
         run_for: RUN_FOR,
         render_node: None,
         record: record.clone(),
         input,
+        on_flip: display.on_flip,
     };
     // The app gets a D-Bus session bus of its own: on the owner's it could
     // hand its arguments to the owner's running copy of itself (Spotify
@@ -215,9 +257,11 @@ fn host_with(
         Output::Headless(options),
     );
     match &ended {
-        Err(e) if e.contains("ran its time") => {}
-        Err(e) if e.contains("render node") || e.contains("Vulkan") || e.contains("GPU") => {
-            eprintln!("SKIPPING: {e}");
+        Err(SessionEnd::Screen(why)) if why.contains("ran its time") => {}
+        // Only a machine with no usable GPU is skipped: a session that did
+        // not start, or ended on its GPU or its screen, is a failure to see.
+        Err(SessionEnd::NoGpu(why)) => {
+            eprintln!("SKIPPING: {why}");
             return None;
         }
         other => panic!("the session ended otherwise: {other:?}"),
@@ -333,8 +377,8 @@ fn t71_x11_vulkan_fullscreen_shows_every_frame_with_no_input() {
     }
 }
 
-/// T72: the same through Vulkan on Wayland (fails on A44: mpv never
-/// draws on Livspeil's Wayland).
+/// T72: the same through Vulkan on Wayland (A44: mpv ended with a
+/// protocol error when told it was on the output before it had drawn).
 #[test]
 #[ignore = "a probe: needs a GPU and mpv"]
 fn t72_wayland_vulkan_fullscreen_shows_every_frame_with_no_input() {

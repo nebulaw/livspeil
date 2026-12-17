@@ -11,30 +11,78 @@
 
 use std::process::ExitCode;
 
-use livspeil_release::{Release, Store, short_date};
+use livspeil_release::{Release, Standing, Store, short_date};
 
 use crate::usage;
 
+/// The release this program is part of, with its store; none for a cargo
+/// build.
+fn own_release() -> Option<(Store, Release)> {
+    let exe = std::env::current_exe().ok()?;
+    Store::of_executable(&exe)
+}
+
+/// What there is to say about a release besides its name: whether it is
+/// current or running, and what the owner decided.
+fn notes(store: &Store, release: &Release) -> Vec<String> {
+    let mut notes = Vec::new();
+    if store.current().as_deref() == Some(release.id()) {
+        notes.push("current".to_owned());
+    }
+    if store.running_live().iter().any(|id| id == release.id()) {
+        notes.push("running".to_owned());
+    }
+    match store.standing(release) {
+        Standing::Candidate => {}
+        Standing::Approved => notes.push("approved".to_owned()),
+        Standing::Rejected(reason) => notes.push(format!("rejected: {reason}")),
+        Standing::Unreadable(why) => notes.push(format!("its verdict does not read: {why}")),
+    }
+    notes
+}
+
+/// A release on one line: "Eden 0.1.2, candidate 1 (current, approved)".
+fn headline(store: &Store, release: &Release) -> String {
+    let (title, notes) = (release.manifest.title(), notes(store, release));
+    if notes.is_empty() {
+        title
+    } else {
+        format!("{title} ({})", notes.join(", "))
+    }
+}
+
+/// Release `id` by name and id, for saying what changed.
+pub fn called(store: &Store, id: &str) -> String {
+    match store.release(id) {
+        Some(release) => format!("{} ({id})", release.manifest.title()),
+        None => id.to_owned(),
+    }
+}
+
+/// After going back to release `id`, say so if nobody knows that it works.
+pub fn warn_if_never_started(store: &Store, id: &str) {
+    if store.release(id).is_some_and(|r| !store.was_used(&r)) {
+        println!("No session has started from it yet, so it is untried.");
+    }
+}
+
+/// What a cargo build says it is.
+fn print_development_build() {
+    println!(
+        "Livspeil {} (development tree; no installed release changes)",
+        crate::VERSION
+    );
+}
+
 /// The short output of invoking `livspeil` without a subcommand.
 pub fn status() -> ExitCode {
-    let own = std::env::current_exe()
-        .ok()
-        .and_then(|exe| Store::of_executable(&exe).map(|(_, release)| release));
-    match own {
-        Some(release) => {
-            println!("Livspeil release {}", release.manifest.id);
-            println!("Commands: wake, try, logs, doctor, version, releases, update, rollback");
-            println!("Room tools: validate, fmt, cook, diff, assets, run");
-        }
-        None => {
-            println!(
-                "Livspeil {} (development tree; no installed release changes)",
-                crate::VERSION
-            );
-            println!("Commands: wake, try, logs, doctor, version, releases, update, rollback");
-            println!("Room tools: validate, fmt, cook, diff, assets, run");
-        }
+    match own_release() {
+        Some((store, release)) => println!("{}", headline(&store, &release)),
+        None => print_development_build(),
     }
+    println!("Commands: wake, try, logs, doctor, version, releases, update, rollback");
+    println!("Room tools: validate, fmt, cook, diff, assets, run");
+    println!("Developer: release bump, release approve, release reject");
     ExitCode::SUCCESS
 }
 
@@ -43,39 +91,29 @@ pub fn version(args: impl Iterator<Item = String>) -> ExitCode {
     if let Err(code) = no_args("version", args) {
         return code;
     }
-    let own = std::env::current_exe()
-        .ok()
-        .and_then(|exe| Store::of_executable(&exe).map(|(_, release)| release));
-    match own {
-        Some(release) => {
-            let manifest = &release.manifest;
-            println!("Livspeil release {}", manifest.id);
-            println!("Version {}", crate::VERSION);
-            println!("Commit {}", manifest.commit);
-            println!("Built {}", short_date(&manifest.date));
-            if manifest.changes.is_empty() {
-                println!("Changes: none recorded");
-            } else {
-                println!("Changes:");
-                for change in &manifest.changes {
-                    println!("  {change}");
-                }
-            }
+    let Some((store, release)) = own_release() else {
+        print_development_build();
+        return ExitCode::SUCCESS;
+    };
+    let manifest = &release.manifest;
+    println!("{}", headline(&store, &release));
+    println!("Release {}", manifest.id);
+    println!("Commit {}", manifest.commit);
+    println!("Built {}", short_date(&manifest.date));
+    if manifest.changes.is_empty() {
+        println!("Changes: none recorded");
+    } else {
+        println!("Changes:");
+        for change in &manifest.changes {
+            println!("  {change}");
         }
-        None => println!(
-            "Livspeil {} (development tree; no installed release changes)",
-            crate::VERSION
-        ),
     }
     ExitCode::SUCCESS
 }
 
 /// The store, and the release this program is part of (if any).
-fn store() -> Result<(Store, Option<Release>), ExitCode> {
-    let own = std::env::current_exe()
-        .ok()
-        .and_then(|exe| Store::of_executable(&exe));
-    if let Some((store, release)) = own {
+pub fn store() -> Result<(Store, Option<Release>), ExitCode> {
+    if let Some((store, release)) = own_release() {
         return Ok((store, Some(release)));
     }
     match Store::from_env(|k| std::env::var(k).ok()) {
@@ -107,7 +145,7 @@ fn changes(n: usize) -> String {
 }
 
 /// `livspeil releases`: every release, oldest first, with which is
-/// current and which a running Live is from.
+/// current, which a running Live is from and what the owner decided.
 pub fn list(args: impl Iterator<Item = String>) -> ExitCode {
     if let Err(code) = no_args("releases", args) {
         return code;
@@ -124,28 +162,23 @@ pub fn list(args: impl Iterator<Item = String>) -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
-    let current = store.current();
-    let running = store.running_live();
-    let width = releases.iter().map(|r| r.id().len()).max().unwrap_or(0);
-    for r in &releases {
-        let mut notes = Vec::new();
-        if current.as_deref() == Some(r.id()) {
-            notes.push("current");
-        }
-        if running.iter().any(|id| id == r.id()) {
-            notes.push("running");
-        }
-        println!(
-            "{:<width$}  {}  {:>12}  {}",
+    let titles: Vec<String> = releases.iter().map(|r| r.manifest.title()).collect();
+    let title_width = titles.iter().map(|t| t.chars().count()).max().unwrap_or(0);
+    let id_width = releases.iter().map(|r| r.id().len()).max().unwrap_or(0);
+    for (r, title) in releases.iter().zip(&titles) {
+        let line = format!(
+            "{title:<title_width$}  {:<id_width$}  {}  {:>12}  {}",
             r.id(),
             short_date(&r.manifest.date),
             changes(r.manifest.changes.len()),
-            notes.join(", ")
+            notes(&store, r).join(", ")
         );
+        println!("{}", line.trim_end());
     }
-    let newest = releases.last().map(Release::id);
-    if current.as_deref() != newest {
-        println!("`livspeil update` makes the newest current.");
+    if let Some(next) = store.newest_offered()
+        && store.current().as_deref() != Some(next.id())
+    {
+        println!("`livspeil update` makes {} current.", next.manifest.title());
     }
     ExitCode::SUCCESS
 }
@@ -161,13 +194,16 @@ pub fn update(args: impl Iterator<Item = String>) -> ExitCode {
     };
     match store.update() {
         Ok(s) if !s.changed() => {
-            println!("{} is current already (the newest).", s.to);
+            println!(
+                "{} is current already (the newest not rejected).",
+                called(&store, &s.to)
+            );
             ExitCode::SUCCESS
         }
         Ok(s) => {
-            match s.from {
-                Some(from) => println!("Current: {} (was {from}).", s.to),
-                None => println!("Current: {}.", s.to),
+            println!("Current: {}.", called(&store, &s.to));
+            if let Some(from) = s.from {
+                println!("Before: {}.", called(&store, &from));
             }
             println!("Live starts it the next time it starts (livspeil wake).");
             ExitCode::SUCCESS
@@ -192,11 +228,13 @@ pub fn rollback(args: impl Iterator<Item = String>) -> ExitCode {
     match store.rollback() {
         Ok(s) => {
             let from = s.from.unwrap_or_default();
-            println!("Current: {} (was {from}).", s.to);
+            println!("Current: {}.", called(&store, &s.to));
             println!(
-                "Live starts it the next time it starts; {from} is not offered again. \
-                 `livspeil update` goes back to the newest."
+                "Live starts it the next time it starts; {} is not offered again. \
+                 `livspeil update` goes back to the newest.",
+                called(&store, &from)
             );
+            warn_if_never_started(&store, &s.to);
             if store
                 .release(&s.to)
                 .is_some_and(|release| !release.has_fonts())
@@ -219,13 +257,12 @@ pub fn rollback(args: impl Iterator<Item = String>) -> ExitCode {
 
 /// `livspeil release [ID]`: the release this program is from (or
 /// release `ID`), with its changes, and the one a running Live is from.
-pub fn show(args: impl Iterator<Item = String>) -> ExitCode {
-    let args: Vec<String> = args.collect();
+pub fn show(args: &[String]) -> ExitCode {
     let (store, own) = match store() {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let release = match args.as_slice() {
+    let release = match args {
         [] => match own {
             Some(r) => r,
             None => {
@@ -234,7 +271,7 @@ pub fn show(args: impl Iterator<Item = String>) -> ExitCode {
                     .unwrap_or_default();
                 println!("Not a release: this livspeil runs from {exe} (a build of the tree).");
                 if let Some(current) = store.current() {
-                    println!("Current release: {current} (livspeil release {current}).");
+                    println!("Current release: {}.", called(&store, &current));
                 }
                 print_running(&store);
                 return ExitCode::SUCCESS;
@@ -257,11 +294,8 @@ pub fn show(args: impl Iterator<Item = String>) -> ExitCode {
         _ => return usage("release takes at most one release id"),
     };
     let m = &release.manifest;
-    let mut notes = Vec::new();
-    if store.current().as_deref() == Some(release.id()) {
-        notes.push(" (current)");
-    }
-    println!("Release {}{}", m.id, notes.concat());
+    println!("{}", headline(&store, &release));
+    println!("Release {}", m.id);
     if let Some(tag) = &m.tag {
         println!("Tag     {tag}");
     }
@@ -318,6 +352,10 @@ mod tests {
             manifest: Manifest {
                 id: "20261207-0700-abcdef0".into(),
                 commit: "abcdef0123456789abcdef0123456789abcdef01".into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: Some("v0.1.0".into()),
                 date: "2026-12-07T07:00:00+04:00".into(),
                 previous: None,
