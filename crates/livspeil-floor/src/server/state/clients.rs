@@ -76,6 +76,8 @@ impl ServerState {
             last_pointer_press: None,
             pointer_position: (0, 0),
             pointer_place: None,
+            #[cfg(test)]
+            tells_every_place: false,
             dnd_source: None,
             scratch: Vec::new(),
             shm: Budget::new(MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT),

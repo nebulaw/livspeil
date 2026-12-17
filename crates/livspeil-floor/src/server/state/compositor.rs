@@ -73,9 +73,7 @@ impl CompositorHandler for ServerState {
                 }
             }
             let id = surface.id();
-            if state.popup_grab.as_ref().is_some_and(PopupGrab::has_ended) {
-                state.popup_grab = None;
-            }
+            state.settle_popup_grab();
             state.drop_waits(|w| w.surface == id);
             if let Some(kept) = state.unpaired.remove(&id) {
                 kept.drop_now();

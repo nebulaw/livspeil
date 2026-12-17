@@ -411,6 +411,31 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 - `wp_content_type_v1::Type as ContentType`
 
 ```rust
+/// One event of the pointer, the keyboard or a drag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Heard {
+    Enter { menu: bool, at: (f64, f64) },
+    Leave,
+    Motion((f64, f64)),
+    Button { button: u32, pressed: bool, at: (f64, f64) },
+    /// A vertical turn.
+    Wheel(f64),
+    DragEnter { menu: bool, at: (f64, f64) },
+    DragMotion((f64, f64)),
+    DragLeave,
+    DragDropped,
+    /// The client's own drag was not taken.
+    DragCancelled,
+    KeyboardEnter { menu: bool },
+    KeyboardLeave,
+    /// A key, pressed or let go.
+    Key(u32),
+}
+impl Heard {
+    /// `heard` without the motions, of the pointer or a drag, to the place it was already at.
+    pub fn without_repeats(heard: &[Heard]) -> Vec<Heard>;
+}
+
 /// Minimal real client for the opt-in layer-shell protocol path.
 pub struct LayerTestClient {
     pub size: (u32, u32),
@@ -602,6 +627,8 @@ pub struct TestClient {
     pub relative_moves: Vec<(f64, f64, f64, f64)>,
     /// Absolute pointer motion events it was sent (enter excluded).
     pub motions: u32,
+    /// Every pointer, keyboard and drag event it was sent, in order.
+    pub heard: Vec<Heard>,
     /// Pointer frames it was sent (each groups the events of one input).
     pub pointer_frames: u32,
     pub text_input_enters: u32,

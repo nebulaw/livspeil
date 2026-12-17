@@ -17,6 +17,8 @@ mod live;
 #[cfg(test)]
 mod output_tests;
 mod pictures;
+#[cfg(test)]
+mod pointer_tests;
 mod popups;
 #[cfg(test)]
 mod removal_tests;
@@ -796,6 +798,10 @@ pub(crate) struct ServerState {
     /// The last place the seat took for the pointer, so that a still
     /// pointer sends no motion.
     pointer_place: Option<input::PointerPlace>,
+    /// Tell the seat every place, repeated or not: what the rule of
+    /// `place_pointer` is measured against.
+    #[cfg(test)]
+    tells_every_place: bool,
     /// The source of the active client drag, when it supplied one. Its
     /// liveness is checked at the event-loop boundary because Smithay's
     /// generic DnD callback does not expose source-destruction cancellation.
@@ -895,7 +901,7 @@ impl Data {
         if let Err(e) = self.display.flush_clients() {
             tracing::debug!("floor server: flush: {e}");
         }
-        self.state.popup_manager.cleanup();
+        self.state.settle_popup_grab();
         self.state.flush_surface_frames();
         self.state.prune_input_method_popups();
         self.state.prune_dnd_icons();

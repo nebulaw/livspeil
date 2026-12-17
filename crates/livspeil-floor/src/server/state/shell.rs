@@ -507,6 +507,9 @@ impl XdgShellHandler for ServerState {
             None
         };
         if let Some(grab) = grab {
+            // The pointer may be over another client by now, which the grab
+            // keeps it from once it hears where the pointer is.
+            self.pointer_place = None;
             if let Some(pointer) = self.seat.get_pointer() {
                 pointer.set_grab(
                     self,
@@ -583,6 +586,7 @@ impl XdgShellHandler for ServerState {
 
     fn popup_destroyed(&mut self, surface: PopupSurface) {
         self.remove_popup(surface.wl_surface());
+        self.settle_popup_grab();
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {

@@ -69,10 +69,12 @@ use wayland_client::{
 };
 mod buffers;
 mod dispatch;
+mod heard;
 mod input;
 mod layer;
 mod surfaces;
 
+pub use heard::Heard;
 pub use layer::LayerTestClient;
 /// What a window says it shows (`wp_content_type_v1`), for [`ClientConfig::content`].
 pub use wp_content_type_v1::Type as ContentType;
@@ -347,6 +349,8 @@ pub struct TestClient {
     pub relative_moves: Vec<(f64, f64, f64, f64)>,
     /// Absolute pointer motion events it was sent (enter excluded).
     pub motions: u32,
+    /// Every pointer, keyboard and drag event it was sent, in order.
+    pub heard: Vec<Heard>,
     /// Pointer frames it was sent (each groups the events of one input).
     pub pointer_frames: u32,
     /// The optional text-input object and its focus lifecycle events. The
@@ -605,6 +609,7 @@ impl TestClient {
             confined: None,
             constrained: false,
             relative_moves: Vec::new(),
+            heard: Vec::new(),
             motions: 0,
             pointer_frames: 0,
             _text_input_manager: text_input_manager,

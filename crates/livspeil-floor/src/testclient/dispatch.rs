@@ -199,10 +199,13 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for TestClient {
                 state.keyboard_focus = true;
                 state.keyboard_surface = Some(surface.id());
                 state.serial = serial;
+                let menu = state.is_menu(&surface);
+                state.heard.push(Heard::KeyboardEnter { menu });
             }
             wl_keyboard::Event::Leave { .. } => {
                 state.keyboard_focus = false;
                 state.keyboard_surface = None;
+                state.heard.push(Heard::KeyboardLeave);
             }
             wl_keyboard::Event::Key {
                 key,
@@ -213,6 +216,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for TestClient {
                 state.serial = serial;
                 state.keys.push((key, s == wl_keyboard::KeyState::Pressed));
                 state.key_mods.push(state.mods_depressed);
+                state.heard.push(Heard::Key(key));
             }
             wl_keyboard::Event::Modifiers { mods_depressed, .. } => {
                 state.mods_depressed = mods_depressed;
@@ -240,16 +244,18 @@ impl Dispatch<wl_pointer::WlPointer, ()> for TestClient {
             } => {
                 state.pointer_focus = true;
                 state.pointer_surface = Some(surface.id());
-                state.pointer_on_popup = state
-                    .popup
-                    .as_ref()
-                    .is_some_and(|popup| popup.wl_surface() == &surface);
+                state.pointer_on_popup = state.is_menu(&surface);
                 state.pointer_at = (surface_x, surface_y);
+                state.heard.push(Heard::Enter {
+                    menu: state.pointer_on_popup,
+                    at: state.pointer_at,
+                });
             }
             wl_pointer::Event::Leave { .. } => {
                 state.pointer_focus = false;
                 state.pointer_on_popup = false;
                 state.pointer_surface = None;
+                state.heard.push(Heard::Leave);
             }
             wl_pointer::Event::Motion {
                 surface_x,
@@ -258,6 +264,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for TestClient {
             } => {
                 state.pointer_at = (surface_x, surface_y);
                 state.motions += 1;
+                state.heard.push(Heard::Motion(state.pointer_at));
             }
             wl_pointer::Event::Button {
                 button,
@@ -270,12 +277,20 @@ impl Dispatch<wl_pointer::WlPointer, ()> for TestClient {
                     .buttons
                     .push((button, s == wl_pointer::ButtonState::Pressed));
                 state.button_mods.push(state.mods_depressed);
+                state.heard.push(Heard::Button {
+                    button,
+                    pressed: s == wl_pointer::ButtonState::Pressed,
+                    at: state.pointer_at,
+                });
             }
             wl_pointer::Event::Axis {
                 axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
                 value,
                 ..
-            } => state.scrolled += value,
+            } => {
+                state.scrolled += value;
+                state.heard.push(Heard::Wheel(value));
+            }
             wl_pointer::Event::Frame => state.pointer_frames += 1,
             _ => {}
         }
@@ -546,13 +561,25 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for TestClient {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_data_device::Event::Selection { id } = event {
-            state.selection = id.map(|offer| {
-                let mimes = wayland_client::Proxy::data::<Mimes>(&offer)
-                    .map(Mimes::list)
-                    .unwrap_or_default();
-                (offer, mimes)
-            });
+        match event {
+            wl_data_device::Event::Selection { id } => {
+                state.selection = id.map(|offer| {
+                    let mimes = wayland_client::Proxy::data::<Mimes>(&offer)
+                        .map(Mimes::list)
+                        .unwrap_or_default();
+                    (offer, mimes)
+                });
+            }
+            wl_data_device::Event::Enter { surface, x, y, .. } => {
+                let menu = state.is_menu(&surface);
+                state.heard.push(Heard::DragEnter { menu, at: (x, y) });
+            }
+            wl_data_device::Event::Motion { x, y, .. } => {
+                state.heard.push(Heard::DragMotion((x, y)));
+            }
+            wl_data_device::Event::Leave => state.heard.push(Heard::DragLeave),
+            wl_data_device::Event::Drop => state.heard.push(Heard::DragDropped),
+            _ => {}
         }
     }
 
@@ -587,7 +614,10 @@ impl Dispatch<wl_data_source::WlDataSource, Bytes> for TestClient {
     ) {
         match event {
             wl_data_source::Event::Send { fd, .. } => give(bytes, fd),
-            wl_data_source::Event::Cancelled => state.cancelled += 1,
+            wl_data_source::Event::Cancelled => {
+                state.cancelled += 1;
+                state.heard.push(Heard::DragCancelled);
+            }
             _ => {}
         }
     }

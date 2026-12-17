@@ -441,16 +441,42 @@ impl ServerState {
         }
     }
 
+    /// Close the menus that hold the grab, and end it.
     pub(super) fn dismiss_popup_grab(&mut self) {
-        let Some(mut grab) = self.popup_grab.take() else {
-            return;
-        };
-        grab.ungrab(PopupUngrabStrategy::All);
+        if let Some(mut grab) = self.popup_grab.take() {
+            grab.ungrab(PopupUngrabStrategy::All);
+            self.end_popup_grab();
+        }
+    }
+
+    /// End the menus' grab if the last of them is gone. Their client closes
+    /// them by itself (Escape, a chosen item), and Smithay's grabs would
+    /// outlive them until the next motion, button or key.
+    pub(super) fn settle_popup_grab(&mut self) {
+        self.popup_manager.cleanup();
+        if self.popup_grab.as_ref().is_some_and(PopupGrab::has_ended) {
+            self.popup_grab = None;
+            self.end_popup_grab();
+        }
+    }
+
+    /// Take the pointer and the keyboard from a menus' grab that is over:
+    /// the pointer goes to the surface it is on, the keyboard to the window
+    /// Live wants it in. A drag begun from a menu has its own grab by now,
+    /// which stays.
+    fn end_popup_grab(&mut self) {
         if let Some(pointer) = self.seat.get_pointer()
-            && pointer.is_grabbed()
+            && pointer.with_grab(|_, grab| grab.is::<PopupPointerGrab<Self>>()) == Some(true)
         {
             pointer.unset_grab(self, SERIALS.next_serial(), self.time());
+            pointer.frame(self);
         }
+        if let Some(keyboard) = self.seat.get_keyboard()
+            && keyboard.with_grab(|_, grab| grab.is::<PopupKeyboardGrab<Self>>()) == Some(true)
+        {
+            keyboard.unset_grab(self);
+        }
+        self.update_keyboard_focus();
     }
 
     /// The pointer is `at` a place in `window`, brought there by the move
@@ -487,11 +513,16 @@ impl ServerState {
     /// if the place did, since a motion is a change of X11 device too (see
     /// [`Self::pointer_motion`]).
     ///
-    /// Nothing is held back unless the surface there has the pointer: a
-    /// menu's grab or a drag keeps the pointer from the surface under it,
-    /// ends only when it hears a motion, and gives the pointer to the place
-    /// it heard last. A held button keeps the pointer on its surface, even
-    /// while the pointer is away, so a leave forgets the place.
+    /// The invariant: holding a place back never changes what a client or a
+    /// grab would otherwise see, apart from the repeated motion itself. So a
+    /// place is held back only if the surface there has the pointer, at that
+    /// place. A drag, or a menus' grab over another client, keeps the pointer
+    /// from the surface under it and goes by the motions it hears, so a
+    /// menus' grab that starts forgets the place; Smithay would end one at
+    /// the next motion, so it ends with its last menu
+    /// ([`Self::settle_popup_grab`]); and a held button keeps the pointer on
+    /// its surface while the pointer is away, so a leave forgets the place.
+    /// `pointer_tests` compares the two.
     fn place_pointer(
         &mut self,
         pointer: &PointerHandle<Self>,
@@ -513,9 +544,11 @@ impl ServerState {
             target: (surface.clone(), popup_offset),
             at: (x, y),
         };
-        if pointer.current_focus().as_ref() == Some(&surface)
-            && self.pointer_place.as_ref() == Some(&place)
-        {
+        let repeated = pointer.current_focus().as_ref() == Some(&surface)
+            && self.pointer_place.as_ref() == Some(&place);
+        #[cfg(test)]
+        let repeated = repeated && !self.tells_every_place;
+        if repeated {
             return false;
         }
         // Smithay subtracts the surface origin from the global event

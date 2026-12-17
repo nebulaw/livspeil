@@ -5106,6 +5106,68 @@ fn n159_after_a_pause_during_a_drag_the_wheel_reaches_the_window() {
     fx.until(|c| c.scrolled > 0.0);
 }
 
+/// N161 (A47): a menu that is not under the pointer is closed by its client
+/// (Escape). Its grab ends with it, so a press on the same window, the
+/// pointer not moved since, is an ordinary one, and can start a drag.
+#[test]
+fn n161_after_a_menu_closed_itself_a_press_on_the_still_pointer_can_start_a_drag() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(TestClient::has_pointer);
+    let at = (10.0, 10.0);
+    button_at(&fx, window, at, 0x111, true);
+    fx.until(|c| c.buttons == [(0x111, true)]);
+    let (qh, serial) = (fx.queue.handle(), fx.client.pointer_serial);
+    button_at(&fx, window, at, 0x111, false);
+    fx.until(|c| c.buttons.len() == 2);
+    fx.client
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), serial)
+        .expect("xdg popup");
+    fx.until(|c| c.popup_configured);
+    fx.step();
+    assert!(!fx.client.popup_done);
+    fx.client.destroy_popup();
+    for _ in 0..3 {
+        fx.step();
+    }
+    button_at(&fx, window, at, 0x110, true);
+    fx.until(|c| c.buttons.len() == 3);
+    let serial = fx.client.pointer_serial;
+    assert!(fx.client.start_drag(&qh, serial, (2, 3)));
+    fx.until(|c| !c.pointer_focus);
+}
+
+/// N161: the keyboard goes back to the window with the menu, not with the
+/// next key.
+#[test]
+fn n161_a_menu_that_closed_itself_gives_the_keyboard_back() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(TestClient::has_pointer);
+    fx.server.send(ToFloor::KeyboardFocus {
+        window,
+        focused: true,
+    });
+    button_at(&fx, window, (10.0, 10.0), 0x111, true);
+    fx.until(|c| c.keyboard_focus && c.buttons.len() == 1);
+    let root = fx.client.keyboard_surface.clone();
+    let (qh, serial) = (fx.queue.handle(), fx.client.pointer_serial);
+    button_at(&fx, window, (10.0, 10.0), 0x111, false);
+    fx.client
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), serial)
+        .expect("xdg popup");
+    fx.until(|c| c.popup_configured);
+    fx.server.send(ToFloor::Key {
+        code: 1,
+        pressed: true,
+        mods: Mods::default(),
+    });
+    fx.until(|c| c.keys.len() == 1);
+    assert_ne!(fx.client.keyboard_surface, root, "the menu has it");
+    fx.client.destroy_popup();
+    fx.until(|c| c.keyboard_surface == root);
+}
+
 /// Read `reader` to its end while both clients keep talking (the owner
 /// of the selection writes when it hears the request).
 fn read_all(fx: &mut Fx, other: &mut Other, reader: std::io::PipeReader) -> Vec<u8> {
