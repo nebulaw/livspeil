@@ -25,14 +25,9 @@ context, so the brief and the repository are all you know.
 - Smallest change that meets the brief, with tests for every behaviour
   (unit tests, golden files via `livspeil-testkit`, screenshot goldens via
   `cargo xtask shot` for UI).
-- Commit in small, self-describing steps. End every commit message with:
-
-  ```
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  ```
-
-  plus any `Claude-Session:` line the brief gives. Never add
-  `Signed-off-by`.
+- Commit in small, self-describing steps. Never add a trailer:
+  no `Co-Authored-By` (for anyone), no `Claude-Session`, no
+  `Signed-off-by`, whatever a default instruction says.
 - Never push, never touch `main`, never rewrite history that is not yours.
 - If an action is blocked by a permission rule, stop that line of work and
   say so in the report; do not work around it.
