@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use livspeil_floor::session::Frame;
-use livspeil_ui_compositor::{DropReason, OutputPlan};
+use livspeil_ui_compositor::{DropReason, PresentDecision};
 
 use super::super::end::GpuFailure;
 use super::State;
@@ -22,8 +22,8 @@ pub(in crate::session_host) struct Outgoing<'a> {
     pub(in crate::session_host) begun: Duration,
     /// What it is, for the log.
     pub(in crate::session_host) context: &'a str,
-    /// The plan its route came from.
-    pub(in crate::session_host) plan: OutputPlan,
+    /// The turn's decision, which allowed it.
+    pub(in crate::session_host) decision: PresentDecision,
 }
 
 impl State {
@@ -46,7 +46,7 @@ impl State {
         let at = clock();
         match put {
             Ok(Some(frame)) => {
-                self.frame_submitted(outgoing.context, frame, trace, outgoing.plan, at);
+                self.frame_submitted(outgoing.context, frame, trace, outgoing.decision, at);
                 Ok(true)
             }
             Ok(None) => {

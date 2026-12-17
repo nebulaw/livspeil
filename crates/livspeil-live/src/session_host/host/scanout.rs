@@ -9,7 +9,7 @@ use std::time::Duration;
 use livspeil_floor::server::DmabufPlane;
 use livspeil_floor::session::Frame;
 use livspeil_ui_compositor::{
-    ContentKind as PresentContentKind, Covering, NodeId, OutputPlan, PresentDecision,
+    ContentKind as PresentContentKind, Covering, NodeId, PresentDecision,
 };
 use livspeil_ui_core::{SurfaceId, covering_surface};
 use livspeil_ui_host_winit::SceneRenderer;
@@ -26,8 +26,8 @@ use crate::session::SessionScreen;
 pub(super) enum ScanOut {
     /// An app's buffer went to the screen as it is.
     Presented,
-    /// Compose the scene under the turn's plan, whichever route it named.
-    Compose(OutputPlan),
+    /// Compose the scene under the turn's decision, whichever route it named.
+    Compose(PresentDecision),
 }
 
 /// What the scene offers the screen this turn: the app covering it, if any,
@@ -42,7 +42,7 @@ impl<R: SceneRenderer> Host<R> {
     /// Present one opaque covering app directly when Presenter selects
     /// scanout and the Pictures adapter confirms the candidate is eligible.
     /// A scanout that falls through is composed in the same turn, under the
-    /// same plan.
+    /// same decision.
     pub(super) fn scan_out_directly(
         &mut self,
         scene: &livspeil_ui_core::Scene,
@@ -53,10 +53,10 @@ impl<R: SceneRenderer> Host<R> {
             return Ok(ScanOut::Presented);
         };
         let candidate = self.scanout_candidate(scene, viewport, screen_size);
-        let plan =
+        let decision =
             self.presenter_decision(trace_at, true, true, candidate.facts, candidate.allowed);
-        let direct = self.take_direct(plan.decision, &candidate, screen_size);
-        if matches!(plan.decision, PresentDecision::Scanout { .. }) && direct.is_none() {
+        let direct = self.take_direct(decision, &candidate, screen_size);
+        if matches!(decision, PresentDecision::Scanout { .. }) && direct.is_none() {
             tracing::debug!(
                 session_id = self.st.session_id,
                 frame_id = self.st.frames,
@@ -71,7 +71,7 @@ impl<R: SceneRenderer> Host<R> {
                 true
             }
             Some((window, Direct::Present { id, plane, size })) => {
-                if self.present_direct(scene, window, (id, plane, size), trace_at, plan)? {
+                if self.present_direct(scene, window, (id, plane, size), trace_at, decision)? {
                     true
                 } else {
                     self.pictures.off_screen(id, false);
@@ -83,7 +83,7 @@ impl<R: SceneRenderer> Host<R> {
         Ok(if presented {
             ScanOut::Presented
         } else {
-            ScanOut::Compose(plan)
+            ScanOut::Compose(decision)
         })
     }
 
@@ -171,7 +171,7 @@ impl<R: SceneRenderer> Host<R> {
         window: WindowId,
         (id, plane, size): (u64, DmabufPlane, (u32, u32)),
         trace_at: Duration,
-        plan: OutputPlan,
+        decision: PresentDecision,
     ) -> Result<bool, GpuFailure> {
         let visible = self.pictures.visible(scene, Some(window));
         let start = self.start;
@@ -180,7 +180,7 @@ impl<R: SceneRenderer> Host<R> {
                 visible: &visible,
                 begun: trace_at,
                 context: "direct output submission",
-                plan,
+                decision,
             },
             || start.elapsed(),
             |st| {

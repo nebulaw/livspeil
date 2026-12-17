@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use livspeil_floor::session::ToSession;
-use livspeil_ui_compositor::{Covering, OutputPlan, PresenterInput};
+use livspeil_ui_compositor::{Covering, PresentDecision, PresenterInput};
 use livspeil_ui_host_winit::SceneRenderer;
 
 use super::Host;
@@ -29,7 +29,7 @@ impl<R: SceneRenderer> Host<R> {
         );
     }
 
-    /// The output controller's plan for this snapshot, with the Floor told
+    /// The output controller's decision for this snapshot, with the Floor told
     /// the variable refresh it wants.
     pub(super) fn presenter_decision(
         &mut self,
@@ -38,8 +38,8 @@ impl<R: SceneRenderer> Host<R> {
         buffer_available: bool,
         covering: Option<Covering>,
         scanout_allowed: bool,
-    ) -> OutputPlan {
-        let plan = self.st.presenter.decide(PresenterInput {
+    ) -> PresentDecision {
+        let decision = self.st.presenter.decide(PresenterInput {
             now,
             screen_ready: self.st.screen.is_some(),
             needs_frame,
@@ -48,8 +48,8 @@ impl<R: SceneRenderer> Host<R> {
             scanout_allowed,
             no_scanout: self.st.switches.is_on(crate::mode::Switch::NoScanout),
         });
-        self.ask_vrr(plan.decision.variable_refresh());
-        plan
+        self.ask_vrr(decision.variable_refresh());
+        decision
     }
 
     /// Ask the Floor for variable refresh `on`, when that changes.

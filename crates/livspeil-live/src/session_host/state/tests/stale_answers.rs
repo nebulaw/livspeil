@@ -56,8 +56,8 @@ impl Seat {
     /// The host puts a frame in flight, as it draws or scans out.
     fn host_submits(&mut self, client: Option<u64>) -> Frame {
         let at = self.tick();
-        let plan = plan_compose(&mut self.state, at);
-        assert!(plan.decision.route().is_some(), "{plan:?}");
+        let decision = decide_compose(&mut self.state, at);
+        assert!(decision.route().is_some(), "{decision:?}");
         let frame = match client {
             Some(id) => Frame::Client(id),
             None => Frame::Buffer(
@@ -68,7 +68,7 @@ impl Seat {
                     .expect("a free buffer"),
             ),
         };
-        self.state.submitted_to("test", plan, frame);
+        self.state.submitted_to("test", decision, frame);
         assert!(self.in_flight());
         frame
     }
@@ -225,11 +225,12 @@ fn answers_from_an_old_screen_do_not_end_a_newer_flight() {
     }
 }
 
-/// A known gap, pinned as it is: an answer names a target, not a flight. If
-/// the seat goes and comes back while the host is busy, the Floor flips a
-/// frame the host sent before it read of either, and that vblank ends the
-/// next flight on the same target. The controller's epochs do not prevent
-/// it: they are checked on a submission, never on an answer.
+/// A known gap, pinned as it is: the Floor does not know that a frame was
+/// sent before the host read of a pause. If the seat goes and comes back
+/// while the host is busy, the Floor flips such a frame, and that vblank ends
+/// the next flight on the same target. The seat's epoch in `Resumed`,
+/// `Present` and `Scanout` closes it (board A64): the Floor drops the old
+/// frame.
 #[test]
 fn a_frame_the_floor_took_after_its_resume_still_ends_a_newer_flight() {
     for client in [None, Some(5)] {

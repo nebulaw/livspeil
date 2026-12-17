@@ -5,47 +5,17 @@
 //!
 //! [`OutputController`] is a plain value with one owner, which drives one
 //! output with it: [`OutputController::decide`] answers one snapshot of facts
-//! with one plan, the owner acknowledges the plan whose frame it put on the
-//! output, and every answer of the output goes through
-//! [`OutputController::settle`]. It holds no lock and no queue; it is `Send`,
-//! so the thread that owns the output can own it (stage 3).
-//!
-//! Every plan carries the output epoch it was made in, and a plan of an
-//! earlier epoch cannot be submitted. An answer is matched by its target
-//! alone: the epoch does not guard it.
+//! with one decision, the owner acknowledges the frame it put on the output
+//! for it in the same turn, and every answer of the output goes through
+//! [`OutputController::settle`], which matches it by its target. It holds no
+//! lock and no queue; it is `Send`, so the thread that owns the output can
+//! own it (stage 3).
 
 use std::time::Duration;
 
 use super::{
     OutputTarget, PresentDecision, Presenter, PresenterConfig, PresenterError, PresenterInput,
 };
-
-/// A monotonically increasing output lifetime.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OutputEpoch(u64);
-
-impl OutputEpoch {
-    /// The first output epoch.
-    #[must_use]
-    pub const fn initial() -> Self {
-        Self(1)
-    }
-
-    /// The stable numeric value used in traces and logs.
-    #[must_use]
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-}
-
-/// The output plan returned for one immutable snapshot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OutputPlan {
-    /// Output lifetime in which this plan is valid.
-    pub epoch: OutputEpoch,
-    /// The deterministic action selected by the presenter.
-    pub decision: PresentDecision,
-}
 
 /// How the output ended the flight of a frame it had accepted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,15 +41,10 @@ pub enum Settled {
 /// Why a submission could not be acknowledged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputError {
-    /// The plan is of an epoch that is no longer active.
-    StaleEpoch {
-        /// Active epoch.
-        current: OutputEpoch,
-        /// Epoch of the plan.
-        received: OutputEpoch,
-    },
-    /// The plan submits no frame, or a frame is in flight already.
-    InvalidEvent,
+    /// The decision submits no frame.
+    NoRoute,
+    /// A frame is in flight already.
+    InFlight,
 }
 
 impl std::fmt::Display for OutputError {
@@ -112,7 +77,6 @@ pub struct OutputStats {
 #[derive(Debug)]
 pub struct OutputController {
     presenter: Presenter,
-    epoch: OutputEpoch,
     ignored_events: u64,
     refused: u64,
     released: u64,
@@ -133,17 +97,10 @@ impl OutputController {
     fn with(presenter: Presenter) -> Self {
         Self {
             presenter,
-            epoch: OutputEpoch::initial(),
             ignored_events: 0,
             refused: 0,
             released: 0,
         }
-    }
-
-    /// The active epoch.
-    #[must_use]
-    pub const fn epoch(&self) -> OutputEpoch {
-        self.epoch
     }
 
     /// Change refresh policy without exposing presenter ownership.
@@ -157,28 +114,25 @@ impl OutputController {
         self.presenter.set_refresh_interval(interval);
     }
 
-    /// Plan one snapshot.
-    pub fn decide(&mut self, input: PresenterInput) -> OutputPlan {
-        OutputPlan {
-            epoch: self.epoch,
-            decision: self.presenter.decide(input),
-        }
+    /// Decide one snapshot.
+    pub fn decide(&mut self, input: PresenterInput) -> PresentDecision {
+        self.presenter.decide(input)
     }
 
-    /// Acknowledge that the frame planned by `plan` was submitted on
-    /// `target`. The plan must be of the current epoch and have a route, and
-    /// nothing may be in flight. The frame may have taken another route than
-    /// the planned one: a scanout the output did not take is composed under
-    /// the same plan.
-    pub fn submitted(&mut self, plan: OutputPlan, target: OutputTarget) -> Result<(), OutputError> {
-        if plan.epoch != self.epoch {
-            return Err(OutputError::StaleEpoch {
-                current: self.epoch,
-                received: plan.epoch,
-            });
+    /// Acknowledge that the frame `decision` allowed was submitted on
+    /// `target`. The decision must have a route, and nothing may be in
+    /// flight. The frame may have taken another route than the decided one: a
+    /// scanout the output did not take is composed under the same decision.
+    pub fn submitted(
+        &mut self,
+        decision: PresentDecision,
+        target: OutputTarget,
+    ) -> Result<(), OutputError> {
+        if decision.route().is_none() {
+            return Err(OutputError::NoRoute);
         }
-        if plan.decision.route().is_none() || self.presenter.in_flight() {
-            return Err(OutputError::InvalidEvent);
+        if self.presenter.in_flight() {
+            return Err(OutputError::InFlight);
         }
         self.presenter.submitted(target);
         Ok(())
@@ -227,11 +181,9 @@ impl OutputController {
         self.presenter.kept(now);
     }
 
-    /// Start a fresh output lifetime (a pause, a resume, a new screen):
-    /// whatever was in flight is no longer awaited, and no earlier plan can
-    /// be submitted.
+    /// Start afresh (a pause, a resume, a new screen): whatever was in flight
+    /// is no longer awaited.
     pub fn reset(&mut self) {
-        self.epoch = OutputEpoch(self.epoch.0.wrapping_add(1));
         self.presenter.reset();
     }
 
@@ -271,14 +223,14 @@ mod tests {
         }
     }
 
-    fn submitted(output: &mut OutputController, now: u64, target: OutputTarget) -> OutputPlan {
+    fn submitted(output: &mut OutputController, now: u64, target: OutputTarget) -> PresentDecision {
         let plan = output.decide(input(now));
         output.submitted(plan, target).unwrap();
         plan
     }
 
     #[test]
-    fn the_plan_a_route_came_from_is_acknowledged_whatever_was_planned_since() {
+    fn the_decision_a_route_came_from_is_acknowledged_whatever_was_decided_since() {
         // The host decides several times a turn; a later wait must not
         // invalidate the earlier plan whose route is being submitted.
         let mut output = OutputController::standard();
@@ -287,11 +239,8 @@ mod tests {
             needs_frame: false,
             ..input(2)
         });
-        assert!(waiting.decision.route().is_none());
-        assert_eq!(
-            output.submitted(waiting, BUFFER),
-            Err(OutputError::InvalidEvent)
-        );
+        assert!(waiting.route().is_none());
+        assert_eq!(output.submitted(waiting, BUFFER), Err(OutputError::NoRoute));
         output.submitted(routed, BUFFER).unwrap();
         assert!(output.in_flight());
         assert_eq!(output.settle(BUFFER, Terminal::Shown), Settled::Applied);
@@ -301,11 +250,11 @@ mod tests {
     #[test]
     fn a_second_submission_while_one_is_in_flight_is_refused() {
         let mut output = OutputController::standard();
-        submitted(&mut output, 1, BUFFER);
-        let second = output.decide(input(2));
+        let second = output.decide(input(1));
+        submitted(&mut output, 2, BUFFER);
         assert_eq!(
             output.submitted(second, OutputTarget::Buffer(1)),
-            Err(OutputError::InvalidEvent)
+            Err(OutputError::InFlight)
         );
         assert_eq!(output.settle(BUFFER, Terminal::Shown), Settled::Applied);
     }
@@ -322,25 +271,17 @@ mod tests {
             scanout_allowed: true,
             ..input(1)
         });
-        assert_eq!(direct.decision.route(), Some(Route::Scanout));
+        assert_eq!(direct.route(), Some(Route::Scanout));
         output.submitted(direct, BUFFER).unwrap();
         assert!(output.in_flight());
     }
 
     #[test]
-    fn a_reset_refuses_the_old_epochs_plan_and_awaits_nothing() {
+    fn a_reset_awaits_nothing() {
         let mut output = OutputController::standard();
-        let plan = submitted(&mut output, 1, BUFFER);
+        submitted(&mut output, 1, BUFFER);
         output.reset();
-        let epoch = output.epoch();
-        assert_ne!(plan.epoch, epoch);
-        assert_eq!(
-            output.submitted(plan, BUFFER),
-            Err(OutputError::StaleEpoch {
-                current: epoch,
-                received: plan.epoch
-            })
-        );
+        assert!(!output.in_flight());
         assert_eq!(output.settle(BUFFER, Terminal::Shown), Settled::NotInFlight);
     }
 
@@ -385,13 +326,13 @@ mod tests {
             reason: WaitReason::InFlight,
             retry_at: Some(deadline),
             ..
-        } = waiting.decision
+        } = waiting
         else {
             panic!("expected a bounded in-flight wait, got {waiting:?}");
         };
         let at = u64::try_from(deadline.as_millis()).unwrap();
         let planned = output.decide(input(at));
-        assert_eq!(planned.decision.route(), Some(Route::Composed));
+        assert_eq!(planned.route(), Some(Route::Composed));
         assert_eq!(output.stats().watchdog_expirations, 1);
         // The answer that finally arrives matches nothing.
         assert_eq!(output.settle(BUFFER, Terminal::Shown), Settled::NotInFlight);
@@ -433,6 +374,6 @@ mod tests {
             new_frame: true,
         });
         let plan = output.decide(facts);
-        assert!(plan.decision.variable_refresh());
+        assert!(plan.variable_refresh());
     }
 }

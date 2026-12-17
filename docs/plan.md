@@ -636,8 +636,7 @@ output targets, while `FrameTrace` records commit, ready, submission, shown,
 release and drop transitions with exact ledger identity and route. Both are
 bounded and reject hostile or out-of-order input without mutation. The
 `OutputController` is the output boundary that owns the presenter: a plain
-`Send` value with one owner and no lock (A64), explicit output epochs, a
-decision that cannot fail, and exact submit/shown/kept acknowledgements.
+`Send` value with one owner and no lock (A64), a decision that cannot fail, and exact submit/shown/kept acknowledgements.
 It has no mailbox yet: Stage 3 adds one when an output worker exists. The current session
 host uses the controller at the existing output boundary without changing
 route or rendering behavior; composition, pointer movement and GPU resources

@@ -7,7 +7,7 @@ mod submit;
 use super::*;
 use livspeil_floor::session::{Frame, FromSession};
 use livspeil_ui_compositor::{
-    DropReason, FrameTrace, NodeId, OutputPlan, PresentDecision, PresenterInput, TraceFrameId,
+    DropReason, FrameTrace, NodeId, PresentDecision, PresenterInput, TraceFrameId,
 };
 
 use crate::Live;
@@ -83,7 +83,7 @@ fn a_bookkeeping_error_in_drop_or_shown_degrades_and_pending_identities_are_disc
     assert!(presents(&mut state, 1, &stack, 3));
 }
 
-fn plan_compose(state: &mut State, at: Duration) -> OutputPlan {
+fn decide_compose(state: &mut State, at: Duration) -> PresentDecision {
     state.presenter.decide(PresenterInput {
         now: at,
         screen_ready: true,
@@ -101,12 +101,12 @@ fn a_degraded_frame_is_still_acknowledged_by_the_screen_event() {
         let (mut state, _floor) = degraded_state();
         let stack = [window(2, 1), window(1, 1)];
         let at = Duration::from_millis(1);
-        let plan = plan_compose(&mut state, at);
-        assert!(plan.decision.route().is_some());
+        let decision = decide_compose(&mut state, at);
+        assert!(decision.route().is_some());
         // The frame is drawn and reaches the output, whatever the books say.
         let trace = state.begin_presentation(&stack, at);
         state.submit_presentation(Frame::Buffer(0), trace, at);
-        state.submitted_to("test", plan, Frame::Buffer(0));
+        state.submitted_to("test", decision, Frame::Buffer(0));
         if lost_books {
             state.pending_presentations.trace = FrameTrace::new();
         }
@@ -114,8 +114,8 @@ fn a_degraded_frame_is_still_acknowledged_by_the_screen_event() {
 
         state.apply_screen_event(shown(Frame::Buffer(0)), Duration::from_millis(2));
         assert!(!state.presenter.in_flight(), "lost_books={lost_books}");
-        let plan = plan_compose(&mut state, Duration::from_millis(20));
-        assert!(plan.decision.route().is_some());
+        let decision = decide_compose(&mut state, Duration::from_millis(20));
+        assert!(decision.route().is_some());
     }
 }
 
@@ -124,17 +124,17 @@ fn a_frame_is_booked_and_then_submitted_and_a_plan_without_a_route_degrades_once
     let (mut state, _floor) = degraded_state();
     let stack = [window(1, 1)];
     let at = Duration::from_millis(1);
-    let plan = plan_compose(&mut state, at);
+    let decision = decide_compose(&mut state, at);
     let trace = state.begin_presentation(&stack, at);
-    state.frame_submitted("test", Frame::Buffer(0), trace, plan, at);
+    state.frame_submitted("test", Frame::Buffer(0), trace, decision, at);
     assert_eq!(state.pending_presentations.pending_len(), 1);
     assert!(state.presenter.in_flight());
     assert_eq!(state.degraded, 0);
 
-    // A plan that only waits: the controller degrades once (a fresh epoch)
-    // and the session goes on.
-    let waiting = plan_compose(&mut state, at);
-    assert!(waiting.decision.route().is_none());
+    // A decision that only waits: the controller degrades once and the
+    // session goes on.
+    let waiting = decide_compose(&mut state, at);
+    assert!(waiting.route().is_none());
     state.apply_screen_event(shown(Frame::Buffer(0)), at);
     let trace = state.begin_presentation(&stack, at);
     state.frame_submitted("test", Frame::Buffer(0), trace, waiting, at);
@@ -151,29 +151,24 @@ fn a_kept_turn_rests_only_when_nothing_is_in_flight() {
     // Idle: the refresh rests.
     state.presenter.reset();
     state.presenter.kept(Duration::from_millis(3));
-    let waiting = plan_compose(&mut state, Duration::from_millis(4));
-    assert!(waiting.decision.route().is_none(), "{waiting:?}");
+    let waiting = decide_compose(&mut state, Duration::from_millis(4));
+    assert!(waiting.route().is_none(), "{waiting:?}");
 }
 
 #[test]
 fn a_refused_submission_degrades_and_the_next_frame_is_planned() {
     let (mut state, _floor) = degraded_state();
     let at = Duration::from_millis(1);
-    // A plan of an earlier epoch.
-    let stale = plan_compose(&mut state, at);
-    state.presenter.reset();
-    state.submitted_to("test", stale, Frame::Buffer(0));
+    // A decision submitted twice, with the first still in flight.
+    let decision = decide_compose(&mut state, at);
+    state.submitted_to("test", decision, Frame::Buffer(0));
+    state.submitted_to("test", decision, Frame::Buffer(0));
     assert_eq!(state.degraded, 1);
-    // A plan submitted twice is a bookkeeping error too.
-    let plan = plan_compose(&mut state, at);
-    state.submitted_to("test", plan, Frame::Buffer(0));
-    state.submitted_to("test", plan, Frame::Buffer(0));
-    assert_eq!(state.degraded, 2);
-    let plan = plan_compose(&mut state, at);
-    assert!(plan.decision.route().is_some());
+    let decision = decide_compose(&mut state, at);
+    assert!(decision.route().is_some());
     // A stale answer with nothing in flight is not an error.
     state.apply_screen_event(shown(Frame::Buffer(0)), at);
-    assert_eq!(state.degraded, 2);
+    assert_eq!(state.degraded, 1);
 }
 
 fn shown(frame: Frame) -> ScreenEvent {
@@ -187,8 +182,8 @@ fn shown(frame: Frame) -> ScreenEvent {
 
 /// A frame is in flight on `frame`, planned and submitted as the host does.
 fn in_flight_on(state: &mut State, frame: Frame, at: u64) {
-    let plan = plan_compose(state, Duration::from_millis(at));
-    state.submitted_to("test", plan, frame);
+    let decision = decide_compose(state, Duration::from_millis(at));
+    state.submitted_to("test", decision, frame);
     assert!(state.presenter.in_flight());
 }
 
