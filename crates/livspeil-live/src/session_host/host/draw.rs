@@ -26,14 +26,14 @@ impl<R: SceneRenderer> Host<R> {
             .as_ref()
             .is_some_and(|screen| screen.free_buffer().is_some());
         let needs = self.st.scheduler.should_draw(&self.app);
-        let plan = self.presenter_decision(
+        let decision = self.presenter_decision(
             self.start.elapsed(),
             needs,
             buffer_free,
             self.st.presenter.covering(),
             false,
         );
-        if self.st.gpu.is_none() || plan.decision.route().is_none() {
+        if self.st.gpu.is_none() || decision.route().is_none() {
             return Ok(());
         }
         let drawn = self.draw_now();
@@ -80,7 +80,8 @@ impl<R: SceneRenderer> Host<R> {
         // From here on the frame goes to the screen.
         let composing = Instant::now();
         let trace_at = self.start.elapsed();
-        let ScanOut::Compose(plan) = self.scan_out_directly(&frame.scene, viewport, trace_at)?
+        let ScanOut::Compose(decision) =
+            self.scan_out_directly(&frame.scene, viewport, trace_at)?
         else {
             self.retained_frame.replace(frame);
             self.mark(began, composing, dt, Drawn::Scanout, damaged);
@@ -92,7 +93,7 @@ impl<R: SceneRenderer> Host<R> {
             .scene
             .commands
             .extend(overlay::tint_commands(&self.st.tint));
-        let drawn = self.draw_damage(&frame.scene, viewport, now, trace_at, plan);
+        let drawn = self.draw_damage(&frame.scene, viewport, now, trace_at, decision);
         frame.scene.commands.truncate(own);
         let drawn = drawn?;
         if !drawn {

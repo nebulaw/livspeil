@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use livspeil_floor::session::Frame;
-use livspeil_ui_compositor::{DropReason, OutputPlan, TraceFrameId};
+use livspeil_ui_compositor::{DropReason, PresentDecision, TraceFrameId};
 
 use super::super::presentation_ledger::{PresentationLedger, sampled};
 use super::State;
@@ -75,27 +75,27 @@ impl State {
     }
 
     /// A frame reached the output: its books first (what Floor is told
-    /// later comes from them), then the controller, under the plan its
+    /// later comes from them), then the controller, under the decision its
     /// route came from. Either failing degrades and never ends the session.
     pub(super) fn frame_submitted(
         &mut self,
         context: &str,
         frame: Frame,
         trace: Option<TraceFrameId>,
-        plan: OutputPlan,
+        decision: PresentDecision,
         at: Duration,
     ) {
         self.submit_presentation(frame, trace, at);
-        self.submitted_to(context, plan, frame);
+        self.submitted_to(context, decision, frame);
     }
 
     /// The frame on `frame` reached the output: it is now in flight. The
-    /// same rule as the books' for a plan the controller does not take (of an
-    /// earlier epoch, or with a frame in flight): log, count, start the output
+    /// same rule as the books' for a frame the controller does not take (none
+    /// was decided, or one is in flight): log, count, start the output
     /// afresh and continue.
-    pub(super) fn submitted_to(&mut self, context: &str, plan: OutputPlan, frame: Frame) {
+    pub(super) fn submitted_to(&mut self, context: &str, decision: PresentDecision, frame: Frame) {
         let target = PresentationLedger::target(frame);
-        if let Err(error) = self.presenter.submitted(plan, target) {
+        if let Err(error) = self.presenter.submitted(decision, target) {
             self.note_degraded(context, &error);
             self.presenter.reset();
         }

@@ -198,18 +198,16 @@ impl OutputController {
     pub fn new(config: PresenterConfig) -> Result<Self, PresenterError>;
     /// Create a controller with Livspeil's standard presenter policy.
     pub fn standard() -> Self;
-    /// The active epoch.
-    pub const fn epoch(&self) -> OutputEpoch;
     /// Change refresh policy without exposing presenter ownership.
     pub fn set_refresh_mode(&mut self, mode: super::RefreshMode);
     /// Follow the active output's interval for no-op refresh rests; one no screen has is clamped and counted.
     pub fn set_refresh_interval(&mut self, interval: Duration);
-    /// Plan one snapshot.
-    pub fn decide(&mut self, input: PresenterInput) -> OutputPlan;
-    /// Acknowledge that the frame planned by `plan` was submitted on `target`.
+    /// Decide one snapshot.
+    pub fn decide(&mut self, input: PresenterInput) -> PresentDecision;
+    /// Acknowledge that the frame `decision` allowed was submitted on `target`.
     pub fn submitted(
         &mut self,
-        plan: OutputPlan,
+        decision: PresentDecision,
         target: OutputTarget,
     ) -> Result<(), OutputError>;
     /// The output ended the flight of the frame on `target`.
@@ -218,7 +216,7 @@ impl OutputController {
     pub const fn stats(&self) -> OutputStats;
     /// A turn at `now` is over: rest until the next refresh if it put no frame in flight.
     pub fn kept(&mut self, now: Duration);
-    /// Start a fresh output lifetime (a pause, a resume, a new screen): whatever was in flight is no longer awaited, and no earlier plan can be submitted.
+    /// Start afresh (a pause, a resume, a new screen): whatever was in flight is no longer awaited.
     pub fn reset(&mut self);
     /// The current covering fact used to fill a later snapshot.
     pub fn covering(&self) -> Option<super::Covering>;
@@ -228,40 +226,15 @@ impl OutputController {
     pub const fn variable_refresh(&self) -> bool;
 }
 
-/// A monotonically increasing output lifetime.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OutputEpoch(_);
-// (and private fields)
-impl OutputEpoch {
-    /// The first output epoch.
-    pub const fn initial() -> Self;
-    /// The stable numeric value used in traces and logs.
-    pub const fn get(self) -> u64;
-}
-
 /// Why a submission could not be acknowledged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputError {
-    /// The plan is of an epoch that is no longer active.
-    StaleEpoch {
-        /// Active epoch.
-        current: OutputEpoch,
-        /// Epoch of the plan.
-        received: OutputEpoch,
-    },
-    /// The plan submits no frame, or a frame is in flight already.
-    InvalidEvent,
+    /// The decision submits no frame.
+    NoRoute,
+    /// A frame is in flight already.
+    InFlight,
 }
 // impl Display, Error
-
-/// The output plan returned for one immutable snapshot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OutputPlan {
-    /// Output lifetime in which this plan is valid.
-    pub epoch: OutputEpoch,
-    /// The deterministic action selected by the presenter.
-    pub decision: PresentDecision,
-}
 
 /// Bounded counters of the output boundary, for logs and the Debug mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

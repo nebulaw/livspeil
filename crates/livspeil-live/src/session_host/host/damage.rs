@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use livspeil_floor::session::{DamageRect, Frame};
-use livspeil_ui_compositor::OutputPlan;
+use livspeil_ui_compositor::PresentDecision;
 use livspeil_ui_core::{App, Damage, Scene};
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource};
 use livspeil_ui_layout::Size;
@@ -27,9 +27,9 @@ impl<R: SceneRenderer> Host<R> {
         viewport: Size,
         now: u64,
         trace_at: Duration,
-        plan: OutputPlan,
+        decision: PresentDecision,
     ) -> Result<bool, GpuFailure> {
-        if plan.decision.route().is_none() {
+        if decision.route().is_none() {
             // The controller allowed no frame this turn.
             return Ok(false);
         }
@@ -66,7 +66,7 @@ impl<R: SceneRenderer> Host<R> {
                 visible: &visible,
                 begun: trace_at,
                 context: "composed output submission",
-                plan,
+                decision,
             },
             || start.elapsed(),
             |st| painter.render_damage(st, scene, &damage, now),
