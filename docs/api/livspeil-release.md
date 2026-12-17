@@ -36,6 +36,23 @@ pub enum Raise {
     Major(StageName),
 }
 
+/// A build of the commit checked out, allowed to start.
+#[derive(Clone, Debug)]
+pub struct Build { /* private fields */ }
+impl Build {
+    /// Check that the checkout can give a candidate.
+    pub fn start(checkout: &Checkout, store: &Store) -> Result<Build, ReleaseError>;
+    /// What is being built.
+    pub fn product(&self) -> &Product;
+    /// The manifest of the build that ended at `date`, with the changes since the newest release in `store`.
+    pub fn finish(
+        self,
+        checkout: &Checkout,
+        store: &Store,
+        date: &str,
+    ) -> Result<Manifest, ReleaseError>;
+}
+
 /// A checkout (a clone or a worktree) of Livspeil's repository.
 #[derive(Clone, Debug)]
 pub struct Checkout { /* private fields */ }
@@ -72,6 +89,9 @@ pub fn stamp(date: &str) -> Option<String>;
 
 /// The UTC date of `seconds` since the Unix epoch, as manifests keep it.
 pub fn utc_date(seconds: i64) -> String;
+
+/// The UTC date now, as manifests keep it.
+pub fn utc_now() -> String;
 
 /// What went wrong with a release.
 #[derive(Debug)]
@@ -180,6 +200,15 @@ pub enum SourceError {
         /// What is wrong.
         why: String,
     },
+    /// The version has its tag, so it is approved (or was tagged by hand).
+    VersionTagged {
+        /// The version.
+        product: Product,
+        /// What the tag stands on.
+        commit: String,
+    },
+    /// The checkout moved to another commit while it was being built.
+    Moved(PathBuf),
     /// A major version needs a name of its own.
     SameName(StageName),
     /// The number to raise is as high as it goes.

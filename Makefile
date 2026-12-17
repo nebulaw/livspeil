@@ -35,7 +35,7 @@ api: ## Write docs/api again after a public API change
 build: ## Release build of livspeil and livspeil-live
 	cargo build --release -p livspeil-cli -p livspeil-live
 
-release: ## (owner) Build and install the clean Git-tagged commit
+release: ## (owner) Build and install the next candidate of the version in Cargo.toml (clean tree, no tag); raise it with `livspeil release bump patch|minor`
 	cargo xtask release
 
 wake: build ## (owner, from a console) Live on the seat; logs are created by Livspeil
