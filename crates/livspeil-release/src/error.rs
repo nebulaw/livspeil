@@ -119,6 +119,15 @@ pub enum SourceError {
         /// What is wrong.
         why: String,
     },
+    /// The version has its tag, so it is approved (or was tagged by hand).
+    VersionTagged {
+        /// The version.
+        product: Product,
+        /// What the tag stands on.
+        commit: String,
+    },
+    /// The checkout moved to another commit while it was being built.
+    Moved(PathBuf),
     /// A major version needs a name of its own.
     SameName(StageName),
     /// The number to raise is as high as it goes.
@@ -167,6 +176,17 @@ impl fmt::Display for SourceError {
                 write!(f, "another bump is running in {}", shown_path(path))
             }
             SourceError::CargoFile { path, why } => write!(f, "{}: {why}", shown_path(path)),
+            SourceError::VersionTagged { product, commit } => write!(
+                f,
+                "{product} is tagged already ({} on {commit}); raise the version first \
+                 (livspeil release bump patch)",
+                product.version.tag()
+            ),
+            SourceError::Moved(path) => write!(
+                f,
+                "{} moved to another commit during the build; build again",
+                shown_path(path)
+            ),
             SourceError::SameName(name) => {
                 write!(
                     f,

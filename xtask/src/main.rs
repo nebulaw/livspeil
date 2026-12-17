@@ -3,11 +3,12 @@
 
 //! Project automation. Run with `cargo xtask <task>`.
 
+use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use livspeil_release::{
-    Fonts, Install, LinkOutcome, Manifest, Store, command_link, font_link, release_id, utc_date,
+    Build, COMMAND, Checkout, Fonts, Git, Install, LIVE, LinkOutcome, ReleaseError, Store,
+    command_link, font_link, shown_path, utc_now,
 };
 
 mod api;
@@ -41,8 +42,9 @@ TASKS:
              committed hello-node.wasm fixture (the Rust wasm targets are
              not needed), then run the wasm host tests
     release
-             Build and atomically install a local CLI/Live release; HEAD
-             must be exactly at a Git tag and the tree must be clean
+             Build and install the next candidate of the version in
+             Cargo.toml (D108); the tree must be clean and the version
+             neither approved nor tagged
     shot     Render the Livspeil UI screenshot scenes to target/shots/*.png
              with the CPU reference rasterizer; arguments go to
              livspeil-ui-shot, e.g. `cargo xtask shot frost-panel --gpu`
@@ -102,42 +104,34 @@ fn main() -> ExitCode {
     }
 }
 
-/// Build and install the two programs that make up an owner's local
-/// release, with the type families (D99). The store owns atomic installation and refuses to replace files
-/// that are not its symlinks; this command only supplies validated inputs.
+/// `release`: build and install a candidate of the version in `Cargo.toml`.
 fn release(args: Vec<String>) -> bool {
     if !args.is_empty() {
         eprintln!("usage: cargo xtask release");
         return false;
     }
-    let dirty = !git_output(&["status", "--porcelain"]).is_empty();
-    if dirty {
-        eprintln!("refusing a dirty tree; commit the release inputs first");
-        return false;
-    }
-    let commit = git_output(&["rev-parse", "HEAD"]);
-    if commit.is_empty() {
-        eprintln!("cannot determine the current git commit");
-        return false;
-    }
-    let tag = git_output(&["describe", "--exact-match", "--tags", "HEAD"]);
-    if tag.is_empty() {
-        eprintln!("refusing an untagged commit; create a Git tag at HEAD first");
-        return false;
-    }
-    let seconds = match SystemTime::now().duration_since(UNIX_EPOCH) {
-        Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
-        Err(_) => {
-            eprintln!("system clock is before the Unix epoch");
-            return false;
+    match install_candidate() {
+        Ok(done) => done,
+        Err(error) => {
+            eprintln!("release: {error}");
+            false
         }
-    };
-    let date = utc_date(seconds);
-    let Some(id) = release_id(&date, &commit, dirty) else {
-        eprintln!("cannot make a release id from {date} and {commit}");
-        return false;
-    };
+    }
+}
 
+/// Build the two programs that make up a local release and install them with
+/// the type families (D99). What may be built, the manifest and the atomic
+/// installation are `livspeil-release`'s. Returns whether the build worked.
+fn install_candidate() -> Result<bool, ReleaseError> {
+    let env = |key: &str| std::env::var(key).ok();
+    let Some(store) = Store::from_env(env) else {
+        eprintln!("cannot find XDG_DATA_HOME or an absolute HOME");
+        return Ok(false);
+    };
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let checkout = Checkout::enclosing(Git::default(), &cwd)?;
+    let build = Build::start(&checkout, &store)?;
+    eprintln!("building a candidate of {}", build.product());
     if !run(
         "cargo",
         &[
@@ -149,96 +143,38 @@ fn release(args: Vec<String>) -> bool {
             "livspeil-live",
         ],
     ) {
-        return false;
+        return Ok(false);
     }
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("target"));
-    let binaries = [
-        target.join("release/livspeil"),
-        target.join("release/livspeil-live"),
-    ];
-
-    let store = match Store::from_env(|key| std::env::var(key).ok()) {
-        Some(store) => store,
-        None => {
-            eprintln!("cannot find XDG_DATA_HOME or an absolute HOME");
-            return false;
-        }
-    };
-    let previous = store.newest();
-    let changes = match previous.as_ref() {
-        Some(previous) => {
-            let base = &previous.manifest.commit;
-            git_lines(&["log", &format!("{base}..HEAD"), "--format=%s"])
-        }
-        None => git_lines(&["log", "-n", "1000", "--format=%s"]),
-    };
-    let manifest = Manifest {
-        id,
-        commit,
-        version: None,
-        name: None,
-        candidate: None,
-        source: None,
-        tag: Some(tag.clone()),
-        date,
-        previous: previous.map(|release| release.id().to_owned()),
-        dirty,
-        changes,
-    };
-    match store.install(Install {
-        manifest,
-        binaries: binaries.to_vec(),
-        command_link: command_link(|key| std::env::var(key).ok()),
+    let programs = std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| checkout.root().join("target"), PathBuf::from)
+        .join("release");
+    let installed = store.install(Install {
+        manifest: build.finish(&checkout, &store, &utc_now())?,
+        binaries: [COMMAND, LIVE].map(|name| programs.join(name)).to_vec(),
+        command_link: command_link(env),
         fonts: Some(Fonts {
-            families: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts"),
-            link: font_link(|key| std::env::var(key).ok()),
+            families: checkout.root().join("assets/fonts"),
+            link: font_link(env),
         }),
-    }) {
-        Ok(installed) => {
-            println!(
-                "installed {} from tag {tag} in {}",
-                installed.release.id(),
-                store.root().display()
-            );
-            if let LinkOutcome::Made(link) = &installed.font_link {
-                println!(
-                    "the current release's fonts are shown at {}",
-                    link.display()
-                );
-            }
-            if installed.made_current {
-                println!("first release is current");
-            } else {
-                println!("not made current; run `livspeil update` to select it");
-            }
-            true
-        }
-        Err(error) => {
-            eprintln!("release install failed: {error}");
-            false
-        }
+    })?;
+    println!(
+        "installed {} ({}) in {}",
+        installed.release.manifest.title(),
+        installed.release.id(),
+        shown_path(store.root())
+    );
+    if let LinkOutcome::Made(link) = &installed.font_link {
+        println!(
+            "the current release's fonts are shown at {}",
+            shown_path(link)
+        );
     }
-}
-
-fn git_output(args: &[&str]) -> String {
-    Command::new("git")
-        .args(args)
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        .unwrap_or_default()
-}
-
-fn git_lines(args: &[&str]) -> Vec<String> {
-    git_output(args)
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(str::to_owned)
-        .collect()
+    if installed.made_current {
+        println!("first release is current");
+    } else {
+        println!("not made current; run `livspeil update` to select it");
+    }
+    Ok(true)
 }
 
 /// `sweep [--days N]`.

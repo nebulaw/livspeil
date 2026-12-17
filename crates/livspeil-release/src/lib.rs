@@ -58,6 +58,7 @@
 #![forbid(unsafe_code)]
 
 mod bump;
+mod candidate;
 mod cargo_files;
 mod checkout;
 mod date;
@@ -72,8 +73,9 @@ mod verdict;
 mod version;
 
 pub use bump::{Bump, Raise};
+pub use candidate::Build;
 pub use checkout::Checkout;
-pub use date::{date_seconds, normalize_date, short_date, stamp, utc_date};
+pub use date::{date_seconds, normalize_date, short_date, stamp, utc_date, utc_now};
 pub use error::{ReleaseError, SourceError};
 pub use fonts::{FONTS_DIR, Fonts, font_link};
 pub use git::Git;

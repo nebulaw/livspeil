@@ -303,8 +303,7 @@ Your desktop runs an installed release of Livspeil, never this tree, and
 moves to a newer one only when you say so (D93):
 
 ```sh
-git tag -a v0.1.0 -m 'Livspeil 0.1.0'  # mark the exact commit to release
-make release                 # build, then install that tagged release
+make release                 # build and install the next candidate
 ~/.local/bin/livspeil wake   # run the current release from a console
 livspeil try --demo          # try it in a window with sample clients
 livspeil releases            # list them; which is current, which runs
@@ -313,9 +312,12 @@ livspeil update              # make the newest current (next start)
 livspeil rollback            # back to the one before
 ```
 
-Releases are created only from a clean commit tagged in Git; ordinary
-progress commits and dirty development trees cannot be installed as
-releases. Releases live in `~/.local/share/livspeil/releases/<id>/` (the id
+Each build is a numbered candidate of the version in `Cargo.toml` (D108):
+"Eden 0.1.2, candidate 1", then 2 after a fix. `make release` needs a clean
+tree and no tag, and refuses a version that is approved or tagged already:
+raise it first.
+
+Releases live in `~/.local/share/livspeil/releases/<id>/` (the id
 is the date, time and commit), each with the changes since the one before. The
 first becomes current; later ones do not. A running Live from a release
 offers a newer one as it is installed: "Restart now" starts Live again
