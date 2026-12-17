@@ -101,8 +101,12 @@ fn n122_a_window_enters_the_output_with_its_first_content() {
             },
         );
         let surface = fx.client.window_surface();
-        fx.until("the scale", |c| c.fraction_told == Some(180));
         fx.until("enter", |c| !c.outputs_told.is_empty());
+        assert_eq!(
+            fx.client.fraction_when_drawn,
+            Some(180),
+            "the scale came before the first picture"
+        );
         let qh = fx.queue.handle();
         fx.client.draw_now(&qh);
         fx.settle();
@@ -136,8 +140,8 @@ fn n123_an_output_change_does_not_put_an_empty_window_on_it() {
     assert_eq!(told(&fx.client.outputs_told, &empty), []);
 }
 
-/// N124: a window that takes its content away leaves the output, and one
-/// whose role is destroyed under its surface does too.
+/// N124: a window that takes its content away leaves the output, with its
+/// open menu, and one whose role is destroyed under its surface does too.
 #[test]
 fn n124_a_window_without_content_leaves_the_output() {
     let mut unmapped = window_fx(1.0, ClientConfig::default());
@@ -150,6 +154,23 @@ fn n124_a_window_without_content_leaves_the_output() {
     assert_eq!(
         told(&unmapped.client.outputs_told, &surface),
         [(true, true), (false, true)]
+    );
+
+    // Its menu's content goes with the window's.
+    let mut with_menu = window_fx(1.0, ClientConfig::default());
+    with_menu.until("enter", |c| !c.outputs_told.is_empty());
+    let qh = with_menu.queue.handle();
+    with_menu
+        .client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    with_menu.until("the menu's enter", |c| c.outputs_told.len() == 2);
+    with_menu.client.unmap();
+    with_menu.until("both leave", |c| c.outputs_told.len() == 4);
+    assert!(
+        with_menu.client.outputs_told[2..]
+            .iter()
+            .all(|told| !told.entered)
     );
 
     let mut roleless = window_fx(
@@ -165,8 +186,9 @@ fn n124_a_window_without_content_leaves_the_output() {
     assert!(!roleless.client.outputs_told[1].entered);
 }
 
-/// N125: a menu and a layer surface follow the same rule, and a layer
-/// surface mapped again enters again.
+/// N125: a menu and a layer surface follow the same rule, also when their
+/// role is destroyed and their surface kept; a layer surface mapped again
+/// enters again.
 #[test]
 fn n125_menus_and_layer_surfaces_enter_with_their_content() {
     let mut fx1 = window_fx(1.0, ClientConfig::default());
@@ -179,6 +201,16 @@ fn n125_menus_and_layer_surfaces_enter_with_their_content() {
     fx1.until("the menu's enter", |c| c.outputs_told.len() == 2);
     fx1.settle();
     assert_eq!(told(&fx1.client.outputs_told, &menu), [(true, true)]);
+    fx1.client.drop_popup_role().expect("the menu");
+    fx1.until("the menu's leave", |c| c.outputs_told.len() == 3);
+    menu.attach(None, 0, 0);
+    menu.commit();
+    fx1.settle();
+    let entered: Vec<_> = told(&fx1.client.outputs_told, &menu)
+        .into_iter()
+        .map(|(entered, _)| entered)
+        .collect();
+    assert_eq!(entered, [true, false], "one leave");
 
     let mut layer = fx(1.0, |conn| {
         LayerTestClient::new(conn, LayerClientConfig::default()).expect("layer client")
@@ -197,4 +229,34 @@ fn n125_menus_and_layer_surfaces_enter_with_their_content() {
         .map(|told| (told.entered, told.drawn))
         .collect();
     assert_eq!(log, [(true, true), (false, false), (true, true)]);
+    layer.client.drop_role();
+    layer.until("leave with the role", |c| c.outputs_told.len() == 4);
+    assert!(!layer.client.outputs_told[3].entered);
+}
+
+/// N128: an output a client binds once its window has content is told of it
+/// then; one bound while the window is empty is told with the content.
+#[test]
+fn n128_an_output_bound_late_is_told_of_the_windows_on_it() {
+    let mut fx = window_fx(1.0, ClientConfig::default());
+    fx.until("enter", |c| !c.outputs_told.is_empty());
+    let qh = fx.queue.handle();
+    assert!(fx.client.bind_output_again(&qh));
+    fx.until("enter for the new output", |c| c.outputs_told.len() == 2);
+    fx.client.unmap();
+    fx.until("leave for both", |c| c.outputs_told.len() == 4);
+    let surface = fx.client.window_surface();
+    let entered: Vec<_> = told(&fx.client.outputs_told, &surface)
+        .into_iter()
+        .map(|(entered, _)| entered)
+        .collect();
+    assert_eq!(entered, [true, true, false, false]);
+
+    assert!(fx.client.bind_output_again(&qh));
+    fx.settle();
+    assert_eq!(
+        fx.client.outputs_told.len(),
+        4,
+        "an empty window is on none"
+    );
 }

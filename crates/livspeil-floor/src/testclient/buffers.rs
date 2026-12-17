@@ -365,6 +365,9 @@ impl TestClient {
     }
 
     pub(super) fn draw(&mut self, qh: &QueueHandle<TestClient>) {
+        if self.frames_drawn == 0 {
+            self.fraction_when_drawn = self.fraction_told;
+        }
         let (w, h) = self.size;
         let stride = w as i32 * 4;
         let format = if self.cfg.opaque {

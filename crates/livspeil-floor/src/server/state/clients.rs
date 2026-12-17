@@ -256,9 +256,12 @@ impl ServerState {
         self.reposition_input_method_popups();
     }
 
-    /// Tell `surface` the scale to draw at: the integer one it may use
-    /// (`wl_surface.preferred_buffer_scale`) and the exact one
-    /// (`wp_fractional_scale_v1`), drawn with a viewport.
+    /// Tell `surface` the scale to draw at: the exact one
+    /// (`wp_fractional_scale_v1`), drawn with a viewport. The integer one
+    /// (`wl_surface.preferred_buffer_scale`) goes to clients of
+    /// `wl_compositor` version 6 only, which the Floor does not offer (A67):
+    /// a client without the exact one takes its output's scale, once it is on
+    /// the output.
     #[allow(clippy::cast_possible_truncation)]
     pub(super) fn send_scale(&self, surface: &WlSurface) {
         let scale = self.scale;

@@ -150,6 +150,47 @@ impl ServerState {
         true
     }
 
+    /// The menu on `surface` is gone, with its role or with the surface
+    /// itself: it and the menus opened from it leave their window's tree and
+    /// the output, with their content, and the window is drawn without them.
+    /// Its entry goes at once: the surface may become another menu, which
+    /// must not be taken for this one.
+    pub(super) fn remove_popup(&mut self, surface: &WlSurface) {
+        let Some((index, closed)) = self.windows.iter().enumerate().find_map(|(index, window)| {
+            let closed = window
+                .popups
+                .iter()
+                .position(|popup| popup.surface.wl_surface() == surface)?;
+            Some((index, closed))
+        }) else {
+            return;
+        };
+        let window = &mut self.windows[index];
+        let (id, client) = (window.id, window.client);
+        let parents = popup_parents(window.surface.as_ref(), &window.popups);
+        let mut gone = Vec::new();
+        for (at, popup) in std::mem::take(&mut window.popups).into_iter().enumerate() {
+            if popup_descends_from(&parents, at, closed) == Some(true) {
+                gone.push(popup);
+            } else {
+                window.popups.push(popup);
+            }
+        }
+        let mut dropped = Dropped::default();
+        for popup in &gone {
+            let surface = popup.surface.wl_surface();
+            self.output.leave(surface);
+            if let Some(part) = self.surface_parts.get(&surface.id())
+                && let Some(mut content) = window.child_content.remove(part)
+            {
+                dropped.add(content.unmap());
+            }
+        }
+        self.settle_dropped(client, dropped);
+        self.pending_surface_frames.insert(id);
+        tracing::debug!(window = ?id, removed = gone.len(), "floor server: popup closed");
+    }
+
     /// Recompute popup placement after the parent window or output moved.
     /// Geometry is updated in creation order so nested popups constrain
     /// against the already-updated origin of their parent.

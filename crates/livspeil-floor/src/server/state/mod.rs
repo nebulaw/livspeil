@@ -13,6 +13,8 @@ mod handlers;
 mod input;
 mod inspect;
 mod live;
+#[cfg(test)]
+mod output_tests;
 mod popups;
 mod shell;
 mod x11;
@@ -694,6 +696,10 @@ impl Window {
         let mut dropped = self.content.unmap();
         for (_, mut part) in self.child_content.drain() {
             dropped.add(part.unmap());
+        }
+        // Its menus' content went with the rest.
+        for popup in &mut self.popups {
+            popup.mapped = false;
         }
         (std::mem::take(&mut self.mapped), dropped)
     }

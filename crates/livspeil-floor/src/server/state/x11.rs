@@ -779,11 +779,15 @@ impl ServerState {
     /// Make window `index` the X11 window `x`'s, as XWayland associated
     /// `surface` with it: what the surface committed before is shown.
     fn associate(&mut self, index: usize, surface: WlSurface) {
-        if self.windows[index].mapped {
+        let window = &mut self.windows[index];
+        let replaced = window.surface.replace(surface.clone());
+        if let Some(replaced) = replaced.filter(|replaced| replaced != &surface) {
+            self.output.leave(&replaced);
+        }
+        if window.mapped {
             // Open already: this surface is the window's content from now.
             self.output.enter(&surface);
         }
-        self.windows[index].surface = Some(surface.clone());
         if let Some(kept) = self.unpaired.remove(&surface.id()) {
             let whole = Area::whole(u32::MAX, u32::MAX);
             self.apply(

@@ -440,6 +440,8 @@ impl LayerTestClient {
     ) -> Result<(Self, EventQueue<Self>), ClientError>;
     /// Unmap the layer surface while keeping its protocol role alive.
     pub fn unmap(&mut self);
+    /// Destroy the layer surface's role and keep its `wl_surface`.
+    pub fn drop_role(&self);
     /// Draw a new buffer after an unmap/remap transition.
     pub fn draw_now(&mut self, qh: &QueueHandle<Self>);
     /// Create an XDG popup parented by this layer surface.
@@ -565,9 +567,11 @@ pub struct TestClient {
     /// The depressed modifier mask each button event came with.
     pub button_mods: Vec<u32>,
     pub scrolled: f64,
-    /// The integer scale the server last asked for (`preferred_buffer_scale`), and the exact one (in 120ths, `wp_fractional_scale_v1`).
+    /// The integer scale the server last asked for (its output's, once the window is on it), and the exact one (in 120ths, `wp_fractional_scale_v1`).
     pub scale_told: i32,
     pub fraction_told: Option<u32>,
+    /// The exact scale it had been told when it drew its first picture.
+    pub fraction_when_drawn: Option<u32>,
     /// Every `wl_surface.enter` and `leave` it was sent, in wire order.
     pub outputs_told: Vec<OutputTold>,
     /// `linux-dmabuf-v1`, when the server offered it at connection.
@@ -623,6 +627,8 @@ impl TestClient {
     pub fn set_fullscreen(&self, on: bool);
     /// Unmap the window: attach no buffer and commit.
     pub fn unmap(&mut self);
+    /// Bind the server's output once more, as a client's second toolkit in one process does.
+    pub fn bind_output_again(&self, qh: &QueueHandle<TestClient>) -> bool;
     /// Destroy the window's `xdg_toplevel` and `xdg_surface` and keep its `wl_surface` (a client made without `decorations`, whose decoration object would have to go first).
     pub fn drop_role(&self);
 }
@@ -847,6 +853,18 @@ impl TestClient {
         offset: (i32, i32),
         adjustment: xdg_positioner::ConstraintAdjustment,
     ) -> Option<wl_surface::WlSurface>;
+    /// Make `surface`, whose menu role was destroyed ([`TestClient::drop_popup_role`]), a menu again.
+    pub fn recreate_popup(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        surface: &wl_surface::WlSurface,
+        size: (u32, u32),
+        offset: (i32, i32),
+    ) -> Option<wl_surface::WlSurface>;
+    /// Destroy the menu's `xdg_popup` and `xdg_surface` and keep its `wl_surface`, which is returned.
+    pub fn drop_popup_role(&mut self) -> Option<wl_surface::WlSurface>;
+    /// Destroy the menu's `wl_surface` before its role, out of the order xdg-shell asks for.
+    pub fn destroy_popup_surface_first(&mut self);
     /// Destroy the fixture's popup role and surface.
     pub fn destroy_popup(&mut self);
     /// Request an explicit grab for the fixture's popup.

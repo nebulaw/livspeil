@@ -1,0 +1,257 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Which surfaces the Floor holds to be on the output, read from the state
+//! itself: what a client is told cannot show an entry kept for a surface
+//! that is gone, nor what XWayland was told.
+
+use std::os::unix::net::UnixStream;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use wayland_client::{Connection, EventQueue};
+use x11rb::connection::Connection as _;
+use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
+use x11rb::rust_connection::RustConnection;
+
+use super::*;
+use crate::testclient::{ClientConfig, TestClient};
+
+type Job = Box<dyn FnOnce(&mut ServerState) + Send>;
+
+/// The server's own loop on a thread of its own, its state open to jobs.
+struct Floor {
+    messages: smithay::reexports::calloop::channel::Sender<ToFloor>,
+    jobs: Option<mpsc::Sender<Job>>,
+    told: mpsc::Receiver<FromFloor>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Floor {
+    fn start() -> Self {
+        let (messages, channel) = smithay::reexports::calloop::channel::channel();
+        let (jobs, todo) = mpsc::channel::<Job>();
+        let (tx, told) = mpsc::channel();
+        let options = ServerOptions {
+            listen: false,
+            unrefreshed_answer: Duration::from_secs(600),
+            ..ServerOptions::default()
+        };
+        let thread = std::thread::spawn(move || {
+            let out = Outbox {
+                tx,
+                wake: Arc::new(|| {}),
+            };
+            let (mut event_loop, mut data, _) = open(options, out, channel).expect("server");
+            loop {
+                event_loop
+                    .dispatch(Some(Duration::from_millis(1)), &mut data)
+                    .expect("turn");
+                data.settle();
+                match todo.try_recv() {
+                    Ok(job) => job(&mut data.state),
+                    Err(mpsc::TryRecvError::Empty) => {}
+                    Err(mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+        });
+        Self {
+            messages,
+            jobs: Some(jobs),
+            told,
+            thread: Some(thread),
+        }
+    }
+
+    /// What `job` finds in the state, between two turns of the loop.
+    fn ask<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut ServerState) -> T + Send + 'static,
+    ) -> T {
+        let (tx, rx) = mpsc::channel();
+        self.jobs
+            .as_ref()
+            .expect("running")
+            .send(Box::new(move |state| {
+                let _ = tx.send(job(state));
+            }))
+            .expect("the server runs");
+        rx.recv_timeout(Duration::from_secs(5)).expect("answer")
+    }
+
+    fn until(&self, what: &str, done: impl Fn(&mut ServerState) -> bool + Copy + Send + 'static) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !self.ask(done) {
+            assert!(Instant::now() < deadline, "never came: {what}");
+        }
+    }
+
+    fn client(&self) -> (TestClient, EventQueue<TestClient>) {
+        let (ours, theirs) = UnixStream::pair().expect("socket pair");
+        self.messages.send(ToFloor::AddClient(ours)).expect("sent");
+        let conn = Connection::from_socket(theirs).expect("connection");
+        TestClient::new(&conn, ClientConfig::default()).expect("client")
+    }
+}
+
+impl Drop for Floor {
+    fn drop(&mut self) {
+        self.jobs.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// How many surfaces, alive or not, the output holds. Smithay keeps the set
+/// to itself; its debug form names each entry's object.
+fn on_output(state: &mut ServerState) -> usize {
+    let all = format!("{:?}", state.output);
+    let (_, surfaces) = all.split_once("surfaces: {").expect("the output's set");
+    surfaces.matches("ObjectId(wl_surface@").count()
+}
+
+fn until(
+    client: &mut TestClient,
+    queue: &mut EventQueue<TestClient>,
+    done: impl Fn(&TestClient) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done(client) {
+        assert!(Instant::now() < deadline, "the client never got there");
+        queue.roundtrip(client).expect("roundtrip");
+    }
+}
+
+/// How a client takes a menu away.
+#[derive(Clone, Copy, Debug)]
+enum Close {
+    /// Role, then surface, as toolkits do.
+    InOrder,
+    /// The role alone; the surface stays.
+    RoleOnly,
+    /// The surface under its role.
+    SurfaceFirst,
+    /// The connection, with the menu open.
+    Disconnect,
+}
+
+/// N126 (A44): menus opened and closed eight times by `close`, each by a
+/// client of its own, leave nothing behind on the output.
+fn menus_leave_nothing(close: Close) {
+    let floor = Floor::start();
+    for _ in 0..8 {
+        let (mut client, mut queue) = floor.client();
+        until(&mut client, &mut queue, |c| !c.outputs_told.is_empty());
+        let qh = queue.handle();
+        client
+            .create_popup(&qh, (80, 40), (30, 20))
+            .expect("xdg popup");
+        until(&mut client, &mut queue, |c| c.popup_configured);
+        queue.roundtrip(&mut client).expect("roundtrip");
+        assert_eq!(floor.ask(on_output), 2, "a window and its menu");
+        match close {
+            Close::InOrder => client.destroy_popup(),
+            Close::RoleOnly => drop(client.drop_popup_role()),
+            Close::SurfaceFirst => client.destroy_popup_surface_first(),
+            Close::Disconnect => {}
+        }
+        if !matches!(close, Close::Disconnect) {
+            // An order xdg-shell refuses may end the client here.
+            let _ = queue.roundtrip(&mut client);
+            assert!(floor.ask(on_output) <= 1, "the menu stayed");
+        }
+        drop((client, queue));
+        floor.until("the client's end", |state| state.windows.is_empty());
+        assert_eq!(floor.ask(on_output), 0, "left behind by a gone client");
+    }
+}
+
+#[test]
+fn n126_a_menu_closed_in_order_leaves_nothing_on_the_output() {
+    menus_leave_nothing(Close::InOrder);
+}
+
+#[test]
+fn n126_a_menu_closed_by_its_role_leaves_nothing_on_the_output() {
+    menus_leave_nothing(Close::RoleOnly);
+}
+
+#[test]
+fn n126_a_menu_closed_surface_first_leaves_nothing_on_the_output() {
+    menus_leave_nothing(Close::SurfaceFirst);
+}
+
+#[test]
+fn n126_a_menu_of_a_gone_client_leaves_nothing_on_the_output() {
+    menus_leave_nothing(Close::Disconnect);
+}
+
+/// An X11 window of XWayland's, mapped.
+fn x11_window(conn: &RustConnection, root: u32) -> u32 {
+    let window = conn.generate_id().expect("id");
+    let aux = CreateWindowAux::new().background_pixel(0x0040_4040);
+    conn.create_window(
+        0,
+        window,
+        root,
+        0,
+        0,
+        300,
+        200,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        0,
+        &aux,
+    )
+    .expect("create");
+    conn.map_window(window).expect("map");
+    conn.flush().expect("flush");
+    window
+}
+
+/// N127 (A44): an X11 window's surface leaves the output when the window is
+/// unmapped, and when another surface takes its place while it is open.
+/// The handlers are called as XWayland's events call them, so no later
+/// destruction of the surface hides a missed one.
+#[test]
+fn n127_an_x11_window_leaves_the_output_with_its_surface() {
+    use smithay::{wayland::xwayland_shell::XWaylandShellHandler, xwayland::XwmHandler};
+
+    let floor = Floor::start();
+    floor.messages.send(ToFloor::StartXwayland).expect("sent");
+    let display = loop {
+        match floor.told.recv_timeout(Duration::from_secs(10)) {
+            Ok(FromFloor::Xwayland(Ok(display))) => break display,
+            Ok(FromFloor::Xwayland(Err(e))) => {
+                eprintln!("SKIPPING: XWayland did not start: {e}");
+                return;
+            }
+            Ok(_) => {}
+            Err(e) => panic!("XWayland said nothing: {e}"),
+        }
+    };
+    let (conn, _) = x11rb::connect(Some(&format!(":{display}"))).expect("X11 connection");
+    let root = conn.setup().roots[0].root;
+    x11_window(&conn, root);
+    x11_window(&conn, root);
+    floor.until("both windows", |state| {
+        state.windows.iter().filter(|w| w.mapped).count() == 2
+    });
+    assert_eq!(floor.ask(on_output), 2);
+
+    let [replaced, unmapped] = floor.ask(|state| {
+        let first = state.windows[0].x11().cloned().expect("X11");
+        let xwm = first.xwm_id().expect("window manager");
+        let second = state.windows[1].surface.clone().expect("surface");
+        // The second window's surface becomes the first's too: the one the
+        // first had is no window's any more.
+        XWaylandShellHandler::surface_associated(state, xwm, second, first.clone());
+        let replaced = on_output(state);
+        XwmHandler::unmapped_window(state, xwm, first);
+        [replaced, on_output(state)]
+    });
+    assert_eq!(replaced, 1, "the replaced surface stayed on the output");
+    assert_eq!(unmapped, 0, "the unmapped window stayed on the output");
+}
