@@ -26,8 +26,8 @@
 //! GPU reads B, G, R, A itself; XRGB is drawn opaque). Configures are paced:
 //! a client is sent its newest state only once it answered the last (acked
 //! and committed), or 100 ms passed. Scale: the output has Live's scale;
-//! clients are told it as `preferred_buffer_scale` and
-//! `wp_fractional_scale_v1`, and draw with `wp_viewporter`; a picture's
+//! clients are told it as `wp_fractional_scale_v1`, or rounded up as the
+//! output's scale, and draw with `wp_viewporter`; a picture's
 //! logical size comes from its buffer scale and viewport.
 //!
 //! GPU buffers (D91): once Live says what its GPU imports

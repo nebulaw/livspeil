@@ -3,15 +3,13 @@
 
 //! The presentation books and the output controller, as the host drives
 //! them: each bookkeeping or controller error degrades (log, count, reset)
-//! and the session goes on (D97); only a dead Floor channel or a controller
-//! that cannot reset is an error.
+//! and the session goes on (D97). Nothing here returns an error, so nothing
+//! here can end the session or hide what did.
 
 use std::time::Duration;
 
 use livspeil_floor::session::Frame;
-use livspeil_ui_compositor::{
-    DropReason, OutputController, OutputError, OutputPlan, Route, Terminal, TraceFrameId,
-};
+use livspeil_ui_compositor::{DropReason, PresentDecision, TraceFrameId};
 
 use super::super::presentation_ledger::{PresentationLedger, sampled};
 use super::State;
@@ -19,30 +17,46 @@ use crate::nested::server::{PresentationDiscardReason, PresentedWindow, ToFloor}
 
 impl State {
     /// Send each bounded exact-generation terminal identity to Floor. A
-    /// channel failure aborts the host path instead of implying success.
+    /// Floor that does not take them has stopped: it is logged (sampled) and
+    /// left to `Host::pump`, which reads why from the Floor itself and ends
+    /// the session on that.
     pub(super) fn discard_presentations(
-        &self,
+        &mut self,
         contents: Vec<PresentedWindow>,
         reason: PresentationDiscardReason,
-    ) -> Result<(), String> {
-        for content in contents {
+    ) {
+        let refused = contents.into_iter().find_map(|content| {
             self.floor
                 .try_send(ToFloor::PresentationDiscarded { content, reason })
-                .map_err(|error| format!("presentation discard message failed: {error}"))?;
+                .err()
+        });
+        let Some(error) = refused else {
+            return;
+        };
+        self.floor_refusals = self.floor_refusals.saturating_add(1);
+        if sampled(self.floor_refusals) {
+            tracing::warn!(
+                session_id = self.session_id,
+                %error,
+                ?reason,
+                refusals = self.floor_refusals,
+                "the Floor did not take a presentation discard"
+            );
         }
-        Ok(())
     }
 
     /// Reset the presentation books and tell Floor each identity that was
-    /// pending, once. Cannot fail on the books; only a dead Floor channel
-    /// is an error.
-    pub(super) fn reset_presentations(
-        &mut self,
-        now: Duration,
-        reason: PresentationDiscardReason,
-    ) -> Result<(), String> {
+    /// pending, once.
+    pub(super) fn reset_presentations(&mut self, now: Duration, reason: PresentationDiscardReason) {
         let discarded = self.pending_presentations.recover(now);
-        self.discard_presentations(discarded, reason)
+        self.discard_presentations(discarded, reason);
+    }
+
+    /// The output starts afresh (a pause, a resume, a new screen): whatever
+    /// was in flight is no longer awaited, and its books end with it.
+    pub(super) fn restart_output(&mut self, now: Duration) {
+        self.reset_presentations(now, PresentationDiscardReason::Reset);
+        self.presenter.reset();
     }
 
     /// The one rule for an error in presentation bookkeeping (a ledger or
@@ -55,84 +69,36 @@ impl State {
         context: &str,
         error: &dyn std::fmt::Display,
         now: Duration,
-    ) -> Result<(), String> {
+    ) {
         self.note_degraded(context, error);
-        self.reset_presentations(now, PresentationDiscardReason::Reset)
-    }
-
-    /// The same rule for an error of the output controller (`Busy`,
-    /// `InvalidEvent`, no plan): log, count, start a fresh output epoch and
-    /// continue. Only a controller that cannot even reset stays an error,
-    /// since the output can then not be driven at all.
-    pub(super) fn presenter_step(
-        &mut self,
-        context: &str,
-        step: impl FnOnce(&OutputController) -> Result<(), livspeil_ui_compositor::OutputError>,
-    ) -> Result<(), String> {
-        let Err(error) = step(&self.presenter) else {
-            return Ok(());
-        };
-        self.note_degraded(context, &error);
-        if let Err(error) = self.presenter.reset() {
-            return Err(format!("output controller cannot recover: {error}"));
-        }
-        Ok(())
+        self.reset_presentations(now, PresentationDiscardReason::Reset);
     }
 
     /// A frame reached the output: its books first (what Floor is told
-    /// later comes from them), then the controller, under the plan its
+    /// later comes from them), then the controller, under the decision its
     /// route came from. Either failing degrades and never ends the session.
-    pub(in crate::session_host) fn frame_submitted(
+    pub(super) fn frame_submitted(
         &mut self,
         context: &str,
         frame: Frame,
         trace: Option<TraceFrameId>,
-        plan: Option<OutputPlan>,
+        decision: PresentDecision,
         at: Duration,
-    ) -> Result<(), String> {
-        self.submit_presentation(frame, trace, at)?;
-        self.submitted_to(context, plan, frame)
+    ) {
+        self.submit_presentation(frame, trace, at);
+        self.submitted_to(context, decision, frame);
     }
 
-    /// Rest until the next refresh when nothing is in flight. A query the
-    /// controller cannot answer (`Busy`) is not "nothing in flight": the
-    /// frame may be real, so nothing is kept and nothing is reset.
-    pub(in crate::session_host) fn keep_if_idle(&mut self, at: Duration) -> Result<(), String> {
-        if !idle(self.presenter.in_flight()) {
-            return Ok(());
+    /// The frame on `frame` reached the output: it is now in flight. The
+    /// same rule as the books' for a frame the controller does not take (none
+    /// was decided, or one is in flight): log, count, start the output
+    /// afresh and continue.
+    pub(super) fn submitted_to(&mut self, context: &str, decision: PresentDecision, frame: Frame) {
+        let target = PresentationLedger::target(frame);
+        if let Err(error) = self.presenter.submitted(decision, target) {
+            self.note_degraded(context, &error);
+            self.presenter.reset();
         }
-        self.presenter_step("kept-frame time", |presenter| presenter.kept(at))
-    }
-
-    /// Start a fresh output epoch (pause, resume, a new screen): whatever
-    /// was in flight is no longer awaited.
-    pub(in crate::session_host) fn restart_output(&mut self, context: &str) -> Result<(), String> {
-        self.presenter_step(context, |presenter| presenter.reset().map(|_| ()))
-    }
-
-    /// The frame on `frame` reached the output: it is now in flight.
-    pub(super) fn submitted_to(
-        &mut self,
-        context: &str,
-        plan: Option<OutputPlan>,
-        frame: Frame,
-    ) -> Result<(), String> {
-        let target = PresentationLedger::target(frame);
-        let Some(plan) = plan else {
-            return self.presenter_step(context, |_| Err(OutputError::InvalidEvent));
-        };
-        self.presenter_step(context, |presenter| presenter.submitted(plan, target))
-    }
-
-    /// The output showed or refused `frame`. Only the frame in flight is
-    /// acknowledged: a late answer about an earlier frame (queued in the
-    /// output while a degrade reset the controller and another frame was
-    /// submitted) is ignored, so it cannot end the flight of the new one.
-    pub(super) fn acknowledge_output(&mut self, frame: Frame, how: Terminal) -> Result<(), String> {
-        let target = PresentationLedger::target(frame);
-        self.presenter_step("output acknowledgement", |presenter| {
-            presenter.settle(target, how).map(|_| ())
-        })
     }
 
     fn note_degraded(&mut self, context: &str, error: &dyn std::fmt::Display) {
@@ -152,11 +118,11 @@ impl State {
     /// Open and ready the trace of a frame about to be drawn. `None` when the
     /// books failed (degraded, see [`Self::degrade_presentations`]): the
     /// frame is still drawn, only its identity is not tracked.
-    pub(in crate::session_host) fn begin_presentation(
+    pub(super) fn begin_presentation(
         &mut self,
         visible: &[PresentedWindow],
         at: Duration,
-    ) -> Result<Option<TraceFrameId>, String> {
+    ) -> Option<TraceFrameId> {
         let begun = self
             .pending_presentations
             .begin(visible, at)
@@ -166,12 +132,12 @@ impl State {
             });
         match begun {
             Ok((id, evicted)) => {
-                self.discard_presentations(evicted, PresentationDiscardReason::Dropped)?;
-                Ok(Some(id))
+                self.discard_presentations(evicted, PresentationDiscardReason::Dropped);
+                Some(id)
             }
             Err(error) => {
-                self.degrade_presentations("frame trace begin", &error, at)?;
-                Ok(None)
+                self.degrade_presentations("frame trace begin", &error, at);
+                None
             }
         }
     }
@@ -183,9 +149,9 @@ impl State {
         frame: Frame,
         trace: Option<TraceFrameId>,
         at: Duration,
-    ) -> Result<(), String> {
+    ) {
         let Some(trace) = trace else {
-            return Ok(());
+            return;
         };
         match self.pending_presentations.submit(frame, trace, at) {
             Ok(replaced) => {
@@ -196,14 +162,14 @@ impl State {
     }
 
     /// End the trace of a frame that never reached an output.
-    pub(in crate::session_host) fn drop_presentation(
+    pub(super) fn drop_presentation(
         &mut self,
         trace: Option<TraceFrameId>,
         reason: DropReason,
         at: Duration,
-    ) -> Result<(), String> {
+    ) {
         let Some(trace) = trace else {
-            return Ok(());
+            return;
         };
         match self.pending_presentations.dropped(trace, at, reason) {
             Ok(discarded) => {
@@ -212,16 +178,4 @@ impl State {
             Err(error) => self.degrade_presentations("frame drop", &error, at),
         }
     }
-}
-
-/// Whether nothing is in flight, from a query that may fail: only a definite
-/// answer of "no" counts.
-pub(super) fn idle(in_flight: Result<bool, OutputError>) -> bool {
-    in_flight == Ok(false)
-}
-
-/// The plan, when its route composes the scene (the plan a composed frame is
-/// submitted under); a scanout or a wait is not one.
-pub(in crate::session_host) fn composed_plan(plan: OutputPlan) -> Option<OutputPlan> {
-    (plan.decision.route() == Some(Route::Composed)).then_some(plan)
 }

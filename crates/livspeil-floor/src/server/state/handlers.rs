@@ -43,7 +43,6 @@ impl InputMethodHandler for ServerState {
         };
         let id = WindowId(self.next_window);
         self.next_window = self.next_window.saturating_add(1).max(1);
-        self.output.enter(popup.wl_surface());
         self.send_scale(popup.wl_surface());
         let mut window = Window::new_input_method(id, client, popup);
         window.position = position;

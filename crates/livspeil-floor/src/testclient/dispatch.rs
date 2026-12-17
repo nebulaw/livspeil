@@ -50,17 +50,19 @@ impl CompositorHandler for TestClient {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         _: &wl_output::WlOutput,
     ) {
+        self.told_output(surface, true);
     }
     fn surface_leave(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         _: &wl_output::WlOutput,
     ) {
+        self.told_output(surface, false);
     }
 }
 
