@@ -22,7 +22,7 @@ type Job = Box<dyn FnOnce(&mut ServerState) + Send>;
 
 /// The server's own loop on a thread of its own, its state open to jobs.
 pub(super) struct Floor {
-    messages: smithay::reexports::calloop::channel::Sender<ToFloor>,
+    pub(super) messages: smithay::reexports::calloop::channel::Sender<ToFloor>,
     jobs: Option<mpsc::Sender<Job>>,
     told: mpsc::Receiver<FromFloor>,
     thread: Option<JoinHandle<()>>,
@@ -36,6 +36,7 @@ impl Floor {
         let options = ServerOptions {
             listen: false,
             layer_shell: true,
+            presentation: true,
             unrefreshed_answer: Duration::from_secs(600),
             ..ServerOptions::default()
         };
@@ -89,6 +90,16 @@ impl Floor {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !self.ask(done) {
             assert!(Instant::now() < deadline, "never came: {what}");
+        }
+    }
+
+    /// The next frame, as Live gives it back.
+    pub(super) fn frame(&self) -> ToFloor {
+        loop {
+            let told = self.told.recv_timeout(Duration::from_secs(5));
+            if let FromFloor::Frame { window, frame } = told.expect("a frame") {
+                return ToFloor::SurfaceFrameDone { window, frame };
+            }
         }
     }
 

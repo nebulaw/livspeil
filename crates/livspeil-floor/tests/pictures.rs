@@ -23,7 +23,24 @@ use livspeil_floor::{
     },
     testclient::{ClientConfig, LayerClientConfig, LayerTestClient, TestClient},
 };
-use wayland_client::{Connection, EventQueue};
+use wayland_client::{
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
+    globals::{GlobalListContents, registry_queue_init},
+    protocol::{
+        wl_buffer::WlBuffer,
+        wl_compositor::WlCompositor,
+        wl_registry::{self, WlRegistry},
+        wl_seat::WlSeat,
+        wl_shm::{self, WlShm},
+        wl_shm_pool::WlShmPool,
+        wl_surface::WlSurface,
+    },
+};
+use wayland_protocols_misc::zwp_input_method_v2::client::{
+    zwp_input_method_manager_v2::ZwpInputMethodManagerV2,
+    zwp_input_method_v2::{self, ZwpInputMethodV2},
+    zwp_input_popup_surface_v2::ZwpInputPopupSurfaceV2,
+};
 
 /// The render node the fixture offers as Live's (226:128, `dev_t`), and the
 /// one layout it imports: DRM `ARGB8888`, linear.
@@ -76,7 +93,7 @@ fn fx<C>(new: impl FnOnce(&Connection) -> (C, EventQueue<C>)) -> Fx<C> {
             xwayland: false,
             presentation: false,
             layer_shell: true,
-            text_input: false,
+            text_input: true,
             unrefreshed_answer: Duration::from_secs(600),
         },
         || {},
@@ -116,7 +133,10 @@ fn window_fx() -> Fx<TestClient> {
 
 /// An unlinked file as large as the fixture's window.
 fn tempfile() -> std::fs::File {
-    let path = std::env::temp_dir().join(format!("livspeil-pictures-{}", std::process::id()));
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("livspeil-pictures-{}-{n}", std::process::id());
+    let path = std::env::temp_dir().join(name);
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -434,8 +454,8 @@ fn n144_a_picture_returned_for_another_window_stays_lent() {
     assert_eq!(fx.charged().lent, 0);
 }
 
-/// N145 (A69): a client that disconnects with the pictures of its window,
-/// its subsurfaces and its menu out. They stay charged to the total while
+/// N145 (A69): a client that disconnects with the pictures of its six
+/// subsurfaces out. They stay charged to the total while
 /// Live holds them, and nothing is charged once they are back.
 #[test]
 fn n145_a_gone_clients_pictures_are_charged_until_each_is_back() {
@@ -611,6 +631,100 @@ fn n149_a_dismissed_drag_icon_is_charged_until_the_return() {
     assert_eq!(fx.charged(), Charged::NOTHING);
 }
 
+/// An input method with a candidate popup.
+struct Ime {
+    active: bool,
+}
+
+impl Dispatch<ZwpInputMethodV2, ()> for Ime {
+    fn event(
+        ime: &mut Self,
+        _: &ZwpInputMethodV2,
+        event: zwp_input_method_v2::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(event, zwp_input_method_v2::Event::Activate) {
+            ime.active = true;
+        }
+    }
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for Ime {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+delegate_noop!(Ime: ignore WlSeat);
+delegate_noop!(Ime: ignore WlShm);
+delegate_noop!(Ime: WlShmPool);
+delegate_noop!(Ime: ignore WlBuffer);
+delegate_noop!(Ime: WlCompositor);
+delegate_noop!(Ime: ignore WlSurface);
+delegate_noop!(Ime: ZwpInputMethodManagerV2);
+delegate_noop!(Ime: ignore ZwpInputPopupSurfaceV2);
+
+/// N155 (A69): an input method's popup dismissed, its parent having lost the
+/// keyboard, while its picture is out: charged until Live gives it back.
+#[test]
+fn n155_a_dismissed_input_method_popup_is_charged_until_the_return() {
+    let mut fx = window_fx();
+    let root = fx.frame(1);
+    let window = root.0;
+    fx.give_back(root);
+    let focus = |focused| ToFloor::KeyboardFocus { window, focused };
+    fx.server.send(focus(true));
+    fx.until("the keyboard", |fx| fx.client.keyboard_focus);
+
+    let (globals, mut queue) =
+        registry_queue_init::<Ime>(&connect(&fx.server)).expect("the globals");
+    let qh = queue.handle();
+    let seat: WlSeat = globals.bind(&qh, 1..=5, ()).expect("a seat");
+    let compositor: WlCompositor = globals.bind(&qh, 1..=4, ()).expect("a compositor");
+    let shm: WlShm = globals.bind(&qh, 1..=1, ()).expect("wl_shm");
+    let manager: ZwpInputMethodManagerV2 = globals.bind(&qh, 1..=1, ()).expect("a manager");
+    let method = manager.get_input_method(&seat, &qh, ());
+    let mut ime = Ime { active: false };
+    queue.roundtrip(&mut ime).expect("roundtrip");
+    assert!(fx.client.enable_text_input());
+    fx.queue.roundtrip(&mut fx.client).expect("roundtrip");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ime.active {
+        assert!(Instant::now() < deadline, "never active");
+        queue.roundtrip(&mut ime).expect("roundtrip");
+    }
+    let surface = compositor.create_surface(&qh, ());
+    let _popup = method.get_input_popup_surface(&surface, &qh, ());
+    let pool = shm.create_pool(tempfile().as_fd(), 32 * 16 * 4, &qh, ());
+    let buffer = pool.create_buffer(0, 32, 16, 32 * 4, wl_shm::Format::Argb8888, &qh, ());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut ime).expect("roundtrip");
+
+    let shown = fx.frame(1);
+    assert_eq!(root_size(&shown.1), (32, 16));
+    fx.server.send(focus(false));
+    fx.until("the popup closed", |fx| fx.closed.contains(&shown.0));
+    let while_out = fx.charged();
+    assert_eq!(while_out.lent, 1, "Live still holds the popup's picture");
+    assert_eq!(
+        while_out.clients.len(),
+        2,
+        "the input method's and the app's"
+    );
+    fx.give_back(shown);
+    let after = fx.charged();
+    assert_eq!((after.lent, after.clients.len()), (0, 1), "the app's alone");
+}
+
 /// N151 (A69): a window goes over to GPU buffers while its picture is out.
 /// Nothing shows that picture once it is back, so it is not kept, and not
 /// charged.
@@ -629,6 +743,88 @@ fn n151_a_picture_replaced_by_a_gpu_buffer_is_not_kept_on_its_return() {
             .any(|(_, frame)| matches!(frame.parts[0].content, SurfaceContent::Buffer(_)))
     });
     fx.give_back((window, picture));
+    assert_eq!(fx.charged(), Charged::NOTHING);
+}
+
+/// The window's picture is out, then a GPU buffer is committed. Returns the
+/// frame with the picture.
+fn gpu_commit_while_out(fx: &mut Fx<TestClient>) -> (WindowId, SurfaceFrame) {
+    let out = fx.frame(1);
+    let plane = tempfile();
+    let qh = fx.queue.handle();
+    fx.client
+        .attach_dmabuf(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("linux-dmabuf");
+    fx.queue.roundtrip(&mut fx.client).expect("roundtrip");
+    out
+}
+
+/// N153 (A69): a GPU buffer, then a shared-memory one that changes a corner
+/// of it, both committed while the window's picture is out. That picture is
+/// older than the GPU buffer, so the corner cannot be read into it: the
+/// window's next picture is read whole.
+#[test]
+fn n153_a_picture_older_than_a_gpu_buffer_is_not_drawn_on() {
+    let mut fx = window_fx();
+    let out = gpu_commit_while_out(&mut fx);
+    let qh = fx.queue.handle();
+    fx.client.paint(&qh, (0, 0, 8, 8), |_, _| 60);
+    fx.queue.roundtrip(&mut fx.client).expect("roundtrip");
+    fx.receive();
+    fx.held.clear();
+    fx.give_back(out);
+    let (_, next) = fx.frame(1);
+    let SurfaceContent::Picture(picture) = &next.parts[0].content else {
+        panic!("a picture");
+    };
+    let grey = |x: usize, y: usize| picture.pixels[(y * 480 + x) * 4];
+    assert_eq!((grey(1, 1), grey(200, 200)), (60, 60));
+}
+
+/// N153: a shared-memory buffer waits for the picture that is out, then a
+/// GPU buffer is committed. The GPU buffer is the window's content: the one
+/// before it goes back at once, and is not shown when the picture returns.
+#[test]
+fn n153_a_gpu_buffer_replaces_the_buffer_that_waited() {
+    let mut fx = window_fx();
+    let out = fx.frame(1);
+    let qh = fx.queue.handle();
+    let waiting = fx
+        .client
+        .raw_buffer(&qh, &tempfile(), 480 * 300 * 4, 480, 300, 480 * 4);
+    fx.client.attach(&waiting, 480, 300);
+    let plane = tempfile();
+    fx.client
+        .attach_dmabuf(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("linux-dmabuf");
+    fx.until("the GPU buffer", |fx| !fx.held.is_empty());
+    fx.held.clear();
+    fx.give_back(out);
+    assert_eq!(fx.charged(), Charged::NOTHING, "the older buffer was read");
+    assert!(fx.held.is_empty(), "the older buffer is shown");
+    fx.until("its release", |fx| {
+        fx.client.released.contains(&waiting.id())
+    });
+}
+
+/// N154 (A69): a buffer waits for the window's picture when the window's role
+/// is destroyed: its client has it back.
+#[test]
+fn n154_a_buffer_that_waited_is_released_with_the_toplevel() {
+    let mut fx = window_fx();
+    let out = fx.frame(1);
+    let qh = fx.queue.handle();
+    let waiting = fx
+        .client
+        .raw_buffer(&qh, &tempfile(), 480 * 300 * 4, 480, 300, 480 * 4);
+    fx.client.attach(&waiting, 480, 300);
+    fx.queue.roundtrip(&mut fx.client).expect("roundtrip");
+    assert!(!fx.client.released.contains(&waiting.id()), "it waits");
+    fx.client.drop_role();
+    fx.until("its release", |fx| {
+        fx.client.released.contains(&waiting.id())
+    });
+    fx.give_back(out);
     assert_eq!(fx.charged(), Charged::NOTHING);
 }
 
