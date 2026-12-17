@@ -65,6 +65,15 @@ fn fx_with_xwayland(xwayland: bool) -> Fx {
 }
 
 fn fx_with_xwayland_and_scale(xwayland: bool, scale: f64) -> Fx {
+    fx_built(xwayland, scale, false)
+}
+
+/// A nested session that also advertises `wp_presentation`.
+fn fx_presentation() -> Fx {
+    fx_built(false, 1.0, true)
+}
+
+fn fx_built(xwayland: bool, scale: f64, presentation: bool) -> Fx {
     let bridge = PaintBridge::new(PaintFonts::test());
     let mut app = App::new();
     app.set_text_measurer(bridge.text.measurer());
@@ -79,7 +88,7 @@ fn fx_with_xwayland_and_scale(xwayland: bool, scale: f64) -> Fx {
         scale,
         listen: false,
         xwayland,
-        presentation: false,
+        presentation,
         layer_shell: false,
         text_input: false,
         ..ServerOptions::default()
@@ -2564,3 +2573,4 @@ fn n110_the_floor_reports_its_windows_over_the_message_boundary() {
 
 mod fullscreen;
 mod menus;
+mod presentation;

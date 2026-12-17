@@ -278,6 +278,13 @@ impl Store {
         if let Some(mut previous) = self.frames.remove(&window) {
             carry_root_damage(&previous, &mut frame);
             preserve_frame_dependencies(&mut previous, &mut frame);
+            // Its generation never reaches a draw: its feedback ends now.
+            if let Some(content) = superseded_content(window, &previous, &frame) {
+                self.send(ToFloor::PresentationDiscarded {
+                    content,
+                    reason: PresentationDiscardReason::Replaced,
+                });
+            }
             self.give_back(window, previous);
         }
         if keeps_root && let Some(part) = frame.alone_mut() {
@@ -581,6 +588,21 @@ impl Store {
 
 /// A root picture replaced before it was drawn: what it changed is still
 /// to upload, so the newer picture carries that damage too.
+/// The content identity of `previous` when `newer` replaces it before any
+/// draw took it: the Floor then ends that generation's presentation
+/// feedback at once. A resend under the same generation supersedes nothing.
+pub(super) fn superseded_content(
+    window: WindowId,
+    previous: &SurfaceFrame,
+    newer: &SurfaceFrame,
+) -> Option<PresentedWindow> {
+    (previous.generation != newer.generation).then_some(PresentedWindow {
+        window,
+        generation: previous.generation,
+        zero_copy: false,
+    })
+}
+
 fn carry_root_damage(previous: &SurfaceFrame, next: &mut SurfaceFrame) {
     let (Some(previous), Some(next)) = (previous.alone(), next.alone_mut()) else {
         return;

@@ -35,8 +35,9 @@ use livspeil_desk::SurfaceId;
 use livspeil_floor::{
     DmabufLayout,
     server::{
-        Area, ContentKind, DmabufPlane, FloorSender, GpuBuffer, Picture, PresentedWindow,
-        SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
+        Area, ContentKind, DmabufPlane, FloorSender, GpuBuffer, Picture, PresentationDiscardReason,
+        PresentedWindow, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId,
+        ToFloor, WindowId,
     },
 };
 use livspeil_gpu_interop::{
@@ -952,6 +953,7 @@ struct Upload {
 #[cfg(test)]
 mod tests {
     use super::compose::{apply_layout, cached_part_geometry};
+    use super::store::superseded_content;
     use super::{
         CachedPart, PartLayout, ScreenHolds, Upload, blend_picture_scaled, changed_surface_parts,
         composed_size, crop_is_within, layout_area, preserve_frame_dependencies,
@@ -1217,6 +1219,22 @@ mod tests {
             .filter(|count| should_log_composition_failure(*count))
             .count();
         assert!(logged <= 24, "warning sample grew to {logged} entries");
+    }
+
+    #[test]
+    fn a_frame_replaced_before_a_draw_names_its_own_generation() {
+        let frame = |generation| SurfaceFrame {
+            generation,
+            root: SurfacePartId(1),
+            parts: Vec::new(),
+        };
+        let window = livspeil_floor::server::WindowId(4);
+        let identity = superseded_content(window, &frame(3), &frame(5)).expect("superseded");
+        assert_eq!((identity.window, identity.generation), (window, 3));
+        assert!(
+            superseded_content(window, &frame(5), &frame(5)).is_none(),
+            "a resend under the same generation supersedes nothing"
+        );
     }
 
     #[test]
