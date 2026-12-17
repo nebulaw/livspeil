@@ -145,7 +145,8 @@ Ranked findings from the gallery's goldens on December 3, before D84's neutral c
 
 Rows of [`test-plan.md`](test-plan.md) and board rows that only the seat can close:
 
-- Stage 2 of the desktop architecture (F2; none of it has been on the seat): Minecraft in fullscreen, borderless and a window; feh's slideshow with `vrr = "auto"`; Spotify and feh fullscreen; a video in Firefox and in mpv; the pointer and typing while a game runs. Also A43 (`livspeil wake`, `try`, `logs`, `doctor`, bare `livspeil`), A45 (the new type, line spacing, `fc-list` after `make release`) and A49 (how the default motion feels).
+- First, on a release from `main` after A57: A61 (alacritty, firefox, a YouTube video playing, focus back to alacritty, several times) and A63 (Ctrl+Alt+F2 and back three times, once while a window opens or a video plays). Both ended the session on December 17. A64 waits for this.
+- Stage 2 of the desktop architecture (F2, with A54 to A56 and A60; its first seat run ended in A61 and A63): Minecraft in fullscreen, borderless and a window; feh's slideshow with `vrr = "auto"`; Spotify and feh fullscreen; a video in Firefox and in mpv; the pointer and typing while a game runs. Also A43 (`livspeil wake`, `try`, `logs`, `doctor`, bare `livspeil`), A45 (the new type, line spacing, `fc-list` after `make release`) and A49 (how the default motion feels).
 - M39 to M41, the picture path (D90): CPU use while typing in foot, resizing alacritty fast, a monitor at scale 1.5 (optional).
 - M42 to M44, GPU apps (D91): alacritty's CPU use in `top`, `vkcube --wsi wayland` naming the NVIDIA GPU, `gtk4-demo` drawing on the GPU and resizing.
 - M45 to M47, the launcher (S1): launching foot and alacritty, typing fast, recents after a restart.
