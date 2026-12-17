@@ -85,6 +85,7 @@ impl Inspect for Timing<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nested::MouseMove;
     use crate::nested::server::{Server, ServerOptions};
     use livspeil_inspect::Inspection;
     use livspeil_ui_layout::Size;
@@ -103,6 +104,7 @@ mod tests {
         .expect("a Floor without a socket");
         let mut st = State::new(
             server.sender(),
+            MouseMove::default(),
             Size::new(800.0, 600.0),
             crate::seat::SeatOptions::default(),
             1,

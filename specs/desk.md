@@ -595,7 +595,11 @@ One piece of work each, on `main` when the checks pass.
     (`FromFloor::Pointer`: the window, locked, confined or released).
     While a lock is active the client gets no absolute motion, only
     relative motion (`ToFloor::RelativeMotion`, with the unaccelerated
-    values when known); a confined pointer gets both. In Live the UI
+    values when known); a confined pointer gets both. A move's place and
+    its relative motion are one pointer frame (`ToFloor::PointerMotion`
+    carries both), and a pointer that did not move sends no motion:
+    XWayland changes its X11 device otherwise, and Chromium loses the
+    next click of the wheel (A47). In Live the UI
     toolkit has a general grab: an app asks its host to hold the pointer
     (`App::grab_pointer`: locked or confined), the winit host locks or
     confines the real pointer (winit `CursorGrabMode`, the other mode

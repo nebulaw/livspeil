@@ -23,7 +23,13 @@ fn window(id: u64, generation: u64) -> PresentedWindow {
 
 fn degraded_state() -> (State, impl Sized) {
     let (floor, receiver) = FloorSender::detached();
-    let state = State::new(floor, Size::new(100.0, 100.0), SeatOptions::default(), 7);
+    let state = State::new(
+        floor,
+        MouseMove::default(),
+        Size::new(100.0, 100.0),
+        SeatOptions::default(),
+        7,
+    );
     (state, receiver)
 }
 

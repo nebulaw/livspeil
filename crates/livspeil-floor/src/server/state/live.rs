@@ -44,15 +44,16 @@ impl ServerState {
             ToFloor::Position { window, x, y } => self.position(window, x, y),
             ToFloor::StartXwayland => self.start_xwayland(),
             ToFloor::KeyboardFocus { window, focused } => self.keyboard_focus(window, focused),
-            ToFloor::PointerMotion { window, x, y } => self.pointer_motion(window, x, y),
+            ToFloor::PointerMotion {
+                window,
+                x,
+                y,
+                relative,
+            } => self.pointer_motion(window, (x, y), relative),
             ToFloor::PointerPosition { x, y } => self.pointer_position(x, y),
             ToFloor::PointerLeave => self.pointer_leave(),
             ToFloor::PressedOutside => self.press_closes_menus(None),
-            ToFloor::RelativeMotion {
-                dx,
-                dy,
-                unaccelerated,
-            } => self.relative_motion(dx, dy, unaccelerated),
+            ToFloor::RelativeMotion(by) => self.relative_motion(by),
             ToFloor::PointerButton { button, pressed } => self.pointer_button(button, pressed),
             ToFloor::PointerAxis { x, y, steps } => self.pointer_axis(x, y, steps),
             ToFloor::Key {

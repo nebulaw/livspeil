@@ -28,6 +28,7 @@
 
 use std::time::Duration;
 
+use livspeil_floor::server::RelativeMove;
 use livspeil_floor::session::{FromSession, KeyInput, Mods, PointerInput};
 use livspeil_ui_core::{
     GrabEvent, InputEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerGrab,
@@ -170,19 +171,22 @@ impl SessionInput {
     }
 
     /// The relative motion `message` is for the app under the pointer
-    /// (`zwp_relative_pointer_v1`): across and down, then before
-    /// acceleration. `None` while the app holds the pointer (the
+    /// (`zwp_relative_pointer_v1`). `None` while the app holds the pointer (the
     /// [`GrabEvent::Motion`] it gets then carries it) or for anything but
     /// a motion.
     #[must_use]
-    pub fn relative(&self, message: &FromSession) -> Option<((f64, f64), (f64, f64))> {
+    pub fn relative(&self, message: &FromSession) -> Option<RelativeMove> {
         match message {
             FromSession::Pointer(PointerInput::Motion {
                 dx,
                 dy,
                 unaccelerated,
                 ..
-            }) if self.grab == PointerGrab::Free => Some(((*dx, *dy), *unaccelerated)),
+            }) if self.grab == PointerGrab::Free => Some(RelativeMove {
+                dx: *dx,
+                dy: *dy,
+                unaccelerated: Some(*unaccelerated),
+            }),
             _ => None,
         }
     }
@@ -701,7 +705,14 @@ mod tests {
             unaccelerated: (4.0, 2.0),
             time: T,
         });
-        assert_eq!(input.relative(&motion), Some(((6.0, 3.0), (4.0, 2.0))));
+        assert_eq!(
+            input.relative(&motion),
+            Some(RelativeMove {
+                dx: 6.0,
+                dy: 3.0,
+                unaccelerated: Some((4.0, 2.0)),
+            })
+        );
         // Held, the raw motion carries it instead.
         input.set_grab(PointerGrab::Locked);
         assert_eq!(input.relative(&motion), None);

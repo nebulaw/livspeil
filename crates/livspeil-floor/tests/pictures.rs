@@ -609,6 +609,7 @@ fn n149_a_dismissed_drag_icon_is_charged_until_the_return() {
         window,
         x: at.0,
         y: at.1,
+        relative: None,
     });
     fx.server.send(ToFloor::PointerButton {
         button: 0x110,

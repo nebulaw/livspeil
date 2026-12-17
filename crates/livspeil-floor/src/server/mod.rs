@@ -497,6 +497,19 @@ pub struct Mods {
     pub logo: bool,
 }
 
+/// A move of the mouse by (`dx`, `dy`) logical pixels, as the device
+/// reported it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RelativeMove {
+    /// Across.
+    pub dx: f64,
+    /// Down.
+    pub dy: f64,
+    /// Before pointer acceleration, across and down, when known (else the
+    /// same as `dx`, `dy`).
+    pub unaccelerated: Option<(f64, f64)>,
+}
+
 /// What Live tells the server.
 #[derive(Debug)]
 pub enum ToFloor {
@@ -539,6 +552,9 @@ pub enum ToFloor {
         x: f64,
         /// Down.
         y: f64,
+        /// The move of the mouse that brought it there, if one did: the
+        /// client hears both as one pointer frame.
+        relative: Option<RelativeMove>,
     },
     /// The pointer's absolute logical position in the output. This is used
     /// for visual-only protocol surfaces such as client drag icons; it does
@@ -555,19 +571,11 @@ pub enum ToFloor {
     /// The pointer pressed where no client window is (Live's own UI, the
     /// empty desktop): every menu closes.
     PressedOutside,
-    /// The pointer moved by (`dx`, `dy`) logical pixels, as the device
-    /// reported it (raw motion while Live holds the pointer for a
-    /// constraint): sent to the client with the pointer as relative
-    /// motion. `unaccelerated` is the motion before pointer acceleration,
-    /// when known (else the same as `dx`, `dy`).
-    RelativeMotion {
-        /// Across.
-        dx: f64,
-        /// Down.
-        dy: f64,
-        /// Before acceleration, across and down.
-        unaccelerated: Option<(f64, f64)>,
-    },
+    /// The mouse moved and no window was told a place for it (Live holds
+    /// the pointer for a constraint): sent to the client with the pointer
+    /// as relative motion alone. A move that also places the pointer goes
+    /// with [`ToFloor::PointerMotion`].
+    RelativeMotion(RelativeMove),
     /// A pointer button (evdev code, `0x110` is the left one).
     PointerButton {
         /// The button.

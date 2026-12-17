@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! F2's presentation probes (`specs/floor.md`, part 6; `docs/test-plan.md`
-//! rows T70 to T82): the real session host, the real Floor and a real app, on
+//! rows T70 to T83): the real session host, the real Floor and a real app, on
 //! a headless screen. Run them with
 //!
 //! ```text
@@ -983,9 +983,9 @@ fn t75_the_wheel_reaches_an_x11_app() {
     );
 }
 
-/// The XI2 client's events after `clicks` turns down of `v120` each,
-/// in a fullscreen window or a window of 800 by 600.
-fn xi2_wheel(fullscreen: bool, clicks: u64, v120: i32) -> Option<Vec<String>> {
+/// The XI2 client's events while `wheel` is sent, the pointer over its
+/// window (fullscreen, or of 800 by 600) from a second before.
+fn xi2_wheel(fullscreen: bool, wheel: Vec<(Duration, PointerInput)>) -> Option<Vec<String>> {
     if !installed("Xwayland") {
         eprintln!("SKIPPING: XWayland is not installed");
         return None;
@@ -1011,12 +1011,19 @@ fn xi2_wheel(fullscreen: bool, clicks: u64, v120: i32) -> Option<Vec<String>> {
             time: Duration::from_secs(5),
         },
     )];
-    input.extend((0..clicks).map(|i| wheel_down(Duration::from_millis(6000 + 100 * i), v120)));
+    input.extend(wheel);
     host(&command, input)?;
     let lines = std::fs::read_to_string(&out).unwrap_or_default();
     let lines: Vec<String> = lines.lines().map(str::to_owned).collect();
-    eprintln!("xi2 wheel (fullscreen {fullscreen}, {clicks} x {v120}/120): {lines:?}");
+    eprintln!("xi2 wheel (fullscreen {fullscreen}): {lines:?}");
     Some(lines)
+}
+
+/// `clicks` turns down of `v120` each, a tenth of a second apart.
+fn turns_down(clicks: u64, v120: i32) -> Vec<(Duration, PointerInput)> {
+    (0..clicks)
+        .map(|i| wheel_down(Duration::from_millis(6000 + 100 * i), v120))
+        .collect()
 }
 
 /// How far `lines` of the XI2 client say the wheel scrolled, in clicks.
@@ -1034,7 +1041,7 @@ fn scrolled(lines: &[String]) -> f64 {
 #[test]
 #[ignore = "a probe: needs a GPU and XWayland"]
 fn t76_the_wheel_reaches_an_xi2_app() {
-    if let Some(lines) = xi2_wheel(true, 5, 120) {
+    if let Some(lines) = xi2_wheel(true, turns_down(5, 120)) {
         assert!(
             scrolled(&lines) >= 4.0,
             "five clicks down, events {lines:?}"
@@ -1048,10 +1055,32 @@ fn t76_the_wheel_reaches_an_xi2_app() {
 #[test]
 #[ignore = "a probe: needs a GPU and XWayland"]
 fn t77_a_high_resolution_wheel_reaches_an_xi2_window() {
-    if let Some(lines) = xi2_wheel(false, 16, 15) {
+    if let Some(lines) = xi2_wheel(false, turns_down(16, 15)) {
         assert!(
             scrolled(&lines) >= 15.0 / 8.0,
             "two clicks in eighths, events {lines:?}"
         );
+    }
+}
+
+/// T83 (A47): the hand moves the mouse a little between the clicks, as a
+/// hand does: ten clicks, each after a move of one pixel. No click is
+/// lost but the first (as T76's).
+#[test]
+#[ignore = "a probe: needs a GPU and XWayland"]
+fn t83_the_wheel_reaches_an_xi2_app_while_the_mouse_moves() {
+    let moved = |turn: (Duration, PointerInput)| {
+        let time = turn.0.saturating_sub(Duration::from_millis(50));
+        let by = PointerInput::Motion {
+            dx: 1.0,
+            dy: 0.0,
+            unaccelerated: (1.0, 0.0),
+            time,
+        };
+        [(time, by), turn]
+    };
+    let input = turns_down(10, 120).into_iter().flat_map(moved).collect();
+    if let Some(lines) = xi2_wheel(false, input) {
+        assert!(scrolled(&lines) >= 9.0, "ten clicks down, events {lines:?}");
     }
 }

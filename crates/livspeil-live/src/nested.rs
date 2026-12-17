@@ -42,8 +42,8 @@ use livspeil_desk::{ClientId, Launch, Refused, Reply, Request, Size, SurfaceId, 
 use livspeil_floor::{
     common::configure_client_environment,
     server::{
-        ClientKey, Constraint, Edges, FloorSender, FromFloor, LayerSurfaceKind, Mods, Server,
-        ServerError, ServerOptions, ToFloor, WindowId,
+        ClientKey, Constraint, Edges, FloorSender, FromFloor, LayerSurfaceKind, Mods, RelativeMove,
+        Server, ServerError, ServerOptions, ToFloor, WindowId,
     },
 };
 use livspeil_ui_core::{
@@ -384,6 +384,11 @@ impl Nested {
         self.server.sender()
     }
 
+    /// Where a host says which move of the mouse it dispatches.
+    pub(crate) fn mouse(&self) -> MouseMove {
+        self.pointer.mouse.clone()
+    }
+
     /// Where pictures wait for the host; give it [`Pictures`] over it.
     #[must_use]
     pub fn pictures(&self) -> Pictures {
@@ -719,11 +724,37 @@ fn area_size(area: livspeil_desk::Rect) -> (i32, i32) {
     )
 }
 
+/// The move of the mouse being dispatched to the desktop, shared by the
+/// host that dispatches it and the windows' contents: the window that the
+/// pointer is over sends it with the pointer's new place.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MouseMove(Rc<Cell<Option<RelativeMove>>>);
+
+impl MouseMove {
+    /// Run `dispatch` for a move of the mouse `by`. What no window took is
+    /// sent alone, for the app that has the pointer (the Floor drops it
+    /// over Live's own parts).
+    pub(crate) fn dispatch(
+        &self,
+        floor: &FloorSender,
+        by: Option<RelativeMove>,
+        dispatch: impl FnOnce(),
+    ) {
+        self.0.set(by);
+        dispatch();
+        if let Some(by) = self.0.take() {
+            floor.send(ToFloor::RelativeMotion(by));
+        }
+    }
+}
+
 /// Which window the pointer is in, shared by the adapters (there is one
 /// pointer).
 #[derive(Debug)]
 struct PointerState {
     floor: FloorSender,
+    /// The move of the mouse that the next place is for.
+    mouse: MouseMove,
     /// The content of `inside` saw the current move.
     claimed: Cell<bool>,
     /// The window the client was last told the pointer is in.
@@ -736,6 +767,7 @@ impl PointerState {
     fn new(floor: FloorSender) -> Self {
         PointerState {
             floor,
+            mouse: MouseMove::default(),
             claimed: Cell::new(false),
             inside: Cell::new(None),
             held: Cell::new(None),
@@ -760,6 +792,7 @@ impl PointerState {
             window,
             x: f64::from(x),
             y: f64::from(y),
+            relative: self.mouse.0.take(),
         });
     }
 
@@ -1109,11 +1142,11 @@ impl Client for Wayland {
             GrabEvent::Motion(m) if self.pointer.held.get().is_some() => {
                 let (dx, dy) = (f64::from(m.delta.x), f64::from(m.delta.y));
                 // winit's raw motion on Linux is before acceleration.
-                self.floor.send(ToFloor::RelativeMotion {
+                self.floor.send(ToFloor::RelativeMotion(RelativeMove {
                     dx,
                     dy,
                     unaccelerated: Some((dx, dy)),
-                });
+                }));
             }
             GrabEvent::Motion(_) => {}
             // Live's window lost the focus and its host let the pointer
@@ -1275,11 +1308,11 @@ mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    use super::{Children, Nested, shell_command};
+    use super::{Children, MouseMove, Nested, PointerState, shell_command};
     use crate::Live;
     use livspeil_floor::common::configure_client_environment;
-    use livspeil_floor::server::{ServerOptions, ToFloor};
-    use livspeil_ui_core::App;
+    use livspeil_floor::server::{FloorSender, RelativeMove, ServerOptions, ToFloor, WindowId};
+    use livspeil_ui_core::{App, Modifiers};
 
     /// Live's side of a Floor with no socket.
     fn nested(app: &mut App) -> Nested {
@@ -1290,6 +1323,43 @@ mod tests {
             ..ServerOptions::default()
         };
         Nested::start(app, live, options, || {}).expect("a Floor without a socket")
+    }
+
+    /// What a sender from [`FloorSender::detached`] sent about the pointer:
+    /// each place's relative motion, and each relative motion alone.
+    #[derive(Debug, PartialEq)]
+    enum Told {
+        Place(Option<RelativeMove>),
+        Alone(RelativeMove),
+    }
+
+    #[test]
+    fn a_move_of_the_mouse_goes_with_the_place_it_led_to_or_else_alone() {
+        let (floor, receiver) = FloorSender::detached();
+        let pointer = PointerState::new(floor.clone());
+        let mouse: MouseMove = pointer.mouse.clone();
+        let by = RelativeMove {
+            dx: 1.0,
+            dy: 0.0,
+            unaccelerated: None,
+        };
+        let at = |x| pointer.at(WindowId(1), x, 0.0, x, 0.0, Modifiers::NONE);
+        // Over a window; then a turn of the wheel, which is no move; then
+        // over Live's own parts, or over a window that locked the pointer.
+        mouse.dispatch(&floor, Some(by), || at(5.0));
+        mouse.dispatch(&floor, None, || at(5.0));
+        mouse.dispatch(&floor, Some(by), || ());
+        let told: Vec<Told> = std::iter::from_fn(|| receiver.try_recv().ok())
+            .filter_map(|message| match message {
+                ToFloor::PointerMotion { relative, .. } => Some(Told::Place(relative)),
+                ToFloor::RelativeMotion(by) => Some(Told::Alone(by)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [Told::Place(Some(by)), Told::Place(None), Told::Alone(by)]
+        );
     }
 
     #[test]

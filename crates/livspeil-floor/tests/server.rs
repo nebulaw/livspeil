@@ -20,8 +20,8 @@ use livspeil_floor::{
     DmabufLayout,
     server::{
         Area, Constraint, ContentKind, Edges, FromFloor, GpuBuffer, MAX_SIDE, Mods, Picture,
-        PresentationDiscardReason, PresentedWindow, Server, ServerOptions, SurfaceContent,
-        SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
+        PresentationDiscardReason, PresentedWindow, RelativeMove, Server, ServerOptions,
+        SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
     },
     testclient::{
         ClientConfig, LayerClientConfig, LayerTestClient, PresentationFeedback, TestClient,
@@ -1254,6 +1254,7 @@ fn n02b_m_xdg_popup_grab_routes_pointer_and_keys_and_ends_on_a_press_outside() {
         window,
         x: 10.0,
         y: 10.0,
+        relative: None,
     });
     fx.until(|client| client.pointer_focus);
     fx.server.send(ToFloor::PointerButton {
@@ -1285,6 +1286,7 @@ fn n02b_m_xdg_popup_grab_routes_pointer_and_keys_and_ends_on_a_press_outside() {
         window,
         x: 35.0,
         y: 25.0,
+        relative: None,
     });
     for _ in 0..5 {
         fx.step();
@@ -1357,6 +1359,7 @@ fn n129_a_menu_on_a_reused_surface_takes_the_pointer() {
         window,
         x: 205.0,
         y: 105.0,
+        relative: None,
     });
     fx.until(|client| client.pointer_surface.is_some());
     fx.step();
@@ -1391,7 +1394,12 @@ fn n113_a_press_closes_every_menu_but_those_of_the_window_it_lands_in() {
     menu_chain(&mut fx);
 
     let press = |fx: &mut Fx, window, x| {
-        fx.server.send(ToFloor::PointerMotion { window, x, y: 5.0 });
+        fx.server.send(ToFloor::PointerMotion {
+            window,
+            x,
+            y: 5.0,
+            relative: None,
+        });
         for pressed in [true, false] {
             fx.server.send(ToFloor::PointerButton {
                 button: 0x110,
@@ -1523,6 +1531,7 @@ fn n02b_m_a_late_popup_grab_is_refused_without_ending_the_client() {
         window,
         x: 10.0,
         y: 10.0,
+        relative: None,
     });
     fx.until(|client| client.pointer_focus);
     fx.server.send(ToFloor::PointerButton {
@@ -1566,6 +1575,7 @@ fn n02b_m_a_window_geometry_translates_pointer_and_popup_coordinates() {
         window,
         x: 10.0,
         y: 10.0,
+        relative: None,
     });
     fx.until(|client| client.pointer_focus);
     assert_eq!(fx.client.pointer_at, (30.0, 22.0));
@@ -1599,6 +1609,7 @@ fn n02b_m_a_window_geometry_translates_pointer_and_popup_coordinates() {
         window,
         x: 35.0,
         y: 25.0,
+        relative: None,
     });
     for _ in 0..5 {
         fx.step();
@@ -1625,6 +1636,7 @@ fn n02b_m_a_popup_with_its_own_shadow_is_drawn_and_hit_where_it_is() {
         window,
         x: 10.0,
         y: 10.0,
+        relative: None,
     });
     fx.until(|client| client.pointer_focus);
     fx.server.send(ToFloor::PointerButton {
@@ -1667,7 +1679,12 @@ fn n02b_m_a_popup_with_its_own_shadow_is_drawn_and_hit_where_it_is() {
     // Hit near its bottom-right corner, inside the menu as drawn; the
     // client hears surface coordinates, shadow included.
     for ((x, y), local) in [((35.0, 25.0), (11.0, 9.0)), ((105.0, 55.0), (81.0, 39.0))] {
-        fx.server.send(ToFloor::PointerMotion { window, x, y });
+        fx.server.send(ToFloor::PointerMotion {
+            window,
+            x,
+            y,
+            relative: None,
+        });
         for _ in 0..5 {
             fx.step();
         }
@@ -4674,6 +4691,7 @@ fn n16_a_click_comes_with_the_modifiers_sent_before_it() {
         window,
         x: 10.0,
         y: 10.0,
+        relative: None,
     });
     fx.until(|c| c.pointer_focus);
     // Ctrl held with no key the client heard (pressed while Live's window
@@ -4707,6 +4725,7 @@ fn n12_the_pointer_reaches_the_window_under_it() {
         window,
         x: 10.0,
         y: 20.0,
+        relative: None,
     });
     fx.until(|c| c.pointer_focus);
     assert_eq!(fx.client.pointer_at, (10.0, 20.0));
@@ -4739,7 +4758,12 @@ fn n157_a_pointer_that_did_not_move_sends_no_motion() {
     let mut fx = fx();
     let window = fx.opened();
     fx.until(TestClient::has_seat);
-    let at = |x, y| ToFloor::PointerMotion { window, x, y };
+    let at = |x, y| ToFloor::PointerMotion {
+        window,
+        x,
+        y,
+        relative: None,
+    };
     let wheel = || ToFloor::PointerAxis {
         x: 0.0,
         y: 15.0,
@@ -4791,6 +4815,39 @@ fn n157_a_pointer_that_did_not_move_sends_no_motion() {
     fx.until(|c| c.scrolled >= 75.0);
     assert_eq!(fx.client.pointer_surface, Some(popup.id()));
     assert_eq!(fx.client.pointer_at, (6.0, 5.0));
+}
+
+/// N158 (A47): a move of the mouse is one pointer frame, its new place and
+/// its relative motion together: in two frames XWayland uses two X11
+/// devices for it, and Chromium loses the click of the wheel that follows.
+#[test]
+fn n158_a_move_of_the_mouse_is_one_pointer_frame() {
+    let (mut fx, window) = constrained(true);
+    let moved = |x, dx| ToFloor::PointerMotion {
+        window,
+        x,
+        y: 20.0,
+        relative: Some(RelativeMove {
+            dx,
+            dy: 0.0,
+            unaccelerated: None,
+        }),
+    };
+    let (frames, motions) = (fx.client.pointer_frames, fx.client.motions);
+    fx.server.send(moved(12.0, 2.0));
+    fx.until(|c| c.pointer_frames > frames);
+    assert_eq!(fx.client.pointer_at, (12.0, 20.0));
+    assert_eq!(fx.client.relative_moves, [(2.0, 0.0, 2.0, 0.0)]);
+
+    // Against the screen's edge the mouse moves and the pointer does not.
+    fx.server.send(moved(12.0, 5.0));
+    fx.until(|c| c.pointer_frames > frames + 1);
+    assert_eq!(fx.client.relative_moves.len(), 2);
+    assert_eq!(fx.client.motions, motions + 1);
+    for _ in 0..3 {
+        fx.step();
+    }
+    assert_eq!(fx.client.pointer_frames, frames + 2);
 }
 
 #[test]
@@ -4947,6 +5004,7 @@ fn constrained(confine: bool) -> (Fx, WindowId) {
         window,
         x: 10.0,
         y: 20.0,
+        relative: None,
     });
     fx.until(|c| c.pointer_focus);
     (fx, window)
@@ -4993,17 +5051,18 @@ fn n69_while_locked_the_client_gets_relative_motion_only() {
         window,
         x: 200.0,
         y: 100.0,
+        relative: None,
     });
-    fx.server.send(ToFloor::RelativeMotion {
+    fx.server.send(ToFloor::RelativeMotion(RelativeMove {
         dx: 3.0,
         dy: -2.0,
         unaccelerated: Some((1.5, -1.0)),
-    });
-    fx.server.send(ToFloor::RelativeMotion {
+    }));
+    fx.server.send(ToFloor::RelativeMotion(RelativeMove {
         dx: 4.0,
         dy: 0.5,
         unaccelerated: None,
-    });
+    }));
     fx.until(|c| c.relative_moves.len() == 2);
     assert_eq!(
         fx.client.relative_moves,
@@ -5057,6 +5116,7 @@ fn n70_a_lock_ends_when_its_window_loses_the_keyboard_or_the_pointer() {
         window,
         x: 10.0,
         y: 20.0,
+        relative: None,
     });
     fx.until(|c| c.constrained);
     fx.client.unconstrain();
@@ -5081,12 +5141,13 @@ fn n71_a_confined_pointer_still_moves() {
         window,
         x: 30.0,
         y: 40.0,
+        relative: None,
     });
-    fx.server.send(ToFloor::RelativeMotion {
+    fx.server.send(ToFloor::RelativeMotion(RelativeMove {
         dx: 20.0,
         dy: 20.0,
         unaccelerated: None,
-    });
+    }));
     fx.until(|c| c.pointer_at == (30.0, 40.0) && !c.relative_moves.is_empty());
 }
 
@@ -5836,6 +5897,7 @@ fn n86_client_drag_icon_is_positioned_and_torn_down_on_drop() {
         window,
         x: 320.0,
         y: 240.0,
+        relative: None,
     });
     fx.server.send(ToFloor::PointerButton {
         button: 0x110,
@@ -5888,6 +5950,7 @@ fn n87_drag_icon_source_destruction_is_idempotent() {
         window,
         x: 80.0,
         y: 60.0,
+        relative: None,
     });
     fx.server.send(ToFloor::PointerButton {
         button: 0x110,
@@ -5921,6 +5984,7 @@ fn n88_drag_icon_is_removed_when_the_seat_pauses() {
         window,
         x: 110.0,
         y: 90.0,
+        relative: None,
     });
     fx.server.send(ToFloor::PointerButton {
         button: 0x110,

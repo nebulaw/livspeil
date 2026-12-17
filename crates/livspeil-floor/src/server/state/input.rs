@@ -455,43 +455,68 @@ impl ServerState {
         }
     }
 
-    /// The pointer is at (`x`, `y`) in `window`. Live says so with every
-    /// move, click and turn of the wheel, as what is under a still pointer
-    /// may have changed; the client hears it only if the place did. A
-    /// motion to the same place is not harmless: XWayland gives motion and
-    /// the wheel to two X11 devices, and an app that reads the wheel as
-    /// positions (Chromium) starts over at each change of device, so a
-    /// motion before each click loses them all (A47).
-    pub(super) fn pointer_motion(&mut self, window: WindowId, x: f64, y: f64) {
+    /// The pointer is `at` a place in `window`, brought there by the move
+    /// `by` if the mouse moved. Both are one pointer frame: in two,
+    /// XWayland moves the pointer with one X11 device and then another, and
+    /// an app that reads the wheel as positions (Chromium) starts over at
+    /// each change of device, so it loses the next click (A47).
+    pub(super) fn pointer_motion(
+        &mut self,
+        window: WindowId,
+        at: (f64, f64),
+        by: Option<RelativeMove>,
+    ) {
         if self.paused {
             return;
         }
-        let Some((surface, popup_offset)) = self.pointer_target(window, x, y) else {
-            return;
-        };
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
+        let placed = self.place_pointer(&pointer, window, at);
+        let moved = by.is_some_and(|by| self.move_pointer(&pointer, by));
+        if placed || moved {
+            pointer.frame(self);
+        }
+        if placed {
+            self.update_constraint();
+        }
+    }
+
+    /// Tell the seat the pointer is at (`x`, `y`) in `window`, for the
+    /// caller to end the frame; false if there was nothing to tell. Live
+    /// says the place with every move, click and turn of the wheel, as what
+    /// is under a still pointer may have changed; the client hears it only
+    /// if the place did, since a motion is a change of X11 device too (see
+    /// [`Self::pointer_motion`]).
+    fn place_pointer(
+        &mut self,
+        pointer: &PointerHandle<Self>,
+        window: WindowId,
+        (x, y): (f64, f64),
+    ) -> bool {
+        let Some((surface, popup_offset)) = self.pointer_target(window, x, y) else {
+            return false;
+        };
         if !x.is_finite() || !y.is_finite() {
-            return;
+            return false;
         }
         // A locked pointer stays where it is: its client hears only
         // relative motion.
         if matches!(self.constraint, Some((_, Constraint::Locked))) {
-            return;
+            return false;
         }
-        // Smithay subtracts the surface origin from the global event
-        // location. The event is in the visible client rectangle; the
-        // returned origin is translated from root-surface protocol geometry
-        // into that same visible coordinate space.
         let place = PointerPlace {
             target: (surface.clone(), popup_offset),
             at: (x, y),
             focus: pointer.current_focus(),
         };
         if self.pointer_place.as_ref() == Some(&place) {
-            return;
+            return false;
         }
+        // Smithay subtracts the surface origin from the global event
+        // location. The event is in the visible client rectangle; the
+        // returned origin is translated from root-surface protocol geometry
+        // into that same visible coordinate space.
         let origin = (f64::from(popup_offset.0), f64::from(popup_offset.1));
         let event = MotionEvent {
             location: (x, y).into(),
@@ -499,12 +524,11 @@ impl ServerState {
             time: self.time(),
         };
         pointer.motion(self, Some((surface, origin.into())), &event);
-        pointer.frame(self);
         self.pointer_place = Some(PointerPlace {
             focus: pointer.current_focus(),
             ..place
         });
-        self.update_constraint();
+        true
     }
 
     /// Update the absolute output position used by detached visual protocol
@@ -554,21 +578,29 @@ impl ServerState {
         }
     }
 
-    /// Relative motion for the client with the pointer (see
+    /// Relative motion alone for the client with the pointer (see
     /// [`ToFloor::RelativeMotion`]).
-    pub(super) fn relative_motion(&mut self, dx: f64, dy: f64, unaccelerated: Option<(f64, f64)>) {
+    pub(super) fn relative_motion(&mut self, by: RelativeMove) {
         if self.paused {
             return;
         }
-        let (ux, uy) = unaccelerated.unwrap_or((dx, dy));
-        if ![dx, dy, ux, uy].iter().all(|v| v.is_finite()) {
-            return;
+        if let Some(pointer) = self.seat.get_pointer()
+            && self.move_pointer(&pointer, by)
+        {
+            pointer.frame(self);
         }
-        let Some(pointer) = self.seat.get_pointer() else {
-            return;
-        };
+    }
+
+    /// Tell the client with the pointer that the mouse moved `by`, for the
+    /// caller to end the frame; false if no client was told.
+    fn move_pointer(&mut self, pointer: &PointerHandle<Self>, by: RelativeMove) -> bool {
+        let (dx, dy) = (by.dx, by.dy);
+        let (ux, uy) = by.unaccelerated.unwrap_or((dx, dy));
+        if ![dx, dy, ux, uy].iter().all(|v| v.is_finite()) {
+            return false;
+        }
         let Some(surface) = pointer.current_focus() else {
-            return;
+            return false;
         };
         let Some(offset) = self
             .windows
@@ -576,7 +608,7 @@ impl ServerState {
             .find(|w| w.is(&surface))
             .map(|w| w.offset)
         else {
-            return;
+            return false;
         };
         let origin = (f64::from(-offset.0), f64::from(-offset.1));
         let utime = u64::try_from(self.start.elapsed().as_micros()).unwrap_or(u64::MAX);
@@ -586,7 +618,7 @@ impl ServerState {
             utime,
         };
         pointer.relative_motion(self, Some((surface, origin.into())), &event);
-        pointer.frame(self);
+        true
     }
 
     /// The constraint that should be active now: that of the window with

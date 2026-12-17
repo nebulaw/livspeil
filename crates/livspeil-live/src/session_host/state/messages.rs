@@ -351,19 +351,12 @@ impl State {
         // A game may have taken or let go of the pointer since.
         self.input.set_grab(app.pointer_grab());
         let relative = self.input.relative(message);
-        for event in self.input.event(message, now) {
-            app.dispatch(event);
-        }
-        // Relative motion with every move for the app under the pointer
-        // (after the move, which gives it the pointer); the Floor drops it
-        // over Live's own parts.
-        if let Some(((dx, dy), unaccelerated)) = relative {
-            self.floor.send(ToFloor::RelativeMotion {
-                dx,
-                dy,
-                unaccelerated: Some(unaccelerated),
-            });
-        }
+        let events = self.input.event(message, now);
+        self.mouse.dispatch(&self.floor, relative, || {
+            for event in events {
+                app.dispatch(event);
+            }
+        });
     }
 
     /// The seat went to another console. A VT switch is a focus loss, not

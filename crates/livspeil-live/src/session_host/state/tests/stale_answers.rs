@@ -33,7 +33,13 @@ impl Seat {
         let (sender, session_end) = SessionSender::detached();
         let mut app = App::new();
         let live = app.new_model(Live::new(livspeil_desk::Rect::new(0.0, 0.0, 800.0, 600.0)));
-        let mut state = State::new(floor, Size::new(100.0, 100.0), SeatOptions::default(), 7);
+        let mut state = State::new(
+            floor,
+            MouseMove::default(),
+            Size::new(100.0, 100.0),
+            SeatOptions::default(),
+            7,
+        );
         state.screen = Some(SessionScreen::without_a_gpu(1, 3));
         Seat {
             state,

@@ -33,6 +33,7 @@ use livspeil_ui_layout::Size;
 use super::presentation_ledger::PresentationLedger;
 use super::settings;
 use super::stats::{InputLatency, VblankStats};
+use crate::nested::MouseMove;
 use crate::nested::server::{FloorSender, PresentationDiscardReason};
 use crate::seat::{SeatOptions, Vrr};
 use crate::session::SessionScreen;
@@ -56,6 +57,8 @@ pub(super) fn refresh_mode(mode: Vrr) -> RefreshMode {
 pub(super) struct State {
     /// The Wayland server, for the apps' relative motion.
     pub(super) floor: FloorSender,
+    /// The move being dispatched, for the window the pointer is over.
+    pub(super) mouse: MouseMove,
     pub(super) scheduler: FrameScheduler,
     pub(super) input: SessionInput,
     pub(super) gpu: Option<SessionGpu>,
@@ -154,6 +157,7 @@ impl State {
     /// yet, drawing at 60 Hz until a screen says its refresh.
     pub(in crate::session_host) fn new(
         floor: FloorSender,
+        mouse: MouseMove,
         viewport: Size,
         seat: SeatOptions,
         session_id: u64,
@@ -162,6 +166,7 @@ impl State {
         presenter.set_refresh_mode(refresh_mode(seat.vrr));
         Self {
             floor,
+            mouse,
             scheduler: FrameScheduler::new(Duration::from_micros(16_667)),
             input: SessionInput::new(viewport),
             gpu: None,

@@ -276,6 +276,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for TestClient {
                 value,
                 ..
             } => state.scrolled += value,
+            wl_pointer::Event::Frame => state.pointer_frames += 1,
             _ => {}
         }
     }

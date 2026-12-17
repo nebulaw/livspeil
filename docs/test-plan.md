@@ -460,6 +460,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N155 | An input method's popup dismissed, its parent having lost the keyboard, while its picture is out | Charged until the frame comes back |
 | N156 | With a menu open and nothing else due (`tests/server.rs`): the window commits a GPU buffer, with and without a frame callback; the menu does, the window idle; a GPU buffer comes while the window's picture is out and a shared-memory buffer waits for it | One frame for each commit, with that buffer and the other part kept; the late picture's return sends nothing |
 | N157 | Live says the pointer's place again before each turn of the wheel, the pointer standing still; then a real move, a leave and the same place again, and a menu opened under the still pointer (A47) | The wheel with no motion; one motion for the move; an enter after the leave; the menu takes the next turn |
+| N158 | A move of the mouse with its relative motion; then one against the screen's edge, which moves no pointer (A47) | One pointer frame each: the place and the relative motion together, then the relative motion alone |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
@@ -583,7 +584,7 @@ screen (`session_host::Output::Headless`: GBM buffers on the render node,
 flips completed by a timer at the mode's refresh, 60 Hz except for T82's
 case at 165, a cursor plane, no input, nothing published outside the
 process; pointer input from a script, as the seat sends it). T70 to T73 play a generated 60 fps video of 300 frames in mpv
-fullscreen; T75 to T77 run an X11 client and T78 a Wayland client that
+fullscreen; T75 to T77 and T83 run an X11 client and T78 a Wayland client that
 is the test binary itself; T79 runs VS Code (or `LIVSPEIL_PROBE_APP`).
 Every app starts on a D-Bus session bus of its own (`dbus-run-session`):
 on the owner's bus Spotify handed its arguments to the owner's running
@@ -600,6 +601,7 @@ keyring. Each skips (said) without a GPU, XWayland, its app or
 | T75 | Five wheel clicks down over a fullscreen X11 window (A47) | Five core presses of button 5 |
 | T76 | The same read through XInput 2 as Chromium, Electron and CEF apps (Spotify) read it (A47): by the difference from the axis' last position, which a change of the pointer's X11 device makes the app forget | The first click gives the position, the other four scroll a click each. Scrolled nothing before A47's fix: a motion to the same place before each click changed the device |
 | T77 | Sixteen eighths of a click (a high-resolution wheel) over an X11 window of 800 by 600, read as T76 (A47) | Two clicks' scroll less the first eighth. Nothing before A47's fix |
+| T83 | Ten clicks, the mouse moving one pixel before each, read as T76 (A47) | Nine clicks' scroll: only the first is lost. Nothing while the place and the relative motion were two pointer frames |
 | T78 | A Wayland window drawn once, then commits of a frame callback alone, each after the last answer (F2 slice 2) | About one answer a refresh: 50 to 62 a second on the 60 Hz screen (59.7 as built), not the hidden windows' one a second |
 | T79 | VS Code fullscreen on X11 with a fresh profile, telemetry and updates off (A48; Electron as Spotify is CEF) | Once the app's buffer is shown as it is, every flip is the app's: no frame of Live's between them |
 | T80 | `seat.toml` (a file of the probe's) saved while feh is fullscreen: `vrr = "off"`, at 6 s `"fullscreen"`, at 10 s a mistake (A39, D100) | Off before the save, on for every vblank after it, and the mistake's notice drawn over feh (Live composes again, so variable refresh ends) |

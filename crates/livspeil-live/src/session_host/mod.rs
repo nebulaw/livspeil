@@ -204,7 +204,13 @@ pub fn run<R: SceneRenderer>(
     sender.send(ToSession::Input(input_settings(&seat)));
     let start = Instant::now();
     app.set_viewport(Size::new(size.0, size.1));
-    let mut st = State::new(nested.sender(), Size::new(size.0, size.1), seat, session_id);
+    let mut st = State::new(
+        nested.sender(),
+        nested.mouse(),
+        Size::new(size.0, size.1),
+        seat,
+        session_id,
+    );
     modes.add("Timing", std::rc::Rc::new(st.timing.clone()));
     st.switches = modes.switches();
     st.timeline = modes.timeline();

@@ -347,6 +347,8 @@ pub struct TestClient {
     pub relative_moves: Vec<(f64, f64, f64, f64)>,
     /// Absolute pointer motion events it was sent (enter excluded).
     pub motions: u32,
+    /// Pointer frames it was sent (each groups the events of one input).
+    pub pointer_frames: u32,
     /// The optional text-input object and its focus lifecycle events. The
     /// object is bound only when the server advertises the opt-in global, so
     /// ordinary fixture clients remain compatible with the default protocol
@@ -604,6 +606,7 @@ impl TestClient {
             constrained: false,
             relative_moves: Vec::new(),
             motions: 0,
+            pointer_frames: 0,
             _text_input_manager: text_input_manager,
             text_input,
             text_input_enters: 0,
