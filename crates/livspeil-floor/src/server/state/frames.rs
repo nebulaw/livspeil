@@ -688,7 +688,9 @@ impl ServerState {
             ))
         });
         let output = self.output.clone();
-        let can_present = time.is_some() && refresh.is_some();
+        // Without both a monotonic vblank time and a refresh interval there
+        // is no presentation claim to make.
+        let timing = time.zip(refresh);
         let shown: Vec<WindowId> = windows.iter().map(|w| w.window).collect();
         for PresentedWindow {
             window,
@@ -720,7 +722,7 @@ impl ServerState {
                     }
                 }
             }
-            if !can_present {
+            let Some((time, refresh)) = timing else {
                 for callback in latest {
                     callback.discarded();
                 }
@@ -730,9 +732,7 @@ impl ServerState {
                     "floor: discarded presentation feedback without monotonic vblank timing"
                 );
                 continue;
-            }
-            let time = time.expect("checked above");
-            let refresh = refresh.expect("checked above");
+            };
             let flags = if zero_copy {
                 smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind::Vsync
                     | smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind::ZeroCopy
