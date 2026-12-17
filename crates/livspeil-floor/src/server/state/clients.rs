@@ -75,6 +75,7 @@ impl ServerState {
             popup_grab: None,
             last_pointer_press: None,
             pointer_position: (0, 0),
+            pointer_place: None,
             dnd_source: None,
             scratch: Vec::new(),
             shm: Budget::new(MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT),

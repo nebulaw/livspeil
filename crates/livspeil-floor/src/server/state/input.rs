@@ -5,6 +5,19 @@
 
 use super::*;
 
+/// What the seat last took as the pointer's place (see
+/// [`ServerState::pointer_motion`]).
+#[derive(Debug, PartialEq)]
+pub(super) struct PointerPlace {
+    /// The surface under the pointer, and its origin in the window.
+    target: (WlSurface, (i32, i32)),
+    /// Where the pointer is in the window.
+    at: (f64, f64),
+    /// The surface that had the pointer after it: not the target under a
+    /// grab, and none once the pointer left.
+    focus: Option<WlSurface>,
+}
+
 impl ServerState {
     /// Remove the pointer's current surface focus without changing Live's
     /// logical pointer position. This is the protocol-side half of a VT
@@ -442,6 +455,13 @@ impl ServerState {
         }
     }
 
+    /// The pointer is at (`x`, `y`) in `window`. Live says so with every
+    /// move, click and turn of the wheel, as what is under a still pointer
+    /// may have changed; the client hears it only if the place did. A
+    /// motion to the same place is not harmless: XWayland gives motion and
+    /// the wheel to two X11 devices, and an app that reads the wheel as
+    /// positions (Chromium) starts over at each change of device, so a
+    /// motion before each click loses them all (A47).
     pub(super) fn pointer_motion(&mut self, window: WindowId, x: f64, y: f64) {
         if self.paused {
             return;
@@ -464,6 +484,14 @@ impl ServerState {
         // location. The event is in the visible client rectangle; the
         // returned origin is translated from root-surface protocol geometry
         // into that same visible coordinate space.
+        let place = PointerPlace {
+            target: (surface.clone(), popup_offset),
+            at: (x, y),
+            focus: pointer.current_focus(),
+        };
+        if self.pointer_place.as_ref() == Some(&place) {
+            return;
+        }
         let origin = (f64::from(popup_offset.0), f64::from(popup_offset.1));
         let event = MotionEvent {
             location: (x, y).into(),
@@ -472,6 +500,10 @@ impl ServerState {
         };
         pointer.motion(self, Some((surface, origin.into())), &event);
         pointer.frame(self);
+        self.pointer_place = Some(PointerPlace {
+            focus: pointer.current_focus(),
+            ..place
+        });
         self.update_constraint();
     }
 

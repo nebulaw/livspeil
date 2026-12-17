@@ -459,6 +459,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N154 | A toplevel's role destroyed while a buffer waits for the picture that is out | The client has the buffer back |
 | N155 | An input method's popup dismissed, its parent having lost the keyboard, while its picture is out | Charged until the frame comes back |
 | N156 | With a menu open and nothing else due (`tests/server.rs`): the window commits a GPU buffer, with and without a frame callback; the menu does, the window idle; a GPU buffer comes while the window's picture is out and a shared-memory buffer waits for it | One frame for each commit, with that buffer and the other part kept; the late picture's return sends nothing |
+| N157 | Live says the pointer's place again before each turn of the wheel, the pointer standing still; then a real move, a leave and the same place again, and a menu opened under the still pointer (A47) | The wheel with no motion; one motion for the move; an enter after the leave; the menu takes the next turn |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
@@ -597,8 +598,8 @@ keyring. Each skips (said) without a GPU, XWayland, its app or
 | T72 | The same with Vulkan on Wayland | As T70. Before A44's fix mpv ended with a protocol error at its start |
 | T73 | T71's video once mpv's buffer is shown as it is (A38, F2.4) | Live composes no frame of its own between mpv's first and last buffer shown directly |
 | T75 | Five wheel clicks down over a fullscreen X11 window (A47) | Five core presses of button 5 |
-| T76 | The same read through XInput 2, as Chromium and Electron apps read it (A47) | Five motions of the scroll valuator, one per click |
-| T77 | Sixteen eighths of a click (a high-resolution wheel) over an X11 window of 800 by 600 (A47) | The scroll valuator moves an eighth each time; two clicks' presses |
+| T76 | The same read through XInput 2 as Chromium, Electron and CEF apps (Spotify) read it (A47): by the difference from the axis' last position, which a change of the pointer's X11 device makes the app forget | The first click gives the position, the other four scroll a click each. Scrolled nothing before A47's fix: a motion to the same place before each click changed the device |
+| T77 | Sixteen eighths of a click (a high-resolution wheel) over an X11 window of 800 by 600, read as T76 (A47) | Two clicks' scroll less the first eighth. Nothing before A47's fix |
 | T78 | A Wayland window drawn once, then commits of a frame callback alone, each after the last answer (F2 slice 2) | About one answer a refresh: 50 to 62 a second on the 60 Hz screen (59.7 as built), not the hidden windows' one a second |
 | T79 | VS Code fullscreen on X11 with a fresh profile, telemetry and updates off (A48; Electron as Spotify is CEF) | Once the app's buffer is shown as it is, every flip is the app's: no frame of Live's between them |
 | T80 | `seat.toml` (a file of the probe's) saved while feh is fullscreen: `vrr = "off"`, at 6 s `"fullscreen"`, at 10 s a mistake (A39, D100) | Off before the save, on for every vblank after it, and the mistake's notice drawn over feh (Live composes again, so variable refresh ends) |

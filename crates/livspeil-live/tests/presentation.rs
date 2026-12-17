@@ -558,6 +558,8 @@ fn t81_by_default_a_fullscreen_app_that_is_no_game_is_composed() {
 /// T75's X11 client, run by T75 as the session's app (it does nothing
 /// when run by itself): a fullscreen window on the Floor's XWayland that
 /// appends `4` or `5` to `LIVSPEIL_PROBE_OUT` for each core wheel press.
+/// With `LIVSPEIL_PROBE_XI2` it reads the wheel as Chromium does instead:
+/// see [`ScrollReader`].
 #[test]
 #[ignore = "T75's X11 client: run by T75"]
 fn t75_x11_wheel_client() {
@@ -622,7 +624,12 @@ fn t75_x11_wheel_client() {
             window,
             &[xinput::EventMask {
                 deviceid: xinput::Device::ALL_MASTER.into(),
-                mask: vec![xinput::XIEventMask::MOTION | xinput::XIEventMask::BUTTON_PRESS],
+                mask: vec![
+                    xinput::XIEventMask::MOTION
+                        | xinput::XIEventMask::BUTTON_PRESS
+                        | xinput::XIEventMask::ENTER
+                        | xinput::XIEventMask::DEVICE_CHANGED,
+                ],
             }],
         )
         .expect("XI2 events");
@@ -634,6 +641,7 @@ fn t75_x11_wheel_client() {
         .append(true)
         .open(out)
         .expect("the probe's file");
+    let mut scroll = ScrollReader::default();
     loop {
         match conn.wait_for_event() {
             Ok(Event::ButtonPress(press)) => {
@@ -645,31 +653,46 @@ fn t75_x11_wheel_client() {
                     != 0;
                 let _ = writeln!(file, "xi2-button {} emulated={emulated}", press.detail);
             }
+            Ok(Event::XinputEnter(_) | Event::XinputDeviceChanged(_)) => scroll.forget(),
             Ok(Event::XinputMotion(motion)) => {
-                // Valuators past x and y (0 and 1) are the scroll axes.
-                let set: Vec<u32> = (0..32 * motion.valuator_mask.len() as u32)
-                    .filter(|bit| {
-                        motion.valuator_mask[(bit / 32) as usize] & (1 << (bit % 32)) != 0
-                    })
-                    .collect();
-                let scroll: Vec<String> = set
-                    .iter()
-                    .zip(&motion.axisvalues)
-                    .filter(|(bit, _)| **bit >= 2)
-                    .map(|(bit, v)| {
-                        format!(
-                            "{bit}:{}",
-                            f64::from(v.integral) + f64::from(v.frac) / 4_294_967_296.0
-                        )
-                    })
-                    .collect();
-                if !scroll.is_empty() {
-                    let _ = writeln!(file, "xi2-scroll {}", scroll.join(" "));
+                for (axis, moved) in scroll.read(&motion) {
+                    let _ = writeln!(file, "xi2-scroll {axis}:{moved}");
                 }
             }
             Ok(_) => {}
             Err(_) => return,
         }
+    }
+}
+
+/// The wheel as Chromium (so Electron, CEF and Spotify) reads it: XInput 2
+/// gives a scroll axis' position, not its steps, so the app keeps the last
+/// position and scrolls by the difference. It forgets the position when the
+/// pointer enters a window and when the pointer's X11 device changes; the
+/// next event then only tells it where the axis is, and scrolls nothing.
+#[derive(Default)]
+struct ScrollReader {
+    last: std::collections::HashMap<u32, f64>,
+}
+
+impl ScrollReader {
+    fn forget(&mut self) {
+        self.last.clear();
+    }
+
+    /// The scroll axes `motion` moved since the last event, and how far.
+    fn read(&mut self, motion: &x11rb::protocol::xinput::MotionEvent) -> Vec<(u32, f64)> {
+        let set = (0..32 * motion.valuator_mask.len() as u32)
+            .filter(|bit| motion.valuator_mask[(bit / 32) as usize] & (1 << (bit % 32)) != 0);
+        set.zip(&motion.axisvalues)
+            // Valuators past x and y (0 and 1) are the scroll axes.
+            .filter(|(axis, _)| *axis >= 2)
+            .filter_map(|(axis, v)| {
+                let now = f64::from(v.integral) + f64::from(v.frac) / 4_294_967_296.0;
+                let last = self.last.insert(axis, now)?;
+                Some((axis, now - last))
+            })
+            .collect()
     }
 }
 
@@ -996,24 +1019,39 @@ fn xi2_wheel(fullscreen: bool, clicks: u64, v120: i32) -> Option<Vec<String>> {
     Some(lines)
 }
 
-/// T76 (A47): the same as T75 through XInput 2, as Chromium and Electron
-/// apps (Spotify) read the wheel: each click moves a scroll valuator.
+/// How far `lines` of the XI2 client say the wheel scrolled, in clicks.
+fn scrolled(lines: &[String]) -> f64 {
+    lines
+        .iter()
+        .filter_map(|l| l.strip_prefix("xi2-scroll "))
+        .filter_map(|l| l.split_once(':')?.1.parse::<f64>().ok())
+        .sum()
+}
+
+/// T76 (A47): the same as T75 through XInput 2, read as Chromium, Electron
+/// and CEF apps (Spotify) read it. The pointer stands still, so the first
+/// click tells the app where the wheel is and each one after it scrolls.
 #[test]
 #[ignore = "a probe: needs a GPU and XWayland"]
 fn t76_the_wheel_reaches_an_xi2_app() {
     if let Some(lines) = xi2_wheel(true, 5, 120) {
-        let scrolls = lines.iter().filter(|l| l.starts_with("xi2-scroll")).count();
-        assert_eq!(scrolls, 5, "five clicks down, events {lines:?}");
+        assert!(
+            scrolled(&lines) >= 4.0,
+            "five clicks down, events {lines:?}"
+        );
     }
 }
 
 /// T77 (A47): a high-resolution wheel (eighths of a click) over an X11
-/// window that is not fullscreen: sixteen eighths scroll two clicks.
+/// window that is not fullscreen: sixteen eighths scroll two clicks, less
+/// the first eighth (as T76's first click).
 #[test]
 #[ignore = "a probe: needs a GPU and XWayland"]
 fn t77_a_high_resolution_wheel_reaches_an_xi2_window() {
     if let Some(lines) = xi2_wheel(false, 16, 15) {
-        let scrolls = lines.iter().filter(|l| l.starts_with("xi2-scroll")).count();
-        assert!(scrolls >= 2, "two clicks in eighths, events {lines:?}");
+        assert!(
+            scrolled(&lines) >= 15.0 / 8.0,
+            "two clicks in eighths, events {lines:?}"
+        );
     }
 }

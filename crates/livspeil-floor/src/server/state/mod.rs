@@ -793,6 +793,9 @@ pub(crate) struct ServerState {
     /// is kept independently from Smithay's client-local pointer location so
     /// a detached drag icon can follow the pointer over empty desktop space.
     pointer_position: (i32, i32),
+    /// The last place the seat took for the pointer, so that a still
+    /// pointer sends no motion.
+    pointer_place: Option<input::PointerPlace>,
     /// The source of the active client drag, when it supplied one. Its
     /// liveness is checked at the event-loop boundary because Smithay's
     /// generic DnD callback does not expose source-destruction cancellation.

@@ -4729,6 +4729,70 @@ fn n12_the_pointer_reaches_the_window_under_it() {
     fx.until(|c| !c.pointer_focus);
 }
 
+/// N157 (A47): Live says where the pointer is with every click and turn of
+/// the wheel. A client hears a motion only when the pointer moved on its
+/// surface or what is under it changed: an app on XWayland (Chromium, so
+/// Spotify) starts its scrolling over at each motion, and lost every click
+/// of the wheel.
+#[test]
+fn n157_a_pointer_that_did_not_move_sends_no_motion() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(TestClient::has_seat);
+    let at = |x, y| ToFloor::PointerMotion { window, x, y };
+    let wheel = || ToFloor::PointerAxis {
+        x: 0.0,
+        y: 15.0,
+        steps: Some((0, 120)),
+    };
+    fx.server.send(at(35.0, 25.0));
+    fx.until(|c| c.pointer_focus);
+    let entered = fx.client.motions;
+    for _ in 0..3 {
+        fx.server.send(at(35.0, 25.0));
+        fx.server.send(wheel());
+    }
+    fx.until(|c| c.scrolled >= 45.0);
+    assert_eq!(fx.client.motions, entered, "the pointer stood still");
+
+    // A real move is still heard, before the wheel that follows it.
+    fx.server.send(at(36.0, 25.0));
+    fx.server.send(wheel());
+    fx.until(|c| c.scrolled >= 60.0);
+    assert_eq!(fx.client.motions, entered + 1);
+    assert_eq!(fx.client.pointer_at, (36.0, 25.0));
+
+    // After a leave, the same place is an enter again.
+    fx.server.send(ToFloor::PointerLeave);
+    fx.until(|c| !c.pointer_focus);
+    fx.server.send(at(36.0, 25.0));
+    fx.until(|c| c.pointer_focus);
+
+    // A menu that opened under the still pointer takes the next turn.
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: true,
+    });
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: false,
+    });
+    fx.until(|c| c.buttons == [(0x110, true), (0x110, false)]);
+    let qh = fx.queue.handle();
+    let serial = fx.client.pointer_serial;
+    let popup = fx
+        .client
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), serial)
+        .expect("xdg popup");
+    fx.until(|c| c.popup_configured);
+    fx.step();
+    fx.server.send(at(36.0, 25.0));
+    fx.server.send(wheel());
+    fx.until(|c| c.scrolled >= 75.0);
+    assert_eq!(fx.client.pointer_surface, Some(popup.id()));
+    assert_eq!(fx.client.pointer_at, (6.0, 5.0));
+}
+
 #[test]
 fn n13_the_server_stops_when_dropped() {
     let (server, rx) = server();
