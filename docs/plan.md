@@ -441,8 +441,9 @@ Done: A39 (D100) and A48 (D105, December 14); the desktop architecture is
 approved (D97, D104); A43, A45 and A49 are merged; stage 1's scene (S2) is
 built headless, and stage 2 (presenter, content ledger, frame trace,
 content-only presentation, the bounded output boundary) is built and
-integrated in the session host. None of stage 2, A43, A45 or A49 has been
-on the seat, and a cold review of December 17 found what is below.
+integrated in the session host. The first seat run of December 17 ended in
+A61 and A63; the fixes, and the rest of the seat checks, have not been on
+the seat. A cold review of December 17 found what is below.
 
 **Current goal (owner, 2026-12-17): finish the cleaning, fixes and refactors
 of the cold review (board A52 to A61), then go on with this Order.** Each
@@ -453,9 +454,11 @@ fonts); (2) A54 and A55 (the output boundary, ledger and trace), A63 (a
 console switch ended the session: DRM permission errors that come from
 losing the seat are a pause, not a failure; F7.1), then A58's `interrupt`
 (S3); (3) A56 and A60 (presentation feedback, stale screen);
-(4) A57 (splitting the session host, pure moves); (5) windows and
-workspaces on the scene (S5, S6), which retires Live's spring adapter. The
-seat checks run again after waves 1 and 3.
+(4) A57 (splitting the session host, pure moves), then the seat checks on a
+release from `main`; (5) A64 (one record of a frame's life, the host's state
+split by owner, typed errors): refactor before feature; (6) Desk to scene
+changes, then windows and workspaces on the scene (S4, S5, S6), which
+retires Live's spring adapter. Waves 1 to 3 are merged (December 17).
 
 Now, in this order (2026-12-17):
 1. The seat checks of F2 (board, "Seat checks waiting"): the presenter
@@ -467,8 +470,9 @@ Now, in this order (2026-12-17):
    output boundary, ledger and trace, presentation feedback) before the
    output thread moves or `wp_presentation` is advertised; A57 (splitting
    the session host) with F7.5.
-3. A58: `interrupt` (D106) and the windows and workspaces on the scene
-   (S3, S5, S6), which also retire Live's spring adapter.
+3. A64 (the host's ownership), then the rest of A58: Desk, windows and
+   workspaces on the scene (S4, S5, S6), which also retire Live's spring
+   adapter. `interrupt` (S3, D106) is built in the theme and the scene.
 4. Then the output thread (stage 3: F2.6, F5.1), transactions (stage 4:
    F6.3) and the core and shell as processes (stage 5: F7.5).
 In parallel, only where they do not need the scene: A47, A44, A46, A59, A60
