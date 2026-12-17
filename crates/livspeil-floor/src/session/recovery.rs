@@ -12,6 +12,8 @@
 //! - A frame of the screen's own refused: it goes back, Live draws again, and
 //!   that frame is tried after a pause, a bounded number of times
 //!   ([`Refusals`]). Only then does the session end.
+//! - Refused with the pointer on the cursor plane, the plane may be the
+//!   reason: it is put aside for a while ([`CursorPlane`]).
 //!
 //! Each of these is one deadline of [`Recovery::timeout`] and
 //! [`Recovery::due`]; the time limit of a flip whose vblank never comes
@@ -19,6 +21,7 @@
 
 use std::time::{Duration, Instant};
 
+use super::cursor_plane::CursorPlane;
 use super::driver::Refusal;
 use super::refusals::{After, Refusals, TRIES};
 use super::seat_epoch::SeatEpoch;
@@ -31,8 +34,12 @@ pub(super) enum Reaction {
     /// The seat is going: the frames go back, and commits still queued
     /// cannot succeed.
     SeatLost(Vec<Step>),
-    /// Go on with these steps.
-    GoOn(Vec<Step>),
+    /// Go on with these steps, without the cursor plane when `cursor_aside`:
+    /// Live must be told before them.
+    GoOn {
+        steps: Vec<Step>,
+        cursor_aside: bool,
+    },
     /// Do these steps, then end the screen for this reason.
     GiveUp(Vec<Step>, String),
 }
@@ -43,6 +50,8 @@ pub(super) enum Due {
     Nothing,
     /// The pause after a refusal is over.
     TryAgain,
+    /// The cursor plane may be used again.
+    CursorRestored,
     /// The screen cannot go on, for this reason.
     GiveUp(String),
 }
@@ -53,6 +62,7 @@ pub(super) struct Recovery {
     pub(super) seat: SeatEpoch,
     seat_loss: SeatLoss,
     refusals: Refusals,
+    pub(super) cursor: CursorPlane,
 }
 
 impl Recovery {
@@ -66,10 +76,12 @@ impl Recovery {
         }
     }
 
-    /// The driver refused `commit`.
+    /// The driver refused `commit`, which had the pointer on the cursor plane
+    /// when `with_cursor`.
     pub(super) fn refused(
         &mut self,
         commit: &Step,
+        with_cursor: bool,
         refusal: &Refusal,
         flips: &mut Flips,
         now: Instant,
@@ -80,29 +92,39 @@ impl Recovery {
         match commit {
             Step::Flip {
                 buffer, modeset, ..
-            } => match self.refusals.refused(now) {
-                After::Pause { modeset: set } => {
-                    flips.hold();
-                    Reaction::GoOn(flips.failed(*buffer, *modeset || set))
+            } => {
+                flips.hold();
+                match self.refusals.refused(now) {
+                    After::Pause { modeset: set } => Reaction::GoOn {
+                        steps: flips.failed(*buffer, *modeset || set),
+                        cursor_aside: with_cursor && self.cursor.refused(now),
+                    },
+                    After::GiveUp => {
+                        let how = if *modeset {
+                            "with the mode"
+                        } else {
+                            "as a page flip"
+                        };
+                        Reaction::GiveUp(
+                            flips.failed(*buffer, *modeset),
+                            format!(
+                                "the screen refused {TRIES} frames in a row, the last one {how}: {}",
+                                refusal.why
+                            ),
+                        )
+                    }
                 }
-                After::GiveUp => {
-                    flips.hold();
-                    Reaction::GiveUp(
-                        flips.failed(*buffer, *modeset),
-                        format!(
-                            "the screen refused {TRIES} frames in a row, the last one {}: {}",
-                            if *modeset {
-                                "with the mode"
-                            } else {
-                                "as a page flip"
-                            },
-                            refusal.why
-                        ),
-                    )
-                }
+            }
+            Step::FlipClient { id, modeset } => Reaction::GoOn {
+                steps: flips.failed_client(*id, *modeset),
+                cursor_aside: false,
             },
-            Step::FlipClient { id, modeset } => Reaction::GoOn(flips.failed_client(*id, *modeset)),
-            _ => Reaction::GoOn(flips.state_failed()),
+            // The state alone is the cursor plane's: the pointer's place, or
+            // the plane going off.
+            _ => Reaction::GoOn {
+                steps: flips.state_failed(),
+                cursor_aside: self.cursor.refused(now),
+            },
         }
     }
 
@@ -139,11 +161,15 @@ impl Recovery {
     /// How long the event loop may sleep before [`Self::due`] must be asked
     /// again; `None` while there is nothing to wait for.
     pub(super) fn timeout(&self, now: Instant) -> Option<Duration> {
-        [self.seat_loss.ends_at(), self.refusals.again_at()]
-            .into_iter()
-            .flatten()
-            .min()
-            .map(|at| at.saturating_duration_since(now))
+        [
+            self.seat_loss.ends_at(),
+            self.refusals.again_at(),
+            self.cursor.again_at(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|at| at.saturating_duration_since(now))
     }
 
     /// What `now` brings.
@@ -153,6 +179,9 @@ impl Recovery {
         }
         if self.refusals.pause_over(now) {
             return Due::TryAgain;
+        }
+        if self.cursor.pause_over(now, seat_active) {
+            return Due::CursorRestored;
         }
         Due::Nothing
     }
@@ -198,7 +227,13 @@ mod tests {
         assert_eq!(recovery.timeout(now), None);
         let mut flips = Flips::new(3);
         let steps = flips.present(0).expect("live");
-        recovery.refused(&steps[0], &refusal(ErrorClass::Other), &mut flips, now);
+        recovery.refused(
+            &steps[0],
+            false,
+            &refusal(ErrorClass::Other),
+            &mut flips,
+            now,
+        );
         let pause = recovery.timeout(now).expect("a pause runs");
         assert_eq!(recovery.due(now + pause, true), Due::TryAgain);
         assert_eq!(recovery.timeout(now + pause), None, "nothing spins");

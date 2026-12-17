@@ -39,7 +39,7 @@ use crate::seat::{SeatOptions, Vrr};
 use crate::session::SessionScreen;
 use crate::session_gpu::SessionGpu;
 use crate::session_input::SessionInput;
-use livspeil_floor::session::ToSession;
+use livspeil_floor::session::{PointerIn, ToSession};
 
 /// How many frames of damage are kept: more than buffers, so a buffer
 /// left out for a frame or two is still drawn in part.
@@ -50,6 +50,15 @@ pub(super) fn refresh_mode(mode: Vrr) -> RefreshMode {
         Vrr::Off => RefreshMode::Off,
         Vrr::Fullscreen => RefreshMode::Fullscreen,
         Vrr::Auto => RefreshMode::Auto,
+    }
+}
+
+/// Who shows the pointer with a frame drawn now: the cursor plane while the
+/// host puts it there (`cursor`, [`State::cursor`]), else the frame.
+pub(super) fn pointer_in(cursor: Option<Option<(i32, i32)>>) -> PointerIn {
+    match cursor {
+        Some(_) => PointerIn::Plane,
+        None => PointerIn::Frame,
     }
 }
 
@@ -207,12 +216,6 @@ impl State {
     /// next `move_cursor` call send the current logical pointer position.
     fn cursor_state_after_resume(hardware_pointer: bool) -> Option<Option<(i32, i32)>> {
         hardware_pointer.then_some(None)
-    }
-
-    /// A retired cursor plane is no longer part of the host protocol. The
-    /// pointer view must become visible before the next primary-frame draw.
-    fn cursor_state_after_disable() -> Option<Option<(i32, i32)>> {
-        None
     }
 
     /// Tell the Floor where the pointer is, when the cursor plane shows

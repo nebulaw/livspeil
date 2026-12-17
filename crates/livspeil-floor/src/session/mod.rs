@@ -89,6 +89,8 @@
 #[cfg(feature = "session")]
 mod backend;
 #[cfg(feature = "session")]
+mod cursor_plane;
+#[cfg(feature = "session")]
 mod driver;
 #[cfg(feature = "session")]
 mod headless;
@@ -123,7 +125,7 @@ pub use input::{
 };
 pub use probe::{Connector, Gpu, ModeInfo, Plane, PlaneKind, ProbeError, gpus, probe};
 #[cfg(feature = "session")]
-pub use virtual_screen::{CommitKind, Ended, Fault, VirtualScreen};
+pub use virtual_screen::{CommitKind, Ended, Fault, PointerSeen, VirtualScreen};
 
 pub use crate::server::{DmabufPlane, Mods};
 
@@ -175,9 +177,18 @@ pub enum FromSession {
     Paused,
     /// The session is active again: present a frame (it sets the mode).
     Resumed,
-    /// The DRM cursor plane stopped accepting commits and has been retired;
-    /// Live must render the pointer in its primary frames from now on.
+    /// The cursor plane is put aside, as a commit with it was refused: Live
+    /// draws the pointer into its frames ([`PointerIn::Frame`]) until
+    /// [`FromSession::CursorRestored`]. The plane keeps showing the pointer
+    /// where it was until the first such frame is on the screen; a frame that
+    /// leaves the pointer to the plane goes back unshown.
     CursorDisabled,
+    /// The cursor plane may be used again: Live sends the pointer's picture
+    /// and place and draws a frame without it.
+    CursorRestored {
+        /// The plane's size, as in [`Screen::cursor`].
+        size: (u32, u32),
+    },
     /// A key of the seat's keyboard (never Ctrl+Alt+F1 to F12, which
     /// switch consoles). Live repeats held keys itself.
     Key(KeyInput),
@@ -228,6 +239,18 @@ pub struct DamageRect {
     pub height: u32,
 }
 
+/// Who shows the pointer while a frame is on the screen. The Floor turns the
+/// cursor plane on or off in the commit that shows the frame, so the pointer
+/// is seen once whatever the plane did before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointerIn {
+    /// The cursor plane, where Live puts it ([`ToSession::CursorAt`]).
+    #[default]
+    Plane,
+    /// The frame: Live drew the pointer, or there is none to see.
+    Frame,
+}
+
 /// Maximum number of damage rectangles accepted for one presentation.
 /// More rectangles are cheaper and safer as a full-frame update.
 pub const MAX_DAMAGE_RECTS: usize = 64;
@@ -265,6 +288,8 @@ pub enum ToSession {
         buffer: usize,
         /// Damage in physical pixels. `None` means the whole buffer.
         damage: Option<Vec<DamageRect>>,
+        /// Who shows the pointer while this frame is on the screen.
+        pointer: PointerIn,
     },
     /// Show client buffer `id` as it is, the whole screen, in place of
     /// a frame of Live's (direct scanout): presented as
@@ -592,7 +617,8 @@ pub enum Frame {
 /// change behind either.
 #[derive(Clone, Debug)]
 pub struct Flips {
-    count: usize,
+    /// Who shows the pointer, as each buffer was presented last.
+    pointers: Vec<PointerIn>,
     ready: Option<PendingFrame>,
     flipping: Option<PendingFrame>,
     shown: Option<Frame>,
@@ -651,7 +677,7 @@ impl Flips {
     #[must_use]
     pub fn new(count: usize) -> Flips {
         Flips {
-            count,
+            pointers: vec![PointerIn::Plane; count],
             ready: None,
             flipping: None,
             shown: None,
@@ -666,7 +692,7 @@ impl Flips {
     /// Where `buffer` is.
     #[must_use]
     pub fn held(&self, buffer: usize) -> Option<Held> {
-        if buffer >= self.count {
+        if buffer >= self.pointers.len() {
             return None;
         }
         let b = Frame::Buffer(buffer);
@@ -689,6 +715,24 @@ impl Flips {
         self.ready.as_ref().is_some_and(|f| f.frame == c)
             || self.flipping.as_ref().is_some_and(|f| f.frame == c)
             || self.shown == Some(c)
+    }
+
+    /// Who shows the pointer once `commit` is on the screen: with the frame
+    /// it shows, or the one that stays when it changes the state alone. An
+    /// app's own buffer never has Live's pointer in it.
+    #[must_use]
+    pub fn pointer_with(&self, commit: &Step) -> PointerIn {
+        let buffer = match commit {
+            Step::Flip { buffer, .. } => Some(*buffer),
+            Step::State => match self.shown {
+                Some(Frame::Buffer(buffer)) => Some(buffer),
+                _ => None,
+            },
+            _ => None,
+        };
+        buffer
+            .and_then(|buffer| self.pointers.get(buffer).copied())
+            .unwrap_or_default()
     }
 
     /// Whether the session is active (not paused).
@@ -798,18 +842,23 @@ impl Flips {
     /// When Live does not hold `buffer` (it is not one, or Live presented
     /// it already): nothing changes.
     pub fn present(&mut self, buffer: usize) -> Result<Vec<Step>, NotLive> {
-        self.present_with_damage(buffer, None)
+        self.present_with_damage(buffer, None, PointerIn::Plane)
     }
 
     /// Live presents `buffer` with the physical rectangles changed since its
-    /// previous contents. `None` means the whole buffer changed.
+    /// previous contents. `None` means the whole buffer changed. `pointer`
+    /// says who shows the pointer with it.
     pub fn present_with_damage(
         &mut self,
         buffer: usize,
         damage: Option<Vec<DamageRect>>,
+        pointer: PointerIn,
     ) -> Result<Vec<Step>, NotLive> {
         if self.held(buffer) != Some(Held::Live) {
             return Err(NotLive(buffer));
+        }
+        if let Some(slot) = self.pointers.get_mut(buffer) {
+            *slot = pointer;
         }
         Ok(self.present_frame(Frame::Buffer(buffer), sanitize_damage(damage)))
     }
@@ -1166,16 +1215,19 @@ mod tests {
             height: 40,
         }];
         assert_eq!(
-            f.present_with_damage(0, Some(first.clone())),
+            f.present_with_damage(0, Some(first.clone()), PointerIn::Plane),
             Ok(vec![Step::Flip {
                 buffer: 0,
                 modeset: true,
                 damage: None,
             }])
         );
-        assert_eq!(f.present_with_damage(1, Some(first.clone())), Ok(vec![]));
         assert_eq!(
-            f.present_with_damage(2, Some(newest.clone())),
+            f.present_with_damage(1, Some(first.clone()), PointerIn::Plane),
+            Ok(vec![])
+        );
+        assert_eq!(
+            f.present_with_damage(2, Some(newest.clone()), PointerIn::Plane),
             Ok(vec![Step::Free(1)])
         );
         assert_eq!(
@@ -1203,6 +1255,7 @@ mod tests {
                     width: 1,
                     height: 1,
                 }]),
+                PointerIn::Plane,
             ),
             Ok(vec![Step::Flip {
                 buffer: 0,
@@ -1221,7 +1274,7 @@ mod tests {
             MAX_DAMAGE_RECTS + 1
         ];
         assert_eq!(
-            f.present_with_damage(1, Some(too_many)),
+            f.present_with_damage(1, Some(too_many), PointerIn::Plane),
             Ok(vec![Step::Flip {
                 buffer: 1,
                 modeset: false,

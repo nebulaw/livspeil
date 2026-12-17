@@ -22,11 +22,26 @@ impl Rig {
     }
 
     fn present(&mut self, buffer: usize) {
+        self.present_with(buffer, PointerIn::Plane);
+    }
+
+    fn present_with(&mut self, buffer: usize, pointer: PointerIn) {
         self.screen.message(ToSession::Present {
             screen: 1,
             buffer,
             damage: None,
+            pointer,
         });
+    }
+
+    /// Live puts the pointer on the cursor plane, at `x`.
+    fn point(&mut self, x: i32) {
+        self.screen.message(ToSession::CursorImage {
+            pixels: Vec::new(),
+            size: CURSOR_PLANE,
+            hotspot: (0, 0),
+        });
+        self.screen.message(ToSession::CursorAt(Some((x, 0))));
     }
 
     fn scanout(&mut self, id: u64) {
@@ -64,6 +79,7 @@ impl Rig {
                 FromSession::Paused => "paused".into(),
                 FromSession::Resumed => "resumed".into(),
                 FromSession::CursorDisabled => "cursor aside".into(),
+                FromSession::CursorRestored { .. } => "cursor back".into(),
                 other => format!("{other:?}"),
             })
             .collect()
@@ -72,12 +88,21 @@ impl Rig {
 
 const SECOND: Duration = Duration::from_secs(1);
 
+const ON_PLANE: PointerSeen = PointerSeen {
+    plane: true,
+    frame: false,
+};
+const IN_FRAME: PointerSeen = PointerSeen {
+    plane: false,
+    frame: true,
+};
+
 #[test]
 fn a_refused_modeset_then_a_good_one_goes_on() {
     let mut rig = Rig::new();
     rig.refuse(CommitKind::Composed, 1);
     rig.present(0);
-    assert_eq!(rig.said(), ["cursor aside", "free 0"]);
+    assert_eq!(rig.said(), ["free 0"]);
     rig.present(0);
     rig.screen.pass(SECOND / 10);
     rig.screen.vblank();
@@ -158,7 +183,7 @@ fn the_newest_frame_waits_out_the_pause_after_a_refusal() {
     rig.present(1);
     rig.present(2);
     assert_eq!(rig.screen.tries(), 1, "none is tried at once");
-    assert_eq!(rig.said(), ["cursor aside", "free 0", "free 1"]);
+    assert_eq!(rig.said(), ["free 0", "free 1"]);
     rig.screen.pass(SECOND / 10);
     rig.screen.vblank();
     assert_eq!(rig.said(), ["shown 2"]);
@@ -284,4 +309,110 @@ fn a_moving_pointer_does_not_keep_alive_a_screen_that_shows_no_frame() {
         rig.screen.pass(SECOND / 60);
     }
     assert!(rig.screen.stopped());
+}
+
+/// A frame on the screen with the pointer on the plane.
+fn with_a_pointer() -> Rig {
+    let mut rig = Rig::new();
+    rig.point(1);
+    rig.present(0);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["shown 0"]);
+    assert_eq!(rig.screen.pointer(), ON_PLANE);
+    rig
+}
+
+#[test]
+fn a_refused_plane_gives_way_to_a_drawn_pointer_in_one_commit_and_comes_back() {
+    let mut rig = with_a_pointer();
+    rig.refuse(CommitKind::WithCursor, 1);
+    rig.point(2);
+    assert_eq!(rig.said(), ["cursor aside"]);
+    rig.screen.vblank();
+    assert_eq!(rig.screen.pointer(), ON_PLANE, "where it was, not gone");
+
+    // A frame drawn before Live heard of it has no pointer: it goes back.
+    rig.present(1);
+    assert_eq!(rig.said(), ["free 1"]);
+    rig.scanout(9);
+    assert_eq!(rig.said(), ["free app 9"]);
+    rig.screen.vblank();
+    assert_eq!(rig.screen.pointer(), ON_PLANE);
+
+    rig.present_with(1, PointerIn::Frame);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["free 0", "shown 1"]);
+    assert_eq!(rig.screen.pointer(), IN_FRAME, "one took the other's place");
+
+    rig.screen.pass(SECOND * 2);
+    assert_eq!(rig.said(), ["cursor back"]);
+    rig.point(3);
+    for _ in 0..2 {
+        rig.screen.vblank();
+        assert_eq!(rig.screen.pointer(), IN_FRAME, "the frame still has it");
+    }
+    rig.present(0);
+    rig.screen.vblank();
+    assert_eq!(rig.screen.pointer(), ON_PLANE);
+}
+
+#[test]
+fn a_frame_refused_with_the_pointer_is_tried_without_the_plane() {
+    let mut rig = with_a_pointer();
+    rig.refuse(CommitKind::WithCursor, u32::MAX);
+    rig.present(1);
+    assert_eq!(rig.said(), ["cursor aside", "free 1"]);
+    rig.present_with(1, PointerIn::Frame);
+    rig.screen.pass(SECOND / 10);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["free 0", "shown 1"]);
+
+    // It never works again: each try costs one refused commit, ever rarer.
+    let mut tries = 0;
+    for _ in 0..3600 {
+        rig.screen.pass(SECOND);
+        if rig.said().iter().any(|s| s == "cursor back") {
+            tries += 1;
+            rig.point(4);
+            rig.screen.vblank();
+            rig.screen.vblank();
+            rig.present(0);
+            assert_eq!(rig.said(), ["cursor aside", "free 0"]);
+            rig.present_with(0, PointerIn::Frame);
+            rig.screen.pass(SECOND);
+            rig.screen.vblank();
+            rig.present_with(1, PointerIn::Frame);
+            rig.screen.vblank();
+            rig.said();
+        }
+        assert_eq!(rig.screen.pointer(), IN_FRAME);
+    }
+    assert!(!rig.screen.stopped());
+    assert!((10..20).contains(&tries), "{tries} tries in an hour");
+}
+
+#[test]
+fn an_apps_refused_buffer_leaves_the_cursor_plane_alone() {
+    let mut rig = with_a_pointer();
+    rig.refuse(CommitKind::Client, 1);
+    rig.scanout(9);
+    assert_eq!(rig.said(), ["refused app 9"]);
+    rig.present(1);
+    rig.screen.vblank();
+    assert_eq!(rig.screen.pointer(), ON_PLANE);
+}
+
+#[test]
+fn a_console_switch_tries_the_plane_again_at_once() {
+    let mut rig = with_a_pointer();
+    rig.refuse(CommitKind::WithCursor, 1);
+    rig.point(2);
+    rig.said();
+    rig.screen.fault(Fault::Pause);
+    rig.screen.pass(SECOND * 600);
+    rig.said();
+    rig.screen.fault(Fault::Resume);
+    assert_eq!(rig.said(), ["resumed", "cursor back"]);
+    rig.screen.pass(SECOND * 600);
+    assert_eq!(rig.said(), [""; 0], "told once");
 }

@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use livspeil_floor::{
     DmabufLayout,
-    session::{Frame, FromSession, OutputOptions, SessionOutput, ToSession, frame_time},
+    session::{Frame, FromSession, OutputOptions, PointerIn, SessionOutput, ToSession, frame_time},
 };
 use livspeil_gpu_interop::{Dmabuf, import_target};
 
@@ -227,6 +227,8 @@ pub fn run(limit: Duration, connector: Option<String>) -> Result<String, String>
             // The validation pattern redraws the complete bar every frame.
             // Omitting damage requests the backend's safe full-frame path.
             damage: None,
+            // The picture has no pointer.
+            pointer: PointerIn::Frame,
         });
         Some(buffer)
     };
@@ -268,7 +270,7 @@ pub fn run(limit: Duration, connector: Option<String>) -> Result<String, String>
             }
             FromSession::Resumed => paused = false,
             FromSession::Stopped(why) => return Err(why),
-            FromSession::CursorDisabled => {
+            FromSession::CursorDisabled | FromSession::CursorRestored { .. } => {
                 // The validation client does not render a pointer; the
                 // transition is still part of the session protocol.
             }

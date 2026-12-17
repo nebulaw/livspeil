@@ -75,16 +75,12 @@ impl State {
                 self.screen_connected(info, sender, app, (live, pointer_view), now)?;
             }
             FromSession::CursorDisabled => {
-                self.cursor = Self::cursor_state_after_disable();
-                live.update(app, |l, _| l.set_hardware_pointer(false));
-                if let Some(view) = pointer_view {
-                    app.notify(view);
-                }
-                app.request_frame();
-                tracing::warn!(
-                    session_id = self.session_id,
-                    "hardware cursor disabled; using software cursor"
-                );
+                self.cursor_plane_is(None, sender, app, (live, pointer_view));
+                tracing::warn!(session_id = self.session_id, "Live draws the pointer");
+            }
+            FromSession::CursorRestored { size } => {
+                self.cursor_plane_is(Some(size), sender, app, (live, pointer_view));
+                tracing::info!(session_id = self.session_id, "the cursor plane is back");
             }
             FromSession::Key(_) | FromSession::Pointer(_) => self.input(&message, app, now),
             FromSession::Stopped(reason) => {
@@ -343,6 +339,24 @@ impl State {
             self.presenter.set_refresh_interval(interval);
         }
         self.screen = Some(screen);
+    }
+
+    /// The screen's cursor plane went or came back. The pointer changes place
+    /// with the next frame, so one is drawn whole, also when nothing in it
+    /// changed (an app may have hidden the pointer).
+    fn cursor_plane_is(
+        &mut self,
+        plane: Option<(u32, u32)>,
+        sender: &livspeil_floor::session::SessionSender,
+        app: &mut App,
+        view: (Model<Live>, Option<EntityId>),
+    ) {
+        if let Some(monitor) = &mut self.monitor {
+            monitor.cursor_plane = plane;
+        }
+        self.arm_cursor_plane(plane, sender, app, view);
+        self.forget_drawn();
+        app.request_frame();
     }
 
     /// Put the pointer on the screen's cursor plane, when there is one

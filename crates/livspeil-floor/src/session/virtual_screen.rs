@@ -16,7 +16,7 @@ use std::time::Instant;
 use super::driver::{Refusal, ScreenDriver, VblankAt};
 use super::recovery::Recovery;
 use super::seat_loss::ErrorClass;
-use super::{Flips, Frame, FromSession, Step, ToSession};
+use super::{Flips, Frame, FromSession, PointerIn, Step, ToSession};
 
 /// The size of the cursor plane a virtual screen offers.
 pub(super) const CURSOR_PLANE: (u32, u32) = (64, 64);
@@ -80,6 +80,15 @@ pub struct Ended {
     pub state: bool,
 }
 
+/// Where the pointer is seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PointerSeen {
+    /// On the cursor plane.
+    pub plane: bool,
+    /// In the frame, unless Live hides it.
+    pub frame: bool,
+}
+
 /// See the module.
 pub struct VirtualScreen {
     screen: Option<(u64, Flips)>,
@@ -90,6 +99,9 @@ pub struct VirtualScreen {
     refusing: Vec<Refusing>,
     /// A commit was accepted and its vblank has not come.
     in_flight: bool,
+    /// The pointer with the commit in flight, and on the screen now.
+    pointer_next: PointerSeen,
+    pointer: PointerSeen,
     sequence: u32,
     vrr: bool,
     stopped: bool,
@@ -126,6 +138,8 @@ impl VirtualScreen {
             cursor: cursor.then(Cursor::default),
             refusing: Vec::new(),
             in_flight: false,
+            pointer_next: PointerSeen::default(),
+            pointer: PointerSeen::default(),
             sequence: 0,
             vrr: false,
             stopped: false,
@@ -191,6 +205,12 @@ impl VirtualScreen {
         self.vrr
     }
 
+    /// Where the pointer is seen since the last vblank.
+    #[must_use]
+    pub fn pointer(&self) -> PointerSeen {
+        self.pointer
+    }
+
     /// The last vblank's number.
     #[must_use]
     pub fn sequence(&self) -> u32 {
@@ -219,6 +239,7 @@ impl VirtualScreen {
             return;
         }
         self.in_flight = false;
+        self.pointer = PointerSeen::default();
         if let Some(cursor) = &mut self.cursor {
             cursor.at = None;
         }
@@ -235,10 +256,7 @@ impl VirtualScreen {
         if !self.recovery.seat_changed(true) {
             return;
         }
-        if let Some((_, flips, _)) = self.parts() {
-            flips.resume();
-        }
-        self.tell(FromSession::Resumed);
+        self.resumed();
     }
 
     /// Take in one of Live's messages about frames, the cursor or variable
@@ -249,27 +267,17 @@ impl VirtualScreen {
                 screen,
                 buffer,
                 damage,
-            } => {
-                let steps = match self.parts() {
-                    Some((serial, flips, _)) if serial == screen => {
-                        flips.present_with_damage(buffer, damage).ok()
-                    }
-                    _ => None,
-                };
-                self.steps(steps.unwrap_or_default(), VblankAt::default());
-            }
+                pointer,
+            } => self.present(screen, buffer, damage, pointer),
             ToSession::Scanout {
                 screen, id, size, ..
             } => {
-                let fits = size == self.size;
-                let steps = match self.parts() {
-                    Some((serial, flips, _)) if serial == screen && fits => {
-                        flips.present_client(id)
-                    }
-                    Some((serial, ..)) if serial == screen => vec![Step::Refused(id)],
-                    _ => Vec::new(),
-                };
-                self.steps(steps, VblankAt::default());
+                let current = self.parts().is_some_and(|(serial, ..)| serial == screen);
+                if current && size == self.size {
+                    self.present_client(id);
+                } else {
+                    self.tell(FromSession::Refused { screen, id });
+                }
             }
             ToSession::Vrr(on) => {
                 self.vrr = on;
@@ -315,6 +323,7 @@ impl VirtualScreen {
             .parts()
             .map(|(_, flips, _)| flips.flipped())
             .unwrap_or_default();
+        self.pointer = self.pointer_next;
         let flipped = steps.iter().find_map(|s| match s {
             Step::Shown(b) => Some(Frame::Buffer(*b)),
             Step::ShownClient(id) => Some(Frame::Client(*id)),
@@ -332,11 +341,7 @@ impl VirtualScreen {
     }
 
     /// What the script says about the commit of `step`, if it refuses it.
-    fn refusal(&mut self, step: &Step) -> Option<Refusal> {
-        let with_cursor = self
-            .cursor
-            .as_ref()
-            .is_some_and(|c| c.image && c.at.is_some());
+    fn refusal(&mut self, step: &Step, with_cursor: bool) -> Option<Refusal> {
         let refusing = self.refusing.iter_mut().find(|r| {
             r.left > 0
                 && match r.commit {
@@ -374,24 +379,34 @@ impl ScreenDriver for VirtualScreen {
         self.seat_active
     }
 
-    fn has_cursor_plane(&self) -> bool {
-        self.cursor.is_some()
+    fn cursor_size(&self) -> Option<(u32, u32)> {
+        self.cursor.as_ref().map(|_| CURSOR_PLANE)
     }
 
-    fn commit(&mut self, step: &Step) -> Result<(), Refusal> {
+    fn cursor_visible(&self) -> bool {
+        self.cursor
+            .as_ref()
+            .is_some_and(|c| c.image && c.at.is_some())
+    }
+
+    fn forget_cursor_place(&mut self) {
+        if let Some(cursor) = &mut self.cursor {
+            cursor.at = None;
+        }
+    }
+
+    fn commit(&mut self, step: &Step, pointer: PointerIn) -> Result<(), Refusal> {
         self.tries += 1;
-        if let Some(refusal) = self.refusal(step) {
+        let seen = PointerSeen {
+            plane: pointer == PointerIn::Plane && self.cursor_visible(),
+            frame: pointer == PointerIn::Frame,
+        };
+        if let Some(refusal) = self.refusal(step, seen.plane) {
             return Err(refusal);
         }
         self.in_flight = true;
+        self.pointer_next = seen;
         Ok(())
-    }
-
-    fn cursor_refused(&mut self, _what: &str) -> bool {
-        if self.cursor.take().is_some() {
-            self.tell(FromSession::CursorDisabled);
-        }
-        true
     }
 
     fn tell(&mut self, message: FromSession) {

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use super::recovery::{Due, Reaction, Recovery};
 use super::seat_loss::ErrorClass;
-use super::{Flips, Frame, FromSession, Step};
+use super::{DamageRect, Flips, Frame, FromSession, Held, PointerIn, Step};
 
 /// Why the driver refused a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,15 +75,20 @@ pub(super) trait ScreenDriver {
     /// Whether the seat grants commits now.
     fn seat_active(&self) -> bool;
 
-    /// Whether there is a cursor plane to commit a state change with.
-    fn has_cursor_plane(&self) -> bool;
+    /// The cursor plane's size, when there is one.
+    fn cursor_size(&self) -> Option<(u32, u32)>;
 
-    /// Make the commit `step` asks for.
-    fn commit(&mut self, step: &Step) -> Result<(), Refusal>;
+    /// Whether Live put the pointer on the cursor plane: it has a picture and
+    /// a place.
+    fn cursor_visible(&self) -> bool;
 
-    /// A commit with the cursor plane was refused; false when the screen
-    /// stopped over it.
-    fn cursor_refused(&mut self, what: &str) -> bool;
+    /// Forget where the pointer is: the cursor plane shows none until Live
+    /// says a place.
+    fn forget_cursor_place(&mut self);
+
+    /// Make the commit `step` asks for. The cursor plane goes with it, as
+    /// Live set it or off, as `pointer` says.
+    fn commit(&mut self, step: &Step, pointer: PointerIn) -> Result<(), Refusal>;
 
     /// Send `message` to Live.
     fn tell(&mut self, message: FromSession);
@@ -108,8 +113,88 @@ pub(super) trait ScreenDriver {
                 let steps = self.parts().map(|(_, flips, _)| flips.try_again());
                 self.steps(steps.unwrap_or_default(), VblankAt::default());
             }
+            Due::CursorRestored => self.cursor_restored(),
             Due::GiveUp(why) => self.give_up(why),
         }
+    }
+
+    /// Live may put the pointer on the cursor plane again. The plane goes on
+    /// with the first frame that leaves the pointer to it, where Live says
+    /// from now on: the place from before is old, and Live says none while an
+    /// app has the pointer locked.
+    fn cursor_restored(&mut self) {
+        if let Some(size) = self.cursor_size() {
+            self.forget_cursor_place();
+            tracing::info!("the cursor plane is tried again");
+            self.tell(FromSession::CursorRestored { size });
+        }
+    }
+
+    /// The pointer cannot be on the cursor plane for now.
+    fn cursor_aside(&mut self, why: &str) {
+        let now = self.now();
+        if self.recovery().cursor.refused(now) {
+            tracing::warn!(why, "the cursor plane is put aside; Live draws the pointer");
+            self.tell(FromSession::CursorDisabled);
+        }
+    }
+
+    /// The seat came back and commits work again: Live may present.
+    fn resumed(&mut self) {
+        if let Some((_, flips, _)) = self.parts() {
+            flips.resume();
+        }
+        self.tell(FromSession::Resumed);
+        let now = self.now();
+        if self.recovery().cursor.seat_back(now) {
+            self.cursor_restored();
+        }
+    }
+
+    /// Live presents `buffer` of screen `screen`.
+    fn present(
+        &mut self,
+        screen: u64,
+        buffer: usize,
+        damage: Option<Vec<DamageRect>>,
+        pointer: PointerIn,
+    ) {
+        let Some((serial, flips, recovery)) = self.parts() else {
+            return;
+        };
+        if serial != screen {
+            tracing::debug!("present of screen {screen}, not the current one");
+            return;
+        }
+        // Drawn before Live heard that the plane is aside: shown, it would
+        // have no pointer. It goes back, and the next one has it.
+        let no_pointer = pointer == PointerIn::Plane && !recovery.cursor.usable();
+        let steps = if no_pointer && flips.held(buffer) == Some(Held::Live) {
+            vec![Step::Free(buffer)]
+        } else {
+            match flips.present_with_damage(buffer, damage, pointer) {
+                Ok(steps) => steps,
+                Err(e) => {
+                    tracing::warn!("Live presented buffer {} it does not hold", e.0);
+                    return;
+                }
+            }
+        };
+        self.steps(steps, VblankAt::default());
+    }
+
+    /// Live presents client buffer `id`, which can be shown as it is.
+    fn present_client(&mut self, id: u64) {
+        let Some((_, flips, recovery)) = self.parts() else {
+            return;
+        };
+        let steps = if recovery.cursor.usable() || flips.uses_client(id) {
+            flips.present_client(id)
+        } else {
+            // As in `present`: an app's buffer has no pointer in it.
+            vec![Step::FreeClient(id)]
+        };
+        self.steps(steps, VblankAt::default());
     }
 
     /// Do `steps` of the current screen, and those they lead to.
@@ -136,15 +221,19 @@ pub(super) trait ScreenDriver {
     /// Commit `step`; what a refusal leads to goes into `queue`. False when
     /// the screen stopped.
     fn try_commit(&mut self, step: &Step, queue: &mut VecDeque<Step>) -> bool {
-        if *step == Step::State && !self.has_cursor_plane() {
+        let has_plane = self.cursor_size().is_some();
+        let Some((_, flips, recovery)) = self.parts() else {
+            return false;
+        };
+        if *step == Step::State && !(has_plane && recovery.cursor.usable()) {
             // Nothing to commit the state with: it rides the next flip, and
             // the commit is not in flight.
-            if let Some((_, flips, _)) = self.parts() {
-                queue.extend(flips.state_failed());
-            }
+            queue.extend(flips.state_failed());
             return true;
         }
-        let refused = self.commit(step).err();
+        let pointer = flips.pointer_with(step);
+        let with_cursor = pointer == PointerIn::Plane && self.cursor_visible();
+        let refused = self.commit(step, pointer).err();
         let now = self.now();
         let Some((_, flips, recovery)) = self.parts() else {
             return false;
@@ -154,19 +243,22 @@ pub(super) trait ScreenDriver {
             return true;
         };
         tracing::warn!(?step, why = refusal.why, "the screen refused a commit");
-        match recovery.refused(step, &refusal, flips, now) {
+        match recovery.refused(step, with_cursor, &refusal, flips, now) {
             Reaction::SeatLost(freed) => {
                 tracing::warn!("the seat may be going; waiting for its pause");
                 queue.retain(|s| !s.is_commit());
                 queue.extend(freed);
                 true
             }
-            Reaction::GoOn(next) => {
-                let cursor = !matches!(step, Step::FlipClient { .. });
-                if cursor && !self.cursor_refused("a commit with it was refused") {
-                    return false;
+            Reaction::GoOn {
+                steps,
+                cursor_aside,
+            } => {
+                if cursor_aside {
+                    tracing::warn!("the cursor plane is put aside; Live draws the pointer");
+                    self.tell(FromSession::CursorDisabled);
                 }
-                queue.extend(next);
+                queue.extend(steps);
                 true
             }
             Reaction::GiveUp(last, why) => {

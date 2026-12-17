@@ -1804,6 +1804,8 @@ pub struct Vblank {
     pub state: bool,
     /// Variable refresh as Live last asked for it.
     pub vrr: bool,
+    /// Where the pointer is seen from here on.
+    pub pointer: PointerSeen,
 }
 
 /// How the pointer speeds up with the hand.
@@ -2143,6 +2145,15 @@ pub enum Fault {
     Resume,
 }
 
+/// Where the pointer is seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PointerSeen {
+    /// On the cursor plane.
+    pub plane: bool,
+    /// In the frame, unless Live hides it.
+    pub frame: bool,
+}
+
 /// See the module.
 pub struct VirtualScreen { /* private fields */ }
 impl VirtualScreen {
@@ -2160,6 +2171,8 @@ impl VirtualScreen {
     pub fn tries(&self) -> u64;
     /// Variable refresh as Live last asked for it.
     pub fn vrr(&self) -> bool;
+    /// Where the pointer is seen since the last vblank.
+    pub fn pointer(&self) -> PointerSeen;
     /// The last vblank's number.
     pub fn sequence(&self) -> u32;
     /// `fault` happens now.
@@ -2210,8 +2223,13 @@ pub enum FromSession {
     Paused,
     /// The session is active again: present a frame (it sets the mode).
     Resumed,
-    /// The DRM cursor plane stopped accepting commits and has been retired; Live must render the pointer in its primary frames from now on.
+    /// The cursor plane is put aside, as a commit with it was refused: Live draws the pointer into its frames ([`PointerIn::Frame`]) until [`FromSession::CursorRestored`].
     CursorDisabled,
+    /// The cursor plane may be used again: Live sends the pointer's picture and place and draws a frame without it.
+    CursorRestored {
+        /// The plane's size, as in [`Screen::cursor`].
+        size: (u32, u32),
+    },
     /// A key of the seat's keyboard (never Ctrl+Alt+F1 to F12, which switch consoles).
     Key(KeyInput),
     /// The seat's pointer moved, clicked or scrolled.
@@ -2256,6 +2274,15 @@ pub struct DamageRect {
     pub height: u32,
 }
 
+/// Who shows the pointer while a frame is on the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointerIn {
+    /// The cursor plane, where Live puts it ([`ToSession::CursorAt`]).
+    Plane,
+    /// The frame: Live drew the pointer, or there is none to see.
+    Frame,
+}
+
 /// Maximum number of damage rectangles accepted for one presentation.
 pub const MAX_DAMAGE_RECTS: usize = 64;
 
@@ -2280,6 +2307,8 @@ pub enum ToSession {
         buffer: usize,
         /// Damage in physical pixels.
         damage: Option<Vec<DamageRect>>,
+        /// Who shows the pointer while this frame is on the screen.
+        pointer: PointerIn,
     },
     /// Show client buffer `id` as it is, the whole screen, in place of a frame of Live's (direct scanout): presented as [`ToSession::Present`] presents a buffer, and Live's until it is [`FromSession::Free`] (or [`FromSession::Refused`]).
     Scanout {
@@ -2441,6 +2470,8 @@ impl Flips {
     pub fn held(&self, buffer: usize) -> Option<Held>;
     /// Whether client buffer `id` waits, flips or is shown: the Floor keeps its framebuffer while it does.
     pub fn uses_client(&self, id: u64) -> bool;
+    /// Who shows the pointer once `commit` is on the screen: with the frame it shows, or the one that stays when it changes the state alone.
+    pub fn pointer_with(&self, commit: &Step) -> PointerIn;
     /// Whether the session is active (not paused).
     pub fn active(&self) -> bool;
     /// Start no commit until [`Flips::try_again`] or a pause: the driver refused one, and the next is tried a little later.
@@ -2458,6 +2489,7 @@ impl Flips {
         &mut self,
         buffer: usize,
         damage: Option<Vec<DamageRect>>,
+        pointer: PointerIn,
     ) -> Result<Vec<Step>, NotLive>;
     /// Live presents client buffer `id` to be shown as it is: as [`Flips::present`].
     pub fn present_client(&mut self, id: u64) -> Vec<Step>;

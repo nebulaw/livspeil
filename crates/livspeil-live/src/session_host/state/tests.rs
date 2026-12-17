@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod cursor;
 mod seat;
 mod stale_answers;
 mod submit;
@@ -304,9 +305,4 @@ fn resume_rearms_only_a_real_hardware_cursor() {
         None,
         "software cursor must remain host-rendered"
     );
-}
-
-#[test]
-fn retired_hardware_cursor_switches_to_software_rendering() {
-    assert_eq!(State::cursor_state_after_disable(), None);
 }

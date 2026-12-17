@@ -5,9 +5,9 @@
 //! message and with no GPU: the screen is the one the headless session runs
 //! on ([`VirtualScreen`]).
 
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::Receiver;
 
-use livspeil_floor::session::{SessionSender, ToSession, VirtualScreen};
+use livspeil_floor::session::{PointerInput, SessionSender, ToSession, VirtualScreen};
 use livspeil_ui_core::Model;
 
 use super::*;
@@ -25,8 +25,7 @@ pub(super) struct Seat {
     /// What the Floor sent and the host has not read yet.
     pub(super) to_host: Receiver<FromSession>,
     /// What the host sent and the Floor has not read yet.
-    to_floor: Receiver<ToSession>,
-    sent: mpsc::Sender<ToSession>,
+    to_floor: Box<dyn Fn() -> Option<ToSession>>,
     pub(super) now: u64,
     /// The other ends, so that sends succeed.
     _ends: Box<dyn std::any::Any>,
@@ -35,7 +34,7 @@ pub(super) struct Seat {
 impl Seat {
     pub(super) fn new() -> Self {
         let (floor, floor_end) = FloorSender::detached();
-        let (sender, session_end) = SessionSender::detached();
+        let (sender, sent) = SessionSender::detached();
         let mut app = App::new();
         let live = app.new_model(Live::new(livspeil_desk::Rect::new(0.0, 0.0, 800.0, 600.0)));
         let state = State::new(
@@ -46,7 +45,6 @@ impl Seat {
             7,
         );
         let (screen, to_host) = VirtualScreen::scripted(3);
-        let (sent, to_floor) = mpsc::channel();
         let mut seat = Seat {
             state,
             app,
@@ -54,19 +52,37 @@ impl Seat {
             live,
             sender,
             to_host,
-            to_floor,
-            sent,
+            to_floor: Box::new(move || sent.try_recv().ok()),
             now: 0,
-            _ends: Box::new((floor_end, session_end)),
+            _ends: Box::new(floor_end),
         };
         seat.host_connects(1);
+        seat.host_takes(FromSession::CursorRestored { size: (64, 64) });
         seat
     }
 
+    /// The pointer moved by `dx`: the host tells the Floor, when the cursor
+    /// plane shows it.
+    pub(super) fn pointer_moves(&mut self, dx: f64) {
+        let time = self.tick();
+        self.host_takes(FromSession::Pointer(PointerInput::Motion {
+            dx,
+            dy: 0.0,
+            unaccelerated: (dx, 0.0),
+            time,
+        }));
+        self.state.move_cursor(&self.app, &self.sender);
+    }
+
+    /// Whether the desktop draws no pointer, as the cursor plane has it.
+    pub(super) fn pointer_left_to_the_plane(&self) -> bool {
+        self.live.read(&self.app).hardware_pointer()
+    }
+
     fn host_connects(&mut self, serial: u64) {
-        let sent = self.sent.clone();
+        let sender = self.sender.clone();
         let screen = SessionScreen::without_a_gpu(serial, 3, move |message| {
-            let _ = sent.send(message);
+            sender.send(message);
         });
         let now = self.tick();
         self.state.take_screen(screen, now);
@@ -83,6 +99,7 @@ impl Seat {
         let at = self.tick();
         let decision = decide_compose(&mut self.state, at);
         assert!(decision.route().is_some(), "{decision:?}");
+        let pointer = pointer_in(self.state.cursor);
         let screen = self.state.screen.as_mut().expect("a screen");
         let frame = match client {
             Some(id) => {
@@ -97,7 +114,7 @@ impl Seat {
                 Frame::Client(id)
             }
             None => {
-                let buffer = screen.submit_a_frame().expect("a free buffer");
+                let buffer = screen.submit_a_frame(pointer).expect("a free buffer");
                 if let Some(drawn) = self.state.drawn_at.get_mut(buffer) {
                     *drawn = Some(self.state.frames);
                 }
@@ -111,7 +128,7 @@ impl Seat {
 
     /// The Floor reads everything the host sent.
     pub(super) fn floor_reads(&mut self) {
-        while let Ok(message) = self.to_floor.try_recv() {
+        while let Some(message) = (self.to_floor)() {
             self.floor.message(message);
         }
     }

@@ -763,7 +763,21 @@ mode. A frame the driver takes ends the row, a commit of the state alone does
 not. The seventh refusal in a row ends the session, once, with what was
 refused. Smithay folds the errno of a refused modeset into `TestFailed`, so
 one that lost the master is tried the same way until the seat's pause ends
-that too. `session/driver.rs` is the one loop that commits and reacts, for the
+that too.
+
+The cursor plane is put aside, not retired, when a commit with the pointer on
+it is refused (`session/cursor_plane.rs`). Every frame says who shows the
+pointer with it (`PointerIn`: the plane, or the frame), and the commit that
+shows the frame turns the plane on or off to match, so the plane needs no
+commit of its own to go away and the pointer is seen exactly once. The Floor
+says `CursorDisabled`; until the first frame with a drawn pointer is on the
+screen the old one stays where it was, and a frame that still leaves the
+pointer to the plane goes back unshown. The plane is tried again after 2 s,
+then twice as long after each failure up to five minutes (from 2 s again once
+it worked for a minute), and at once after a console switch
+(`CursorRestored`).
+
+`session/driver.rs` is the one loop that commits and reacts, for the
 seat's screen and the headless one.
 
 ### Not done

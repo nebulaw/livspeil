@@ -1232,12 +1232,13 @@ impl SessionScreen {
         scale: f32,
         draw: impl FnOnce(&RenderTarget<'_>) -> Result<(), E>,
     ) -> Result<Option<usize>, RenderError<E>>;
-    /// As [`Self::render`], carrying physical-pixel damage to the Floor.
+    /// As [`Self::render`], carrying physical-pixel damage to the Floor (`None` means the whole target changed) and who shows the pointer with this frame (in [`Self::render`] the frame does).
     pub fn render_damaged<E>(
         &mut self,
         queue: &wgpu::Queue,
         scale: f32,
         damage: Option<Vec<DamageRect>>,
+        pointer: PointerIn,
         draw: impl FnOnce(&RenderTarget<'_>) -> Result<(), E>,
     ) -> Result<Option<usize>, RenderError<E>>;
 }

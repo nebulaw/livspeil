@@ -13,7 +13,7 @@ use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource};
 use livspeil_ui_layout::Size;
 
 use super::super::end::GpuFailure;
-use super::super::state::{Outgoing, State};
+use super::super::state::{Outgoing, State, pointer_in};
 use super::Host;
 use crate::nested::Pictures;
 use crate::session::SessionScreen;
@@ -102,19 +102,25 @@ impl<R: SceneRenderer> Painter<'_, R> {
             return Ok(None);
         };
         let output_damage = physical_damage(damage, st.scale, screen.size());
+        let pointer = pointer_in(st.cursor);
         let Painter {
             pictures,
             app,
             renderer,
         } = self;
         pictures.begin_frame();
-        let drawn_result =
-            screen.render_damaged(&gpu.context.queue, st.scale, output_damage, |target| {
+        let drawn_result = screen.render_damaged(
+            &gpu.context.queue,
+            st.scale,
+            output_damage,
+            pointer,
+            |target| {
                 let mut source = |request| pictures.picture(app, request);
                 renderer
                     .render_damaged(&gpu.context, target, scene, &mut source, damage)
                     .map_err(|e| e.to_string())
-            });
+            },
+        );
         pictures.end_frame();
         let buffer = match drawn_result {
             Ok(Some(buffer)) => buffer,

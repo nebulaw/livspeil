@@ -29,7 +29,8 @@ use std::time::Duration;
 use livspeil_floor::{
     DmabufLayout,
     session::{
-        DamageRect, DmabufPlane, Frame, FromSession, MAX_SCANOUT_BUFFERS, Screen, ToSession,
+        DamageRect, DmabufPlane, Frame, FromSession, MAX_SCANOUT_BUFFERS, PointerIn, Screen,
+        ToSession,
     },
 };
 use livspeil_gpu_interop::{
@@ -353,16 +354,18 @@ impl SessionScreen {
         scale: f32,
         draw: impl FnOnce(&RenderTarget<'_>) -> Result<(), E>,
     ) -> Result<Option<usize>, RenderError<E>> {
-        self.render_damaged(queue, scale, None, draw)
+        self.render_damaged(queue, scale, None, PointerIn::Frame, draw)
     }
 
-    /// As [`Self::render`], carrying physical-pixel damage to the Floor.
-    /// `None` means the whole target changed.
+    /// As [`Self::render`], carrying physical-pixel damage to the Floor
+    /// (`None` means the whole target changed) and who shows the pointer with
+    /// this frame (in [`Self::render`] the frame does).
     pub fn render_damaged<E>(
         &mut self,
         queue: &wgpu::Queue,
         scale: f32,
         damage: Option<Vec<DamageRect>>,
+        pointer: PointerIn,
         draw: impl FnOnce(&RenderTarget<'_>) -> Result<(), E>,
     ) -> Result<Option<usize>, RenderError<E>> {
         let Some(buffer) = self.free_buffer() else {
@@ -399,7 +402,7 @@ impl SessionScreen {
         .map_err(RenderError::Sync)?;
         queue.submit([release]);
         self.targets[buffer].sync_state = ExternalTargetState::ColorAttachment;
-        let Some(present) = self.submission(buffer, damage) else {
+        let Some(present) = self.submission(buffer, damage, pointer) else {
             return Ok(None);
         };
         let send = self.send.clone();
@@ -415,12 +418,18 @@ impl SessionScreen {
 
     /// Buffer `buffer` was drawn: it is the Floor's from here on, with the
     /// message that presents it. `None` when Live did not hold it.
-    fn submission(&mut self, buffer: usize, damage: Option<Vec<DamageRect>>) -> Option<ToSession> {
+    fn submission(
+        &mut self,
+        buffer: usize,
+        damage: Option<Vec<DamageRect>>,
+        pointer: PointerIn,
+    ) -> Option<ToSession> {
         let target = self.targets.get_mut(buffer)?;
         target.state.render().then_some(ToSession::Present {
             screen: self.serial,
             buffer,
             damage,
+            pointer,
         })
     }
 
@@ -480,9 +489,9 @@ impl SessionScreen {
 
     /// [`Self::render_damaged`] without the drawing, its GPU work done at
     /// once.
-    pub(crate) fn submit_a_frame(&mut self) -> Option<usize> {
+    pub(crate) fn submit_a_frame(&mut self, pointer: PointerIn) -> Option<usize> {
         let buffer = self.free_buffer()?;
-        let present = self.submission(buffer, None)?;
+        let present = self.submission(buffer, None, pointer)?;
         (self.send)(present);
         Some(buffer)
     }

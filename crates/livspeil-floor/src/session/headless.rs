@@ -34,7 +34,7 @@ use smithay::reexports::calloop::{self, EventLoop, LoopSignal};
 
 use super::backend::{SessionError, SessionOutput, SessionSender};
 use super::driver::ScreenDriver;
-use super::virtual_screen::{CURSOR_PLANE, Fault, VirtualScreen};
+use super::virtual_screen::{CURSOR_PLANE, Fault, PointerSeen, VirtualScreen};
 use super::{
     Candidate, DmabufPlane, FORMATS, Flips, Frame, FromSession, MOD_INVALID, PointerInput, Screen,
     ToSession, choose_layouts,
@@ -134,6 +134,8 @@ pub struct Vblank {
     pub state: bool,
     /// Variable refresh as Live last asked for it.
     pub vrr: bool,
+    /// Where the pointer is seen from here on.
+    pub pointer: PointerSeen,
 }
 
 /// The vblanks of a headless screen, shared with the test that reads them.
@@ -521,6 +523,7 @@ impl Headless {
             flipped: ended.flipped,
             state: ended.state,
             vrr: self.screen.vrr(),
+            pointer: self.screen.pointer(),
         };
         self.tap(vblank);
         self.planes.prune(self.screen.flips());

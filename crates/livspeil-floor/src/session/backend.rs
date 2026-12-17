@@ -39,8 +39,8 @@ use super::recovery::Recovery;
 use super::seat::{Action, SeatInput};
 use super::seat_loss::{ErrorClass, classify};
 use super::{
-    CLIENT_FRAMEBUFFERS, Candidate, DamageRect, DmabufPlane, Flips, Frame, FromSession, Screen,
-    Step, ToSession, choose_layouts, pick_mode,
+    CLIENT_FRAMEBUFFERS, Candidate, DamageRect, DmabufPlane, Flips, Frame, FromSession, PointerIn,
+    Screen, Step, ToSession, choose_layouts, pick_mode,
 };
 
 /// How to start the session's screen.
@@ -421,10 +421,16 @@ impl Cursor {
         Ok(())
     }
 
-    /// The plane as it is now: the picture at the pointer, or off.
-    fn state<'a>(&self) -> PlaneState<'a> {
+    /// Whether there is a pointer to show on the plane.
+    fn visible(&self) -> bool {
+        self.image && self.at.is_some()
+    }
+
+    /// The plane as it is now: the picture at the pointer, or off, as it is
+    /// whenever `pointer` is in the frame.
+    fn state<'a>(&self, pointer: PointerIn) -> PlaneState<'a> {
         let config = match self.at {
-            Some((x, y)) if self.image => {
+            Some((x, y)) if self.image && pointer == PointerIn::Plane => {
                 let (w, h) = self.size;
                 let (wi, hi) = (
                     i32::try_from(w).unwrap_or(i32::MAX),
@@ -791,16 +797,8 @@ impl Output {
                 screen,
                 buffer,
                 damage,
-            } => {
-                let Some(s) = self.screen.as_mut().filter(|s| s.serial == screen) else {
-                    tracing::debug!("present of screen {screen}, not the current one");
-                    return;
-                };
-                match s.flips.present_with_damage(buffer, damage) {
-                    Ok(steps) => self.steps(steps, VblankAt::default()),
-                    Err(e) => tracing::warn!("Live presented buffer {} it does not hold", e.0),
-                }
-            }
+                pointer,
+            } => self.present(screen, buffer, damage, pointer),
             ToSession::Scanout {
                 screen,
                 id,
@@ -832,7 +830,8 @@ impl Output {
                     return;
                 };
                 if let Err(e) = cursor.set_image(&pixels, size, hotspot) {
-                    tracing::warn!("{e}");
+                    // Without its picture the plane would show no pointer.
+                    self.cursor_aside(&e);
                     return;
                 }
                 self.state_changed();
@@ -884,12 +883,7 @@ impl Output {
                 }
             }
         }
-        let steps = self
-            .screen
-            .as_mut()
-            .map(|s| s.flips.present_client(id))
-            .unwrap_or_default();
-        self.steps(steps, VblankAt::default());
+        self.present_client(id);
     }
 
     /// A framebuffer of a client's buffer, if the primary plane takes
@@ -1140,7 +1134,11 @@ impl Output {
             size: self.size,
             size_mm: self.size_mm,
             refresh_mhz: self.refresh_mhz,
-            cursor: self.cursor.as_ref().map(|c| c.size),
+            cursor: self
+                .cursor
+                .as_ref()
+                .filter(|_| self.recovery.cursor.usable())
+                .map(|c| c.size),
             format,
             modifier,
             buffers: planes,
@@ -1200,15 +1198,17 @@ impl Output {
             .flatten()
     }
 
-    /// Put framebuffer `fb` on the primary plane, with the cursor as it is.
+    /// Put framebuffer `fb` on the primary plane, and the pointer on the
+    /// cursor plane or off it.
     fn flip(
         &self,
         fb: smithay::reexports::drm::control::framebuffer::Handle,
         damage: Option<&PlaneDamageClips>,
         modeset: bool,
+        pointer: PointerIn,
     ) -> Result<(), Refusal> {
         let planes = std::iter::once(self.primary_state(fb, damage))
-            .chain(self.cursor.as_ref().map(Cursor::state));
+            .chain(self.cursor.as_ref().map(|c| c.state(pointer)));
         if modeset {
             self.surface.commit(planes, true)
         } else {
@@ -1321,9 +1321,6 @@ impl Output {
                 }
                 // Another session may have changed it.
                 self.apply_vrr();
-                if let Some(s) = self.screen.as_mut() {
-                    s.flips.resume();
-                }
                 // reset_state clears the kernel's remembered plane state.
                 // Keep our cursor logically hidden until Live supplies a
                 // fresh position; its next update is committed while active.
@@ -1333,7 +1330,7 @@ impl Output {
                 if let Some(input) = &mut self.input {
                     input.resume();
                 }
-                self.outbox.send(FromSession::Resumed);
+                self.resumed();
             }
         }
     }
@@ -1420,40 +1417,6 @@ impl Output {
         ))
     }
 
-    /// Retire a cursor plane after the kernel rejects a commit.
-    ///
-    /// Live must not switch to a software cursor while the old hardware plane
-    /// can still be visible. Clear it while DRM ownership is available, then
-    /// publish the capability transition. If the clear itself fails, stop the
-    /// session instead of risking two cursors or a permanently stale one.
-    fn disable_cursor(&mut self, reason: &str) -> bool {
-        let Some(cursor) = self.cursor.take() else {
-            return true;
-        };
-        if self.session.is_active()
-            && let Err(error) = self.surface.clear_plane(cursor.plane)
-        {
-            if classify(&error) == ErrorClass::Permission {
-                // The plane clear lost the master: the seat is going away,
-                // and the cursor is not the problem. Keep it; the pause
-                // hides it and the resume resets it.
-                self.recovery
-                    .access_denied(&error.to_string(), None, Instant::now());
-                tracing::warn!(%error, "cursor plane clear lost the seat; waiting for its pause");
-                self.cursor = Some(cursor);
-                return true;
-            }
-            self.stop_screen(StopReason::new(
-                StopClass::Drm,
-                format!("disable cursor plane after {reason}: {error}"),
-            ));
-            return false;
-        }
-        tracing::warn!(reason, "cursor plane retired; Live will draw the pointer");
-        self.outbox.send(FromSession::CursorDisabled);
-        true
-    }
-
     /// Return all output-owned frames during an ordinary shutdown. This is
     /// intentionally distinct from [`Self::stop_screen`]: a caller that drops
     /// the session has requested a normal stop and does not need a terminal
@@ -1523,11 +1486,21 @@ impl ScreenDriver for Output {
         self.session.is_active()
     }
 
-    fn has_cursor_plane(&self) -> bool {
-        self.cursor.is_some()
+    fn cursor_size(&self) -> Option<(u32, u32)> {
+        self.cursor.as_ref().map(|c| c.size)
     }
 
-    fn commit(&mut self, step: &Step) -> Result<(), Refusal> {
+    fn cursor_visible(&self) -> bool {
+        self.cursor.as_ref().is_some_and(Cursor::visible)
+    }
+
+    fn forget_cursor_place(&mut self) {
+        if let Some(cursor) = self.cursor.as_mut() {
+            cursor.at = None;
+        }
+    }
+
+    fn commit(&mut self, step: &Step, pointer: PointerIn) -> Result<(), Refusal> {
         match step {
             Step::Flip {
                 buffer,
@@ -1544,7 +1517,7 @@ impl ScreenDriver for Output {
                     .as_deref()
                     .filter(|_| !modeset)
                     .and_then(|damage| self.damage_clips(damage));
-                self.flip(fb, clips.as_ref(), *modeset)
+                self.flip(fb, clips.as_ref(), *modeset, pointer)
             }
             Step::FlipClient { id, modeset } => {
                 let fb = self
@@ -1553,23 +1526,19 @@ impl ScreenDriver for Output {
                     .find(|(c, _)| c == id)
                     .map(|(_, fb)| *fb.as_ref())
                     .ok_or_else(|| Refusal::other("no framebuffer of the client's buffer"))?;
-                self.flip(fb, None, *modeset)
+                self.flip(fb, None, *modeset, pointer)
             }
             // The commit carries the CRTC's state too (Smithay puts variable
             // refresh in every flip).
             Step::State => match &self.cursor {
                 Some(cursor) => self
                     .surface
-                    .page_flip([cursor.state()], true)
+                    .page_flip([cursor.state(pointer)], true)
                     .map_err(|e| refusal(&e)),
                 None => Err(Refusal::other("no cursor plane")),
             },
             _ => Ok(()),
         }
-    }
-
-    fn cursor_refused(&mut self, what: &str) -> bool {
-        self.disable_cursor(what)
     }
 
     fn tell(&mut self, message: FromSession) {
