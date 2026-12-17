@@ -52,6 +52,13 @@ impl State {
         self.discard_presentations(discarded, reason);
     }
 
+    /// The output starts afresh (a pause, a resume, a new screen): whatever
+    /// was in flight is no longer awaited, and its books end with it.
+    pub(super) fn restart_output(&mut self, now: Duration) {
+        self.reset_presentations(now, PresentationDiscardReason::Reset);
+        self.presenter.reset();
+    }
+
     /// The one rule for an error in presentation bookkeeping (a ledger or
     /// trace mismatch, an unknown frame, too many open): never end the
     /// session over it (D97). Log it with the identity (sampled, so a storm

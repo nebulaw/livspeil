@@ -243,6 +243,11 @@ impl SessionScreen {
         self.refresh_mhz
     }
 
+    /// How many buffers it has.
+    pub(crate) fn buffer_count(&self) -> usize {
+        self.targets.len()
+    }
+
     /// A buffer Live holds and may draw into now, if any (none while the
     /// session is paused).
     #[must_use]
