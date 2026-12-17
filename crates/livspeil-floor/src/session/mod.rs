@@ -89,13 +89,19 @@
 #[cfg(feature = "session")]
 mod backend;
 #[cfg(feature = "session")]
+mod driver;
+#[cfg(feature = "session")]
 mod headless;
 mod input;
 mod probe;
 #[cfg(feature = "session")]
 mod seat;
 #[cfg(feature = "session")]
+mod seat_epoch;
+#[cfg(feature = "session")]
 mod seat_loss;
+#[cfg(feature = "session")]
+mod virtual_screen;
 
 use std::time::Duration;
 
@@ -112,6 +118,8 @@ pub use input::{
     PointerInput, PointerSettings, ScrollSource, absolute, axis, motion, vt_key,
 };
 pub use probe::{Connector, Gpu, ModeInfo, Plane, PlaneKind, ProbeError, gpus, probe};
+#[cfg(feature = "session")]
+pub use virtual_screen::{CommitKind, Ended, Fault, VirtualScreen};
 
 pub use crate::server::{DmabufPlane, Mods};
 

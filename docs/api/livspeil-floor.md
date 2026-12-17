@@ -1772,6 +1772,8 @@ pub struct HeadlessOptions {
     pub record: HeadlessRecord,
     /// Pointer input to send, each at its time after the start, as the seat sends what libinput reads (the screen has no devices).
     pub input: Vec<(Duration, PointerInput)>,
+    /// What goes wrong, each at its time after the start.
+    pub faults: Vec<(Duration, Fault)>,
     /// Called with each frame a flip puts on the screen, to read it.
     pub on_flip: Option<FlipTap>,
 }
@@ -2097,6 +2099,77 @@ pub fn gpus() -> Result<Vec<PathBuf>, ProbeError>;
 
 /// Read what the GPU at `path` (a primary node) drives, without master.
 pub fn probe(path: &Path) -> Result<Gpu, ProbeError>;
+
+/// Which commits a [`Fault::Refuse`] is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitKind {
+    /// Every commit.
+    Any,
+    /// One that shows a buffer of the screen's.
+    Composed,
+    /// One that shows a client's buffer.
+    Client,
+    /// One that has the pointer on the cursor plane.
+    WithCursor,
+}
+
+/// What ended at a vblank.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ended {
+    /// The frame a flip put on the screen, if one did.
+    pub flipped: Option<Frame>,
+    /// A commit without a frame ended (the cursor, variable refresh).
+    pub state: bool,
+}
+
+/// What goes wrong on a screen with no monitor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// The driver refuses the next `commits` commits that match.
+    Refuse {
+        /// Which commits.
+        commit: CommitKind,
+        /// How many of them.
+        commits: u32,
+    },
+    /// The driver denies access to the next `commits` commits, as it does when the seat went before its pause was heard of.
+    DenyAccess {
+        /// How many commits.
+        commits: u32,
+    },
+    /// The seat goes (a console switch away).
+    Pause,
+    /// The seat comes back.
+    Resume,
+}
+
+/// See the module.
+pub struct VirtualScreen { /* private fields */ }
+impl VirtualScreen {
+    /// A screen 1 of `buffers` buffers, one pixel large with a cursor plane, and what it tells Live.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn scripted(buffers: usize) -> (Self, std::sync::mpsc::Receiver<FromSession>);
+    /// Lend screen `serial` of `buffers` buffers: the ledger starts anew.
+    pub fn lend(&mut self, serial: u64, buffers: usize);
+    /// Let `time` pass, then do what is due.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn pass(&mut self, time: std::time::Duration);
+    /// Whether the screen gave up; it said why ([`FromSession::Stopped`]).
+    pub fn stopped(&self) -> bool;
+    /// How many commits were tried.
+    pub fn tries(&self) -> u64;
+    /// Variable refresh as Live last asked for it.
+    pub fn vrr(&self) -> bool;
+    /// The last vblank's number.
+    pub fn sequence(&self) -> u32;
+    /// `fault` happens now.
+    pub fn fault(&mut self, fault: Fault);
+    /// Take in one of Live's messages about frames, the cursor or variable refresh; the others are the owner's of the buffers.
+    pub fn message(&mut self, message: ToSession);
+    /// The next vblank: the commit in flight ends.
+    pub fn vblank(&mut self) -> Ended;
+}
+// impl Debug, ScreenDriver
 
 /// What the Floor tells Live about the screen.
 #[derive(Debug)]

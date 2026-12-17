@@ -10,7 +10,6 @@
 //! Never run in tests: it takes the seat and sets the mode. The owner's
 //! first run is `floor-tty --try-screen` (`specs/floor.md` (part 4)).
 
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
@@ -34,12 +33,14 @@ use smithay::reexports::drm::control::{Device as ControlDevice, Mode, connector,
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 
+use super::driver::{Refusal, ScreenDriver, VblankAt};
 use super::probe::{connector_name, mode_info};
 use super::seat::{Action, SeatInput};
+use super::seat_epoch::SeatEpoch;
 use super::seat_loss::{ErrorClass, SeatLoss, Verdict, classify};
 use super::{
-    CLIENT_FRAMEBUFFERS, Candidate, DmabufPlane, Flips, Frame, FromSession, Screen, Step,
-    ToSession, choose_layouts, pick_mode,
+    CLIENT_FRAMEBUFFERS, Candidate, DamageRect, DmabufPlane, Flips, Frame, FromSession, Screen,
+    Step, ToSession, choose_layouts, pick_mode,
 };
 
 /// How to start the session's screen.
@@ -501,40 +502,6 @@ struct Output {
     seat_loss: SeatLoss,
 }
 
-/// Deduplicate libseat lifecycle callbacks before they reach DRM and the
-/// client-facing ownership state machine. Backends may report the same seat
-/// transition more than once while a VT switch is settling; repeating pause
-/// or activation work would otherwise create misleading diagnostics and race
-/// cursor/flip cleanup.
-#[derive(Debug)]
-struct SeatEpoch {
-    active: bool,
-    epoch: u64,
-    duplicate_callbacks: u64,
-}
-
-impl Default for SeatEpoch {
-    fn default() -> Self {
-        Self {
-            active: true,
-            epoch: 0,
-            duplicate_callbacks: 0,
-        }
-    }
-}
-
-impl SeatEpoch {
-    fn transition(&mut self, active: bool) -> bool {
-        if self.active == active {
-            self.duplicate_callbacks = self.duplicate_callbacks.saturating_add(1);
-            return false;
-        }
-        self.active = active;
-        self.epoch = self.epoch.saturating_add(1);
-        true
-    }
-}
-
 fn run(
     options: &OutputOptions,
     outbox: Outbox,
@@ -603,10 +570,10 @@ fn run(
             // same epoch transition so Live gets every frame back before it
             // observes Stopped; dropping Output alone would strand buffers
             // that were waiting for, or still shown by, the failed CRTC.
-            output.give_up(StopReason::new(StopClass::EventLoop, e));
+            output.stop_screen(StopReason::new(StopClass::EventLoop, e));
             break;
         }
-        output.check_seat_loss();
+        output.due();
     }
     // `output` drops here: the buffers, the surface and device, then the
     // seat (field order).
@@ -833,7 +800,7 @@ impl Output {
                     return;
                 };
                 match s.flips.present_with_damage(buffer, damage) {
-                    Ok(steps) => self.steps(steps, None),
+                    Ok(steps) => self.steps(steps, VblankAt::default()),
                     Err(e) => tracing::warn!("Live presented buffer {} it does not hold", e.0),
                 }
             }
@@ -925,7 +892,7 @@ impl Output {
             .as_mut()
             .map(|s| s.flips.present_client(id))
             .unwrap_or_default();
-        self.steps(steps, None);
+        self.steps(steps, VblankAt::default());
     }
 
     /// A framebuffer of a client's buffer, if the primary plane takes
@@ -1025,14 +992,14 @@ impl Output {
             .as_mut()
             .map(|s| s.flips.state_changed())
             .unwrap_or_default();
-        self.steps(steps, None);
+        self.steps(steps, VblankAt::default());
     }
 
     /// Live said what it draws into: make the screen with a layout both
     /// it and the plane take.
     fn targets(&mut self, render_node: u64, layouts: &[crate::DmabufLayout]) {
         if render_node != self.render_node {
-            self.give_up(StopReason::new(
+            self.stop_screen(StopReason::new(
                 StopClass::Output,
                 format!(
                     "Live draws on render node {render_node:#x}, the screen is on {:#x}",
@@ -1043,7 +1010,7 @@ impl Output {
         }
         let candidates = choose_layouts(&self.plane, layouts, self.size);
         if candidates.is_empty() {
-            self.give_up(StopReason::new(
+            self.stop_screen(StopReason::new(
                 StopClass::Output,
                 "no layout both the primary plane and Live take",
             ));
@@ -1062,7 +1029,7 @@ impl Output {
                 ),
             }
         }
-        self.give_up(StopReason::new(
+        self.stop_screen(StopReason::new(
             StopClass::Resource,
             "no scanout buffer could be made and shown",
         ));
@@ -1122,7 +1089,7 @@ impl Output {
             let fd = match b.bo.fd_for_plane(0) {
                 Ok(fd) => fd,
                 Err(e) => {
-                    self.give_up(StopReason::new(
+                    self.stop_screen(StopReason::new(
                         StopClass::Resource,
                         format!("export a scanout buffer: {e}"),
                     ));
@@ -1160,7 +1127,7 @@ impl Output {
             self.retired.push(old);
         }
         if retired_over_budget(self.retired.len()) {
-            self.give_up(StopReason::new(
+            self.stop_screen(StopReason::new(
                 StopClass::Output,
                 format!(
                     "too many retired screen generations (limit {})",
@@ -1211,205 +1178,45 @@ impl Output {
         }
     }
 
-    /// Do `steps` of the current screen, and those they lead to.
-    fn steps(&mut self, steps: Vec<Step>, vblank: Option<&DrmEventMetadata>) {
-        let mut queue: VecDeque<Step> = steps.into();
-        while let Some(step) = queue.pop_front() {
-            let Some(screen) = self.screen.as_ref() else {
-                return;
-            };
-            let serial = screen.serial;
-            match step {
-                Step::Free(buffer) => self.outbox.send(FromSession::Free {
-                    screen: serial,
-                    frame: Frame::Buffer(buffer),
-                }),
-                Step::FreeClient(id) => {
-                    self.outbox.send(FromSession::Free {
-                        screen: serial,
-                        frame: Frame::Client(id),
-                    });
-                    self.prune();
-                }
-                Step::Refused(id) => {
-                    self.outbox
-                        .send(FromSession::Refused { screen: serial, id });
-                    self.prune();
-                }
-                Step::ShownClient(id) => {
-                    self.retired.clear();
-                    let (sequence, time) = vblank_of(vblank);
-                    self.outbox.send(FromSession::Shown {
-                        screen: serial,
-                        frame: Frame::Client(id),
-                        sequence,
-                        time,
-                    });
-                }
-                Step::FlipClient { id, modeset } => {
-                    if !self.session.is_active() {
-                        return;
-                    }
-                    let Some(fb) = self
-                        .clients
-                        .iter()
-                        .find(|(c, _)| *c == id)
-                        .map(|(_, fb)| *fb.as_ref())
-                    else {
-                        if let Some(s) = self.screen.as_mut() {
-                            queue.extend(s.flips.failed_client(id, modeset));
-                        }
-                        continue;
-                    };
-                    let planes = std::iter::once(self.primary_state(fb, None))
-                        .chain(self.cursor.as_ref().map(Cursor::state));
-                    let done = if modeset {
-                        self.surface.commit(planes, true)
-                    } else {
-                        self.surface.page_flip(planes, true)
-                    };
-                    if let Err(e) = done {
-                        if let Some(freed) =
-                            self.seat_loss_steps(&e, modeset, "direct scanout flip")
-                        {
-                            queue.retain(|s| !s.is_commit());
-                            queue.extend(freed);
-                            continue;
-                        }
-                        tracing::info!("direct scanout of client buffer {id} refused: {e}");
-                        let next = self
-                            .screen
-                            .as_mut()
-                            .map(|s| s.flips.failed_client(id, modeset))
-                            .unwrap_or_default();
-                        if self.cursor.is_some()
-                            && !self.disable_cursor("direct scanout commit rejected")
-                        {
-                            return;
-                        }
-                        queue.extend(next);
-                    }
-                }
-                Step::Shown(buffer) => {
-                    self.retired.clear();
-                    let (sequence, time) = vblank_of(vblank);
-                    self.outbox.send(FromSession::Shown {
-                        screen: serial,
-                        frame: Frame::Buffer(buffer),
-                        sequence,
-                        time,
-                    });
-                }
-                Step::Flip {
-                    buffer,
-                    modeset,
-                    damage,
-                } => {
-                    if !self.session.is_active() {
-                        return;
-                    }
-                    let Some(scanout) = screen.buffers.get(buffer) else {
-                        tracing::error!(
-                            screen = serial,
-                            buffer,
-                            "session: invalid scanout flip step"
-                        );
-                        if let Some(s) = self.screen.as_mut() {
-                            queue.extend(s.flips.failed(buffer, modeset));
-                        }
-                        continue;
-                    };
-                    let damage_clips = (!modeset).then_some(damage).flatten().and_then(|rects| {
-                        let (w, h) = self.size;
-                        let src = Rectangle::from_size(Size::from((f64::from(w), f64::from(h))));
-                        let dst = Rectangle::<i32, Physical>::from_size(Size::from((
-                            i32::try_from(w).unwrap_or(i32::MAX),
-                            i32::try_from(h).unwrap_or(i32::MAX),
-                        )));
-                        PlaneDamageClips::from_damage(
-                            &self.drm_fd,
-                            src,
-                            dst,
-                            rects.into_iter().map(|r| {
-                                Rectangle::<i32, Physical>::new(
-                                    (r.x, r.y).into(),
-                                    (
-                                        i32::try_from(r.width).unwrap_or(i32::MAX),
-                                        i32::try_from(r.height).unwrap_or(i32::MAX),
-                                    )
-                                        .into(),
-                                )
-                            }),
-                        )
-                        .ok()
-                        .flatten()
-                    });
-                    // Every flip carries the cursor as it is.
-                    let planes = std::iter::once(
-                        self.primary_state(*scanout.fb.as_ref(), damage_clips.as_ref()),
-                    )
-                    .chain(self.cursor.as_ref().map(Cursor::state));
-                    let done = if modeset {
-                        self.surface.commit(planes, true)
-                    } else {
-                        self.surface.page_flip(planes, true)
-                    };
-                    if let Err(e) = done {
-                        if let Some(freed) = self.seat_loss_steps(&e, modeset, "scanout flip") {
-                            queue.retain(|s| !s.is_commit());
-                            queue.extend(freed);
-                            continue;
-                        }
-                        tracing::warn!("flip of buffer {buffer} (modeset {modeset}): {e}");
-                        let next = self
-                            .screen
-                            .as_mut()
-                            .map(|s| s.flips.failed(buffer, modeset))
-                            .unwrap_or_default();
-                        if self.cursor.is_some() && !self.disable_cursor("scanout commit rejected")
-                        {
-                            return;
-                        }
-                        queue.extend(next);
-                    }
-                }
-                Step::State => {
-                    if !self.session.is_active() {
-                        return;
-                    }
-                    let Some(cursor) = self.cursor.as_ref() else {
-                        // Nothing to commit the state with: it rides the
-                        // next flip, and the commit is not in flight.
-                        let next = self
-                            .screen
-                            .as_mut()
-                            .map(|s| s.flips.state_failed())
-                            .unwrap_or_default();
-                        queue.extend(next);
-                        continue;
-                    };
-                    // The commit carries the CRTC's state too (Smithay
-                    // puts variable refresh in every flip).
-                    if let Err(e) = self.surface.page_flip([cursor.state()], true) {
-                        if let Some(freed) = self.seat_loss_steps(&e, false, "state commit") {
-                            queue.retain(|s| !s.is_commit());
-                            queue.extend(freed);
-                            continue;
-                        }
-                        tracing::warn!("state commit: {e}");
-                        let next = self
-                            .screen
-                            .as_mut()
-                            .map(|s| s.flips.state_failed())
-                            .unwrap_or_default();
-                        if !self.disable_cursor("state commit (with the cursor) rejected") {
-                            return;
-                        }
-                        queue.extend(next);
-                    }
-                }
-            }
+    /// The rectangles of `damage` as DRM takes them; `None` for the whole
+    /// buffer.
+    fn damage_clips(&self, damage: &[DamageRect]) -> Option<PlaneDamageClips> {
+        let (w, h) = self.size;
+        let src = Rectangle::from_size(Size::from((f64::from(w), f64::from(h))));
+        let dst = Rectangle::<i32, Physical>::from_size(Size::from((
+            i32::try_from(w).unwrap_or(i32::MAX),
+            i32::try_from(h).unwrap_or(i32::MAX),
+        )));
+        let rects = damage.iter().map(|r| {
+            Rectangle::<i32, Physical>::new(
+                (r.x, r.y).into(),
+                (
+                    i32::try_from(r.width).unwrap_or(i32::MAX),
+                    i32::try_from(r.height).unwrap_or(i32::MAX),
+                )
+                    .into(),
+            )
+        });
+        PlaneDamageClips::from_damage(&self.drm_fd, src, dst, rects)
+            .ok()
+            .flatten()
+    }
+
+    /// Put framebuffer `fb` on the primary plane, with the cursor as it is.
+    fn flip(
+        &self,
+        fb: smithay::reexports::drm::control::framebuffer::Handle,
+        damage: Option<&PlaneDamageClips>,
+        modeset: bool,
+    ) -> Result<(), Refusal> {
+        let planes = std::iter::once(self.primary_state(fb, damage))
+            .chain(self.cursor.as_ref().map(Cursor::state));
+        if modeset {
+            self.surface.commit(planes, true)
+        } else {
+            self.surface.page_flip(planes, true)
         }
+        .map_err(|e| refusal(&e))
     }
 
     fn drm_event(&mut self, event: &DrmEvent, meta: Option<&DrmEventMetadata>) {
@@ -1420,14 +1227,14 @@ impl Output {
                     .as_mut()
                     .map(|s| s.flips.flipped())
                     .unwrap_or_default();
-                self.steps(steps, meta);
+                self.steps(steps, vblank_of(meta));
             }
             DrmEvent::VBlank(_) => {}
             DrmEvent::Error(e) => {
                 if let Some(freed) = self.seat_loss_steps(e, false, "DRM event") {
-                    self.steps(freed, None);
+                    self.steps(freed, VblankAt::default());
                 } else {
-                    self.give_up(StopReason::new(StopClass::Drm, e));
+                    self.stop_screen(StopReason::new(StopClass::Drm, e));
                 }
             }
         }
@@ -1480,7 +1287,7 @@ impl Output {
                     input.suspend();
                 }
                 self.drm.pause();
-                self.steps(steps, None);
+                self.steps(steps, VblankAt::default());
                 self.outbox.send(FromSession::Paused);
             }
             SessionEvent::ActivateSession => {
@@ -1501,7 +1308,7 @@ impl Output {
                 );
                 self.seat_loss.clear();
                 if let Err(e) = self.drm.activate(false) {
-                    self.give_up(StopReason::new(StopClass::Drm, format!("activate: {e}")));
+                    self.stop_screen(StopReason::new(StopClass::Drm, format!("activate: {e}")));
                     return;
                 }
                 if let Err(e) = self.surface.reset_state() {
@@ -1511,7 +1318,7 @@ impl Output {
                     if self.seat_loss_steps(&e, false, "surface reset").is_some() {
                         return;
                     }
-                    self.give_up(StopReason::new(
+                    self.stop_screen(StopReason::new(
                         StopClass::Drm,
                         format!("surface reset: {e}"),
                     ));
@@ -1554,7 +1361,7 @@ impl Output {
         }
     }
 
-    fn give_up(&mut self, reason: StopReason) {
+    fn stop_screen(&mut self, reason: StopReason) {
         if self.stop {
             tracing::debug!(
                 failure_class = reason.class.as_str(),
@@ -1586,7 +1393,7 @@ impl Output {
             .as_mut()
             .map(|screen| screen.flips.pause())
             .unwrap_or_default();
-        self.steps(steps, None);
+        self.steps(steps, VblankAt::default());
         // A new screen can be lent before its first modeset/vblank. In that
         // interval the old screen remains in `retired` because its
         // framebuffer may still be scanned out. A fatal event can happen in
@@ -1626,22 +1433,6 @@ impl Output {
         steps
     }
 
-    /// End the grace of a suspected seat loss: a seat still active after
-    /// it is a real permission fault, and fails closed; an inactive seat
-    /// drops a stale suspicion.
-    fn check_seat_loss(&mut self) {
-        if self
-            .seat_loss
-            .check(Instant::now(), self.session.is_active())
-            == Verdict::Fail
-        {
-            self.give_up(StopReason::new(
-                StopClass::Drm,
-                "DRM refused access and the seat stayed active",
-            ));
-        }
-    }
-
     /// Retire a cursor plane after the kernel rejects a commit.
     ///
     /// Live must not switch to a software cursor while the old hardware plane
@@ -1664,7 +1455,7 @@ impl Output {
                 self.cursor = Some(cursor);
                 return true;
             }
-            self.give_up(StopReason::new(
+            self.stop_screen(StopReason::new(
                 StopClass::Drm,
                 format!("disable cursor plane after {reason}: {error}"),
             ));
@@ -1676,7 +1467,7 @@ impl Output {
     }
 
     /// Return all output-owned frames during an ordinary shutdown. This is
-    /// intentionally distinct from [`Self::give_up`]: a caller that drops
+    /// intentionally distinct from [`Self::stop_screen`]: a caller that drops
     /// the session has requested a normal stop and does not need a terminal
     /// error, but it still must not strand a buffer in an old flip ledger.
     fn shutdown(&mut self) {
@@ -1704,7 +1495,7 @@ impl Output {
             .as_mut()
             .map(|screen| screen.flips.pause())
             .unwrap_or_default();
-        self.steps(steps, None);
+        self.steps(steps, VblankAt::default());
         self.release_retired();
         self.stop = true;
     }
@@ -1729,6 +1520,97 @@ impl Output {
     }
 }
 
+impl ScreenDriver for Output {
+    fn parts(&mut self) -> Option<(u64, &mut Flips, &mut SeatLoss)> {
+        self.screen
+            .as_mut()
+            .map(|s| (s.serial, &mut s.flips, &mut self.seat_loss))
+    }
+
+    fn seat_active(&self) -> bool {
+        self.session.is_active()
+    }
+
+    fn has_cursor_plane(&self) -> bool {
+        self.cursor.is_some()
+    }
+
+    fn commit(&mut self, step: &Step) -> Result<(), Refusal> {
+        match step {
+            Step::Flip {
+                buffer,
+                modeset,
+                damage,
+            } => {
+                let fb = self
+                    .screen
+                    .as_ref()
+                    .and_then(|s| s.buffers.get(*buffer))
+                    .map(|b| *b.fb.as_ref())
+                    .ok_or_else(|| Refusal::other("no such scanout buffer"))?;
+                let clips = damage
+                    .as_deref()
+                    .filter(|_| !modeset)
+                    .and_then(|damage| self.damage_clips(damage));
+                self.flip(fb, clips.as_ref(), *modeset)
+            }
+            Step::FlipClient { id, modeset } => {
+                let fb = self
+                    .clients
+                    .iter()
+                    .find(|(c, _)| c == id)
+                    .map(|(_, fb)| *fb.as_ref())
+                    .ok_or_else(|| Refusal::other("no framebuffer of the client's buffer"))?;
+                self.flip(fb, None, *modeset)
+            }
+            // The commit carries the CRTC's state too (Smithay puts variable
+            // refresh in every flip).
+            Step::State => match &self.cursor {
+                Some(cursor) => self
+                    .surface
+                    .page_flip([cursor.state()], true)
+                    .map_err(|e| refusal(&e)),
+                None => Err(Refusal::other("no cursor plane")),
+            },
+            _ => Ok(()),
+        }
+    }
+
+    fn cursor_refused(&mut self, what: &str) -> bool {
+        self.disable_cursor(what)
+    }
+
+    fn tell(&mut self, message: FromSession) {
+        self.outbox.send(message);
+    }
+
+    fn seat_check(&mut self) -> Verdict {
+        self.seat_loss
+            .check(Instant::now(), self.session.is_active())
+    }
+
+    fn give_up(&mut self, why: String) {
+        self.stop_screen(StopReason::new(StopClass::Drm, why));
+    }
+
+    fn told(&mut self, step: &Step) {
+        match step {
+            // The newest screen is on: no framebuffer of an older one is.
+            Step::Shown(_) | Step::ShownClient(_) => self.retired.clear(),
+            Step::FreeClient(_) | Step::Refused(_) => self.prune(),
+            _ => {}
+        }
+    }
+}
+
+/// `error` as the loop reads it.
+fn refusal(error: &DrmError) -> Refusal {
+    Refusal {
+        class: classify(error),
+        why: error.to_string(),
+    }
+}
+
 /// Turn a terminal pause into ownership-return messages without losing the
 /// output generation that owns each frame.
 fn freed_frames(serial: u64, steps: Vec<Step>) -> Vec<(u64, Frame)> {
@@ -1747,21 +1629,21 @@ fn retired_over_budget(count: usize) -> bool {
 }
 
 /// The vblank's number and time (monotonic), when there was one.
-fn vblank_of(vblank: Option<&DrmEventMetadata>) -> (u32, Option<std::time::Duration>) {
-    vblank.map_or((0, None), |m| {
-        let time = match m.time {
+fn vblank_of(vblank: Option<&DrmEventMetadata>) -> VblankAt {
+    vblank.map_or_else(VblankAt::default, |m| VblankAt {
+        sequence: m.sequence,
+        time: match m.time {
             DrmEventTime::Monotonic(d) => Some(d),
             DrmEventTime::Realtime(_) => None,
-        };
-        (m.sequence, time)
+        },
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Flips, Frame, MAX_RETIRED_SCREENS, MAX_SCANOUT_BUFFERS, MAX_STOP_DETAIL_BYTES, SeatEpoch,
-        Step, StopClass, StopReason, cursor_position, freed_frames, reap_startup_worker,
+        Flips, Frame, MAX_RETIRED_SCREENS, MAX_SCANOUT_BUFFERS, MAX_STOP_DETAIL_BYTES, Step,
+        StopClass, StopReason, cursor_position, freed_frames, reap_startup_worker,
         retired_over_budget, scanout_count,
     };
 
@@ -1879,20 +1761,6 @@ mod tests {
         assert!(!retired_over_budget(MAX_RETIRED_SCREENS));
         assert!(retired_over_budget(MAX_RETIRED_SCREENS + 1));
         assert!(retired_over_budget(usize::MAX));
-    }
-
-    #[test]
-    fn seat_epoch_deduplicates_callbacks_and_numbers_real_transitions() {
-        let mut seat = SeatEpoch::default();
-
-        assert!(!seat.transition(true));
-        assert_eq!(seat.duplicate_callbacks, 1);
-        assert!(seat.transition(false));
-        assert_eq!(seat.epoch, 1);
-        assert!(!seat.transition(false));
-        assert_eq!(seat.duplicate_callbacks, 2);
-        assert!(seat.transition(true));
-        assert_eq!(seat.epoch, 2);
     }
 
     #[test]

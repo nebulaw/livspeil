@@ -238,6 +238,7 @@ fn host_on(
         render_node: None,
         record: record.clone(),
         input,
+        faults: Vec::new(),
         on_flip: display.on_flip,
     };
     // The app gets a D-Bus session bus of its own: on the owner's it could

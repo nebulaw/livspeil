@@ -8,10 +8,11 @@
 //!
 //! The buffers are GBM buffers on the render node, lent to Live in a
 //! [`Screen`] as the seat's are. Every present, direct scanout and state
-//! change goes through [`Flips`], the bookkeeping the seat backend uses;
-//! only the driver is replaced: a commit in flight completes at the next
-//! tick of a timer running at the mode's refresh, and that tick is the
-//! vblank. Each vblank is recorded ([`HeadlessRecord`]) for the test to
+//! change goes through the seat backend's own bookkeeping
+//! ([`VirtualScreen`]); only the driver is replaced: a commit in flight
+//! completes at the next tick of a timer running at the mode's refresh, and
+//! that tick is the vblank. A test may ask for commits to be refused and for
+//! the seat to go ([`HeadlessOptions::faults`]); none does by default. Each vblank is recorded ([`HeadlessRecord`]) for the test to
 //! read; a test that needs the pixels too gets each flipped buffer at
 //! that moment ([`FlipTap`]). There is no DRM master, no modeset, no
 //! devices (pointer input comes from [`HeadlessOptions::input`]) and no
@@ -32,9 +33,11 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{self, EventLoop, LoopSignal};
 
 use super::backend::{SessionError, SessionOutput, SessionSender};
+use super::driver::ScreenDriver;
+use super::virtual_screen::{CURSOR_PLANE, Fault, VirtualScreen};
 use super::{
     Candidate, DmabufPlane, FORMATS, Flips, Frame, FromSession, MOD_INVALID, PointerInput, Screen,
-    Step, ToSession, choose_layouts,
+    ToSession, choose_layouts,
 };
 
 /// The most vblanks a [`HeadlessRecord`] keeps; later ones are counted
@@ -63,6 +66,8 @@ pub struct HeadlessOptions {
     /// Pointer input to send, each at its time after the start, as the
     /// seat sends what libinput reads (the screen has no devices).
     pub input: Vec<(Duration, PointerInput)>,
+    /// What goes wrong, each at its time after the start.
+    pub faults: Vec<(Duration, Fault)>,
     /// Called with each frame a flip puts on the screen, to read it.
     pub on_flip: Option<FlipTap>,
 }
@@ -112,6 +117,7 @@ impl Default for HeadlessOptions {
             render_node: None,
             record: HeadlessRecord::default(),
             input: Vec::new(),
+            faults: Vec::new(),
             on_flip: None,
         }
     }
@@ -300,11 +306,7 @@ struct Headless {
     buffers: Vec<GbmBuffer>,
     /// For the tap: empty without one.
     planes: Planes,
-    flips: Option<Flips>,
-    /// A commit is in flight; the next tick completes it.
-    in_flight: bool,
-    sequence: u32,
-    vrr: bool,
+    screen: VirtualScreen,
     signal: LoopSignal,
 }
 
@@ -327,6 +329,9 @@ fn run(
     let interval = Duration::from_nanos(1_000_000_000_000 / u64::from(options.refresh_mhz));
     let run_for = options.run_for;
     let input = options.input.clone();
+    let faults = options.faults.clone();
+    let told = outbox.clone();
+    let screen = VirtualScreen::new(options.size, options.cursor, move |m| told.send(m));
     let mut state = Headless {
         options,
         render_node,
@@ -334,10 +339,7 @@ fn run(
         outbox,
         buffers: Vec::new(),
         planes: Planes::default(),
-        flips: None,
-        in_flight: false,
-        sequence: 0,
-        vrr: false,
+        screen,
         signal: event_loop.get_signal(),
     };
     let sources = [
@@ -374,7 +376,18 @@ fn run(
             )
             .is_ok()
     });
-    if sources.contains(&false) || !inputs {
+    let faults = faults.into_iter().all(|(at, fault)| {
+        handle
+            .insert_source(
+                Timer::from_duration(at),
+                move |_, (), state: &mut Headless| {
+                    state.screen.fault(fault);
+                    TimeoutAction::Drop
+                },
+            )
+            .is_ok()
+    });
+    if sources.contains(&false) || !inputs || !faults {
         state.outbox.send(FromSession::Stopped(
             "headless screen: its event sources failed".into(),
         ));
@@ -411,56 +424,31 @@ impl Headless {
                     None => self.stop("no layout GBM makes and Live draws into"),
                 }
             }
-            ToSession::Present {
-                screen,
-                buffer,
-                damage,
-            } if screen == SERIAL => {
-                let steps = self
-                    .flips
-                    .as_mut()
-                    .and_then(|f| f.present_with_damage(buffer, damage).ok())
-                    .unwrap_or_default();
-                self.steps(steps);
-            }
             ToSession::Scanout {
                 screen,
                 id,
                 plane,
                 size,
-            } if screen == SERIAL => {
-                if self.options.on_flip.is_some() {
-                    self.planes.keep(Frame::Client(id), plane);
+            } => {
+                if let Some(kept) = self.kept_for_the_tap(&plane) {
+                    self.planes.keep(Frame::Client(id), kept);
                 }
-                let steps = match self.flips.as_mut() {
-                    Some(flips) if size == self.options.size => flips.present_client(id),
-                    Some(_) => vec![Step::Refused(id)],
-                    None => Vec::new(),
-                };
-                self.steps(steps);
+                self.screen.message(ToSession::Scanout {
+                    screen,
+                    id,
+                    plane,
+                    size,
+                });
             }
-            ToSession::Vrr(on) => {
-                self.vrr = on;
-                self.state_changed();
-            }
-            ToSession::CursorImage { .. } | ToSession::CursorAt(_) => {
-                if self.options.cursor {
-                    self.state_changed();
-                }
-            }
-            ToSession::Forget(id) => self.planes.forget(id, self.flips.as_ref()),
+            ToSession::Forget(id) => self.planes.forget(id, self.screen.flips()),
             ToSession::Shutdown => self.signal.stop(),
-            ToSession::Present { .. } | ToSession::Scanout { .. } | ToSession::Input(_) => {}
+            message => self.screen.message(message),
         }
     }
 
-    fn state_changed(&mut self) {
-        let steps = self
-            .flips
-            .as_mut()
-            .map(Flips::state_changed)
-            .unwrap_or_default();
-        self.steps(steps);
+    /// `plane` with a file of its own, when a tap may read it.
+    fn kept_for_the_tap(&self, plane: &DmabufPlane) -> Option<DmabufPlane> {
+        self.options.on_flip.as_ref().and_then(|_| copy(plane).ok())
     }
 
     fn allocate(&mut self, candidate: &Candidate) -> Result<Screen, SessionError> {
@@ -511,14 +499,14 @@ impl Headless {
             }
         }
         self.buffers = buffers;
-        self.flips = Some(Flips::new(BUFFERS));
+        self.screen.lend(SERIAL, BUFFERS);
         Ok(Screen {
             serial: SERIAL,
             connector: "HEADLESS-1".into(),
             size: self.options.size,
             size_mm: None,
             refresh_mhz: self.options.refresh_mhz,
-            cursor: self.options.cursor.then_some((64, 64)),
+            cursor: self.options.cursor.then_some(CURSOR_PLANE),
             format: candidate.format,
             modifier,
             buffers: planes,
@@ -527,29 +515,20 @@ impl Headless {
 
     /// The timer's tick: the commit in flight ends here.
     fn vblank(&mut self) {
-        self.sequence = self.sequence.wrapping_add(1);
-        let mut vblank = Vblank {
-            sequence: self.sequence,
-            flipped: None,
-            state: false,
-            vrr: self.vrr,
+        let ended = self.screen.vblank();
+        let vblank = Vblank {
+            sequence: self.screen.sequence(),
+            flipped: ended.flipped,
+            state: ended.state,
+            vrr: self.screen.vrr(),
         };
-        if std::mem::take(&mut self.in_flight)
-            && let Some(flips) = self.flips.as_mut()
-        {
-            let steps = flips.flipped();
-            vblank.flipped = steps.iter().find_map(|s| match s {
-                Step::Shown(b) => Some(Frame::Buffer(*b)),
-                Step::ShownClient(id) => Some(Frame::Client(*id)),
-                _ => None,
-            });
-            // A commit that ended without showing a frame carried state.
-            vblank.state = vblank.flipped.is_none();
-            self.tap(vblank);
-            self.planes.prune(self.flips.as_ref());
-            self.steps(steps);
-        }
+        self.tap(vblank);
+        self.planes.prune(self.screen.flips());
         self.options.record.push(vblank);
+        self.screen.due();
+        if self.screen.stopped() {
+            self.signal.stop();
+        }
     }
 
     /// Hand the frame `vblank` put on the screen to the test's tap.
@@ -562,39 +541,6 @@ impl Headless {
             frame,
             plane: self.planes.copy(frame),
             size: self.options.size,
-        });
-    }
-
-    /// Do `steps` as the seat backend does, with the timer for a driver.
-    fn steps(&mut self, steps: Vec<Step>) {
-        for step in steps {
-            match step {
-                Step::Flip { .. } | Step::FlipClient { .. } | Step::State => {
-                    self.in_flight = true;
-                }
-                Step::Free(buffer) => self.outbox.send(FromSession::Free {
-                    screen: SERIAL,
-                    frame: Frame::Buffer(buffer),
-                }),
-                Step::FreeClient(id) => self.outbox.send(FromSession::Free {
-                    screen: SERIAL,
-                    frame: Frame::Client(id),
-                }),
-                Step::Shown(buffer) => self.shown(Frame::Buffer(buffer)),
-                Step::ShownClient(id) => self.shown(Frame::Client(id)),
-                Step::Refused(id) => self
-                    .outbox
-                    .send(FromSession::Refused { screen: SERIAL, id }),
-            }
-        }
-    }
-
-    fn shown(&self, frame: Frame) {
-        self.outbox.send(FromSession::Shown {
-            screen: SERIAL,
-            frame,
-            sequence: self.sequence,
-            time: None,
         });
     }
 
