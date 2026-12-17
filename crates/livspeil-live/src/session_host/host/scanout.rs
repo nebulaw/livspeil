@@ -15,7 +15,7 @@ use livspeil_ui_core::{SurfaceId, covering_surface};
 use livspeil_ui_host_winit::SceneRenderer;
 use livspeil_ui_layout::Size;
 
-use super::super::state::composed_plan;
+use super::super::state::{Outgoing, composed_plan};
 use super::Host;
 use crate::nested::server::WindowId;
 use crate::pictures::Direct;
@@ -175,14 +175,17 @@ impl<R: SceneRenderer> Host<R> {
         plan: Option<OutputPlan>,
     ) -> Result<bool, String> {
         let visible = self.pictures.visible(scene, Some(window));
-        self.submit_frame(
-            &visible,
-            trace_at,
-            "direct output submission",
-            plan,
-            |host| {
-                let accepted = host
-                    .st
+        let start = self.start;
+        self.st.submit_frame(
+            Outgoing {
+                visible: &visible,
+                begun: trace_at,
+                context: "direct output submission",
+                plan,
+            },
+            || start.elapsed(),
+            |st| {
+                let accepted = st
                     .screen
                     .as_mut()
                     .is_some_and(|screen| screen.scanout(id, plane, size));

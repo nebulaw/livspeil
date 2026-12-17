@@ -82,7 +82,7 @@ impl State {
     /// A frame reached the output: its books first (what Floor is told
     /// later comes from them), then the controller, under the plan its
     /// route came from. Either failing degrades and never ends the session.
-    pub(in crate::session_host) fn frame_submitted(
+    pub(super) fn frame_submitted(
         &mut self,
         context: &str,
         frame: Frame,
@@ -152,7 +152,7 @@ impl State {
     /// Open and ready the trace of a frame about to be drawn. `None` when the
     /// books failed (degraded, see [`Self::degrade_presentations`]): the
     /// frame is still drawn, only its identity is not tracked.
-    pub(in crate::session_host) fn begin_presentation(
+    pub(super) fn begin_presentation(
         &mut self,
         visible: &[PresentedWindow],
         at: Duration,
@@ -196,7 +196,7 @@ impl State {
     }
 
     /// End the trace of a frame that never reached an output.
-    pub(in crate::session_host) fn drop_presentation(
+    pub(super) fn drop_presentation(
         &mut self,
         trace: Option<TraceFrameId>,
         reason: DropReason,

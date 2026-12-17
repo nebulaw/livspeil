@@ -44,9 +44,9 @@
 //! buffers with no copy, explicit sync) are drawn into each frame.
 //!
 //! Where each part lives (one owner per file): `host` is the loop and what a
-//! turn does (`presenter`, `messages`, `draw`, `scanout`, `damage`, and
-//! `submit`, which they share to put a frame on the output); `state`
-//! is what it keeps between frames and how the Floor's messages change it;
+//! turn does (`presenter`, `messages`, `draw`, `scanout`, `damage`); `state`
+//! is what it keeps between frames, how the Floor's messages change it, and
+//! the one sequence (`submit`) that puts a frame on the output;
 //! `presentation_ledger` is the books of frames awaiting their vblank;
 //! `retained_frame` the last frame the UI drew; `gpu_poller` the thread that
 //! waits for GPU completions; `stats` the input and vblank diagnostics;

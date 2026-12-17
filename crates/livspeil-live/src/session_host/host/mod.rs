@@ -9,15 +9,14 @@
 //! the Floor about variable refresh; `messages` takes in the Floor's
 //! messages; `draw` runs one due frame; `scanout` hands an app's buffer to
 //! the screen as it is; `damage` composes the damaged part of the scene
-//! into a free buffer; `submit` is the one sequence both use to put a frame
-//! on the output and book it.
+//! into a free buffer. Both put their frame on the output through the one
+//! sequence of `State::submit_frame`.
 
 mod damage;
 mod draw;
 mod messages;
 mod presenter;
 mod scanout;
-mod submit;
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
