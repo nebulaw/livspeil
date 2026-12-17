@@ -133,7 +133,15 @@ impl Checkout {
         for file in files {
             write_atomic(&file.path, &file.after)?;
         }
-        let mut args = vec!["commit", "--quiet", "--only", "-m", message, "--"];
+        let mut args = vec![
+            "commit",
+            "--quiet",
+            "--signoff",
+            "--only",
+            "-m",
+            message,
+            "--",
+        ];
         args.extend(VERSION_FILES);
         self.git(&args).map(drop)
     }

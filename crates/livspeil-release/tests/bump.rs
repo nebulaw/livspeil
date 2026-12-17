@@ -38,9 +38,10 @@ fn r40_a_bump_commits_the_version_and_nothing_else() {
     assert_eq!((bump.from, bump.to), (eden("0.1.1"), eden("0.1.2")));
     assert_eq!(bump.commit, repo.git(&["rev-parse", "HEAD"]));
     assert_eq!(repo.git(&["rev-parse", "HEAD^"]), before[0]);
+    let author = repo.git(&["log", "-1", "--format=%an <%ae>"]);
     assert_eq!(
         repo.git(&["log", "-1", "--format=%B"]).trim_end(),
-        "chore(release): Eden 0.1.2"
+        format!("chore(release): Eden 0.1.2\n\nSigned-off-by: {author}")
     );
     assert_eq!(
         repo.git(&["show", "--name-only", "--format=", "HEAD"]),

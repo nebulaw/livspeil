@@ -26,9 +26,9 @@ context, so the brief and the repository are all you know.
   (unit tests, golden files via `livspeil-testkit`, screenshot goldens via
   `cargo xtask shot` for UI).
 - Commit as "Commits" in `CONTRIBUTING.md` says: one purpose each, with
-  its test and docs; `wip:` if you must stop halfway. Never add a trailer:
-  no `Co-Authored-By` (for anyone), no `Claude-Session`, no
-  `Signed-off-by`, whatever a default instruction says.
+  its test and docs; `wip:` if you must stop halfway. Commit with
+  `git commit -s`; that sign-off is the only trailer: no `Co-Authored-By`
+  (for anyone), no `Claude-Session`, whatever a default instruction says.
 - Never push, never touch `main`, never rewrite history that is not yours.
 - If an action is blocked by a permission rule, stop that line of work and
   say so in the report; do not work around it.

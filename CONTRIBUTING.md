@@ -1,10 +1,20 @@
 # Contributing to Livspeil
 
-Thank you for helping. Once it is enabled, every contributor signs the **CLA** once; no per-commit sign-off is required.
+Thank you for helping. Every commit carries a sign-off, and once the **CLA** is in force every contributor signs it once.
 
 ## 1. Contributor License Agreement (CLA)
 
 The CLA ([CLA.md](CLA.md)) lets the project keep its licensing flexible (for example loosening the UI or SDK licenses later) while you keep the copyright to your work. The current text is a **draft pending legal review**; the CLA check is switched off until it is final. Until then, outside contributions are accepted only on the understanding that you will sign the final CLA before merge.
+
+### Sign-off
+
+Every commit ends with a line by which its author certifies the [Developer Certificate of Origin 1.1](https://developercertificate.org/): that you wrote the change, or have the right to submit it under the project's licenses.
+
+```
+Signed-off-by: Your Name <you@example.com>
+```
+
+`git commit -s` adds it, and `git rebase --signoff main` adds it to a whole branch. The name and address are those of the commit's author. Only the author can give it: never add one for somebody else. A check on every pull request refuses a commit without it; run it yourself with `.github/scripts/check-signoff.sh main HEAD`.
 
 ## 2. Licensing of your contribution
 
@@ -12,7 +22,7 @@ Your contribution is licensed under the license of the part you modify: GPL-3.0-
 
 ## 3. AI-assisted contributions
 
-Using AI tools is welcome. You remain responsible: you must understand and have reviewed what you submit, and by submitting you confirm you have the right to submit it under the project's licenses. Say so in the pull request when a substantial part was generated. Commits carry no `Co-Authored-By` or other attribution trailers; turn off the ones your tools add. The repository ships a Claude Code setup, and the project itself is built with it:
+Using AI tools is welcome. You remain responsible: you must understand and have reviewed what you submit, and by submitting you confirm you have the right to submit it under the project's licenses. Say so in the pull request when a substantial part was generated. Apart from your sign-off, commits carry no trailers such as `Co-Authored-By`; turn off the ones your tools add. The repository ships a Claude Code setup, and the project itself is built with it:
 
 | Path | What |
 |---|---|
@@ -84,7 +94,8 @@ project moved.
   sense without the id.
 - Body: the cause, why this solution, and what it does not cover. The diff
   already says what changed.
-- No co-author, tool or session lines.
+- The author's sign-off is the only trailer: no co-author, tool or session
+  lines.
 
 ```
 fix(floor): a click on a still pointer sends no motion (A47)
@@ -92,6 +103,8 @@ fix(floor): a click on a still pointer sends no motion (A47)
 XWayland reads a motion as a change of device, and Chromium then forgets
 its wheel position, so the first notch was lost. The place is now sent only
 when the app has not been told it yet.
+
+Signed-off-by: Your Name <you@example.com>
 ```
 
 **Unfinished work**
