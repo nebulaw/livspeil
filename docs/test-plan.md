@@ -433,6 +433,10 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N119 | Through nested Live: an app that says game opens, then disconnects | Live's pictures know it as a game; forgotten once it closed |
 | N120 | Through nested Live with `wp_presentation` on: two commits with feedback, each shown by a refresh built from Live's own store (`presentation::n120_feedback_follows_the_generation_the_floor_queued_at_commit`) | Each refresh completes its own commit's feedback with the time and sequence given: the generation Live reports is the one the Floor queued at commit (A56). The vblank time is supplied by the test; a real vblank needs the GPU session probes. |
 | N121 | The same, on a window with a subsurface (whole-tree frames): two commits with feedback and no refresh between them (`presentation::n121_a_frame_replaced_before_a_draw_ends_its_feedback_at_once`) | The first commit's feedback ends discarded at once, from the store's report of the replaced frame; the refresh then presents the second (A56) |
+| N122 | The Floor at scale 1.5: a window, and one asking to be fullscreen, from its first commit to its second picture (A44; `tests/outputs.rs`) | Told its scale before it draws; one `wl_surface.enter`, after its first content |
+| N123 | The output changes twice while a window has nothing drawn | The window learns the last scale and enters once, after its content; a surface with no role never does |
+| N124 | A window takes its content away, twice; another's role is destroyed under its surface | One `leave` each |
+| N125 | A menu; a layer surface mapped, unmapped and mapped again | Each enters with its content; the layer surface leaves and enters again |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
@@ -558,7 +562,7 @@ keyring. Each skips (said) without a GPU, XWayland, its app or
 | --- | --- | --- |
 | T70 | mpv fullscreen on X11 with GLX (as Minecraft draws), no input (A40) | The 300 frames play in about 5 s with almost none dropped. Before the fix: two of mpv's buffers shown, then nothing for the rest of the run |
 | T71 | The same with Vulkan on X11 (A40) | As T70 |
-| T72 | The same with Vulkan on Wayland | As T70. Fails on A44 until mpv draws on Livspeil's Wayland |
+| T72 | The same with Vulkan on Wayland | As T70. Before A44's fix mpv ended with a protocol error at its start |
 | T73 | T71's video once mpv's buffer is shown as it is (A38, F2.4) | Live composes no frame of its own between mpv's first and last buffer shown directly |
 | T75 | Five wheel clicks down over a fullscreen X11 window (A47) | Five core presses of button 5 |
 | T76 | The same read through XInput 2, as Chromium and Electron apps read it (A47) | Five motions of the scroll valuator, one per click |
