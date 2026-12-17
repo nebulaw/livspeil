@@ -399,30 +399,52 @@ impl SessionScreen {
         .map_err(RenderError::Sync)?;
         queue.submit([release]);
         self.targets[buffer].sync_state = ExternalTargetState::ColorAttachment;
-        if !self.targets[buffer].state.render() {
+        let Some(present) = self.submission(buffer, damage) else {
             return Ok(None);
-        }
-        let (send, screen) = (self.send.clone(), self.serial);
+        };
+        let send = self.send.clone();
         let epoch = self.epoch.load(Ordering::Acquire);
         let current_epoch = self.epoch.clone();
         queue.on_submitted_work_done(move || {
             if completion_is_current(&current_epoch, epoch) {
-                send(ToSession::Present {
-                    screen,
-                    buffer,
-                    damage,
-                });
+                send(present);
             }
         });
         Ok(Some(buffer))
+    }
+
+    /// Buffer `buffer` was drawn: it is the Floor's from here on, with the
+    /// message that presents it. `None` when Live did not hold it.
+    fn submission(&mut self, buffer: usize, damage: Option<Vec<DamageRect>>) -> Option<ToSession> {
+        let target = self.targets.get_mut(buffer)?;
+        target.state.render().then_some(ToSession::Present {
+            screen: self.serial,
+            buffer,
+            damage,
+        })
+    }
+
+    /// Whether `message` gives back a buffer that was presented and never
+    /// shown. Asked before [`Self::message`] takes it in.
+    pub(crate) fn gives_back_unshown(&self, message: &FromSession) -> bool {
+        matches!(
+            message,
+            FromSession::Free { screen, frame: Frame::Buffer(buffer) }
+                if *screen == self.serial
+                    && self.targets.get(*buffer).is_some_and(|t| t.state == TargetState::InFlight)
+        )
     }
 }
 
 #[cfg(test)]
 impl SessionScreen {
     /// A screen of `count` buffers on a device that draws nothing, for tests
-    /// of what its messages change.
-    pub(crate) fn without_a_gpu(serial: u64, count: usize) -> SessionScreen {
+    /// of what its messages change. `send` gets what it tells the Floor.
+    pub(crate) fn without_a_gpu(
+        serial: u64,
+        count: usize,
+        send: impl Fn(ToSession) + Send + Sync + 'static,
+    ) -> SessionScreen {
         let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
@@ -451,16 +473,18 @@ impl SessionScreen {
             targets: (0..count).map(|_| target()).collect(),
             paused: false,
             epoch: Arc::new(AtomicU64::new(0)),
-            send: Arc::new(|_| {}),
+            send: Arc::new(send),
             device,
         }
     }
 
-    /// What [`Self::render_damaged`] does to the lease of the buffer it
-    /// draws into, without the drawing.
-    pub(crate) fn lease_for_a_frame(&mut self) -> Option<usize> {
+    /// [`Self::render_damaged`] without the drawing, its GPU work done at
+    /// once.
+    pub(crate) fn submit_a_frame(&mut self) -> Option<usize> {
         let buffer = self.free_buffer()?;
-        self.targets[buffer].state.render().then_some(buffer)
+        let present = self.submission(buffer, None)?;
+        (self.send)(present);
+        Some(buffer)
     }
 }
 

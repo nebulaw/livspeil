@@ -57,6 +57,13 @@ impl State {
     pub(super) fn restart_output(&mut self, now: Duration) {
         self.reset_presentations(now, PresentationDiscardReason::Reset);
         self.presenter.reset();
+        self.compose_next = false;
+    }
+
+    /// What the screen's buffers hold says nothing about the screen any more:
+    /// each is drawn whole next.
+    pub(in crate::session_host) fn forget_drawn(&mut self) {
+        self.drawn_at.iter_mut().for_each(|drawn| *drawn = None);
     }
 
     /// The one rule for an error in presentation bookkeeping (a ledger or

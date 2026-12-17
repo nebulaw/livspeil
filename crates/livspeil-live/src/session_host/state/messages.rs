@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use livspeil_floor::session::{Frame, FromSession, PointerInput, ToSession};
-use livspeil_ui_compositor::{ReleaseReason, Terminal};
+use livspeil_ui_compositor::{ReleaseReason, Settled, Terminal};
 use livspeil_ui_core::{App, EntityId, Model};
 
 use super::super::end::SessionEnd;
@@ -64,8 +64,10 @@ impl State {
         {
             self.vblank.record(*screen, *sequence);
         }
-        if let Some(event) = self.screen_event(&message) {
-            self.apply_screen_event(event, now);
+        if let Some(event) = self.screen_event(&message)
+            && self.apply_screen_event(event, now)
+        {
+            app.request_frame();
         }
         match message {
             FromSession::Gpu { render_node } => self.gpu_offered(render_node, sender)?,
@@ -99,6 +101,7 @@ impl State {
     /// not hold, or a `Shown` it did not expect is no event.
     fn screen_event(&mut self, message: &FromSession) -> Option<ScreenEvent> {
         let screen = self.screen.as_mut()?;
+        let unshown = screen.gives_back_unshown(message);
         let shown = screen.message(message);
         let refresh_mhz = screen.refresh_mhz();
         let current = Some(screen.serial());
@@ -110,7 +113,10 @@ impl State {
                 refresh_mhz,
             }),
             FromSession::Free { screen, frame } if screen_event_is_current(current, *screen) => {
-                Some(ScreenEvent::Released { frame: *frame })
+                Some(ScreenEvent::Released {
+                    frame: *frame,
+                    unshown,
+                })
             }
             FromSession::Refused { screen, id } if screen_event_is_current(current, *screen) => {
                 Some(ScreenEvent::Refused { id: *id })
@@ -122,8 +128,10 @@ impl State {
     /// The one path from a screen's answer about a frame to the books (what
     /// Floor is told was presented or discarded) and to the output controller
     /// (the flight ends). The controller is told whatever the books say: that
-    /// is a fact about the screen event, not about the books.
-    pub(super) fn apply_screen_event(&mut self, event: ScreenEvent, now: Duration) {
+    /// is a fact about the screen event, not about the books. True when the
+    /// frame never reached the screen and nothing newer is on its way: it must
+    /// be drawn again.
+    pub(super) fn apply_screen_event(&mut self, event: ScreenEvent, now: Duration) -> bool {
         match event {
             ScreenEvent::Shown {
                 frame,
@@ -133,26 +141,56 @@ impl State {
             } => {
                 self.shown_presentation(frame, time, sequence, refresh_mhz, now);
                 self.settle(frame, Terminal::Shown);
+                self.compose_next = false;
+                false
             }
-            ScreenEvent::Released { frame } => {
+            ScreenEvent::Released { frame, unshown } => {
                 self.removed_presentation(frame, ReleaseReason::OutputReleased, "released", now);
-                self.settle(frame, Terminal::Released);
+                // The watchdog may have ended the flight before this answer;
+                // the buffer then still says that it was never shown.
+                let unshown = self.settle(frame, Terminal::Released) || unshown;
+                let lost = unshown && !self.presenter.in_flight();
+                if lost {
+                    self.frame_lost(frame, now);
+                }
+                lost
             }
             ScreenEvent::Refused { id } => {
                 let frame = Frame::Client(id);
                 self.removed_presentation(frame, ReleaseReason::OutputRefused, "refused", now);
                 self.settle(frame, Terminal::Refused);
+                self.compose_next = true;
+                self.forget_drawn();
+                !self.presenter.in_flight()
             }
         }
     }
 
+    /// `frame` left the output without being shown and nothing newer is on
+    /// its way: the next one is drawn whole, so that it cannot be taken for a
+    /// picture the screen has already, after one refresh, so that an output
+    /// that frees every frame costs one draw a refresh.
+    fn frame_lost(&mut self, frame: Frame, now: Duration) {
+        match frame {
+            Frame::Buffer(buffer) => {
+                if let Some(drawn) = self.drawn_at.get_mut(buffer) {
+                    *drawn = None;
+                }
+            }
+            Frame::Client(_) => {
+                self.forget_drawn();
+                self.compose_next = true;
+            }
+        }
+        self.presenter.kept(now);
+    }
+
     /// Only the frame in flight ends: a late answer about an earlier frame
     /// (queued in the output while a degrade reset the controller and another
-    /// frame was submitted) is counted and changes nothing.
-    fn settle(&mut self, frame: Frame, how: Terminal) {
-        let _ = self
-            .presenter
-            .settle(PresentationLedger::target(frame), how);
+    /// frame was submitted) is counted and changes nothing. True when it ended.
+    fn settle(&mut self, frame: Frame, how: Terminal) -> bool {
+        let target = PresentationLedger::target(frame);
+        self.presenter.settle(target, how) == Settled::Applied
     }
 
     /// A frame left the output without being shown: close its books.
@@ -396,7 +434,7 @@ impl State {
             self.cursor = Self::cursor_state_after_resume(live.read(app).hardware_pointer());
             // Back from another console: draw every buffer whole.
             self.history.clear();
-            self.drawn_at.iter_mut().for_each(|d| *d = None);
+            self.forget_drawn();
             app.request_frame();
         }
         if let Some(presented_at) = shown_time(message) {
@@ -416,8 +454,9 @@ pub(super) enum ScreenEvent {
         sequence: u32,
         refresh_mhz: u32,
     },
-    /// The screen let go of `frame` (a buffer it no longer scans out).
-    Released { frame: Frame },
+    /// The screen let go of `frame`: it no longer scans it out, or, when
+    /// `unshown`, never did.
+    Released { frame: Frame, unshown: bool },
     /// The screen refused the client buffer `id` given to it.
     Refused { id: u64 },
 }

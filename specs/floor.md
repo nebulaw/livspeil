@@ -1114,7 +1114,12 @@ compositor's frame callback is the refresh.
 **Hostile and failure cases.** A client that commits callbacks in a loop
 gets one answer per refresh. Hidden clients are throttled. While the seat
 is paused there are no refreshes and no answers, as now. A refused or
-failed flip is tried again a bounded number of times (part 4). The `OutputController` is a
+failed flip is tried again a bounded number of times (part 4): the frame
+comes back to Live unshown, and Live draws the next one whole, after one
+refresh, unless a newer one is on its way (`State::frame_lost`); so nothing
+stays unshown, and an output that frees every frame costs one draw a refresh.
+An app's buffer that was refused or came back unshown is composed, and Live
+composes until a frame is shown, whatever the app commits meanwhile. The `OutputController` is a
 plain value with one owner, the host today and the output thread in stage 3
 (it is `Send`): no lock, so no call waits or fails for another owner. A
 decision cannot fail: a time before the last one counts as the last one,

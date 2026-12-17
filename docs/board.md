@@ -296,8 +296,10 @@ output that frees every frame (A63's grace) cannot spin.
 4. `flight.rs` with hostile tests, unused.
 5. The switch to `Flights`; the three records and the adapter are deleted.
    `one_reset_ends_the_flight_and_its_books_together`.
-6. Unshown frames are shown again (finding a), a behaviour change by itself.
-   `a_frame_released_unshown_is_drawn_again_after_one_refresh`.
+6. Done. Unshown frames are shown again (finding a), a behaviour change by
+   itself. `a_frame_released_unshown_is_drawn_again_after_one_refresh`. An
+   answer after the watchdog counts too: the buffer still says that it was
+   never shown.
 7. `State` split by owner, with a compile-time `Send` test for
    `OutputState` and `SeatInput`.
 

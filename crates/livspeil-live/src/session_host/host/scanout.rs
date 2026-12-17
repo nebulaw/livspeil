@@ -117,6 +117,7 @@ impl<R: SceneRenderer> Host<R> {
         let no_scanout = self.st.switches.is_on(crate::mode::Switch::NoScanout);
         let allowed = surface.is_some_and(|surface| {
             !no_scanout
+                && !self.st.compose_next
                 && self.st.seat.scanout.allows(self.pictures.content(surface))
                 && self.pictures.scanout_eligible(surface, screen_size)
         });

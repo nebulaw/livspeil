@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod seat;
 mod stale_answers;
 mod submit;
+mod unshown;
 
 use super::*;
 use livspeil_floor::session::{Frame, FromSession};
@@ -210,6 +212,7 @@ fn a_late_answer_about_an_earlier_frame_does_not_acknowledge_the_next() {
         ScreenEvent::Refused { id: 5 },
         ScreenEvent::Released {
             frame: Frame::Client(5),
+            unshown: false,
         },
     ] {
         state.apply_screen_event(late, at);
@@ -229,6 +232,7 @@ fn a_refusal_or_release_ends_the_flight_whatever_the_books_know() {
         ScreenEvent::Refused { id: 9 },
         ScreenEvent::Released {
             frame: Frame::Client(9),
+            unshown: false,
         },
     ] {
         let (mut state, _floor) = degraded_state();

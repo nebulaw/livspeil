@@ -159,7 +159,7 @@ impl State {
         self.input.set_viewport(size);
         self.damage.reset();
         self.history.clear();
-        self.drawn_at.iter_mut().for_each(|at| *at = None);
+        self.forget_drawn();
         self.arm_cursor_plane(monitor.cursor_plane, sender, app, (live, pointer_view));
         app.request_frame();
     }

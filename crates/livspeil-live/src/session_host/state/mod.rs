@@ -80,6 +80,9 @@ pub(super) struct State {
     pub(super) frames: u64,
     /// An app's buffer was last shown as it is (direct scanout).
     pub(super) direct: bool,
+    /// An app's buffer did not reach the screen: Live composes until a frame
+    /// is shown, whatever the app commits meanwhile.
+    pub(super) compose_next: bool,
     /// Content identities attached to submitted output frames, awaiting the
     /// driver's `Shown` event. A report is emitted only for that exact frame.
     pub(super) pending_presentations: PresentationLedger,
@@ -180,6 +183,7 @@ impl State {
             drawn_at: Vec::new(),
             frames: 0,
             direct: false,
+            compose_next: false,
             vrr: false,
             presenter,
             pending_inputs: VecDeque::new(),
