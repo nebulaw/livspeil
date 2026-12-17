@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod submit;
+
 use super::*;
 use livspeil_floor::session::{Frame, FromSession};
 use livspeil_ui_compositor::{

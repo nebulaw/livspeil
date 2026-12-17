@@ -5,13 +5,15 @@
 //! input, the damage history, the presentation books and the output
 //! controller, and how each of the Floor's messages changes them.
 //!
-//! Three files, one owner each: this one holds the data and its startup and
-//! teardown; `messages` takes in the Floor's messages; `output` keeps the
-//! presentation books and drives the output controller, under the one rule
-//! that a bookkeeping error never ends the session (D97).
+//! One owner per file: this one holds the data and its startup and teardown;
+//! `messages` takes in the Floor's messages; `output` keeps the presentation
+//! books and drives the output controller, under the one rule that a
+//! bookkeeping error never ends the session (D97); `submit` is the one
+//! sequence by which a frame, composed or direct, reaches the output.
 
 mod messages;
 mod output;
+mod submit;
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +24,7 @@ pub(super) use messages::screen_event_is_current;
 pub(super) use output::composed_plan;
 #[cfg(test)]
 use output::idle;
+pub(super) use submit::Outgoing;
 
 use std::collections::VecDeque;
 use std::time::Duration;
