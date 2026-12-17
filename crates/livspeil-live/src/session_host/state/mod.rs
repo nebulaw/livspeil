@@ -103,7 +103,7 @@ pub(super) struct State {
     /// last mark.
     pub(super) timeline: crate::mode::Timeline,
     pub(super) missed_marked: u64,
-    /// Bookkeeping and presenter errors absorbed by [`State::degrade`].
+    /// Bookkeeping and presenter errors absorbed by [`State::degrade_presentations`].
     pub(super) degraded: u64,
 }
 

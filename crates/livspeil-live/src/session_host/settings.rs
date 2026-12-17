@@ -13,8 +13,9 @@ use livspeil_ui_host_winit::widget_platform::apply_config_event;
 use livspeil_ui_layout::Size;
 use livspeil_ui_theme::{ConfigEvent, ConfigWatcher};
 
+use super::host::Host;
+use super::input_settings;
 use super::state::State;
-use super::{Host, input_settings};
 use crate::Live;
 use crate::config::{ConfigFiles, SEAT_TAG, notify, settings_changed, settings_notice};
 use crate::live::{Notice, Topic};
