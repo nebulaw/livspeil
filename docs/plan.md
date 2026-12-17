@@ -442,8 +442,8 @@ approved (D97, D104); A43, A45 and A49 are merged; stage 1's scene (S2) is
 built headless, and stage 2 (presenter, content ledger, frame trace,
 content-only presentation, the bounded output boundary) is built and
 integrated in the session host. The first seat run of December 17 ended in
-A61 and A63; the fixes, and the rest of the seat checks, have not been on
-the seat. A cold review of December 17 found what is below.
+A61 and A63; both are fixed and seat-verified (v0.1.1, the same day), with
+Minecraft, Firefox and Spotify fullscreen. feh flickers again (A65). A cold review of December 17 found what is below.
 
 **Current goal (owner, 2026-12-17): finish the cleaning, fixes and refactors
 of the cold review (board A52 to A61), then go on with this Order.** Each
