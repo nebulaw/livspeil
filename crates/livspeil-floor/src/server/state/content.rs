@@ -134,13 +134,7 @@ impl ServerState {
             self.map_window(index, view.logical);
         }
         self.windows[index].content.dirty = true;
-        // A window with children or popups shows its root in a tree frame:
-        // a root-only frame would tell Live the window is one surface, and
-        // the next tree's kept children would name parts Live dropped.
-        if self.surface_tree_signature(index).len() > 1 {
-            self.pending_surface_frames.insert(id);
-        }
-        if self.pending_surface_frames.contains(&id) {
+        if self.root_waits_for_tree(index) || self.pending_surface_frames.contains(&id) {
             self.windows[index].content.picture = Some(stored);
         } else {
             let generation = self.next_content_generation();
@@ -151,10 +145,25 @@ impl ServerState {
         }
     }
 
-    /// Apply one child commit to its persistent part ledger. This is called
-    /// from the surface's own commit callback; traversing the whole tree here
-    /// would re-enter Smithay's surface-tree lock.
+    /// Whether window `index`'s new root content, of either kind, goes in a
+    /// tree frame, which is then due. A window with children or menus shows
+    /// its root in one: a root-only frame would tell Live the window is one
+    /// surface, and the next tree's kept children would name parts Live
+    /// dropped.
+    pub(super) fn root_waits_for_tree(&mut self, index: usize) -> bool {
+        let tree = self.surface_tree_signature(index).len() > 1;
+        if tree {
+            self.pending_surface_frames.insert(self.windows[index].id);
+        }
+        tree
+    }
+
+    /// Apply one child commit to its persistent part ledger; a tree frame is
+    /// due for it. This is called from the surface's own commit callback;
+    /// traversing the whole tree here would re-enter Smithay's surface-tree
+    /// lock.
     pub(super) fn collect_child(&mut self, index: usize, surface: &WlSurface) {
+        self.pending_surface_frames.insert(self.windows[index].id);
         let part = self.ensure_child_part(index, surface);
         let (assignment, damage) = take_commit(surface);
         let release = with_states(surface, release_of);
