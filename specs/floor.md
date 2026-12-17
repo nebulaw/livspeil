@@ -1099,8 +1099,9 @@ is paused there are no refreshes and no answers, as now. A refused or
 failed flip composes at the next refresh. The `OutputController` is a
 plain value with one owner, the host today and the output thread in stage 3
 (it is `Send`): no lock, so no call waits or fails for another owner. A
-decision cannot fail: a time before the last one and a refresh interval
-outside 0.5 ms to 1 s are clamped and counted. A frame in flight is
+decision cannot fail: a time before the last one counts as the last one,
+a refresh interval under 0.5 ms as 0.5 ms, and one over 1 s leaves the
+interval as it was; each is counted. A frame in flight is
 identified by its output target and has a deadline (`in_flight_timeout`)
 after which the presenter gives it up (counted). A decision is made and submitted
 in one turn, and a scanout the screen does not take is composed in the same

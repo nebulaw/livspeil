@@ -68,7 +68,7 @@ pub struct OutputStats {
     /// Frames the output released without showing.
     pub released: u64,
     /// Times that went backwards and refresh intervals no screen has, which
-    /// the presenter clamped.
+    /// the presenter replaced.
     pub clamped: u64,
 }
 
@@ -109,7 +109,7 @@ impl OutputController {
     }
 
     /// Follow the active output's interval for no-op refresh rests; one no
-    /// screen has is clamped and counted.
+    /// screen has is not taken as it is, and counted.
     pub fn set_refresh_interval(&mut self, interval: Duration) {
         self.presenter.set_refresh_interval(interval);
     }
