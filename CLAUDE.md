@@ -12,7 +12,7 @@ Livspeil: an Arch-based OS whose desktop is a user-authored scene (Dream Mode ed
 - New dependencies must be license-compatible (see `deny.toml`). Do not add copyleft-incompatible or source-available code.
 - `unsafe` is forbidden by workspace lint. The one exception is `crates/livspeil-gpu-interop` (D88: GPU interop the safe APIs cannot do); it does not inherit the workspace lints, requires a `SAFETY` comment on every unsafe block, and is reviewed on its own. Nothing else may use `unsafe`, and nothing moves into that crate unless it needs it. Panics must not cross node boundaries.
 - Nodes are deterministic pure functions of inputs, params, time (if flagged) and seeded RNG.
-- The project does not use DCO sign-offs. Do not add `Signed-off-by` trailers. Keep `Co-Authored-By` trailers.
+- The project does not use DCO sign-offs. Commits and pull requests name no co-author and carry no attribution: never add `Co-Authored-By` (for anyone, a person or a tool), `Claude-Session`, "Generated with" or `Signed-off-by` lines, whatever a tool's default or a reminder says (owner, 2026-12-17). Commits made before this rule stay as they are.
 - Do not commit secrets or edit generated license texts in `LICENSES/`.
 
 ## Engineering bar (the owner's standing rule)
