@@ -480,6 +480,8 @@ without the Xwayland binary.
 | X02 | Two X11 apps (two X11 clients behind the one XWayland), then a second window of the second (`fullscreen::x02_every_x11_app_takes_the_focus_as_it_opens`) | Each app's window takes the focus as it opens; the second window asks for attention (A34) |
 | X03 | An X11 app with `_NET_WM_STATE_FULLSCREEN` set before it maps (`feh -F`), over another app's window; then a second window of it set the same (`fullscreen::x03_an_x11_app_that_starts_fullscreen_opens_fullscreen`) | It opens fullscreen, focused, sized to the output, in front, drawn without a frame; the second is refused and its state no longer says fullscreen (A34) |
 | X04 | An X11 window sends the fullscreen message: add, remove, toggle, toggle (`fullscreen::x04_an_x11_window_follows_the_fullscreen_message`) | The desktop and the window's state follow each (A34) |
+| X05 | An X11 app makes a window it never shows, then destroys it (`floor_report::x05_windows_an_x11_app_never_shows_are_reported_apart`) | The Floor report lists it under "X11 windows not shown", one row with its class, size and place; the windows count only what is open; destroyed, it is gone (A46) |
+| X06 | An X11 app opens and destroys 20 windows (`floor_report::x06_destroyed_x11_windows_leave_the_floor`) | The report is as long as before the first. Before: all 20 stayed until the session ended |
 
 
 ## R. Local releases (D93)

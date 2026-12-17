@@ -667,8 +667,14 @@ impl ServerState {
             .any(|(i, w)| i != index && w.mapped && !w.overlay && app(w) == Some(this))
     }
 
+    /// The window that is X11 window `x`, by its X11 id. Smithay calls no
+    /// two surfaces equal once the window is destroyed, so by its equality
+    /// a destroyed window was never found and stayed for good (A46).
     fn x11_index(&self, x: &X11Surface) -> Option<usize> {
-        self.windows.iter().position(|w| w.x11() == Some(x))
+        let id = x.window_id();
+        self.windows
+            .iter()
+            .position(|w| w.x11().is_some_and(|mine| mine.window_id() == id))
     }
 
     fn xwayland_key(&self) -> Option<ClientKey> {

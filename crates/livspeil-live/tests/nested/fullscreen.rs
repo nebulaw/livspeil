@@ -18,9 +18,9 @@ use super::*;
 
 /// One X11 app: its own connection to the fixture's XWayland, so its own
 /// X11 client, as every app the person starts is.
-struct X11App {
-    conn: RustConnection,
-    root: Window,
+pub(super) struct X11App {
+    pub(super) conn: RustConnection,
+    pub(super) root: Window,
     net_wm_state: Atom,
     fullscreen: Atom,
 }
@@ -33,7 +33,7 @@ const TOGGLE: u32 = 2;
 impl X11App {
     /// Start XWayland if it is not, and connect; `None` (the test is
     /// skipped) without the Xwayland binary.
-    fn start(fx: &mut Fx) -> Option<X11App> {
+    pub(super) fn start(fx: &mut Fx) -> Option<X11App> {
         let conn = match fx.nested.xdisplay().get() {
             Some(display) => x11rb::connect(Some(&format!(":{display}"))).ok()?.0,
             None => xwayland(fx)?,
@@ -57,7 +57,7 @@ impl X11App {
 
     /// Map a toplevel titled `title`, fullscreen from the start (its
     /// state set before it is mapped, as `feh -F` does) or not.
-    fn open(&self, title: &str, fullscreen: bool) -> Window {
+    pub(super) fn open(&self, title: &str, fullscreen: bool) -> Window {
         let id = self.conn.generate_id().expect("id");
         self.conn
             .create_window(

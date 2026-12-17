@@ -2571,6 +2571,7 @@ fn n110_the_floor_reports_its_windows_over_the_message_boundary() {
     }
 }
 
+mod floor_report;
 mod fullscreen;
 mod menus;
 mod presentation;

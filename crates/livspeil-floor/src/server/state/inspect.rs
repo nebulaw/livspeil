@@ -4,7 +4,9 @@
 //! What the server reports to the Debug mode (A28d), answering
 //! [`ToFloor::Inspect`]: the output, the seat, the memory clients hold, the
 //! buffers in flight, XWayland, and each window with its shell, client,
-//! configure handshake, content and popups. Written on request only, on
+//! configure handshake, content and popups. X11 apps also make windows
+//! they never show (A46); those follow in a section of their own, a row
+//! each, so the windows read as what is open. Written on request only, on
 //! the server's thread, and bounded by `livspeil_inspect`.
 
 use livspeil_inspect::{Inspect, Inspector, Subject};
@@ -86,11 +88,20 @@ impl Inspect for ServerState {
                 |x| format!("display :{}, client {}", x.display, x.key.0),
             ),
         );
-        out.section("windows", self.windows.len(), None, |out| {
-            for window in &self.windows {
+        let (hidden, windows): (Vec<_>, Vec<_>) =
+            self.windows.iter().partition(|w| w.hidden_x11().is_some());
+        out.section("windows", windows.len(), None, |out| {
+            for window in windows {
                 window.inspect(out);
             }
         });
+        if !hidden.is_empty() {
+            out.section("X11 windows not shown", hidden.len(), None, |out| {
+                for window in hidden {
+                    window.inspect_hidden(out);
+                }
+            });
+        }
     }
 }
 
@@ -131,6 +142,48 @@ impl ServerState {
 }
 
 impl Window {
+    /// The X11 window this is, if its app does not show it: a helper never
+    /// mapped (toolkits keep several, for the clipboard, drags or their
+    /// group), or one hidden and not destroyed. It is kept because the app
+    /// may map it at any time, and goes when the app destroys it.
+    fn hidden_x11(&self) -> Option<&X11Surface> {
+        match &self.shell {
+            Shell::X11(x) if !self.mapped => Some(x),
+            _ => None,
+        }
+    }
+
+    /// One row for a window the app does not show: whose it is, where, and
+    /// what is still held for it (nothing, unless something leaks).
+    fn inspect_hidden(&self, out: &mut Inspector<'_>) {
+        let Some(x) = self.hidden_x11() else {
+            return;
+        };
+        let class = x.class();
+        let mut value = if class.is_empty() {
+            "no class".to_owned()
+        } else {
+            class
+        };
+        if let Some(pid) = x.pid() {
+            value.push_str(&format!(", process {pid}"));
+        }
+        let at = x.geometry();
+        value.push_str(&format!(
+            ", {}x{} at {},{}",
+            at.size.w, at.size.h, at.loc.x, at.loc.y
+        ));
+        let held = held(&self.content);
+        if !held.is_empty() {
+            value.push_str(&format!(", holds {}", held.join(", ")));
+        }
+        out.row_about(
+            &format!("window {}", self.id.0),
+            value,
+            Subject::Window(self.id.0),
+        );
+    }
+
     fn inspect(&self, out: &mut Inspector<'_>) {
         let label = format!("window {}", self.id.0);
         out.section(
@@ -247,14 +300,8 @@ impl Window {
     }
 }
 
-/// One surface's content ledger: the generation, and what the server holds
-/// or lent.
-fn inspect_content(
-    out: &mut Inspector<'_>,
-    label: &str,
-    part: &PartState,
-    subject: Option<Subject>,
-) {
+/// What the server holds or lent of one surface's content.
+fn held(part: &PartState) -> Vec<String> {
     let mut held = Vec::new();
     if part.picture.is_some() {
         held.push("a picture".to_owned());
@@ -272,6 +319,18 @@ fn inspect_content(
             if part.gpu_unsent { " (not sent)" } else { "" }
         ));
     }
+    held
+}
+
+/// One surface's content ledger: the generation, and what the server holds
+/// or lent.
+fn inspect_content(
+    out: &mut Inspector<'_>,
+    label: &str,
+    part: &PartState,
+    subject: Option<Subject>,
+) {
+    let held = held(part);
     let value = format!(
         "generation {}, at {},{}{}{}",
         part.generation,
