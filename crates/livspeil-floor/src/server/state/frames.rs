@@ -520,10 +520,11 @@ impl ServerState {
     }
 
     /// Return a complete surface-tree frame. Each picture is settled by the
-    /// number it was lent under, not by what the frame says of its part; DMA-BUF ownership goes
-    /// through the existing commit-number release ledger. Validation is
-    /// advisory here: even a malformed frame must still return any content
-    /// it carries, or a client-side bug could strand server-owned buffers.
+    /// number it was lent under, not by what the frame says of its part;
+    /// DMA-BUF ownership goes through the existing commit-number release
+    /// ledger. Validation is advisory here: even a malformed frame must still
+    /// return any content it carries, or a client-side bug could strand
+    /// server-owned buffers.
     pub(super) fn frame_done_surface(&mut self, window: WindowId, frame: SurfaceFrame) {
         // A returned frame gives content back; it answers no callback and
         // signals no barrier: the refresh does ([`ServerState::refreshed`]).
