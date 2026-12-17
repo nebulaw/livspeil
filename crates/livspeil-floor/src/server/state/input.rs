@@ -252,16 +252,7 @@ impl ServerState {
         ) else {
             return;
         };
-        let mut window = self.windows.remove(index);
-        let id = window.id;
-        let client = window.client;
-        let (mapped, unsent) = window.unmap();
-        self.give_back_unsent(unsent);
-        self.leave_output(&window);
-        self.forget_surface_frame_state(id);
-        if mapped {
-            self.out.send(FromFloor::Closed(id));
-        }
+        let Window { id, client, .. } = self.remove_window(index);
         tracing::debug!(?id, ?client, "floor: input-method popup dismissed");
     }
 
@@ -277,16 +268,7 @@ impl ServerState {
         else {
             return;
         };
-        let mut window = self.windows.remove(index);
-        let id = window.id;
-        let client = window.client;
-        let (mapped, unsent) = window.unmap();
-        self.give_back_unsent(unsent);
-        self.leave_output(&window);
-        self.forget_surface_frame_state(id);
-        if mapped {
-            self.out.send(FromFloor::Closed(id));
-        }
+        let Window { id, client, .. } = self.remove_window(index);
         tracing::debug!(?id, ?client, "floor: drag icon dismissed");
     }
 

@@ -175,6 +175,21 @@ impl ServerState {
         self.tell_opened(index, size);
     }
 
+    /// Window `index` is gone, its role destroyed or the surface dismissed:
+    /// its buffers go back to its client, nothing is kept by its number, and
+    /// Live is told it closed if it was open.
+    pub(super) fn remove_window(&mut self, index: usize) -> Window {
+        let mut window = self.windows.remove(index);
+        let (told, unsent) = window.unmap();
+        self.give_back_unsent(unsent);
+        self.leave_output(&window);
+        self.forget_surface_frame_state(window.id);
+        if told {
+            self.out.send(FromFloor::Closed(window.id));
+        }
+        window
+    }
+
     /// `window` shows nothing any more: neither it nor its menus, whose
     /// content goes with it, are on the output.
     pub(super) fn leave_output(&self, window: &Window) {
@@ -370,14 +385,9 @@ impl WlrLayerShellHandler for ServerState {
         }) else {
             return;
         };
-        let window = self.windows.remove(index);
-        self.leave_output(&window);
+        let window = self.remove_window(index);
         if self.desired_keyboard_focus == Some(window.id) {
             self.desired_keyboard_focus = None;
-        }
-        if window.mapped {
-            self.forget_surface_frame_state(window.id);
-            self.out.send(FromFloor::Closed(window.id));
         }
         self.arrange_layers();
         self.update_constraint();
@@ -590,13 +600,9 @@ impl XdgShellHandler for ServerState {
             }) {
                 self.dismiss_popup_grab();
             }
-            let w = self.windows.remove(i);
-            self.leave_output(&w);
+            let w = self.remove_window(i);
             if self.desired_keyboard_focus == Some(w.id) {
                 self.desired_keyboard_focus = None;
-            }
-            if w.mapped {
-                self.out.send(FromFloor::Closed(w.id));
             }
         }
         self.update_keyboard_focus();
