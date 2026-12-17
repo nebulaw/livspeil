@@ -443,7 +443,7 @@ built headless, and stage 2 (presenter, content ledger, frame trace,
 content-only presentation, the bounded output boundary) is built and
 integrated in the session host. The first seat run of December 17 ended in
 A61 and A63; both are fixed and seat-verified (v0.1.1, the same day), with
-Minecraft, Firefox and Spotify fullscreen. feh flickers again (A65). A cold review of December 17 found what is below.
+Minecraft, Firefox, Spotify and feh fullscreen. A cold review of December 17 found what is below.
 
 **Current goal (owner, 2026-12-17): finish the cleaning, fixes and refactors
 of the cold review (board A52 to A61), then go on with this Order.** Each
