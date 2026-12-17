@@ -631,6 +631,15 @@ pub enum ToFloor {
         /// Refresh rate in millihertz, or zero when unknown.
         refresh_mhz: u32,
     },
+    /// A refresh of the output that showed nothing new (Live drew and
+    /// kept the screen, no flip to wait for): the Floor answers these
+    /// windows' frame callbacks and signals their FIFO barriers and does
+    /// nothing else. It never completes or discards `wp_presentation`
+    /// feedback, so the feedback of a frame still in flight is untouched.
+    Refreshed {
+        /// Every window visible in the refresh.
+        windows: Vec<WindowId>,
+    },
     /// Live terminated one exact content generation without showing it.
     /// This only discards that queued callback batch; it cannot complete a
     /// later generation or answer frame callbacks.

@@ -68,6 +68,11 @@ impl ServerState {
                 sequence,
                 refresh_mhz,
             } => self.presented(windows, time, sequence, refresh_mhz),
+            ToFloor::Refreshed { windows } => {
+                for window in windows {
+                    self.refreshed(window);
+                }
+            }
             ToFloor::PresentationDiscarded { content, reason } => {
                 self.discard_presentation(content, reason)
             }
