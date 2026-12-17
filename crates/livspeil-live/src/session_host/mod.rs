@@ -926,9 +926,10 @@ impl<R: SceneRenderer> Host<R> {
 
     /// A draw that put nothing new on the screen: its refresh goes to the
     /// Floor now, with no flip to wait for, and answers frame callbacks only
-    /// (the feedback of a frame still in flight is not its to end). Presenter keeps such draws to one
-    /// a refresh, so a client committing only callbacks gets one answer a
-    /// refresh; Presenter owns that rest interval.
+    /// (the feedback of a frame still in flight is not its to end).
+    /// Presenter keeps such draws to one a refresh, so a client committing
+    /// only callbacks gets one answer a refresh; Presenter owns that rest
+    /// interval.
     fn refresh_now(&self, scene: &livspeil_ui_core::Scene, direct: Option<WindowId>) {
         let windows = self.pictures.visible(scene, direct);
         self.pictures.refreshed_without_flip(&windows);
