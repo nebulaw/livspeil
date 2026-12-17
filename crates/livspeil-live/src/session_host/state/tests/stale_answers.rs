@@ -120,23 +120,20 @@ impl Seat {
     /// The host reads everything waiting, as a turn of its loop does.
     fn host_reads(&mut self) {
         while let Some(message) = self.queue.pop_front() {
-            let restarts = matches!(message, FromSession::Paused | FromSession::Resumed);
             let now = self.tick();
             self.state
                 .handle(message, &self.sender, &mut self.app, now, (self.live, None))
                 .expect("no message here ends the session");
-            if restarts {
-                self.state.presenter.reset();
-            }
         }
     }
 
-    /// A newer screen, as `screen_connected` takes one in.
+    /// A newer screen, once its buffers are imported.
     fn connect_screen(&mut self, serial: u64) {
         self.serial = serial;
         self.flips = Flips::new(3);
-        self.state.screen = Some(SessionScreen::without_a_gpu(serial, 3));
-        self.state.presenter.reset();
+        let now = self.tick();
+        self.state
+            .take_screen(SessionScreen::without_a_gpu(serial, 3), now);
     }
 
     fn in_flight(&self) -> bool {
@@ -150,6 +147,22 @@ fn shown_on(screen: u64, frame: Frame) -> FromSession {
         frame,
         sequence: 1,
         time: None,
+    }
+}
+
+#[test]
+fn a_pause_and_a_resume_each_end_the_flight_and_its_books() {
+    for message in [FromSession::Paused, FromSession::Resumed] {
+        let mut seat = Seat::new();
+        let frame = seat.host_submits(None);
+        let at = seat.tick();
+        let trace = seat.state.begin_presentation(&[window(1, 1)], at);
+        seat.state.submit_presentation(frame, trace, at);
+        let case = format!("{message:?}");
+        seat.queue.push_back(message);
+        seat.host_reads();
+        assert!(!seat.in_flight(), "{case}");
+        assert_eq!(seat.state.pending_presentations.pending_len(), 0, "{case}");
     }
 }
 

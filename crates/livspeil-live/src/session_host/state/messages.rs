@@ -257,9 +257,7 @@ impl State {
         let size_px = screen_info.size;
         let size_mm = screen_info.size_mm;
         let connector = screen_info.connector.clone();
-        let buffer_count = screen_info.buffers.len();
         let cursor_plane = screen_info.cursor;
-        let refresh_mhz = screen_info.refresh_mhz;
         let callback_sender = sender.clone();
         let imported = SessionScreen::new(&selected.context.device, screen_info, move |message| {
             callback_sender.send(message);
@@ -273,9 +271,7 @@ impl State {
             size_mm,
             cursor_plane,
         });
-        self.reset_presentations(now, PresentationDiscardReason::Reset);
-        self.presenter.reset();
-        self.drawn_at = vec![None; buffer_count];
+        self.take_screen(imported, now);
         self.apply_scale(sender, app, (live, pointer_view));
         tracing::info!(
             session_id,
@@ -286,19 +282,27 @@ impl State {
             scale = self.scale,
             "session screen connected",
         );
-        if refresh_mhz > 0 {
-            let micros = 1_000_000_000 / u64::from(refresh_mhz);
+        app.request_frame();
+        Ok(())
+    }
+
+    /// `screen` takes the place of the one before: nothing of the old one is
+    /// awaited, no buffer of the new one holds a frame, and the pace is the
+    /// new one's.
+    pub(super) fn take_screen(&mut self, screen: SessionScreen, now: Duration) {
+        self.restart_output(now);
+        self.drawn_at = vec![None; screen.buffer_count()];
+        // Input timestamps belong to the output that was active when they
+        // were received: a hotplug or modeset must not attribute them to the
+        // first vblank of a new screen.
+        self.pending_inputs.clear();
+        if screen.refresh_mhz() > 0 {
+            let micros = 1_000_000_000 / u64::from(screen.refresh_mhz());
             let interval = Duration::from_micros(micros);
             self.scheduler.set_interval(interval);
             self.presenter.set_refresh_interval(interval);
         }
-        // Input timestamps belong to the output epoch that was active when
-        // they were received. A hotplug or modeset must not attribute them
-        // to the first vblank of a new screen.
-        self.pending_inputs.clear();
-        app.request_frame();
-        self.screen = Some(imported);
-        Ok(())
+        self.screen = Some(screen);
     }
 
     /// Put the pointer on the screen's cursor plane, when there is one
@@ -372,7 +376,7 @@ impl State {
         for event in self.input.focus_lost(now) {
             app.dispatch(event);
         }
-        self.reset_presentations(now, PresentationDiscardReason::Reset);
+        self.restart_output(now);
         tracing::info!(session_id = self.session_id, "session host paused");
         self.pending_inputs.clear();
         self.cursor = None;
@@ -390,6 +394,7 @@ impl State {
         self.input.event(message, now);
         if matches!(message, FromSession::Resumed) {
             tracing::info!(session_id = self.session_id, "session host resumed");
+            self.restart_output(now);
             // Floor reset the kernel cursor plane while the seat was
             // inactive. Re-arm the host-side state so the pointer is
             // sent again before the first resumed frame.

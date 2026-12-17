@@ -58,12 +58,9 @@ impl<R: SceneRenderer> Host<R> {
             self.start.elapsed(),
             (self.live, self.pointer_view),
         )?;
-        if paused || resumed {
-            self.st.presenter.reset();
-            self.ask_vrr(false);
-        } else if accepted_screen
-            && self.st.screen.as_ref().map(SessionScreen::serial) != prior_screen
-        {
+        let new_screen =
+            accepted_screen && self.st.screen.as_ref().map(SessionScreen::serial) != prior_screen;
+        if paused || resumed || new_screen {
             self.ask_vrr(false);
         }
         if paused {
