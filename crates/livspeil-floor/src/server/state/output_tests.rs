@@ -16,7 +16,7 @@ use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
 use x11rb::rust_connection::RustConnection;
 
 use super::*;
-use crate::testclient::{ClientConfig, TestClient};
+use crate::testclient::{ClientConfig, LayerClientConfig, LayerTestClient, TestClient};
 
 type Job = Box<dyn FnOnce(&mut ServerState) + Send>;
 
@@ -35,6 +35,7 @@ impl Floor {
         let (tx, told) = mpsc::channel();
         let options = ServerOptions {
             listen: false,
+            layer_shell: true,
             unrefreshed_answer: Duration::from_secs(600),
             ..ServerOptions::default()
         };
@@ -87,11 +88,14 @@ impl Floor {
         }
     }
 
-    fn client(&self) -> (TestClient, EventQueue<TestClient>) {
+    fn connect(&self) -> Connection {
         let (ours, theirs) = UnixStream::pair().expect("socket pair");
         self.messages.send(ToFloor::AddClient(ours)).expect("sent");
-        let conn = Connection::from_socket(theirs).expect("connection");
-        TestClient::new(&conn, ClientConfig::default()).expect("client")
+        Connection::from_socket(theirs).expect("connection")
+    }
+
+    fn client(&self) -> (TestClient, EventQueue<TestClient>) {
+        TestClient::new(&self.connect(), ClientConfig::default()).expect("client")
     }
 }
 
@@ -112,11 +116,7 @@ fn on_output(state: &mut ServerState) -> usize {
     surfaces.matches("ObjectId(wl_surface@").count()
 }
 
-fn until(
-    client: &mut TestClient,
-    queue: &mut EventQueue<TestClient>,
-    done: impl Fn(&TestClient) -> bool,
-) {
+fn until<C>(client: &mut C, queue: &mut EventQueue<C>, done: impl Fn(&C) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !done(client) {
         assert!(Instant::now() < deadline, "the client never got there");
@@ -186,6 +186,63 @@ fn n126_a_menu_closed_surface_first_leaves_nothing_on_the_output() {
 #[test]
 fn n126_a_menu_of_a_gone_client_leaves_nothing_on_the_output() {
     menus_leave_nothing(Close::Disconnect);
+}
+
+/// N126: a menu taken away under its open submenu, which xdg-shell asks a
+/// client not to do, takes the submenu off the output with it.
+#[test]
+fn n126_a_menu_closed_before_its_submenu_takes_it_off_the_output() {
+    let floor = Floor::start();
+    let (mut client, mut queue) = floor.client();
+    until(&mut client, &mut queue, |c| !c.outputs_told.is_empty());
+    let qh = queue.handle();
+    client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    until(&mut client, &mut queue, |c| c.popup_configured);
+    client
+        .create_submenu(&qh, (60, 30), (70, 10))
+        .expect("submenu");
+    until(&mut client, &mut queue, |c| c.submenus_configured == 1);
+    queue.roundtrip(&mut client).expect("roundtrip");
+    assert_eq!(floor.ask(on_output), 3, "a window, its menu and submenu");
+    client.drop_popup_role().expect("the menu");
+    queue.roundtrip(&mut client).expect("roundtrip");
+    assert_eq!(floor.ask(on_output), 1, "the window alone");
+    drop((client, queue));
+    floor.until("the client's end", |state| state.windows.is_empty());
+    assert_eq!(floor.ask(on_output), 0, "left behind by a gone client");
+}
+
+/// N126: a layer surface's menu follows the same rule: closed by itself, and
+/// open when the layer surface's role is destroyed under it.
+#[test]
+fn n126_a_layer_surfaces_menu_leaves_nothing_on_the_output() {
+    let floor = Floor::start();
+    for _ in 0..8 {
+        let (mut client, mut queue) =
+            LayerTestClient::new(&floor.connect(), LayerClientConfig::default())
+                .expect("layer client");
+        until(&mut client, &mut queue, |c| !c.outputs_told.is_empty());
+        let qh = queue.handle();
+        for _ in 0..2 {
+            client.popup_configured = false;
+            assert!(client.create_popup(&qh, (80, 40), (30, 20)));
+            until(&mut client, &mut queue, |c| c.popup_configured);
+            queue.roundtrip(&mut client).expect("roundtrip");
+            assert_eq!(floor.ask(on_output), 2, "a layer surface and its menu");
+            client.destroy_popup();
+            queue.roundtrip(&mut client).expect("roundtrip");
+            assert_eq!(floor.ask(on_output), 1, "the menu stayed");
+        }
+        client.popup_configured = false;
+        assert!(client.create_popup(&qh, (80, 40), (30, 20)));
+        until(&mut client, &mut queue, |c| c.popup_configured);
+        queue.roundtrip(&mut client).expect("roundtrip");
+        client.drop_role();
+        queue.roundtrip(&mut client).expect("roundtrip");
+        assert_eq!(floor.ask(on_output), 0, "its menu stayed without it");
+    }
 }
 
 /// An X11 window of XWayland's, mapped.

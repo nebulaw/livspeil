@@ -152,9 +152,11 @@ impl ServerState {
 
     /// The menu on `surface` is gone, with its role or with the surface
     /// itself: it and the menus opened from it leave their window's tree and
-    /// the output, with their content, and the window is drawn without them.
-    /// Its entry goes at once: the surface may become another menu, which
-    /// must not be taken for this one.
+    /// the output, and the window is drawn without them. What each menu's own
+    /// surface showed is dropped; a subsurface of it keeps its part until it
+    /// is destroyed itself, undrawn while its menu is in no tree. The entry
+    /// goes at once: the surface may become another menu, which must not be
+    /// taken for this one.
     pub(super) fn remove_popup(&mut self, surface: &WlSurface) {
         let Some((index, closed)) = self.windows.iter().enumerate().find_map(|(index, window)| {
             let closed = window

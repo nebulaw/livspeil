@@ -451,6 +451,8 @@ impl LayerTestClient {
         size: (u32, u32),
         offset: (i32, i32),
     ) -> bool;
+    /// Destroy the popup's role and surface.
+    pub fn destroy_popup(&mut self);
 }
 // impl Debug, CompositorHandler, OutputHandler, LayerShellHandler, PopupHandler, Dispatch, ShmHandler, ProvidesRegistryState
 

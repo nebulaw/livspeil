@@ -169,6 +169,11 @@ impl LayerTestClient {
         true
     }
 
+    /// Destroy the popup's role and surface.
+    pub fn destroy_popup(&mut self) {
+        self.popup.take();
+    }
+
     pub(super) fn draw(&mut self, qh: &QueueHandle<Self>) {
         let (width, height) = self.size;
         if width == 0 || height == 0 {
