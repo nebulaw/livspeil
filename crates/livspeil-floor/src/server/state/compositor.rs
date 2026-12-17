@@ -44,7 +44,7 @@ impl CompositorHandler for ServerState {
                 let mut changed_window = None;
                 let mut destroyed_window = None;
                 let mut destroyed_dnd_icon = None;
-                let mut released = Vec::new();
+                let mut unsent = Vec::new();
                 for window in &mut state.windows {
                     if window
                         .surface
@@ -55,19 +55,16 @@ impl CompositorHandler for ServerState {
                         if matches!(&window.shell, Shell::DndIcon(_)) {
                             destroyed_dnd_icon = Some((window.id, window.client, window.mapped));
                         }
-                        let mut dropped = window.content.unmap();
+                        unsent.extend(window.content.unmap());
                         for (_, mut part) in window.child_content.drain() {
-                            dropped.add(part.unmap());
+                            unsent.extend(part.unmap());
                         }
-                        released.push((window.client, dropped));
                     } else if let Some(mut part) = window.child_content.remove(&part_id) {
-                        released.push((window.client, part.unmap()));
+                        unsent.extend(part.unmap());
                         changed_window = Some(window.id);
                     }
                 }
-                for (client, dropped) in released {
-                    state.settle_dropped(client, dropped);
-                }
+                state.give_back_unsent(unsent);
                 if let Some(window) = destroyed_window {
                     state.forget_surface_frame_state(window);
                 }
@@ -400,14 +397,6 @@ impl ServerState {
                     buffer.release();
                     return;
                 };
-                let bytes = self.windows[index]
-                    .content
-                    .picture
-                    .take()
-                    .map_or(0, |picture| picture.pixels.len());
-                if bytes != 0 {
-                    self.release_picture(client, bytes);
-                }
                 let view = self
                     .admitted_dmabuf(&buffer)
                     .map(|d| d.size())
@@ -476,11 +465,10 @@ impl ServerState {
             Some(BufferAssignment::Removed) => {
                 signal(release);
                 let window = self.windows[index].id;
-                let client = self.windows[index].client;
                 let is_layer = self.windows[index].layer.is_some();
-                let (told, dropped) = self.windows[index].unmap();
+                let (told, unsent) = self.windows[index].unmap();
                 self.leave_output(&self.windows[index]);
-                self.settle_dropped(client, dropped);
+                self.give_back_unsent(unsent);
                 if is_layer {
                     if let Some(layer) = self.windows[index].layer.as_mut() {
                         layer.active = false;
