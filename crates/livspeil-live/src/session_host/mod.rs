@@ -75,13 +75,12 @@ mod timing;
 pub use end::{GpuFailure, SessionEnd};
 pub use settings::Settings;
 
-use gpu_poller::GpuPoller;
 use host::{Host, Pumped};
 use retained_frame::RetainedFrame;
 use state::State;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Instant;
 
 use livspeil_floor::session::{FromSession, SessionOutput, ToSession};
@@ -160,11 +159,14 @@ pub fn run<R: SceneRenderer>(
     let wake = move || {
         let _ = session_wake.send(());
     };
+    let cannot_start = |e| format!("cannot start the session output: {e}");
     let (output, messages) = match output {
-        Output::Seat => SessionOutput::start(Default::default(), wake),
-        Output::Headless(options) => SessionOutput::start_headless(options, wake),
-    }
-    .map_err(|e| SessionEnd::Start(format!("cannot start the session output: {e}")))?;
+        Output::Seat => SessionOutput::start(Default::default(), wake)
+            .map_err(|e| SessionEnd::Start(cannot_start(e)))?,
+        // A headless screen needs nothing but a render node.
+        Output::Headless(options) => SessionOutput::start_headless(options, wake)
+            .map_err(|e| SessionEnd::NoGpu(cannot_start(e)))?,
+    };
     let (live, pointer_view) = (mounted.live, mounted.pointer);
     #[allow(clippy::cast_possible_truncation)]
     let server = ServerOptions {
@@ -230,13 +232,10 @@ pub fn run<R: SceneRenderer>(
     };
     host.poll_settings(true);
     loop {
-        match wake_rx.recv_timeout(host.wait()) {
-            Ok(()) | Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                return Err(SessionEnd::OutputGone);
-            }
-        }
-        if let Some(failure) = host.gpu_poller.as_ref().and_then(GpuPoller::failure) {
+        // A wake or the timeout: what happened is in the channels below. The
+        // host keeps a sender, so this one never closes.
+        let _ = wake_rx.recv_timeout(host.wait());
+        if let Some(failure) = host.gpu_failure() {
             return Err(failure.into());
         }
         // Everything waiting: the session's messages, then the apps'.
@@ -250,7 +249,9 @@ pub fn run<R: SceneRenderer>(
             return Ok(());
         }
         host.reconcile_presenter();
-        host.draw()?;
+        if let Err(failure) = host.draw() {
+            return Err(failure.first_cause(host.gpu_failure()).into());
+        }
     }
 }
 

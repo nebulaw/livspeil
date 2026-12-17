@@ -11,8 +11,11 @@ use crate::session::RenderError;
 /// say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionEnd {
-    /// The session could not be set up: the seat, a GPU that draws on its
-    /// screen, or the Wayland server.
+    /// No GPU here can draw on the session's screen: no render node, no
+    /// device for it, or one that cannot import the screen's buffers. The
+    /// machine lacks something; nothing broke.
+    NoGpu(String),
+    /// The session could not be set up: the seat, or the Wayland server.
     Start(String),
     /// The GPU failed (D107).
     Gpu(GpuFailure),
@@ -27,7 +30,7 @@ pub enum SessionEnd {
 impl std::fmt::Display for SessionEnd {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Start(why) | Self::Screen(why) => f.write_str(why),
+            Self::NoGpu(why) | Self::Start(why) | Self::Screen(why) => f.write_str(why),
             Self::Gpu(failure) => failure.fmt(f),
             Self::Floor => {
                 f.write_str("nested Floor server stopped; see the preceding server error")
@@ -56,6 +59,18 @@ pub enum GpuFailure {
     Frame(RenderError<String>),
 }
 
+impl GpuFailure {
+    /// What to end on when drawing failed with `self`: what the poller had
+    /// `latched` by then, when it had, because that came first (D107).
+    pub(super) fn first_cause(self, latched: Option<GpuFailure>) -> GpuFailure {
+        let Some(first) = latched else {
+            return self;
+        };
+        tracing::error!(failure = %self, cause = %first, "a frame failed on a GPU that was gone");
+        first
+    }
+}
+
 impl std::fmt::Display for GpuFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -76,6 +91,14 @@ impl std::error::Error for GpuFailure {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_frame_ends_on_the_device_lost_before_it() {
+        let lost = GpuFailure::Lost("(Unknown): hung".into());
+        let frame = GpuFailure::Frame(RenderError::Draw("no memory".into()));
+        assert_eq!(frame.clone().first_cause(Some(lost.clone())), lost);
+        assert_eq!(frame.clone().first_cause(None), frame);
+    }
 
     #[test]
     fn each_end_says_its_cause() {

@@ -213,9 +213,9 @@ impl State {
         if self.gpu.is_some() {
             return Ok(());
         }
-        let selected = SessionGpu::for_render_node(render_node).map_err(SessionEnd::Start)?;
+        let selected = SessionGpu::for_render_node(render_node).map_err(SessionEnd::NoGpu)?;
         let message = targets(&selected.adapter, &selected.context.device).ok_or_else(|| {
-            SessionEnd::Start("the selected GPU cannot import session DMA-BUF targets".into())
+            SessionEnd::NoGpu("the selected GPU cannot import session DMA-BUF targets".into())
         })?;
         sender.send(message);
         self.gpu = Some(selected);
@@ -262,6 +262,8 @@ impl State {
         let imported = SessionScreen::new(&selected.context.device, screen_info, move |message| {
             callback_sender.send(message);
         })
+        // Not `NoGpu`: the Floor made these buffers in a layout this device
+        // said it imports, so a refusal is a fault of ours or the driver's.
         .map_err(|e| SessionEnd::Screen(format!("cannot import session scanout buffers: {e}")))?;
         // The desktop is laid out in logical pixels: the screen's over its
         // scale (`seat.toml`, or the monitor's density). New buffers: each
