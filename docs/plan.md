@@ -752,7 +752,11 @@ What D77 switched off, to be turned on again before going to production:
 2. Return to one pull request per change, merged by the owner (`CLAUDE.md`, "How work is organised").
 3. Consider branch protection on `main` requiring those checks.
 
-The `CLA` workflow stayed on.
+4. The CLA: settle the five points at the end of `CLA.md`, then set the
+   repository variable `CLA_ENABLED` and the `PERSONAL_ACCESS_TOKEN` secret.
+
+The `CLA` workflow stayed on, but does nothing until then. The sign-off check
+(D110) is on for every pull request.
 
 ## Risks
 
