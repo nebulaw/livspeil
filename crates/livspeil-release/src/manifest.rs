@@ -7,8 +7,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ReleaseError;
 use crate::date::{date_seconds, stamp};
-use crate::{ReleaseError, read_limited};
+use crate::files::read_limited;
 
 /// The largest manifest read; a bigger file is not a manifest.
 pub const MAX_MANIFEST: u64 = 1024 * 1024;
