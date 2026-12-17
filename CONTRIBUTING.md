@@ -22,7 +22,7 @@ Your contribution is licensed under the license of the part you modify: GPL-3.0-
 
 ## 3. AI-assisted contributions
 
-Using AI tools is welcome. You remain responsible: you must understand and have reviewed what you submit, and by submitting you confirm you have the right to submit it under the project's licenses. Say so in the pull request when a substantial part was generated. Apart from your sign-off, commits carry no trailers such as `Co-Authored-By`; turn off the ones your tools add. The repository ships a Claude Code setup, and the project itself is built with it:
+Using AI tools is welcome. You remain responsible: you must understand and have reviewed what you submit, and by submitting you confirm you have the right to submit it under the project's licenses. Say so in the pull request when a substantial part was generated. Apart from your sign-off, commits carry no trailers such as `Co-Authored-By`; turn off the ones your tools add. The project itself is written by its owner with Claude Code, whose setup the repository ships; the owner's agents sign off under the owner's standing authority (D110, and the README's "How it is made"):
 
 | Path | What |
 |---|---|

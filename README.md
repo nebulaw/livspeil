@@ -39,6 +39,10 @@ command line, scripting, Dream Mode, releases, Live Mode with `try` and
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Setup, the repository's layout and crates, checks, the CLA, adding a node |
 | [`DESIGN.md`](DESIGN.md) | The design rules |
 
+## How it is made
+
+Livspeil is written by its owner with AI coding agents (Claude Code; its setup is in [`.claude/`](.claude/) and [`CLAUDE.md`](CLAUDE.md)). The owner directs the work and answers for every change: each commit is authored and signed off as `nebulaw`, the agents' commits included, under the owner's standing authority (decision D110), and a release is used only after the owner has tried and approved it. Other contributors say in their pull request when a substantial part was generated ([CONTRIBUTING.md](CONTRIBUTING.md), section 3).
+
 ## License
 
 Core: GPL-3.0-or-later. Node API, SDK and Livspeil UI: MPL-2.0. Docs and specs: CC BY 4.0. See [docs/licensing.md](docs/licensing.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
