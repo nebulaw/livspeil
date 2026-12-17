@@ -150,6 +150,14 @@ impl Store {
         }
     }
 
+    /// Record a decision. The caller holds the store's lock and has checked
+    /// that the release is a candidate.
+    pub(crate) fn decide(&self, release: &Release, verdict: &Verdict) -> Result<(), ReleaseError> {
+        // A table of strings always serializes.
+        let text = toml::to_string(verdict).unwrap_or_default();
+        write_atomic(&release.dir.join(VERDICT_FILE), &text)
+    }
+
     /// Whether a session has started from `release` ([`Store::record_start`]).
     #[must_use]
     pub fn has_started(&self, release: &Release) -> bool {

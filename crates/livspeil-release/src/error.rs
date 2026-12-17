@@ -75,6 +75,23 @@ pub enum ReleaseError {
         /// Why it is left alone, and what to do.
         why: String,
     },
+    /// The release (its title) is approved, so it cannot be rejected.
+    Approved(String),
+    /// The candidate's tag is there and its approval is not recorded.
+    TaggedCandidate {
+        /// Its title.
+        title: String,
+        /// The tag.
+        tag: String,
+    },
+    /// No session has started from the release (its title), so nobody has
+    /// tried what would be approved.
+    NotStarted(String),
+    /// The release (its title) was built from changes not committed, so no
+    /// commit is what was tried.
+    BuiltDirty(String),
+    /// The release (its id) has no version to approve.
+    NoVersion(String),
     /// Something about the source repository, which only the developer
     /// commands need.
     Source(SourceError),
@@ -125,6 +142,15 @@ pub enum SourceError {
         product: Product,
         /// What the tag stands on.
         commit: String,
+    },
+    /// The version's tag stands on another commit than the release's.
+    TagElsewhere {
+        /// The tag.
+        tag: String,
+        /// The commit it stands on.
+        commit: String,
+        /// The commit the release was built from.
+        expected: String,
     },
     /// The checkout moved to another commit while it was being built.
     Moved(PathBuf),
@@ -182,6 +208,15 @@ impl fmt::Display for SourceError {
                  (livspeil release bump patch)",
                 product.version.tag()
             ),
+            SourceError::TagElsewhere {
+                tag,
+                commit,
+                expected,
+            } => write!(
+                f,
+                "the tag {tag} stands on {commit}, not on {expected}, which this release was \
+                 built from; it is left alone"
+            ),
             SourceError::Moved(path) => write!(
                 f,
                 "{} moved to another commit during the build; build again",
@@ -234,6 +269,24 @@ impl fmt::Display for ReleaseError {
             ),
             ReleaseError::MissingBinary(p) => write!(f, "{}: no such program", shown_path(p)),
             ReleaseError::MissingFonts(p) => write!(f, "{}: no such font folder", shown_path(p)),
+            ReleaseError::Approved(title) => write!(
+                f,
+                "{title} is approved; fix it in the next version (livspeil release bump patch)"
+            ),
+            ReleaseError::TaggedCandidate { title, tag } => write!(
+                f,
+                "{title} has its tag {tag} already: finish with `livspeil release approve`, or \
+                 delete the tag and reject again"
+            ),
+            ReleaseError::NotStarted(title) => write!(
+                f,
+                "no session has started from {title}; run it first (livspeil wake)"
+            ),
+            ReleaseError::BuiltDirty(title) => write!(
+                f,
+                "{title} was built from changes that were not committed; build it again"
+            ),
+            ReleaseError::NoVersion(id) => write!(f, "release {id} has no version to approve"),
             ReleaseError::Source(error) => error.fmt(f),
             ReleaseError::Refused { path, why } => write!(f, "{}: {why}", shown_path(path)),
         }

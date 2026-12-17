@@ -209,10 +209,7 @@ fn r46_without_git_a_developer_command_says_so() {
     assert_eq!(repo.state(), before);
     // One that always fails.
     assert!(matches!(
-        source_error(
-            repo.checkout_with(Git::at("/bin/false"))
-                .bump(&Raise::Patch)
-        ),
+        source_error(repo.checkout_with(Git::at("false")).bump(&Raise::Patch)),
         SourceError::Git { .. }
     ));
     assert_eq!(repo.state(), before);

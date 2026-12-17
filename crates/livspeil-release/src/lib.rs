@@ -57,6 +57,7 @@
 
 #![forbid(unsafe_code)]
 
+mod approval;
 mod bump;
 mod candidate;
 mod cargo_files;
@@ -72,6 +73,7 @@ mod text;
 mod verdict;
 mod version;
 
+pub use approval::{AfterRejection, Approval, Rejection};
 pub use bump::{Bump, Raise};
 pub use candidate::Build;
 pub use checkout::Checkout;

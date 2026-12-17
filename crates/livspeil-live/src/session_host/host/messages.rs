@@ -81,6 +81,7 @@ impl<R: SceneRenderer> Host<R> {
         }
         if accepted_screen && self.publish_environment && self.session_environment.is_none() {
             self.session_environment = Some(SessionEnvironment::start(&self.socket));
+            crate::releases::record_session_start();
         }
         if attach && let Some(gpu) = &self.st.gpu {
             // Apps draw on this GPU: the Floor offers what it imports, then

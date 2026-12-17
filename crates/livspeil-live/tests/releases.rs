@@ -14,7 +14,7 @@ use std::rc::Rc;
 use livspeil_desk::{Launch, Rect};
 use livspeil_live::releases::{self, ReleaseMonitor, Restart};
 use livspeil_live::{Blank, Live, Mounted, mount};
-use livspeil_release::Manifest;
+use livspeil_release::{Manifest, Store};
 use livspeil_ui_core::{App, TestHost};
 use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
@@ -23,6 +23,7 @@ use livspeil_ui_widgets::Env;
 
 const OLD: &str = "20261205-1000-aaaaaaaa";
 const NEW: &str = "20261205-1100-bbbbbbbb";
+const NOW: &str = "2026-12-18T09:00:00Z";
 
 struct Fx {
     h: TestHost,
@@ -153,6 +154,40 @@ fn r02_restart_now_makes_it_current_and_restarts() {
             .ends_with("current/bin/livspeil-live"),
         "the restart runs the current release"
     );
+}
+
+#[test]
+fn r04_a_release_rejected_while_its_offer_shows_is_not_made_current() {
+    let mut fx = fx();
+    let (root, monitor) = store();
+    let (restarts, restart) = restart_counter();
+    releases::check(&mut fx.h.app, fx.m.toasts, &monitor, false, &restart);
+    fx.h.run_until_idle(1000);
+    // `livspeil release reject`, run in a terminal meanwhile.
+    Store::new(root.path())
+        .reject(NEW, "feh flickers".parse().unwrap(), None, NOW)
+        .unwrap();
+    click(&mut fx, "toast-action:1");
+    assert!(current(root.path()).ends_with(OLD), "still the old one");
+    assert_eq!(restarts.get(), 0);
+    assert_eq!(
+        fx.m.toasts.read(&fx.h.app).active().len(),
+        1,
+        "the owner is told why"
+    );
+}
+
+#[test]
+fn r05_a_rejected_release_is_not_offered() {
+    let mut fx = fx();
+    let (root, monitor) = store();
+    let (_, restart) = restart_counter();
+    Store::new(root.path())
+        .reject(NEW, "feh flickers".parse().unwrap(), None, NOW)
+        .unwrap();
+    releases::check(&mut fx.h.app, fx.m.toasts, &monitor, false, &restart);
+    fx.h.run_until_idle(1000);
+    assert!(fx.m.toasts.read(&fx.h.app).active().is_empty());
 }
 
 #[test]

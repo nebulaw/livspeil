@@ -456,9 +456,12 @@ without the Xwayland binary.
 ## R. Local releases (D93)
 
 `crates/livspeil-release` (unit tests: ids, manifests, installing,
-switching, rollback, the command link), `crates/livspeil-live/src/releases.rs`
+switching, rollback, the command link) and its `tests/` (R30 to R69, on
+temporary Git repositories that read nobody's configuration),
+`crates/livspeil-cli/tests/release.rs` (R70 to R76, the commands as typed),
+`crates/livspeil-live/src/releases.rs`
 (unit tests: the monitor), `crates/livspeil-live/tests/releases.rs` (R01 to
-R03) and `tests/goldens.rs` (R10). Stores are temporary folders, never the
+R05) and `tests/goldens.rs` (R10). Stores are temporary folders, never the
 owner's.
 
 | Id | Case | Expected |
@@ -466,8 +469,14 @@ owner's.
 | R01 | Live run from release A; B installed after it; check twice | B offered once in a sticky toast with "Restart now" and "Later"; Later makes B current, no restart, not offered again |
 | R02 | The same, nested; Restart now | B current, the restart hook runs once, into `current/bin/livspeil-live` |
 | R03 | Live run from a cargo build | Not a release: nothing offered |
-| R10 | The offer over a window (golden `release-offer`) | "Update ready", the date, 3 changes and the newest, the two actions in a row under the text, neutral |
-| R20 | Owner: create a Git tag, run `make release`; run `~/.local/bin/livspeil wake`; commit something; try `make release` without a tag, then tag and release again | The tagged release records its tag; an untagged commit is refused; the second tagged release is offered within seconds; Later, then quit and start: the new one runs (`livspeil release`); `livspeil rollback` goes back; Restart now starts Live again into the newest |
+| R04 | The offered release is rejected while the toast shows; Restart now | Not made current, no restart, a notice says why |
+| R05 | A rejected newer release is installed | Not offered |
+| R10 | The offer over a window (golden `release-offer`) | "Update ready", "Eden 0.1.2, candidate 2" and the date, 3 changes and the newest, the two actions in a row under the text, neutral |
+| R20 | Owner: `livspeil release bump patch`, `make release`, `livspeil update`, then `livspeil wake` from a console; then `livspeil release approve`, or `livspeil release reject "reason"`, fix, `make release` again | `livspeil releases` shows "Eden 0.1.2, candidate 1"; approving makes the tag `v0.1.2` on its commit; rejecting goes back, and the next build is candidate 2 |
+| R30 to R36 | Releases without a version next to new ones; candidate numbers, also two installs at once; rejected and unreadable verdicts; the start record | The old ones list, update and roll back, and their reader takes the new manifests; numbers are unique; nothing leads to a rejected release; an unreadable verdict is neither offered nor lost |
+| R40 to R47 | `bump`: the commit, a dirty tree, a detached HEAD, a refused commit, several at once, finding the source, no Git, a hostile folder name | Only the two files are committed, without a tag; every refusal leaves files, commits and tags as they were |
+| R50 to R56 | What `make release` checks before and after the build | A numbered candidate of the commit; a dirty, moved, tagged or approved one is refused |
+| R60 to R69 | `approve` and `reject`: cut short half way, run again, both at once, a tag elsewhere, Git failing, nothing before to go back to | One verdict, the tag on the built commit or none, the manifest unchanged |
 
 ## T. The session's screen (Linux)
 

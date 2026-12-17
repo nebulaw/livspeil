@@ -371,8 +371,9 @@ it changes; a mistake is shown and the last good settings are kept.
 **F10 Updates and releases.** Updates as on macOS: offered, confirmed,
 atomic, reversible.
 
-- F10.1 Live runs from local releases and updates on confirmation (D93).
-  Built; open: the owner's first real release (R20), S08.
+- F10.1 Live runs from local releases and updates on confirmation (D93);
+  releases are numbered candidates of a version until the owner approves one
+  (D108). Built; open: the owner's first Eden 0.1.2 (R20), S08.
 - F10.2 System updates, the installer and the ISO (Later; P5), on F13.
 
 **F11 Accessibility.** A screen reader, keyboard-only use, contrast,
