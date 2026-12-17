@@ -25,9 +25,16 @@ pub(crate) fn temporary_nonce() -> u64 {
     TEMP_NONCE.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Read at most `max` bytes of `path` as text; a longer file is an error.
+/// Read at most `max` bytes of `path` as text; a longer file is an error, and
+/// so is anything but a regular file (reading a pipe would wait for ever).
 pub(crate) fn read_limited(path: &Path, max: u64) -> Result<String, ReleaseError> {
-    let file = std::fs::File::open(path).map_err(io(path))?;
+    if !fs::metadata(path).map_err(io(path))?.is_file() {
+        return Err(ReleaseError::Io {
+            path: path.to_owned(),
+            source: std::io::Error::other("not a regular file"),
+        });
+    }
+    let file = fs::File::open(path).map_err(io(path))?;
     let mut text = String::new();
     file.take(max + 1)
         .read_to_string(&mut text)

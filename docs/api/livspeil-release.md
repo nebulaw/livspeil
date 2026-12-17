@@ -29,6 +29,72 @@ pub fn stamp(date: &str) -> Option<String>;
 /// The UTC date of `seconds` since the Unix epoch, as manifests keep it.
 pub fn utc_date(seconds: i64) -> String;
 
+/// What went wrong with the store.
+#[derive(Debug)]
+pub enum ReleaseError {
+    /// Reading or writing `path` failed.
+    Io {
+        /// The file or folder.
+        path: PathBuf,
+        /// Why.
+        source: std::io::Error,
+    },
+    /// `path` is not a manifest.
+    Manifest {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong, with its place when TOML says it.
+        message: String,
+    },
+    /// Not a release id ([`is_valid_id`]).
+    BadId(String),
+    /// A release with this id is installed already.
+    Exists(String),
+    /// No release with this id is installed.
+    Unknown(String),
+    /// No release is installed.
+    NoReleases,
+    /// No release is current.
+    NoCurrent,
+    /// There is no release before the current one to go back to: it is the oldest, or the ones before it were rejected.
+    Oldest(String),
+    /// Every installed release is rejected, or its verdict does not read.
+    NothingOffered,
+    /// The release was rejected, so it cannot be made current or approved.
+    Rejected {
+        /// Its title.
+        title: String,
+        /// Why it was rejected.
+        reason: Reason,
+    },
+    /// The release's verdict does not read, so it is neither offered nor decided.
+    Verdict {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong with it.
+        why: String,
+    },
+    /// The version is approved already, so nothing more is built or approved under it.
+    VersionApproved {
+        /// The version.
+        product: Product,
+        /// The approved release's id.
+        id: String,
+    },
+    /// A program to install is missing.
+    MissingBinary(PathBuf),
+    /// The folder of fonts to install is missing.
+    MissingFonts(PathBuf),
+    /// `path` is in the way and is not ours to replace.
+    Refused {
+        /// The file.
+        path: PathBuf,
+        /// Why it is left alone, and what to do.
+        why: String,
+    },
+}
+// impl Display, Error
+
 /// The fonts' folder inside a release.
 pub const FONTS_DIR: &str = "share/fonts";
 
@@ -57,7 +123,15 @@ pub struct Manifest {
     pub id: String,
     /// The full git commit it was built from.
     pub commit: String,
-    /// The exact Git tag at which it was released, when recorded.
+    /// Its version.
+    pub version: Option<Version>,
+    /// The name of its stage, "Eden".
+    pub name: Option<StageName>,
+    /// Which build of its version it is, from 1.
+    pub candidate: Option<u32>,
+    /// The checkout it was built from, for the commands that need the source; nothing trusts it to still be there.
+    pub source: Option<PathBuf>,
+    /// The Git tag a release made before D108 was built from.
     pub tag: Option<String>,
     /// When it was built: local time with its offset (`2026-12-05T21:40:12+04:00`).
     pub date: String,
@@ -75,6 +149,10 @@ impl Manifest {
     pub fn read(path: &Path) -> Result<Manifest, ReleaseError>;
     /// The manifest as TOML.
     pub fn to_toml(&self) -> String;
+    /// Its version and name, if it has a version: its own, or for a release made before D108 the one its tag says.
+    pub fn product(&self) -> Option<Product>;
+    /// What people call it: "Eden 0.1.2, candidate 1".
+    pub fn title(&self) -> String;
     /// When it was built, in seconds since the Unix epoch (0 if the date does not read, which [`Manifest::parse`] does not let through).
     pub fn seconds(&self) -> i64;
 }
@@ -195,22 +273,38 @@ impl Store {
     pub fn current(&self) -> Option<String>;
     /// The ids `rollback` went back from (Live does not offer them).
     pub fn skipped(&self) -> Vec<String>;
-    /// The release to offer a program of release `running`: the newest installed one built after it that `rollback` did not go back from.
+    /// The release to offer a program of release `running`: the newest installed one built after it that `rollback` did not go back from and the owner did not reject.
     pub fn offer(&self, running: &Release) -> Option<Release>;
+    /// The release `livspeil update` leads to: the newest one that may be offered.
+    pub fn newest_offered(&self) -> Option<Release>;
     /// Make `id` current: a new link beside `current`, renamed over it, so `current` is always whole.
     pub fn make_current(&self, id: &str) -> Result<Switch, ReleaseError>;
-    /// Make the newest release current (`livspeil update`).
+    /// Make the newest release that was not rejected current (`livspeil update`).
     pub fn update(&self) -> Result<Switch, ReleaseError>;
-    /// Make the release before the current one current (`livspeil rollback`); the one left is skipped, so Live does not offer it again (installing a newer one, or `update`, ends that).
+    /// Make the release before the current one that was not rejected current (`livspeil rollback`); the one left is skipped, so Live does not offer it again (installing a newer one, or `update`, ends that).
     pub fn rollback(&self) -> Result<Switch, ReleaseError>;
     /// `base`, or `base-2`, `base-3`...
     pub fn free_id(&self, base: &str) -> String;
     /// What is at `link`: nothing, or a link into the store.
     pub fn link_state(&self, link: &Path) -> Result<LinkState, ReleaseError>;
     /// Install a release: its programs into `bin/`, its fonts into `share/fonts/` and its manifest, in a hidden folder of the store renamed to the id at the end, so a release is whole or absent.
-    pub fn install(&self, plan: Install) -> Result<Installed, ReleaseError>;
+    pub fn install(&self, mut plan: Install) -> Result<Installed, ReleaseError>;
+    /// The number of the next candidate of `product`'s version: one more than the highest installed, so a number is never used twice, also after a rejection.
+    pub fn next_candidate(&self, product: &Product) -> Result<u32, ReleaseError>;
     /// The ids of the releases a `livspeil-live` of this store runs from right now (Linux, from `/proc`; empty elsewhere).
     pub fn running_live(&self) -> Vec<String>;
+}
+impl Store {
+    /// Where `release` stands.
+    pub fn standing(&self, release: &Release) -> Standing;
+    /// Whether a session has started from `release` ([`Store::record_start`]).
+    pub fn has_started(&self, release: &Release) -> bool;
+    /// Record that a session started from `release` at `date`; the first one is kept.
+    pub fn record_start(
+        &self,
+        release: &Release,
+        date: &str,
+    ) -> Result<(), ReleaseError>;
 }
 
 /// A change of the current release.
@@ -232,46 +326,89 @@ pub fn command_link(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf>;
 /// Where data goes: `$XDG_DATA_HOME`, else `$HOME/.local/share`; a relative path is ignored, as the XDG spec says.
 pub fn data_home(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf>;
 
-/// What went wrong with the store.
-#[derive(Debug)]
-pub enum ReleaseError {
-    /// Reading or writing `path` failed.
-    Io {
-        /// The file or folder.
-        path: PathBuf,
-        /// Why.
-        source: std::io::Error,
-    },
-    /// `path` is not a manifest.
-    Manifest {
-        /// The file.
-        path: PathBuf,
-        /// What is wrong, with its place when TOML says it.
-        message: String,
-    },
-    /// Not a release id ([`is_valid_id`]).
-    BadId(String),
-    /// A release with this id is installed already.
-    Exists(String),
-    /// No release with this id is installed.
-    Unknown(String),
-    /// No release is installed.
-    NoReleases,
-    /// No release is current.
-    NoCurrent,
-    /// The current release is the oldest: there is none before it.
-    Oldest(String),
-    /// A program to install is missing.
-    MissingBinary(PathBuf),
-    /// The folder of fonts to install is missing.
-    MissingFonts(PathBuf),
-    /// `path` is in the way and is not ours to replace.
-    Refused {
-        /// The file.
-        path: PathBuf,
-        /// Why it is left alone, and what to do.
-        why: String,
-    },
+/// `path` for people: as it is, with U+FFFD for each character that is not safe to show in a terminal.
+pub fn shown_path(path: &Path) -> String;
+
+/// The longest reason kept, in characters.
+pub const MAX_REASON: usize = 500;
+
+/// Why a release was rejected: one line, not empty, at most [`MAX_REASON`] characters, with nothing a terminal acts on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reason(_);
+// (and private fields)
+// impl FromStr, TryFrom, Display
+
+/// The file saying a session has started from a release, in its folder: when the first one did.
+pub const STARTED_FILE: &str = "started";
+
+/// Where a release stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// Built and not decided.
+    Candidate,
+    /// The owner approved it; its version is tagged.
+    Approved,
+    /// The owner rejected it: it is never offered again.
+    Rejected(Reason),
+    /// There is a verdict and it does not read, so nobody knows which: the release is neither offered nor decided until the file is put right.
+    Unreadable(String),
 }
-// impl Display, Error
+impl Standing {
+    /// Whether an update may lead to the release.
+    pub fn may_be_offered(&self) -> bool;
+    /// Whether a rollback may lead to it.
+    pub fn may_be_returned_to(&self) -> bool;
+}
+
+/// A release's verdict, in its folder.
+pub const VERDICT_FILE: &str = "verdict.toml";
+
+/// A named version; as text, "Eden 0.1.2".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Product {
+    /// Its stage's name.
+    pub name: StageName,
+    /// Its version.
+    pub version: Version,
+}
+// impl Display
+
+/// The name of a stage, such as "Eden": 1 to 40 letters, digits, spaces and hyphens, starting with a letter and not ending in a space.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageName(_);
+// (and private fields)
+impl StageName {
+    /// The name as text.
+    pub fn as_str(&self) -> &str;
+}
+// impl Default, Display, FromStr, TryFrom
+
+/// A version, `MAJOR.MINOR.PATCH`.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize
+)]
+pub struct Version {
+    /// 0 until Livspeil is done enough to promise stability.
+    pub major: u32,
+    /// The stage of the plan, something people can feel.
+    pub minor: u32,
+    /// Fixes and cleanup within the stage.
+    pub patch: u32,
+}
+impl Version {
+    /// The Git tag of this version once it is approved: `v0.1.2`.
+    pub fn tag(self) -> String;
+    /// The version `tag` stands for, if it is one of [`Version::tag`]'s.
+    pub fn from_tag(tag: &str) -> Option<Version>;
+}
+// impl Display, FromStr, TryFrom
 ```

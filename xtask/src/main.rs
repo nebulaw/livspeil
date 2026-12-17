@@ -177,6 +177,10 @@ fn release(args: Vec<String>) -> bool {
     let manifest = Manifest {
         id,
         commit,
+        version: None,
+        name: None,
+        candidate: None,
+        source: None,
         tag: Some(tag.clone()),
         date,
         previous: previous.map(|release| release.id().to_owned()),

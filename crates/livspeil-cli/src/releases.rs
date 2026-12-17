@@ -318,6 +318,10 @@ mod tests {
             manifest: Manifest {
                 id: "20261207-0700-abcdef0".into(),
                 commit: "abcdef0123456789abcdef0123456789abcdef01".into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: Some("v0.1.0".into()),
                 date: "2026-12-07T07:00:00+04:00".into(),
                 previous: None,
