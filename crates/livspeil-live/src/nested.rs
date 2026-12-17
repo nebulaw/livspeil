@@ -24,9 +24,10 @@
 //! it before acceleration on Linux, so both values are that), and when
 //! the host lets the pointer go (Live's window lost the focus) the Floor
 //! hears the pointer left, which ends the constraint. On the seat every
-//! other move is relative motion too (the session host sends it): X11
-//! games under XWayland read their raw mouse input from it. Live's own keys work
-//! as ever meanwhile.
+//! move of the pointer, free or confined, takes its relative motion along
+//! ([`MouseMove`]), and only a locked pointer's raw motion goes alone: X11
+//! games under XWayland read their raw mouse input from it. Live's own keys
+//! work as ever meanwhile.
 //!
 //! Pictures do not go through the desktop: each committed buffer is put
 //! in a [`Store`] that [`Pictures`], the host's [`SurfaceSource`], uploads
@@ -48,7 +49,7 @@ use livspeil_floor::{
 };
 use livspeil_ui_core::{
     App, Element, EventCx, GrabEvent, KeyEvent, Model, Modifiers, MouseButton, PointerEvent,
-    PointerGrab, PointerKind, ScrollDelta, div,
+    PointerGrab, PointerKind, RawMotion, ScrollDelta, div,
 };
 use livspeil_ui_theme::Theme;
 
@@ -796,6 +797,22 @@ impl PointerState {
         });
     }
 
+    /// The host's raw motion while it holds the pointer for a constraint:
+    /// relative motion alone, unless the move goes with its place (a
+    /// confined pointer on the seat; see [`MouseMove`]).
+    fn raw(&self, raw: &RawMotion) {
+        if self.held.get().is_none() || self.mouse.0.get().is_some() {
+            return;
+        }
+        let (dx, dy) = (f64::from(raw.delta.x), f64::from(raw.delta.y));
+        // Raw motion on Linux is before acceleration.
+        self.floor.send(ToFloor::RelativeMotion(RelativeMove {
+            dx,
+            dy,
+            unaccelerated: Some((dx, dy)),
+        }));
+    }
+
     /// The desktop saw a move: before the content does, or after.
     fn moved(&self, before: bool) {
         if before {
@@ -1139,16 +1156,7 @@ impl Client for Wayland {
 
     fn grab(&mut self, _surface: SurfaceId, event: &GrabEvent) {
         match event {
-            GrabEvent::Motion(m) if self.pointer.held.get().is_some() => {
-                let (dx, dy) = (f64::from(m.delta.x), f64::from(m.delta.y));
-                // winit's raw motion on Linux is before acceleration.
-                self.floor.send(ToFloor::RelativeMotion(RelativeMove {
-                    dx,
-                    dy,
-                    unaccelerated: Some((dx, dy)),
-                }));
-            }
-            GrabEvent::Motion(_) => {}
+            GrabEvent::Motion(raw) => self.pointer.raw(raw),
             // Live's window lost the focus and its host let the pointer
             // go: for the Floor the pointer left, which ends the
             // constraint.
@@ -1312,7 +1320,8 @@ mod tests {
     use crate::Live;
     use livspeil_floor::common::configure_client_environment;
     use livspeil_floor::server::{FloorSender, RelativeMove, ServerOptions, ToFloor, WindowId};
-    use livspeil_ui_core::{App, Modifiers};
+    use livspeil_ui_core::{App, Modifiers, RawMotion};
+    use livspeil_ui_layout::Vec2;
 
     /// Live's side of a Floor with no socket.
     fn nested(app: &mut App) -> Nested {
@@ -1359,6 +1368,58 @@ mod tests {
         assert_eq!(
             told,
             [Told::Place(Some(by)), Told::Place(None), Told::Alone(by)]
+        );
+    }
+
+    #[test]
+    fn raw_motion_is_sent_alone_only_for_a_move_that_has_no_place() {
+        let (floor, receiver) = FloorSender::detached();
+        let pointer = PointerState::new(floor.clone());
+        let mouse: MouseMove = pointer.mouse.clone();
+        let raw = RawMotion {
+            delta: Vec2::new(4.0, 2.0),
+            time: Duration::ZERO,
+        };
+        let by = RelativeMove {
+            dx: 6.0,
+            dy: 3.0,
+            unaccelerated: Some((4.0, 2.0)),
+        };
+        let relative = || -> Vec<ToFloor> {
+            std::iter::from_fn(|| receiver.try_recv().ok())
+                .filter(|message| {
+                    matches!(
+                        message,
+                        ToFloor::PointerMotion { .. } | ToFloor::RelativeMotion(_)
+                    )
+                })
+                .collect()
+        };
+        // Nothing holds the pointer: raw motion is not the app's.
+        pointer.raw(&raw);
+        assert!(relative().is_empty());
+        // Confined on the seat: the move has a place and takes it along.
+        pointer.held.set(Some(WindowId(1)));
+        mouse.dispatch(&floor, Some(by), || {
+            pointer.raw(&raw);
+            pointer.at(WindowId(1), 5.0, 0.0, 5.0, 0.0, Modifiers::NONE);
+        });
+        let told = relative();
+        assert!(
+            matches!(told[..], [ToFloor::PointerMotion { relative: Some(r), .. }] if r == by),
+            "{told:?}"
+        );
+        // Locked, or held by a window's host: raw motion is all there is.
+        mouse.dispatch(&floor, None, || pointer.raw(&raw));
+        let told = relative();
+        let alone = RelativeMove {
+            dx: 4.0,
+            dy: 2.0,
+            unaccelerated: Some((4.0, 2.0)),
+        };
+        assert!(
+            matches!(told[..], [ToFloor::RelativeMotion(r)] if r == alone),
+            "{told:?}"
         );
     }
 

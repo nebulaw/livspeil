@@ -5275,18 +5275,24 @@ fn n71_a_confined_pointer_still_moves() {
     fx.focus(window, true);
     fx.until(|c| c.constrained);
     assert_eq!(told(&fx), [Constraint::Confined]);
+    let frames = fx.client.pointer_frames;
     fx.server.send(ToFloor::PointerMotion {
         window,
         x: 30.0,
         y: 40.0,
-        relative: None,
+        relative: Some(RelativeMove {
+            dx: 20.0,
+            dy: 20.0,
+            unaccelerated: Some((16.0, 16.0)),
+        }),
     });
-    fx.server.send(ToFloor::RelativeMotion(RelativeMove {
-        dx: 20.0,
-        dy: 20.0,
-        unaccelerated: None,
-    }));
-    fx.until(|c| c.pointer_at == (30.0, 40.0) && !c.relative_moves.is_empty());
+    fx.until(|c| c.pointer_frames > frames);
+    assert_eq!(fx.client.pointer_at, (30.0, 40.0));
+    assert_eq!(fx.client.relative_moves, [(20.0, 20.0, 16.0, 16.0)]);
+    for _ in 0..3 {
+        fx.step();
+    }
+    assert_eq!(fx.client.pointer_frames, frames + 1, "one frame for a move");
 }
 
 /// Configure the fixture's window as Live does.

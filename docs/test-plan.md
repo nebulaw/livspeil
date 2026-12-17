@@ -367,7 +367,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N68 | A client locks the pointer; the pointer is on its window, then it gets the keyboard | Not locked with the pointer alone; locked once it has both, and Live is told (locked) |
 | N69 | Locked: absolute motion, then relative motion with and without unaccelerated values | The client gets no absolute motion and stays at its position; it gets both relative motions, the unaccelerated values the same as the others when not given |
 | N70 | Locked; the keyboard goes; comes back; the pointer leaves every window; comes back; the client destroys the lock | Unlocked and released, locked again, released, locked again, released: Live is told each |
-| N71 | A client confines the pointer and has the keyboard and the pointer | Confined (Live is told); absolute and relative motion both reach it |
+| N71 | A client confines the pointer and has the keyboard and the pointer | Confined (Live is told); a move reaches it as one pointer frame, its place and its relative motion |
 | N72 | The client asks for fullscreen; Live configures it fullscreen at the output's size; it leaves; it asks again and Live answers with the state it has | Each request is told; the client gets the fullscreen state and the size, then a configure without it; a configure that changes nothing is still sent |
 | N73 | The client asks for fullscreen before its window maps             | Told just after the window opens                                                          |
 | N20 | A toplevel maps                                                   | A Live window with its title and app id, its size plus the 36 px title bar, focused       |

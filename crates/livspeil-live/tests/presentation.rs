@@ -1043,7 +1043,7 @@ fn scrolled(lines: &[String]) -> f64 {
 fn t76_the_wheel_reaches_an_xi2_app() {
     if let Some(lines) = xi2_wheel(true, turns_down(5, 120)) {
         assert!(
-            scrolled(&lines) >= 4.0,
+            (4.0..=5.0).contains(&scrolled(&lines)),
             "five clicks down, events {lines:?}"
         );
     }
@@ -1057,7 +1057,7 @@ fn t76_the_wheel_reaches_an_xi2_app() {
 fn t77_a_high_resolution_wheel_reaches_an_xi2_window() {
     if let Some(lines) = xi2_wheel(false, turns_down(16, 15)) {
         assert!(
-            scrolled(&lines) >= 15.0 / 8.0,
+            (15.0 / 8.0..=2.0).contains(&scrolled(&lines)),
             "two clicks in eighths, events {lines:?}"
         );
     }
@@ -1081,6 +1081,9 @@ fn t83_the_wheel_reaches_an_xi2_app_while_the_mouse_moves() {
     };
     let input = turns_down(10, 120).into_iter().flat_map(moved).collect();
     if let Some(lines) = xi2_wheel(false, input) {
-        assert!(scrolled(&lines) >= 9.0, "ten clicks down, events {lines:?}");
+        assert!(
+            (9.0..=10.0).contains(&scrolled(&lines)),
+            "ten clicks down, events {lines:?}"
+        );
     }
 }

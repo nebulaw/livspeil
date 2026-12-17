@@ -78,8 +78,9 @@
 //! the keyboard and its region holds the pointer, and ends when either
 //! goes (or the client destroys it); Live is told
 //! ([`FromFloor::Pointer`]) so it can hold the real pointer, and sends
-//! relative motion ([`ToFloor::RelativeMotion`]). While a lock is active
-//! the client gets no absolute motion. Fullscreen: a window's
+//! each move's relative motion with its place ([`ToFloor::PointerMotion`]),
+//! or alone ([`ToFloor::RelativeMotion`]). While a lock is active the
+//! client gets no absolute motion. Fullscreen: a window's
 //! `set_fullscreen` and `unset_fullscreen` go to Live
 //! ([`FromFloor::Fullscreen`]), which answers with a configure (with
 //! `fullscreen` set, or not when it refuses); the client is always sent
@@ -571,10 +572,10 @@ pub enum ToFloor {
     /// The pointer pressed where no client window is (Live's own UI, the
     /// empty desktop): every menu closes.
     PressedOutside,
-    /// The mouse moved and no window was told a place for it (Live holds
-    /// the pointer for a constraint): sent to the client with the pointer
-    /// as relative motion alone. A move that also places the pointer goes
-    /// with [`ToFloor::PointerMotion`].
+    /// The mouse moved and no window was told a place for it (the pointer
+    /// is locked, or nested Live's host reports raw motion by itself):
+    /// sent to the client with the pointer as relative motion alone. A move
+    /// that also places the pointer goes with [`ToFloor::PointerMotion`].
     RelativeMotion(RelativeMove),
     /// A pointer button (evdev code, `0x110` is the left one).
     PointerButton {

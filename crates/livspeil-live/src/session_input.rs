@@ -17,10 +17,10 @@
 //! While the app holds the pointer ([`SessionInput::set_grab`]: a game's
 //! mouse look) the device's motion before acceleration goes as
 //! [`GrabEvent::Motion`], as the winit host sends it; a locked pointer
-//! stays where it is. While it does not, every motion is also relative
-//! motion for the app under the pointer ([`SessionInput::relative`]):
-//! Wayland apps get it with every move, held or not, and XWayland makes
-//! X11 games' raw mouse input of it.
+//! stays where it is. Every motion that moves the pointer, free or
+//! confined, is also relative motion for the app under it
+//! ([`SessionInput::relative`]): Wayland apps get it with every move, held
+//! or not, and XWayland makes X11 games' raw mouse input of it.
 //!
 //! Scrolling goes the host's way (winit's): positive is up and left, a
 //! wheel step is a line; libinput's is down and right, in 120ths of a
@@ -171,9 +171,9 @@ impl SessionInput {
     }
 
     /// The relative motion `message` is for the app under the pointer
-    /// (`zwp_relative_pointer_v1`). `None` while the app holds the pointer (the
-    /// [`GrabEvent::Motion`] it gets then carries it) or for anything but
-    /// a motion.
+    /// (`zwp_relative_pointer_v1`). `None` while the pointer is locked (the
+    /// [`GrabEvent::Motion`] the app gets then carries it) or for anything
+    /// but a motion.
     #[must_use]
     pub fn relative(&self, message: &FromSession) -> Option<RelativeMove> {
         match message {
@@ -182,7 +182,7 @@ impl SessionInput {
                 dy,
                 unaccelerated,
                 ..
-            }) if self.grab == PointerGrab::Free => Some(RelativeMove {
+            }) if self.grab != PointerGrab::Locked => Some(RelativeMove {
                 dx: *dx,
                 dy: *dy,
                 unaccelerated: Some(*unaccelerated),
@@ -697,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn every_free_motion_is_relative_motion_too() {
+    fn every_motion_of_the_pointer_is_relative_motion_too() {
         let mut input = SessionInput::new(Size::new(100.0, 80.0));
         let motion = FromSession::Pointer(PointerInput::Motion {
             dx: 6.0,
@@ -713,7 +713,10 @@ mod tests {
                 unaccelerated: Some((4.0, 2.0)),
             })
         );
-        // Held, the raw motion carries it instead.
+        // Confined, the pointer still moves: it goes with the move.
+        input.set_grab(PointerGrab::Confined);
+        assert!(input.relative(&motion).is_some());
+        // Locked, it does not: the raw motion carries it instead.
         input.set_grab(PointerGrab::Locked);
         assert_eq!(input.relative(&motion), None);
         input.set_grab(PointerGrab::Free);
