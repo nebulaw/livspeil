@@ -159,7 +159,7 @@ pub fn check(
         return;
     };
     let newer = offer.newer;
-    let mut text = format!("The release of {}", short_date(&newer.date));
+    let mut text = format!("{} ({})", newer.title(), short_date(&newer.date));
     text.push_str(&match newer.changes.len() {
         0 => ".".to_owned(),
         1 => format!(": {}.", newer.changes[0]),
