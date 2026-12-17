@@ -19,6 +19,7 @@ mod diff;
 mod display;
 mod doctor;
 mod logs;
+mod release_dev;
 mod releases;
 mod run;
 mod terminal_text;
@@ -106,6 +107,13 @@ COMMANDS:
                             it at its next start
     rollback                Make the release before the current one
                             current; the one left is not offered again
+
+DEVELOPER COMMANDS (in Livspeil's source repository):
+    release bump patch|minor|major [--name NAME]
+                            Raise the version in Cargo.toml and Cargo.lock
+                            and commit those two files; no tag. patch:
+                            fixes within the stage; minor: the next stage
+                            of the plan; major: needs a new name
 
     Releases are installed by `make release` (cargo xtask release) into
     $XDG_DATA_HOME/livspeil/releases (default ~/.local/share), and
@@ -355,7 +363,7 @@ fn run(args: Vec<String>) -> ExitCode {
         Some("doctor") => doctor::run(args),
         Some("version") => releases::version(args),
         Some("releases") => releases::list(args),
-        Some("release") => releases::show(args),
+        Some("release") => release_dev::release(args),
         Some("update") => releases::update(args),
         Some("rollback") => releases::rollback(args),
         Some(other) => usage(&format!("unknown command or option '{other}'")),

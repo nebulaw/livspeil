@@ -5,6 +5,8 @@
 
 #![allow(dead_code)] // Each test program uses a part of it.
 
+pub mod repo;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
