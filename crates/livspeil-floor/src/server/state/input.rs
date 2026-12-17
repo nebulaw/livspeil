@@ -264,9 +264,7 @@ impl ServerState {
         }
         let (mapped, dropped) = window.unmap();
         self.settle_dropped(client, dropped);
-        if let Some(surface) = window.surface.as_ref() {
-            self.output.leave(surface);
-        }
+        self.leave_output(&window);
         self.forget_surface_frame_state(id);
         if mapped {
             self.out.send(FromFloor::Closed(id));
@@ -298,9 +296,7 @@ impl ServerState {
         }
         let (mapped, dropped) = window.unmap();
         self.settle_dropped(client, dropped);
-        if let Some(surface) = window.surface.as_ref() {
-            self.output.leave(surface);
-        }
+        self.leave_output(&window);
         self.forget_surface_frame_state(id);
         if mapped {
             self.out.send(FromFloor::Closed(id));

@@ -164,7 +164,8 @@ impl TestClient {
         offset: (i32, i32),
         adjustment: xdg_positioner::ConstraintAdjustment,
     ) -> Option<wl_surface::WlSurface> {
-        self.create_popup_with_constraints_inner(qh, size, offset, adjustment, false, None)
+        let surface = self.compositor.create_surface(qh);
+        self.create_popup_on(qh, surface, size, offset, adjustment, false, None)
     }
 
     /// Create a popup that takes an explicit grab with the press `serial`
@@ -177,8 +178,10 @@ impl TestClient {
         offset: (i32, i32),
         serial: u32,
     ) -> Option<wl_surface::WlSurface> {
-        self.create_popup_with_constraints_inner(
+        let surface = self.compositor.create_surface(qh);
+        self.create_popup_on(
             qh,
+            surface,
             size,
             offset,
             xdg_positioner::ConstraintAdjustment::empty(),
@@ -196,12 +199,38 @@ impl TestClient {
         offset: (i32, i32),
         adjustment: xdg_positioner::ConstraintAdjustment,
     ) -> Option<wl_surface::WlSurface> {
-        self.create_popup_with_constraints_inner(qh, size, offset, adjustment, true, None)
+        let surface = self.compositor.create_surface(qh);
+        self.create_popup_on(qh, surface, size, offset, adjustment, true, None)
     }
 
-    pub(super) fn create_popup_with_constraints_inner(
+    /// Make `surface`, whose menu role was destroyed
+    /// ([`TestClient::drop_popup_role`]), a menu again.
+    pub fn recreate_popup(
         &mut self,
         qh: &QueueHandle<TestClient>,
+        surface: &wl_surface::WlSurface,
+        size: (u32, u32),
+        offset: (i32, i32),
+    ) -> Option<wl_surface::WlSurface> {
+        // xdg-shell takes a surface with no buffer only.
+        surface.attach(None, 0, 0);
+        surface.commit();
+        self.create_popup_on(
+            qh,
+            surface.clone(),
+            size,
+            offset,
+            xdg_positioner::ConstraintAdjustment::empty(),
+            false,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_popup_on(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        surface: wl_surface::WlSurface,
         size: (u32, u32),
         offset: (i32, i32),
         adjustment: xdg_positioner::ConstraintAdjustment,
@@ -223,7 +252,7 @@ impl TestClient {
             Some(self.window.xdg_surface()),
             &positioner,
             qh,
-            self.compositor.create_surface(qh),
+            surface,
             &self.xdg_shell,
         )
         .ok()?;
@@ -232,8 +261,28 @@ impl TestClient {
         }
         popup.wl_surface().commit();
         let surface = popup.wl_surface().clone();
+        self.popup_configured = false;
         self.popup = Some(popup);
         Some(surface)
+    }
+
+    /// Destroy the menu's `xdg_popup` and `xdg_surface` and keep its
+    /// `wl_surface`, which is returned.
+    pub fn drop_popup_role(&mut self) -> Option<wl_surface::WlSurface> {
+        let popup = self.popup.take()?;
+        popup.xdg_popup().destroy();
+        popup.xdg_surface().destroy();
+        let surface = popup.wl_surface().clone();
+        self.roleless_popups.push(popup);
+        Some(surface)
+    }
+
+    /// Destroy the menu's `wl_surface` before its role, out of the order
+    /// xdg-shell asks for.
+    pub fn destroy_popup_surface_first(&mut self) {
+        if let Some(popup) = self.popup.take() {
+            popup.wl_surface().destroy();
+        }
     }
 
     /// Destroy the fixture's popup role and surface.

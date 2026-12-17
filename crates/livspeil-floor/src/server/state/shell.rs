@@ -175,6 +175,15 @@ impl ServerState {
         self.tell_opened(index, size);
     }
 
+    /// `window` shows nothing any more: neither it nor its menus, whose
+    /// content goes with it, are on the output.
+    pub(super) fn leave_output(&self, window: &Window) {
+        let menus = window.popups.iter().map(|popup| popup.surface.wl_surface());
+        for surface in window.surface.iter().chain(menus) {
+            self.output.leave(surface);
+        }
+    }
+
     /// Tell Live window `index` is open at `size`, then what it asked
     /// for before (fullscreen). An overlay is told as one.
     fn tell_opened(&mut self, index: usize, size: (u32, u32)) {
@@ -362,7 +371,7 @@ impl WlrLayerShellHandler for ServerState {
             return;
         };
         let window = self.windows.remove(index);
-        self.output.leave(surface.wl_surface());
+        self.leave_output(&window);
         if self.desired_keyboard_focus == Some(window.id) {
             self.desired_keyboard_focus = None;
         }
@@ -387,8 +396,9 @@ impl XdgShellHandler for ServerState {
         surface.with_pending_state(|s| s.decoration_mode = Some(DecorationMode::ServerSide));
         let id = WindowId(self.next_window);
         self.next_window += 1;
-        // Its scale from the start, so it draws its first picture at it; on
-        // the output once it has that picture (`map_window`).
+        // Its scale from the start, for a client that asks for the exact one
+        // to draw its first picture at; on the output once it has that
+        // picture (`map_window`).
         self.send_scale(surface.wl_surface());
         self.windows
             .push(Window::new(id, client, Shell::Xdg(surface)));
@@ -552,6 +562,10 @@ impl XdgShellHandler for ServerState {
         surface.send_popup_done();
     }
 
+    fn popup_destroyed(&mut self, surface: PopupSurface) {
+        self.remove_popup(surface.wl_surface());
+    }
+
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         if let Some(i) = self
             .windows
@@ -577,7 +591,7 @@ impl XdgShellHandler for ServerState {
                 self.dismiss_popup_grab();
             }
             let w = self.windows.remove(i);
-            self.output.leave(surface.wl_surface());
+            self.leave_output(&w);
             if self.desired_keyboard_focus == Some(w.id) {
                 self.desired_keyboard_focus = None;
             }

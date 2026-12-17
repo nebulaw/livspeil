@@ -126,6 +126,13 @@ impl LayerTestClient {
         self.drawn = false;
     }
 
+    /// Destroy the layer surface's role and keep its `wl_surface`.
+    pub fn drop_role(&self) {
+        if let SurfaceKind::Wlr(layer) = self.layer.kind() {
+            layer.destroy();
+        }
+    }
+
     /// Draw a new buffer after an unmap/remap transition.
     pub fn draw_now(&mut self, qh: &QueueHandle<Self>) {
         self.draw(qh);

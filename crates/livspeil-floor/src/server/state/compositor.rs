@@ -37,6 +37,9 @@ impl CompositorHandler for ServerState {
         add_destruction_hook::<Self, _>(surface, |state, surface| {
             let object = surface.id();
             state.surfaces.remove(&object);
+            // Whatever it was, and in whatever order its client destroyed it.
+            state.output.leave(surface);
+            state.remove_popup(surface);
             if let Some(part_id) = state.surface_parts.remove(&object) {
                 let mut changed_window = None;
                 let mut destroyed_window = None;
@@ -61,36 +64,6 @@ impl CompositorHandler for ServerState {
                         released.push((window.client, part.unmap()));
                         changed_window = Some(window.id);
                     }
-                    if let Some(popup_index) = window
-                        .popups
-                        .iter()
-                        .position(|popup| popup.surface.wl_surface().id() == object)
-                    {
-                        let parents = popup_parents(window.surface.as_ref(), &window.popups);
-                        let old = std::mem::take(&mut window.popups);
-                        let mut retained = Vec::with_capacity(old.len());
-                        let mut removed = 0usize;
-                        for (index, popup) in old.into_iter().enumerate() {
-                            let in_subtree = index == popup_index
-                                || popup_descends_from(&parents, index, popup_index)
-                                    .is_some_and(|descendant| descendant);
-                            if in_subtree {
-                                removed += 1;
-                            } else {
-                                retained.push(popup);
-                            }
-                        }
-                        window.popups = retained;
-                        changed_window = Some(window.id);
-                        tracing::debug!(window = ?window.id, removed, "floor server: popup destroyed");
-                        if removed > 1 {
-                            tracing::debug!(
-                                window = ?window.id,
-                                removed,
-                                "floor: removed popup subtree after parent destruction"
-                            );
-                        }
-                    }
                 }
                 for (client, dropped) in released {
                     state.settle_dropped(client, dropped);
@@ -104,10 +77,7 @@ impl CompositorHandler for ServerState {
                         .iter()
                         .position(|candidate| candidate.id == window)
                     {
-                        let window = state.windows.remove(index);
-                        if let Some(surface) = window.surface.as_ref() {
-                            state.output.leave(surface);
-                        }
+                        state.windows.remove(index);
                     }
                     state.forget_surface_frame_state(window);
                     if mapped {
@@ -509,7 +479,7 @@ impl ServerState {
                 let client = self.windows[index].client;
                 let is_layer = self.windows[index].layer.is_some();
                 let (told, dropped) = self.windows[index].unmap();
-                self.output.leave(root);
+                self.leave_output(&self.windows[index]);
                 self.settle_dropped(client, dropped);
                 if is_layer {
                     if let Some(layer) = self.windows[index].layer.as_mut() {
