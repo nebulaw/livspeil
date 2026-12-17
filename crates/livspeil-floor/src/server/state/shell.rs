@@ -175,10 +175,16 @@ impl ServerState {
         self.tell_opened(index, size);
     }
 
-    /// Window `index` is gone, its role destroyed or the surface dismissed.
+    /// Window `index` is gone, its role or its X11 window destroyed or the
+    /// surface dismissed. Live can no longer take the keyboard from it, so
+    /// it wants it no more; the caller reconciles the focus.
     pub(super) fn remove_window(&mut self, index: usize) -> Window {
         self.close_window(index);
-        self.windows.remove(index)
+        let window = self.windows.remove(index);
+        if self.desired_keyboard_focus == Some(window.id) {
+            self.desired_keyboard_focus = None;
+        }
+        window
     }
 
     /// Window `index` shows nothing any more: its buffers go back to its
@@ -391,10 +397,7 @@ impl WlrLayerShellHandler for ServerState {
         }) else {
             return;
         };
-        let window = self.remove_window(index);
-        if self.desired_keyboard_focus == Some(window.id) {
-            self.desired_keyboard_focus = None;
-        }
+        self.remove_window(index);
         self.arrange_layers();
         self.update_constraint();
     }
@@ -606,10 +609,7 @@ impl XdgShellHandler for ServerState {
             }) {
                 self.dismiss_popup_grab();
             }
-            let w = self.remove_window(i);
-            if self.desired_keyboard_focus == Some(w.id) {
-                self.desired_keyboard_focus = None;
-            }
+            self.remove_window(i);
         }
         self.update_keyboard_focus();
         self.update_constraint();

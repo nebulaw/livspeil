@@ -667,9 +667,11 @@ impl ServerState {
             .any(|(i, w)| i != index && w.mapped && !w.overlay && app(w) == Some(this))
     }
 
-    /// The window that is X11 window `x`, by its X11 id. Smithay calls no
-    /// two surfaces equal once the window is destroyed, so by its equality
-    /// a destroyed window was never found and stayed for good (A46).
+    /// The window that is X11 window `x`, by its X11 id: one window's at a
+    /// time, as an id is free again only once its window is destroyed, and
+    /// a session has one XWayland. Smithay calls no two surfaces equal once
+    /// the window is destroyed, so by its equality a destroyed window was
+    /// never found and stayed for good (A46).
     fn x11_index(&self, x: &X11Surface) -> Option<usize> {
         let id = x.window_id();
         self.windows
@@ -823,7 +825,7 @@ impl ServerState {
     }
 
     /// X11 window `x` is unmapped (or gone, with `destroyed`): Live is
-    /// told it closed.
+    /// told it closed, once, whichever comes first.
     fn unmapped_x11(&mut self, x: &X11Surface, destroyed: bool) {
         let Some(index) = self.x11_index(x) else {
             return;
@@ -834,7 +836,8 @@ impl ServerState {
             kept.drop_now();
         }
         if destroyed {
-            self.windows.remove(index);
+            self.remove_window(index);
+            self.update_keyboard_focus();
         }
         self.update_constraint();
     }

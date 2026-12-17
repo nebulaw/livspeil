@@ -24,7 +24,7 @@ type Job = Box<dyn FnOnce(&mut ServerState) + Send>;
 pub(super) struct Floor {
     pub(super) messages: smithay::reexports::calloop::channel::Sender<ToFloor>,
     jobs: Option<mpsc::Sender<Job>>,
-    told: mpsc::Receiver<FromFloor>,
+    pub(super) told: mpsc::Receiver<FromFloor>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -101,6 +101,25 @@ impl Floor {
                 return ToFloor::SurfaceFrameDone { window, frame };
             }
         }
+    }
+
+    /// An X11 app's connection to the Floor's XWayland, started for it;
+    /// `None` (said) if it does not start.
+    pub(super) fn x11(&self) -> Option<RustConnection> {
+        self.messages.send(ToFloor::StartXwayland).expect("sent");
+        let display = loop {
+            match self.told.recv_timeout(Duration::from_secs(10)) {
+                Ok(FromFloor::Xwayland(Ok(display))) => break display,
+                Ok(FromFloor::Xwayland(Err(e))) => {
+                    eprintln!("SKIPPING: XWayland did not start: {e}");
+                    return None;
+                }
+                Ok(_) => {}
+                Err(e) => panic!("XWayland said nothing: {e}"),
+            }
+        };
+        let (conn, _) = x11rb::connect(Some(&format!(":{display}"))).expect("X11 connection");
+        Some(conn)
     }
 
     pub(super) fn connect(&self) -> Connection {
@@ -260,9 +279,9 @@ fn n126_a_layer_surfaces_menu_leaves_nothing_on_the_output() {
     }
 }
 
-/// An X11 window of XWayland's, mapped.
-fn x11_window(conn: &RustConnection, root: u32) -> u32 {
-    let window = conn.generate_id().expect("id");
+/// Make and map `window`, an X11 window of XWayland's.
+pub(super) fn x11_window(conn: &RustConnection, window: u32) {
+    let root = conn.setup().roots[0].root;
     let aux = CreateWindowAux::new().background_pixel(0x0040_4040);
     conn.create_window(
         0,
@@ -280,7 +299,6 @@ fn x11_window(conn: &RustConnection, root: u32) -> u32 {
     .expect("create");
     conn.map_window(window).expect("map");
     conn.flush().expect("flush");
-    window
 }
 
 /// N127 (A44): an X11 window's surface leaves the output when the window is
@@ -292,22 +310,11 @@ fn n127_an_x11_window_leaves_the_output_with_its_surface() {
     use smithay::{wayland::xwayland_shell::XWaylandShellHandler, xwayland::XwmHandler};
 
     let floor = Floor::start();
-    floor.messages.send(ToFloor::StartXwayland).expect("sent");
-    let display = loop {
-        match floor.told.recv_timeout(Duration::from_secs(10)) {
-            Ok(FromFloor::Xwayland(Ok(display))) => break display,
-            Ok(FromFloor::Xwayland(Err(e))) => {
-                eprintln!("SKIPPING: XWayland did not start: {e}");
-                return;
-            }
-            Ok(_) => {}
-            Err(e) => panic!("XWayland said nothing: {e}"),
-        }
+    let Some(conn) = floor.x11() else {
+        return;
     };
-    let (conn, _) = x11rb::connect(Some(&format!(":{display}"))).expect("X11 connection");
-    let root = conn.setup().roots[0].root;
-    x11_window(&conn, root);
-    x11_window(&conn, root);
+    x11_window(&conn, conn.generate_id().expect("id"));
+    x11_window(&conn, conn.generate_id().expect("id"));
     floor.until("both windows", |state| {
         state.windows.iter().filter(|w| w.mapped).count() == 2
     });

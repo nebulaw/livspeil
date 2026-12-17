@@ -1472,7 +1472,7 @@ pub enum ToFloor {
     PointerLeave,
     /// The pointer pressed where no client window is (Live's own UI, the empty desktop): every menu closes.
     PressedOutside,
-    /// The mouse moved and no window was told a place for it (Live holds the pointer for a constraint): sent to the client with the pointer as relative motion alone.
+    /// The mouse moved and no window was told a place for it (the pointer is locked, or nested Live's host reports raw motion by itself): sent to the client with the pointer as relative motion alone.
     RelativeMotion(RelativeMove),
     /// A pointer button (evdev code, `0x110` is the left one).
     PointerButton {
