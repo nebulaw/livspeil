@@ -889,8 +889,10 @@ fn t80_seat_toml_applies_while_the_session_runs() {
         )
     );
     let (before, after) = (on(60..330), on(450..570));
+    // From the end of that window, where feh is shown as it is, and not from
+    // the mistake's own time: a session slow to start has fewer vblanks then.
     let composed_after_mistake = vblanks
-        .get(620..)
+        .get(570..)
         .unwrap_or_default()
         .iter()
         .filter(|v| matches!(v.flipped, Some(Frame::Buffer(_))))
