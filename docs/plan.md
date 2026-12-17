@@ -465,8 +465,8 @@ Stability of the compositor and the window manager comes before anything
 new (owner, 2026-12-18). The Debug mode's speed (A66) is on the shelf.
 
 Now, in this order (2026-12-18):
-1. The wheel (A47) and the X11 windows that never left the Floor (A46),
-   then Eden 0.1.3.
+1. Done: the wheel (A47) and the X11 windows that never left the Floor
+   (A46), seat-verified in Eden 0.1.3.
 2. What the audit of December 18 found, by how likely and how bad: a refused
    or lost frame never ends the session or stays unshown (A73, with A64's
    slices 3b and 6), a monitor switched off and on (A74), file descriptors
