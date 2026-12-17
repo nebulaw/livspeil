@@ -458,6 +458,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N153 | While a window's picture is out: a GPU buffer, then a shared-memory one that changes a corner; and a shared-memory buffer, then a GPU one | The next picture is read whole, not into the older one; the buffer that waited is released and never shown over the GPU one |
 | N154 | A toplevel's role destroyed while a buffer waits for the picture that is out | The client has the buffer back |
 | N155 | An input method's popup dismissed, its parent having lost the keyboard, while its picture is out | Charged until the frame comes back |
+| N156 | With a menu open and nothing else due (`tests/server.rs`): the window commits a GPU buffer, with and without a frame callback; the menu does, the window idle; a GPU buffer comes while the window's picture is out and a shared-memory buffer waits for it | One frame for each commit, with that buffer and the other part kept; the late picture's return sends nothing |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

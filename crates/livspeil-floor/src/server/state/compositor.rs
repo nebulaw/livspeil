@@ -284,7 +284,6 @@ impl ServerState {
         for child in subtree_below(surface) {
             self.collect_child(index, &child);
         }
-        self.pending_surface_frames.insert(self.windows[index].id);
     }
 
     /// A commit to window `index`'s root surface: the synchronized children
@@ -293,11 +292,7 @@ impl ServerState {
     fn commit_window_root(&mut self, index: usize, root: &WlSurface) {
         // Its synchronized children apply with it: the root's own subtree
         // (bounded), not every surface of every client.
-        let children = subtree_below(root);
-        if !children.is_empty() {
-            self.pending_surface_frames.insert(self.windows[index].id);
-        }
-        for child in children {
+        for child in subtree_below(root) {
             self.collect_child(index, &child);
         }
         if let Some(toplevel) = self.windows[index].toplevel()
@@ -373,10 +368,6 @@ impl ServerState {
                 if self.admitted_dmabuf(&buffer).is_some() =>
             {
                 let window = self.windows[index].id;
-                let tree_frame = self.surface_tree_signature(index).len() > 1;
-                if !tree_frame {
-                    self.pending_surface_frames.remove(&window);
-                }
                 let client = self.windows[index].client;
                 let Some((number, commit)) = self.next_commit(&buffer, client) else {
                     signal(release);
@@ -401,9 +392,11 @@ impl ServerState {
                     .content
                     .set_gpu(buffer.clone(), commit, release);
                 self.drop_unsent_gpu(replaced, Some(&buffer));
-                if tree_frame {
+                if self.root_waits_for_tree(index) {
                     return;
                 }
+                // Sent alone now, with what a frame still due would carry.
+                self.pending_surface_frames.remove(&window);
                 if !self.can_hold(number, 1) {
                     self.pending_surface_frames.insert(window);
                     return;
