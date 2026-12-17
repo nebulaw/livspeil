@@ -431,6 +431,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N116 | A Wayland app asks to be fullscreen before its first commit, over a window already open (`fullscreen::n116_a_wayland_app_asking_fullscreen_from_the_start_opens_fullscreen`) | It opens fullscreen and focused, told the whole output (A34) |
 | N118 | A window says it is a game before it opens (`wp_content_type_v1`), then video, commits that change nothing, then nothing again; and a window that never says (N118b) | `FromFloor::Content { Game }` right after `Opened`, not before; video with its commit, not before; nothing; `None`; never announced |
 | N119 | Through nested Live: an app that says game opens, then disconnects | Live's pictures know it as a game; forgotten once it closed |
+| N120 | Through nested Live with `wp_presentation` on: two commits with feedback, each shown by a refresh built from Live's own store (`presentation::n120_feedback_follows_the_generation_the_floor_queued_at_commit`) | Each refresh completes its own commit's feedback with the time and sequence given: the generation Live reports is the one the Floor queued at commit (A56). The vblank time is supplied by the test; a real vblank needs the GPU session probes. |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

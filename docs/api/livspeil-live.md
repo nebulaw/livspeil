@@ -819,16 +819,19 @@ impl Pictures {
         sequence: u64,
         refresh_mhz: u32,
     );
+    /// A refresh drew and kept the screen: the Floor answers the frame callbacks of `windows` (from [`Pictures::visible`]) and nothing else.
+    pub fn refreshed_without_flip(&self, windows: &[PresentedWindow]);
     /// Call `poll` whenever a buffer's release waits for Live's GPU: the host polls the device then, so the release does not wait for the next frame drawn.
     pub fn poll_completions_with(&mut self, poll: impl Fn() + 'static);
     /// Whether `surface` has a new picture waiting (its client drew since the last frame took one): where it shows is damaged.
     pub fn changed(&self, surface: livspeil_ui_core::SurfaceId) -> bool;
-    /// Show `surface`'s GPU buffer on the screen as it is, if it can be: its newest buffer (taken now, as a frame would), opaque, shown whole, `size` pixels, and not refused by the screen before.
+    /// Whether [`Pictures::scanout`] would show `surface`'s GPU buffer on the screen as it is: its newest buffer, opaque, shown whole, `size` pixels, and not refused by the screen before.
     pub fn scanout_eligible(
         &mut self,
         surface: livspeil_ui_core::SurfaceId,
         size: (u32, u32),
     ) -> bool;
+    /// Show `surface`'s GPU buffer on the screen as it is, if it can be: its newest buffer (taken now, as a frame would), opaque, shown whole, `size` pixels, and not refused by the screen before.
     pub fn scanout(
         &mut self,
         surface: livspeil_ui_core::SurfaceId,
