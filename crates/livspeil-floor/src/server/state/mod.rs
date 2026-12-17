@@ -18,6 +18,8 @@ mod live;
 mod output_tests;
 mod pictures;
 mod popups;
+#[cfg(test)]
+mod removal_tests;
 mod shell;
 mod x11;
 

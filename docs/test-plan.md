@@ -454,6 +454,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N149 | A drag icon dismissed while its picture is out | Charged until the frame comes back |
 | N150 | The lending ledger alone (`server/state/pictures.rs`): numbers made up, used before and for another window; one picture lent again and again | A number settles its own lending, once, and is never given again; the picture is charged once |
 | N151 | A window's content becomes a GPU buffer while its picture is out | The picture is not kept when it comes back, nor charged |
+| N152 | A toplevel's or a layer surface's role destroyed while Live has its first frame, its callback unanswered (`server/state/removal_tests.rs`, on the Floor's own state) | No record is left under the window's number |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
