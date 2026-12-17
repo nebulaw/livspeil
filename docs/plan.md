@@ -631,9 +631,11 @@ The same headless stage now includes `ContentLedger` and `FrameTrace`:
 output targets, while `FrameTrace` records commit, ready, submission, shown,
 release and drop transitions with exact ledger identity and route. Both are
 bounded and reject hostile or out-of-order input without mutation. The
-`OutputController` now adds a `Send + Sync` output boundary with a one-slot
-latest-snapshot mailbox, explicit output epochs/sequences, non-blocking
-locking, and exact submit/shown/kept acknowledgements. The current session
+`OutputController` now adds a `Send + Sync` output boundary that owns the
+presenter, with explicit output epochs/sequences, non-blocking locking for
+planning and queries (events from the output take a blocking lock held only for
+bookkeeping, so none is lost), and exact submit/shown/kept acknowledgements.
+It has no mailbox yet: Stage 3 adds one when an output worker exists. The current session
 host uses the controller at the existing output boundary without changing
 route or rendering behavior; composition, pointer movement and GPU resources
 remain on the host thread because `Pictures`/`Store` are not `Send`. Compositor tests cover the tree, presenter, output boundary, ledger and trace.
