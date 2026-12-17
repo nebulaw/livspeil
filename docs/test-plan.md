@@ -458,7 +458,7 @@ without the Xwayland binary.
 `crates/livspeil-release` (unit tests: ids, manifests, installing,
 switching, rollback, the command link) and its `tests/` (R30 to R69, on
 temporary Git repositories that read nobody's configuration),
-`crates/livspeil-cli/tests/release.rs` (R70 to R76, the commands as typed),
+`crates/livspeil-cli/tests/release.rs` (R70 to R80, the commands as typed),
 `crates/livspeil-live/src/releases.rs`
 (unit tests: the monitor), `crates/livspeil-live/tests/releases.rs` (R01 to
 R05) and `tests/goldens.rs` (R10). Stores are temporary folders, never the
@@ -472,11 +472,12 @@ owner's.
 | R04 | The offered release is rejected while the toast shows; Restart now | Not made current, no restart, a notice says why |
 | R05 | A rejected newer release is installed | Not offered |
 | R10 | The offer over a window (golden `release-offer`) | "Update ready", "Eden 0.1.2, candidate 2" and the date, 3 changes and the newest, the two actions in a row under the text, neutral |
-| R20 | Owner: `livspeil release bump patch`, `make release`, `livspeil update`, then `livspeil wake` from a console; then `livspeil release approve`, or `livspeil release reject "reason"`, fix, `make release` again | `livspeil releases` shows "Eden 0.1.2, candidate 1"; approving makes the tag `v0.1.2` on its commit; rejecting goes back, and the next build is candidate 2 |
-| R30 to R36 | Releases without a version next to new ones; candidate numbers, also two installs at once; rejected and unreadable verdicts; the start record | The old ones list, update and roll back, and their reader takes the new manifests; numbers are unique; nothing leads to a rejected release; an unreadable verdict is neither offered nor lost |
-| R40 to R47 | `bump`: the commit, a dirty tree, a detached HEAD, a refused commit, several at once, finding the source, no Git, a hostile folder name | Only the two files are committed, without a tag; every refusal leaves files, commits and tags as they were |
+| R20 | Owner: in the tree, `cargo run -p livspeil-cli -- release bump patch` (the installed v0.1.1 has no `bump`; the same for `approve` and `reject` after a rejection goes back to it), `make release`, `livspeil update`, then `livspeil wake` from a console; then `livspeil release approve`, or `livspeil release reject "reason"`, fix, `make release` again | `livspeil releases` shows "Eden 0.1.2, candidate 1"; approving makes the tag `v0.1.2` on its commit; rejecting goes back, and the next build is candidate 2 |
+| R30 to R37 | Releases without a version next to new ones; candidate numbers, also two installs at once; rejected and unreadable verdicts; the start record | The old ones list, update and roll back, and their reader takes the new manifests; numbers are unique; nothing leads to a rejected release; going back leads to the nearest release that was used; an unreadable verdict is neither offered nor lost |
+| R40 to R49 | `bump`: the commit, a dirty tree, a detached HEAD, a refused commit, several at once, finding the source, no Git, a hostile folder name, a hook that adds files | Only the two files are committed, without a tag; a refusal leaves files, commits and tags as they were; a half-done bump, a failed restore and a commit a hook added to are each named, with the way out |
 | R50 to R56 | What `make release` checks before and after the build | A numbered candidate of the commit; a dirty, moved, tagged or approved one is refused |
 | R60 to R69 | `approve` and `reject`: cut short half way, run again, both at once, a tag elsewhere, Git failing, nothing before to go back to | One verdict, the tag on the built commit or none, the manifest unchanged |
+| R70 to R80 | The commands as typed: without an id while another release runs, a mistyped id as the only word, a tag in another clone, names and standings, control characters | Nothing is guessed: a verdict needs a clear release and a reason; the output says which release is current and whether it is untried |
 
 ## T. The session's screen (Linux)
 

@@ -672,7 +672,7 @@ One piece of work each, on `main` when the checks pass.
   place of a file that is not a link into the store. `current` switches
   atomically (a new link renamed over the old). The CLI: `livspeil
   releases`, `release [ID]`, `update` (the newest becomes current),
-  `rollback` (the one before; the newer ones are skipped by later
+  `rollback` (an earlier one, below; the ones left are skipped by later
   offers). Nothing deletes a release. Live run from a release (its
   program is in the store) watches `newest` (the host's config watcher,
   `RELEASES_TAG`) and checks once at start; a newer release not offered
@@ -695,6 +695,11 @@ One piece of work each, on `main` when the checks pass.
   read is neither offered nor overwritten, but a rollback may still reach
   the release. Offers, `update` and `make_current` refuse a rejected
   release, so a toast shown before the rejection does nothing after it.
+  Going back, by `rollback` or a rejection, is one rule: the nearest earlier
+  release that was used (approved, or started) and not rejected, else the
+  nearest not rejected; the ones passed over are skipped too. A command
+  without an id means the current release, and asks when the running Live is
+  of another.
   Approval needs evidence of use: the session host records the start in
   `started` once the seat's first screen is up, on a thread of its own,
   and a failure is only logged (D97). Session logs are not the evidence:

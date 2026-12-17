@@ -310,7 +310,7 @@ livspeil releases            # list them: which is current, runs, is approved
 livspeil release [ID]        # one of them, with its changes
 livspeil version             # say which release this command is
 livspeil update              # make the newest current (next start)
-livspeil rollback            # back to the one before
+livspeil rollback            # back to the last one that ran before it
 ```
 
 Releases live in `~/.local/share/livspeil/releases/<id>/` (the id
@@ -328,17 +328,25 @@ candidate of the version, "Eden 0.1.2, candidate 1", until you decide about
 it. A Git tag, `v0.1.2`, means a version that was tried and approved.
 
 ```sh
-livspeil release bump patch       # 0.1.1 to 0.1.2: fixes within the stage
+cargo run -p livspeil-cli -- release bump patch   # 0.1.1 to 0.1.2: fixes
 make release                      # Eden 0.1.2, candidate 1
 livspeil update                   # then leave, and `livspeil wake`
 livspeil release approve          # it is good: tag it
 livspeil release reject "reason"  # or it is not: go back
 ```
 
+The first line runs from the tree because v0.1.0 and v0.1.1 were made before
+these commands: while one of them is current, also after a rejection that
+goes back to it, the installed `livspeil` has no `bump`, `approve` or
+`reject`. Run any of them in the source repository as `cargo run -p
+livspeil-cli -- release ...`; it works on the same installed releases. Once
+Eden 0.1.2 is current, `livspeil release bump patch` is enough.
+
 - `bump` takes `patch`, `minor` (the next stage of the plan, one people can
   feel) or `major --name NAME` (the next generation, with a name of its
   own). It commits `Cargo.toml` and `Cargo.lock` and nothing else, and needs
-  a clean tree and a branch.
+  a clean tree and a branch. If it was interrupted, it says how to undo the
+  half that was done.
 - `make release` needs a clean tree and no tag. It refuses a version that is
   approved or tagged already: raise it first.
 - `approve` decides about the release in use, or the one whose id you give.
@@ -346,11 +354,19 @@ livspeil release reject "reason"  # or it is not: go back
   without building or pushing anything. A session must have started from the
   release (`livspeil wake`; a window of `livspeil try` does not count). It
   can be run again at any time.
-- `reject` records why and, if the release is in use, goes back to the one
-  before. Neither `update`, `rollback` nor a running Live leads to a
+- `reject` records why and, if the release is in use, goes back. Like
+  `rollback`, it goes to the nearest earlier release that is approved or that
+  a session has started from, past candidates nobody tried; if there is none,
+  to the one before, and it says that one is untried. Neither `update`, `rollback` nor a running Live leads to a
   rejected release again. The version stays as it is: fix the bug, and the
   next `make release` is candidate 2. An approved release is not rejected;
   its fix is the next version.
+
+Without an id, `approve` and `reject` mean the current release. If the
+session running now is of another one (you ran `livspeil update` and have not
+started again), they ask which you mean. `reject` refuses a candidate whose
+version tag is on its commit already: `livspeil release approve` finishes
+that approval.
 
 `bump` and `approve` work on Livspeil's source repository: the one you are
 in, else the one the release was built from.
@@ -358,7 +374,8 @@ in, else the one the release was built from.
 Releases made before this (v0.1.0 and v0.1.1) have a tag and no number, and
 count as approved. Their own `livspeil` knows nothing of verdicts: after a
 rejection that goes back to one of them, do not run `livspeil update` before
-the next candidate is installed, or it returns to the rejected one.
+the next candidate is installed, or it returns to the rejected one (`cargo
+run -p livspeil-cli -- update` does not).
 
 ### Fonts
 
