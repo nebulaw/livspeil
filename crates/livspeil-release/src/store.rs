@@ -15,6 +15,8 @@ use crate::files::{
 };
 use crate::fonts::{FONTS_DIR, Fonts, copy_families};
 use crate::manifest::{Manifest, is_valid_id};
+use crate::verdict::{Standing, VERDICT_FILE};
+use crate::version::Product;
 
 /// The folder of the store holding one folder per release.
 pub const RELEASES_DIR: &str = "releases";
@@ -123,7 +125,8 @@ pub enum LinkOutcome {
 /// A release to install.
 #[derive(Clone, Debug)]
 pub struct Install {
-    /// Its manifest; the id names its folder.
+    /// Its manifest; the id names its folder. One with a version gets its
+    /// candidate number when it is installed.
     pub manifest: Manifest,
     /// The programs, copied into `bin/` under their own names.
     pub binaries: Vec<PathBuf>,
@@ -156,7 +159,7 @@ pub struct Store {
 /// An advisory store lock. The file is intentionally retained as an empty
 /// inode; only the OS lock has ownership semantics, so a crashed process does
 /// not leave a stale lock that blocks future releases.
-struct StoreLock(fs::File);
+pub(crate) struct StoreLock(fs::File);
 
 impl Drop for StoreLock {
     fn drop(&mut self) {
@@ -221,7 +224,7 @@ impl Store {
     }
 
     /// Serialize mutations that publish shared store state.
-    fn lock(&self) -> Result<StoreLock, ReleaseError> {
+    pub(crate) fn lock(&self) -> Result<StoreLock, ReleaseError> {
         fs::create_dir_all(&self.root).map_err(io(&self.root))?;
         let path = self.root.join(LOCK_FILE);
         let file = OpenOptions::new()
@@ -310,6 +313,16 @@ impl Store {
         write_atomic(&self.root.join(SKIPPED_FILE), &text)
     }
 
+    /// Keep `id` out of Live's offers.
+    pub(crate) fn skip(&self, id: &str) -> Result<(), ReleaseError> {
+        let mut skipped = self.skipped();
+        if skipped.iter().any(|s| s == id) {
+            return Ok(());
+        }
+        skipped.push(id.to_owned());
+        self.set_skipped(&skipped)
+    }
+
     fn rollback_intent_path(&self) -> PathBuf {
         self.root.join(ROLLBACK_INTENT_FILE)
     }
@@ -364,7 +377,7 @@ impl Store {
     /// Finish a rollback left in progress by a crash or a post-rename
     /// failure. Some means the caller should report this recovered switch;
     /// None means there was no pending transaction.
-    fn recover_rollback_unlocked(&self) -> Result<Option<Switch>, ReleaseError> {
+    pub(crate) fn recover_rollback_unlocked(&self) -> Result<Option<Switch>, ReleaseError> {
         let Some((from, to)) = self.rollback_intent()? else {
             return Ok(None);
         };
@@ -400,14 +413,47 @@ impl Store {
     }
 
     /// The release to offer a program of release `running`: the newest
-    /// installed one built after it that `rollback` did not go back from.
+    /// installed one built after it that `rollback` did not go back from
+    /// and the owner did not reject.
     #[must_use]
     pub fn offer(&self, running: &Release) -> Option<Release> {
         let skipped = self.skipped();
+        self.releases().into_iter().rev().find(|r| {
+            r.is_newer_than(running)
+                && !skipped.iter().any(|s| s == r.id())
+                && self.standing(r).may_be_offered()
+        })
+    }
+
+    /// The release `livspeil update` leads to: the newest one that may be
+    /// offered.
+    #[must_use]
+    pub fn newest_offered(&self) -> Option<Release> {
         self.releases()
             .into_iter()
             .rev()
-            .find(|r| r.is_newer_than(running) && !skipped.iter().any(|s| s == r.id()))
+            .find(|r| self.standing(r).may_be_offered())
+    }
+
+    /// The installed release `id`, or why there is none.
+    pub(crate) fn installed(&self, id: &str) -> Result<Release, ReleaseError> {
+        if !is_valid_id(id) {
+            return Err(ReleaseError::BadId(id.to_owned()));
+        }
+        self.release(id)
+            .ok_or_else(|| ReleaseError::Unknown(id.to_owned()))
+    }
+
+    /// Refuse a release that may not be offered.
+    fn refuse_unless_offered(&self, release: &Release) -> Result<(), ReleaseError> {
+        match self.standing(release) {
+            Standing::Candidate | Standing::Approved => Ok(()),
+            Standing::Rejected(reason) => Err(ReleaseError::Rejected {
+                title: release.manifest.title(),
+                reason,
+            }),
+            Standing::Unreadable(why) => Err(unreadable(release, why)),
+        }
     }
 
     /// Make `id` current: a new link beside `current`, renamed over it,
@@ -415,10 +461,12 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// `id` is not installed, `current` is something other than a link,
-    /// or the store cannot be written.
+    /// `id` is not installed or was rejected (also since it was offered),
+    /// `current` is something other than a link, or the store cannot be
+    /// written.
     pub fn make_current(&self, id: &str) -> Result<Switch, ReleaseError> {
         let _lock = self.lock()?;
+        self.refuse_unless_offered(&self.installed(id)?)?;
         self.make_current_unlocked(id)
     }
 
@@ -434,13 +482,7 @@ impl Store {
     }
 
     fn set_current(&self, id: &str) -> Result<Switch, ReleaseError> {
-        if self.release(id).is_none() {
-            return Err(if is_valid_id(id) {
-                ReleaseError::Unknown(id.to_owned())
-            } else {
-                ReleaseError::BadId(id.to_owned())
-            });
-        }
+        self.installed(id)?;
         let link = self.root.join(CURRENT_LINK);
         validate_current_target(&link)?;
         let from = self.current();
@@ -462,19 +504,22 @@ impl Store {
         })
     }
 
-    /// Make the newest release current (`livspeil update`).
+    /// Make the newest release that was not rejected current (`livspeil
+    /// update`).
     ///
     /// # Errors
     ///
-    /// None is installed, or [`Store::make_current`] fails.
+    /// None is installed or all are rejected, or [`Store::make_current`]
+    /// fails.
     pub fn update(&self) -> Result<Switch, ReleaseError> {
         let _lock = self.lock()?;
-        let newest = self.newest().ok_or(ReleaseError::NoReleases)?;
+        self.newest().ok_or(ReleaseError::NoReleases)?;
+        let newest = self.newest_offered().ok_or(ReleaseError::NothingOffered)?;
         self.make_current_unlocked(newest.id())
     }
 
-    /// Make the release before the current one current (`livspeil
-    /// rollback`); the one left is skipped, so Live does not offer it
+    /// Make the release before the current one that was not rejected current
+    /// (`livspeil rollback`); the one left is skipped, so Live does not offer it
     /// again (installing a newer one, or `update`, ends that).
     ///
     /// # Errors
@@ -486,20 +531,26 @@ impl Store {
         if let Some(switch) = self.recover_rollback_unlocked()? {
             return Ok(switch);
         }
+        self.rollback_unlocked()
+    }
+
+    /// A rollback once the caller holds the lock and has finished one left
+    /// in progress.
+    pub(crate) fn rollback_unlocked(&self) -> Result<Switch, ReleaseError> {
         let current = self.current().ok_or(ReleaseError::NoCurrent)?;
         let list = self.releases();
         let at = list
             .iter()
             .position(|r| r.id() == current)
             .ok_or_else(|| ReleaseError::Unknown(current.clone()))?;
-        let Some(before) = at.checked_sub(1).map(|i| &list[i]) else {
+        let before = list[..at]
+            .iter()
+            .rev()
+            .find(|r| self.standing(r).may_be_returned_to());
+        let Some(before) = before else {
             return Err(ReleaseError::Oldest(current));
         };
-        let mut skipped = self.skipped();
-        if !skipped.contains(&current) {
-            skipped.push(current.clone());
-            self.set_skipped(&skipped)?;
-        }
+        self.skip(&current)?;
         // Persist the rollback intent before replacing `current`. If the
         // switch fails, a retry sees the same current release in `skipped`
         // and can complete the operation without losing the intent. The
@@ -674,7 +725,7 @@ impl Store {
     /// # Errors
     ///
     /// Those cases, and the store not being writable.
-    pub fn install(&self, plan: Install) -> Result<Installed, ReleaseError> {
+    pub fn install(&self, mut plan: Install) -> Result<Installed, ReleaseError> {
         let id = plan.manifest.id.clone();
         if !is_valid_id(&id) {
             return Err(ReleaseError::BadId(id));
@@ -697,6 +748,7 @@ impl Store {
         }
         let _lock = self.lock()?;
         self.recover_rollback_unlocked()?;
+        self.number(&mut plan.manifest)?;
         // Resolve the command-link slot while holding the same lock as the
         // release publication. Sampling it before the lock lets concurrent
         // installs both observe `Missing`; the loser would then publish a
@@ -772,6 +824,50 @@ impl Store {
             link,
             font_link,
         })
+    }
+
+    /// The number of the next candidate of `product`'s version: one more
+    /// than the highest installed, so a number is never used twice, also
+    /// after a rejection.
+    ///
+    /// # Errors
+    ///
+    /// A release of that version is approved, or has a verdict that does
+    /// not read (it may be an approval).
+    pub fn next_candidate(&self, product: &Product) -> Result<u32, ReleaseError> {
+        let mut highest = 0;
+        for release in self.releases() {
+            let version = release.manifest.product().map(|p| p.version);
+            if version != Some(product.version) {
+                continue;
+            }
+            match self.standing(&release) {
+                Standing::Approved => {
+                    return Err(ReleaseError::VersionApproved {
+                        product: product.clone(),
+                        id: release.id().to_owned(),
+                    });
+                }
+                Standing::Unreadable(why) => return Err(unreadable(&release, why)),
+                Standing::Candidate | Standing::Rejected(_) => {}
+            }
+            highest = highest.max(release.manifest.candidate.unwrap_or(0));
+        }
+        Ok(highest.saturating_add(1))
+    }
+
+    /// Give the manifest of a release being installed its candidate number,
+    /// under the store's lock, so two installs never share one. One already
+    /// installed (an install being resumed) keeps its own.
+    fn number(&self, manifest: &mut Manifest) -> Result<(), ReleaseError> {
+        if let Some(existing) = self.release(&manifest.id) {
+            manifest.candidate = existing.manifest.candidate;
+        } else if manifest.version.is_some()
+            && let Some(product) = manifest.product()
+        {
+            manifest.candidate = Some(self.next_candidate(&product)?);
+        }
+        Ok(())
     }
 
     /// What is at a link's place, when a link was asked for.
@@ -866,6 +962,14 @@ impl Store {
             }
         }
         ids
+    }
+}
+
+/// A release whose verdict does not read, as an error.
+pub(crate) fn unreadable(release: &Release, why: String) -> ReleaseError {
+    ReleaseError::Verdict {
+        path: release.dir.join(VERDICT_FILE),
+        why,
     }
 }
 
@@ -1048,6 +1152,10 @@ mod tests {
                 manifest: Manifest {
                     id,
                     commit: commit.into(),
+                    version: None,
+                    name: None,
+                    candidate: None,
+                    source: None,
                     tag: None,
                     date,
                     previous: self.store.newest().map(|r| r.id().to_owned()),
@@ -1224,6 +1332,10 @@ mod tests {
             manifest: Manifest {
                 id: id.into(),
                 commit: "not-a-commit".into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: None,
                 date: "2026-12-06T00:03:00+04:00".into(),
                 previous: None,
@@ -1258,6 +1370,10 @@ mod tests {
             manifest: Manifest {
                 id: id.into(),
                 commit: "abcdef01".into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: None,
                 date: "2026-12-06T00:04:00+04:00".into(),
                 previous: None,
@@ -1332,6 +1448,10 @@ mod tests {
             manifest: Manifest {
                 id: "20261206-0007-abcdef0".into(),
                 commit: "abcdef01".into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: None,
                 date: "2026-12-06T00:07:00+04:00".into(),
                 previous: None,
@@ -1370,6 +1490,10 @@ mod tests {
             manifest: Manifest {
                 id: id.into(),
                 commit: commit.into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: None,
                 date: "2026-12-06T00:10:00+04:00".into(),
                 previous: None,
@@ -1457,6 +1581,10 @@ mod tests {
             manifest: Manifest {
                 id: id.into(),
                 commit: commit.into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: None,
                 date: date.into(),
                 previous: None,
@@ -1516,6 +1644,10 @@ mod tests {
             manifest: Manifest {
                 id: id.into(),
                 commit: commit.into(),
+                version: None,
+                name: None,
+                candidate: None,
+                source: None,
                 tag: None,
                 date: date.into(),
                 previous: None,

@@ -6,6 +6,9 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::text::shown_path;
+use crate::{Product, Reason};
+
 /// What went wrong with the store.
 #[derive(Debug)]
 pub enum ReleaseError {
@@ -33,8 +36,34 @@ pub enum ReleaseError {
     NoReleases,
     /// No release is current.
     NoCurrent,
-    /// The current release is the oldest: there is none before it.
+    /// There is no release before the current one to go back to: it is the
+    /// oldest, or the ones before it were rejected.
     Oldest(String),
+    /// Every installed release is rejected, or its verdict does not read.
+    NothingOffered,
+    /// The release was rejected, so it cannot be made current or approved.
+    Rejected {
+        /// Its title.
+        title: String,
+        /// Why it was rejected.
+        reason: Reason,
+    },
+    /// The release's verdict does not read, so it is neither offered nor
+    /// decided.
+    Verdict {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong with it.
+        why: String,
+    },
+    /// The version is approved already, so nothing more is built or approved
+    /// under it.
+    VersionApproved {
+        /// The version.
+        product: Product,
+        /// The approved release's id.
+        id: String,
+    },
     /// A program to install is missing.
     MissingBinary(PathBuf),
     /// The folder of fonts to install is missing.
@@ -51,9 +80,9 @@ pub enum ReleaseError {
 impl fmt::Display for ReleaseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ReleaseError::Io { path, source } => write!(f, "{}: {source}", path.display()),
+            ReleaseError::Io { path, source } => write!(f, "{}: {source}", shown_path(path)),
             ReleaseError::Manifest { path, message } => {
-                write!(f, "{}: not a release manifest: {message}", path.display())
+                write!(f, "{}: not a release manifest: {message}", shown_path(path))
             }
             ReleaseError::BadId(id) => write!(f, "{id:?} is not a release id"),
             ReleaseError::Exists(id) => write!(f, "release {id} is installed already"),
@@ -61,11 +90,28 @@ impl fmt::Display for ReleaseError {
             ReleaseError::NoReleases => write!(f, "no release is installed (make release)"),
             ReleaseError::NoCurrent => write!(f, "no release is current"),
             ReleaseError::Oldest(id) => {
-                write!(f, "{id} is the oldest release: there is none before it")
+                write!(f, "there is no release before {id} to go back to")
             }
-            ReleaseError::MissingBinary(p) => write!(f, "{}: no such program", p.display()),
-            ReleaseError::MissingFonts(p) => write!(f, "{}: no such font folder", p.display()),
-            ReleaseError::Refused { path, why } => write!(f, "{}: {why}", path.display()),
+            ReleaseError::NothingOffered => write!(
+                f,
+                "every installed release is rejected; build the next one (make release)"
+            ),
+            ReleaseError::Rejected { title, reason } => {
+                write!(f, "{title} was rejected: {reason}")
+            }
+            ReleaseError::Verdict { path, why } => write!(
+                f,
+                "{}: the verdict does not read ({why}); move the file away to decide again",
+                shown_path(path)
+            ),
+            ReleaseError::VersionApproved { product, id } => write!(
+                f,
+                "{product} is approved already ({id}); raise the version first \
+                 (livspeil release bump patch)"
+            ),
+            ReleaseError::MissingBinary(p) => write!(f, "{}: no such program", shown_path(p)),
+            ReleaseError::MissingFonts(p) => write!(f, "{}: no such font folder", shown_path(p)),
+            ReleaseError::Refused { path, why } => write!(f, "{}: {why}", shown_path(path)),
         }
     }
 }

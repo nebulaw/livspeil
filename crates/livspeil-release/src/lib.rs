@@ -5,6 +5,13 @@
 //! release, never the development tree, and moves to a newer one only when
 //! the owner says so.
 //!
+//! # What a release is called, and whether it is good (D108)
+//!
+//! A release is a numbered candidate of a [`Version`]: "Eden 0.1.2,
+//! candidate 1" ([`Manifest::title`]). It stays one until the owner decides,
+//! and where it stands is its [`Standing`]. A rejected release is never
+//! offered, and neither an update nor a rollback leads to it.
+//!
 //! # The store
 //!
 //! [`Store`] is a folder, `$XDG_DATA_HOME/livspeil` (default
@@ -14,6 +21,8 @@
 //! releases/<id>/bin/livspeil, bin/livspeil-live   the programs
 //! releases/<id>/manifest.toml                     what it is (Manifest)
 //! releases/<id>/share/fonts/<family>/             the type families (D99)
+//! releases/<id>/started                           a session started from it
+//! releases/<id>/verdict.toml                      approved, or rejected and why
 //! current -> releases/<id>                        the release in use
 //! newest                                          the newest id (Live watches it)
 //! skipped                                         ids `rollback` left
@@ -25,6 +34,9 @@
 //! that is not a link into the store. `$XDG_DATA_HOME/fonts/livspeil` is a
 //! link to `current/share/fonts` under the same rule ([`font_link`]).
 //!
+//! - A manifest is written once. The two files beside it are separate
+//!   records, each replaced whole; programs older than D108 do not read
+//!   them, so a rejected release is in `skipped` as well.
 //! - [`Store::install`] puts a release in: copied into a hidden folder of
 //!   the store, then renamed to its id, so a release is whole or absent.
 //!   The first one becomes current; later ones do not (the owner
@@ -51,6 +63,9 @@ mod files;
 mod fonts;
 mod manifest;
 mod store;
+mod text;
+mod verdict;
+mod version;
 
 pub use date::{date_seconds, normalize_date, short_date, stamp, utc_date};
 pub use error::ReleaseError;
@@ -60,3 +75,6 @@ pub use store::{
     COMMAND, CURRENT_LINK, Install, Installed, LIVE, LinkOutcome, LinkState, MANIFEST_FILE,
     NEWEST_FILE, RELEASES_DIR, Release, SKIPPED_FILE, Store, Switch, command_link, data_home,
 };
+pub use text::shown_path;
+pub use verdict::{MAX_REASON, Reason, STARTED_FILE, Standing, VERDICT_FILE};
+pub use version::{Product, StageName, Version};
