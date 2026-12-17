@@ -822,24 +822,13 @@ impl ServerState {
         let Some(index) = self.x11_index(x) else {
             return;
         };
-        let w = &mut self.windows[index];
-        if let Some(surface) = w.surface.take() {
-            self.output.leave(&surface);
-            if let Some(kept) = self.unpaired.remove(&surface.id()) {
-                kept.drop_now();
-            }
+        self.close_window(index);
+        let surface = self.windows[index].surface.take();
+        if let Some(kept) = surface.and_then(|surface| self.unpaired.remove(&surface.id())) {
+            kept.drop_now();
         }
-        let w = &mut self.windows[index];
-        let id = w.id;
-        let client = w.client;
-        let (told, dropped) = w.unmap();
-        self.settle_dropped(client, dropped);
-        self.forget_surface_frame_state(id);
         if destroyed {
             self.windows.remove(index);
-        }
-        if told {
-            self.out.send(FromFloor::Closed(id));
         }
         self.update_constraint();
     }

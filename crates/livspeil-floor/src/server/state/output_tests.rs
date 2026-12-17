@@ -21,21 +21,22 @@ use crate::testclient::{ClientConfig, LayerClientConfig, LayerTestClient, TestCl
 type Job = Box<dyn FnOnce(&mut ServerState) + Send>;
 
 /// The server's own loop on a thread of its own, its state open to jobs.
-struct Floor {
-    messages: smithay::reexports::calloop::channel::Sender<ToFloor>,
+pub(super) struct Floor {
+    pub(super) messages: smithay::reexports::calloop::channel::Sender<ToFloor>,
     jobs: Option<mpsc::Sender<Job>>,
     told: mpsc::Receiver<FromFloor>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Floor {
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         let (messages, channel) = smithay::reexports::calloop::channel::channel();
         let (jobs, todo) = mpsc::channel::<Job>();
         let (tx, told) = mpsc::channel();
         let options = ServerOptions {
             listen: false,
             layer_shell: true,
+            presentation: true,
             unrefreshed_answer: Duration::from_secs(600),
             ..ServerOptions::default()
         };
@@ -66,7 +67,7 @@ impl Floor {
     }
 
     /// What `job` finds in the state, between two turns of the loop.
-    fn ask<T: Send + 'static>(
+    pub(super) fn ask<T: Send + 'static>(
         &self,
         job: impl FnOnce(&mut ServerState) -> T + Send + 'static,
     ) -> T {
@@ -81,20 +82,34 @@ impl Floor {
         rx.recv_timeout(Duration::from_secs(5)).expect("answer")
     }
 
-    fn until(&self, what: &str, done: impl Fn(&mut ServerState) -> bool + Copy + Send + 'static) {
+    pub(super) fn until(
+        &self,
+        what: &str,
+        done: impl Fn(&mut ServerState) -> bool + Copy + Send + 'static,
+    ) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !self.ask(done) {
             assert!(Instant::now() < deadline, "never came: {what}");
         }
     }
 
-    fn connect(&self) -> Connection {
+    /// The next frame, as Live gives it back.
+    pub(super) fn frame(&self) -> ToFloor {
+        loop {
+            let told = self.told.recv_timeout(Duration::from_secs(5));
+            if let FromFloor::Frame { window, frame } = told.expect("a frame") {
+                return ToFloor::SurfaceFrameDone { window, frame };
+            }
+        }
+    }
+
+    pub(super) fn connect(&self) -> Connection {
         let (ours, theirs) = UnixStream::pair().expect("socket pair");
         self.messages.send(ToFloor::AddClient(ours)).expect("sent");
         Connection::from_socket(theirs).expect("connection")
     }
 
-    fn client(&self) -> (TestClient, EventQueue<TestClient>) {
+    pub(super) fn client(&self) -> (TestClient, EventQueue<TestClient>) {
         TestClient::new(&self.connect(), ClientConfig::default()).expect("client")
     }
 }
@@ -116,7 +131,7 @@ fn on_output(state: &mut ServerState) -> usize {
     surfaces.matches("ObjectId(wl_surface@").count()
 }
 
-fn until<C>(client: &mut C, queue: &mut EventQueue<C>, done: impl Fn(&C) -> bool) {
+pub(super) fn until<C>(client: &mut C, queue: &mut EventQueue<C>, done: impl Fn(&C) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !done(client) {
         assert!(Instant::now() < deadline, "the client never got there");
