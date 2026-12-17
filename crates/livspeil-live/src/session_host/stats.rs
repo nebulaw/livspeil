@@ -3,8 +3,9 @@
 
 //! Diagnostics the session host keeps about input and the screen: the
 //! input-to-present latency of the events a vblank showed the result of, and
-//! the vblank sequence gaps of one output epoch. Both are bounded and only
-//! logged (when the session ends); neither feeds a decision.
+//! the vblank sequence gaps of one output epoch. Both are bounded. They are
+//! logged when the session ends and read by the Debug mode's Timing tab and
+//! timeline (`timing`, `host::draw`); neither feeds a decision.
 
 use std::collections::VecDeque;
 use std::time::Duration;
