@@ -13,7 +13,8 @@ use livspeil_ui_host_winit::widget_platform::apply_config_event;
 use livspeil_ui_layout::Size;
 use livspeil_ui_theme::{ConfigEvent, ConfigWatcher};
 
-use super::{Host, State, input_settings};
+use super::state::State;
+use super::{Host, input_settings};
 use crate::Live;
 use crate::config::{ConfigFiles, SEAT_TAG, notify, settings_changed, settings_notice};
 use crate::live::{Notice, Topic};
@@ -118,7 +119,7 @@ impl<R: SceneRenderer> Host<R> {
             if let Err(error) = self
                 .st
                 .presenter
-                .set_refresh_mode(super::refresh_mode(seat.vrr))
+                .set_refresh_mode(super::state::refresh_mode(seat.vrr))
             {
                 tracing::error!(%error, "could not update output refresh policy");
             }
