@@ -842,36 +842,46 @@ impl Store {
     /// right now (Linux, from `/proc`; empty elsewhere).
     #[must_use]
     pub fn running_live(&self) -> Vec<String> {
-        let mut ids = Vec::new();
-        #[cfg(target_os = "linux")]
-        {
-            let root = fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
-            let Ok(procs) = fs::read_dir("/proc") else {
-                return ids;
-            };
-            for entry in procs.filter_map(Result::ok) {
-                let name = entry.file_name();
-                if !name.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
-                    continue;
-                }
-                let Ok(exe) = fs::read_link(entry.path().join("exe")) else {
-                    continue;
-                };
-                let exe = exe.to_string_lossy();
-                let exe = Path::new(exe.strip_suffix(" (deleted)").unwrap_or(&exe));
-                if exe.file_name().is_none_or(|n| n != LIVE) {
-                    continue;
-                }
-                if let Some((r, id)) = split_executable(exe)
-                    && r == root
-                    && !ids.contains(&id)
-                {
-                    ids.push(id);
-                }
-            }
-        }
-        ids
+        running_live_in(&self.root)
     }
+}
+
+/// The ids of the releases under `root` that a running `livspeil-live`
+/// executes, read from `/proc`.
+#[cfg(target_os = "linux")]
+fn running_live_in(root: &Path) -> Vec<String> {
+    let mut ids = Vec::new();
+    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let Ok(procs) = fs::read_dir("/proc") else {
+        return ids;
+    };
+    for entry in procs.filter_map(Result::ok) {
+        let name = entry.file_name();
+        if !name.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(exe) = fs::read_link(entry.path().join("exe")) else {
+            continue;
+        };
+        let exe = exe.to_string_lossy();
+        let exe = Path::new(exe.strip_suffix(" (deleted)").unwrap_or(&exe));
+        if exe.file_name().is_none_or(|n| n != LIVE) {
+            continue;
+        }
+        if let Some((r, id)) = split_executable(exe)
+            && r == root
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+/// No `/proc` to read: none known to run.
+#[cfg(not(target_os = "linux"))]
+fn running_live_in(_root: &Path) -> Vec<String> {
+    Vec::new()
 }
 
 /// `<root>/releases/<id>/bin/<name>` into root and id.
@@ -1101,7 +1111,9 @@ mod tests {
             ));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
-            Temp(dir)
+            // Its real path: macOS's temp folder is under a symlink
+            // (`/var` is `/private/var`), and the store resolves links.
+            Temp(fs::canonicalize(dir).unwrap())
         }
     }
 

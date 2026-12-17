@@ -1127,6 +1127,7 @@ pub enum Scanout {
     /// Never: always composed.
     Off,
 }
+#[cfg(target_os = "linux")]
 impl Scanout {
     /// Whether a covering app of content type `kind` may be shown as it is.
     pub fn allows(self, kind: ContentKind) -> bool;

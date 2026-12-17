@@ -339,16 +339,23 @@ mod tests {
     }
 
     #[test]
-    fn paths_follow_the_xdg_rule() {
+    fn paths_follow_the_platform_rule() {
         let env = |key: &str| match key {
             "XDG_STATE_HOME" => Some("relative".to_owned()),
             "HOME" => Some("/home/test".to_owned()),
+            "LOCALAPPDATA" => Some("C:/state".to_owned()),
             _ => None,
         };
-        assert_eq!(
-            logs_dir(env),
-            Some(PathBuf::from("/home/test/.local/state/livspeil/logs"))
-        );
+        // XDG, which ignores a relative `XDG_STATE_HOME`; macOS keeps logs
+        // in `~/Library/Logs`.
+        let expected = if cfg!(target_os = "macos") {
+            "/home/test/Library/Logs/livspeil/logs"
+        } else if cfg!(windows) {
+            "C:/state/livspeil/logs"
+        } else {
+            "/home/test/.local/state/livspeil/logs"
+        };
+        assert_eq!(logs_dir(env), Some(PathBuf::from(expected)));
     }
 
     #[test]

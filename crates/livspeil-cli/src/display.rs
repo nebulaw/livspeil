@@ -64,10 +64,7 @@ fn own_socket_answers(path: &std::path::Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
-    // `/proc/self` is owned by the process's user: the uid without libc.
-    let Ok(me) = std::fs::metadata("/proc/self").map(|m| m.uid()) else {
-        return false;
-    };
+    let me = rustix::process::getuid().as_raw();
     if !meta.file_type().is_socket() || meta.uid() != me {
         return false;
     }
@@ -152,6 +149,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // Linux blocks a connect to a full backlog; BSD and macOS refuse it at
+    // once, as they refuse a stale socket, so the two cannot be told apart.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_listener_with_a_full_backlog_is_busy_not_hung_and_counts_as_live() {
         let dir = temp("busy");

@@ -35,6 +35,7 @@
 
 use std::path::PathBuf;
 
+#[cfg(target_os = "linux")]
 use livspeil_floor::server::ContentKind;
 
 /// The file's name, in the desk's config folder.
@@ -135,6 +136,7 @@ pub enum Scanout {
     Off,
 }
 
+#[cfg(target_os = "linux")]
 impl Scanout {
     /// Whether a covering app of content type `kind` may be shown as it is.
     #[must_use]
@@ -443,6 +445,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn auto_scanout_is_for_games_and_videos_only() {
         use ContentKind::{Game, None, Photo, Video};
