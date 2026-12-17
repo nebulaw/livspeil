@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! F2's presentation probes (`specs/floor.md`, part 6; `docs/test-plan.md`
-//! rows T70 to T84): the real session host, the real Floor and a real app, on
+//! rows T70 to T87): the real session host, the real Floor and a real app, on
 //! a headless screen. Run them with
 //!
 //! ```text
-//! cargo test -p livspeil-live --test presentation -- --ignored --nocapture --test-threads=1
+//! LIVSPEIL_REQUIRE_GPU=1 cargo test -p livspeil-live --test presentation -- --ignored --nocapture --test-threads=1 --skip faults:: --skip slideshow::
+//! LIVSPEIL_REQUIRE_GPU=1 cargo test -p livspeil-live --test presentation -- --ignored --nocapture --test-threads=1 faults:: slideshow::
 //! ```
+//!
+//! (two runs: `docs/test-plan.md` says why).
 //!
 //! Each test runs Live's session host (`session_host::run`) on a screen
 //! with no monitor ([`Output::Headless`]): GBM buffers on this machine's
@@ -25,7 +28,8 @@
 //! whether that was mpv's buffer shown as it is). The test prints both.
 //!
 //! Skipped (said) without a GPU whose render node GBM opens, without
-//! XWayland for the X11 cases, or without mpv.
+//! XWayland for the X11 cases, or without mpv; `LIVSPEIL_REQUIRE_GPU=1`
+//! makes a skip a failure.
 
 #![cfg(target_os = "linux")]
 
@@ -35,7 +39,7 @@ use std::time::Duration;
 
 use livspeil_desk::Rect;
 use livspeil_floor::session::{
-    FlipTap, Frame, HeadlessOptions, HeadlessRecord, PointerInput, Vblank,
+    Fault, FlipTap, Frame, HeadlessOptions, HeadlessRecord, PointerInput, Vblank,
 };
 use livspeil_live::config::ConfigFiles;
 use livspeil_live::session_host::{Output, SessionEnd, Settings, run};
@@ -45,6 +49,8 @@ use livspeil_ui_host_winit::PaintRenderer;
 use livspeil_ui_paint::{FontSystem, PaintBridge};
 use livspeil_ui_widgets::Env;
 
+#[path = "presentation/faults.rs"]
+mod faults;
 #[path = "presentation/pixels.rs"]
 mod pixels;
 #[path = "presentation/slideshow.rs"]
@@ -181,6 +187,8 @@ struct Display {
     refresh_mhz: u32,
     /// Called with each frame the screen shows, to read its pixels.
     on_flip: Option<FlipTap>,
+    /// What the driver and the seat do wrong, and when.
+    faults: Vec<(Duration, Fault)>,
 }
 
 impl Default for Display {
@@ -189,8 +197,20 @@ impl Default for Display {
             size: SIZE,
             refresh_mhz: 60_000,
             on_flip: None,
+            faults: Vec::new(),
         }
     }
+}
+
+/// A probe that cannot run says so and passes, unless the machine is known to
+/// have what it needs (`LIVSPEIL_REQUIRE_GPU=1`): then it fails, so a run
+/// that tested nothing is not taken for a good one.
+fn skip(why: &str) {
+    assert!(
+        !std::env::var("LIVSPEIL_REQUIRE_GPU").is_ok_and(|v| v == "1"),
+        "skipped, with LIVSPEIL_REQUIRE_GPU=1: {why}"
+    );
+    eprintln!("SKIPPING: {why}");
 }
 
 /// [`host`] with `settings`: by default no settings file is watched, so a
@@ -211,9 +231,23 @@ fn host_on(
     input: Vec<(Duration, PointerInput)>,
     settings: Settings,
 ) -> Option<Vec<Vblank>> {
+    let (ended, vblanks) = session_on(display, command, input, settings)?;
+    match ended {
+        Err(SessionEnd::Screen(why)) if why.contains("ran its time") => Some(vblanks),
+        other => panic!("the session ended otherwise: {other:?}"),
+    }
+}
+
+/// Run a session: how it ended, and what its screen showed.
+fn session_on(
+    display: Display,
+    command: &str,
+    input: Vec<(Duration, PointerInput)>,
+    settings: Settings,
+) -> Option<(Result<(), SessionEnd>, Vec<Vblank>)> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     if !installed("dbus-run-session") {
-        eprintln!("SKIPPING: dbus-run-session is not installed");
+        skip("dbus-run-session is not installed");
         return None;
     }
     // The Floor's and Live's logs, with RUST_LOG (off by default).
@@ -238,7 +272,7 @@ fn host_on(
         render_node: None,
         record: record.clone(),
         input,
-        faults: Vec::new(),
+        faults: display.faults,
         on_flip: display.on_flip,
     };
     // The app gets a D-Bus session bus of its own: on the owner's it could
@@ -257,27 +291,23 @@ fn host_on(
         settings,
         Output::Headless(options),
     );
-    match &ended {
-        Err(SessionEnd::Screen(why)) if why.contains("ran its time") => {}
-        // Only a machine with no usable GPU is skipped: a session that did
-        // not start, or ended on its GPU or its screen, is a failure to see.
-        Err(SessionEnd::NoGpu(why)) => {
-            eprintln!("SKIPPING: {why}");
-            return None;
-        }
-        other => panic!("the session ended otherwise: {other:?}"),
+    // Only a machine with no usable GPU is skipped: a session that did not
+    // start, or ended on its GPU or its screen, is a failure to see.
+    if let Err(SessionEnd::NoGpu(why)) = &ended {
+        skip(why);
+        return None;
     }
-    Some(record.vblanks())
+    Some((ended, record.vblanks()))
 }
 
 /// Run the session host on a headless screen with mpv through `context`.
 fn session(context: &str, api: &str) -> Option<Session> {
     if !installed("mpv") {
-        eprintln!("SKIPPING: mpv is not installed");
+        skip("mpv is not installed");
         return None;
     }
     if context.starts_with("x11") && !installed("Xwayland") {
-        eprintln!("SKIPPING: XWayland is not installed");
+        skip("XWayland is not installed");
         return None;
     }
     let dir = tempfile::tempdir().expect("temporary directory");
@@ -456,7 +486,7 @@ fn flips(vblanks: &[Vblank]) -> String {
 #[ignore = "a probe: needs a GPU, XWayland and feh"]
 fn t74_feh_fullscreen_slideshow_switches_cleanly() {
     if !installed("feh") || !installed("Xwayland") {
-        eprintln!("SKIPPING: feh or XWayland is not installed");
+        skip("feh or XWayland is not installed");
         return;
     }
     let dir = tempfile::tempdir().expect("temporary directory");
@@ -523,7 +553,7 @@ fn t74_feh_fullscreen_slideshow_switches_cleanly() {
 #[ignore = "a probe: needs a GPU, XWayland and feh"]
 fn t81_by_default_a_fullscreen_app_that_is_no_game_is_composed() {
     if !installed("feh") || !installed("Xwayland") {
-        eprintln!("SKIPPING: feh or XWayland is not installed");
+        skip("feh or XWayland is not installed");
         return;
     }
     let dir = tempfile::tempdir().expect("temporary directory");
@@ -728,7 +758,7 @@ fn wheel_down(at: Duration, v120: i32) -> (Duration, PointerInput) {
 #[ignore = "a probe: needs a GPU, XWayland and VS Code"]
 fn t79_electron_fullscreen_shows_its_frames_cleanly() {
     if !installed("code") {
-        eprintln!("SKIPPING: VS Code is not installed");
+        skip("VS Code is not installed");
         return;
     }
     let dir = tempfile::tempdir().expect("temporary directory");
@@ -801,7 +831,7 @@ fn t79_electron_fullscreen_shows_its_frames_cleanly() {
 #[ignore = "a probe: needs a GPU, XWayland and feh"]
 fn t80_seat_toml_applies_while_the_session_runs() {
     if !installed("feh") || !installed("Xwayland") {
-        eprintln!("SKIPPING: feh or XWayland is not installed");
+        skip("feh or XWayland is not installed");
         return;
     }
     let dir = tempfile::tempdir().expect("temporary directory");
@@ -958,7 +988,7 @@ fn t78_wayland_callback_client() {
 #[ignore = "a probe: needs a GPU and XWayland"]
 fn t75_the_wheel_reaches_an_x11_app() {
     if !installed("Xwayland") {
-        eprintln!("SKIPPING: XWayland is not installed");
+        skip("XWayland is not installed");
         return;
     }
     let dir = tempfile::tempdir().expect("temporary directory");
@@ -995,7 +1025,7 @@ fn t75_the_wheel_reaches_an_x11_app() {
 /// window (fullscreen, or of 800 by 600) from a second before.
 fn xi2_wheel(fullscreen: bool, wheel: Vec<(Duration, PointerInput)>) -> Option<Vec<String>> {
     if !installed("Xwayland") {
-        eprintln!("SKIPPING: XWayland is not installed");
+        skip("XWayland is not installed");
         return None;
     }
     let dir = tempfile::tempdir().expect("temporary directory");

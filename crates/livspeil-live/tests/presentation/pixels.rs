@@ -43,14 +43,14 @@ impl Reader {
             })) {
                 Ok(adapter) => adapter,
                 Err(e) => {
-                    eprintln!("SKIPPING: no Vulkan adapter: {e}");
+                    super::skip(&format!("no Vulkan adapter: {e}"));
                     return None;
                 }
             };
         let imports = wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;
         if !adapter.features().contains(imports) {
             let name = adapter.get_info().name;
-            eprintln!("SKIPPING: {name} cannot import DMA-BUFs");
+            super::skip(&format!("{name} cannot import DMA-BUFs"));
             return None;
         }
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {

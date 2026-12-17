@@ -585,7 +585,7 @@ text console.
 | T69 | Variable refresh (`session_host::refresh`): a 60 fps game, a 24 fps video, a slideshow, a short scroll and another after a pause, a 200 ms hitch then idling, redraws of something else, another window or none, `fullscreen` and `off`; a window that says game or video, says photo while drawing steadily, starts saying game mid-run | On after a second of steady frames and from then; on; never, no deadline; never (the run starts again); on through the hitch, off exactly at the idle deadline; never; off at once; on while covered and off, never; on with the first frame, off when idle, on again with the next; never; on at its next frame and kept |
 | T57 | (owner) On the seat: open and close the launcher, move and raise windows, type in Alacritty, leave to another console and come back | Nothing left behind anywhere (no trails, stale corners, half-drawn windows or shadows); after coming back the whole screen is right |
 
-T70 to T82 are the presentation and input probes of F2 and F5 (`crates/livspeil-live/tests/presentation.rs`,
+T70 to T87 are the presentation and input probes of F2 and F5 (`crates/livspeil-live/tests/presentation.rs`,
 `--ignored`): Live's real session host, Floor and XWayland on a headless
 screen (`session_host::Output::Headless`: GBM buffers on the render node,
 flips completed by a timer at the mode's refresh, 60 Hz except for T82's
@@ -597,7 +597,21 @@ Every app starts on a D-Bus session bus of its own (`dbus-run-session`):
 on the owner's bus Spotify handed its arguments to the owner's running
 Spotify and exited (December 13), and an app could reach the owner's
 keyring. Each skips (said) without a GPU, XWayland, its app or
-`dbus-run-session`.
+`dbus-run-session`; with `LIVSPEIL_REQUIRE_GPU=1` a skip fails, so a run that
+tested nothing cannot pass. With `DISPLAY` and `WAYLAND_DISPLAY` unset:
+
+```sh
+LIVSPEIL_REQUIRE_GPU=1 cargo test -p livspeil-live --test presentation -- \
+  --ignored --nocapture --test-threads=1 --skip t79 \
+  --skip faults:: --skip slideshow::
+LIVSPEIL_REQUIRE_GPU=1 cargo test -p livspeil-live --test presentation -- \
+  --ignored --nocapture --test-threads=1 faults:: slideshow::
+```
+
+Two runs, as one process cannot hold them all: each session of a run leaves
+about 14 files open, and after some 18 sessions the GPU's Vulkan device is no
+longer found (seen twice; that the one causes the other is a suspicion). The
+desktop runs one session in a process.
 
 | Id  | Case | Expected |
 | --- | --- | --- |
@@ -616,6 +630,9 @@ keyring. Each skips (said) without a GPU, XWayland, its app or
 | T81 | feh's fullscreen slideshow on XWayland with the default `seat.toml` (D105): no buffer of feh's shown as it is (0 direct flips), the slideshow composed (56 flips); the other probes set `scanout = "on"` to test that path |
 | T74 | feh fullscreen through 12 images of the screen's size, 0.4 s each, no input (A38) | Each image reaches the screen as one flip of feh's buffer, with no frame of Live's between two images. Before the fix: a frame of Live's after every image |
 | T82 | The pixels of every frame that reaches the screen while feh's fullscreen slideshow plays eight images, each one flat colour, read back at its vblank (A65): composed by default (D105), images of the screen's size and smaller ones of different sizes, at 1280x720 and 60 Hz and at 2560x1440 and 165 Hz; and feh's own buffers with `scanout = "on"` | Each frame shows one image whole and in the middle, with black around a smaller one, and each image follows the one before it: nothing between them. The composed runs show only Live's buffers, the direct one only feh's. Every flip the screen recorded was read; one that could not be fails. What counts as a fault (black, one row of another image, an earlier image again, a wrong size or place, the other route, an unread frame) has tests that need no GPU and run with the gate |
+| T85 | The desktop at rest with the pointer on it, and no input (A73, A64): a console switch with the next two commits refused, two quick switches, and access denied just before the seat goes | The session goes on, the picture is back within a second of each, and the pointer is on the cursor plane or in the frame, never both or neither |
+| T86 | A driver that refuses every commit after a console switch (A73) | The session ends once, after about four seconds, and says that seven frames in a row were refused and why |
+| T87 | feh's slideshow with `scanout = "on"`: one of its buffers refused right after a console switch, another in the middle (A73) | The refused image is composed, later ones are shown as they are again, and the session goes on |
 
 Not automated: the seat, the modeset, flips and vblanks themselves
 (`SessionOutput` needs the screen), pause and resume by a VT switch.

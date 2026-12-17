@@ -182,7 +182,7 @@ fn describe(slides: &[Slide], bands: &[Band], screen: (u32, u32)) -> String {
 /// that reached the screen, described.
 fn play(slides: &[Slide], display: Display, route: Route) -> Option<Vec<Seen>> {
     if !installed("feh") || !installed("Xwayland") {
-        eprintln!("SKIPPING: feh or XWayland is not installed");
+        super::skip("feh or XWayland is not installed");
         return None;
     }
     let reader = Reader::new()?;
