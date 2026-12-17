@@ -1035,11 +1035,20 @@ one place.
    visible window's pending frame callbacks are answered, whatever
    happened to its content (new, kept, composed, scanned out) and whether
    or not Live drew. Hidden windows get theirs at most once a second.
-   Nothing else answers a frame callback.
+   Nothing else answers a frame callback. There are three triggers, all
+   Floor messages or timers: `ToFloor::Presented` at the vblank that
+   showed a frame (which also completes `wp_presentation` feedback);
+   `ToFloor::Refreshed` after a draw that flipped nothing (callbacks and
+   FIFO barriers only, never feedback, so the frame still in flight keeps
+   its own); and the Floor's once-a-second answer for windows no refresh
+   listed.
 2. **"Shown" is the vblank that put the content on the screen.**
    Presentation feedback, FIFO barriers and buffer release all follow from
    that one event, keyed by window, generation and submission; a frame
-   that was superseded is reported discarded, as `wp_presentation` says.
+   that was superseded is reported discarded, as `wp_presentation` says:
+   by the vblank report of a later generation, or at once by
+   `ToFloor::PresentationDiscarded` when Live's store replaces a frame
+   before any draw took it.
 3. **One decision per refresh.** A pure `Presenter` takes the screen's
    state (the UI's damage, each window's newest content and whether it
    can go to a plane, what covers the screen, the pointer plane, content
