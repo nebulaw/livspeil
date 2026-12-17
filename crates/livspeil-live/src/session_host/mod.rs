@@ -46,6 +46,7 @@
 mod gpu_poller;
 mod overlay;
 mod presentation_ledger;
+mod retained_frame;
 mod settings;
 mod stats;
 mod timing;
@@ -54,6 +55,7 @@ pub use settings::Settings;
 
 use gpu_poller::GpuPoller;
 use presentation_ledger::{PresentationLedger, sampled};
+use retained_frame::RetainedFrame;
 use stats::{InputLatency, MAX_PENDING_INPUTS, VblankStats};
 
 use std::collections::VecDeque;
@@ -278,34 +280,6 @@ fn newer_screen(current: Option<u64>, serial: u64) -> bool {
 enum Pumped {
     Go,
     Quit,
-}
-
-/// The last frame the UI drew, kept so a content wake can show its scene
-/// again while the UI has nothing new to draw.
-#[derive(Debug, Default)]
-struct RetainedFrame(Option<livspeil_ui_core::Frame>);
-
-impl RetainedFrame {
-    fn replace(&mut self, frame: livspeil_ui_core::Frame) {
-        self.0 = Some(frame);
-    }
-
-    fn is_some(&self) -> bool {
-        self.0.is_some()
-    }
-
-    /// Take the retained frame only for an external-picture wake. Leaving it
-    /// in place when the UI is invalidated is important: a later normal draw
-    /// owns the replacement, while a failed output attempt can retry the
-    /// same scene without manufacturing a second copy.
-    fn take_content(&mut self, app: &mut App) -> Option<livspeil_ui_core::Frame> {
-        if app.needs_ui_frame() || !app.picture_frame_requested() {
-            return None;
-        }
-        let frame = self.0.take()?;
-        let _ = app.take_picture_frame_request();
-        Some(frame)
-    }
 }
 
 /// The session host's loop: the desktop, its renderer, the nested Floor
@@ -1724,65 +1698,6 @@ mod tests {
         assert!(newer_screen(Some(2), 3));
         assert!(!newer_screen(Some(2), 2), "a repeat changes nothing");
         assert!(!newer_screen(Some(2), 1), "a stale screen changes nothing");
-    }
-
-    #[test]
-    fn content_wake_uses_retained_frame_without_drawing_the_app() {
-        let mut app = App::new();
-        let mut retained = RetainedFrame::default();
-        retained.replace(livspeil_ui_core::Frame::default());
-        app.request_picture_frame();
-
-        let before = app.frame_count();
-        let frame = retained
-            .take_content(&mut app)
-            .expect("content wake should use the retained frame");
-
-        assert_eq!(frame, livspeil_ui_core::Frame::default());
-        assert_eq!(app.frame_count(), before);
-        assert!(!app.needs_frame());
-    }
-
-    #[test]
-    fn retained_scene_still_damages_a_changed_picture() {
-        use livspeil_ui_core::{PaintCmd, Scene, SurfaceRun};
-        use livspeil_ui_layout::{Corners, Rect, Size};
-        use livspeil_ui_theme::Color;
-
-        let scene = Scene {
-            commands: vec![PaintCmd::Surface(SurfaceRun {
-                element: livspeil_ui_core::ElementId(1),
-                rect: Rect::new(10.0, 20.0, 300.0, 200.0),
-                radii: Corners::default(),
-                surface: livspeil_ui_core::SurfaceId(9),
-                placeholder: Color::BLACK,
-            })],
-        };
-        let mut damage = DamageTracker::new();
-        let viewport = Size::new(800.0, 600.0);
-        assert_eq!(damage.damage(&scene, viewport, |_| false), Damage::Full);
-        let changed = damage.damage(&scene, viewport, |surface| {
-            surface == livspeil_ui_core::SurfaceId(9)
-        });
-
-        assert!(!changed.is_empty(), "changed picture must reach damage");
-    }
-
-    #[test]
-    fn ui_invalidation_keeps_content_wake_on_the_normal_frame_path() {
-        let mut app = App::new();
-        let mut retained = RetainedFrame::default();
-        retained.replace(livspeil_ui_core::Frame::default());
-        app.request_picture_frame();
-        app.request_frame();
-
-        assert!(retained.take_content(&mut app).is_none());
-        assert!(app.needs_ui_frame());
-        assert_eq!(app.frame_count(), 0);
-
-        let frame = app.draw_frame(1.0 / 60.0);
-        assert_eq!(app.frame_count(), 1);
-        retained.replace(frame);
     }
 
     fn window(id: u64, generation: u64) -> PresentedWindow {
