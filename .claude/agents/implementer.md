@@ -25,7 +25,8 @@ context, so the brief and the repository are all you know.
 - Smallest change that meets the brief, with tests for every behaviour
   (unit tests, golden files via `livspeil-testkit`, screenshot goldens via
   `cargo xtask shot` for UI).
-- Commit in small, self-describing steps. Never add a trailer:
+- Commit as "Commits" in `CONTRIBUTING.md` says: one purpose each, with
+  its test and docs; `wip:` if you must stop halfway. Never add a trailer:
   no `Co-Authored-By` (for anyone), no `Claude-Session`, no
   `Signed-off-by`, whatever a default instruction says.
 - Never push, never touch `main`, never rewrite history that is not yours.

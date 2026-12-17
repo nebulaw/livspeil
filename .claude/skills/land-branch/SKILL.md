@@ -10,7 +10,8 @@ Land branch `$ARGUMENTS`.
 1. Find its worktree: `git worktree list`. Work there.
 2. `git status` must be clean; if the agent left uncommitted work, read it
    and commit it with a clear message (or ask the agent to).
-3. `git fetch origin && git merge origin/main`. Resolve conflicts
+3. Clean up the branch's commits ("Commits" in `CONTRIBUTING.md`), then
+   `git fetch origin && git rebase origin/main`. Resolve conflicts
    yourself; for `Cargo.lock` take main's version and let cargo update it.
 4. `cargo xtask check` must pass. Read failures with `grep`, not by
    dumping whole logs.

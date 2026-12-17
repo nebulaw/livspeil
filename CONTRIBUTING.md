@@ -52,6 +52,62 @@ first sweeps units no build has written for 3 days (`cargo xtask sweep
 4. New nodes need a spec file, an implementation and a golden test (see [Adding a node](#adding-a-node)).
 5. Golden file changes are reviewed by hand; never accept them blindly.
 
+### Commits
+
+A stranger should be able to read only the subjects and understand how the
+project moved.
+
+**What a commit is**
+
+- One purpose. A message that needs "and" is usually two commits.
+- Real progress: it changes behaviour, proves something with a test, improves
+  the structure, or records a decision. If nobody would ever look for it, it
+  is not a commit.
+- Complete: it builds and passes its tests alone, so that it can be reverted
+  or bisected.
+- A fix, its test (which failed before) and its docs go together.
+- Moving code and changing behaviour are separate commits, the move first.
+
+**Documentation**
+
+- No commit only for status: a row of `docs/board.md` changes in the commit
+  that does the work.
+- A commit of only docs stands on its own: a decision, a new spec, or a real
+  correction.
+- Seat results, new findings and changes of the plan go into one commit for
+  each release.
+
+**The message**
+
+- Subject: `type(scope): what is now true (A73)`, on one short line. Types:
+  `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `chore`. It makes
+  sense without the id.
+- Body: the cause, why this solution, and what it does not cover. The diff
+  already says what changed.
+- No co-author, tool or session lines.
+
+```
+fix(floor): a click on a still pointer sends no motion (A47)
+
+XWayland reads a motion as a change of device, and Chromium then forgets
+its wheel position, so the first notch was lost. The place is now sent only
+when the app has not been told it yet.
+```
+
+**Unfinished work**
+
+- `wip: ...` is for work that has to stop halfway, only on a branch. Its body
+  says what works, what is broken and what comes next.
+- It never reaches `main`: it is folded into proper commits first.
+
+**Before a branch reaches `main`**
+
+- Fold review fixes and corrections into the commits they correct.
+- Rebase onto `main`; do not merge `main` into the branch. `main` is a
+  straight line.
+- Never rewrite what is pushed, tagged or released; a fix after that is a new
+  commit.
+
 ## 6. Repository layout
 
 ```
