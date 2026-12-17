@@ -476,7 +476,7 @@ Now, in this order (2026-12-17):
    adapter. `interrupt` (S3, D106) is built in the theme and the scene.
 4. Then the output thread (stage 3: F2.6, F5.1), transactions (stage 4:
    F6.3) and the core and shell as processes (stage 5: F7.5).
-In parallel, only where they do not need the scene: A47, A46, A66, A69 and
+In parallel, only where they do not need the scene: A47, A46, A66 and
 V05.
 
 After: app identity (F1.6, D102), then portals and appearance (F1.4);
