@@ -5885,10 +5885,12 @@ fn refresh_without_new_content_leaves_presentation_feedback_queued() {
     let mut fx = presentation_fx();
     let window = fx.presentation_window();
     let generation = fx.next_presentation_generation(window);
+    let answered = fx.client.frames_done;
 
     fx.server.send(ToFloor::Refreshed {
         windows: vec![window],
     });
+    fx.until(|client| client.frames_done > answered);
     for _ in 0..6 {
         fx.step();
     }

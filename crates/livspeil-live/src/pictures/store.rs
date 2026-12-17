@@ -586,8 +586,6 @@ impl Store {
     }
 }
 
-/// A root picture replaced before it was drawn: what it changed is still
-/// to upload, so the newer picture carries that damage too.
 /// The content identity of `previous` when `newer` replaces it before any
 /// draw took it: the Floor then ends that generation's presentation
 /// feedback at once. A resend under the same generation supersedes nothing.
@@ -603,6 +601,8 @@ pub(super) fn superseded_content(
     })
 }
 
+/// A root picture replaced before it was drawn: what it changed is still
+/// to upload, so the newer picture carries that damage too.
 fn carry_root_damage(previous: &SurfaceFrame, next: &mut SurfaceFrame) {
     let (Some(previous), Some(next)) = (previous.alone(), next.alone_mut()) else {
         return;

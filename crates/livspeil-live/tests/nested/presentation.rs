@@ -67,3 +67,54 @@ fn n120_feedback_follows_the_generation_the_floor_queued_at_commit() {
         ));
     }
 }
+
+/// Two commits with feedback and no refresh between them, on a window with
+/// a subsurface (its frames are whole trees, which the Floor does not hold
+/// back while Live has the last one): the store replaces the first frame
+/// before any draw, so its feedback ends at once, and only the second is
+/// presented by the refresh.
+#[test]
+fn n121_a_frame_replaced_before_a_draw_ends_its_feedback_at_once() {
+    let mut fx = fx_presentation();
+    let i = fx.open("one");
+    fx.until("drawn", |fx| fx.client(i).frames_drawn > 0);
+    let window = WindowId(1);
+    let qh = fx.clients[i].queue.handle();
+    let child = fx.clients[i]
+        .client
+        .create_subsurface(&qh, (10, 10))
+        .expect("subsurface");
+    fx.clients[i]
+        .client
+        .draw_subsurface(&child, &qh, (32, 20), 220);
+    for _ in 0..10 {
+        fx.nested.store().borrow_mut().show_pending(window);
+        fx.step();
+    }
+    fx.clients[i].client.presentation_feedbacks.clear();
+
+    for grey in [90_u8, 140] {
+        let qh = fx.clients[i].queue.handle();
+        assert!(fx.clients[i].client.request_presentation_feedback(&qh));
+        fx.clients[i]
+            .client
+            .paint(&qh, (0, 0, 480, 300), move |_, _| grey);
+        for _ in 0..6 {
+            fx.step();
+        }
+    }
+    fx.until("the replaced frame's feedback ends", |fx| {
+        fx.client(i).presentation_feedbacks == [PresentationFeedback::Discarded]
+    });
+
+    let pictures = fx.nested.pictures();
+    let windows = pictures.visible(&visible_scene(window), None);
+    pictures.refreshed(windows, Some(Duration::new(3, 4)), 5, 60_000);
+    fx.until("the shown frame is presented", |fx| {
+        fx.client(i).presentation_feedbacks.len() == 2
+    });
+    assert!(matches!(
+        fx.client(i).presentation_feedbacks[1],
+        PresentationFeedback::Presented { sequence: 5, .. }
+    ));
+}
