@@ -135,7 +135,7 @@ impl State {
         })
     }
 
-    pub(super) fn note_degraded(&mut self, context: &str, error: &dyn std::fmt::Display) {
+    fn note_degraded(&mut self, context: &str, error: &dyn std::fmt::Display) {
         self.degraded = self.degraded.saturating_add(1);
         if sampled(self.degraded) {
             tracing::error!(

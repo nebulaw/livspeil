@@ -44,7 +44,7 @@ impl<R: SceneRenderer> Host<R> {
     }
 
     /// Draw the due frame: see [`Self::draw`].
-    pub(super) fn draw_now(&mut self, content_only: bool) -> Result<(), String> {
+    fn draw_now(&mut self, content_only: bool) -> Result<(), String> {
         if self.st.timing.wanted() {
             let answer = livspeil_inspect::Inspection::of(&timing::Timing {
                 st: &self.st,
@@ -131,14 +131,7 @@ impl<R: SceneRenderer> Host<R> {
 
     /// The Debug mode's timeline: this frame, begun at `began` `dt` seconds
     /// after the last, while the mode records.
-    pub(super) fn mark(
-        &mut self,
-        began: Instant,
-        composing: Instant,
-        dt: f32,
-        drawn: Drawn,
-        damaged: f32,
-    ) {
+    fn mark(&mut self, began: Instant, composing: Instant, dt: f32, drawn: Drawn, damaged: f32) {
         let timeline = &self.st.timeline;
         if !timeline.recording() {
             return;

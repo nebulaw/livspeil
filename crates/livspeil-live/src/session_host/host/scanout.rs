@@ -148,7 +148,8 @@ impl<R: SceneRenderer> Host<R> {
         }
     }
 
-    /// Log when the screen starts or stops showing an app's buffer as it is.
+    /// Record whether the screen shows an app's buffer as it is (`st.direct`)
+    /// and log when that changes.
     fn note_direct(&mut self, direct: bool) {
         if direct == self.st.direct {
             return;
@@ -162,8 +163,9 @@ impl<R: SceneRenderer> Host<R> {
         );
     }
 
-    /// Give the screen buffer `id` of `window` as it is; false when the
-    /// screen had no plane for it.
+    /// Give the screen buffer `id` of `window` as it is; false when there
+    /// is no screen or it is paused (nothing was sent). A plane the Floor
+    /// refuses is reported later, as a Floor message.
     fn present_direct(
         &mut self,
         scene: &livspeil_ui_core::Scene,
