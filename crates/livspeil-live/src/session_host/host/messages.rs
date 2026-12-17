@@ -8,6 +8,7 @@
 use livspeil_floor::session::{Frame, FromSession};
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource};
 
+use super::super::end::SessionEnd;
 use super::super::gpu_poller::GpuPoller;
 use super::Host;
 use crate::session::SessionScreen;
@@ -20,7 +21,7 @@ impl<R: SceneRenderer> Host<R> {
     pub(in crate::session_host) fn session_message(
         &mut self,
         message: FromSession,
-    ) -> Result<(), String> {
+    ) -> Result<(), SessionEnd> {
         let paused = matches!(&message, FromSession::Paused);
         let resumed = matches!(&message, FromSession::Resumed);
         let accepted_screen = matches!(&message, FromSession::Screen(_));
@@ -58,7 +59,7 @@ impl<R: SceneRenderer> Host<R> {
             (self.live, self.pointer_view),
         )?;
         if paused || resumed {
-            self.st.restart_output("output epoch reset")?;
+            self.st.restart_output("output epoch reset");
             self.ask_vrr(false);
         } else if accepted_screen
             && self.st.screen.as_ref().map(SessionScreen::serial) != prior_screen
@@ -86,7 +87,8 @@ impl<R: SceneRenderer> Host<R> {
             // Apps draw on this GPU: the Floor offers what it imports, then
             // the programs asked for start.
             if self.gpu_poller.is_none() {
-                let poller = GpuPoller::start(&gpu.context.device, self.wake.clone())?;
+                let poller = GpuPoller::start(&gpu.context.device, self.wake.clone())
+                    .map_err(SessionEnd::Start)?;
                 self.pictures.poll_completions_with(poller.waker());
                 self.gpu_poller = Some(poller);
             }

@@ -36,7 +36,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use livspeil_desk::{ClientId, Launch, Refused, Reply, Request, Size, SurfaceId, limits};
 use livspeil_floor::{
@@ -423,10 +423,21 @@ impl Nested {
         });
     }
 
-    /// Read every message the Floor sent and carry it out.
+    /// Read every message the Floor sent and carry it out. A Floor says
+    /// [`FromFloor::Stopped`] before its thread ends; one whose channel closed
+    /// without it stopped too.
     pub fn pump(&mut self, app: &mut App) {
-        while let Ok(message) = self.rx.try_recv() {
-            self.handle(app, message);
+        loop {
+            match self.rx.try_recv() {
+                Ok(message) => self.handle(app, message),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    if !self.stopped {
+                        self.handle(app, FromFloor::Stopped("its thread ended".to_owned()));
+                    }
+                    break;
+                }
+            }
         }
         let live = self.live.read(app);
         let output = live.desktop().output();
@@ -1264,8 +1275,47 @@ mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    use super::{Children, shell_command};
+    use super::{Children, Nested, shell_command};
+    use crate::Live;
     use livspeil_floor::common::configure_client_environment;
+    use livspeil_floor::server::{ServerOptions, ToFloor};
+    use livspeil_ui_core::App;
+
+    /// Live's side of a Floor with no socket.
+    fn nested(app: &mut App) -> Nested {
+        let live = app.new_model(Live::new(livspeil_desk::Rect::new(0.0, 0.0, 800.0, 600.0)));
+        let options = ServerOptions {
+            listen: false,
+            xwayland: false,
+            ..ServerOptions::default()
+        };
+        Nested::start(app, live, options, || {}).expect("a Floor without a socket")
+    }
+
+    #[test]
+    fn the_pump_sees_a_floor_that_stopped() {
+        let mut app = App::new();
+        let mut nested = nested(&mut app);
+        nested.pump(&mut app);
+        assert!(!nested.is_stopped());
+        nested.sender().send(ToFloor::Shutdown);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !nested.is_stopped() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+            nested.pump(&mut app);
+        }
+        assert!(nested.is_stopped());
+    }
+
+    #[test]
+    fn the_pump_sees_a_floor_whose_thread_died_without_a_word() {
+        let mut app = App::new();
+        let mut nested = nested(&mut app);
+        // The channel as a dead thread leaves it.
+        nested.rx = std::sync::mpsc::channel().1;
+        nested.pump(&mut app);
+        assert!(nested.is_stopped());
+    }
 
     fn env(command: &Command, name: &str) -> Option<String> {
         command

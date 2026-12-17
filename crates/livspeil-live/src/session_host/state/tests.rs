@@ -31,10 +31,8 @@ fn degraded_state() -> (State, impl Sized) {
 /// order; true when the frame's identity came back.
 fn presents(state: &mut State, buffer: usize, stack: &[PresentedWindow], at: u64) -> bool {
     let at = Duration::from_millis(at);
-    let trace = state.begin_presentation(stack, at).unwrap();
-    state
-        .submit_presentation(Frame::Buffer(buffer), trace, at)
-        .unwrap();
+    let trace = state.begin_presentation(stack, at);
+    state.submit_presentation(Frame::Buffer(buffer), trace, at);
     state
         .pending_presentations
         .take(Frame::Buffer(buffer), None, None, at)
@@ -49,10 +47,8 @@ fn a_bookkeeping_error_in_submit_degrades_and_later_frames_present() {
     let stack = [window(2, 1), window(1, 1)];
     // A frame whose trace the books do not know.
     let at = Duration::from_millis(1);
-    state.begin_presentation(&stack, at).unwrap();
-    state
-        .submit_presentation(Frame::Buffer(0), Some(TraceFrameId(99)), at)
-        .expect("an unknown trace must not be fatal");
+    state.begin_presentation(&stack, at);
+    state.submit_presentation(Frame::Buffer(0), Some(TraceFrameId(99)), at);
     assert_eq!(state.degraded, 1);
     assert_eq!(state.pending_presentations.pending_len(), 0);
     assert_eq!(state.pending_presentations.trace.open_len(), 0);
@@ -67,27 +63,21 @@ fn a_bookkeeping_error_in_drop_or_shown_degrades_and_pending_identities_are_disc
     let stack = [window(2, 1), window(1, 1)];
     let at = Duration::from_millis(1);
     // A pending frame, then a drop of a frame the books never saw.
-    let trace = state.begin_presentation(&stack, at).unwrap();
-    state
-        .submit_presentation(Frame::Buffer(0), trace, at)
-        .unwrap();
-    state
-        .drop_presentation(Some(TraceFrameId(99)), DropReason::NoBuffer, at)
-        .expect("an unknown frame must not be fatal");
+    let trace = state.begin_presentation(&stack, at);
+    state.submit_presentation(Frame::Buffer(0), trace, at);
+    state.drop_presentation(Some(TraceFrameId(99)), DropReason::NoBuffer, at);
     assert_eq!(state.degraded, 1);
     assert_eq!(state.pending_presentations.pending_len(), 0);
 
     // The books lose a submission's trace: shown fails, then recovers.
-    let trace = state.begin_presentation(&stack, at).unwrap();
-    state
-        .submit_presentation(Frame::Buffer(1), trace, at)
-        .unwrap();
+    let trace = state.begin_presentation(&stack, at);
+    state.submit_presentation(Frame::Buffer(1), trace, at);
     state.pending_presentations.trace = FrameTrace::new();
     let error = state
         .pending_presentations
         .take(Frame::Buffer(1), None, None, at)
         .unwrap_err();
-    state.degrade_presentations("test", &error, at).unwrap();
+    state.degrade_presentations("test", &error, at);
     assert_eq!(state.degraded, 2);
     assert_eq!(state.pending_presentations.pending_len(), 0);
     assert!(presents(&mut state, 1, &stack, 3));
@@ -117,21 +107,15 @@ fn a_degraded_frame_is_still_acknowledged_by_the_screen_event() {
         let plan = plan_compose(&state, at);
         assert!(plan.decision.route().is_some());
         // The frame is drawn and reaches the output, whatever the books say.
-        let trace = state.begin_presentation(&stack, at).unwrap();
-        state
-            .submit_presentation(Frame::Buffer(0), trace, at)
-            .unwrap();
-        state
-            .submitted_to("test", Some(plan), Frame::Buffer(0))
-            .unwrap();
+        let trace = state.begin_presentation(&stack, at);
+        state.submit_presentation(Frame::Buffer(0), trace, at);
+        state.submitted_to("test", Some(plan), Frame::Buffer(0));
         if lost_books {
             state.pending_presentations.trace = FrameTrace::new();
         }
         assert!(state.presenter.in_flight().unwrap());
 
-        state
-            .apply_screen_event(shown(Frame::Buffer(0)), Duration::from_millis(2))
-            .unwrap();
+        state.apply_screen_event(shown(Frame::Buffer(0)), Duration::from_millis(2));
         assert!(
             !state.presenter.in_flight().unwrap(),
             "lost_books={lost_books}"
@@ -179,23 +163,17 @@ fn a_frame_is_booked_and_then_submitted_and_a_missing_plan_degrades_once() {
     let stack = [window(1, 1)];
     let at = Duration::from_millis(1);
     let plan = plan_compose(&state, at);
-    let trace = state.begin_presentation(&stack, at).unwrap();
-    state
-        .frame_submitted("test", Frame::Buffer(0), trace, Some(plan), at)
-        .unwrap();
+    let trace = state.begin_presentation(&stack, at);
+    state.frame_submitted("test", Frame::Buffer(0), trace, Some(plan), at);
     assert_eq!(state.pending_presentations.pending_len(), 1);
     assert_eq!(state.presenter.in_flight(), Ok(true));
     assert_eq!(state.degraded, 0);
 
     // No plan for the route: the controller degrades once (a fresh
     // epoch) and the session goes on.
-    state
-        .apply_screen_event(shown(Frame::Buffer(0)), at)
-        .unwrap();
-    let trace = state.begin_presentation(&stack, at).unwrap();
-    state
-        .frame_submitted("test", Frame::Buffer(0), trace, None, at)
-        .unwrap();
+    state.apply_screen_event(shown(Frame::Buffer(0)), at);
+    let trace = state.begin_presentation(&stack, at);
+    state.frame_submitted("test", Frame::Buffer(0), trace, None, at);
     assert_eq!(state.presenter.in_flight(), Ok(false));
     assert_eq!(state.degraded, 1);
 }
@@ -204,19 +182,17 @@ fn a_frame_is_booked_and_then_submitted_and_a_missing_plan_degrades_once() {
 fn keeping_waits_for_idle_and_pause_or_resume_restarts_the_output() {
     let (mut state, _floor) = degraded_state();
     let plan = plan_compose(&state, Duration::from_millis(1));
-    state
-        .submitted_to("test", Some(plan), Frame::Buffer(0))
-        .unwrap();
+    state.submitted_to("test", Some(plan), Frame::Buffer(0));
     // In flight: nothing is kept, nothing degrades.
-    state.keep_if_idle(Duration::from_millis(2)).unwrap();
+    state.keep_if_idle(Duration::from_millis(2));
     assert_eq!((state.degraded, state.presenter.in_flight()), (0, Ok(true)));
     // A pause or resume ends the flight and starts a new epoch.
     let epoch = state.presenter.epoch().unwrap();
-    state.restart_output("test").unwrap();
+    state.restart_output("test");
     assert_ne!(state.presenter.epoch().unwrap(), epoch);
     assert_eq!(state.presenter.in_flight(), Ok(false));
     // Idle: the refresh rests.
-    state.keep_if_idle(Duration::from_millis(3)).unwrap();
+    state.keep_if_idle(Duration::from_millis(3));
     let waiting = plan_compose(&state, Duration::from_millis(4));
     assert!(waiting.decision.route().is_none(), "{waiting:?}");
     assert_eq!(state.degraded, 0);
@@ -226,24 +202,16 @@ fn keeping_waits_for_idle_and_pause_or_resume_restarts_the_output() {
 fn a_presenter_error_degrades_and_the_next_frame_is_planned() {
     let (mut state, _floor) = degraded_state();
     // No plan to submit under is refused.
-    state
-        .submitted_to("test", None, Frame::Buffer(0))
-        .expect("a presenter error must not be fatal");
+    state.submitted_to("test", None, Frame::Buffer(0));
     // A plan submitted twice is a bookkeeping error too.
     let plan = plan_compose(&state, Duration::from_millis(1));
-    state
-        .submitted_to("test", Some(plan), Frame::Buffer(0))
-        .unwrap();
-    state
-        .submitted_to("test", Some(plan), Frame::Buffer(0))
-        .expect("a presenter error must not be fatal");
+    state.submitted_to("test", Some(plan), Frame::Buffer(0));
+    state.submitted_to("test", Some(plan), Frame::Buffer(0));
     assert_eq!(state.degraded, 2);
     let plan = plan_compose(&state, Duration::from_millis(1));
     assert!(plan.decision.route().is_some());
     // A stale acknowledgement with nothing in flight is not an error.
-    state
-        .acknowledge_output(Frame::Buffer(0), Terminal::Shown)
-        .unwrap();
+    state.acknowledge_output(Frame::Buffer(0), Terminal::Shown);
     assert_eq!(state.degraded, 2);
 }
 
@@ -259,7 +227,7 @@ fn shown(frame: Frame) -> ScreenEvent {
 /// A frame is in flight on `frame`, planned and submitted as the host does.
 fn in_flight_on(state: &mut State, frame: Frame, at: u64) {
     let plan = plan_compose(state, Duration::from_millis(at));
-    state.submitted_to("test", Some(plan), frame).unwrap();
+    state.submitted_to("test", Some(plan), frame);
     assert!(state.presenter.in_flight().unwrap());
 }
 
@@ -272,9 +240,7 @@ fn a_late_answer_about_an_earlier_frame_does_not_acknowledge_the_next() {
     let (mut state, _floor) = degraded_state();
     let at = Duration::from_millis(5);
     in_flight_on(&mut state, Frame::Client(5), 1);
-    state
-        .presenter_step("test", |p| p.reset().map(|_| ()))
-        .unwrap();
+    state.presenter_step("test", |p| p.reset().map(|_| ()));
     in_flight_on(&mut state, Frame::Buffer(0), 2);
 
     for late in [
@@ -284,21 +250,17 @@ fn a_late_answer_about_an_earlier_frame_does_not_acknowledge_the_next() {
             frame: Frame::Client(5),
         },
     ] {
-        state.apply_screen_event(late, at).unwrap();
+        state.apply_screen_event(late, at);
         assert!(
             state.presenter.in_flight().unwrap(),
             "{late:?} acked B early"
         );
     }
-    state
-        .apply_screen_event(shown(Frame::Buffer(0)), at)
-        .unwrap();
+    state.apply_screen_event(shown(Frame::Buffer(0)), at);
     assert!(!state.presenter.in_flight().unwrap());
     assert_eq!(state.degraded, 0, "a late answer is not an error");
     // A duplicate of the answer that did match changes nothing either.
-    state
-        .apply_screen_event(shown(Frame::Buffer(0)), at)
-        .unwrap();
+    state.apply_screen_event(shown(Frame::Buffer(0)), at);
     assert_eq!(state.degraded, 0);
 }
 
@@ -313,9 +275,7 @@ fn a_refusal_or_release_ends_the_flight_whatever_the_books_know() {
         let (mut state, _floor) = degraded_state();
         in_flight_on(&mut state, Frame::Client(9), 1);
         // The books never saw this frame.
-        state
-            .apply_screen_event(event, Duration::from_millis(2))
-            .unwrap();
+        state.apply_screen_event(event, Duration::from_millis(2));
         assert!(!state.presenter.in_flight().unwrap(), "{event:?}");
         assert_eq!(state.degraded, 0);
     }

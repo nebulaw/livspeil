@@ -15,6 +15,7 @@ use livspeil_ui_core::{SurfaceId, covering_surface};
 use livspeil_ui_host_winit::SceneRenderer;
 use livspeil_ui_layout::Size;
 
+use super::super::end::GpuFailure;
 use super::super::state::{Outgoing, composed_plan};
 use super::Host;
 use crate::nested::server::WindowId;
@@ -45,7 +46,7 @@ impl<R: SceneRenderer> Host<R> {
         scene: &livspeil_ui_core::Scene,
         viewport: Size,
         trace_at: Duration,
-    ) -> Result<ScanOut, String> {
+    ) -> Result<ScanOut, GpuFailure> {
         let Some(screen_size) = self.st.screen.as_ref().map(SessionScreen::size) else {
             return Ok(ScanOut::Presented);
         };
@@ -173,7 +174,7 @@ impl<R: SceneRenderer> Host<R> {
         (id, plane, size): (u64, DmabufPlane, (u32, u32)),
         trace_at: Duration,
         plan: Option<OutputPlan>,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, GpuFailure> {
         let visible = self.pictures.visible(scene, Some(window));
         let start = self.start;
         self.st.submit_frame(

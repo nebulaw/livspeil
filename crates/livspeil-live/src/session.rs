@@ -81,7 +81,7 @@ struct Target {
 }
 
 /// Failure while acquiring/releasing a scanout target or drawing into it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RenderError<E> {
     /// The renderer callback failed before a frame could be presented.
     Draw(E),

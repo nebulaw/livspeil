@@ -12,6 +12,7 @@ use livspeil_ui_core::{App, Damage, Scene};
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource};
 use livspeil_ui_layout::Size;
 
+use super::super::end::GpuFailure;
 use super::super::state::{Outgoing, State};
 use super::Host;
 use crate::nested::Pictures;
@@ -27,7 +28,7 @@ impl<R: SceneRenderer> Host<R> {
         now: u64,
         trace_at: Duration,
         plan: Option<OutputPlan>,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, GpuFailure> {
         // Composition needs the plan its route came from; without one the
         // controller did not allow a frame this turn.
         if plan.is_none() {
@@ -97,7 +98,7 @@ impl<R: SceneRenderer> Painter<'_, R> {
         scene: &Scene,
         damage: &Damage,
         now: u64,
-    ) -> Result<Option<Frame>, String> {
+    ) -> Result<Option<Frame>, GpuFailure> {
         let (Some(gpu), Some(screen)) = (st.gpu.as_ref(), st.screen.as_mut()) else {
             return Ok(None);
         };
@@ -119,7 +120,7 @@ impl<R: SceneRenderer> Painter<'_, R> {
         let buffer = match drawn_result {
             Ok(Some(buffer)) => buffer,
             Ok(None) => return Ok(None),
-            Err(error) => return Err(format!("session frame failed: {error}")),
+            Err(error) => return Err(GpuFailure::Frame(error)),
         };
         if let Some(slot) = st.drawn_at.get_mut(buffer) {
             *slot = Some(now);

@@ -51,7 +51,7 @@
 //! `retained_frame` the last frame the UI drew; `gpu_poller` the thread that
 //! waits for GPU completions; `stats` the input and vblank diagnostics;
 //! `settings`, `overlay` and `timing` the settings watch, the damage tint and
-//! the Debug mode's Timing tab.
+//! the Debug mode's Timing tab; `end` the causes a session ends on.
 //!
 //! [`FromSession`]: livspeil_floor::session::FromSession
 //! [`ToSession`]: livspeil_floor::session::ToSession
@@ -61,6 +61,7 @@
 //! [`DamageTracker`]: livspeil_ui_core::DamageTracker
 //! [`DamageHistory`]: livspeil_ui_core::DamageHistory
 
+mod end;
 mod gpu_poller;
 mod host;
 mod overlay;
@@ -71,6 +72,7 @@ mod state;
 mod stats;
 mod timing;
 
+pub use end::{GpuFailure, SessionEnd};
 pub use settings::Settings;
 
 use gpu_poller::GpuPoller;
@@ -79,10 +81,10 @@ use retained_frame::RetainedFrame;
 use state::State;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::time::Instant;
 
-use livspeil_floor::session::{SessionOutput, ToSession};
+use livspeil_floor::session::{FromSession, SessionOutput, ToSession};
 use livspeil_ui_core::App;
 use livspeil_ui_host_winit::SceneRenderer;
 
@@ -127,8 +129,8 @@ fn input_settings(seat: &SeatOptions) -> livspeil_floor::session::InputSettings 
 /// session stopped or the output is lost.
 ///
 /// # Errors
-/// When the session, its GPU or the Wayland server cannot be set up, or a
-/// frame fails.
+/// Why the session ended by itself ([`SessionEnd`]): it could not be set up,
+/// or its GPU, its screen or the Floor stopped.
 pub fn run<R: SceneRenderer>(
     mut app: App,
     renderer: R,
@@ -137,7 +139,7 @@ pub fn run<R: SceneRenderer>(
     spawn: &[String],
     settings: Settings,
     output: Output,
-) -> Result<(), String> {
+) -> Result<(), SessionEnd> {
     // The defaults, and `--scale`, until the first look at `seat.toml`
     // (before the first frame) applies the file (D100).
     let mut seat = SeatOptions::default();
@@ -162,7 +164,7 @@ pub fn run<R: SceneRenderer>(
         Output::Seat => SessionOutput::start(Default::default(), wake),
         Output::Headless(options) => SessionOutput::start_headless(options, wake),
     }
-    .map_err(|e| format!("cannot start the session output: {e}"))?;
+    .map_err(|e| SessionEnd::Start(format!("cannot start the session output: {e}")))?;
     let (live, pointer_view) = (mounted.live, mounted.pointer);
     #[allow(clippy::cast_possible_truncation)]
     let server = ServerOptions {
@@ -182,10 +184,11 @@ pub fn run<R: SceneRenderer>(
     let modes = mounted.modes.clone();
     let (nested, _children) = serve(&app, mounted, server, spawn, move || {
         let _ = app_wake.send(());
-    })?;
+    })
+    .map_err(SessionEnd::Start)?;
     let socket = nested
         .socket_name()
-        .ok_or("the session Wayland server has no socket")?
+        .ok_or_else(|| SessionEnd::Start("the session Wayland server has no socket".into()))?
         .to_owned();
     // Do not publish a display identity merely because the protocol socket
     // exists. A session can still fail to acquire DRM, choose a connector,
@@ -230,14 +233,14 @@ pub fn run<R: SceneRenderer>(
         match wake_rx.recv_timeout(host.wait()) {
             Ok(()) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
-                return Err("the session output stopped unexpectedly".into());
+                return Err(SessionEnd::OutputGone);
             }
         }
-        if let Some(error) = host.gpu_poller.as_ref().and_then(GpuPoller::failure) {
-            return Err(format!("session GPU stopped: {error}"));
+        if let Some(failure) = host.gpu_poller.as_ref().and_then(GpuPoller::failure) {
+            return Err(failure.into());
         }
         // Everything waiting: the session's messages, then the apps'.
-        while let Ok(message) = messages.try_recv() {
+        while let Some(message) = next_message(&messages)? {
             host.session_message(message)?;
         }
         host.poll_settings(false);
@@ -248,6 +251,16 @@ pub fn run<R: SceneRenderer>(
         }
         host.reconcile_presenter();
         host.draw()?;
+    }
+}
+
+/// The session's next message, if one waits. A screen's thread says why it
+/// stops, so a channel closed with nothing left in it means that it died.
+fn next_message(messages: &Receiver<FromSession>) -> Result<Option<FromSession>, SessionEnd> {
+    match messages.try_recv() {
+        Ok(message) => Ok(Some(message)),
+        Err(TryRecvError::Empty) => Ok(None),
+        Err(TryRecvError::Disconnected) => Err(SessionEnd::OutputGone),
     }
 }
 
@@ -265,6 +278,22 @@ pub enum Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_thread_that_died_ends_the_session_after_its_last_message() {
+        let (sender, messages) = mpsc::channel();
+        assert!(matches!(next_message(&messages), Ok(None)));
+        sender.send(FromSession::Paused).unwrap();
+        drop(sender);
+        assert!(matches!(
+            next_message(&messages),
+            Ok(Some(FromSession::Paused))
+        ));
+        assert!(matches!(
+            next_message(&messages),
+            Err(SessionEnd::OutputGone)
+        ));
+    }
 
     #[test]
     fn the_seats_pointer_defaults_are_the_floors() {

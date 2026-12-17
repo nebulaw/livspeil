@@ -25,6 +25,7 @@ use livspeil_ui_compositor::PresentDecision;
 use livspeil_ui_core::{App, EntityId, Model};
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource};
 
+use super::end::SessionEnd;
 use super::gpu_poller::GpuPoller;
 use super::retained_frame::RetainedFrame;
 use super::settings;
@@ -107,7 +108,7 @@ impl<R: SceneRenderer> Host<R> {
 
     /// Key repeats, the pointer, the apps' messages and the pictures'
     /// upkeep; whether the desktop asked to quit.
-    pub(in crate::session_host) fn pump(&mut self) -> Result<Pumped, String> {
+    pub(in crate::session_host) fn pump(&mut self) -> Result<Pumped, SessionEnd> {
         for event in self.st.input.repeats(self.start.elapsed()) {
             self.app.dispatch(event);
         }
@@ -121,7 +122,7 @@ impl<R: SceneRenderer> Host<R> {
             return Ok(Pumped::Quit);
         }
         if self.nested.is_stopped() {
-            return Err("nested Floor server stopped; see the preceding server error".into());
+            return Err(SessionEnd::Floor);
         }
         Ok(Pumped::Go)
     }
