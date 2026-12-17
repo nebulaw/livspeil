@@ -4793,17 +4793,11 @@ fn n157_a_pointer_that_did_not_move_sends_no_motion() {
     fx.until(|c| c.pointer_focus);
 
     // A menu that opened under the still pointer takes the next turn.
-    fx.server.send(ToFloor::PointerButton {
-        button: 0x110,
-        pressed: true,
-    });
-    fx.server.send(ToFloor::PointerButton {
-        button: 0x110,
-        pressed: false,
-    });
-    fx.until(|c| c.buttons == [(0x110, true), (0x110, false)]);
-    let qh = fx.queue.handle();
-    let serial = fx.client.pointer_serial;
+    button_at(&fx, window, (36.0, 25.0), 0x110, true);
+    fx.until(|c| c.buttons == [(0x110, true)]);
+    let (qh, serial) = (fx.queue.handle(), fx.client.pointer_serial);
+    button_at(&fx, window, (36.0, 25.0), 0x110, false);
+    fx.until(|c| c.buttons.len() == 2);
     let popup = fx
         .client
         .create_grabbing_popup(&qh, (80, 40), (30, 20), serial)
@@ -4814,6 +4808,7 @@ fn n157_a_pointer_that_did_not_move_sends_no_motion() {
     fx.server.send(wheel());
     fx.until(|c| c.scrolled >= 75.0);
     assert_eq!(fx.client.pointer_surface, Some(popup.id()));
+    assert!(!fx.client.popup_done, "the menu is open");
     assert_eq!(fx.client.pointer_at, (6.0, 5.0));
 }
 
@@ -4909,6 +4904,149 @@ impl Fx {
     fn focus(&self, window: WindowId, focused: bool) {
         self.server.send(ToFloor::KeyboardFocus { window, focused });
     }
+}
+
+/// Live's messages for a turn of the wheel at a place: the place goes
+/// first, as with every input.
+fn turn_at(fx: &Fx, window: WindowId, (x, y): (f64, f64)) {
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x,
+        y,
+        relative: None,
+    });
+    fx.server.send(ToFloor::PointerAxis {
+        x: 0.0,
+        y: 15.0,
+        steps: Some((0, 120)),
+    });
+}
+
+/// `button` at a place, pressed or let go.
+fn button_at(fx: &Fx, window: WindowId, (x, y): (f64, f64), button: u32, pressed: bool) {
+    fx.server.send(ToFloor::PointerMotion {
+        window,
+        x,
+        y,
+        relative: None,
+    });
+    fx.server.send(ToFloor::PointerButton { button, pressed });
+}
+
+/// The fixture's client has a menu open that holds the grab, and the
+/// pointer moved from it to a second client's window, which the grab keeps
+/// from hearing it. The second client, its window and that place.
+fn away_from_a_grabbing_menu() -> (Fx, Other, WindowId, (f64, f64)) {
+    let mut fx = fx();
+    let (mut other, second) = fx.other();
+    let first = fx.opened();
+    fx.until(TestClient::has_pointer);
+    fx.until_other(&mut other, TestClient::has_pointer);
+    button_at(&fx, first, (10.0, 10.0), 0x110, true);
+    fx.until(|c| c.buttons == [(0x110, true)]);
+    let (qh, serial) = (fx.queue.handle(), fx.client.pointer_serial);
+    button_at(&fx, first, (10.0, 10.0), 0x110, false);
+    fx.until(|c| c.buttons.len() == 2);
+    fx.client
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), serial)
+        .expect("xdg popup");
+    fx.until(|c| c.popup_configured);
+    fx.step();
+    let at = (40.0, 50.0);
+    fx.server.send(ToFloor::PointerMotion {
+        window: second,
+        x: at.0,
+        y: at.1,
+        relative: None,
+    });
+    fx.until(|c| !c.pointer_focus);
+    fx.both(&mut other);
+    assert!(!fx.client.popup_done, "the menu is still open");
+    assert!(!other.client.pointer_focus, "the grab holds the pointer");
+    (fx, other, second, at)
+}
+
+/// N159 (A47): a menu's client closes it by itself (Escape), the pointer
+/// resting over another client. The next turn of the wheel there goes to
+/// that client, though the pointer did not move since, or left and came
+/// back to the same place.
+#[test]
+fn n159_after_a_menu_closed_itself_the_wheel_goes_to_the_window_under_it() {
+    for left in [false, true] {
+        let (mut fx, mut other, second, at) = away_from_a_grabbing_menu();
+        if left {
+            fx.server.send(ToFloor::PointerLeave);
+        }
+        fx.client.destroy_popup();
+        for _ in 0..3 {
+            fx.step();
+        }
+        turn_at(&fx, second, at);
+        fx.until_other(&mut other, |c| c.scrolled > 0.0);
+    }
+}
+
+/// N159: the same with a right click: it is the second client's press, so
+/// the menu it opens with it may take the grab and stays open.
+#[test]
+fn n159_after_a_menu_closed_itself_a_right_click_opens_the_next_one() {
+    let (mut fx, mut other, second, at) = away_from_a_grabbing_menu();
+    fx.client.destroy_popup();
+    for _ in 0..3 {
+        fx.step();
+    }
+    button_at(&fx, second, at, 0x111, true);
+    fx.until_other(&mut other, |c| c.buttons == [(0x111, true)]);
+    let (qh, serial) = (other.queue.handle(), other.client.pointer_serial);
+    button_at(&fx, second, at, 0x111, false);
+    fx.until_other(&mut other, |c| c.buttons.len() == 2);
+    other
+        .client
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), serial)
+        .expect("xdg popup");
+    fx.until_other(&mut other, |c| c.popup_configured);
+    for _ in 0..3 {
+        fx.both(&mut other);
+    }
+    assert!(!other.client.popup_done, "the menu was dismissed");
+}
+
+/// N159: the session goes to another console and back with the pointer
+/// kept from the window under it, by a menu's grab or by a drag.
+#[test]
+fn n159_after_a_pause_under_a_grab_the_wheel_reaches_the_window() {
+    let (mut fx, mut other, second, at) = away_from_a_grabbing_menu();
+    fx.server.send(ToFloor::Pause);
+    fx.server.send(ToFloor::Resume);
+    turn_at(&fx, second, at);
+    fx.until_other(&mut other, |c| c.scrolled > 0.0);
+}
+
+#[test]
+fn n159_after_a_pause_during_a_drag_the_wheel_reaches_the_window() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(TestClient::has_pointer);
+    let moved = |x| ToFloor::PointerMotion {
+        window,
+        x,
+        y: 20.0,
+        relative: None,
+    };
+    fx.server.send(moved(10.0));
+    fx.server.send(ToFloor::PointerButton {
+        button: 0x110,
+        pressed: true,
+    });
+    fx.until(|c| c.buttons == [(0x110, true)]);
+    let (qh, serial) = (fx.queue.handle(), fx.client.pointer_serial);
+    assert!(fx.client.start_drag(&qh, serial, (2, 3)));
+    fx.until(|c| !c.pointer_focus);
+    fx.server.send(moved(12.0));
+    fx.server.send(ToFloor::Pause);
+    fx.server.send(ToFloor::Resume);
+    turn_at(&fx, window, (12.0, 20.0));
+    fx.until(|c| c.scrolled > 0.0);
 }
 
 /// Read `reader` to its end while both clients keep talking (the owner

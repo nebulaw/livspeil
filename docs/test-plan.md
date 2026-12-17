@@ -461,6 +461,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N156 | With a menu open and nothing else due (`tests/server.rs`): the window commits a GPU buffer, with and without a frame callback; the menu does, the window idle; a GPU buffer comes while the window's picture is out and a shared-memory buffer waits for it | One frame for each commit, with that buffer and the other part kept; the late picture's return sends nothing |
 | N157 | Live says the pointer's place again before each turn of the wheel, the pointer standing still; then a real move, a leave and the same place again, and a menu opened under the still pointer (A47) | The wheel with no motion; one motion for the move; an enter after the leave; the menu takes the next turn |
 | N158 | A move of the mouse with its relative motion; then one against the screen's edge, which moves no pointer (A47) | One pointer frame each: the place and the relative motion together, then the relative motion alone |
+| N159 | A menu's grab or a drag keeps the pointer from the window under it; the menu's client closes it by itself, the pointer leaves and returns to the same place, or the seat pauses and resumes; then the wheel or a right click at that place (A47) | The window under the pointer gets it, and the menu a right click opens stays open |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

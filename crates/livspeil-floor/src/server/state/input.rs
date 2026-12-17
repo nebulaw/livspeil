@@ -5,17 +5,14 @@
 
 use super::*;
 
-/// What the seat last took as the pointer's place (see
-/// [`ServerState::pointer_motion`]).
+/// The place the seat was last told for the pointer (see
+/// [`ServerState::place_pointer`]).
 #[derive(Debug, PartialEq)]
 pub(super) struct PointerPlace {
     /// The surface under the pointer, and its origin in the window.
     target: (WlSurface, (i32, i32)),
     /// Where the pointer is in the window.
     at: (f64, f64),
-    /// The surface that had the pointer after it: not the target under a
-    /// grab, and none once the pointer left.
-    focus: Option<WlSurface>,
 }
 
 impl ServerState {
@@ -488,6 +485,11 @@ impl ServerState {
     /// is under a still pointer may have changed; the client hears it only
     /// if the place did, since a motion is a change of X11 device too (see
     /// [`Self::pointer_motion`]).
+    ///
+    /// Nothing is held back unless the surface there has the pointer, with
+    /// no grab: a menu's grab or a drag keeps the pointer from the surface
+    /// under it, ends only when it hears a motion, and gives the pointer to
+    /// the place it heard last.
     fn place_pointer(
         &mut self,
         pointer: &PointerHandle<Self>,
@@ -508,9 +510,11 @@ impl ServerState {
         let place = PointerPlace {
             target: (surface.clone(), popup_offset),
             at: (x, y),
-            focus: pointer.current_focus(),
         };
-        if self.pointer_place.as_ref() == Some(&place) {
+        if !pointer.is_grabbed()
+            && pointer.current_focus().as_ref() == Some(&surface)
+            && self.pointer_place.as_ref() == Some(&place)
+        {
             return false;
         }
         // Smithay subtracts the surface origin from the global event
@@ -524,10 +528,7 @@ impl ServerState {
             time: self.time(),
         };
         pointer.motion(self, Some((surface, origin.into())), &event);
-        self.pointer_place = Some(PointerPlace {
-            focus: pointer.current_focus(),
-            ..place
-        });
+        self.pointer_place = Some(place);
         true
     }
 
@@ -592,7 +593,10 @@ impl ServerState {
     }
 
     /// Tell the client with the pointer that the mouse moved `by`, for the
-    /// caller to end the frame; false if no client was told.
+    /// caller to end the frame; false if no window has the pointer. A
+    /// client that never asked for relative motion hears nothing of it, and
+    /// an empty frame if the place did not change either (Smithay does not
+    /// say who asked; an empty frame means nothing to a client).
     fn move_pointer(&mut self, pointer: &PointerHandle<Self>, by: RelativeMove) -> bool {
         let (dx, dy) = (by.dx, by.dy);
         let (ux, uy) = by.unaccelerated.unwrap_or((dx, dy));
