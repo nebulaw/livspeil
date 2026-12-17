@@ -492,10 +492,18 @@ one (acked it and committed), or after 100 ms. Focus and state changes go
 at once.
 
 Scale: Live sends its scale with the output. Apps are told it as
-`wl_surface.preferred_buffer_scale` (rounded up) and as
-`wp_fractional_scale_v1`, with `wp_viewporter` served. A picture's
+`wp_fractional_scale_v1`, with `wp_viewporter` served, and rounded up as
+their output's scale. `wl_surface.preferred_buffer_scale` is not sent: it
+needs `wl_compositor` version 6 and the Floor offers 5 (A67). A picture's
 logical size comes from its buffer scale and viewport, so an app drawing at
 Live's scale is shown one pixel for one.
+
+A surface is told it is on the output (`wl_surface.enter`) with its first
+content and told it left (`leave`) when it has none or its role is
+destroyed: it is on no output until there is something to show there (A44).
+An app with `wp_fractional_scale_v1` has its scale before it draws; one that
+takes its scale from the output it entered learns it with its first picture
+(A67).
 
 ### Measured before this
 
@@ -524,7 +532,7 @@ Source read at tag `v0.57.2` (the version installed here).
 | Byte order | GL formats take B, G, R, A as it is; XRGB marked opaque | `Bgra8Unorm`; XRGB through an opaque pipeline |
 | Frame callbacks | Sent after a monitor's frame, to visible windows (`render/Renderer.cpp:2799`) | Sent when a frame showed the window; hidden windows get none |
 | GPU apps | DMA-BUF imported with no copy (`protocols/LinuxDMABUF.cpp`), explicit sync (`protocols/DRMSyncobj.cpp`) | DMA-BUF imported with no copy into the UI's Vulkan device (D91), a cut window copied on the GPU; session scanout targets and sampled client buffers use explicit foreign-family acquire/release barriers, with transfer and fragment-read paths kept at a stable shader-read layout between frames |
-| Scale | `wp_fractional_scale_v1` (`protocols/FractionalScale.cpp:80`), `preferred_buffer_scale` rounded up (`desktop/view/WLSurface.cpp:218`), viewporter | The same |
+| Scale | `wp_fractional_scale_v1` (`protocols/FractionalScale.cpp:80`), `preferred_buffer_scale` rounded up (`desktop/view/WLSurface.cpp:218`), viewporter | The same, without `preferred_buffer_scale` (A67) |
 | Closing windows | Animated from a snapshot of the last frame | Wayland windows animate out empty |
 | Screen | Output damage tracking, direct scanout, VRR, tearing control | Not relevant nested; they belong to `--session` |
 

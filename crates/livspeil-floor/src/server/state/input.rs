@@ -264,9 +264,7 @@ impl ServerState {
         }
         let (mapped, dropped) = window.unmap();
         self.settle_dropped(client, dropped);
-        if let Some(surface) = window.surface.as_ref() {
-            self.output.leave(surface);
-        }
+        self.leave_output(&window);
         self.forget_surface_frame_state(id);
         if mapped {
             self.out.send(FromFloor::Closed(id));
@@ -298,9 +296,7 @@ impl ServerState {
         }
         let (mapped, dropped) = window.unmap();
         self.settle_dropped(client, dropped);
-        if let Some(surface) = window.surface.as_ref() {
-            self.output.leave(surface);
-        }
+        self.leave_output(&window);
         self.forget_surface_frame_state(id);
         if mapped {
             self.out.send(FromFloor::Closed(id));
@@ -320,7 +316,6 @@ impl ServerState {
         };
         let id = WindowId(self.next_window);
         self.next_window = self.next_window.saturating_add(1).max(1);
-        self.output.enter(&icon);
         self.send_scale(&icon);
         self.windows.push(Window::new_dnd_icon(
             id,
