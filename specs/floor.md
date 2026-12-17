@@ -1119,9 +1119,9 @@ before a pause is read before the pause, and one of an old screen is filtered
 by the screen's serial, so neither ends a newer flight. One case is open: a
 frame the host sent before it read of a pause and the resume after it is
 flipped by the Floor, and that answer ends the next flight on the same target
-(`state/tests/stale_answers.rs`). The seat epoch closes it (board A64): the
-Floor sends it in `Resumed`, the host puts it in `Present` and `Scanout`, and
-the Floor drops a frame of an older one.
+(`state/tests/stale_answers.rs`). The seat epoch will close it (board A64,
+slice 3b, not built): the Floor will send it in `Resumed`, the host will put it
+in `Present` and `Scanout`, and the Floor will drop a frame of an older one.
 The session ends only on a `SessionEnd`: there is no usable GPU, it could not
 start, or its GPU (D107), its screen or the Floor failed; never on this
 bookkeeping (D97).
