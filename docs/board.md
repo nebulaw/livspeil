@@ -86,7 +86,7 @@ Priorities: P0 crash, ownership violation or unusable path; P1 visible correctne
 | R04 | P0 · In progress | `cached_parts` retained imported DMA-BUF textures after `shown_frame_after_gpu` returned the frame and released its buffers. Later `Keep` frames could sample storage the client was allowed to reuse. Complete-frame DMA-BUF parts now snapshot into compositor-owned textures before the release callback. | The Live crate compiles with retained `Keep` frames sourcing snapshots. `n38` proves a retained 480×300 GPU root and 120×80 GPU child contribute both snapshot byte ranges before both client buffers are released, and its readback verifies the composition rather than only its counters; N106 (December 11) proves the snapshot holds when the client rewrites its released root buffer and then commits only a child. Disconnect is covered by `n05_c`/`n05_d`. Delayed GPU completion (a composition still running when the release is due) remains. |
 | A51 | P0 · Architecture audited and S2 implemented (December 15), bounded output boundary integrated; worker split open | F7.5 cannot be satisfied by the current process layout: `Live`, `Nested`, the client routes/content store, Desk policy and the Shell views share `livspeil-live`; dropping the process drops the Floor server and app connections. The `FromFloor`/`ToFloor` boundary is reusable as an in-process ownership seam, but `FloorSender` is calloop-specific and the messages carry `OwnedFd`/`UnixStream`, so it is not a future wire protocol. `FromSession`/`ToSession` similarly isolate output-thread mechanics but do not isolate Core state. | The `livspeil-ui-compositor` crate provides the retained `Tree`, atomic `Change` batches, shared-theme motion, bounded departure/event state, `Presenter`, `ContentLedger`, `FrameTrace` and a `Send + Sync` `OutputController`. The controller owns presenter state behind a non-blocking one-slot latest-snapshot boundary, assigns epochs/sequences, rejects stale acknowledgements, and is used by the current session host without changing routes or rendering. Composition, pointer and GPU resources remain on the host thread because `Pictures`/`Store` are not `Send`; the actual output-thread split, process split and seat acceptance remain open. |
 | A57 | P2 · Fixed in code (December 17); no seat check needed (no behaviour change) | `session_host/mod.rs` was several owners in one file: input and vblank statistics, the GPU poller, state and its message handlers, the host loop with the draw, scanout and damage paths, the retained frame; `draw_damage` and `scan_out_directly` repeated begin, ready, submit and drop. | Done: pure moves, one commit each (`stats`, `gpu_poller`, `retained_frame`, `state/` with `messages` and `output`, `host/` with `presenter`, `messages`, `draw`, `scanout`, `damage`), then one `Host::submit_frame` (`host/submit.rs`) that `draw_damage` and `scan_out_directly` share; `scan_out_directly` is split into candidate, take, note and present steps. `session_host/mod.rs` is the entry (`run`, `Output`) and the module map. Evidence: the gate passes with an unchanged test count; the headless probes of `tests/presentation.rs` (ignored, so not in the gate) were run on the base and on the branch, one at a time, no display: T70, T71, T73, T74, T75, T76, T77, T78, T80, T81 pass on both; T72 fails on both the same way (mpv on Wayland, A44; 300 frames took -1 s); T79 (VS Code) not run. Part of F7.5's shell split. |
-| A64 | P1 · Open (December 17, architecture review; before S4) | The session host's ownership, which A57's file split does not change. (1) One frame's life is recorded by the presenter's in-flight state, `ContentLedger`, `FrameTrace` and `ScreenHolds`; A61 and much of A54 to A56 were these disagreeing. (2) `State` mixes the output, input, cursor and diagnostics, so the output cannot move to its own thread (stage 3). (3) The host's errors are strings, so a GPU failure (D107: ends the session) and a bookkeeping error (D97: never does) cannot be told apart by type. | (1) One `Flight` value, moved from planned to submitted to shown or refused; the trace only observes and cannot fail a frame. (2) `State` split into `Output`, `SeatInput` and `Diagnostics`. (3) A typed error in which only named causes end the session. Slices in that plan, after A57 and the seat check. |
+| A64 | P1 · Planned (December 17), builds after the seat check, before S4 | The session host's ownership, which A57's file split does not change. One frame's flight is recorded three times (presenter, `ContentLedger`, `FrameTrace`); A61 and much of A54 to A56 were these disagreeing. `State` mixes the output, input, cursor and diagnostics, so the output cannot move to its own thread (stage 3). Host errors are strings, so D97 and D107 cannot be told apart by type. Planning also found that a composed frame whose flip fails is lost until something else draws (by reading, not seen). | "A64 plan" below: seven slices. |
 | A60 | P2 · Fixed in code (December 17); seat check open | `session_message` released the screen's buffers on a `FromSession::Screen` that `screen_connected` ignores as stale. Fixed: one rule (`newer_screen`) gates both; the doc of `Pictures::scanout` and the stray comment above `RetainedFrame` are moved. | Seat check: a stale screen message while a buffer is scanned out. |
 | A63 | P0 · Fixed in code (track a63-vt), seat check open | Owner: a console (tty) switch ended the session. Session 0051: the page flip failed with `Permission denied` (the kernel had already taken the DRM master from us), then disabling the cursor plane failed the same way, and the backend declared `session screen stopped ... failure_class=drm`, so the session ended with `session stopped: drm: disable cursor plane after scanout commit rejected`. The seat's own pause (`session paused (a VT switch away)`) arrived 0.3 ms later; at the failure `seat_active` was still true. Cause: a DRM permission error that comes from losing the seat is classified as a screen failure instead of a pause (`livspeil-floor/src/session/backend.rs`, the flip failure path and `disable_cursor`, about 1560). | Treat EACCES and EPERM from a flip, a modeset or a plane clear as "the seat may be going away": do not fail, wait a bounded grace for the seat's pause and only fail if the seat is still active after it; the pause path must not need DRM calls that require the master; tests with a fake DRM that returns EACCES at the flip and at `clear_plane` before the pause arrives (and a pause arriving first), and the same on the way back (resume). F7.1 (a console switch and back restores the screen, the pointer and the apps). | Evidence: the rule is `session/seat_loss.rs` (`classify`, `SeatLoss::commit_failed` and `check`, one second grace; a modeset `TestFailed` also starts the grace); `backend.rs` calls it for the flip, direct-scanout flip, state commit, DRM event, cursor-plane clear and the reset on resume. Tests cover the pure rule and the frame ledger without DRM: errno classification, real `DrmError` values (not `Access`, whose fields are private), the release-once sequences in both orders, a second switch during the grace, the grace at exactly its end, a stale suspicion on an inactive seat, and `a63_*` in `session/mod.rs`. They do not cover the backend wiring (the DRM calls, the loop timeout). Owner check: a real console switch, Ctrl+Alt+F2 and back three times with a frame in flight. |
 | A43 | P2 · Implemented and merged (December 15, D98; seat pending) | The command layout had no safe boundary between a console session and a nested/window try, and Make duplicated the session-log path rule. | `wake` probes actual local display sockets instead of trusting stale variables, refuses SSH unless explicitly allowed, and exposes an explicit force escape hatch; `try` preserves command arguments and supports repeated `--spawn`; `logs`, `doctor`, `version` and bare status are headless. Session paths, numbering, retention and stderr ownership are shared by `livspeil-log`; log output makes terminal controls visible; Make routes through the CLI and keeps `session` and `nested` as compatibility aliases. Focused log/CLI/Live tests, API checks and strict clippy pass. `make check` reaches the existing Floor X11 tests but the sandbox denies Unix socket connect/bind with `EPERM`; no window, GPU, monitor, seat or physical-session verification was run. |
@@ -237,6 +237,78 @@ in Firefox and mpv (F2.3).
 Not verified: Xwayland's fallback timer (to read in its source, or see in
 slice 1); whether vkcube stands in for Minecraft. AMD and Intel are
 skipped for now (owner, December 13; F3 later).
+
+### A64 plan: one record of a frame's flight (December 17)
+
+Building starts when A61 and A63 pass on the seat. Read against the code at
+`a850ac5`.
+
+**Facts.** "The screen owes an answer about this target" is kept three times:
+`Presenter.in_flight`, `ContentLedger.pending` and `FrameTrace.open`, each
+with its own reset (`presenter_step` resets the first only,
+`degrade_presentations` the other two, the watchdog the first only).
+`ScreenHolds` and `TargetState` are not copies of it: they are leases, who
+may reuse a buffer, and last past `Shown`; they stay. `drawn_at` is a
+buffer's age and `direct` the last route; neither is a flight. At most one
+flight is awaited; a few may be overdue. The controller's lock, epochs and
+plans serve one thread and are why bookkeeping can fail at all.
+
+**Found while planning.** (a) A composed frame whose flip fails is lost: the
+Floor sends `Free`, and the host asks for no redraw and leaves the buffer's
+age current, though `specs/floor.md` part 6 says it composes at the next
+refresh. (b) The pictures act on `Free` and `Refused` from any screen, the
+books only on the current one (latent: one screen is asked for). (c) A
+transfer not taken discards a generation composed in the same turn (latent
+while `wp_presentation` is off). (d) The probes skip on any session error
+that names the GPU or Vulkan, which can hide a D107 failure.
+
+**Invariants and owners.** A frame not yet answered is one `Flight` in
+`Flights` (compositor crate), and "in flight" is derived from it; ending
+removes it, so it ends once. Booking returns values, never an error. The
+trace receives ended frames and returns nothing. One filter decides whether
+an answer is for the current screen, for books and pictures alike. Only a
+`SessionEnd` ends the session. Nothing in `Diagnostics` feeds a decision.
+
+**Design.** A `Draft` (content, time begun) lives on the stack; `submit`
+turns it into a `Flight` (target, content, times, deadline from the
+submission, overdue), `abandon` drops it; `answer` and `reset` end flights
+as shown, refused, released, replaced, reset or lost. At most 64; the oldest
+overdue one gives way. The output controller becomes a plain owned value
+that stage 3 moves to the output thread. `State` becomes `OutputState`,
+`SeatInput` and `Diagnostics`; `submit_frame`'s closure gets the screen
+buffers only. `SessionEnd` is `Start`, `Gpu` (D107), `Screen`, `Floor` or
+`OutputGone`; a dead Floor never replaces a render failure.
+
+**Hostile cases.** A duplicate or unknown `Shown` is counted. An expired
+flight stops blocking but still ends by its own late answer, and the newer
+one is untouched. A client that disconnects does not end a flight; the
+screen's answer does. Pause and a new screen reset. `Free` while in flight
+forgets the buffer's age and asks for a redraw after one refresh, so an
+output that frees every frame (A63's grace) cannot spin.
+
+**Slices**, each with its failing test first, `make check` and the probes:
+
+1. The seam: `submit_frame` on `State`, no behaviour change; tests pin the
+   no-buffer, render-failure and transfer-not-taken exits, which nothing
+   covers today, and a late `Shown` after the watchdog.
+2. Typed ends; the probes skip only on `Start`.
+   `a_dead_floor_does_not_hide_a_render_failure`.
+3. The controller owned plainly: no lock, epochs or plans.
+4. `flight.rs` with hostile tests, unused.
+5. The switch to `Flights`; the three records and the adapter are deleted.
+   `one_reset_ends_the_flight_and_its_books_together`.
+6. Unshown frames are shown again (finding a), a behaviour change by itself.
+   `a_frame_released_unshown_is_drawn_again_after_one_refresh`.
+7. `State` split by owner, with a compile-time `Send` test for
+   `OutputState` and `SeatInput`.
+
+**If the seat fails.** A61 ends the session again: slices 1 and 2 first, with
+that path as the failing test. Answers ignored without a pause or reset: a
+flight number in `Present` and its answers, before slice 4. A63 comes back
+frozen or stale: slice 6 right after slice 1.
+
+**Not in A64:** `Pictures` and the renderer on another thread, the mailbox,
+and advertising `wp_presentation` (stage 3).
 
 ### A38 plan: a fullscreen app changing its picture (December 12)
 
