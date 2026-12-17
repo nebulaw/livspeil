@@ -373,7 +373,7 @@ atomic, reversible.
 
 - F10.1 Live runs from local releases and updates on confirmation (D93);
   releases are numbered candidates of a version until the owner approves one
-  (D108). Built; open: the owner's first Eden 0.1.2 (R20), S08.
+  (D108). Built; Eden 0.1.2 was the first (December 17). Open: S08.
 - F10.2 System updates, the installer and the ISO (Later; P5), on F13.
 
 **F11 Accessibility.** A screen reader, keyboard-only use, contrast,
@@ -479,8 +479,7 @@ Now, in this order (2026-12-17):
 In parallel, only where they do not need the scene: A47, A46, A66 and
 V05.
 
-After: app identity (F1.6, D102), then portals and appearance (F1.4);
-F10.1 (R20).
+After: app identity (F1.6, D102), then portals and appearance (F1.4).
 
 Later: F13 with the installer and the ISO (F10.2, D101); F3 on AMD and
 Intel (with the iGPU laptop, open question 1), F4.2, F8, F11 and the Later
