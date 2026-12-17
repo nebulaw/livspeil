@@ -835,12 +835,15 @@ impl Store {
     /// A release of that version is approved, or has a verdict that does
     /// not read (it may be an approval).
     pub fn next_candidate(&self, product: &Product) -> Result<u32, ReleaseError> {
-        let mut highest = 0;
-        for release in self.releases() {
-            let version = release.manifest.product().map(|p| p.version);
-            if version != Some(product.version) {
-                continue;
-            }
+        self.require_open(product)?;
+        let numbers = self.of_version(product).map(|r| r.manifest.candidate);
+        Ok(numbers.flatten().max().unwrap_or(0).saturating_add(1))
+    }
+
+    /// Refuse a version one of whose releases is approved, or may be (its
+    /// verdict does not read).
+    pub(crate) fn require_open(&self, product: &Product) -> Result<(), ReleaseError> {
+        for release in self.of_version(product) {
             match self.standing(&release) {
                 Standing::Approved => {
                     return Err(ReleaseError::VersionApproved {
@@ -851,9 +854,16 @@ impl Store {
                 Standing::Unreadable(why) => return Err(unreadable(&release, why)),
                 Standing::Candidate | Standing::Rejected(_) => {}
             }
-            highest = highest.max(release.manifest.candidate.unwrap_or(0));
         }
-        Ok(highest.saturating_add(1))
+        Ok(())
+    }
+
+    /// The installed releases of `product`'s version.
+    fn of_version(&self, product: &Product) -> impl Iterator<Item = Release> {
+        let version = product.version;
+        self.releases()
+            .into_iter()
+            .filter(move |r| r.manifest.product().is_some_and(|p| p.version == version))
     }
 
     /// Give the manifest of a release being installed its candidate number,

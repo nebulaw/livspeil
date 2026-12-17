@@ -139,6 +139,18 @@ impl Checkout {
         }
     }
 
+    /// The full id of `commit`, which the repository has to hold.
+    pub(crate) fn require_commit(&self, commit: &str) -> Result<String, ReleaseError> {
+        self.commit(commit)?.ok_or_else(|| {
+            let looked = vec![(self.root.clone(), "without that commit".to_owned())];
+            SourceError::NoSource {
+                commit: Some(commit.to_owned()),
+                looked,
+            }
+            .into()
+        })
+    }
+
     /// Refuse a checkout with anything not committed.
     pub(crate) fn require_clean(&self) -> Result<(), ReleaseError> {
         let changes = self.git(&["status", "--porcelain", "--untracked-files=normal"])?;

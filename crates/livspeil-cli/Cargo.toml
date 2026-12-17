@@ -38,6 +38,7 @@ serde_json = "1"
 
 [dev-dependencies]
 livspeil-testkit = { path = "../livspeil-testkit" }
+tempfile = "3"
 
 [lints]
 workspace = true

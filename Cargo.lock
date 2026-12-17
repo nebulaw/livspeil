@@ -2123,6 +2123,7 @@ dependencies = [
  "livspeil-testkit",
  "livspeil-wasm-host",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

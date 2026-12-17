@@ -157,7 +157,7 @@ fn r56_a_failing_git_gives_no_candidate() {
     let store = Store::new(repo.path("store"));
     for (git, missing) in [
         (Git::at("/nonexistent/git"), true),
-        (Git::at("/bin/false"), false),
+        (Git::at("false"), false),
     ] {
         let checkout = Checkout::enclosing(git, &repo.root).unwrap();
         let Err(ReleaseError::Source(error)) = Build::start(&checkout, &store) else {

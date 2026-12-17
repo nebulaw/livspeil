@@ -99,12 +99,13 @@ COMMANDS:
     doctor                   Read-only checks of GPU, display and seat access
     version                  Show the release in use and its changes
     releases                List the installed releases (D93), oldest
-                            first: id, when built, changes, and which is
-                            current and which a running Live is from
+                            first: name, id, when built, changes, which is
+                            current, which a running Live is from, and
+                            which are approved, or rejected and why
     release [ID]            Show the release this program is from (or
                             release ID) with its changes
-    update                  Make the newest release current; Live starts
-                            it at its next start
+    update                  Make the newest release that was not rejected
+                            current; Live starts it at its next start
     rollback                Make the release before the current one
                             current; the one left is not offered again
 
@@ -114,6 +115,14 @@ DEVELOPER COMMANDS (in Livspeil's source repository):
                             and commit those two files; no tag. patch:
                             fixes within the stage; minor: the next stage
                             of the plan; major: needs a new name
+    release approve [ID]    The release in use (or ID) is good: tag the
+                            commit it was built from and record it. Only
+                            after a session has started from it; nothing
+                            is built or pushed
+    release reject [ID] \"reason\"
+                            It is not: record why, go back to the release
+                            before if it is in use, never offer it again.
+                            The next build is the next candidate
 
     Releases are installed by `make release` (cargo xtask release) into
     $XDG_DATA_HOME/livspeil/releases (default ~/.local/share), and

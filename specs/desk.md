@@ -657,14 +657,16 @@ One piece of work each, on `main` when the checks pass.
 - **R1: local releases and updates (D93).** Built (2026-12-05).
   `livspeil-release` is the store, `$XDG_DATA_HOME/livspeil` (default
   `~/.local/share`): `releases/<id>/` with `bin/` and `manifest.toml` (id,
-  commit, date, the previous release, the commit subjects since it, a
-  dirty flag), `current` (a link to the release in use), `newest` (the
+  version, stage name and candidate number, commit, the checkout it was
+  built from, date, the previous release, the commit subjects since it),
+  `started` (a session has started from it) and `verdict.toml` (D108,
+  below), `current` (a link to the release in use), `newest` (the
   newest id, for Live to watch), `skipped` (ids a rollback left). The id is
   the local date and time and the short commit
   (`20261205-2140-6472ce2`). `cargo xtask release` (`make release`)
   builds `livspeil` and `livspeil-live` and installs them: copied into a
   hidden folder of the store, then renamed, so a release is whole or
-  absent; a dirty tree is refused unless `--allow-dirty`. The first
+  absent; a dirty tree is refused. The first
   release becomes current, later ones do not. `~/.local/bin/livspeil` is a
   link to `current/bin/livspeil`, made when missing and never put in
   place of a file that is not a link into the store. `current` switches
@@ -675,7 +677,7 @@ One piece of work each, on `main` when the checks pass.
   program is in the store) watches `newest` (the host's config watcher,
   `RELEASES_TAG`) and checks once at start; a newer release not offered
   yet is offered once (`releases::check`) in a sticky toast that never
-  takes the keyboard: "Update ready", its date, the number of changes and
+  takes the keyboard: "Update ready", its name and date, the number of changes and
   the newest, and two actions. "Restart now" makes it current and
   restarts Live into the current release's `livspeil-live` with the same
   arguments (exec; nested, the apps close, and the toast says so);
@@ -683,6 +685,20 @@ One piece of work each, on `main` when the checks pass.
   nothing. Run from the development tree, Live is no release and offers
   nothing (it says so in its log). Toasts gained a second action for this
   (`Toast::action` twice; two actions go in a row under the text).
+  **Versions and approval (D108, A70).** Built (2026-12-17). A release is a
+  numbered candidate of the version in `Cargo.toml`; the store gives the
+  number under its lock. Its standing is `Candidate`, then `Approved` or
+  `Rejected`, both final; one file holds the verdict, replaced whole, and
+  the manifest never changes. `livspeil release approve` makes the tag, then
+  the record, so one cut short is finished by running it again; `reject`
+  writes the record, then rolls back, the same way. A verdict that does not
+  read is neither offered nor overwritten, but a rollback may still reach
+  the release. Offers, `update` and `make_current` refuse a rejected
+  release, so a toast shown before the rejection does nothing after it.
+  Approval needs evidence of use: the session host records the start in
+  `started` once the seat's first screen is up, on a thread of its own,
+  and a failure is only logged (D97). Session logs are not the evidence:
+  old ones are removed, and they do not name the release.
 
 - **X1: XWayland in nested Live.** Built (2026-12-05), tested headless
   with a real Xwayland (plan X01). Nested Live asks the Floor to start

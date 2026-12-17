@@ -306,16 +306,12 @@ moves to a newer one only when you say so (D93):
 make release                 # build and install the next candidate
 ~/.local/bin/livspeil wake   # run the current release from a console
 livspeil try --demo          # try it in a window with sample clients
-livspeil releases            # list them; which is current, which runs
-livspeil version              # say which release this command is
+livspeil releases            # list them: which is current, runs, is approved
+livspeil release [ID]        # one of them, with its changes
+livspeil version             # say which release this command is
 livspeil update              # make the newest current (next start)
 livspeil rollback            # back to the one before
 ```
-
-Each build is a numbered candidate of the version in `Cargo.toml` (D108):
-"Eden 0.1.2, candidate 1", then 2 after a fix. `make release` needs a clean
-tree and no tag, and refuses a version that is approved or tagged already:
-raise it first.
 
 Releases live in `~/.local/share/livspeil/releases/<id>/` (the id
 is the date, time and commit), each with the changes since the one before. The
@@ -324,11 +320,47 @@ offers a newer one as it is installed: "Restart now" starts Live again
 into it (nested, the apps close), "Later" makes it current for the next
 start. Old releases stay.
 
-The version is `version` in `Cargo.toml`, the name of its stage beside it.
-In the source repository, `livspeil release bump patch` raises it for fixes
-within the stage, `bump minor` for the next stage of the plan and `bump
-major --name NAME` for the next generation, and commits only `Cargo.toml`
-and `Cargo.lock`. It needs a clean tree and a branch, and makes no tag.
+### Versions, candidates and approval
+
+The version is `version` in `Cargo.toml`, and the name of its stage stands
+beside it: Eden is every 0.x version (D108). Each build is a numbered
+candidate of the version, "Eden 0.1.2, candidate 1", until you decide about
+it. A Git tag, `v0.1.2`, means a version that was tried and approved.
+
+```sh
+livspeil release bump patch       # 0.1.1 to 0.1.2: fixes within the stage
+make release                      # Eden 0.1.2, candidate 1
+livspeil update                   # then leave, and `livspeil wake`
+livspeil release approve          # it is good: tag it
+livspeil release reject "reason"  # or it is not: go back
+```
+
+- `bump` takes `patch`, `minor` (the next stage of the plan, one people can
+  feel) or `major --name NAME` (the next generation, with a name of its
+  own). It commits `Cargo.toml` and `Cargo.lock` and nothing else, and needs
+  a clean tree and a branch.
+- `make release` needs a clean tree and no tag. It refuses a version that is
+  approved or tagged already: raise it first.
+- `approve` decides about the release in use, or the one whose id you give.
+  It makes the annotated tag on the exact commit the release was built from,
+  without building or pushing anything. A session must have started from the
+  release (`livspeil wake`; a window of `livspeil try` does not count). It
+  can be run again at any time.
+- `reject` records why and, if the release is in use, goes back to the one
+  before. Neither `update`, `rollback` nor a running Live leads to a
+  rejected release again. The version stays as it is: fix the bug, and the
+  next `make release` is candidate 2. An approved release is not rejected;
+  its fix is the next version.
+
+`bump` and `approve` work on Livspeil's source repository: the one you are
+in, else the one the release was built from.
+
+Releases made before this (v0.1.0 and v0.1.1) have a tag and no number, and
+count as approved. Their own `livspeil` knows nothing of verdicts: after a
+rejection that goes back to one of them, do not run `livspeil update` before
+the next candidate is installed, or it returns to the rejected one.
+
+### Fonts
 
 A release also carries the type families (D99) in `share/fonts/`, and
 `~/.local/share/fonts/livspeil` is a link to the current release's, so every

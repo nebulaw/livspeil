@@ -14,6 +14,43 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 ## Crate root
 
 ```rust
+/// Which release is current after a rejection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AfterRejection {
+    /// The one that was: the rejected release was not current.
+    Unchanged,
+    /// The release before the rejected one.
+    WentBack(Switch),
+    /// Still the rejected one: there is none before it to go back to.
+    NothingBefore,
+}
+
+/// What [`Store::approve`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Approval {
+    /// The approved release.
+    pub release: Release,
+    /// Its version, whose tag stands on the release's commit now.
+    pub product: Product,
+    /// The tag was made now; otherwise it was there.
+    pub made_tag: bool,
+    /// The approval was recorded now; otherwise it was there.
+    pub recorded: bool,
+}
+
+/// What [`Store::reject`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rejection {
+    /// The rejected release.
+    pub release: Release,
+    /// Why, as recorded: the first rejection's reason, if there was one.
+    pub reason: Reason,
+    /// The rejection was recorded now; otherwise it was there.
+    pub recorded: bool,
+    /// What became of the current release.
+    pub after: AfterRejection,
+}
+
 /// What [`Checkout::bump`] did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bump {
@@ -156,6 +193,21 @@ pub enum ReleaseError {
         /// Why it is left alone, and what to do.
         why: String,
     },
+    /// The release (its title) is approved, so it cannot be rejected.
+    Approved(String),
+    /// The candidate's tag is there and its approval is not recorded.
+    TaggedCandidate {
+        /// Its title.
+        title: String,
+        /// The tag.
+        tag: String,
+    },
+    /// No session has started from the release (its title), so nobody has tried what would be approved.
+    NotStarted(String),
+    /// The release (its title) was built from changes not committed, so no commit is what was tried.
+    BuiltDirty(String),
+    /// The release (its id) has no version to approve.
+    NoVersion(String),
     /// Something about the source repository, which only the developer commands need.
     Source(SourceError),
 }
@@ -206,6 +258,15 @@ pub enum SourceError {
         product: Product,
         /// What the tag stands on.
         commit: String,
+    },
+    /// The version's tag stands on another commit than the release's.
+    TagElsewhere {
+        /// The tag.
+        tag: String,
+        /// The commit it stands on.
+        commit: String,
+        /// The commit the release was built from.
+        expected: String,
     },
     /// The checkout moved to another commit while it was being built.
     Moved(PathBuf),
@@ -384,6 +445,23 @@ pub const SKIPPED_FILE: &str = "skipped";
 /// The installed releases: a folder ([`crate`] shows its layout).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Store { /* private fields */ }
+impl Store {
+    /// Approve release `id`: make the annotated tag of its version on the exact commit it was built from, then record it at `date`.
+    pub fn approve(
+        &self,
+        id: &str,
+        checkout: &Checkout,
+        date: &str,
+    ) -> Result<Approval, ReleaseError>;
+    /// Reject release `id`: record why at `date`, keep it out of every offer, and if it is current go back to the release before it.
+    pub fn reject(
+        &self,
+        id: &str,
+        reason: Reason,
+        checkout: Option<&Checkout>,
+        date: &str,
+    ) -> Result<Rejection, ReleaseError>;
+}
 impl Store {
     /// The store at `root`.
     pub fn new(root: impl Into<PathBuf>) -> Store;

@@ -1013,6 +1013,9 @@ impl ReleaseMonitor {
     pub fn select(&mut self, id: &str) -> Result<Switch, ReleaseError>;
 }
 
+/// Record that a session runs from this program's release, as the evidence `livspeil release approve` asks for.
+pub fn record_session_start();
+
 /// How a host restarts Live into the current release.
 pub type Restart = Rc<dyn Fn(&mut App)>;
 
