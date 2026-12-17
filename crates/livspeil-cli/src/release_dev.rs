@@ -6,10 +6,11 @@
 //! `reject` decide about a candidate. The rules are `livspeil-release`'s;
 //! this reads the arguments and says what happened.
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use livspeil_release::{
-    AfterRejection, Checkout, Git, Manifest, Raise, Reason, Release, ReleaseError, Store,
+    AfterRejection, Checkout, Git, Manifest, Raise, Reason, ReleaseError, looks_like_release,
     shown_path, utc_now,
 };
 
@@ -76,15 +77,6 @@ fn bump(args: &[String]) -> ExitCode {
     }
 }
 
-/// The release `id`, else the current one.
-fn release_or_current(store: &Store, id: Option<&str>) -> Result<Release, ReleaseError> {
-    let id = match id {
-        Some(id) => id.to_owned(),
-        None => store.current().ok_or(ReleaseError::NoCurrent)?,
-    };
-    store.release(&id).ok_or(ReleaseError::Unknown(id))
-}
-
 /// `livspeil release approve [ID]`.
 fn approve(args: &[String]) -> ExitCode {
     let id = match args {
@@ -96,7 +88,7 @@ fn approve(args: &[String]) -> ExitCode {
         Ok(found) => found,
         Err(code) => return code,
     };
-    let approved = release_or_current(&store, id).and_then(|release| {
+    let approved = store.named_or_current(id).and_then(|release| {
         let checkout = checkout(Some(&release.manifest))?;
         store.approve(release.id(), &checkout, &utc_now())
     });
@@ -130,9 +122,13 @@ fn rejection(
         return Err(format!("unexpected {option:?}"));
     }
     match args {
-        // An id alone would otherwise reject the current release, with the
-        // id as the reason.
-        [id] if is_release(id) => Err(format!("say why {id} is rejected")),
+        // An id alone, mistyped or not, would otherwise reject the current
+        // release for good, with the id as the reason.
+        [id] if is_release(id) => Err(format!("say why {id} is rejected (the reason is missing)")),
+        [word] if looks_like_release(word) => Err(format!(
+            "{word:?} is not the id of an installed release (livspeil releases lists them), \
+             and a reason is missing"
+        )),
         [reason] => Ok((None, reason.parse()?)),
         [id, reason] if is_release(id) => Ok((Some(id), reason.parse()?)),
         [id, _] => Err(format!(
@@ -153,10 +149,10 @@ fn reject(args: &[String]) -> ExitCode {
         Ok(asked) => asked,
         Err(why) => return usage(&format!("release reject: {why}")),
     };
-    let rejected = release_or_current(&store, id).and_then(|release| {
+    let rejected = store.named_or_current(id).and_then(|release| {
         // Only to notice an approval cut short; rejecting needs no source.
-        let checkout = checkout(Some(&release.manifest)).ok();
-        store.reject(release.id(), reason, checkout.as_ref(), &utc_now())
+        let checkouts = Checkout::holding(&Git::default(), &cwd(), &release.manifest);
+        store.reject(release.id(), reason, &checkouts, &utc_now())
     });
     match rejected {
         Ok(rejection) => {
@@ -169,12 +165,9 @@ fn reject(args: &[String]) -> ExitCode {
             match rejection.after {
                 AfterRejection::Unchanged => {}
                 AfterRejection::WentBack(switch) => {
-                    let title = store.release(&switch.to).map(|r| r.manifest.title());
-                    println!(
-                        "Current: {} ({}). Live starts it the next time it starts.",
-                        title.unwrap_or_default(),
-                        switch.to
-                    );
+                    println!("Current: {}.", releases::called(&store, &switch.to));
+                    println!("Live starts it the next time it starts.");
+                    releases::warn_if_never_started(&store, &switch.to);
                 }
                 AfterRejection::NothingBefore => println!(
                     "It stays current: there is no release before it to go back to. \
@@ -195,9 +188,13 @@ fn short(commit: &str) -> &str {
 /// The source repository to work on: the one this is run in, else the one
 /// `release` was built from.
 fn checkout(release: Option<&Manifest>) -> Result<Checkout, ReleaseError> {
-    // Without a current folder only the recorded one is left to look in.
-    let cwd = std::env::current_dir().unwrap_or_default();
-    Checkout::find(&Git::default(), &cwd, release)
+    Checkout::find(&Git::default(), &cwd(), release)
+}
+
+/// The current folder; empty if it is gone, and then only the recorded one is
+/// left to look in.
+fn cwd() -> PathBuf {
+    std::env::current_dir().unwrap_or_default()
 }
 
 fn failed(command: &str, error: &ReleaseError) -> ExitCode {

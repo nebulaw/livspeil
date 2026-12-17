@@ -9,9 +9,10 @@ use std::fs::{self, TryLockError};
 use std::path::{Path, PathBuf};
 
 use crate::cargo_files::{with_locked_version, with_product};
-use crate::checkout::MAX_CARGO_FILE;
+use crate::checkout::{MAX_CARGO_FILE, VERSION_FILES};
 use crate::error::io;
 use crate::files::{read_limited, write_atomic};
+use crate::text::one_line;
 use crate::{Checkout, Product, ReleaseError, SourceError, StageName, Version};
 
 /// How far to raise the version.
@@ -105,28 +106,25 @@ impl Checkout {
     ///
     /// The tree is not clean, no branch is checked out (the commit would be
     /// lost), another bump is running, a file cannot be changed, or Git
-    /// refuses the commit.
+    /// refuses the commit. [`SourceError::OtherFilesCommitted`] is the one
+    /// that comes after the commit was made.
     pub fn bump(&self, raise: &Raise) -> Result<Bump, ReleaseError> {
         let _alone = self.bump_lock()?;
         self.require_clean()?;
         self.require_branch()?;
         let from = self.product()?;
         let to = from.raised(raise)?;
+        let [cargo_toml, cargo_lock] = VERSION_FILES.map(|name| self.root().join(name));
         let files = [
-            Edited::new(self.root().join("Cargo.toml"), |text| {
-                with_product(text, &to)
-            })?,
-            Edited::new(self.root().join("Cargo.lock"), |text| {
+            Edited::new(cargo_toml, |text| with_product(text, &to))?,
+            Edited::new(cargo_lock, |text| {
                 with_locked_version(text, from.version, to.version)
             })?,
         ];
-        if let Err(error) = self.commit_files(&files, &format!("chore(release): {to}")) {
-            for file in &files {
-                write_atomic(&file.path, &file.before)?;
-            }
-            return Err(error);
-        }
+        self.commit_files(&files, &format!("chore(release): {to}"))
+            .map_err(|error| self.put_back(&files, error))?;
         let commit = self.head()?;
+        self.require_only_version_files(&commit)?;
         Ok(Bump { from, to, commit })
     }
 
@@ -136,8 +134,47 @@ impl Checkout {
             write_atomic(&file.path, &file.after)?;
         }
         let mut args = vec!["commit", "--quiet", "--only", "-m", message, "--"];
-        args.extend(files.iter().filter_map(|f| f.path.file_name()?.to_str()));
+        args.extend(VERSION_FILES);
         self.git(&args).map(drop)
+    }
+
+    /// Put `files` back after `error` stopped the commit; what to report,
+    /// which always says why the commit failed.
+    fn put_back(&self, files: &[Edited], error: ReleaseError) -> ReleaseError {
+        let failures: Vec<String> = files
+            .iter()
+            .filter_map(|file| write_atomic(&file.path, &file.before).err())
+            .map(|failure| failure.to_string())
+            .collect();
+        if failures.is_empty() {
+            return error;
+        }
+        SourceError::NotPutBack {
+            root: self.root().to_owned(),
+            cause: error.to_string(),
+            failure: failures.join("; "),
+        }
+        .into()
+    }
+
+    /// Check that `commit` holds the version's files and nothing else: a Git
+    /// hook may have added to it. The commit is the owner's by then, so it
+    /// is reported, not undone.
+    fn require_only_version_files(&self, commit: &str) -> Result<(), ReleaseError> {
+        let args = ["diff-tree", "--no-commit-id", "--name-only", "-r", commit];
+        let listed = self.git(&args)?;
+        let mut files: Vec<&str> = listed.lines().collect();
+        files.sort_unstable();
+        let mut expected = VERSION_FILES;
+        expected.sort_unstable();
+        if files == expected {
+            return Ok(());
+        }
+        Err(SourceError::OtherFilesCommitted {
+            commit: commit.to_owned(),
+            files: files.into_iter().map(one_line).collect(),
+        }
+        .into())
     }
 
     fn require_branch(&self) -> Result<(), ReleaseError> {

@@ -52,10 +52,17 @@ fn headline(store: &Store, release: &Release) -> String {
 }
 
 /// Release `id` by name and id, for saying what changed.
-fn called(store: &Store, id: &str) -> String {
+pub fn called(store: &Store, id: &str) -> String {
     match store.release(id) {
         Some(release) => format!("{} ({id})", release.manifest.title()),
         None => id.to_owned(),
+    }
+}
+
+/// After going back to release `id`, say so if nobody knows that it works.
+pub fn warn_if_never_started(store: &Store, id: &str) {
+    if store.release(id).is_some_and(|r| !store.was_used(&r)) {
+        println!("No session has started from it yet, so it is untried.");
     }
 }
 
@@ -227,6 +234,7 @@ pub fn rollback(args: impl Iterator<Item = String>) -> ExitCode {
                  `livspeil update` goes back to the newest.",
                 called(&store, &from)
             );
+            warn_if_never_started(&store, &s.to);
             if store
                 .release(&s.to)
                 .is_some_and(|release| !release.has_fonts())

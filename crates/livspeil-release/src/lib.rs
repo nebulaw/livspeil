@@ -87,7 +87,9 @@ pub use date::{date_seconds, normalize_date, short_date, stamp, utc_date, utc_no
 pub use error::{ReleaseError, SourceError};
 pub use fonts::{FONTS_DIR, Fonts, font_link};
 pub use git::Git;
-pub use manifest::{MAX_CHANGES, MAX_MANIFEST, Manifest, is_valid_id, release_id};
+pub use manifest::{
+    MAX_CHANGES, MAX_MANIFEST, Manifest, is_valid_id, looks_like_release, release_id,
+};
 pub use store::{
     COMMAND, CURRENT_LINK, Install, Installed, LIVE, LinkOutcome, LinkState, MANIFEST_FILE,
     NEWEST_FILE, RELEASES_DIR, Release, SKIPPED_FILE, Store, Switch, command_link, data_home,

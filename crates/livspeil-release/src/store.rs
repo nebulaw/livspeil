@@ -313,13 +313,18 @@ impl Store {
         write_atomic(&self.root.join(SKIPPED_FILE), &text)
     }
 
-    /// Keep `id` out of Live's offers.
-    pub(crate) fn skip(&self, id: &str) -> Result<(), ReleaseError> {
+    /// Keep `releases` out of Live's offers.
+    pub(crate) fn skip(&self, releases: &[Release]) -> Result<(), ReleaseError> {
         let mut skipped = self.skipped();
-        if skipped.iter().any(|s| s == id) {
+        let before = skipped.len();
+        for release in releases {
+            if !skipped.iter().any(|s| s == release.id()) {
+                skipped.push(release.id().to_owned());
+            }
+        }
+        if skipped.len() == before {
             return Ok(());
         }
-        skipped.push(id.to_owned());
         self.set_skipped(&skipped)
     }
 
@@ -435,6 +440,33 @@ impl Store {
             .find(|r| self.standing(r).may_be_offered())
     }
 
+    /// The release a command is about: `id`, or without one the current
+    /// release. A running Live of another release makes that a guess, and a
+    /// verdict is final, so then the id is needed.
+    ///
+    /// # Errors
+    ///
+    /// The release is not installed, none is current, or it is not clear
+    /// which is meant.
+    pub fn named_or_current(&self, id: Option<&str>) -> Result<Release, ReleaseError> {
+        if let Some(id) = id {
+            return self.installed(id);
+        }
+        let current = self.installed(&self.current().ok_or(ReleaseError::NoCurrent)?)?;
+        let called = |id: &str| match self.release(id) {
+            Some(release) => format!("{} ({id})", release.manifest.title()),
+            None => id.to_owned(),
+        };
+        let running = self.running_live();
+        match running.iter().find(|id| *id != current.id()) {
+            Some(other) => Err(ReleaseError::WhichRelease {
+                running: called(other),
+                current: called(current.id()),
+            }),
+            None => Ok(current),
+        }
+    }
+
     /// The installed release `id`, or why there is none.
     pub(crate) fn installed(&self, id: &str) -> Result<Release, ReleaseError> {
         if !is_valid_id(id) {
@@ -518,9 +550,11 @@ impl Store {
         self.make_current_unlocked(newest.id())
     }
 
-    /// Make the release before the current one that was not rejected current
-    /// (`livspeil rollback`); the one left is skipped, so Live does not offer it
-    /// again (installing a newer one, or `update`, ends that).
+    /// Go back to an earlier release (`livspeil rollback`): the nearest one
+    /// before the current that is known to work ([`Store::was_used`]) and was
+    /// not rejected, else the nearest that was not rejected. The one left and
+    /// any passed over are skipped, so Live does not offer them again
+    /// (installing a newer one, or `update`, ends that).
     ///
     /// # Errors
     ///
@@ -543,14 +577,19 @@ impl Store {
             .iter()
             .position(|r| r.id() == current)
             .ok_or_else(|| ReleaseError::Unknown(current.clone()))?;
-        let before = list[..at]
+        // Going back is the way out of a release that does not work, so it
+        // leads to one that did rather than to one nobody has tried.
+        let open = |r: &Release| self.standing(r).may_be_returned_to();
+        let earlier = &list[..at];
+        let back = earlier
             .iter()
-            .rev()
-            .find(|r| self.standing(r).may_be_returned_to());
-        let Some(before) = before else {
+            .rposition(|r| open(r) && self.was_used(r))
+            .or_else(|| earlier.iter().rposition(open));
+        let Some(back) = back else {
             return Err(ReleaseError::Oldest(current));
         };
-        self.skip(&current)?;
+        let before = &list[back];
+        self.skip(&list[back + 1..=at])?;
         // Persist the rollback intent before replacing `current`. If the
         // switch fails, a retry sees the same current release in `skipped`
         // and can complete the operation without losing the intent. The
@@ -843,6 +882,7 @@ impl Store {
     /// Refuse a version one of whose releases is approved, or may be (its
     /// verdict does not read).
     pub(crate) fn require_open(&self, product: &Product) -> Result<(), ReleaseError> {
+        let mut unread = None;
         for release in self.of_version(product) {
             match self.standing(&release) {
                 Standing::Approved => {
@@ -851,11 +891,11 @@ impl Store {
                         id: release.id().to_owned(),
                     });
                 }
-                Standing::Unreadable(why) => return Err(unreadable(&release, why)),
+                Standing::Unreadable(why) => unread = Some(unreadable(&release, why)),
                 Standing::Candidate | Standing::Rejected(_) => {}
             }
         }
-        Ok(())
+        unread.map_or(Ok(()), Err)
     }
 
     /// The installed releases of `product`'s version.

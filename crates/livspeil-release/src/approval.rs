@@ -161,8 +161,9 @@ impl Store {
     /// Reject release `id`: record why at `date`, keep it out of every
     /// offer, and if it is current go back to the release before it. A
     /// release rejected already keeps its first reason, and a rollback that
-    /// did not happen is made. `checkout`, when there is one, shows whether
-    /// an approval was cut short after its tag.
+    /// did not happen is made. `checkouts` are the repositories within reach
+    /// ([`Checkout::holding`]; there may be none): they show whether an
+    /// approval was cut short after its tag.
     ///
     /// # Errors
     ///
@@ -172,7 +173,7 @@ impl Store {
         &self,
         id: &str,
         reason: Reason,
-        checkout: Option<&Checkout>,
+        checkouts: &[Checkout],
         date: &str,
     ) -> Result<Rejection, ReleaseError> {
         let _lock = self.lock()?;
@@ -185,7 +186,7 @@ impl Store {
             Standing::Unreadable(why) => return Err(unreadable(&release, why)),
             Standing::Rejected(first) => (first, false),
             Standing::Candidate => {
-                self.refuse_own_tag(&release, checkout)?;
+                self.refuse_own_tag(&release, checkouts)?;
                 let verdict = Verdict::Rejected {
                     date: date.to_owned(),
                     reason: reason.clone(),
@@ -195,7 +196,7 @@ impl Store {
             }
         };
         // A Live from before D108 reads only this list.
-        self.skip(id)?;
+        self.skip(std::slice::from_ref(&release))?;
         let after = if self.current().as_deref() == Some(id) {
             match self.rollback_unlocked() {
                 Ok(switch) => AfterRejection::WentBack(switch),
@@ -213,28 +214,29 @@ impl Store {
         })
     }
 
-    /// Refuse a candidate whose version's tag stands on its commit while no
-    /// release of the version is approved: an approval was cut short, or the
-    /// tag was made by hand. Either way the owner has to say which holds.
+    /// Refuse a candidate whose version's tag stands on its commit: an
+    /// approval was cut short, or the tag was made by hand, and rejecting
+    /// would leave a tag on a rejected release. The tag is another release's
+    /// when one of the same version is approved.
     fn refuse_own_tag(
         &self,
         release: &Release,
-        checkout: Option<&Checkout>,
+        checkouts: &[Checkout],
     ) -> Result<(), ReleaseError> {
-        let (Some(checkout), Some(product)) = (checkout, release.manifest.product()) else {
+        let Some(product) = release.manifest.product() else {
             return Ok(());
         };
-        if self.require_open(&product).is_err() {
+        if let Err(ReleaseError::VersionApproved { .. }) = self.require_open(&product) {
             return Ok(());
         }
-        // Git is asked only as far as it answers: rejecting needs no source.
-        let commit = checkout.commit(&release.manifest.commit).ok().flatten();
-        let tagged = checkout.tagged(product.version).ok().flatten();
-        if commit.is_some() && commit == tagged {
-            return Err(ReleaseError::TaggedCandidate {
-                title: release.manifest.title(),
-                tag: product.version.tag(),
-            });
+        for checkout in checkouts {
+            let commit = checkout.require_commit(&release.manifest.commit)?;
+            if checkout.tagged(product.version)? == Some(commit) {
+                return Err(ReleaseError::TaggedCandidate {
+                    title: release.manifest.title(),
+                    tag: product.version.tag(),
+                });
+            }
         }
         Ok(())
     }

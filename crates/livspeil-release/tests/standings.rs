@@ -254,3 +254,31 @@ fn r36_the_first_start_of_a_release_is_kept() {
     home.store.record_start(&release, NOW).unwrap();
     assert!(home.store.has_started(&release));
 }
+
+#[test]
+fn r37_going_back_leads_to_a_release_that_was_used() {
+    let home = Home::new();
+    let old = home.old_release("05:00", "v0.1.1");
+    let used = home.build("08:00", "0.1.2");
+    home.store.record_start(&used, NOW).unwrap();
+    let untried = home.build("09:00", "0.1.2");
+    home.build("10:00", "0.1.2");
+    home.store.update().unwrap();
+    // Past the candidate nobody started, to the one that ran.
+    assert_eq!(home.store.rollback().unwrap().to, used.id());
+    // The one passed over is not offered as if it were new.
+    assert_eq!(home.store.offer(&used), None);
+    assert!(home.store.skipped().contains(&untried.id().to_owned()));
+    // Approved counts as used: the releases before D108 have no start record.
+    assert_eq!(home.store.rollback().unwrap().to, old.id());
+}
+
+#[test]
+fn r37b_with_none_used_before_it_going_back_is_to_the_one_before() {
+    let home = Home::new();
+    home.build("08:00", "0.1.2");
+    let before = home.build("09:00", "0.1.2");
+    home.build("10:00", "0.1.2");
+    home.store.update().unwrap();
+    assert_eq!(home.store.rollback().unwrap().to, before.id());
+}

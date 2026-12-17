@@ -76,7 +76,7 @@ fn r41_a_dirty_tree_is_refused() {
         let before = repo.state();
         assert!(matches!(
             source_error(repo.checkout().bump(&Raise::Patch)),
-            SourceError::DirtyTree(_)
+            SourceError::DirtyTree(_) | SourceError::VersionFilesChanged(_)
         ));
         assert_eq!(repo.state(), before, "{file}");
         repo.commit(file);
@@ -223,4 +223,60 @@ fn r47_a_hostile_folder_name_reaches_no_shell() {
     assert_eq!(bump.to, eden("0.1.2"));
     assert!(!repo.path("pwned").exists());
     assert!(!Path::new("pwned").exists());
+}
+
+/// Nothing but the version's files is changed: a bump that died half way.
+#[test]
+fn r48_an_interrupted_bump_says_how_to_undo_it() {
+    let repo = Repo::new();
+    let before = repo.state();
+    let bump = |name: &str| {
+        let text = repo.read(name).replacen("0.1.1", "0.1.2", 1);
+        repo.write(name, &text);
+    };
+    for files in [&["Cargo.toml"][..], &["Cargo.toml", "Cargo.lock"]] {
+        files.iter().for_each(|name| bump(name));
+        let said = source_error(repo.checkout().bump(&Raise::Patch)).to_string();
+        let undo = "git restore --staged --worktree Cargo.toml Cargo.lock";
+        assert!(said.contains(undo), "{said}");
+        repo.git(&undo.split(' ').skip(1).collect::<Vec<_>>());
+        assert_eq!(repo.state(), before, "the advice undoes it");
+    }
+    // With other changes about, undoing is not the advice.
+    bump("Cargo.toml");
+    repo.write("notes.txt", "mine");
+    let said = source_error(repo.checkout().bump(&Raise::Patch)).to_string();
+    assert!(!said.contains("git restore"), "{said}");
+}
+
+#[test]
+fn r49_a_failed_restore_does_not_hide_why_git_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new();
+    repo.hook(
+        "pre-commit",
+        "chmod 555 .; echo 'the hook says no' >&2; exit 1",
+    );
+    let result = repo.checkout().bump(&Raise::Patch);
+    fs::set_permissions(&repo.root, fs::Permissions::from_mode(0o755)).unwrap();
+    if repo.git(&["status", "--porcelain"]).is_empty() {
+        eprintln!("running as root, which writes anywhere: the restore worked");
+        return;
+    }
+    let said = source_error(result).to_string();
+    assert!(said.contains("the hook says no"), "{said}");
+    assert!(said.contains("git restore"), "{said}");
+}
+
+#[test]
+fn r49b_a_hook_that_adds_to_the_commit_is_reported() {
+    let repo = Repo::new();
+    repo.hook(
+        "pre-commit",
+        "echo generated > generated.txt; git add generated.txt",
+    );
+    let said = source_error(repo.checkout().bump(&Raise::Patch)).to_string();
+    assert!(said.contains("generated.txt"), "{said}");
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    assert!(said.contains(&head), "which commit: {said}");
 }

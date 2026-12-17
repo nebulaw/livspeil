@@ -242,3 +242,130 @@ fn r76_the_help_lists_the_developer_commands_apart() {
         assert!(developer.contains(command), "{command}");
     }
 }
+
+/// Two candidates of Eden 0.1.2 that were both used, the second current.
+fn two_candidates() -> (Home, Repo, Release, Release) {
+    let (home, repo, first) = seat();
+    let mut manifest = home.candidate("10:00", &eden("0.1.2"), &repo.commit("more"));
+    manifest.source = Some(repo.root.clone());
+    let second = home.install(manifest).unwrap().release;
+    home.store.record_start(&second, NOW).unwrap();
+    home.store.update().unwrap();
+    (home, repo, first, second)
+}
+
+/// A process that runs as `release`'s Live, as far as the store can tell: a
+/// copy of `sleep` in its place. Stopped when dropped.
+#[cfg(target_os = "linux")]
+struct Running(std::process::Child);
+
+#[cfg(target_os = "linux")]
+impl Running {
+    fn start(release: &Release) -> Running {
+        // Copied by another process: a file this one still had open for
+        // writing in a forked child could not be run.
+        let live = release.bin("livspeil-live");
+        let copied = Command::new("cp")
+            .args(["/usr/bin/sleep".as_ref(), live.as_os_str()])
+            .status();
+        assert!(copied.unwrap().success());
+        Running(Command::new(live).arg("60").spawn().unwrap())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn r77_without_an_id_a_session_on_another_release_is_not_guessed_about() {
+    let (home, repo, first, second) = two_candidates();
+    let session = Running::start(&first);
+    for args in [
+        &["release", "reject", "feh flickers"][..],
+        &["release", "approve"],
+    ] {
+        let out = refused(livspeil(&home, &repo.root, args));
+        for release in [&first, &second] {
+            assert!(out.contains(&release.manifest.title()), "{out}");
+            assert!(out.contains(release.id()), "{out}");
+        }
+    }
+    for release in [&first, &second] {
+        assert_eq!(home.store.standing(release), Standing::Candidate);
+    }
+    assert_eq!(repo.git(&["tag", "--list"]), "");
+    // Named, it is clear which one is meant.
+    let named = ["release", "reject", first.id(), "feh flickers"];
+    ok(livspeil(&home, &repo.root, &named));
+    assert_eq!(home.store.standing(&second), Standing::Candidate);
+    drop(session);
+    // A session on the current release is what the owner sees.
+    let _session = Running::start(&second);
+    ok(livspeil(&home, &repo.root, &["release", "approve"]));
+    assert_eq!(home.store.standing(&second), Standing::Approved);
+}
+
+#[test]
+fn r78_a_mistyped_id_is_not_taken_for_the_reason() {
+    let (home, repo, release) = seat();
+    for word in [
+        "20261217-0900-6472ce3",
+        " 20261217-0900-6472ce2 ",
+        "20261217-0900",
+        "20261217_0900_6472ce2",
+        "2026121-0900-6472ce2-dirty",
+        &release.manifest.commit[..10],
+        "v0.1.2",
+        "0.1.2",
+    ] {
+        let output = livspeil(&home, &repo.root, &["release", "reject", word]);
+        assert_eq!(output.status.code(), Some(2), "{word}: {output:?}");
+        let said = plain(&output.stderr);
+        assert!(said.contains("reason"), "{said}");
+        assert_eq!(home.store.standing(&release), Standing::Candidate);
+    }
+    // Short reasons are reasons, with numbers too.
+    let out = ok(livspeil(
+        &home,
+        &repo.root,
+        &["release", "reject", "165hz-flicker"],
+    ));
+    assert!(out.contains("rejected: 165hz-flicker"), "{out}");
+}
+
+#[test]
+fn r79_going_back_to_a_release_nobody_started_says_so() {
+    for command in [&["rollback"][..], &["release", "reject", "feh"]] {
+        let home = Home::new();
+        home.build("09:00", "0.1.2");
+        let untried = home.build("09:30", "0.1.2");
+        home.build("10:00", "0.1.2");
+        home.store.update().unwrap();
+        let out = ok(livspeil(&home, home.path(), command));
+        assert_eq!(home.store.current().as_deref(), Some(untried.id()));
+        assert!(out.contains("No session has started from it"), "{out}");
+    }
+    let (home, _repo, _) = seat();
+    let out = ok(livspeil(&home, home.path(), &["rollback"]));
+    assert!(!out.contains("No session has started"), "{out}");
+}
+
+/// The tag is in the repository the release was built from, and the command
+/// is run in another clone that does not have it.
+#[test]
+fn r80_reject_sees_a_tag_cut_short_from_any_clone() {
+    let (home, repo, release) = seat();
+    let clone = home.path().join("clone");
+    repo.git(&["clone", "--quiet", ".", clone.to_str().unwrap()]);
+    repo.git(&["tag", "v0.1.2", &release.manifest.commit]);
+    let out = refused(livspeil(&home, &clone, &["release", "reject", "feh"]));
+    assert!(out.contains("v0.1.2"), "{out}");
+    assert!(out.contains("livspeil release approve"), "{out}");
+    assert_eq!(home.store.standing(&release), Standing::Candidate);
+}

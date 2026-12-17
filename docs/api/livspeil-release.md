@@ -106,6 +106,8 @@ impl Checkout {
         cwd: &Path,
         release: Option<&Manifest>,
     ) -> Result<Checkout, ReleaseError>;
+    /// Every checkout within reach that holds `release`'s commit: the one `cwd` is in and the one it was built from.
+    pub fn holding(git: &Git, cwd: &Path, release: &Manifest) -> Vec<Checkout>;
     /// The checkout's folder.
     pub fn root(&self) -> &Path;
     /// The name and version its `Cargo.toml` gives Livspeil.
@@ -193,6 +195,13 @@ pub enum ReleaseError {
         /// Why it is left alone, and what to do.
         why: String,
     },
+    /// No id was given, and the session that runs is not of the current release (each by title and id), so either may be meant.
+    WhichRelease {
+        /// What runs.
+        running: String,
+        /// What is current.
+        current: String,
+    },
     /// The release (its title) is approved, so it cannot be rejected.
     Approved(String),
     /// The candidate's tag is there and its approval is not recorded.
@@ -241,6 +250,24 @@ pub enum SourceError {
     },
     /// The checkout has changes that are not committed.
     DirtyTree(PathBuf),
+    /// Only `Cargo.toml` or `Cargo.lock` is changed and not committed, as a bump cut short leaves them.
+    VersionFilesChanged(PathBuf),
+    /// The commit of a bump failed, and then its files could not be put back.
+    NotPutBack {
+        /// The checkout.
+        root: PathBuf,
+        /// Why the commit failed.
+        cause: String,
+        /// Why the files were not put back.
+        failure: String,
+    },
+    /// A bump's commit does not hold exactly the version's files (a Git hook changed it).
+    OtherFilesCommitted {
+        /// The commit.
+        commit: String,
+        /// The files in it.
+        files: Vec<String>,
+    },
     /// The checkout is on no branch, so a commit would be lost.
     Detached(PathBuf),
     /// Another bump is running in the checkout.
@@ -353,6 +380,9 @@ impl Manifest {
 /// Whether `id` can name a release: 1 to 80 of `A-Z a-z 0-9 . _ -`, not starting with a dot or a dash (so it is never a hidden file, a path or an option).
 pub fn is_valid_id(id: &str) -> bool;
 
+/// Whether `word` looks like someone naming a release, installed or not: an id, also cut short or mistyped, a commit or a version.
+pub fn looks_like_release(word: &str) -> bool;
+
 /// The id of a release built at `date` (local time, as manifests keep it) from `commit` (its short form is taken, 7 characters): `20261205-2140-6472ce2`, with `-dirty` after it for a tree with changes not committed.
 pub fn release_id(date: &str, commit: &str, dirty: bool) -> Option<String>;
 
@@ -458,7 +488,7 @@ impl Store {
         &self,
         id: &str,
         reason: Reason,
-        checkout: Option<&Checkout>,
+        checkouts: &[Checkout],
         date: &str,
     ) -> Result<Rejection, ReleaseError>;
 }
@@ -487,11 +517,13 @@ impl Store {
     pub fn offer(&self, running: &Release) -> Option<Release>;
     /// The release `livspeil update` leads to: the newest one that may be offered.
     pub fn newest_offered(&self) -> Option<Release>;
+    /// The release a command is about: `id`, or without one the current release.
+    pub fn named_or_current(&self, id: Option<&str>) -> Result<Release, ReleaseError>;
     /// Make `id` current: a new link beside `current`, renamed over it, so `current` is always whole.
     pub fn make_current(&self, id: &str) -> Result<Switch, ReleaseError>;
     /// Make the newest release that was not rejected current (`livspeil update`).
     pub fn update(&self) -> Result<Switch, ReleaseError>;
-    /// Make the release before the current one that was not rejected current (`livspeil rollback`); the one left is skipped, so Live does not offer it again (installing a newer one, or `update`, ends that).
+    /// Go back to an earlier release (`livspeil rollback`): the nearest one before the current that is known to work ([`Store::was_used`]) and was not rejected, else the nearest that was not rejected.
     pub fn rollback(&self) -> Result<Switch, ReleaseError>;
     /// `base`, or `base-2`, `base-3`...
     pub fn free_id(&self, base: &str) -> String;
@@ -509,6 +541,8 @@ impl Store {
     pub fn standing(&self, release: &Release) -> Standing;
     /// Whether a session has started from `release` ([`Store::record_start`]).
     pub fn has_started(&self, release: &Release) -> bool;
+    /// Whether `release` is known to have worked: it is approved, or a session started from it.
+    pub fn was_used(&self, release: &Release) -> bool;
     /// Record that a session started from `release` at `date`; the first one is kept.
     pub fn record_start(
         &self,
