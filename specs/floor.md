@@ -497,6 +497,11 @@ Scale: Live sends its scale with the output. Apps are told it as
 logical size comes from its buffer scale and viewport, so an app drawing at
 Live's scale is shown one pixel for one.
 
+A surface is told it is on the output (`wl_surface.enter`) with its first
+content and told it left (`leave`) when it has none or its role is
+destroyed: an app has its scale before it draws, but is on no output until
+there is something to show there (A44).
+
 ### Measured before this
 
 A 2560 by 1440 picture cost the Floor about 8 ms per frame (release build):

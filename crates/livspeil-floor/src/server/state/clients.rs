@@ -453,6 +453,8 @@ impl ServerState {
         }
     }
 
+    /// The popup `surface` has content, or none any more: it is on the
+    /// output while it has (as [`Self::map_window`] for a window).
     pub(super) fn set_popup_mapped(&mut self, surface: &WlSurface, mapped: bool) {
         for window in &mut self.windows {
             if let Some(popup) = window
@@ -469,6 +471,11 @@ impl ServerState {
                         size = ?popup.size,
                         "floor server: popup mapped"
                     );
+                    if mapped {
+                        self.output.enter(surface);
+                    } else {
+                        self.output.leave(surface);
+                    }
                 }
                 popup.mapped = mapped;
                 return;

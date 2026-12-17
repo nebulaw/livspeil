@@ -447,9 +447,7 @@ impl ServerState {
                     return;
                 };
                 if !self.windows[index].mapped {
-                    self.activate_layer(index);
-                    self.windows[index].mapped = true;
-                    self.tell_opened(index, view.logical);
+                    self.map_window(index, view.logical);
                 }
                 self.windows[index].offset = view.offset;
                 self.windows[index].content.offset = view.offset;
@@ -511,6 +509,7 @@ impl ServerState {
                 let client = self.windows[index].client;
                 let is_layer = self.windows[index].layer.is_some();
                 let (told, dropped) = self.windows[index].unmap();
+                self.output.leave(root);
                 self.settle_dropped(client, dropped);
                 if is_layer {
                     if let Some(layer) = self.windows[index].layer.as_mut() {

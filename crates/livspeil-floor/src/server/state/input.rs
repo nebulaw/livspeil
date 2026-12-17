@@ -320,7 +320,6 @@ impl ServerState {
         };
         let id = WindowId(self.next_window);
         self.next_window = self.next_window.saturating_add(1).max(1);
-        self.output.enter(&icon);
         self.send_scale(&icon);
         self.windows.push(Window::new_dnd_icon(
             id,
