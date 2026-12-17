@@ -1,0 +1,109 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: MPL-2.0
+
+//! The kinds of change that move, and what a new change does to a running
+//! motion of the same property (`interrupt`, decision D106).
+
+use super::config::MotionClass;
+
+/// Semantic motion categories used to select a configured style and the
+/// interrupt rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ChangeKind {
+    /// A node appeared.
+    Open,
+    /// A node is leaving.
+    Close,
+    /// A node moved between groups or workspaces.
+    Send,
+    /// A node moved.
+    Move,
+    /// A node changed size.
+    Resize,
+    /// The shown workspace changed.
+    Workspace,
+    /// Appearance changed.
+    Fade,
+}
+
+impl ChangeKind {
+    /// Every kind, in the order `motion.toml` documents them.
+    pub const ALL: [ChangeKind; 7] = [
+        Self::Open,
+        Self::Close,
+        Self::Send,
+        Self::Move,
+        Self::Resize,
+        Self::Workspace,
+        Self::Fade,
+    ];
+
+    /// The motion class whose style this kind uses.
+    #[must_use]
+    pub fn class(self) -> MotionClass {
+        match self {
+            Self::Open | Self::Close | Self::Fade => MotionClass::Micro,
+            Self::Send | Self::Move | Self::Resize => MotionClass::Standard,
+            Self::Workspace => MotionClass::Large,
+        }
+    }
+
+    /// The name used in `motion.toml` (`[changes.<name>]`).
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Close => "close",
+            Self::Send => "send",
+            Self::Move => "move",
+            Self::Resize => "resize",
+            Self::Workspace => "workspace",
+            Self::Fade => "fade",
+        }
+    }
+
+    /// The kind called `name` in `motion.toml`, if any.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    /// What a new change of this kind does to a running motion when no
+    /// person's setting says otherwise: continue, except a workspace switch,
+    /// which lands the running one first.
+    #[must_use]
+    pub fn builtin_interrupt(self) -> Interrupt {
+        match self {
+            Self::Workspace => Interrupt::Finish,
+            _ => Interrupt::Continue,
+        }
+    }
+}
+
+/// What a new change does to a motion that is still running (D106).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Interrupt {
+    /// Start the new motion from what is seen, at its speed.
+    Continue,
+    /// Land the running motion at its end at once; start the new one there.
+    Finish,
+}
+
+impl Interrupt {
+    /// The value written in `motion.toml`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Continue => "continue",
+            Self::Finish => "finish",
+        }
+    }
+
+    pub(super) fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "continue" => Some(Self::Continue),
+            "finish" => Some(Self::Finish),
+            _ => None,
+        }
+    }
+}

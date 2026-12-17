@@ -12,8 +12,9 @@ use std::time::{Duration, SystemTime};
 
 use livspeil_testkit::assert_golden;
 use livspeil_ui_theme::{
-    Clock, Color, ConfigEvent, ConfigFs, ConfigKind, ConfigWatcher, Density, Easing, MotionClass,
-    MotionConfig, MotionProfile, MotionSpec, PropertyKind, Scheme, SpringSpec, Style, Theme, Tier,
+    ChangeKind, Clock, Color, ConfigEvent, ConfigFs, ConfigKind, ConfigWatcher, Density, Easing,
+    Interrupt, MotionClass, MotionConfig, MotionProfile, MotionSpec, PropertyKind, Scheme,
+    SpringSpec, Style, Theme, Tier,
 };
 
 fn golden_dir() -> PathBuf {
@@ -411,4 +412,108 @@ fn hot_reload_with_injected_clock() {
     );
     clock.advance(500);
     assert!(w.poll().is_empty());
+}
+
+// ---- interrupt (D106) -------------------------------------------------
+
+fn interrupt_of(src: &str, kind: ChangeKind) -> Interrupt {
+    MotionConfig::parse(src).unwrap().resolve_interrupt(kind)
+}
+
+#[test]
+fn interrupt_builtin_continues_except_workspace() {
+    let config = MotionConfig::default();
+    for kind in ChangeKind::ALL {
+        let want = if kind == ChangeKind::Workspace {
+            Interrupt::Finish
+        } else {
+            Interrupt::Continue
+        };
+        assert_eq!(config.resolve_interrupt(kind), want, "{kind:?}");
+    }
+}
+
+#[test]
+fn interrupt_precedence_person_kind_over_person_all_over_builtin() {
+    use Interrupt::{Continue, Finish};
+    // (top-level, per-kind for the kind under test, builtin for it) -> result.
+    for kind in ChangeKind::ALL {
+        let name = kind.name();
+        for all in [None, Some(Continue), Some(Finish)] {
+            for own in [None, Some(Continue), Some(Finish)] {
+                let mut src = String::new();
+                if let Some(a) = all {
+                    src.push_str(&format!("interrupt = \"{}\"\n", a.name()));
+                }
+                if let Some(o) = own {
+                    src.push_str(&format!("[changes.{name}]\ninterrupt = \"{}\"\n", o.name()));
+                }
+                let want = own.or(all).unwrap_or(kind.builtin_interrupt());
+                assert_eq!(
+                    interrupt_of(&src, kind),
+                    want,
+                    "{name} all={all:?} own={own:?}"
+                );
+                // A setting for one kind never leaks to another.
+                for other in ChangeKind::ALL.into_iter().filter(|k| *k != kind) {
+                    let want = all.unwrap_or(other.builtin_interrupt());
+                    assert_eq!(interrupt_of(&src, other), want, "{other:?} next to {name}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn interrupt_errors_have_locations() {
+    let cases = [
+        ("bad-value", "interrupt = \"stop\"\n"),
+        ("wrong-type", "interrupt = true\n"),
+        ("bad-kind-value", "[changes.move]\ninterrupt = \"later\"\n"),
+        (
+            "unknown-kind",
+            "[changes.teleport]\ninterrupt = \"finish\"\n",
+        ),
+        ("unknown-key", "[changes.move]\nfinish = true\n"),
+        ("kind-wrong-type", "[changes.move]\ninterrupt = 3\n"),
+        ("changes-not-table", "changes = 1\n"),
+    ];
+    for (name, src) in cases {
+        let err = MotionConfig::parse(src).unwrap_err();
+        assert!(err.line > 0, "{name}: no location: {err}");
+        assert_eq!(err.file, "motion.toml");
+    }
+    let err = MotionConfig::parse("[changes.move]\ninterrupt = \"later\"\n").unwrap_err();
+    assert_eq!((err.line, err.column), (2, 13));
+    let err = MotionConfig::parse("[changes.teleport]\ninterrupt = \"finish\"\n").unwrap_err();
+    assert_eq!(err.line, 1);
+    assert!(err.to_string().contains("teleport") && err.to_string().contains("workspace"));
+}
+
+#[test]
+fn interrupt_hot_reloads() {
+    let fs = MemFs::default();
+    let clock = ManualClock::default();
+    let mut w = ConfigWatcher::with(fs.clone(), clock.clone(), Duration::from_millis(500));
+    w.watch_dir(Path::new("/cfg"));
+    fs.write(
+        "/cfg/motion.toml",
+        1,
+        "[changes.workspace]\ninterrupt = \"continue\"\n",
+    );
+    clock.advance(500);
+    let rule = |events: Vec<ConfigEvent>, kind| match events.as_slice() {
+        [ConfigEvent::Motion(m)] => m.resolve_interrupt(kind),
+        other => panic!("unexpected {other:?}"),
+    };
+    assert_eq!(rule(w.poll(), ChangeKind::Workspace), Interrupt::Continue);
+    fs.write("/cfg/motion.toml", 2, "interrupt = \"finish\"\n");
+    clock.advance(500);
+    // Move continues by default, so only a live config makes it finish.
+    assert_eq!(rule(w.poll(), ChangeKind::Move), Interrupt::Finish);
+    // Removing the file restores the built-in defaults: a watcher that kept
+    // the stale config would still answer Finish for Move.
+    fs.remove("/cfg/motion.toml");
+    clock.advance(500);
+    assert_eq!(rule(w.poll(), ChangeKind::Move), Interrupt::Continue);
 }

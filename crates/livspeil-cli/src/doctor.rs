@@ -15,9 +15,11 @@ use crate::usage;
 
 const HELP: &str = "livspeil doctor: read-only checks of this machine
 
-Checks the GPU, driver, connected monitors and modes. Variable-refresh data is
-reported only when the kernel exposes it in sysfs. Seat ownership is not
-claimed or inferred: only a real session start can verify it.
+Checks the GPU, driver, connected monitors and modes. Variable refresh is not
+probed: the kernel exposes no read-only file for it. A desktop counts as
+running only when its display socket accepts a connection (the same probe as
+wake). Seat ownership is not claimed or inferred: only a real session start
+can verify it.
 ";
 const MAX_ENTRIES: usize = 4096;
 
@@ -65,23 +67,12 @@ fn report(sys: &Path, dev: &Path, env: impl Fn(&str) -> Option<String>) -> Vec<S
         .iter()
         .map(|path| read_trimmed(&path.join("modes")).map_or(0, |modes| modes.lines().count()))
         .sum::<usize>();
-    let vrr = connected
-        .iter()
-        .map(|path| read_trimmed(&path.join("vrr_capable")))
-        .collect::<Vec<_>>();
-    let vrr_text = if vrr.is_empty() {
-        "no connected monitor capability reported".to_owned()
-    } else if vrr.iter().any(|value| value.as_deref() == Some("1")) {
-        "supported by at least one connected monitor".to_owned()
-    } else {
-        "not reported by connected monitors".to_owned()
-    };
     let driver_text = if drivers.is_empty() {
         "not reported".to_owned()
     } else {
         drivers.join(", ")
     };
-    let display = has_display(&env);
+    let display = crate::display::has_live_display(&env);
     let seat = if display {
         "not applicable: a desktop display is published; use try inside it"
     } else if cfg!(target_os = "linux") {
@@ -113,15 +104,9 @@ fn report(sys: &Path, dev: &Path, env: impl Fn(&str) -> Option<String>) -> Vec<S
             }
         ),
         format!("Modes: {mode_count} mode(s) reported by connected monitors"),
-        format!("Variable refresh: {vrr_text}"),
+        "Variable refresh: not probed (the kernel publishes no sysfs file for it; it is negotiated when a session starts)".to_owned(),
         format!("Seat access: {seat}"),
     ]
-}
-
-fn has_display(env: &impl Fn(&str) -> Option<String>) -> bool {
-    ["WAYLAND_DISPLAY", "DISPLAY"]
-        .into_iter()
-        .any(|key| env(key).is_some_and(|value| !value.trim().is_empty()))
 }
 
 fn card_nodes(dir: &Path) -> Vec<PathBuf> {
@@ -181,11 +166,35 @@ mod tests {
         symlink("/drivers/i915", sys.join("class/drm/card0/device/driver")).expect("driver");
         fs::write(sys.join("class/drm/card0-HDMI-A-1/status"), "connected\n").expect("status");
         fs::write(sys.join("class/drm/card0-HDMI-A-1/modes"), "1920x1080\n").expect("modes");
-        fs::write(sys.join("class/drm/card0-HDMI-A-1/vrr_capable"), "1\n").expect("vrr");
         let lines = report(&sys, &dev, |_| None);
         assert!(lines.iter().any(|line| line == "Driver: i915"));
         assert!(lines.iter().any(|line| line.contains("1 mode(s)")));
-        assert!(lines.iter().any(|line| line.contains("supported")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("Variable refresh: not probed"))
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stale_display_name_does_not_hide_the_seat_note() {
+        let dir =
+            std::env::temp_dir().join(format!("livspeil-doctor-stale-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("tempdir");
+        let runtime = dir.to_string_lossy().into_owned();
+        let lines = report(&dir, &dir, |key| match key {
+            "WAYLAND_DISPLAY" => Some("wayland-9".to_owned()),
+            "XDG_RUNTIME_DIR" => Some(runtime.clone()),
+            _ => None,
+        });
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("Seat access: not verified"))
+        );
         let _ = fs::remove_dir_all(dir);
     }
 }

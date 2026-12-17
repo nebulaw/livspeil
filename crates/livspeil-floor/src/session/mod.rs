@@ -94,6 +94,8 @@ mod input;
 mod probe;
 #[cfg(feature = "session")]
 mod seat;
+#[cfg(feature = "session")]
+mod seat_loss;
 
 use std::time::Duration;
 
@@ -535,6 +537,18 @@ pub enum Step {
     /// The driver refused to show client buffer `id`: tell Live, which
     /// draws it instead.
     Refused(u64),
+}
+
+impl Step {
+    /// A step that commits to the display (and so needs the DRM master),
+    /// as opposed to one that only tells Live about a frame.
+    #[must_use]
+    pub fn is_commit(&self) -> bool {
+        matches!(
+            self,
+            Step::Flip { .. } | Step::FlipClient { .. } | Step::State
+        )
+    }
 }
 
 /// What the screen shows, or is about to: one of its buffers, or a
@@ -1337,6 +1351,102 @@ mod tests {
                 damage: None,
             }])
         );
+    }
+
+    /// A63: the kernel takes the DRM master before libseat's pause
+    /// arrives, so the backend pauses the ledger on the permission error
+    /// and the seat's own pause follows. Both orders end in one state,
+    /// with every frame released once.
+    #[test]
+    fn a63_a_permission_error_then_the_seat_pause_releases_once() {
+        use Step::*;
+
+        let mut f = Flips::new(3);
+        f.present(0).expect("live");
+        f.flipped();
+        f.present(1).expect("live");
+        // The flip of 1 is in flight; 2 waits.
+        f.present(2).expect("live");
+        // The backend's reaction to EACCES on the flip: pause the ledger.
+        let mut lost = f.pause();
+        lost.sort_by_key(|s| if let Free(b) = s { *b } else { usize::MAX });
+        assert_eq!(lost, vec![Free(0), Free(1), Free(2)]);
+        // The failure callback of the lost flip, then the seat's pause.
+        assert!(f.failed(1, false).is_empty());
+        assert!(f.pause().is_empty(), "no double release");
+        assert!(!f.active());
+        // The way back: the first present sets the mode again.
+        f.resume();
+        assert_eq!(
+            f.present(0),
+            Ok(vec![Flip {
+                buffer: 0,
+                modeset: true,
+                damage: None
+            }])
+        );
+    }
+
+    #[test]
+    fn a63_only_display_commits_need_the_master() {
+        use Step::*;
+        assert!(State.is_commit());
+        assert!(
+            Flip {
+                buffer: 0,
+                modeset: false,
+                damage: None
+            }
+            .is_commit()
+        );
+        assert!(
+            FlipClient {
+                id: 1,
+                modeset: false
+            }
+            .is_commit()
+        );
+        for step in [Free(0), Shown(0), FreeClient(1), ShownClient(1), Refused(1)] {
+            assert!(!step.is_commit(), "{step:?}");
+        }
+    }
+
+    #[test]
+    fn a63_the_seat_pause_first_then_the_late_permission_error_changes_nothing() {
+        use Step::*;
+
+        let mut f = Flips::new(2);
+        f.present(0).expect("live");
+        assert_eq!(f.pause(), vec![Free(0)]);
+        assert!(f.failed(0, true).is_empty());
+        assert!(f.state_failed().is_empty());
+        assert!(!f.active());
+    }
+
+    #[test]
+    fn a63_rapid_switching_keeps_one_owner_per_frame() {
+        use Step::*;
+
+        let mut f = Flips::new(2);
+        for _ in 0..5 {
+            f.resume();
+            // Live presents; the flip is refused with EACCES because the
+            // seat is leaving again before the resume completed.
+            let Ok(steps) = f.present(0) else {
+                // Buffer 0 came back as Free below; Live holds it again.
+                unreachable!("live holds buffer 0 at the top of each round");
+            };
+            assert_eq!(
+                steps,
+                vec![Flip {
+                    buffer: 0,
+                    modeset: true,
+                    damage: None
+                }]
+            );
+            assert_eq!(f.pause(), vec![Free(0)]);
+            assert!(f.pause().is_empty());
+        }
     }
 
     #[test]

@@ -74,6 +74,7 @@ License: **MPL-2.0** (D33, "choose the loose option, relicense later if needed")
 - One evaluator (`livspeil-ui-theme`, `motion/eval.rs`) runs both, for `Animated` and for scrolling: value and velocity are pure functions of the time passed in.
 - Livspeil's built-in profiles (`snappy`, `fluid`, `calm`) are bounded timed curves. Springs remain available as an explicit custom-profile style; the settled theme/core boundary clamps those springs for ordinary key, button, menu and workspace changes, while pointer-release paths can retain their damping.
 - Retargeting preserves value and velocity, for curves too. A curve from rest follows its easing. One that continues a motion is a cubic Hermite from the current value and velocity to the target at rest: moving fast for the distance left, it shortens to `3 * distance / speed` (never below a quarter of its duration), which keeps it from overshooting toward the target and keeps the excursion short away from it; with no distance left it bumps out and back. A value's components share one duration, set by the one that travels most, so a retarget along a line stays on it; a slower component that is fast for its own distance may pass it and come back. A settling scroll never passes its target and never goes past the overscroll limit, in any style.
+- Interrupting (D106): `interrupt` is a property of each kind of change (open, close, send, move, resize, workspace, fade): `continue` starts the new motion from what is seen, at its speed; `finish` lands the running one at its end at once and starts the new one there. Built in: `continue`, except `finish` for workspace. `motion.toml` sets it with `interrupt` (all kinds) and `[changes.<kind>] interrupt`; a person's kind setting beats their all setting, which beats the built-ins (`MotionConfig::resolve_interrupt`). A grab by finger or pointer (`How::Grab`) always continues and keeps the running velocity. The tree applies it in `apply`; no caller does.
 - Every motion ends within 60 s; a number that is not finite ends it at its target.
 - Gestures hand their release velocity to the motion.
 - Layout animations (shared-element, FLIP-style) provided by the framework, not hand-coded per widget (not built yet).
@@ -83,6 +84,10 @@ License: **MPL-2.0** (D33, "choose the loose option, relicense later if needed")
 profile = "snappy"          # snappy | fluid | calm | off
 speed = 1.0                 # global multiplier; 0 = instant
 reduce_motion = false       # replaces movement with fades
+interrupt = "continue"      # continue | finish, for every kind of change
+
+[changes.workspace]
+interrupt = "finish"         # open close send move resize workspace fade
 
 # Built-in profiles resolve to bounded curves. Existing spring syntax remains
 # valid for an explicit custom style; for example:
