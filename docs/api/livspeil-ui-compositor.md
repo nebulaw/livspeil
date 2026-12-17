@@ -190,105 +190,51 @@ pub fn shared_content(
     mut content: Vec<PresentedContent>,
 ) -> Result<SharedContent, LedgerError>;
 
-/// A `Send + Sync` owner of output policy: planning and queries never wait, events from the output wait for the lock and are never lost.
+/// The single owner of one output's policy: what to do at each refresh, and which frame the output still owes an answer about.
+#[derive(Debug)]
 pub struct OutputController { /* private fields */ }
 impl OutputController {
     /// Create a controller with a validated presenter configuration.
     pub fn new(config: PresenterConfig) -> Result<Self, PresenterError>;
     /// Create a controller with Livspeil's standard presenter policy.
     pub fn standard() -> Self;
-    /// The active epoch, or an error if the controller cannot be inspected.
-    pub fn epoch(&self) -> Result<OutputEpoch, OutputError>;
     /// Change refresh policy without exposing presenter ownership.
-    pub fn set_refresh_mode(&self, mode: super::RefreshMode) -> Result<(), OutputError>;
-    /// Follow the active output's interval for no-op refresh rests.
-    pub fn set_refresh_interval(&self, interval: Duration) -> Result<(), OutputError>;
-    /// Plan one snapshot without waiting for another owner (`Busy` when the output holds the controller).
-    pub fn decide(&self, input: PresenterInput) -> Result<OutputPlan, OutputError>;
-    /// Acknowledge that the frame planned by `plan` was submitted on `target`.
+    pub fn set_refresh_mode(&mut self, mode: super::RefreshMode);
+    /// Follow the active output's interval for no-op refresh rests; one no screen has is not taken as it is, and counted.
+    pub fn set_refresh_interval(&mut self, interval: Duration);
+    /// Decide one snapshot.
+    pub fn decide(&mut self, input: PresenterInput) -> PresentDecision;
+    /// Acknowledge that the frame `decision` allowed was submitted on `target`.
     pub fn submitted(
-        &self,
-        plan: OutputPlan,
+        &mut self,
+        decision: PresentDecision,
         target: OutputTarget,
     ) -> Result<(), OutputError>;
     /// The output ended the flight of the frame on `target`.
-    pub fn settle(
-        &self,
-        target: OutputTarget,
-        how: Terminal,
-    ) -> Result<Settled, OutputError>;
+    pub fn settle(&mut self, target: OutputTarget, how: Terminal) -> Settled;
     /// The output boundary's counters.
-    pub fn stats(&self) -> Result<OutputStats, OutputError>;
-    /// No frame was submitted at `now`: rest until the next refresh.
-    pub fn kept(&self, now: Duration) -> Result<(), OutputError>;
-    /// Start a fresh output lifetime and invalidate all old work.
-    pub fn reset(&self) -> Result<OutputEpoch, OutputError>;
-    /// Stop accepting work and discard all pending or in-flight policy state.
-    pub fn shutdown(&self) -> Result<(), OutputError>;
+    pub const fn stats(&self) -> OutputStats;
+    /// A turn at `now` is over: rest until the next refresh if it put no frame in flight.
+    pub fn kept(&mut self, now: Duration);
+    /// Start afresh (a pause, a resume, a new screen): whatever was in flight is no longer awaited.
+    pub fn reset(&mut self);
     /// The current covering fact used to fill a later snapshot.
-    pub fn covering(&self) -> Result<Option<super::Covering>, OutputError>;
+    pub fn covering(&self) -> Option<super::Covering>;
     /// Whether a frame is waiting for the output boundary.
-    pub fn in_flight(&self) -> Result<bool, OutputError>;
+    pub const fn in_flight(&self) -> bool;
     /// The current variable-refresh request.
-    pub fn variable_refresh(&self) -> Result<bool, OutputError>;
-}
-// impl Debug
-
-/// A monotonically increasing output lifetime.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OutputEpoch(_);
-// (and private fields)
-impl OutputEpoch {
-    /// The first output epoch.
-    pub const fn initial() -> Self;
-    /// The stable numeric value used in traces and logs.
-    pub const fn get(self) -> u64;
+    pub const fn variable_refresh(&self) -> bool;
 }
 
-/// Why an output-boundary operation could not be applied.
+/// Why a submission could not be acknowledged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputError {
-    /// The controller has been shut down and cannot accept more work.
-    Closed,
-    /// An operation referred to an epoch that is no longer active.
-    StaleEpoch {
-        /// Active epoch.
-        current: OutputEpoch,
-        /// Epoch supplied by the caller.
-        received: OutputEpoch,
-    },
-    /// A plan was created before a newer plan became current.
-    StalePlan {
-        /// Current output epoch.
-        epoch: OutputEpoch,
-        /// Sequence supplied by the caller.
-        received: u64,
-    },
-    /// The requested acknowledgement is not legal for the plan's state.
-    InvalidEvent,
-    /// All output sequence values have been consumed.
-    SequenceExhausted,
-    /// All output epoch values have been consumed.
-    EpochExhausted,
-    /// The output mutex was contended; callers can retry without blocking.
-    Busy,
-    /// The output mutex was poisoned after a panic in its owner.
-    Poisoned,
-    /// The presenter's monotonic policy rejected the snapshot or event.
-    Presenter(PresenterError),
+    /// The decision submits no frame.
+    NoRoute,
+    /// A frame is in flight already.
+    InFlight,
 }
-// impl Display, Error, From
-
-/// An exact output plan returned for one immutable snapshot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OutputPlan {
-    /// Output lifetime in which this plan is valid.
-    pub epoch: OutputEpoch,
-    /// Monotonic request sequence within the epoch.
-    pub sequence: u64,
-    /// The deterministic action selected by the presenter.
-    pub decision: PresentDecision,
-}
+// impl Display, Error
 
 /// Bounded counters of the output boundary, for logs and the Debug mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -301,6 +247,8 @@ pub struct OutputStats {
     pub refused: u64,
     /// Frames the output released without showing.
     pub released: u64,
+    /// Times that went backwards and refresh intervals no screen has, which the presenter replaced.
+    pub clamped: u64,
 }
 
 /// What a terminal event did to the controller.
@@ -393,6 +341,8 @@ impl Presenter {
     pub const fn in_flight(&self) -> bool;
     /// How many times a frame in flight outlived its deadline and was given up.
     pub const fn watchdog_expirations(&self) -> u64;
+    /// How many times and refresh intervals outside what the policy takes were replaced by ones it does.
+    pub const fn clamped(&self) -> u64;
     /// The target of the frame waiting for the output boundary, if any.
     pub fn in_flight_target(&self) -> Option<OutputTarget>;
     /// The last known covering surface, for a decision without a new scene.
@@ -400,19 +350,13 @@ impl Presenter {
     /// Apply the user's refresh policy from `seat.toml`.
     pub fn set_refresh_mode(&mut self, mode: RefreshMode);
     /// Follow the active output's measured refresh interval for no-op rests.
-    pub fn set_refresh_interval(
-        &mut self,
-        interval: Duration,
-    ) -> Result<(), PresenterError>;
+    pub fn set_refresh_interval(&mut self, interval: Duration);
     /// Decide exactly one output action from the supplied refresh facts.
-    pub fn decide(
-        &mut self,
-        input: PresenterInput,
-    ) -> Result<PresentDecision, PresenterError>;
+    pub fn decide(&mut self, input: PresenterInput) -> PresentDecision;
     /// Record that a composed or direct frame was submitted to `target`.
     pub fn submitted(&mut self, target: OutputTarget);
-    /// Record that no visible frame was submitted at `now`.
-    pub fn kept(&mut self, now: Duration) -> Result<(), PresenterError>;
+    /// Record that no visible frame was submitted at `now`: rest until the next refresh.
+    pub fn kept(&mut self, now: Duration);
     /// Record that the output showed, refused or released `target`.
     pub fn settle(&mut self, target: OutputTarget) -> bool;
     /// Reset the output boundary and covering facts after a pause or new screen epoch.
@@ -440,13 +384,6 @@ pub struct PresenterConfig {
 /// A malformed presenter configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PresenterError {
-    /// A supplied time moved backwards.
-    TimeWentBackwards {
-        /// Previous accepted time.
-        previous: Duration,
-        /// Rejected time.
-        attempted: Duration,
-    },
     /// A duration was outside the bounded policy range.
     InvalidConfig(&'static str),
 }

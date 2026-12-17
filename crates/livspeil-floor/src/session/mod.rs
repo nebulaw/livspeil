@@ -104,7 +104,9 @@ use crate::DmabufLayout;
 #[cfg(feature = "session")]
 pub use backend::{MAX_SCANOUT_BUFFERS, OutputOptions, SessionError, SessionOutput, SessionSender};
 #[cfg(feature = "session")]
-pub use headless::{HeadlessOptions, HeadlessRecord, MAX_RECORDED_VBLANKS, Vblank};
+pub use headless::{
+    FlipTap, FlippedFrame, HeadlessOptions, HeadlessRecord, MAX_RECORDED_VBLANKS, Vblank,
+};
 pub use input::{
     Acceleration, InputSettings, KeyInput, KeyOutcome, Keyboard, KeymapError, KeymapNames,
     PointerInput, PointerSettings, ScrollSource, absolute, axis, motion, vt_key,

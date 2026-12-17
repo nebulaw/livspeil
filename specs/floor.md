@@ -492,10 +492,18 @@ one (acked it and committed), or after 100 ms. Focus and state changes go
 at once.
 
 Scale: Live sends its scale with the output. Apps are told it as
-`wl_surface.preferred_buffer_scale` (rounded up) and as
-`wp_fractional_scale_v1`, with `wp_viewporter` served. A picture's
+`wp_fractional_scale_v1`, with `wp_viewporter` served, and rounded up as
+their output's scale. `wl_surface.preferred_buffer_scale` is not sent: it
+needs `wl_compositor` version 6 and the Floor offers 5 (A67). A picture's
 logical size comes from its buffer scale and viewport, so an app drawing at
 Live's scale is shown one pixel for one.
+
+A surface is told it is on the output (`wl_surface.enter`) with its first
+content and told it left (`leave`) when it has none or its role is
+destroyed: it is on no output until there is something to show there (A44).
+An app with `wp_fractional_scale_v1` has its scale before it draws; one that
+takes its scale from the output it entered learns it with its first picture
+(A67).
 
 ### Measured before this
 
@@ -524,7 +532,7 @@ Source read at tag `v0.57.2` (the version installed here).
 | Byte order | GL formats take B, G, R, A as it is; XRGB marked opaque | `Bgra8Unorm`; XRGB through an opaque pipeline |
 | Frame callbacks | Sent after a monitor's frame, to visible windows (`render/Renderer.cpp:2799`) | Sent when a frame showed the window; hidden windows get none |
 | GPU apps | DMA-BUF imported with no copy (`protocols/LinuxDMABUF.cpp`), explicit sync (`protocols/DRMSyncobj.cpp`) | DMA-BUF imported with no copy into the UI's Vulkan device (D91), a cut window copied on the GPU; session scanout targets and sampled client buffers use explicit foreign-family acquire/release barriers, with transfer and fragment-read paths kept at a stable shader-read layout between frames |
-| Scale | `wp_fractional_scale_v1` (`protocols/FractionalScale.cpp:80`), `preferred_buffer_scale` rounded up (`desktop/view/WLSurface.cpp:218`), viewporter | The same |
+| Scale | `wp_fractional_scale_v1` (`protocols/FractionalScale.cpp:80`), `preferred_buffer_scale` rounded up (`desktop/view/WLSurface.cpp:218`), viewporter | The same, without `preferred_buffer_scale` (A67) |
 | Closing windows | Animated from a snapshot of the last frame | Wayland windows animate out empty |
 | Screen | Output damage tracking, direct scanout, VRR, tearing control | Not relevant nested; they belong to `--session` |
 
@@ -1096,15 +1104,29 @@ compositor's frame callback is the refresh.
 **Hostile and failure cases.** A client that commits callbacks in a loop
 gets one answer per refresh. Hidden clients are throttled. While the seat
 is paused there are no refreshes and no answers, as now. A refused or
-failed flip composes at the next refresh. The `OutputController` provides
-the owner boundary for presenter state: planning and queries never wait
-(`try_lock`, `Busy`), events from the output (submission, answers, reset,
-shutdown) wait for the lock and are never lost, epochs and strictly
-increasing plan sequences reject late and duplicate plans, a frame in flight
-is identified by its output target and has a deadline
-(`in_flight_timeout`) after which the presenter gives it up (counted), and
-the host submits under the plan its route came from. The one-slot snapshot
-mailbox was deleted; Stage 3 adds it with the output worker.
+failed flip composes at the next refresh. The `OutputController` is a
+plain value with one owner, the host today and the output thread in stage 3
+(it is `Send`): no lock, so no call waits or fails for another owner. A
+decision cannot fail: a time before the last one counts as the last one,
+a refresh interval under 0.5 ms as 0.5 ms, and one over 1 s leaves the
+interval as it was; each is counted. A frame in flight is
+identified by its output target and has a deadline (`in_flight_timeout`)
+after which the presenter gives it up (counted). A decision is made and submitted
+in one turn, and a scanout the screen does not take is composed in the same
+turn under that same decision. A pause, a resume and a new screen end the
+flight and its books together (`State::restart_output`). An answer from
+before a pause is read before the pause, and one of an old screen is filtered
+by the screen's serial, so neither ends a newer flight. One case is open: a
+frame the host sent before it read of a pause and the resume after it is
+flipped by the Floor, and that answer ends the next flight on the same target
+(`state/tests/stale_answers.rs`). The seat epoch will close it (board A64,
+slice 3b, not built): the Floor will send it in `Resumed`, the host will put it
+in `Present` and `Scanout`, and the Floor will drop a frame of an older one.
+The session ends only on a `SessionEnd`: there is no usable GPU, it could not
+start, or its GPU (D107), its screen or the Floor failed; never on this
+bookkeeping (D97).
+The one-slot snapshot mailbox was deleted; Stage 3 adds it with the output
+worker.
 Composition, pointer and GPU resources remain on the host thread until
 their `Rc<RefCell>` ownership is replaced; this slice does not claim the
 future output-thread move.
@@ -1124,9 +1146,8 @@ UI path, so a retained scene cannot cross a viewport or policy change. The
 headless tests cover unchanged app frame count, changed-picture damage and
 normal-frame fallback under concurrent UI invalidation. The path remains in
 the current host thread. The host's presenter calls now cross the
-`OutputController` boundary, whose epoch reset, exact acknowledgement,
-contention, watchdog and shutdown behavior are covered by deterministic
-tests. This is not the future Core/Shell output-thread split, and
+`OutputController` boundary, whose reset, exact acknowledgement,
+clamping and watchdog behavior are covered by deterministic tests. This is not the future Core/Shell output-thread split, and
 physical/real-client acceptance is still open.
 
 `ToFloor::Presented` is the refresh: every
