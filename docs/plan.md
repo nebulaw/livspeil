@@ -461,23 +461,24 @@ split by owner, typed errors): refactor before feature; (6) Desk to scene
 changes, then windows and workspaces on the scene (S4, S5, S6), which
 retires Live's spring adapter. Waves 1 to 3 are merged (December 17).
 
-Now, in this order (2026-12-17):
-1. The seat checks of F2 (board, "Seat checks waiting"): the presenter
-   replaced the whole frame path.
-2. The two seat failures of December 17, A61 (merged) and A63 (a console
-   switch ended the session), then the cold review's blockers, before what
-   builds on them: A52 (the scene's
-   velocity bugs) before the scene is wired into Live; A54 to A56 (the
-   output boundary, ledger and trace, presentation feedback) before the
-   output thread moves or `wp_presentation` is advertised; A57 (splitting
-   the session host) with F7.5.
-3. A64 (the host's ownership), then the rest of A58: Desk, windows and
-   workspaces on the scene (S4, S5, S6), which also retire Live's spring
-   adapter. `interrupt` (S3, D106) is built in the theme and the scene.
-4. Then the output thread (stage 3: F2.6, F5.1), transactions (stage 4:
-   F6.3) and the core and shell as processes (stage 5: F7.5).
-In parallel, only where they do not need the scene: A47, A46, A66 and
-V05.
+Stability of the compositor and the window manager comes before anything
+new (owner, 2026-12-18). The Debug mode's speed (A66) is on the shelf.
+
+Now, in this order (2026-12-18):
+1. The wheel (A47) and the X11 windows that never left the Floor (A46),
+   then Eden 0.1.3.
+2. A64 to its end: the seat epoch (a console switch cannot end a newer
+   frame), one record of a frame's flight, frames that failed to show are
+   shown again, the host's state split by owner.
+3. The audit's rows still "In progress" (R02 to R11, S01 to S07, T01 to T07,
+   V02, V05): each is closed with its test, or gets a failing test and a fix.
+   P0 first.
+4. The rest of A58: Desk, windows and workspaces on the scene (S4, S5, S6),
+   which also retire Live's spring adapter. `interrupt` (S3, D106) is built
+   in the theme and the scene.
+5. Then the output thread (stage 3: F2.6, F5.1), transactions (stage 4:
+   F6.3) and the core and shell as processes (stage 5: F7.5), so that a
+   crash of the shell does not take the apps.
 
 After: app identity (F1.6, D102), then portals and appearance (F1.4).
 
