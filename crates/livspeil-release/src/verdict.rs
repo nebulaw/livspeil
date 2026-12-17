@@ -165,6 +165,13 @@ impl Store {
             .is_ok_and(|date| date_seconds(date.trim()).is_some())
     }
 
+    /// Whether `release` is known to have worked: it is approved, or a
+    /// session started from it.
+    #[must_use]
+    pub fn was_used(&self, release: &Release) -> bool {
+        self.standing(release) == Standing::Approved || self.has_started(release)
+    }
+
     /// Record that a session started from `release` at `date`; the first one
     /// is kept. It takes no lock, so it never waits for a release being
     /// installed: the file is replaced whole, and any start will do.

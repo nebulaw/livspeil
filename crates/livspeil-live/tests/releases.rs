@@ -165,7 +165,7 @@ fn r04_a_release_rejected_while_its_offer_shows_is_not_made_current() {
     fx.h.run_until_idle(1000);
     // `livspeil release reject`, run in a terminal meanwhile.
     Store::new(root.path())
-        .reject(NEW, "feh flickers".parse().unwrap(), None, NOW)
+        .reject(NEW, "feh flickers".parse().unwrap(), &[], NOW)
         .unwrap();
     click(&mut fx, "toast-action:1");
     assert!(current(root.path()).ends_with(OLD), "still the old one");
@@ -183,7 +183,7 @@ fn r05_a_rejected_release_is_not_offered() {
     let (root, monitor) = store();
     let (_, restart) = restart_counter();
     Store::new(root.path())
-        .reject(NEW, "feh flickers".parse().unwrap(), None, NOW)
+        .reject(NEW, "feh flickers".parse().unwrap(), &[], NOW)
         .unwrap();
     releases::check(&mut fx.h.app, fx.m.toasts, &monitor, false, &restart);
     fx.h.run_until_idle(1000);

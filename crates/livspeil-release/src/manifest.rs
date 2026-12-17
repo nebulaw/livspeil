@@ -181,6 +181,18 @@ pub fn is_valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// Whether `word` looks like someone naming a release, installed or not: an
+/// id, also cut short or mistyped, a commit or a version. Nobody means such a
+/// word as a sentence.
+#[must_use]
+pub fn looks_like_release(word: &str) -> bool {
+    let word = word.trim();
+    let digits = word.bytes().filter(u8::is_ascii_digit).count();
+    let commit = word.len() >= 7 && digits > 0 && is_commit(word);
+    let version = word.strip_prefix('v').unwrap_or(word);
+    (is_valid_id(word) && digits >= 8) || commit || version.parse::<Version>().is_ok()
+}
+
 /// The id of a release built at `date` (local time, as manifests keep it)
 /// from `commit` (its short form is taken, 7 characters):
 /// `20261205-2140-6472ce2`, with `-dirty` after it for a tree with

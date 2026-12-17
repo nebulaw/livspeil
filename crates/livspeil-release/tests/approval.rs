@@ -60,7 +60,7 @@ impl Seat {
         let reason: Reason = reason.parse().unwrap();
         self.home
             .store
-            .reject(release.id(), reason, Some(&checkout), NOW)
+            .reject(release.id(), reason, &[checkout], NOW)
     }
 
     fn standing(&self, release: &Release) -> Standing {
@@ -131,6 +131,26 @@ fn r61_an_approval_cut_short_after_its_tag_is_finished() {
     let approval = seat.approve(&seat.new).unwrap();
     assert!(!approval.made_tag && approval.recorded);
     assert_eq!(seat.standing(&seat.new), Standing::Approved);
+}
+
+/// An approval that made its tag and stopped, next to another candidate
+/// whose verdict does not read: that one says nothing about this tag.
+#[test]
+fn r61b_a_tag_cut_short_holds_whatever_another_verdict_says() {
+    let seat = Seat::new();
+    let commit = &seat.new.manifest.commit;
+    seat.repo
+        .git(&["tag", "-a", "v0.1.2", "-m", "Eden 0.1.2", commit]);
+    let manifest = seat.home.candidate("10:00", &eden("0.1.2"), commit);
+    let other = seat.home.install(manifest).unwrap().release;
+    seat.home.write_verdict(&other, "half a ver");
+    let error = seat.reject(&seat.new, "feh").unwrap_err();
+    assert!(
+        matches!(error, ReleaseError::TaggedCandidate { .. }),
+        "{error}"
+    );
+    assert!(error.to_string().contains("release approve"), "{error}");
+    assert_eq!(seat.standing(&seat.new), Standing::Candidate);
 }
 
 #[test]
@@ -275,7 +295,7 @@ fn r66_with_nothing_before_it_a_rejected_release_stays_current() {
     let reason: Reason = "feh".parse().unwrap();
     let rejection = home
         .store
-        .reject(only.id(), reason.clone(), None, NOW)
+        .reject(only.id(), reason.clone(), &[], NOW)
         .unwrap();
     assert_eq!(rejection.after, AfterRejection::NothingBefore);
     assert!(matches!(home.store.standing(&only), Standing::Rejected(_)));
@@ -283,7 +303,7 @@ fn r66_with_nothing_before_it_a_rejected_release_stays_current() {
     // The same with only rejected ones before it.
     let second = home.build("10:00", "0.1.2");
     home.store.update().unwrap();
-    let rejection = home.store.reject(second.id(), reason, None, NOW).unwrap();
+    let rejection = home.store.reject(second.id(), reason, &[], NOW).unwrap();
     assert_eq!(rejection.after, AfterRejection::NothingBefore);
     assert_eq!(home.store.current().as_deref(), Some(second.id()));
 }
@@ -377,6 +397,6 @@ fn r69c_ids_that_are_paths_or_options_name_no_release() {
         );
         assert!(!error.to_string().chars().any(char::is_control));
         let reason = "feh".parse().unwrap();
-        assert!(seat.home.store.reject(id, reason, None, NOW).is_err());
+        assert!(seat.home.store.reject(id, reason, &[], NOW).is_err());
     }
 }

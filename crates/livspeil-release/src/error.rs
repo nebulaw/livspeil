@@ -75,6 +75,14 @@ pub enum ReleaseError {
         /// Why it is left alone, and what to do.
         why: String,
     },
+    /// No id was given, and the session that runs is not of the current
+    /// release (each by title and id), so either may be meant.
+    WhichRelease {
+        /// What runs.
+        running: String,
+        /// What is current.
+        current: String,
+    },
     /// The release (its title) is approved, so it cannot be rejected.
     Approved(String),
     /// The candidate's tag is there and its approval is not recorded.
@@ -96,6 +104,12 @@ pub enum ReleaseError {
     /// commands need.
     Source(SourceError),
 }
+
+/// How to undo a bump that was not committed.
+const UNDO_BUMP: &str = "git restore --staged --worktree Cargo.toml Cargo.lock";
+
+/// The most files an error names.
+const MAX_FILES_SHOWN: usize = 8;
 
 /// What went wrong with the source repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +139,26 @@ pub enum SourceError {
     },
     /// The checkout has changes that are not committed.
     DirtyTree(PathBuf),
+    /// Only `Cargo.toml` or `Cargo.lock` is changed and not committed, as a
+    /// bump cut short leaves them.
+    VersionFilesChanged(PathBuf),
+    /// The commit of a bump failed, and then its files could not be put back.
+    NotPutBack {
+        /// The checkout.
+        root: PathBuf,
+        /// Why the commit failed.
+        cause: String,
+        /// Why the files were not put back.
+        failure: String,
+    },
+    /// A bump's commit does not hold exactly the version's files (a Git hook
+    /// changed it). It was made, and is left as it is.
+    OtherFilesCommitted {
+        /// The commit.
+        commit: String,
+        /// The files in it.
+        files: Vec<String>,
+    },
     /// The checkout is on no branch, so a commit would be lost.
     Detached(PathBuf),
     /// Another bump is running in the checkout.
@@ -193,6 +227,35 @@ impl fmt::Display for SourceError {
                 "{} has changes that are not committed; commit them first",
                 shown_path(path)
             ),
+            SourceError::VersionFilesChanged(path) => write!(
+                f,
+                "{} has changes to Cargo.toml or Cargo.lock that are not committed. If they are \
+                 yours, commit them first; if a bump was interrupted, undo it there with \
+                 `{UNDO_BUMP}`",
+                shown_path(path)
+            ),
+            SourceError::NotPutBack {
+                root,
+                cause,
+                failure,
+            } => write!(
+                f,
+                "{cause}\nThe version files were then not put back ({failure}); undo them in {} \
+                 with `{UNDO_BUMP}`",
+                shown_path(root)
+            ),
+            SourceError::OtherFilesCommitted { commit, files } => {
+                let shown = files.iter().take(MAX_FILES_SHOWN).cloned();
+                let more = files.len().saturating_sub(MAX_FILES_SHOWN);
+                let more = (more > 0).then(|| format!("{more} more"));
+                let files: Vec<String> = shown.chain(more).collect();
+                write!(
+                    f,
+                    "the version was raised in the commit {commit}, but a Git hook changed what it \
+                     holds: {}, not only Cargo.toml and Cargo.lock. Look at it before building",
+                    files.join(", ")
+                )
+            }
             SourceError::Detached(path) => write!(
                 f,
                 "{} is on no branch; check one out first (git switch main)",
@@ -269,6 +332,11 @@ impl fmt::Display for ReleaseError {
             ),
             ReleaseError::MissingBinary(p) => write!(f, "{}: no such program", shown_path(p)),
             ReleaseError::MissingFonts(p) => write!(f, "{}: no such font folder", shown_path(p)),
+            ReleaseError::WhichRelease { running, current } => write!(
+                f,
+                "which release? The session running now is {running}, and the current release, \
+                 which starts next, is {current}. Say which one by its id"
+            ),
             ReleaseError::Approved(title) => write!(
                 f,
                 "{title} is approved; fix it in the next version (livspeil release bump patch)"

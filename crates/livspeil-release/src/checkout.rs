@@ -15,6 +15,9 @@ use crate::{Manifest, Product, ReleaseError, SourceError};
 /// The largest `Cargo.toml` or `Cargo.lock` read.
 pub(crate) const MAX_CARGO_FILE: u64 = 8 * 1024 * 1024;
 
+/// The files that hold the version, which a bump changes and commits.
+pub(crate) const VERSION_FILES: [&str; 2] = ["Cargo.toml", "Cargo.lock"];
+
 /// What a checkout of this repository says it is in its `Cargo.toml`.
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
@@ -65,19 +68,10 @@ impl Checkout {
         cwd: &Path,
         release: Option<&Manifest>,
     ) -> Result<Checkout, ReleaseError> {
-        let recorded = release.and_then(|manifest| manifest.source.as_deref());
         let mut looked = Vec::new();
-        for dir in [Some(cwd), recorded].into_iter().flatten() {
-            let found = Checkout::enclosing(git.clone(), dir).and_then(|checkout| {
-                let holds = match release {
-                    Some(manifest) => checkout.commit(&manifest.commit)?.is_some(),
-                    None => true,
-                };
-                Ok((checkout, holds))
-            });
-            match found {
-                Ok((checkout, true)) => return Ok(checkout),
-                Ok((_, false)) => looked.push((dir.to_owned(), "without that commit".to_owned())),
+        for dir in places(cwd, release) {
+            match Checkout::holding_in(git, dir, release) {
+                Ok(checkout) => return Ok(checkout),
                 Err(error @ ReleaseError::Source(SourceError::GitMissing)) => return Err(error),
                 Err(ReleaseError::Source(SourceError::NotLivspeil { why, .. })) => {
                     looked.push((dir.to_owned(), why));
@@ -90,6 +84,35 @@ impl Checkout {
             looked,
         }
         .into())
+    }
+
+    /// Every checkout within reach that holds `release`'s commit: the one
+    /// `cwd` is in and the one it was built from. Two clones have different
+    /// tags, so a question about a tag goes to both.
+    #[must_use]
+    pub fn holding(git: &Git, cwd: &Path, release: &Manifest) -> Vec<Checkout> {
+        places(cwd, Some(release))
+            .filter_map(|dir| Checkout::holding_in(git, dir, Some(release)).ok())
+            .collect()
+    }
+
+    /// The checkout `dir` is in, if it holds `release`'s commit.
+    fn holding_in(
+        git: &Git,
+        dir: &Path,
+        release: Option<&Manifest>,
+    ) -> Result<Checkout, ReleaseError> {
+        let checkout = Checkout::enclosing(git.clone(), dir)?;
+        if let Some(manifest) = release
+            && checkout.commit(&manifest.commit)?.is_none()
+        {
+            return Err(SourceError::NotLivspeil {
+                path: dir.to_owned(),
+                why: "without that commit".to_owned(),
+            }
+            .into());
+        }
+        Ok(checkout)
     }
 
     /// The checkout's folder.
@@ -151,13 +174,28 @@ impl Checkout {
         })
     }
 
-    /// Refuse a checkout with anything not committed.
+    /// Refuse a checkout with anything not committed. A bump cut short
+    /// leaves the version's files changed and nothing else, and committing
+    /// them is not the way out of that, so it is told apart.
     pub(crate) fn require_clean(&self) -> Result<(), ReleaseError> {
         let changes = self.git(&["status", "--porcelain", "--untracked-files=normal"])?;
         if changes.is_empty() {
-            Ok(())
-        } else {
-            Err(SourceError::DirtyTree(self.root.clone()).into())
+            return Ok(());
         }
+        // `XY path`: two letters of state, a space, the path.
+        let mut paths = changes.lines().map(|line| line.get(3..).unwrap_or(line));
+        let root = self.root.clone();
+        Err(if paths.all(|path| VERSION_FILES.contains(&path)) {
+            SourceError::VersionFilesChanged(root)
+        } else {
+            SourceError::DirtyTree(root)
+        }
+        .into())
     }
+}
+
+/// Where a checkout may be: around `cwd`, and where `release` was built.
+fn places<'a>(cwd: &'a Path, release: Option<&'a Manifest>) -> impl Iterator<Item = &'a Path> {
+    let recorded = release.and_then(|manifest| manifest.source.as_deref());
+    [Some(cwd), recorded].into_iter().flatten()
 }

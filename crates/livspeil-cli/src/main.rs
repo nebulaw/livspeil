@@ -106,8 +106,9 @@ COMMANDS:
                             release ID) with its changes
     update                  Make the newest release that was not rejected
                             current; Live starts it at its next start
-    rollback                Make the release before the current one
-                            current; the one left is not offered again
+    rollback                Go back to the nearest earlier release that a
+                            session has started from (else the one before);
+                            the ones left are not offered again
 
 DEVELOPER COMMANDS (in Livspeil's source repository):
     release bump patch|minor|major [--name NAME]
