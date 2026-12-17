@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use livspeil_floor::session::{DamageRect, Frame};
-use livspeil_ui_compositor::{DropReason, OutputPlan};
+use livspeil_ui_compositor::OutputPlan;
 use livspeil_ui_core::Damage;
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource};
 use livspeil_ui_layout::Size;
@@ -16,11 +16,8 @@ use super::Host;
 use crate::session::SessionScreen;
 
 impl<R: SceneRenderer> Host<R> {
-    /// Draw what the free buffer missed since it was last drawn (frame
-    /// `now`) into it, and queue the windows it shows for presentation
-    /// feedback.
-    /// Compose the damaged part of the frame into a free buffer and submit
-    /// it; true when a frame was submitted.
+    /// Compose what the free buffer missed since it was last drawn (frame
+    /// `now`) into it and submit it; true when a frame was submitted.
     pub(super) fn draw_damage(
         &mut self,
         scene: &livspeil_ui_core::Scene,
@@ -56,55 +53,53 @@ impl<R: SceneRenderer> Host<R> {
             return Ok(false);
         }
         let visible = self.pictures.visible(scene, None);
-        let trace_id = self.st.begin_presentation(&visible, trace_at)?;
+        let submitted = self.submit_frame(
+            &visible,
+            trace_at,
+            "composed output submission",
+            plan,
+            |host| host.render_damage(scene, &damage, now),
+        )?;
+        // "Present" and buffer releases go out from completion callbacks.
+        // The dedicated poller waits for them without blocking input.
+        if submitted && let Some(poller) = &self.gpu_poller {
+            poller.submitted();
+        }
+        Ok(submitted)
+    }
+
+    /// Render `damage` of `scene` into a free screen buffer, which then
+    /// holds frame `now`. `None` when the screen or its GPU is gone or no
+    /// buffer is free.
+    fn render_damage(
+        &mut self,
+        scene: &livspeil_ui_core::Scene,
+        damage: &Damage,
+        now: u64,
+    ) -> Result<Option<Frame>, String> {
         let (Some(gpu), Some(screen)) = (self.st.gpu.as_ref(), self.st.screen.as_mut()) else {
-            self.st
-                .drop_presentation(trace_id, DropReason::NoBuffer, self.start.elapsed())?;
-            return Ok(false);
+            return Ok(None);
         };
-        let output_damage = physical_damage(&damage, self.st.scale, screen.size());
+        let output_damage = physical_damage(damage, self.st.scale, screen.size());
         let (pictures, app, renderer) = (&mut self.pictures, &mut self.app, &mut self.renderer);
         pictures.begin_frame();
         let drawn_result =
             screen.render_damaged(&gpu.context.queue, self.st.scale, output_damage, |target| {
                 let mut source = |request| pictures.picture(app, request);
                 renderer
-                    .render_damaged(&gpu.context, target, scene, &mut source, &damage)
+                    .render_damaged(&gpu.context, target, scene, &mut source, damage)
                     .map_err(|e| e.to_string())
             });
         pictures.end_frame();
         let buffer = match drawn_result {
             Ok(Some(buffer)) => buffer,
-            Ok(None) => {
-                self.st
-                    .drop_presentation(trace_id, DropReason::NoBuffer, self.start.elapsed())?;
-                return Ok(false);
-            }
-            Err(error) => {
-                self.st.drop_presentation(
-                    trace_id,
-                    DropReason::RenderFailure,
-                    self.start.elapsed(),
-                )?;
-                return Err(format!("session frame failed: {error}"));
-            }
+            Ok(None) => return Ok(None),
+            Err(error) => return Err(format!("session frame failed: {error}")),
         };
         if let Some(slot) = self.st.drawn_at.get_mut(buffer) {
             *slot = Some(now);
         }
-        self.st.frame_submitted(
-            "composed output submission",
-            Frame::Buffer(buffer),
-            trace_id,
-            plan,
-            self.start.elapsed(),
-        )?;
-        // "Present" and buffer releases go out from completion callbacks.
-        // The dedicated poller waits for them without blocking input.
-        if let Some(poller) = &self.gpu_poller {
-            poller.submitted();
-        }
-        Ok(true)
+        Ok(Some(Frame::Buffer(buffer)))
     }
 }
 
