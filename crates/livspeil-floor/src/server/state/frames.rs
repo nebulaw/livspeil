@@ -103,41 +103,6 @@ impl ServerState {
         self.refreshed_since_tick.clear();
     }
 
-    /// Take back a returned frame's root picture (a buffer kept meanwhile
-    /// is read and sent). A picture of an older lending (the window was
-    /// unmapped since) is dropped.
-    pub(super) fn take_back_root_picture(&mut self, window: WindowId, picture: Option<Picture>) {
-        let Some(index) = self.windows.iter().position(|w| w.id == window) else {
-            return;
-        };
-        let root_part = self.windows[index]
-            .surface
-            .as_ref()
-            .and_then(|surface| self.surface_parts.get(&surface.id()).copied());
-        let mut held = None;
-        if let Some(mut picture) = picture {
-            if let Some(part) =
-                root_part.filter(|_| self.windows[index].content.lent == Some(picture.lend))
-            {
-                self.accept_lent_picture(picture.lend, window, part);
-                picture.changed = Area::EMPTY;
-                let content = &mut self.windows[index].content;
-                content.lent = None;
-                content.picture = Some(picture);
-                content.dirty = false;
-                held = content.held.take();
-            } else if let Some(part) = root_part {
-                self.release_lent_picture(picture.lend, window, part);
-            } else {
-                self.release_lent_picture_for_window(picture.lend, window);
-            }
-        }
-        if let Some((buffer, damage)) = held {
-            self.show(index, &buffer, damage);
-            buffer.release();
-        }
-    }
-
     /// Emit tree snapshots after client dispatch has released Smithay's
     /// surface-tree locks. The commit callback only records content and
     /// schedules this work; it must not traverse the tree itself.
@@ -287,7 +252,7 @@ impl ServerState {
         let root_content = if root_keep {
             SurfaceContent::Keep
         } else {
-            match self.lend_part_content(index, PartOf::Root, root_id, &root) {
+            match self.lend_part_content(index, PartOf::Root, &root) {
                 Lent::Content(content) => content,
                 Lent::Unsendable { presented } => {
                     // Live keeps its previous root, if any, until the next
@@ -373,7 +338,7 @@ impl ServerState {
         let content = if keep {
             SurfaceContent::Keep
         } else {
-            match self.lend_part_content(index, PartOf::Child(part), part, surface) {
+            match self.lend_part_content(index, PartOf::Child(part), surface) {
                 Lent::Content(content) => content,
                 // What Live already shows of the part stays.
                 Lent::Unsendable { presented: true } => SurfaceContent::Keep,
@@ -389,7 +354,7 @@ impl ServerState {
     }
 
     /// The content record of part `of` of window `index`.
-    fn part_state_mut(&mut self, index: usize, of: PartOf) -> Option<&mut PartState> {
+    pub(super) fn part_state_mut(&mut self, index: usize, of: PartOf) -> Option<&mut PartState> {
         let window = &mut self.windows[index];
         match of {
             PartOf::Root => Some(&mut window.content),
@@ -397,19 +362,12 @@ impl ServerState {
         }
     }
 
-    /// Lend part `id`'s new content to Live, the same way for a root and a
-    /// child: its GPU commit (held until Live releases it) or its picture.
-    /// A part has one or the other: a commit of either kind frees the
-    /// other.
-    fn lend_part_content(
-        &mut self,
-        index: usize,
-        of: PartOf,
-        id: SurfacePartId,
-        surface: &WlSurface,
-    ) -> Lent {
+    /// Lend the new content of `surface`, part `of`, to Live, the same way for
+    /// a root and a child: its GPU commit (held until Live releases it) or its
+    /// picture. A part has one or the other: a commit of either kind frees
+    /// the other.
+    fn lend_part_content(&mut self, index: usize, of: PartOf, surface: &WlSurface) -> Lent {
         let window = self.windows[index].id;
-        let client = self.windows[index].client;
         let Some(gpu) = self
             .part_state_mut(index, of)
             .map(|state| state.gpu.clone())
@@ -437,20 +395,18 @@ impl ServerState {
             self.hold(number, commit, window, release);
             return Lent::Content(SurfaceContent::Buffer(described));
         }
-        let Some(mut picture) = self
+        let Some(stored) = self
             .part_state_mut(index, of)
             .and_then(|state| state.picture.take())
         else {
             return Lent::Empty;
         };
-        self.next_lend = self.next_lend.saturating_add(1).max(1);
-        picture.lend = self.next_lend;
+        let picture = self.lendings.lend(window, surface.id(), stored);
         if let Some(state) = self.part_state_mut(index, of) {
             state.lent = Some(picture.lend);
             state.dirty = false;
             state.presented = true;
         }
-        self.remember_lent_picture(picture.lend, client, window, id, picture.pixels.len());
         Lent::Content(SurfaceContent::Picture(picture))
     }
 
@@ -563,53 +519,27 @@ impl ServerState {
         })
     }
 
-    /// Return a complete surface-tree frame. Each picture is accepted only
-    /// by the part whose lending number produced it; DMA-BUF ownership goes
-    /// through the existing commit-number release ledger. Validation is
-    /// advisory here: even a malformed frame must still return any content
-    /// it carries, or a client-side bug could strand server-owned buffers.
+    /// Return a complete surface-tree frame. Each picture is settled by the
+    /// number it was lent under, not by what the frame says of its part;
+    /// DMA-BUF ownership goes through the existing commit-number release
+    /// ledger. Validation is advisory here: even a malformed frame must still
+    /// return any content it carries, or a client-side bug could strand
+    /// server-owned buffers.
     pub(super) fn frame_done_surface(&mut self, window: WindowId, frame: SurfaceFrame) {
         // A returned frame gives content back; it answers no callback and
         // signals no barrier: the refresh does ([`ServerState::refreshed`]).
         if frame.validate().is_err() {
             tracing::warn!(window = ?window, "floor: ignoring invalid returned surface frame");
         }
-        let Some(index) = self.windows.iter().position(|w| w.id == window) else {
-            for part in frame.parts {
-                match part.content {
-                    SurfaceContent::Picture(picture) => {
-                        self.release_lent_picture_for_window(picture.lend, window);
-                    }
-                    SurfaceContent::Buffer(buffer) => {
-                        self.release_gpu_for(buffer.id, buffer.commit, Some(window));
-                    }
-                    SurfaceContent::Keep => {}
-                }
-            }
-            return;
-        };
-        let root = self.windows[index]
-            .surface
-            .as_ref()
-            .and_then(|surface| self.surface_parts.get(&surface.id()).copied());
-        let mut root_picture = None;
         for part in frame.parts {
             match part.content {
-                SurfaceContent::Picture(picture) => {
-                    let owner = self.lent_picture_part(index, picture.lend);
-                    if owner == root && root_picture.is_none() {
-                        root_picture = Some(picture);
-                    } else if let Some(owner) = owner {
-                        self.return_child_picture(index, owner, picture);
-                    }
-                }
+                SurfaceContent::Picture(picture) => self.picture_returned(window, picture),
                 SurfaceContent::Buffer(buffer) => {
                     self.release_gpu_for(buffer.id, buffer.commit, Some(window));
                 }
                 SurfaceContent::Keep => {}
             }
         }
-        self.take_back_root_picture(window, root_picture);
     }
 
     /// Capture presentation callbacks at the same ownership boundary as the
@@ -793,62 +723,6 @@ impl ServerState {
         collect_popups(window, &self.surface_parts, &mut tree);
         for (surface, _) in tree {
             self.signal_fifo(&surface);
-        }
-    }
-
-    /// Find the actual surface part that owns a returned SHM picture. The
-    /// part id in a client-returned frame is untrusted; the lend number is
-    /// the ownership capability issued by this server.
-    pub(super) fn lent_picture_part(&self, index: usize, lend: u64) -> Option<SurfacePartId> {
-        let window = self.windows.get(index)?;
-        let root = window
-            .surface
-            .as_ref()
-            .and_then(|surface| self.surface_parts.get(&surface.id()).copied());
-        if root.is_some() && window.content.lent == Some(lend) {
-            return root;
-        }
-        window
-            .child_content
-            .iter()
-            .find_map(|(&part, content)| (content.lent == Some(lend)).then_some(part))
-    }
-
-    pub(super) fn return_child_picture(
-        &mut self,
-        index: usize,
-        part: SurfacePartId,
-        mut picture: Picture,
-    ) {
-        let window = self.windows[index].id;
-        let Some(surface) = self.surfaces.iter().find_map(|(object, surface)| {
-            (self.surface_parts.get(object) == Some(&part)).then(|| surface.clone())
-        }) else {
-            self.release_lent_picture(picture.lend, window, part);
-            return;
-        };
-        let matches = self.windows[index]
-            .child_content
-            .get(&part)
-            .is_some_and(|content| content.lent == Some(picture.lend));
-        if !matches {
-            self.release_lent_picture(picture.lend, window, part);
-            return;
-        }
-        self.accept_lent_picture(picture.lend, window, part);
-        let held = {
-            let Some(content) = self.windows[index].child_content.get_mut(&part) else {
-                return;
-            };
-            content.lent = None;
-            picture.changed = Area::EMPTY;
-            content.picture = Some(picture);
-            content.dirty = false;
-            content.held.take()
-        };
-        if let Some((buffer, damage)) = held {
-            self.show_child(index, part, &surface, &buffer, damage);
-            buffer.release();
         }
     }
 }
@@ -1208,7 +1082,7 @@ mod presentation_callback_drain_tests {
 
 /// Which content record of a window a part's state is.
 #[derive(Clone, Copy, Debug)]
-enum PartOf {
+pub(super) enum PartOf {
     Root,
     Child(SurfacePartId),
 }
