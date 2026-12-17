@@ -200,7 +200,7 @@ impl OutputController {
     pub fn standard() -> Self;
     /// Change refresh policy without exposing presenter ownership.
     pub fn set_refresh_mode(&mut self, mode: super::RefreshMode);
-    /// Follow the active output's interval for no-op refresh rests; one no screen has is clamped and counted.
+    /// Follow the active output's interval for no-op refresh rests; one no screen has is not taken as it is, and counted.
     pub fn set_refresh_interval(&mut self, interval: Duration);
     /// Decide one snapshot.
     pub fn decide(&mut self, input: PresenterInput) -> PresentDecision;
@@ -247,7 +247,7 @@ pub struct OutputStats {
     pub refused: u64,
     /// Frames the output released without showing.
     pub released: u64,
-    /// Times that went backwards and refresh intervals no screen has, which the presenter clamped.
+    /// Times that went backwards and refresh intervals no screen has, which the presenter replaced.
     pub clamped: u64,
 }
 
@@ -341,7 +341,7 @@ impl Presenter {
     pub const fn in_flight(&self) -> bool;
     /// How many times a frame in flight outlived its deadline and was given up.
     pub const fn watchdog_expirations(&self) -> u64;
-    /// How many times or refresh intervals outside what the policy takes were clamped to it.
+    /// How many times and refresh intervals outside what the policy takes were replaced by ones it does.
     pub const fn clamped(&self) -> u64;
     /// The target of the frame waiting for the output boundary, if any.
     pub fn in_flight_target(&self) -> Option<OutputTarget>;
@@ -349,7 +349,7 @@ impl Presenter {
     pub fn covering(&self) -> Option<Covering>;
     /// Apply the user's refresh policy from `seat.toml`.
     pub fn set_refresh_mode(&mut self, mode: RefreshMode);
-    /// Follow the active output's measured refresh interval for no-op rests; one no screen has is clamped and counted.
+    /// Follow the active output's measured refresh interval for no-op rests.
     pub fn set_refresh_interval(&mut self, interval: Duration);
     /// Decide exactly one output action from the supplied refresh facts.
     pub fn decide(&mut self, input: PresenterInput) -> PresentDecision;

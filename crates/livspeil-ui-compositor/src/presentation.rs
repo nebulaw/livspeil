@@ -10,7 +10,7 @@
 //! supplies monotonic [`Duration`] values and acknowledges submissions with
 //! [`Presenter::submitted`], [`Presenter::kept`] and [`Presenter::settle`].
 //! A decision never fails: a time before the last one and a refresh no screen
-//! has are clamped and counted ([`Presenter::clamped`]).
+//! has are replaced and counted ([`Presenter::clamped`]).
 //! A flight is identified by its [`OutputTarget`], so a late event for an
 //! earlier frame cannot end the flight of a later one.
 //!
@@ -293,8 +293,8 @@ impl Presenter {
         self.watchdog_expirations
     }
 
-    /// How many times or refresh intervals outside what the policy takes were
-    /// clamped to it.
+    /// How many times and refresh intervals outside what the policy takes were
+    /// replaced by ones it does.
     #[must_use]
     pub const fn clamped(&self) -> u64 {
         self.clamped
@@ -324,10 +324,16 @@ impl Presenter {
         }
     }
 
-    /// Follow the active output's measured refresh interval for no-op rests;
-    /// one no screen has is clamped and counted.
+    /// Follow the active output's measured refresh interval for no-op rests.
+    /// One no screen has is counted: too fast, it is clamped; too slow, the
+    /// last one stays, since clamping it would rest a second after each kept
+    /// frame.
     pub fn set_refresh_interval(&mut self, interval: Duration) {
-        let believed = interval.clamp(MIN_INTERVAL, MAX_INTERVAL);
+        let believed = if interval > MAX_INTERVAL {
+            self.config.refresh_interval
+        } else {
+            interval.max(MIN_INTERVAL)
+        };
         self.count_clamped(believed != interval);
         self.config.refresh_interval = believed;
         self.rest_until = None;
@@ -665,26 +671,39 @@ mod tests {
         assert_eq!(presenter.clamped(), 0);
     }
 
+    /// How long a kept frame rests.
+    fn rest(presenter: &mut Presenter) -> Duration {
+        let _ = presenter.decide(input(1));
+        presenter.kept(Duration::from_millis(1));
+        let PresentDecision::Wait {
+            reason: WaitReason::Rest,
+            retry_at: Some(until),
+            ..
+        } = presenter.decide(input(1))
+        else {
+            panic!("a kept frame rests");
+        };
+        until - Duration::from_millis(1)
+    }
+
     #[test]
     fn an_out_of_range_refresh_is_clamped() {
-        for (interval, believed) in [
-            (Duration::ZERO, MIN_INTERVAL),
-            (Duration::MAX, MAX_INTERVAL),
-        ] {
-            let mut presenter = Presenter::standard();
+        let mut presenter = Presenter::standard();
+        presenter.set_refresh_interval(Duration::ZERO);
+        assert_eq!(presenter.clamped(), 1);
+        assert_eq!(rest(&mut presenter), MIN_INTERVAL);
+    }
+
+    #[test]
+    fn a_refresh_slower_than_any_screens_keeps_the_last_one() {
+        let mut presenter = Presenter::standard();
+        let last = Duration::from_millis(8);
+        presenter.set_refresh_interval(last);
+        for interval in [MAX_INTERVAL + Duration::from_nanos(1), Duration::MAX] {
             presenter.set_refresh_interval(interval);
-            assert_eq!(presenter.clamped(), 1);
-            let _ = presenter.decide(input(1));
-            presenter.kept(Duration::from_millis(1));
-            assert!(matches!(
-                presenter.decide(input(1)),
-                PresentDecision::Wait {
-                    reason: WaitReason::Rest,
-                    retry_at: Some(at),
-                    ..
-                } if at == Duration::from_millis(1) + believed
-            ));
+            assert_eq!(rest(&mut presenter), last);
         }
+        assert_eq!(presenter.clamped(), 2);
     }
 
     #[test]
