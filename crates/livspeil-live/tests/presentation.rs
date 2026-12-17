@@ -216,9 +216,9 @@ fn host_with(
     );
     match &ended {
         Err(SessionEnd::Screen(why)) if why.contains("ran its time") => {}
-        // Only a session that could not start is skipped (no GPU here): one
-        // that ended on its GPU or its screen is a failure to see.
-        Err(SessionEnd::Start(why)) => {
+        // Only a machine with no usable GPU is skipped: a session that did
+        // not start, or ended on its GPU or its screen, is a failure to see.
+        Err(SessionEnd::NoGpu(why)) => {
             eprintln!("SKIPPING: {why}");
             return None;
         }

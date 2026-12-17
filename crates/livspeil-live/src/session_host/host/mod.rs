@@ -25,7 +25,7 @@ use livspeil_ui_compositor::PresentDecision;
 use livspeil_ui_core::{App, EntityId, Model};
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource};
 
-use super::end::SessionEnd;
+use super::end::{GpuFailure, SessionEnd};
 use super::gpu_poller::GpuPoller;
 use super::retained_frame::RetainedFrame;
 use super::settings;
@@ -97,6 +97,11 @@ impl<R: SceneRenderer> Host<R> {
             PresentDecision::Compose { .. } | PresentDecision::Scanout { .. } => None,
         };
         retry.map_or(repeat, |duration| repeat.min(duration))
+    }
+
+    /// Why the GPU can no longer be used, once it cannot.
+    pub(in crate::session_host) fn gpu_failure(&self) -> Option<GpuFailure> {
+        self.gpu_poller.as_ref().and_then(GpuPoller::failure)
     }
 
     /// Key repeats, the pointer, the apps' messages and the pictures'

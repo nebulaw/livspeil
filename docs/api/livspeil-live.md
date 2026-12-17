@@ -1283,7 +1283,9 @@ pub enum GpuFailure {
 /// Why the session ended by itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionEnd {
-    /// The session could not be set up: the seat, a GPU that draws on its screen, or the Wayland server.
+    /// No GPU here can draw on the session's screen: no render node, no device for it, or one that cannot import the screen's buffers.
+    NoGpu(String),
+    /// The session could not be set up: the seat, or the Wayland server.
     Start(String),
     /// The GPU failed (D107).
     Gpu(GpuFailure),

@@ -106,9 +106,20 @@ impl GpuPoller {
         })
     }
 
+    /// Why the GPU can no longer be waited for, if it cannot: the first
+    /// failure recorded, else that the worker itself is gone (it only ends
+    /// with a failure or with the poller), which would leave every frame
+    /// unpresented.
     pub(super) fn failure(&self) -> Option<GpuFailure> {
+        // Read before the signal: a worker records why before it ends.
+        let ended = self.thread.as_ref().is_none_or(JoinHandle::is_finished);
         let (lock, _) = &*self.signal;
-        lock.lock().ok().and_then(|state| state.failure.clone())
+        let (recorded, poisoned) = match lock.lock() {
+            Ok(state) => (state.failure.clone(), false),
+            Err(poisoned) => (poisoned.into_inner().failure.clone(), true),
+        };
+        recorded
+            .or_else(|| (ended || poisoned).then(|| GpuFailure::Poll("its thread died".to_owned())))
     }
 
     pub(super) fn submitted(&self) {
@@ -149,6 +160,42 @@ impl Drop for GpuPoller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A poller whose thread runs `body` on its signal, then ends.
+    fn ended(body: impl FnOnce(&Mutex<PollSignal>) + Send + 'static) -> GpuPoller {
+        let signal = Arc::new((Mutex::new(PollSignal::default()), Condvar::new()));
+        let shared = signal.clone();
+        let thread = std::thread::spawn(move || body(&shared.0));
+        while !thread.is_finished() {
+            std::thread::yield_now();
+        }
+        GpuPoller {
+            signal,
+            thread: Some(thread),
+        }
+    }
+
+    #[test]
+    fn a_poller_whose_thread_ended_is_a_failure() {
+        assert!(matches!(ended(|_| {}).failure(), Some(GpuFailure::Poll(_))));
+    }
+
+    #[test]
+    fn a_poisoned_poller_is_a_failure_and_keeps_the_first_cause() {
+        let poisoned = ended(|signal| {
+            let _held = signal.lock();
+            panic!("the poller's own panic, expected by this test");
+        });
+        assert!(matches!(poisoned.failure(), Some(GpuFailure::Poll(_))));
+        let lost = GpuFailure::Lost("(Unknown): hung".to_owned());
+        let first = lost.clone();
+        let poisoned = ended(move |signal| {
+            let mut held = signal.lock().expect("not poisoned yet");
+            held.record_failure(first);
+            panic!("the poller's own panic, expected by this test");
+        });
+        assert_eq!(poisoned.failure(), Some(lost));
+    }
 
     #[test]
     fn gpu_poll_failure_is_latched_without_replacing_the_first_cause() {
