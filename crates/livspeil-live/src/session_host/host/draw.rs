@@ -26,18 +26,18 @@ impl<R: SceneRenderer> Host<R> {
             .as_ref()
             .is_some_and(|screen| screen.free_buffer().is_some());
         let needs = self.st.scheduler.should_draw(&self.app);
-        let decision = self.presenter_decision(
+        let plan = self.presenter_decision(
             self.start.elapsed(),
             needs,
             buffer_free,
-            self.st.presenter.covering().unwrap_or(None),
+            self.st.presenter.covering(),
             false,
         );
-        if self.st.gpu.is_none() || decision.decision.route().is_none() {
+        if self.st.gpu.is_none() || plan.decision.route().is_none() {
             return Ok(());
         }
         let drawn = self.draw_now();
-        self.st.keep_if_idle(self.start.elapsed());
+        self.st.presenter.kept(self.start.elapsed());
         drawn
     }
 

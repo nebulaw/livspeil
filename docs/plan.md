@@ -628,17 +628,16 @@ route, while output ownership transfers only after successful scanout. In
 `Fullscreen` mode VRR follows a covering surface even when it sends no new
 frames. Focused tests cover in-flight frames, no-op rests, scanout fallback,
 declared and steady content, covering-surface changes, fullscreen idle
-behavior, backwards time and invalid configuration.
+behavior, clamped time and refresh, and invalid configuration.
 
 The same headless stage now includes `ContentLedger` and `FrameTrace`:
 `ContentLedger` binds canonical surface generations to typed composed/direct
 output targets, while `FrameTrace` records commit, ready, submission, shown,
 release and drop transitions with exact ledger identity and route. Both are
 bounded and reject hostile or out-of-order input without mutation. The
-`OutputController` now adds a `Send + Sync` output boundary that owns the
-presenter, with explicit output epochs/sequences, non-blocking locking for
-planning and queries (events from the output take a blocking lock held only for
-bookkeeping, so none is lost), and exact submit/shown/kept acknowledgements.
+`OutputController` is the output boundary that owns the presenter: a plain
+`Send` value with one owner and no lock (A64), explicit output epochs, a
+decision that cannot fail, and exact submit/shown/kept acknowledgements.
 It has no mailbox yet: Stage 3 adds one when an output worker exists. The current session
 host uses the controller at the existing output boundary without changing
 route or rendering behavior; composition, pointer movement and GPU resources

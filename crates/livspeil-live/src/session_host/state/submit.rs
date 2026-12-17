@@ -23,7 +23,7 @@ pub(in crate::session_host) struct Outgoing<'a> {
     /// What it is, for the log.
     pub(in crate::session_host) context: &'a str,
     /// The plan its route came from.
-    pub(in crate::session_host) plan: Option<OutputPlan>,
+    pub(in crate::session_host) plan: OutputPlan,
 }
 
 impl State {

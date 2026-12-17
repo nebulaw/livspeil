@@ -9,9 +9,7 @@
 use std::time::Duration;
 
 use livspeil_floor::session::Frame;
-use livspeil_ui_compositor::{
-    DropReason, OutputController, OutputError, OutputPlan, Route, Terminal, TraceFrameId,
-};
+use livspeil_ui_compositor::{DropReason, OutputPlan, TraceFrameId};
 
 use super::super::presentation_ledger::{PresentationLedger, sampled};
 use super::State;
@@ -69,23 +67,6 @@ impl State {
         self.reset_presentations(now, PresentationDiscardReason::Reset);
     }
 
-    /// The same rule for an error of the output controller (`Busy`,
-    /// `InvalidEvent`, no plan): log, count, start a fresh output epoch and
-    /// continue.
-    pub(super) fn presenter_step(
-        &mut self,
-        context: &str,
-        step: impl FnOnce(&OutputController) -> Result<(), livspeil_ui_compositor::OutputError>,
-    ) {
-        let Err(error) = step(&self.presenter) else {
-            return;
-        };
-        self.note_degraded(context, &error);
-        if let Err(error) = self.presenter.reset() {
-            self.note_degraded("output controller reset", &error);
-        }
-    }
-
     /// A frame reached the output: its books first (what Floor is told
     /// later comes from them), then the controller, under the plan its
     /// route came from. Either failing degrades and never ends the session.
@@ -94,47 +75,23 @@ impl State {
         context: &str,
         frame: Frame,
         trace: Option<TraceFrameId>,
-        plan: Option<OutputPlan>,
+        plan: OutputPlan,
         at: Duration,
     ) {
         self.submit_presentation(frame, trace, at);
         self.submitted_to(context, plan, frame);
     }
 
-    /// Rest until the next refresh when nothing is in flight. A query the
-    /// controller cannot answer (`Busy`) is not "nothing in flight": the
-    /// frame may be real, so nothing is kept and nothing is reset.
-    pub(in crate::session_host) fn keep_if_idle(&mut self, at: Duration) {
-        if !idle(self.presenter.in_flight()) {
-            return;
+    /// The frame on `frame` reached the output: it is now in flight. The
+    /// same rule as the books' for a plan the controller does not take (of an
+    /// earlier epoch, or with a frame in flight): log, count, start the output
+    /// afresh and continue.
+    pub(super) fn submitted_to(&mut self, context: &str, plan: OutputPlan, frame: Frame) {
+        let target = PresentationLedger::target(frame);
+        if let Err(error) = self.presenter.submitted(plan, target) {
+            self.note_degraded(context, &error);
+            self.presenter.reset();
         }
-        self.presenter_step("kept-frame time", |presenter| presenter.kept(at));
-    }
-
-    /// Start a fresh output epoch (pause, resume, a new screen): whatever
-    /// was in flight is no longer awaited.
-    pub(in crate::session_host) fn restart_output(&mut self, context: &str) {
-        self.presenter_step(context, |presenter| presenter.reset().map(|_| ()));
-    }
-
-    /// The frame on `frame` reached the output: it is now in flight.
-    pub(super) fn submitted_to(&mut self, context: &str, plan: Option<OutputPlan>, frame: Frame) {
-        let target = PresentationLedger::target(frame);
-        let Some(plan) = plan else {
-            return self.presenter_step(context, |_| Err(OutputError::InvalidEvent));
-        };
-        self.presenter_step(context, |presenter| presenter.submitted(plan, target));
-    }
-
-    /// The output showed or refused `frame`. Only the frame in flight is
-    /// acknowledged: a late answer about an earlier frame (queued in the
-    /// output while a degrade reset the controller and another frame was
-    /// submitted) is ignored, so it cannot end the flight of the new one.
-    pub(super) fn acknowledge_output(&mut self, frame: Frame, how: Terminal) {
-        let target = PresentationLedger::target(frame);
-        self.presenter_step("output acknowledgement", |presenter| {
-            presenter.settle(target, how).map(|_| ())
-        });
     }
 
     fn note_degraded(&mut self, context: &str, error: &dyn std::fmt::Display) {
@@ -214,16 +171,4 @@ impl State {
             Err(error) => self.degrade_presentations("frame drop", &error, at),
         }
     }
-}
-
-/// Whether nothing is in flight, from a query that may fail: only a definite
-/// answer of "no" counts.
-pub(super) fn idle(in_flight: Result<bool, OutputError>) -> bool {
-    in_flight == Ok(false)
-}
-
-/// The plan, when its route composes the scene (the plan a composed frame is
-/// submitted under); a scanout or a wait is not one.
-pub(in crate::session_host) fn composed_plan(plan: OutputPlan) -> Option<OutputPlan> {
-    (plan.decision.route() == Some(Route::Composed)).then_some(plan)
 }
