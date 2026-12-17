@@ -164,3 +164,81 @@ fn r73_reject_says_why_and_goes_back() {
     ));
     assert!(out.contains("was rejected: feh"), "{out}");
 }
+
+#[test]
+fn r74_releases_are_shown_by_name_with_their_standing() {
+    let (home, repo, first) = seat();
+    let cwd = home.path();
+    ok(livspeil(&home, cwd, &["release", "reject", "feh flickers"]));
+    let next = home.candidate("10:00", &eden("0.1.2"), &first.manifest.commit);
+    let second = home.install(next).unwrap().release;
+
+    let list = ok(livspeil(&home, cwd, &["releases"]));
+    let line = |id: &str| {
+        let line = list.lines().find(|line| line.contains(id));
+        line.unwrap_or_else(|| panic!("no {id} in {list}"))
+    };
+    let old = line("a850ac5");
+    assert!(old.starts_with("Livspeil 0.1.1 "), "{old}");
+    assert!(old.ends_with("current, approved"), "{old}");
+    let rejected = line(first.id());
+    assert!(
+        rejected.starts_with("Eden 0.1.2, candidate 1 "),
+        "{rejected}"
+    );
+    assert!(rejected.ends_with("rejected: feh flickers"), "{rejected}");
+    assert!(line(second.id()).starts_with("Eden 0.1.2, candidate 2 "));
+    assert!(
+        list.ends_with("`livspeil update` makes Eden 0.1.2, candidate 2 current.\n"),
+        "{list}"
+    );
+
+    let one = ok(livspeil(&home, cwd, &["release", first.id()]));
+    assert!(
+        one.starts_with("Eden 0.1.2, candidate 1 (rejected: feh flickers)\n"),
+        "{one}"
+    );
+    let out = ok(livspeil(&home, cwd, &["update"]));
+    assert!(out.contains("Current: Eden 0.1.2, candidate 2 ("), "{out}");
+    home.store.record_start(&second, NOW).unwrap();
+    ok(livspeil(&home, &repo.root, &["release", "approve"]));
+    let one = ok(livspeil(&home, cwd, &["release", second.id()]));
+    assert!(
+        one.starts_with("Eden 0.1.2, candidate 2 (current, approved)\n"),
+        "{one}"
+    );
+}
+
+/// The command installed in a release speaks for that release.
+#[test]
+fn r75_an_installed_command_says_which_release_it_is() {
+    let home = Home::new();
+    std::fs::copy(env!("CARGO_BIN_EXE_livspeil"), home.path().join("livspeil")).unwrap();
+    let release = home.build("09:00", "0.1.2");
+    let run = |args: &[&str]| {
+        let output = Command::new(release.bin("livspeil"))
+            .args(args)
+            .env_clear()
+            .output()
+            .unwrap();
+        ok(output)
+    };
+    for args in [&[][..], &["version"], &["release"]] {
+        let out = run(args);
+        assert!(
+            out.starts_with("Eden 0.1.2, candidate 1 (current)\n"),
+            "{args:?}: {out}"
+        );
+    }
+    assert!(run(&["version"]).contains(release.id()));
+}
+
+#[test]
+fn r76_the_help_lists_the_developer_commands_apart() {
+    let home = Home::new();
+    let help = ok(livspeil(&home, home.path(), &["--help"]));
+    let developer = help.split("DEVELOPER COMMANDS").nth(1).unwrap();
+    for command in ["release bump", "release approve", "release reject"] {
+        assert!(developer.contains(command), "{command}");
+    }
+}

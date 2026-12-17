@@ -370,15 +370,15 @@ fn r10_release_offer() {
     use livspeil_live::releases::{self, ReleaseMonitor, Restart};
     // A store in a temporary folder: the running release and a newer one.
     let root = tempfile::tempdir().unwrap();
-    let release = |id: &str, date: &str, changes: &[&str]| {
+    let release = |id: &str, candidate: u32, date: &str, changes: &[&str]| {
         let dir = root.path().join("releases").join(id);
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let manifest = livspeil_release::Manifest {
             id: id.into(),
             commit: id.rsplit('-').next().unwrap().into(),
-            version: None,
-            name: None,
-            candidate: None,
+            version: Some("0.1.2".parse().unwrap()),
+            name: Some("Eden".parse().unwrap()),
+            candidate: Some(candidate),
             source: None,
             tag: None,
             date: date.into(),
@@ -390,9 +390,10 @@ fn r10_release_offer() {
         std::fs::write(dir.join("bin/livspeil-live"), "a release's program").unwrap();
     };
     let old = "20261205-1000-aaaaaaaa";
-    release(old, "2026-12-05T10:00:00+04:00", &[]);
+    release(old, 1, "2026-12-05T10:00:00+04:00", &[]);
     release(
         "20261205-2140-bbbbbbbb",
+        2,
         "2026-12-05T21:40:00+04:00",
         &[
             "live: X11 menus and tooltips as overlays",
