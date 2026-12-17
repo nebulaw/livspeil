@@ -83,13 +83,7 @@ impl<R: SceneRenderer> Host<R> {
         let needs = self.st.scheduler.should_draw(&self.app);
         let now = self.start.elapsed();
         let decision = self
-            .presenter_decision(
-                now,
-                needs,
-                buffer_free,
-                self.st.presenter.covering().unwrap_or(None),
-                false,
-            )
+            .presenter_decision(now, needs, buffer_free, self.st.presenter.covering(), false)
             .decision;
         if decision.route().is_some() {
             return Duration::ZERO;

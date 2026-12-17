@@ -16,7 +16,7 @@ use livspeil_ui_host_winit::SceneRenderer;
 use livspeil_ui_layout::Size;
 
 use super::super::end::GpuFailure;
-use super::super::state::{Outgoing, composed_plan};
+use super::super::state::Outgoing;
 use super::Host;
 use crate::nested::server::WindowId;
 use crate::pictures::Direct;
@@ -26,8 +26,8 @@ use crate::session::SessionScreen;
 pub(super) enum ScanOut {
     /// An app's buffer went to the screen as it is.
     Presented,
-    /// Compose the scene, under this plan (none: not allowed this turn).
-    Compose(Option<OutputPlan>),
+    /// Compose the scene under the turn's plan, whichever route it named.
+    Compose(OutputPlan),
 }
 
 /// What the scene offers the screen this turn: the app covering it, if any,
@@ -41,6 +41,8 @@ struct Candidate {
 impl<R: SceneRenderer> Host<R> {
     /// Present one opaque covering app directly when Presenter selects
     /// scanout and the Pictures adapter confirms the candidate is eligible.
+    /// A scanout that falls through is composed in the same turn, under the
+    /// same plan.
     pub(super) fn scan_out_directly(
         &mut self,
         scene: &livspeil_ui_core::Scene,
@@ -51,18 +53,15 @@ impl<R: SceneRenderer> Host<R> {
             return Ok(ScanOut::Presented);
         };
         let candidate = self.scanout_candidate(scene, viewport, screen_size);
-        let decided =
+        let plan =
             self.presenter_decision(trace_at, true, true, candidate.facts, candidate.allowed);
-        // The plan to compose under, when this turn ends in composition.
-        let mut compose = decided.plan.and_then(composed_plan);
-        let direct = self.take_direct(decided.decision, &candidate, screen_size);
-        if matches!(decided.decision, PresentDecision::Scanout { .. }) && direct.is_none() {
+        let direct = self.take_direct(plan.decision, &candidate, screen_size);
+        if matches!(plan.decision, PresentDecision::Scanout { .. }) && direct.is_none() {
             tracing::debug!(
                 session_id = self.st.session_id,
                 frame_id = self.st.frames,
-                "scanout candidate unavailable at transfer; selecting composition"
+                "scanout candidate unavailable at transfer; composing"
             );
-            compose = self.select_composition(self.start.elapsed(), candidate.facts);
         }
         self.note_direct(direct.is_some());
         let presented = match direct {
@@ -72,20 +71,19 @@ impl<R: SceneRenderer> Host<R> {
                 true
             }
             Some((window, Direct::Present { id, plane, size })) => {
-                if self.present_direct(scene, window, (id, plane, size), trace_at, decided.plan)? {
+                if self.present_direct(scene, window, (id, plane, size), trace_at, plan)? {
                     true
                 } else {
                     self.pictures.off_screen(id, false);
                     self.refresh_now(scene, None);
-                    let compose = self.select_composition(self.start.elapsed(), candidate.facts);
-                    return Ok(ScanOut::Compose(compose));
+                    false
                 }
             }
         };
         Ok(if presented {
             ScanOut::Presented
         } else {
-            ScanOut::Compose(compose)
+            ScanOut::Compose(plan)
         })
     }
 
@@ -173,7 +171,7 @@ impl<R: SceneRenderer> Host<R> {
         window: WindowId,
         (id, plane, size): (u64, DmabufPlane, (u32, u32)),
         trace_at: Duration,
-        plan: Option<OutputPlan>,
+        plan: OutputPlan,
     ) -> Result<bool, GpuFailure> {
         let visible = self.pictures.visible(scene, Some(window));
         let start = self.start;

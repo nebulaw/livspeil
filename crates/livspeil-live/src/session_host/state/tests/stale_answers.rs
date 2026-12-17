@@ -56,7 +56,7 @@ impl Seat {
     /// The host puts a frame in flight, as it draws or scans out.
     fn host_submits(&mut self, client: Option<u64>) -> Frame {
         let at = self.tick();
-        let plan = plan_compose(&self.state, at);
+        let plan = plan_compose(&mut self.state, at);
         assert!(plan.decision.route().is_some(), "{plan:?}");
         let frame = match client {
             Some(id) => Frame::Client(id),
@@ -68,7 +68,7 @@ impl Seat {
                     .expect("a free buffer"),
             ),
         };
-        self.state.submitted_to("test", Some(plan), frame);
+        self.state.submitted_to("test", plan, frame);
         assert!(self.in_flight());
         frame
     }
@@ -126,7 +126,7 @@ impl Seat {
                 .handle(message, &self.sender, &mut self.app, now, (self.live, None))
                 .expect("no message here ends the session");
             if restarts {
-                self.state.restart_output("test");
+                self.state.presenter.reset();
             }
         }
     }
@@ -136,11 +136,11 @@ impl Seat {
         self.serial = serial;
         self.flips = Flips::new(3);
         self.state.screen = Some(SessionScreen::without_a_gpu(serial, 3));
-        self.state.restart_output("test");
+        self.state.presenter.reset();
     }
 
     fn in_flight(&self) -> bool {
-        self.state.presenter.in_flight() == Ok(true)
+        self.state.presenter.in_flight()
     }
 }
 

@@ -27,11 +27,10 @@ impl<R: SceneRenderer> Host<R> {
         viewport: Size,
         now: u64,
         trace_at: Duration,
-        plan: Option<OutputPlan>,
+        plan: OutputPlan,
     ) -> Result<bool, GpuFailure> {
-        // Composition needs the plan its route came from; without one the
-        // controller did not allow a frame this turn.
-        if plan.is_none() {
+        if plan.decision.route().is_none() {
+            // The controller allowed no frame this turn.
             return Ok(false);
         }
         let Some(buffer) = self

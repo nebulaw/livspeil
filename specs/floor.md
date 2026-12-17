@@ -1096,15 +1096,25 @@ compositor's frame callback is the refresh.
 **Hostile and failure cases.** A client that commits callbacks in a loop
 gets one answer per refresh. Hidden clients are throttled. While the seat
 is paused there are no refreshes and no answers, as now. A refused or
-failed flip composes at the next refresh. The `OutputController` provides
-the owner boundary for presenter state: planning and queries never wait
-(`try_lock`, `Busy`), events from the output (submission, answers, reset,
-shutdown) wait for the lock and are never lost, epochs and strictly
-increasing plan sequences reject late and duplicate plans, a frame in flight
-is identified by its output target and has a deadline
-(`in_flight_timeout`) after which the presenter gives it up (counted), and
-the host submits under the plan its route came from. The one-slot snapshot
-mailbox was deleted; Stage 3 adds it with the output worker.
+failed flip composes at the next refresh. The `OutputController` is a
+plain value with one owner, the host today and the output thread in stage 3
+(it is `Send`): no lock, so no call waits or fails for another owner. A
+decision cannot fail: a time before the last one and a refresh interval
+outside 0.5 ms to 1 s are clamped and counted. A frame in flight is
+identified by its output target and has a deadline (`in_flight_timeout`)
+after which the presenter gives it up (counted). The host submits under the
+turn's plan, and a scanout the screen does not take is composed in the same
+turn under that same plan. A plan of an earlier epoch (before a pause, a
+resume or a new screen) is refused. An answer is not checked against the
+epoch: one from before a pause is read before the pause, and one of an old
+screen is filtered by the screen's serial, so neither ends a newer flight.
+One case is open: a frame the host sent before it read of a pause and the
+resume after it is flipped by the Floor, and that answer ends the next
+flight on the same target (`state/tests/stale_answers.rs`, board A64).
+The session ends only on a `SessionEnd`: it could not start, or its GPU
+(D107), its screen or the Floor failed; never on this bookkeeping (D97).
+The one-slot snapshot mailbox was deleted; Stage 3 adds it with the output
+worker.
 Composition, pointer and GPU resources remain on the host thread until
 their `Rc<RefCell>` ownership is replaced; this slice does not claim the
 future output-thread move.
@@ -1125,8 +1135,7 @@ headless tests cover unchanged app frame count, changed-picture damage and
 normal-frame fallback under concurrent UI invalidation. The path remains in
 the current host thread. The host's presenter calls now cross the
 `OutputController` boundary, whose epoch reset, exact acknowledgement,
-contention, watchdog and shutdown behavior are covered by deterministic
-tests. This is not the future Core/Shell output-thread split, and
+clamping and watchdog behavior are covered by deterministic tests. This is not the future Core/Shell output-thread split, and
 physical/real-client acceptance is still open.
 
 `ToFloor::Presented` is the refresh: every

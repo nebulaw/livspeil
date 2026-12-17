@@ -7,20 +7,10 @@
 use std::time::Duration;
 
 use livspeil_floor::session::ToSession;
-use livspeil_ui_compositor::{Covering, OutputPlan, PresentDecision, PresenterInput, WaitReason};
+use livspeil_ui_compositor::{Covering, OutputPlan, PresenterInput};
 use livspeil_ui_host_winit::SceneRenderer;
 
-use super::super::state::composed_plan;
 use super::Host;
-
-/// What the output controller decided for one snapshot, and the plan to
-/// acknowledge when the decision's route is taken. `plan` is `None` when the
-/// controller refused the snapshot (the decision is then a wait).
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Decided {
-    pub(super) decision: PresentDecision,
-    pub(super) plan: Option<OutputPlan>,
-}
 
 impl<R: SceneRenderer> Host<R> {
     /// Reconcile policy after input and app events, including idle VRR expiry.
@@ -30,16 +20,17 @@ impl<R: SceneRenderer> Host<R> {
             .screen
             .as_ref()
             .is_some_and(|screen| screen.free_buffer().is_some());
-        let decision = self.presenter_decision(
+        self.presenter_decision(
             self.start.elapsed(),
             self.st.scheduler.should_draw(&self.app),
             buffer_free,
-            self.st.presenter.covering().unwrap_or(None),
+            self.st.presenter.covering(),
             false,
         );
-        self.ask_vrr(decision.decision.variable_refresh());
     }
 
+    /// The output controller's plan for this snapshot, with the Floor told
+    /// the variable refresh it wants.
     pub(super) fn presenter_decision(
         &mut self,
         now: Duration,
@@ -47,8 +38,8 @@ impl<R: SceneRenderer> Host<R> {
         buffer_available: bool,
         covering: Option<Covering>,
         scanout_allowed: bool,
-    ) -> Decided {
-        let decided = match self.st.presenter.decide(PresenterInput {
+    ) -> OutputPlan {
+        let plan = self.st.presenter.decide(PresenterInput {
             now,
             screen_ready: self.st.screen.is_some(),
             needs_frame,
@@ -56,33 +47,9 @@ impl<R: SceneRenderer> Host<R> {
             covering,
             scanout_allowed,
             no_scanout: self.st.switches.is_on(crate::mode::Switch::NoScanout),
-        }) {
-            Ok(plan) => Decided {
-                decision: plan.decision,
-                plan: Some(plan),
-            },
-            Err(error) => {
-                tracing::error!(
-                    session_id = self.st.session_id,
-                    error = %error,
-                    "output controller rejected host snapshot"
-                );
-                Decided {
-                    decision: PresentDecision::Wait {
-                        reason: WaitReason::NoBuffer,
-                        retry_at: None,
-                        variable_refresh: self
-                            .st
-                            .presenter
-                            .variable_refresh()
-                            .unwrap_or(self.st.vrr),
-                    },
-                    plan: None,
-                }
-            }
-        };
-        self.ask_vrr(decided.decision.variable_refresh());
-        decided
+        });
+        self.ask_vrr(plan.decision.variable_refresh());
+        plan
     }
 
     /// Ask the Floor for variable refresh `on`, when that changes.
@@ -91,21 +58,5 @@ impl<R: SceneRenderer> Host<R> {
             self.st.vrr = on;
             self.sender.send(ToSession::Vrr(on));
         }
-    }
-
-    /// Plan composition after a scanout candidate fell through; the plan to
-    /// submit the composed frame under, when the controller allows one.
-    pub(super) fn select_composition(
-        &mut self,
-        now: Duration,
-        covering: Option<Covering>,
-    ) -> Option<OutputPlan> {
-        let covering = covering.map(|mut facts| {
-            facts.new_frame = false;
-            facts
-        });
-        self.presenter_decision(now, true, true, covering, false)
-            .plan
-            .and_then(composed_plan)
     }
 }

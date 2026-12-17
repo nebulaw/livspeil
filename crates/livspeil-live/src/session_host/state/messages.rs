@@ -11,6 +11,7 @@ use livspeil_ui_compositor::{ReleaseReason, Terminal};
 use livspeil_ui_core::{App, EntityId, Model};
 
 use super::super::end::SessionEnd;
+use super::super::presentation_ledger::PresentationLedger;
 use super::super::settings;
 use super::super::stats::MAX_PENDING_INPUTS;
 use super::State;
@@ -131,18 +132,27 @@ impl State {
                 refresh_mhz,
             } => {
                 self.shown_presentation(frame, time, sequence, refresh_mhz, now);
-                self.acknowledge_output(frame, Terminal::Shown);
+                self.settle(frame, Terminal::Shown);
             }
             ScreenEvent::Released { frame } => {
                 self.removed_presentation(frame, ReleaseReason::OutputReleased, "released", now);
-                self.acknowledge_output(frame, Terminal::Released);
+                self.settle(frame, Terminal::Released);
             }
             ScreenEvent::Refused { id } => {
                 let frame = Frame::Client(id);
                 self.removed_presentation(frame, ReleaseReason::OutputRefused, "refused", now);
-                self.acknowledge_output(frame, Terminal::Refused);
+                self.settle(frame, Terminal::Refused);
             }
         }
+    }
+
+    /// Only the frame in flight ends: a late answer about an earlier frame
+    /// (queued in the output while a degrade reset the controller and another
+    /// frame was submitted) is counted and changes nothing.
+    fn settle(&mut self, frame: Frame, how: Terminal) {
+        let _ = self
+            .presenter
+            .settle(PresentationLedger::target(frame), how);
     }
 
     /// A frame left the output without being shown: close its books.
@@ -264,7 +274,7 @@ impl State {
             cursor_plane,
         });
         self.reset_presentations(now, PresentationDiscardReason::Reset);
-        self.restart_output("screen output epoch reset");
+        self.presenter.reset();
         self.drawn_at = vec![None; buffer_count];
         self.apply_scale(sender, app, (live, pointer_view));
         tracing::info!(
@@ -280,9 +290,7 @@ impl State {
             let micros = 1_000_000_000 / u64::from(refresh_mhz);
             let interval = Duration::from_micros(micros);
             self.scheduler.set_interval(interval);
-            self.presenter_step("screen refresh interval", |presenter| {
-                presenter.set_refresh_interval(interval)
-            });
+            self.presenter.set_refresh_interval(interval);
         }
         // Input timestamps belong to the output epoch that was active when
         // they were received. A hotplug or modeset must not attribute them
