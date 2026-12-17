@@ -322,6 +322,12 @@ offers a newer one as it is installed: "Restart now" starts Live again
 into it (nested, the apps close), "Later" makes it current for the next
 start. Old releases stay.
 
+The version is `version` in `Cargo.toml`, the name of its stage beside it.
+In the source repository, `livspeil release bump patch` raises it for fixes
+within the stage, `bump minor` for the next stage of the plan and `bump
+major --name NAME` for the next generation, and commits only `Cargo.toml`
+and `Cargo.lock`. It needs a clean tree and a branch, and makes no tag.
+
 A release also carries the type families (D99) in `share/fonts/`, and
 `~/.local/share/fonts/livspeil` is a link to the current release's, so every
 program can use them: Cal Sans UI, Cal Sans, Geist Mono, SUSE Mono, Space

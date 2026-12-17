@@ -57,19 +57,26 @@
 
 #![forbid(unsafe_code)]
 
+mod bump;
+mod cargo_files;
+mod checkout;
 mod date;
 mod error;
 mod files;
 mod fonts;
+mod git;
 mod manifest;
 mod store;
 mod text;
 mod verdict;
 mod version;
 
+pub use bump::{Bump, Raise};
+pub use checkout::Checkout;
 pub use date::{date_seconds, normalize_date, short_date, stamp, utc_date};
-pub use error::ReleaseError;
+pub use error::{ReleaseError, SourceError};
 pub use fonts::{FONTS_DIR, Fonts, font_link};
+pub use git::Git;
 pub use manifest::{MAX_CHANGES, MAX_MANIFEST, Manifest, is_valid_id, release_id};
 pub use store::{
     COMMAND, CURRENT_LINK, Install, Installed, LIVE, LinkOutcome, LinkState, MANIFEST_FILE,

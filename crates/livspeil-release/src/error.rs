@@ -7,9 +7,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::text::shown_path;
-use crate::{Product, Reason};
+use crate::{Product, Reason, StageName};
 
-/// What went wrong with the store.
+/// What went wrong with a release.
 #[derive(Debug)]
 pub enum ReleaseError {
     /// Reading or writing `path` failed.
@@ -75,7 +75,110 @@ pub enum ReleaseError {
         /// Why it is left alone, and what to do.
         why: String,
     },
+    /// Something about the source repository, which only the developer
+    /// commands need.
+    Source(SourceError),
 }
+
+/// What went wrong with the source repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourceError {
+    /// There is no `git` program.
+    GitMissing,
+    /// Git refused something.
+    Git {
+        /// What it was asked for (`commit`).
+        command: String,
+        /// What it said, on one line.
+        message: String,
+    },
+    /// `path` is not in a checkout of Livspeil.
+    NotLivspeil {
+        /// The folder.
+        path: PathBuf,
+        /// What it is instead.
+        why: String,
+    },
+    /// No checkout to work on was found.
+    NoSource {
+        /// The commit it has to hold.
+        commit: Option<String>,
+        /// The folders looked in, and what was wrong with each.
+        looked: Vec<(PathBuf, String)>,
+    },
+    /// The checkout has changes that are not committed.
+    DirtyTree(PathBuf),
+    /// The checkout is on no branch, so a commit would be lost.
+    Detached(PathBuf),
+    /// Another bump is running in the checkout.
+    BumpRunning(PathBuf),
+    /// `Cargo.toml` or `Cargo.lock` does not hold the version as it should.
+    CargoFile {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong.
+        why: String,
+    },
+    /// A major version needs a name of its own.
+    SameName(StageName),
+    /// The number to raise is as high as it goes.
+    LastVersion,
+}
+
+impl From<SourceError> for ReleaseError {
+    fn from(error: SourceError) -> ReleaseError {
+        ReleaseError::Source(error)
+    }
+}
+
+impl fmt::Display for SourceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SourceError::GitMissing => write!(f, "git is not installed (or not in PATH)"),
+            SourceError::Git { command, message } => write!(f, "git {command}: {message}"),
+            SourceError::NotLivspeil { path, why } => {
+                write!(f, "{}: {why}, not Livspeil's source", shown_path(path))
+            }
+            SourceError::NoSource { commit, looked } => {
+                write!(
+                    f,
+                    "this is a developer command and works on Livspeil's source repository"
+                )?;
+                if let Some(commit) = commit {
+                    write!(f, " with the commit {commit}")?;
+                }
+                write!(f, "; none was found, and nothing was changed")?;
+                for (path, why) in looked {
+                    write!(f, "\n  {}: {why}", shown_path(path))?;
+                }
+                Ok(())
+            }
+            SourceError::DirtyTree(path) => write!(
+                f,
+                "{} has changes that are not committed; commit them first",
+                shown_path(path)
+            ),
+            SourceError::Detached(path) => write!(
+                f,
+                "{} is on no branch; check one out first (git switch main)",
+                shown_path(path)
+            ),
+            SourceError::BumpRunning(path) => {
+                write!(f, "another bump is running in {}", shown_path(path))
+            }
+            SourceError::CargoFile { path, why } => write!(f, "{}: {why}", shown_path(path)),
+            SourceError::SameName(name) => {
+                write!(
+                    f,
+                    "a major version needs a name of its own, not {name} again"
+                )
+            }
+            SourceError::LastVersion => write!(f, "the version is as high as it goes"),
+        }
+    }
+}
+
+impl std::error::Error for SourceError {}
 
 impl fmt::Display for ReleaseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -111,6 +214,7 @@ impl fmt::Display for ReleaseError {
             ),
             ReleaseError::MissingBinary(p) => write!(f, "{}: no such program", shown_path(p)),
             ReleaseError::MissingFonts(p) => write!(f, "{}: no such font folder", shown_path(p)),
+            ReleaseError::Source(error) => error.fmt(f),
             ReleaseError::Refused { path, why } => write!(f, "{}: {why}", shown_path(path)),
         }
     }
@@ -120,6 +224,7 @@ impl std::error::Error for ReleaseError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             ReleaseError::Io { source, .. } => Some(source),
+            ReleaseError::Source(error) => Some(error),
             _ => None,
         }
     }

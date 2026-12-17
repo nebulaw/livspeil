@@ -71,7 +71,7 @@ pub fn version(args: impl Iterator<Item = String>) -> ExitCode {
 }
 
 /// The store, and the release this program is part of (if any).
-fn store() -> Result<(Store, Option<Release>), ExitCode> {
+pub fn store() -> Result<(Store, Option<Release>), ExitCode> {
     let own = std::env::current_exe()
         .ok()
         .and_then(|exe| Store::of_executable(&exe));
@@ -219,13 +219,12 @@ pub fn rollback(args: impl Iterator<Item = String>) -> ExitCode {
 
 /// `livspeil release [ID]`: the release this program is from (or
 /// release `ID`), with its changes, and the one a running Live is from.
-pub fn show(args: impl Iterator<Item = String>) -> ExitCode {
-    let args: Vec<String> = args.collect();
+pub fn show(args: &[String]) -> ExitCode {
     let (store, own) = match store() {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let release = match args.as_slice() {
+    let release = match args {
         [] => match own {
             Some(r) => r,
             None => {

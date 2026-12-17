@@ -14,6 +14,50 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 ## Crate root
 
 ```rust
+/// What [`Checkout::bump`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bump {
+    /// The version before.
+    pub from: Product,
+    /// The version now.
+    pub to: Product,
+    /// The commit that raised it.
+    pub commit: String,
+}
+
+/// How far to raise the version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Raise {
+    /// Fixes and cleanup within the stage: 0.1.1 to 0.1.2.
+    Patch,
+    /// The next stage of the plan, one people can feel: 0.1.2 to 0.2.0.
+    Minor,
+    /// The next generation, with a name of its own: 0.9.3 to 1.0.0.
+    Major(StageName),
+}
+
+/// A checkout (a clone or a worktree) of Livspeil's repository.
+#[derive(Clone, Debug)]
+pub struct Checkout { /* private fields */ }
+impl Checkout {
+    /// Raise the version in `Cargo.toml` and `Cargo.lock` and commit those two files (`chore(release): Eden 0.1.2`).
+    pub fn bump(&self, raise: &Raise) -> Result<Bump, ReleaseError>;
+}
+impl Checkout {
+    /// The checkout `dir` is in.
+    pub fn enclosing(git: Git, dir: &Path) -> Result<Checkout, ReleaseError>;
+    /// The checkout a developer command works on: the one `cwd` is in, else the one `release` was built from.
+    pub fn find(
+        git: &Git,
+        cwd: &Path,
+        release: Option<&Manifest>,
+    ) -> Result<Checkout, ReleaseError>;
+    /// The checkout's folder.
+    pub fn root(&self) -> &Path;
+    /// The name and version its `Cargo.toml` gives Livspeil.
+    pub fn product(&self) -> Result<Product, ReleaseError>;
+}
+
 /// Seconds since the Unix epoch of `date`, if it is a date as releases write it.
 pub fn date_seconds(date: &str) -> Option<i64>;
 
@@ -29,7 +73,7 @@ pub fn stamp(date: &str) -> Option<String>;
 /// The UTC date of `seconds` since the Unix epoch, as manifests keep it.
 pub fn utc_date(seconds: i64) -> String;
 
-/// What went wrong with the store.
+/// What went wrong with a release.
 #[derive(Debug)]
 pub enum ReleaseError {
     /// Reading or writing `path` failed.
@@ -92,6 +136,54 @@ pub enum ReleaseError {
         /// Why it is left alone, and what to do.
         why: String,
     },
+    /// Something about the source repository, which only the developer commands need.
+    Source(SourceError),
+}
+// impl From, Display, Error
+
+/// What went wrong with the source repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourceError {
+    /// There is no `git` program.
+    GitMissing,
+    /// Git refused something.
+    Git {
+        /// What it was asked for (`commit`).
+        command: String,
+        /// What it said, on one line.
+        message: String,
+    },
+    /// `path` is not in a checkout of Livspeil.
+    NotLivspeil {
+        /// The folder.
+        path: PathBuf,
+        /// What it is instead.
+        why: String,
+    },
+    /// No checkout to work on was found.
+    NoSource {
+        /// The commit it has to hold.
+        commit: Option<String>,
+        /// The folders looked in, and what was wrong with each.
+        looked: Vec<(PathBuf, String)>,
+    },
+    /// The checkout has changes that are not committed.
+    DirtyTree(PathBuf),
+    /// The checkout is on no branch, so a commit would be lost.
+    Detached(PathBuf),
+    /// Another bump is running in the checkout.
+    BumpRunning(PathBuf),
+    /// `Cargo.toml` or `Cargo.lock` does not hold the version as it should.
+    CargoFile {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong.
+        why: String,
+    },
+    /// A major version needs a name of its own.
+    SameName(StageName),
+    /// The number to raise is as high as it goes.
+    LastVersion,
 }
 // impl Display, Error
 
@@ -109,6 +201,17 @@ pub struct Fonts {
 
 /// The font link: `fonts/livspeil` in [`data_home`], a folder fontconfig reads by default.
 pub fn font_link(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf>;
+
+/// How to run Git.
+#[derive(Clone, Debug)]
+pub struct Git { /* private fields */ }
+impl Git {
+    /// The Git at `program`.
+    pub fn at(program: impl Into<PathBuf>) -> Git;
+    /// Run it with `key` set to `value`.
+    pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Git;
+}
+// impl Default
 
 /// The most change lines a manifest keeps (the newest first, as `git log` gives them).
 pub const MAX_CHANGES: usize = 1000;
@@ -370,6 +473,10 @@ pub struct Product {
     pub name: StageName,
     /// Its version.
     pub version: Version,
+}
+impl Product {
+    /// This product raised by `raise`.
+    pub fn raised(&self, raise: &Raise) -> Result<Product, ReleaseError>;
 }
 // impl Display
 
