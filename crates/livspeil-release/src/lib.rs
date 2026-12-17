@@ -12,6 +12,12 @@
 //! and where it stands is its [`Standing`]. A rejected release is never
 //! offered, and neither an update nor a rollback leads to it.
 //!
+//! The developer's side works on the source repository, a [`Checkout`]:
+//! [`Checkout::bump`] raises the version, [`Build`] checks what `make
+//! release` builds and writes its manifest, and [`Store::approve`] and
+//! [`Store::reject`] decide. Only `git` is run, through [`Git`], never a
+//! shell.
+//!
 //! # The store
 //!
 //! [`Store`] is a folder, `$XDG_DATA_HOME/livspeil` (default
