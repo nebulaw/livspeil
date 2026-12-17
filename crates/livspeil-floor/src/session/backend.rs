@@ -35,9 +35,9 @@ use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 
 use super::driver::{Refusal, ScreenDriver, VblankAt};
 use super::probe::{connector_name, mode_info};
+use super::recovery::Recovery;
 use super::seat::{Action, SeatInput};
-use super::seat_epoch::SeatEpoch;
-use super::seat_loss::{ErrorClass, SeatLoss, Verdict, classify};
+use super::seat_loss::{ErrorClass, classify};
 use super::{
     CLIENT_FRAMEBUFFERS, Candidate, DamageRect, DmabufPlane, Flips, Frame, FromSession, Screen,
     Step, ToSession, choose_layouts, pick_mode,
@@ -496,10 +496,8 @@ struct Output {
     /// The seat's input devices, when read.
     input: Option<SeatInput>,
     session: LibSeatSession,
-    /// Accepted seat transitions and duplicate callback diagnostics.
-    seat_epoch: SeatEpoch,
-    /// A permission error waiting for the seat's pause (A63).
-    seat_loss: SeatLoss,
+    /// The seat's comings and goings, and what follows a refused commit.
+    recovery: Recovery,
 }
 
 fn run(
@@ -564,7 +562,7 @@ fn run(
         render_node: output.render_node,
     });
     while !output.stop {
-        if let Err(e) = event_loop.dispatch(output.seat_loss.timeout(Instant::now()), &mut output) {
+        if let Err(e) = event_loop.dispatch(output.recovery.timeout(Instant::now()), &mut output) {
             tracing::error!("session loop: {e}");
             // A dispatch failure is just as terminal as a DRM error. Use the
             // same epoch transition so Live gets every frame back before it
@@ -719,8 +717,7 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
         stop: false,
         input,
         session,
-        seat_epoch: SeatEpoch::default(),
-        seat_loss: SeatLoss::default(),
+        recovery: Recovery::default(),
     };
     Ok((output, (session_notifier, drm_notifier, input_source)))
 }
@@ -1118,6 +1115,7 @@ impl Output {
         if !self.drm.is_active() {
             let _ = flips.pause();
         }
+        self.recovery.screen_lent();
         let old = self.screen.replace(Scanouts {
             serial: self.serial,
             buffers,
@@ -1231,7 +1229,7 @@ impl Output {
             }
             DrmEvent::VBlank(_) => {}
             DrmEvent::Error(e) => {
-                if let Some(freed) = self.seat_loss_steps(e, false, "DRM event") {
+                if let Some(freed) = self.seat_loss_steps(e, "DRM event") {
                     self.steps(freed, VblankAt::default());
                 } else {
                     self.stop_screen(StopReason::new(StopClass::Drm, e));
@@ -1243,7 +1241,7 @@ impl Output {
     fn session_event(&mut self, event: &SessionEvent) {
         match event {
             SessionEvent::PauseSession => {
-                if !self.seat_epoch.transition(false) {
+                if !self.recovery.seat_changed(false) {
                     return;
                 }
                 let output_serial = self
@@ -1251,18 +1249,16 @@ impl Output {
                     .as_ref()
                     .map_or(self.serial, |screen| screen.serial);
                 tracing::info!(
-                    session_epoch = self.seat_epoch.epoch,
+                    session_epoch = self.recovery.seat.epoch,
                     output_serial,
                     seat_active = self.session.is_active(),
-                    duplicate_callbacks = self.seat_epoch.duplicate_callbacks,
+                    duplicate_callbacks = self.recovery.seat.duplicate_callbacks,
                     cursor_plane = self.cursor.is_some(),
                     "session paused (a VT switch away)"
                 );
                 // Make the state machine inactive before doing anything that
                 // could schedule a DRM operation. libseat may already have
                 // revoked master before this callback reaches us.
-                // The seat's pause is the answer to a suspected loss (A63).
-                self.seat_loss.clear();
                 let steps = self
                     .screen
                     .as_mut()
@@ -1291,7 +1287,7 @@ impl Output {
                 self.outbox.send(FromSession::Paused);
             }
             SessionEvent::ActivateSession => {
-                if !self.seat_epoch.transition(true) {
+                if !self.recovery.seat_changed(true) {
                     return;
                 }
                 let output_serial = self
@@ -1299,14 +1295,13 @@ impl Output {
                     .as_ref()
                     .map_or(self.serial, |screen| screen.serial);
                 tracing::info!(
-                    session_epoch = self.seat_epoch.epoch,
+                    session_epoch = self.recovery.seat.epoch,
                     output_serial,
                     seat_active = self.session.is_active(),
-                    duplicate_callbacks = self.seat_epoch.duplicate_callbacks,
+                    duplicate_callbacks = self.recovery.seat.duplicate_callbacks,
                     cursor_plane = self.cursor.is_some(),
                     "session active again"
                 );
-                self.seat_loss.clear();
                 if let Err(e) = self.drm.activate(false) {
                     self.stop_screen(StopReason::new(StopClass::Drm, format!("activate: {e}")));
                     return;
@@ -1315,7 +1310,7 @@ impl Output {
                     // Switched away again before the reset: the next pause
                     // is on its way. No `Resumed` is sent, so Live can see
                     // `Paused` twice.
-                    if self.seat_loss_steps(&e, false, "surface reset").is_some() {
+                    if self.seat_loss_steps(&e, "surface reset").is_some() {
                         return;
                     }
                     self.stop_screen(StopReason::new(
@@ -1375,7 +1370,7 @@ impl Output {
             .as_ref()
             .map_or(self.serial, |screen| screen.serial);
         tracing::error!(
-            session_epoch = self.seat_epoch.epoch,
+            session_epoch = self.recovery.seat.epoch,
             output_serial,
             seat_active = self.session.is_active(),
             cursor_plane = self.cursor.is_some(),
@@ -1405,32 +1400,24 @@ impl Output {
         self.stop = true;
     }
 
-    /// A63: the seat-loss rule (`seat_loss.rs`) applied to a failed commit
-    /// (`modeset` says whether it set the mode). `Some(steps)`: the seat is
-    /// lost, the grace started and the frames went back once; the seat's
-    /// pause then finds nothing to release. `None`: ordinary handling.
-    fn seat_loss_steps(
-        &mut self,
-        error: &DrmError,
-        modeset: bool,
-        what: &str,
-    ) -> Option<Vec<Step>> {
-        let class = classify(error);
-        let steps = self.seat_loss.commit_failed(
-            class,
-            modeset,
-            Instant::now(),
-            self.screen.as_mut().map(|s| &mut s.flips),
-        );
-        if class != ErrorClass::Other && (steps.is_some() || modeset) {
-            tracing::warn!(
-                session_epoch = self.seat_epoch.epoch,
-                seat_active = self.session.is_active(),
-                %error,
-                "{what} may have lost the DRM master; waiting for the seat's pause"
-            );
+    /// `error` reached the screen outside a commit. When it denies access the
+    /// seat is being lost (A63): `Some` with the frames to give back, and the
+    /// seat's pause is awaited. `None`: it is what it says.
+    fn seat_loss_steps(&mut self, error: &DrmError, what: &str) -> Option<Vec<Step>> {
+        if classify(error) != ErrorClass::Permission {
+            return None;
         }
-        steps
+        tracing::warn!(
+            session_epoch = self.recovery.seat.epoch,
+            seat_active = self.session.is_active(),
+            %error,
+            "{what}: the seat may be going; waiting for its pause"
+        );
+        Some(self.recovery.access_denied(
+            &format!("{what}: {error}"),
+            self.screen.as_mut().map(|s| &mut s.flips),
+            Instant::now(),
+        ))
     }
 
     /// Retire a cursor plane after the kernel rejects a commit.
@@ -1450,7 +1437,8 @@ impl Output {
                 // The plane clear lost the master: the seat is going away,
                 // and the cursor is not the problem. Keep it; the pause
                 // hides it and the resume resets it.
-                self.seat_loss.suspect(Instant::now());
+                self.recovery
+                    .access_denied(&error.to_string(), None, Instant::now());
                 tracing::warn!(%error, "cursor plane clear lost the seat; waiting for its pause");
                 self.cursor = Some(cursor);
                 return true;
@@ -1521,10 +1509,14 @@ impl Output {
 }
 
 impl ScreenDriver for Output {
-    fn parts(&mut self) -> Option<(u64, &mut Flips, &mut SeatLoss)> {
+    fn parts(&mut self) -> Option<(u64, &mut Flips, &mut Recovery)> {
         self.screen
             .as_mut()
-            .map(|s| (s.serial, &mut s.flips, &mut self.seat_loss))
+            .map(|s| (s.serial, &mut s.flips, &mut self.recovery))
+    }
+
+    fn recovery(&mut self) -> &mut Recovery {
+        &mut self.recovery
     }
 
     fn seat_active(&self) -> bool {
@@ -1582,11 +1574,6 @@ impl ScreenDriver for Output {
 
     fn tell(&mut self, message: FromSession) {
         self.outbox.send(message);
-    }
-
-    fn seat_check(&mut self) -> Verdict {
-        self.seat_loss
-            .check(Instant::now(), self.session.is_active())
     }
 
     fn give_up(&mut self, why: String) {

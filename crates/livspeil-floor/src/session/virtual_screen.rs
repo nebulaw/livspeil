@@ -14,8 +14,8 @@
 use std::time::Instant;
 
 use super::driver::{Refusal, ScreenDriver, VblankAt};
-use super::seat_epoch::SeatEpoch;
-use super::seat_loss::{ErrorClass, SeatLoss, Verdict};
+use super::recovery::Recovery;
+use super::seat_loss::ErrorClass;
 use super::{Flips, Frame, FromSession, Step, ToSession};
 
 /// The size of the cursor plane a virtual screen offers.
@@ -84,9 +84,8 @@ pub struct Ended {
 pub struct VirtualScreen {
     screen: Option<(u64, Flips)>,
     size: (u32, u32),
-    seat: SeatEpoch,
+    recovery: Recovery,
     seat_active: bool,
-    seat_loss: SeatLoss,
     cursor: Option<Cursor>,
     refusing: Vec<Refusing>,
     /// A commit was accepted and its vblank has not come.
@@ -122,9 +121,8 @@ impl VirtualScreen {
         VirtualScreen {
             screen: None,
             size,
-            seat: SeatEpoch::default(),
+            recovery: Recovery::default(),
             seat_active: true,
-            seat_loss: SeatLoss::default(),
             cursor: cursor.then(Cursor::default),
             refusing: Vec::new(),
             in_flight: false,
@@ -158,6 +156,7 @@ impl VirtualScreen {
         if !self.seat_active {
             let _ = flips.pause();
         }
+        self.recovery.screen_lent();
         self.in_flight = false;
         self.screen = Some((serial, flips));
     }
@@ -216,10 +215,9 @@ impl VirtualScreen {
 
     fn pause(&mut self) {
         self.seat_active = false;
-        if !self.seat.transition(false) {
+        if !self.recovery.seat_changed(false) {
             return;
         }
-        self.seat_loss.clear();
         self.in_flight = false;
         if let Some(cursor) = &mut self.cursor {
             cursor.at = None;
@@ -234,10 +232,9 @@ impl VirtualScreen {
 
     fn resume(&mut self) {
         self.seat_active = true;
-        if !self.seat.transition(true) {
+        if !self.recovery.seat_changed(true) {
             return;
         }
-        self.seat_loss.clear();
         if let Some((_, flips, _)) = self.parts() {
             flips.resume();
         }
@@ -363,10 +360,14 @@ impl VirtualScreen {
 }
 
 impl ScreenDriver for VirtualScreen {
-    fn parts(&mut self) -> Option<(u64, &mut Flips, &mut SeatLoss)> {
+    fn parts(&mut self) -> Option<(u64, &mut Flips, &mut Recovery)> {
         self.screen
             .as_mut()
-            .map(|(serial, flips)| (*serial, flips, &mut self.seat_loss))
+            .map(|(serial, flips)| (*serial, flips, &mut self.recovery))
+    }
+
+    fn recovery(&mut self) -> &mut Recovery {
+        &mut self.recovery
     }
 
     fn seat_active(&self) -> bool {
@@ -401,10 +402,6 @@ impl ScreenDriver for VirtualScreen {
         self.clock.unwrap_or_else(Instant::now)
     }
 
-    fn seat_check(&mut self) -> Verdict {
-        self.seat_loss.check(self.now(), self.seat_active)
-    }
-
     fn give_up(&mut self, why: String) {
         if self.stopped {
             return;
@@ -418,3 +415,6 @@ impl ScreenDriver for VirtualScreen {
         self.tell(FromSession::Stopped(why));
     }
 }
+
+#[cfg(test)]
+mod tests;

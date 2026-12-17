@@ -12,7 +12,8 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use super::seat_loss::{ErrorClass, SeatLoss, Verdict};
+use super::recovery::{Due, Reaction, Recovery};
+use super::seat_loss::ErrorClass;
 use super::{Flips, Frame, FromSession, Step};
 
 /// Why the driver refused a commit.
@@ -64,9 +65,12 @@ fn message_of(step: &Step, screen: u64, vblank: VblankAt) -> Option<FromSession>
 
 /// A screen that can be committed to.
 pub(super) trait ScreenDriver {
-    /// The current screen: its number and the ledger of its frames, with the
-    /// suspicion that the seat is being taken away.
-    fn parts(&mut self) -> Option<(u64, &mut Flips, &mut SeatLoss)>;
+    /// The current screen: its number and the ledger of its frames, with
+    /// what to do when the driver refuses.
+    fn parts(&mut self) -> Option<(u64, &mut Flips, &mut Recovery)>;
+
+    /// What to do when the driver refuses, with or without a screen.
+    fn recovery(&mut self) -> &mut Recovery;
 
     /// Whether the seat grants commits now.
     fn seat_active(&self) -> bool;
@@ -87,9 +91,6 @@ pub(super) trait ScreenDriver {
     /// Live was told of `step`: what only the driver holds may go.
     fn told(&mut self, _step: &Step) {}
 
-    /// What a suspected seat loss has come to.
-    fn seat_check(&mut self) -> Verdict;
-
     /// The screen cannot go on: give every frame back, say `why`, stop.
     fn give_up(&mut self, why: String);
 
@@ -98,11 +99,16 @@ pub(super) trait ScreenDriver {
         Instant::now()
     }
 
-    /// Do what time brought about. A seat still active after the grace of a
-    /// suspected loss is a real permission fault, and fails closed.
+    /// Do what the time brought.
     fn due(&mut self) {
-        if self.seat_check() == Verdict::Fail {
-            self.give_up("DRM refused access and the seat stayed active".into());
+        let (now, seat_active) = (self.now(), self.seat_active());
+        match self.recovery().due(now, seat_active) {
+            Due::Nothing => {}
+            Due::TryAgain => {
+                let steps = self.parts().map(|(_, flips, _)| flips.try_again());
+                self.steps(steps.unwrap_or_default(), VblankAt::default());
+            }
+            Due::GiveUp(why) => self.give_up(why),
         }
     }
 
@@ -138,32 +144,36 @@ pub(super) trait ScreenDriver {
             }
             return true;
         }
-        let Err(refusal) = self.commit(step) else {
-            return true;
-        };
+        let refused = self.commit(step).err();
         let now = self.now();
-        let Some((_, flips, seat_loss)) = self.parts() else {
+        let Some((_, flips, recovery)) = self.parts() else {
             return false;
         };
-        let modeset = match step {
-            Step::Flip { modeset, .. } | Step::FlipClient { modeset, .. } => *modeset,
-            _ => false,
+        let Some(refusal) = refused else {
+            recovery.accepted(step);
+            return true;
         };
         tracing::warn!(?step, why = refusal.why, "the screen refused a commit");
-        if let Some(freed) = seat_loss.commit_failed(refusal.class, modeset, now, Some(flips)) {
-            queue.retain(|s| !s.is_commit());
-            queue.extend(freed);
-            return true;
+        match recovery.refused(step, &refusal, flips, now) {
+            Reaction::SeatLost(freed) => {
+                tracing::warn!("the seat may be going; waiting for its pause");
+                queue.retain(|s| !s.is_commit());
+                queue.extend(freed);
+                true
+            }
+            Reaction::GoOn(next) => {
+                let cursor = !matches!(step, Step::FlipClient { .. });
+                if cursor && !self.cursor_refused("a commit with it was refused") {
+                    return false;
+                }
+                queue.extend(next);
+                true
+            }
+            Reaction::GiveUp(last, why) => {
+                self.steps(last, VblankAt::default());
+                self.give_up(why);
+                false
+            }
         }
-        let next = match step {
-            Step::Flip { buffer, .. } => flips.failed(*buffer, modeset),
-            Step::FlipClient { id, .. } => flips.failed_client(*id, modeset),
-            _ => flips.state_failed(),
-        };
-        if !self.cursor_refused("a commit with it was refused") {
-            return false;
-        }
-        queue.extend(next);
-        true
     }
 }

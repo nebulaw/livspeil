@@ -1,0 +1,208 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What a screen does after the driver refused a commit, and at each moment
+//! it set for itself. Pure: [`ScreenDriver`](super::driver::ScreenDriver)
+//! carries it out, on the seat's screen and on the virtual one alike.
+//!
+//! - Access denied: the seat is being taken away. Every frame goes back and
+//!   the seat's pause is awaited ([`SeatLoss`]).
+//! - An app's buffer refused: only that buffer is, and Live draws it. It says
+//!   nothing about the screen and is never counted against it.
+//! - A frame of the screen's own refused: it goes back, Live draws again, and
+//!   that frame is tried after a pause, a bounded number of times
+//!   ([`Refusals`]). Only then does the session end.
+//!
+//! Each of these is one deadline of [`Recovery::timeout`] and
+//! [`Recovery::due`]; the time limit of a flip whose vblank never comes
+//! (A74) belongs here too.
+
+use std::time::{Duration, Instant};
+
+use super::driver::Refusal;
+use super::refusals::{After, Refusals, TRIES};
+use super::seat_epoch::SeatEpoch;
+use super::seat_loss::{ErrorClass, SeatLoss};
+use super::{Flips, Step};
+
+/// What a refused commit leads to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Reaction {
+    /// The seat is going: the frames go back, and commits still queued
+    /// cannot succeed.
+    SeatLost(Vec<Step>),
+    /// Go on with these steps.
+    GoOn(Vec<Step>),
+    /// Do these steps, then end the screen for this reason.
+    GiveUp(Vec<Step>, String),
+}
+
+/// What the time brought.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Due {
+    Nothing,
+    /// The pause after a refusal is over.
+    TryAgain,
+    /// The screen cannot go on, for this reason.
+    GiveUp(String),
+}
+
+/// See the module.
+#[derive(Debug, Default)]
+pub(super) struct Recovery {
+    pub(super) seat: SeatEpoch,
+    seat_loss: SeatLoss,
+    refusals: Refusals,
+}
+
+impl Recovery {
+    /// The driver took `commit`: access is not denied, and a frame taken ends
+    /// a row of refusals. A commit of the state alone does not: the pointer
+    /// moving would keep a screen alive that shows no frame.
+    pub(super) fn accepted(&mut self, commit: &Step) {
+        self.seat_loss.clear();
+        if *commit != Step::State {
+            self.refusals.clear();
+        }
+    }
+
+    /// The driver refused `commit`.
+    pub(super) fn refused(
+        &mut self,
+        commit: &Step,
+        refusal: &Refusal,
+        flips: &mut Flips,
+        now: Instant,
+    ) -> Reaction {
+        if refusal.class == ErrorClass::Permission {
+            return Reaction::SeatLost(self.access_denied(&refusal.why, Some(flips), now));
+        }
+        match commit {
+            Step::Flip {
+                buffer, modeset, ..
+            } => match self.refusals.refused(now) {
+                After::Pause { modeset: set } => {
+                    flips.hold();
+                    Reaction::GoOn(flips.failed(*buffer, *modeset || set))
+                }
+                After::GiveUp => {
+                    flips.hold();
+                    Reaction::GiveUp(
+                        flips.failed(*buffer, *modeset),
+                        format!(
+                            "the screen refused {TRIES} frames in a row, the last one {}: {}",
+                            if *modeset {
+                                "with the mode"
+                            } else {
+                                "as a page flip"
+                            },
+                            refusal.why
+                        ),
+                    )
+                }
+            },
+            Step::FlipClient { id, modeset } => Reaction::GoOn(flips.failed_client(*id, *modeset)),
+            _ => Reaction::GoOn(flips.state_failed()),
+        }
+    }
+
+    /// A new screen is lent: what the old one refused says nothing of it.
+    pub(super) fn screen_lent(&mut self) {
+        self.refusals.clear();
+    }
+
+    /// The driver denied access: the seat may be going. `flips` gives every
+    /// frame back, and the next flip after the seat's return sets the mode.
+    pub(super) fn access_denied(
+        &mut self,
+        why: &str,
+        flips: Option<&mut Flips>,
+        now: Instant,
+    ) -> Vec<Step> {
+        self.seat_loss.suspect(now, why);
+        self.refusals.clear();
+        flips.map(Flips::pause).unwrap_or_default()
+    }
+
+    /// The seat went (`active` false) or came back: what was suspected or
+    /// refused before is over. False for a repeated callback, which changes
+    /// nothing.
+    pub(super) fn seat_changed(&mut self, active: bool) -> bool {
+        if !self.seat.transition(active) {
+            return false;
+        }
+        self.seat_loss.clear();
+        self.refusals.clear();
+        true
+    }
+
+    /// How long the event loop may sleep before [`Self::due`] must be asked
+    /// again; `None` while there is nothing to wait for.
+    pub(super) fn timeout(&self, now: Instant) -> Option<Duration> {
+        [self.seat_loss.ends_at(), self.refusals.again_at()]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|at| at.saturating_duration_since(now))
+    }
+
+    /// What `now` brings.
+    pub(super) fn due(&mut self, now: Instant, seat_active: bool) -> Due {
+        if let Some(why) = self.seat_loss.check(now, seat_active) {
+            return Due::GiveUp(format!("access denied and the seat stayed active: {why}"));
+        }
+        if self.refusals.pause_over(now) {
+            return Due::TryAgain;
+        }
+        Due::Nothing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal(class: ErrorClass) -> Refusal {
+        Refusal {
+            class,
+            why: "no".into(),
+        }
+    }
+
+    #[test]
+    fn a_commit_that_succeeds_clears_the_suspicion() {
+        let now = Instant::now();
+        for taken in [
+            Step::State,
+            Step::FlipClient {
+                id: 1,
+                modeset: false,
+            },
+        ] {
+            let mut recovery = Recovery::default();
+            recovery.access_denied("no", None, now);
+            assert!(recovery.timeout(now).is_some());
+            recovery.accepted(&taken);
+            assert_eq!(recovery.timeout(now), None);
+            assert_eq!(
+                recovery.due(now + Duration::from_secs(60), true),
+                Due::Nothing
+            );
+        }
+    }
+
+    #[test]
+    fn the_loop_sleeps_unless_a_pause_or_a_grace_runs() {
+        let now = Instant::now();
+        let mut recovery = Recovery::default();
+        assert_eq!(recovery.timeout(now), None);
+        let mut flips = Flips::new(3);
+        let steps = flips.present(0).expect("live");
+        recovery.refused(&steps[0], &refusal(ErrorClass::Other), &mut flips, now);
+        let pause = recovery.timeout(now).expect("a pause runs");
+        assert_eq!(recovery.due(now + pause, true), Due::TryAgain);
+        assert_eq!(recovery.timeout(now + pause), None, "nothing spins");
+        assert!(recovery.seat_changed(false));
+        assert!(!recovery.seat_changed(false), "a repeat changes nothing");
+    }
+}

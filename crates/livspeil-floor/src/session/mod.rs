@@ -95,6 +95,10 @@ mod headless;
 mod input;
 mod probe;
 #[cfg(feature = "session")]
+mod recovery;
+#[cfg(feature = "session")]
+mod refusals;
+#[cfg(feature = "session")]
 mod seat;
 #[cfg(feature = "session")]
 mod seat_epoch;
@@ -598,6 +602,8 @@ pub struct Flips {
     state: bool,
     /// The state changed since the last commit that carried it.
     state_dirty: bool,
+    /// No commit starts now ([`Flips::hold`]): frames wait.
+    held_off: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -653,6 +659,7 @@ impl Flips {
             modeset: true,
             state: false,
             state_dirty: false,
+            held_off: false,
         }
     }
 
@@ -716,6 +723,9 @@ impl Flips {
     /// After a commit ended or failed: the waiting frame flips, else a
     /// cursor change waiting goes alone.
     fn next(&mut self) -> Option<Step> {
+        if self.held_off {
+            return None;
+        }
         if let Some(next) = self.ready.take() {
             return Some(self.start(next));
         }
@@ -725,6 +735,23 @@ impl Flips {
             return Some(Step::State);
         }
         None
+    }
+
+    /// Start no commit until [`Flips::try_again`] or a pause: the driver
+    /// refused one, and the next is tried a little later. A frame presented
+    /// meanwhile waits as behind a flip, the newest wins.
+    pub fn hold(&mut self) {
+        self.held_off = true;
+    }
+
+    /// The hold is over: the waiting frame flips, or a waiting state change
+    /// goes.
+    pub fn try_again(&mut self) -> Vec<Step> {
+        self.held_off = false;
+        if self.busy() {
+            return Vec::new();
+        }
+        self.next().into_iter().collect()
     }
 
     /// The screen's state changed (the cursor moved or changed, variable
@@ -756,7 +783,7 @@ impl Flips {
         if !self.active {
             return vec![free_pending(pending)];
         }
-        if self.busy() {
+        if self.busy() || self.held_off {
             let old = self.ready.replace(pending);
             return old.map(free_pending).into_iter().collect();
         }
@@ -855,6 +882,7 @@ impl Flips {
         // The modeset after the pause carries the cursor.
         self.state = false;
         self.state_dirty = false;
+        self.held_off = false;
         let pending = [self.flipping.take(), self.ready.take()];
         let mut frames = [self.shown.take(), None, None];
         for (slot, pending) in frames[1..].iter_mut().zip(pending) {

@@ -744,21 +744,27 @@ The kernel takes the DRM master before libseat's pause callback reaches the
 session thread, so the flip in flight can fail with `EACCES` or `EPERM`
 while the seat still reads as active (A63). That is not a screen failure:
 `session/seat_loss.rs` is the one rule. A permission error from a flip, a
-state commit, a DRM event, a plane clear, or the activate and reset on the
-way back pauses the frame ledger at once (every frame back to Live once, the
-next flip sets the mode) and starts a grace of one second (`SEAT_LOSS_GRACE`)
-for the seat's pause. The pause clears the suspicion and skips the cursor
-plane clear (it cannot succeed without the master); a seat still active
-when the grace ends fails closed as `drm`. Other errors (`EINVAL`,
-`ENODEV`) are unchanged. Ctrl+Alt+F-key switching is the common trigger.
-Smithay runs a TEST_ONLY commit first and folds its errno into `TestFailed`,
-so a modeset that loses the master shows up as `TestFailed`: on a modeset
-that error also starts the grace, but the frame is still refused as before
-(a direct-scanout refusal stays a `Refused`); a genuine refusal costs only a
-grace that the pause clears or that fails closed. A suspicion still pending
-when the seat reads inactive is stale and is dropped at the next check, so
-it cannot keep the loop awake. A `reset_state` failure on the way back sends
-no `Resumed`, so Live can see `Paused` twice.
+state commit, a DRM event or the reset on the way back pauses the frame
+ledger at once (every frame back to Live once, the next flip sets the mode)
+and starts a grace of one second (`SEAT_LOSS_GRACE`) for the seat's pause.
+Nothing is tried during the grace, so only the seat's pause clears the
+suspicion, and its return lets frames go out again; a seat still active when the grace ends fails closed as `drm`, with what was denied
+first. A suspicion still pending when the seat reads inactive is stale and is
+dropped at the next check, so it cannot keep the loop awake. A `reset_state`
+failure on the way back sends no `Resumed`, so Live can see `Paused` twice.
+
+Every other refusal is the picture's, not the seat's (A73,
+`session/recovery.rs`). A client's buffer refused is `Refused` and only that
+buffer's: it never counts against the screen. A frame of the screen's own
+goes back to Live, which draws again, and the next frame waits out a pause
+before it is tried: 20 ms, 200 ms, 500 ms, then a second three times, for a
+monitor that wakes or a link that retrains; from the third try on it sets the
+mode. A frame the driver takes ends the row, a commit of the state alone does
+not. The seventh refusal in a row ends the session, once, with what was
+refused. Smithay folds the errno of a refused modeset into `TestFailed`, so
+one that lost the master is tried the same way until the seat's pause ends
+that too. `session/driver.rs` is the one loop that commits and reacts, for the
+seat's screen and the headless one.
 
 ### Not done
 
@@ -1108,7 +1114,7 @@ compositor's frame callback is the refresh.
 **Hostile and failure cases.** A client that commits callbacks in a loop
 gets one answer per refresh. Hidden clients are throttled. While the seat
 is paused there are no refreshes and no answers, as now. A refused or
-failed flip composes at the next refresh. The `OutputController` is a
+failed flip is tried again a bounded number of times (part 4). The `OutputController` is a
 plain value with one owner, the host today and the output thread in stage 3
 (it is `Send`): no lock, so no call waits or fails for another owner. A
 decision cannot fail: a time before the last one counts as the last one,

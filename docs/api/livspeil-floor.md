@@ -2443,6 +2443,10 @@ impl Flips {
     pub fn uses_client(&self, id: u64) -> bool;
     /// Whether the session is active (not paused).
     pub fn active(&self) -> bool;
+    /// Start no commit until [`Flips::try_again`] or a pause: the driver refused one, and the next is tried a little later.
+    pub fn hold(&mut self);
+    /// The hold is over: the waiting frame flips, or a waiting state change goes.
+    pub fn try_again(&mut self) -> Vec<Step>;
     /// The screen's state changed (the cursor moved or changed, variable refresh was switched).
     pub fn state_changed(&mut self) -> Vec<Step>;
     /// The driver refused a state-only commit, or there was nothing to commit it with: it is dropped (the next change or flip carries the state), and a waiting frame flips.
