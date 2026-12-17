@@ -440,7 +440,7 @@ mod tests {
     use livspeil_ui_compositor::{MAX_OPEN_FRAMES, SubmissionId, shared_content};
 
     fn screen_event_is_current(current: Option<u64>, event: u64) -> bool {
-        super::super::screen_event_is_current(current, event)
+        super::super::state::screen_event_is_current(current, event)
     }
 
     fn window(id: u64, generation: u64) -> PresentedWindow {

@@ -10,7 +10,7 @@
 
 use livspeil_inspect::{Inspect, Inspector};
 
-use super::State;
+use super::state::State;
 use livspeil_ui_compositor::OutputController;
 
 /// The host's timing facts, borrowed for one answer.
