@@ -151,7 +151,7 @@ impl ServerState {
     /// Re-admit a layer before mapping its next buffer. The surface must be
     /// included in the transaction while still unmapped so its geometry is
     /// current when the first `FromFloor::Layer` message is emitted.
-    pub(super) fn activate_layer(&mut self, index: usize) {
+    fn activate_layer(&mut self, index: usize) {
         if self.windows[index].layer.is_none() {
             return;
         }
@@ -161,9 +161,32 @@ impl ServerState {
         self.arrange_layers();
     }
 
+    /// Window `index` has its first content, `size` logical pixels: it is
+    /// open, and on the output from now until it has none (`unmap`, or its
+    /// role destroyed). A surface with no content is on no output: a client
+    /// told otherwise takes it for a change of a size it does not have yet.
+    pub(super) fn map_window(&mut self, index: usize, size: (u32, u32)) {
+        self.activate_layer(index);
+        let window = &mut self.windows[index];
+        window.mapped = true;
+        if let Some(surface) = window.surface.as_ref() {
+            self.output.enter(surface);
+        }
+        self.tell_opened(index, size);
+    }
+
+    /// `window` shows nothing any more: neither it nor its menus, whose
+    /// content goes with it, are on the output.
+    pub(super) fn leave_output(&self, window: &Window) {
+        let menus = window.popups.iter().map(|popup| popup.surface.wl_surface());
+        for surface in window.surface.iter().chain(menus) {
+            self.output.leave(surface);
+        }
+    }
+
     /// Tell Live window `index` is open at `size`, then what it asked
     /// for before (fullscreen). An overlay is told as one.
-    pub(super) fn tell_opened(&mut self, index: usize, size: (u32, u32)) {
+    fn tell_opened(&mut self, index: usize, size: (u32, u32)) {
         if self.windows[index].layer.is_some() {
             self.tell_layer(index);
             self.update_keyboard_focus();
@@ -303,7 +326,6 @@ impl WlrLayerShellHandler for ServerState {
         };
         let id = WindowId(self.next_window);
         self.next_window = self.next_window.saturating_add(1).max(1);
-        self.output.enter(surface.wl_surface());
         self.send_scale(surface.wl_surface());
         tracing::debug!(
             window = ?id,
@@ -349,6 +371,7 @@ impl WlrLayerShellHandler for ServerState {
             return;
         };
         let window = self.windows.remove(index);
+        self.leave_output(&window);
         if self.desired_keyboard_focus == Some(window.id) {
             self.desired_keyboard_focus = None;
         }
@@ -373,9 +396,9 @@ impl XdgShellHandler for ServerState {
         surface.with_pending_state(|s| s.decoration_mode = Some(DecorationMode::ServerSide));
         let id = WindowId(self.next_window);
         self.next_window += 1;
-        // On the output from the start, so it draws its first picture at
-        // the output's scale.
-        self.output.enter(surface.wl_surface());
+        // Its scale from the start, for a client that asks for the exact one
+        // to draw its first picture at; on the output once it has that
+        // picture (`map_window`).
         self.send_scale(surface.wl_surface());
         self.windows
             .push(Window::new(id, client, Shell::Xdg(surface)));
@@ -539,6 +562,10 @@ impl XdgShellHandler for ServerState {
         surface.send_popup_done();
     }
 
+    fn popup_destroyed(&mut self, surface: PopupSurface) {
+        self.remove_popup(surface.wl_surface());
+    }
+
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         if let Some(i) = self
             .windows
@@ -564,6 +591,7 @@ impl XdgShellHandler for ServerState {
                 self.dismiss_popup_grab();
             }
             let w = self.windows.remove(i);
+            self.leave_output(&w);
             if self.desired_keyboard_focus == Some(w.id) {
                 self.desired_keyboard_focus = None;
             }

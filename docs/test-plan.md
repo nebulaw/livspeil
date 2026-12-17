@@ -433,6 +433,14 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N119 | Through nested Live: an app that says game opens, then disconnects | Live's pictures know it as a game; forgotten once it closed |
 | N120 | Through nested Live with `wp_presentation` on: two commits with feedback, each shown by a refresh built from Live's own store (`presentation::n120_feedback_follows_the_generation_the_floor_queued_at_commit`) | Each refresh completes its own commit's feedback with the time and sequence given: the generation Live reports is the one the Floor queued at commit (A56). The vblank time is supplied by the test; a real vblank needs the GPU session probes. |
 | N121 | The same, on a window with a subsurface (whole-tree frames): two commits with feedback and no refresh between them (`presentation::n121_a_frame_replaced_before_a_draw_ends_its_feedback_at_once`) | The first commit's feedback ends discarded at once, from the store's report of the replaced frame; the refresh then presents the second (A56) |
+| N122 | The Floor at scale 1.5: a window of a client with fractional scale, and one asking to be fullscreen, from its first commit to its second picture (A44; `tests/outputs.rs`) | Told its scale before it draws; one `wl_surface.enter`, after its first content |
+| N123 | The output changes twice while a window has nothing drawn | The window learns the last scale and enters once, after its content; a surface with no role never does |
+| N124 | A window takes its content away, twice; one does with its menu open; another's role is destroyed under its surface | One `leave` each, the menu's too |
+| N125 | A menu whose role is destroyed and surface kept; a layer surface mapped, unmapped, mapped again, then its role destroyed | Each enters with its content and leaves once each time it loses it |
+| N126 | Eight menus opened and closed, by: role then surface, the role alone, the surface first, disconnecting; a menu closed before its open submenu; a layer surface's menus, closed by themselves and with the layer surface's role (`server/state/output_tests.rs`, on the Floor's own state) | The output's set of surfaces does not grow: the menu, and any opened from it, is gone from it at once, and nothing is left once the client is |
+| N127 | Two X11 windows (XWayland on its own display): another surface takes the place of an open window's, then the window is unmapped | The replaced surface leaves the output, then the window's own |
+| N128 | A client binds an output again once its window has content, and again once it has none | Told at once that the window is on it, and that it left; nothing for the empty window |
+| N129 | A menu's role is destroyed, and its surface made a menu again elsewhere (`tests/server.rs`) | The window is drawn without the first menu; the second is drawn and takes the pointer where it is |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
@@ -558,7 +566,7 @@ keyring. Each skips (said) without a GPU, XWayland, its app or
 | --- | --- | --- |
 | T70 | mpv fullscreen on X11 with GLX (as Minecraft draws), no input (A40) | The 300 frames play in about 5 s with almost none dropped. Before the fix: two of mpv's buffers shown, then nothing for the rest of the run |
 | T71 | The same with Vulkan on X11 (A40) | As T70 |
-| T72 | The same with Vulkan on Wayland | As T70. Fails on A44 until mpv draws on Livspeil's Wayland |
+| T72 | The same with Vulkan on Wayland | As T70. Before A44's fix mpv ended with a protocol error at its start |
 | T73 | T71's video once mpv's buffer is shown as it is (A38, F2.4) | Live composes no frame of its own between mpv's first and last buffer shown directly |
 | T75 | Five wheel clicks down over a fullscreen X11 window (A47) | Five core presses of button 5 |
 | T76 | The same read through XInput 2, as Chromium and Electron apps read it (A47) | Five motions of the scroll valuator, one per click |

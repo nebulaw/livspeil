@@ -335,8 +335,8 @@ fn t71_x11_vulkan_fullscreen_shows_every_frame_with_no_input() {
     }
 }
 
-/// T72: the same through Vulkan on Wayland (fails on A44: mpv never
-/// draws on Livspeil's Wayland).
+/// T72: the same through Vulkan on Wayland (A44: mpv ended with a
+/// protocol error when told it was on the output before it had drawn).
 #[test]
 #[ignore = "a probe: needs a GPU and mpv"]
 fn t72_wayland_vulkan_fullscreen_shows_every_frame_with_no_input() {

@@ -13,6 +13,8 @@ mod handlers;
 mod input;
 mod inspect;
 mod live;
+#[cfg(test)]
+mod output_tests;
 mod popups;
 mod shell;
 mod x11;
@@ -695,6 +697,10 @@ impl Window {
         for (_, mut part) in self.child_content.drain() {
             dropped.add(part.unmap());
         }
+        // Its menus' content went with the rest.
+        for popup in &mut self.popups {
+            popup.mapped = false;
+        }
         (std::mem::take(&mut self.mapped), dropped)
     }
 
@@ -909,6 +915,24 @@ struct Data {
     display: Display<ServerState>,
 }
 
+impl Data {
+    /// After each turn of the loop: what the turn left to send or tidy.
+    fn settle(&mut self) {
+        if let Err(e) = self.display.flush_clients() {
+            tracing::debug!("floor server: flush: {e}");
+        }
+        self.state.popup_manager.cleanup();
+        self.state.flush_surface_frames();
+        self.state.prune_input_method_popups();
+        self.state.prune_dnd_icons();
+        self.state.tell_gone();
+        // A client may have destroyed its constraint.
+        self.state.update_constraint();
+        self.state.reopen_if_due();
+        self.state.prune_devices();
+    }
+}
+
 /// Run the server until it is told to stop; report how it started on
 /// `ready` and why it stopped on `out`.
 pub(crate) fn run(
@@ -942,7 +966,23 @@ fn serve(
     channel: Channel<ToFloor>,
     ready: &SyncSender<Result<Option<String>, ServerError>>,
 ) -> Result<(), ServerError> {
-    let mut event_loop: EventLoop<'static, Data> =
+    let (mut event_loop, mut data, socket) = open(options, out, channel)?;
+    let _ = ready.send(Ok(socket));
+    event_loop
+        .run(None, &mut data, Data::settle)
+        .map_err(|e| fail("event loop", e))
+}
+
+/// The server before its first turn: its loop, what the loop owns, and the
+/// socket's name when it listens.
+type Opened = (EventLoop<'static, Data>, Data, Option<String>);
+
+fn open(
+    options: ServerOptions,
+    out: Outbox,
+    channel: Channel<ToFloor>,
+) -> Result<Opened, ServerError> {
+    let event_loop: EventLoop<'static, Data> =
         EventLoop::try_new().map_err(|e| fail("event loop", e))?;
     let mut display: Display<ServerState> = Display::new().map_err(|e| fail("display", e))?;
     let dh = display.handle();
@@ -997,24 +1037,7 @@ fn serve(
         })
         .map_err(|e| fail("message source", e))?;
 
-    let mut data = Data { state, display };
-    let _ = ready.send(Ok(socket));
-    event_loop
-        .run(None, &mut data, |data| {
-            if let Err(e) = data.display.flush_clients() {
-                tracing::debug!("floor server: flush: {e}");
-            }
-            data.state.popup_manager.cleanup();
-            data.state.flush_surface_frames();
-            data.state.prune_input_method_popups();
-            data.state.prune_dnd_icons();
-            data.state.tell_gone();
-            // A client may have destroyed its constraint.
-            data.state.update_constraint();
-            data.state.reopen_if_due();
-            data.state.prune_devices();
-        })
-        .map_err(|e| fail("event loop", e))
+    Ok((event_loop, Data { state, display }, socket))
 }
 
 /// Resolve a surface's root without allowing an untrusted parent chain to
