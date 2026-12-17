@@ -255,15 +255,8 @@ impl ServerState {
         let mut window = self.windows.remove(index);
         let id = window.id;
         let client = window.client;
-        let lends = std::iter::once(window.content.lent)
-            .chain(window.child_content.values().map(|content| content.lent))
-            .flatten()
-            .collect::<Vec<_>>();
-        for lend in lends {
-            self.release_lent_picture_for_window(lend, id);
-        }
-        let (mapped, dropped) = window.unmap();
-        self.settle_dropped(client, dropped);
+        let (mapped, unsent) = window.unmap();
+        self.give_back_unsent(unsent);
         self.leave_output(&window);
         self.forget_surface_frame_state(id);
         if mapped {
@@ -287,15 +280,8 @@ impl ServerState {
         let mut window = self.windows.remove(index);
         let id = window.id;
         let client = window.client;
-        let lends = std::iter::once(window.content.lent)
-            .chain(window.child_content.values().map(|content| content.lent))
-            .flatten()
-            .collect::<Vec<_>>();
-        for lend in lends {
-            self.release_lent_picture_for_window(lend, id);
-        }
-        let (mapped, dropped) = window.unmap();
-        self.settle_dropped(client, dropped);
+        let (mapped, unsent) = window.unmap();
+        self.give_back_unsent(unsent);
         self.leave_output(&window);
         self.forget_surface_frame_state(id);
         if mapped {

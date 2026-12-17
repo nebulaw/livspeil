@@ -172,20 +172,7 @@ impl BufferHandler for ServerState {
         if let Some(id) = self.gpu_ids.remove(&buffer.id()) {
             // No commit will name it again: its client may have its
             // memory back (what Live made of it stays its own).
-            if let Some(g) = self.gpu.remove(&id) {
-                let GpuState {
-                    client,
-                    bytes,
-                    held,
-                    ..
-                } = g;
-                for h in held {
-                    signal(h.release);
-                }
-                self.gpu_budget.release(client, bytes);
-            }
-            self.gpu_sent.remove(&id);
-            self.out.send(FromFloor::Forget(id));
+            self.forget_gpu(id);
         }
     }
 }

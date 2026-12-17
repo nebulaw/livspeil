@@ -168,7 +168,7 @@ impl ServerState {
             return;
         };
         let window = &mut self.windows[index];
-        let (id, client) = (window.id, window.client);
+        let id = window.id;
         let parents = popup_parents(window.surface.as_ref(), &window.popups);
         let mut gone = Vec::new();
         for (at, popup) in std::mem::take(&mut window.popups).into_iter().enumerate() {
@@ -178,17 +178,17 @@ impl ServerState {
                 window.popups.push(popup);
             }
         }
-        let mut dropped = Dropped::default();
+        let mut unsent = Vec::new();
         for popup in &gone {
             let surface = popup.surface.wl_surface();
             self.output.leave(surface);
             if let Some(part) = self.surface_parts.get(&surface.id())
                 && let Some(mut content) = window.child_content.remove(part)
             {
-                dropped.add(content.unmap());
+                unsent.extend(content.unmap());
             }
         }
-        self.settle_dropped(client, dropped);
+        self.give_back_unsent(unsent);
         self.pending_surface_frames.insert(id);
         tracing::debug!(window = ?id, removed = gone.len(), "floor server: popup closed");
     }

@@ -831,9 +831,8 @@ impl ServerState {
         }
         let w = &mut self.windows[index];
         let id = w.id;
-        let client = w.client;
-        let (told, dropped) = w.unmap();
-        self.settle_dropped(client, dropped);
+        let (told, unsent) = w.unmap();
+        self.give_back_unsent(unsent);
         self.forget_surface_frame_state(id);
         if destroyed {
             self.windows.remove(index);

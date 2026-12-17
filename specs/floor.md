@@ -477,6 +477,10 @@ resident-storage and end-to-end frame-timing measurements.
    `ToFloor::SurfaceFrameDone` when a frame showed the window. The return
    answers nothing: the frame callbacks are answered by the refresh that
    shows the window (part 6, invariant 1), so the app may draw again.
+   The client is charged for the picture (at most 512 MiB a client, 1 GiB
+   in all) from its allocation until it is dropped, whoever has it: if what
+   it showed is gone when it comes back (a closed menu, an unmapped window,
+   a client that left), it is dropped then (A69).
 4. While Live has the picture, the newest buffer waits unread (older ones
    are released) and the damage adds up. A window on a hidden workspace is
    never drawn; its callbacks are answered once a second, so its app

@@ -77,10 +77,9 @@ impl ServerState {
             pointer_position: (0, 0),
             dnd_source: None,
             scratch: Vec::new(),
-            next_lend: 0,
-            shm: ShmBudget::default(),
-            gpu_budget: GpuBudget::default(),
-            lent_pictures: HashMap::new(),
+            shm: Budget::new(MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT),
+            gpu_budget: Budget::new(MAX_DMABUF_BYTES, MAX_DMABUF_BYTES_PER_CLIENT),
+            lendings: Lendings::default(),
             dmabuf: DmabufState::new(),
             dmabuf_global: None,
             layouts: HashMap::new(),
@@ -122,91 +121,6 @@ impl ServerState {
 
     pub(super) fn time(&self) -> u32 {
         u32::try_from(self.start.elapsed().as_millis() % u128::from(u32::MAX)).unwrap_or(0)
-    }
-
-    pub(super) fn allocate_picture(
-        &mut self,
-        client: ClientKey,
-        width: u32,
-        height: u32,
-    ) -> Option<Picture> {
-        let bytes = (width as usize)
-            .checked_mul(height as usize)?
-            .checked_mul(4)?;
-        if !self.shm.reserve(client, bytes) {
-            return None;
-        }
-        match Picture::try_new(width, height) {
-            Ok(picture) => Some(picture),
-            Err(_) => {
-                self.shm.release(client, bytes);
-                None
-            }
-        }
-    }
-
-    pub(super) fn release_picture(&mut self, client: ClientKey, bytes: usize) {
-        self.shm.release(client, bytes);
-    }
-
-    pub(super) fn remember_lent_picture(
-        &mut self,
-        lend: u64,
-        client: ClientKey,
-        window: WindowId,
-        part: SurfacePartId,
-        bytes: usize,
-    ) {
-        self.lent_pictures.insert(
-            lend,
-            LentPicture {
-                client,
-                window,
-                part,
-                bytes,
-            },
-        );
-    }
-
-    pub(super) fn accept_lent_picture(
-        &mut self,
-        lend: u64,
-        window: WindowId,
-        part: SurfacePartId,
-    ) -> bool {
-        self.lent_pictures
-            .get(&lend)
-            .is_some_and(|lent| lent.window == window && lent.part == part)
-            && self.lent_pictures.remove(&lend).is_some()
-    }
-
-    pub(super) fn release_lent_picture(
-        &mut self,
-        lend: u64,
-        window: WindowId,
-        part: SurfacePartId,
-    ) {
-        let Some(lent) = self.lent_pictures.get(&lend).copied() else {
-            return;
-        };
-        if lent.window == window && lent.part == part {
-            self.lent_pictures.remove(&lend);
-            self.release_picture(lent.client, lent.bytes);
-        }
-    }
-
-    pub(super) fn release_lent_picture_for_window(&mut self, lend: u64, window: WindowId) {
-        let Some(lent) = self.lent_pictures.get(&lend).copied() else {
-            return;
-        };
-        if lent.window == window {
-            self.lent_pictures.remove(&lend);
-            self.release_picture(lent.client, lent.bytes);
-        }
-    }
-
-    pub(super) fn release_retained_pictures(&mut self, client: ClientKey, bytes: usize) {
-        self.release_picture(client, bytes);
     }
 
     /// The output is `width` by `height` logical pixels at `scale`.
@@ -317,13 +231,6 @@ impl ServerState {
                 .filter(|w| w.client == key)
                 .map(|w| w.id)
                 .collect();
-            let retained = self
-                .windows
-                .iter()
-                .filter(|w| w.client == key)
-                .map(Window::retained_picture_bytes)
-                .sum();
-            self.release_retained_pictures(key, retained);
             self.release_gpu_client(key);
             self.windows.retain(|w| w.client != key);
             for id in ids {
@@ -342,25 +249,10 @@ impl ServerState {
         let ids: Vec<u64> = self
             .gpu
             .iter()
-            .filter_map(|(&id, gpu)| (gpu.client == client).then_some(id))
+            .filter_map(|(&id, gpu)| (gpu.charge.client() == client).then_some(id))
             .collect();
         for id in ids {
-            let Some(gpu) = self.gpu.remove(&id) else {
-                continue;
-            };
-            let GpuState {
-                client,
-                bytes,
-                held,
-                ..
-            } = gpu;
-            for held in held {
-                signal(held.release);
-            }
-            self.gpu_budget.release(client, bytes);
-            self.gpu_ids.retain(|_, mapped| *mapped != id);
-            self.gpu_sent.remove(&id);
-            self.out.send(FromFloor::Forget(id));
+            self.forget_gpu(id);
         }
     }
 

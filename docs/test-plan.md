@@ -33,6 +33,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73 (the Floor; N56 to N62 and N64 skipped without render node 226:128 or syncobj eventfd) |
+| `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151 (what clients are charged for shared-memory pictures) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
 | `crates/livspeil-ui-host-winit/src/input.rs`, `platform.rs`, `crates/livspeil-ui-core/src/grab.rs` (unit tests) | The pointer grab of N3: raw motion only while held, the end on focus loss, the grab modes |
@@ -441,6 +442,18 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N127 | Two X11 windows (XWayland on its own display): another surface takes the place of an open window's, then the window is unmapped | The replaced surface leaves the output, then the window's own |
 | N128 | A client binds an output again once its window has content, and again once it has none | Told at once that the window is on it, and that it left; nothing for the empty window |
 | N129 | A menu's role is destroyed, and its surface made a menu again elsewhere (`tests/server.rs`) | The window is drawn without the first menu; the second is drawn and takes the pointer where it is |
+| N140 | A69, read from the Debug mode's Floor report (`tests/pictures.rs`, to N151): a menu closed while Live holds the frame that shows it, by role then surface, and by the role alone; the frame comes back, then the window is unmapped | Nothing is lent once the frame is back, and nothing charged once the window is unmapped |
+| N141 | A window unmapped while its picture is out | Charged until the frame comes back, then nothing is |
+| N142 | A subsurface unmapped, or destroyed, while its picture is out | As N140 |
+| N143 | A toplevel's or a layer surface's role destroyed and its surface kept: with the picture back at the Floor, and with it out | Nothing charged once the window is gone and the picture is back |
+| N144 | A frame returned twice, with another picture out; a frame returned for another window; a frame with wrong part ids | The second return, and the wrong window's, settle nothing; a lending is settled by its number, whatever the part ids say |
+| N145 | A client disconnects with the pictures of its six subsurfaces out | They stay charged until the frame comes back, then only the other client is |
+| N146 | A window unmapped, then mapped again at another size, its old picture still out | The late return settles the old picture alone: the new one stays out, the next commit waits for it and is read into it |
+| N147 | Menus of 16 MB opened and closed with their frame out, more than the client's 512 MiB in all | The client goes on, and nothing is left charged |
+| N148 | A window resized, twice, while its picture is out | Each picture is charged its own size until it is settled |
+| N149 | A drag icon dismissed while its picture is out | Charged until the frame comes back |
+| N150 | The lending ledger alone (`server/state/pictures.rs`): numbers made up, used before and for another window; one picture lent again and again | A number settles its own lending, once, and is never given again; the picture is charged once |
+| N151 | A window's content becomes a GPU buffer while its picture is out | The picture is not kept when it comes back, nor charged |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
