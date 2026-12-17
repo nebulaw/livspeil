@@ -530,6 +530,11 @@ pub enum Output {
     Headless(livspeil_floor::session::HeadlessOptions),
 }
 
+/// Whether a screen with `serial` replaces the one with serial `current`.
+fn newer_screen(current: Option<u64>, serial: u64) -> bool {
+    current.is_none_or(|current| serial > current)
+}
+
 /// Whether the session host goes on after the apps were pumped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pumped {
@@ -537,8 +542,8 @@ enum Pumped {
     Quit,
 }
 
-/// The session host's loop: the desktop, its renderer, the nested Floor
-/// and the seat session's state, between wake-ups.
+/// The last frame the UI drew, kept so a content wake can show its scene
+/// again while the UI has nothing new to draw.
 #[derive(Debug, Default)]
 struct RetainedFrame(Option<livspeil_ui_core::Frame>);
 
@@ -565,6 +570,8 @@ impl RetainedFrame {
     }
 }
 
+/// The session host's loop: the desktop, its renderer, the nested Floor
+/// and the seat session's state, between wake-ups.
 struct Host<R> {
     app: App,
     /// The last UI-produced frame. External surface commits may reuse its
@@ -738,7 +745,11 @@ impl<R: SceneRenderer> Host<R> {
                 self.pictures.off_screen(*id, true);
                 self.app.request_frame();
             }
-            FromSession::Screen(_) => self.pictures.all_off_screen(),
+            // A screen `screen_connected` ignores as stale changes nothing:
+            // the current screen still scans these buffers out.
+            FromSession::Screen(info) if self.st.accepts_screen(info.serial) => {
+                self.pictures.all_off_screen();
+            }
             _ => {}
         }
         let attach = matches!(message, FromSession::Gpu { .. }) && self.st.gpu.is_none();
@@ -1746,6 +1757,13 @@ impl State {
         Ok(())
     }
 
+    /// Whether a screen with `serial` is newer than the one shown: the one
+    /// rule for taking a screen in, shared by the buffers it lets go of and
+    /// its connection.
+    fn accepts_screen(&self, serial: u64) -> bool {
+        newer_screen(self.screen.as_ref().map(SessionScreen::serial), serial)
+    }
+
     /// A screen (newer than the one shown) was connected: its buffers are
     /// imported, the desktop is laid out at its scale, and it is drawn
     /// whole.
@@ -1758,12 +1776,11 @@ impl State {
         now: Duration,
     ) -> Result<(), String> {
         let session_id = self.session_id;
-        let current_serial = self.screen.as_ref().map(SessionScreen::serial);
-        if current_serial.is_some_and(|current| screen_info.serial <= current) {
+        if !self.accepts_screen(screen_info.serial) {
             tracing::debug!(
                 session_id,
                 screen = screen_info.serial,
-                current = current_serial,
+                current = self.screen.as_ref().map(SessionScreen::serial),
                 "ignoring stale session screen"
             );
             return Ok(());
@@ -1963,6 +1980,14 @@ pub(super) fn screen_event_is_current(current_screen: Option<u64>, event_screen:
 mod tests {
     use super::*;
     use livspeil_ui_compositor::FrameTrace;
+
+    #[test]
+    fn a_stale_or_repeated_screen_is_not_newer() {
+        assert!(newer_screen(None, 1));
+        assert!(newer_screen(Some(2), 3));
+        assert!(!newer_screen(Some(2), 2), "a repeat changes nothing");
+        assert!(!newer_screen(Some(2), 1), "a stale screen changes nothing");
+    }
 
     #[test]
     fn content_wake_uses_retained_frame_without_drawing_the_app() {

@@ -679,11 +679,9 @@ impl Pictures {
         }
     }
 
-    /// Show `surface`'s GPU buffer on the screen as it is, if it can be:
-    /// its newest buffer (taken now, as a frame would), opaque, shown
-    /// whole, `size` pixels, and not refused by the screen before. `None`
-    /// when it cannot (a shared-memory picture, a buffer cut by its
-    /// window, another size): draw the frame instead.
+    /// Whether [`Pictures::scanout`] would show `surface`'s GPU buffer on
+    /// the screen as it is: its newest buffer, opaque, shown whole, `size`
+    /// pixels, and not refused by the screen before.
     ///
     /// This read-only check is used before the output policy chooses a
     /// route. `scanout` still performs the ownership transfer and can fail
@@ -726,6 +724,11 @@ impl Pictures {
         }
     }
 
+    /// Show `surface`'s GPU buffer on the screen as it is, if it can be:
+    /// its newest buffer (taken now, as a frame would), opaque, shown
+    /// whole, `size` pixels, and not refused by the screen before. `None`
+    /// when it cannot (a shared-memory picture, a buffer cut by its
+    /// window, another size): draw the frame instead.
     pub fn scanout(
         &mut self,
         surface: livspeil_ui_core::SurfaceId,
