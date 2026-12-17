@@ -7,6 +7,7 @@
 //! rows of one colour each, which is short for the flat images the probes
 //! use and names what is wrong in a frame that mixes two of them.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use livspeil_floor::session::DmabufPlane;
@@ -19,6 +20,10 @@ use wgpu::util::align_to;
 pub struct Reader {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    /// What the device refused during a read. wgpu panics on such an
+    /// error unless it is taken, and a panic on the screen's thread would
+    /// end the screen.
+    refused: Arc<Mutex<Option<String>>>,
 }
 
 impl Reader {
@@ -28,27 +33,60 @@ impl Reader {
             backends: wgpu::Backends::VULKAN,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: false,
-            compatible_surface: None,
-            apply_limit_buckets: false,
-        }))
-        .ok()?;
-        let device = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_features: wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF,
-            ..wgpu::DeviceDescriptor::default()
+        let adapter =
+            match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: None,
+                apply_limit_buckets: false,
+            })) {
+                Ok(adapter) => adapter,
+                Err(e) => {
+                    eprintln!("SKIPPING: no Vulkan adapter: {e}");
+                    return None;
+                }
+            };
+        let (device, queue) =
+            match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                required_features: wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF,
+                ..wgpu::DeviceDescriptor::default()
+            })) {
+                Ok(made) => made,
+                Err(e) => {
+                    eprintln!("SKIPPING: no GPU that imports DMA-BUFs: {e}");
+                    return None;
+                }
+            };
+        let refused = Arc::new(Mutex::new(None));
+        let refusal = refused.clone();
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            if let Ok(mut refusal) = refusal.lock() {
+                refusal.get_or_insert_with(|| error.to_string());
+            }
         }));
-        let Ok((device, queue)) = device else {
-            eprintln!("SKIPPING: no GPU that imports DMA-BUFs");
-            return None;
-        };
-        Some(Reader { device, queue })
+        Some(Reader {
+            device,
+            queue,
+            refused,
+        })
     }
 
     /// The pixels of `plane`, read now: the caller keeps its owner from
-    /// drawing into it meanwhile.
-    pub fn read(&self, plane: DmabufPlane, (width, height): (u32, u32)) -> Pixels {
+    /// drawing into it meanwhile. Never panics: it runs on the screen's
+    /// thread.
+    ///
+    /// # Errors
+    /// Why the buffer could not be read.
+    pub fn read(&self, plane: DmabufPlane, size: (u32, u32)) -> Result<Pixels, String> {
+        let pixels = self.copy_out(plane, size);
+        match self.refused.lock().map(|mut refused| refused.take()) {
+            Ok(None) => pixels,
+            Ok(Some(refused)) => Err(refused),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn copy_out(&self, plane: DmabufPlane, (width, height): (u32, u32)) -> Result<Pixels, String> {
         let swapped = matches!(plane.format, ABGR8888 | XBGR8888);
         let image = import(
             &self.device,
@@ -62,7 +100,7 @@ impl Reader {
                 stride: plane.stride,
             },
         )
-        .expect("a buffer the GPU reads")
+        .map_err(|e| format!("import: {e}"))?
         .texture;
         let stride = align_to(width * 4, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let memory = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -86,9 +124,9 @@ impl Reader {
         );
         let transfer = ExternalSampledUse::Transfer;
         self.queue.submit([
-            acquire_sampled(&self.device, &image, transfer).expect("acquire"),
+            acquire_sampled(&self.device, &image, transfer).map_err(|e| format!("acquire: {e}"))?,
             copy.finish(),
-            release_sampled(&self.device, &image, transfer).expect("release"),
+            release_sampled(&self.device, &image, transfer).map_err(|e| format!("release: {e}"))?,
         ]);
         memory.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         self.device
@@ -96,18 +134,18 @@ impl Reader {
                 submission_index: None,
                 timeout: Some(Duration::from_secs(1)),
             })
-            .expect("the copy ends");
+            .map_err(|e| format!("the copy does not end: {e}"))?;
         let bytes = memory
             .slice(..)
             .get_mapped_range()
-            .expect("mapped")
+            .map_err(|e| format!("map: {e}"))?
             .to_vec();
-        Pixels {
+        Ok(Pixels {
             bytes,
             stride: stride as usize,
             width: width as usize,
             swapped,
-        }
+        })
     }
 }
 
@@ -164,17 +202,39 @@ impl Pixels {
     }
 }
 
-/// How much of a picture `width` pixels wide each colour covers, the most
-/// first: the colour and its number of pixels.
-pub fn coverage(bands: &[Band], width: usize) -> Vec<(u32, usize)> {
-    let mut covered: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+/// What one colour covers of a picture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cover {
+    pub colour: u32,
+    pub pixels: usize,
+    /// The smallest rectangle around it: columns and rows.
+    pub columns: std::ops::Range<usize>,
+    pub rows: std::ops::Range<usize>,
+}
+
+/// What each colour covers of a picture `width` pixels wide, the most
+/// first.
+pub fn coverage(bands: &[Band], width: usize) -> Vec<Cover> {
+    let mut covered: Vec<Cover> = Vec::new();
     for band in bands {
-        for (i, (x, colour)) in band.spans.iter().enumerate() {
+        for (i, &(x, colour)) in band.spans.iter().enumerate() {
             let end = band.spans.get(i + 1).map_or(width, |(next, _)| *next);
-            *covered.entry(*colour).or_default() += (end - x) * (band.to - band.from);
+            let pixels = (end - x) * (band.to - band.from);
+            match covered.iter_mut().find(|c| c.colour == colour) {
+                Some(c) => {
+                    c.pixels += pixels;
+                    c.columns = c.columns.start.min(x)..c.columns.end.max(end);
+                    c.rows.end = band.to;
+                }
+                None => covered.push(Cover {
+                    colour,
+                    pixels,
+                    columns: x..end,
+                    rows: band.from..band.to,
+                }),
+            }
         }
     }
-    let mut covered: Vec<(u32, usize)> = covered.into_iter().collect();
-    covered.sort_by_key(|(colour, pixels)| (std::cmp::Reverse(*pixels), *colour));
+    covered.sort_by_key(|c| (std::cmp::Reverse(c.pixels), c.colour));
     covered
 }

@@ -13,13 +13,13 @@
 //! tick of a timer running at the mode's refresh, and that tick is the
 //! vblank. Each vblank is recorded ([`HeadlessRecord`]) for the test to
 //! read; a test that needs the pixels too gets each flipped buffer at
-//! that moment ([`FlipTap`]). There is no DRM master, no modeset, no devices (pointer input
-//! comes from [`HeadlessOptions::input`]) and no cursor image; nothing is
-//! published outside the process. After
+//! that moment ([`FlipTap`]). There is no DRM master, no modeset, no
+//! devices (pointer input comes from [`HeadlessOptions::input`]) and no
+//! cursor image; nothing is published outside the process. After
 //! [`HeadlessOptions::run_for`] the screen says [`FromSession::Stopped`]
 //! and stops, which ends the session host's loop.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -95,8 +95,9 @@ pub struct FlippedFrame {
     pub sequence: u32,
     /// A buffer of the screen's or a client's.
     pub frame: Frame,
-    /// The buffer's plane (a copy of its file).
-    pub plane: DmabufPlane,
+    /// The buffer's plane (a copy of its file), or why there is none: the
+    /// tap hears of every flip, so a frame it cannot read is not missed.
+    pub plane: Result<DmabufPlane, SessionError>,
     /// Its size in pixels.
     pub size: (u32, u32),
 }
@@ -234,6 +235,50 @@ impl Outbox {
     }
 }
 
+/// The planes of the buffers a flip may show, kept for the tap: the
+/// screen's own, and clients' by number.
+#[derive(Default)]
+struct Planes {
+    of: HashMap<Frame, DmabufPlane>,
+    /// Clients' buffers that are gone, kept while the screen uses them.
+    forgotten: HashSet<u64>,
+}
+
+impl Planes {
+    fn keep(&mut self, frame: Frame, plane: DmabufPlane) {
+        self.of.insert(frame, plane);
+    }
+
+    /// A copy of `frame`'s plane.
+    fn copy(&self, frame: Frame) -> Result<DmabufPlane, SessionError> {
+        let plane = self
+            .of
+            .get(&frame)
+            .ok_or_else(|| SessionError(format!("no plane was kept for {frame:?}")))?;
+        copy(plane)
+    }
+
+    /// Client buffer `id` is gone: its plane may go once nothing in
+    /// `flips` uses it ([`Self::prune`]).
+    fn forget(&mut self, id: u64, flips: Option<&Flips>) {
+        self.forgotten.insert(id);
+        self.prune(flips);
+    }
+
+    /// Let go of forgotten buffers that neither wait, flip nor show, as
+    /// the seat backend does with their framebuffers.
+    fn prune(&mut self, flips: Option<&Flips>) {
+        let of = &mut self.of;
+        self.forgotten.retain(|id| {
+            let used = flips.is_some_and(|f| f.uses_client(*id));
+            if !used {
+                of.remove(&Frame::Client(*id));
+            }
+            used
+        });
+    }
+}
+
 /// `plane` with a file of its own.
 fn copy(plane: &DmabufPlane) -> Result<DmabufPlane, SessionError> {
     Ok(DmabufPlane {
@@ -253,9 +298,8 @@ struct Headless {
     outbox: Outbox,
     /// The lent buffers (kept alive while Live may draw into them).
     buffers: Vec<GbmBuffer>,
-    /// The planes of every buffer a flip may show, for the tap: the
-    /// screen's own, and clients' by number until forgotten.
-    planes: HashMap<Frame, DmabufPlane>,
+    /// For the tap: empty without one.
+    planes: Planes,
     flips: Option<Flips>,
     /// A commit is in flight; the next tick completes it.
     in_flight: bool,
@@ -289,7 +333,7 @@ fn run(
         gbm,
         outbox,
         buffers: Vec::new(),
-        planes: HashMap::new(),
+        planes: Planes::default(),
         flips: None,
         in_flight: false,
         sequence: 0,
@@ -386,7 +430,7 @@ impl Headless {
                 size,
             } if screen == SERIAL => {
                 if self.options.on_flip.is_some() {
-                    self.planes.insert(Frame::Client(id), plane);
+                    self.planes.keep(Frame::Client(id), plane);
                 }
                 let steps = match self.flips.as_mut() {
                     Some(flips) if size == self.options.size => flips.present_client(id),
@@ -404,9 +448,7 @@ impl Headless {
                     self.state_changed();
                 }
             }
-            ToSession::Forget(id) => {
-                self.planes.remove(&Frame::Client(id));
-            }
+            ToSession::Forget(id) => self.planes.forget(id, self.flips.as_ref()),
             ToSession::Shutdown => self.signal.stop(),
             ToSession::Present { .. } | ToSession::Scanout { .. } | ToSession::Input(_) => {}
         }
@@ -465,7 +507,7 @@ impl Headless {
         }
         if self.options.on_flip.is_some() {
             for (buffer, plane) in planes.iter().enumerate() {
-                self.planes.insert(Frame::Buffer(buffer), copy(plane)?);
+                self.planes.keep(Frame::Buffer(buffer), copy(plane)?);
             }
         }
         self.buffers = buffers;
@@ -504,6 +546,7 @@ impl Headless {
             // A commit that ended without showing a frame carried state.
             vblank.state = vblank.flipped.is_none();
             self.tap(vblank);
+            self.planes.prune(self.flips.as_ref());
             self.steps(steps);
         }
         self.options.record.push(vblank);
@@ -514,14 +557,12 @@ impl Headless {
         let (Some(tap), Some(frame)) = (&self.options.on_flip, vblank.flipped) else {
             return;
         };
-        if let Some(plane) = self.planes.get(&frame).and_then(|p| copy(p).ok()) {
-            (tap.0)(FlippedFrame {
-                sequence: vblank.sequence,
-                frame,
-                plane,
-                size: self.options.size,
-            });
-        }
+        (tap.0)(FlippedFrame {
+            sequence: vblank.sequence,
+            frame,
+            plane: self.planes.copy(frame),
+            size: self.options.size,
+        });
     }
 
     /// Do `steps` as the seat backend does, with the timer for a driver.
@@ -561,5 +602,55 @@ impl Headless {
         self.outbox
             .send(FromSession::Stopped(format!("headless screen: {why}")));
         self.signal.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plane() -> DmabufPlane {
+        DmabufPlane {
+            fd: std::fs::File::open("/dev/null").expect("a file").into(),
+            format: 0,
+            modifier: 0,
+            offset: 0,
+            stride: 0,
+        }
+    }
+
+    #[test]
+    fn a_forgotten_buffers_plane_stays_until_it_is_off_the_screen() {
+        let mut planes = Planes::default();
+        let mut flips = Flips::new(BUFFERS);
+        for id in [1, 2] {
+            planes.keep(Frame::Client(id), plane());
+        }
+        // Flipping, then shown, then shown while another one flips.
+        flips.present_client(1);
+        planes.forget(1, Some(&flips));
+        assert!(planes.copy(Frame::Client(1)).is_ok(), "it flips");
+        flips.flipped();
+        planes.prune(Some(&flips));
+        assert!(planes.copy(Frame::Client(1)).is_ok(), "it shows");
+        flips.present_client(2);
+        planes.prune(Some(&flips));
+        assert!(planes.copy(Frame::Client(1)).is_ok(), "it still shows");
+        flips.flipped();
+        planes.prune(Some(&flips));
+        assert!(planes.copy(Frame::Client(1)).is_err(), "replaced");
+        assert!(planes.copy(Frame::Client(2)).is_ok(), "never forgotten");
+        assert!(planes.forgotten.is_empty());
+    }
+
+    #[test]
+    fn a_forgotten_buffer_nothing_uses_goes_at_once() {
+        let mut planes = Planes::default();
+        planes.keep(Frame::Client(1), plane());
+        planes.forget(1, Some(&Flips::new(BUFFERS)));
+        assert!(planes.copy(Frame::Client(1)).is_err());
+        planes.keep(Frame::Client(2), plane());
+        planes.forget(2, None);
+        assert!(planes.copy(Frame::Client(2)).is_err(), "no screen yet");
     }
 }

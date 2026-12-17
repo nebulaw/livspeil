@@ -1675,8 +1675,8 @@ pub struct FlippedFrame {
     pub sequence: u32,
     /// A buffer of the screen's or a client's.
     pub frame: Frame,
-    /// The buffer's plane (a copy of its file).
-    pub plane: DmabufPlane,
+    /// The buffer's plane (a copy of its file), or why there is none: the tap hears of every flip, so a frame it cannot read is not missed.
+    pub plane: Result<DmabufPlane, SessionError>,
     /// Its size in pixels.
     pub size: (u32, u32),
 }

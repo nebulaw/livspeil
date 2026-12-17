@@ -543,9 +543,9 @@ text console.
 T70 to T82 are the presentation and input probes of F2 and F5 (`crates/livspeil-live/tests/presentation.rs`,
 `--ignored`): Live's real session host, Floor and XWayland on a headless
 screen (`session_host::Output::Headless`: GBM buffers on the render node,
-flips completed by a 60 Hz timer, a cursor plane, no input, nothing
-published outside the process; pointer input from a script, as the seat
-sends it). T70 to T73 play a generated 60 fps video of 300 frames in mpv
+flips completed by a timer at the mode's refresh, 60 Hz except for T82's
+case at 165, a cursor plane, no input, nothing published outside the
+process; pointer input from a script, as the seat sends it). T70 to T73 play a generated 60 fps video of 300 frames in mpv
 fullscreen; T75 to T77 run an X11 client and T78 a Wayland client that
 is the test binary itself; T79 runs VS Code (or `LIVSPEIL_PROBE_APP`).
 Every app starts on a D-Bus session bus of its own (`dbus-run-session`):
@@ -568,7 +568,7 @@ keyring. Each skips (said) without a GPU, XWayland, its app or
 | T80 | `seat.toml` (a file of the probe's) saved while feh is fullscreen: `vrr = "off"`, at 6 s `"fullscreen"`, at 10 s a mistake (A39, D100) | Off before the save, on for every vblank after it, and the mistake's notice drawn over feh (Live composes again, so variable refresh ends) |
 | T81 | feh's fullscreen slideshow on XWayland with the default `seat.toml` (D105): no buffer of feh's shown as it is (0 direct flips), the slideshow composed (56 flips); the other probes set `scanout = "on"` to test that path |
 | T74 | feh fullscreen through 12 images of the screen's size, 0.4 s each, no input (A38) | Each image reaches the screen as one flip of feh's buffer, with no frame of Live's between two images. Before the fix: a frame of Live's after every image |
-| T82 | The pixels of every frame that reaches the screen while feh's fullscreen slideshow plays eight images, each one flat colour, read back at its vblank (A65): composed by default (D105), images of the screen's size and smaller ones of different sizes, at 1280x720 and 60 Hz and at 2560x1440 and 165 Hz; and feh's own buffers with `scanout = "on"` | Each frame shows one image whole, with black around a smaller one, and each image follows the one before it: nothing between them. What counts as a fault (black, one row of another image, an earlier image again, a wrong size) has tests that need no GPU and run with the gate |
+| T82 | The pixels of every frame that reaches the screen while feh's fullscreen slideshow plays eight images, each one flat colour, read back at its vblank (A65): composed by default (D105), images of the screen's size and smaller ones of different sizes, at 1280x720 and 60 Hz and at 2560x1440 and 165 Hz; and feh's own buffers with `scanout = "on"` | Each frame shows one image whole and in the middle, with black around a smaller one, and each image follows the one before it: nothing between them. The composed runs show only Live's buffers, the direct one only feh's. Every flip the screen recorded was read; one that could not be fails. What counts as a fault (black, one row of another image, an earlier image again, a wrong size or place, the other route, an unread frame) has tests that need no GPU and run with the gate |
 
 Not automated: the seat, the modeset, flips and vblanks themselves
 (`SessionOutput` needs the screen), pause and resume by a VT switch.
