@@ -13,6 +13,10 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 
 ## Crate root
 
+Also re-exported here, not expanded (from another crate, or made by a macro):
+
+- `change::ChangeKind`
+
 ```rust
 /// Exact output-to-content ownership for pending frames.
 #[derive(Clone, Debug)]
@@ -726,7 +730,7 @@ pub struct TraceStats {
 /// The root node is reserved and cannot be created or removed by a caller.
 pub const ROOT: NodeId = NodeId(0);
 
-/// The maximum number of nodes kept after they start leaving.
+/// The maximum number of nodes kept after they start leaving, the whole subtree of each leaving node included.
 pub const MAX_DEPARTING: usize = 64;
 
 /// The maximum number of queued scene events.
@@ -735,119 +739,47 @@ pub const MAX_EVENTS: usize = 1024;
 /// A tick gap larger than this settles all motion instead of extrapolating it.
 pub const MAX_TICK_GAP: Duration = Duration::from_secs(60);
 
-/// A stable scene node identity.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct NodeId(pub u64);
+/// The maximum number of nodes in a tree, the root included.
+pub const MAX_NODES: usize = 65_536;
 
-/// An application-owned content identity.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ContentId(pub u64);
+/// How far above the highest id ever created a new node's id may be.
+pub const MAX_ID_JUMP: u64 = MAX_CHANGES as u64;
 
-/// A caller-chosen tag returned with motion events.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Tag(pub u64);
-
-/// Content classification for a node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Content {
-    /// A grouping node with no pixels of its own.
-    Group,
-    /// A client surface or a shell surface.
-    Surface(ContentId),
-    /// A compositor-owned finished picture, such as a frame or shadow.
-    Picture(ContentId),
-}
-
-/// The closed set of properties the retained scene can animate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PropKind {
-    /// Position and size in the parent's logical coordinate space.
-    Frame,
-    /// Translation applied after the frame.
-    Translate,
-    /// X/Y scale.
-    Scale,
-    /// Opacity in `0..=1`.
-    Opacity,
-    /// Additional dim amount in `0..=1`.
-    Dim,
-    /// Uniform corner radius in logical pixels.
-    Radius,
-    /// Clip rectangle in the parent's logical coordinate space.
-    Clip,
-}
-impl PropKind {
-    /// Every property in stable order.
-    pub const fn all() -> [Self; Self::COUNT];
-}
-
-/// A property value.
+/// Why an atomic change batch was rejected.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Prop {
-    /// Position and size.
-    Frame(Rect),
-    /// Translation.
-    Translate(Vec2),
-    /// X/Y scale.
-    Scale(Vec2),
-    /// Opacity, clamped to `0..=1`.
-    Opacity(f32),
-    /// Dim amount, clamped to `0..=1`.
-    Dim(f32),
-    /// Corner radius, clamped to a finite non-negative value.
-    Radius(f32),
-    /// Clip rectangle.
-    Clip(Rect),
+pub enum ApplyError {
+    /// The batch exceeds the bounded validation budget.
+    TooManyChanges,
+    /// The node does not exist.
+    UnknownNode(NodeId),
+    /// A create operation reuses an id.
+    DuplicateNode(NodeId),
+    /// The root is immutable.
+    RootRemoval,
+    /// A reparent would create a cycle.
+    Cycle { node: NodeId, parent: NodeId },
+    /// The requested parent does not exist.
+    MissingParent(NodeId),
+    /// A content identity is invalid.
+    InvalidContent(ContentId),
+    /// A property value has NaN or infinity.
+    NonFiniteProperty(PropKind),
+    /// Motion contains invalid delay or velocity.
+    InvalidMotion,
+    /// Too many nodes are currently leaving (the whole subtree counts).
+    TooManyDeparting,
+    /// The tree is at [`crate::MAX_NODES`].
+    TooManyNodes,
+    /// The id is not above every id ever created.
+    ReusedNode(NodeId),
+    /// The id is more than [`crate::MAX_ID_JUMP`] above the highest id ever created; one hostile create must not use up the id space.
+    IdTooFar(NodeId),
+    /// The node, or the parent it would join, is leaving and cannot change parent or gain children.
+    Departing(NodeId),
+    /// The flags request sets a bit the scene owns (frozen, departing).
+    ReservedFlags(NodeId),
 }
-impl Prop {
-    /// The property key represented by this value.
-    pub const fn kind(self) -> PropKind;
-}
-
-/// Four-component velocity.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Velocity(pub [f32; 4]);
-impl Velocity {
-    /// Zero velocity.
-    pub const ZERO: Self = Self([0.0; 4]);
-}
-
-/// How a property update should be applied.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum How {
-    /// Set the model and seen values immediately.
-    Now,
-    /// Set the model immediately and move the seen value toward it.
-    Animate {
-        /// The semantic reason for choosing a motion profile.
-        kind: ChangeKind,
-        /// Velocity at the instant the change is accepted.
-        velocity: Velocity,
-        /// Delay before the property begins moving.
-        delay: Duration,
-        /// Correlates the resulting event with a caller operation.
-        tag: Tag,
-    },
-}
-
-/// Semantic motion categories used to select a configured style.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChangeKind {
-    /// A node appeared.
-    Open,
-    /// A node is leaving.
-    Close,
-    /// A node moved between groups or workspaces.
-    Send,
-    /// A node moved.
-    Move,
-    /// A node changed size.
-    Resize,
-    /// The shown workspace changed.
-    Workspace,
-    /// Appearance changed.
-    Fade,
-}
+// impl Display, Error
 
 /// A batch operation on the scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -884,7 +816,7 @@ pub enum Change {
         /// Whether the subtree is frozen.
         frozen: bool,
     },
-    /// Replace the node's compositor flags.
+    /// Replace the node's caller-owned flags (inert).
     Flags {
         /// Node to update.
         node: NodeId,
@@ -901,23 +833,6 @@ pub enum Change {
         /// Node to remove.
         node: NodeId,
     },
-}
-
-/// Flags owned by the compositor core.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NodeFlags(_);
-// (and private fields)
-impl NodeFlags {
-    /// The node does not receive hit testing while it leaves.
-    pub const INERT: Self = Self(1 << 0);
-    /// The node's animation is paused.
-    pub const FROZEN: Self = Self(1 << 1);
-    /// The node is departing.
-    pub const DEPARTING: Self = Self(1 << 2);
-    /// No flags.
-    pub const NONE: Self = Self(0);
-    /// Whether all bits in `other` are present.
-    pub const fn contains(self, other: Self) -> bool;
 }
 
 /// A fact emitted by motion or lifecycle changes.
@@ -948,33 +863,51 @@ pub enum Event {
     },
 }
 
-/// Why an atomic change batch was rejected.
+/// How a property update should be applied.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ApplyError {
-    /// The batch exceeds the bounded validation budget.
-    TooManyChanges,
-    /// The node does not exist.
-    UnknownNode(NodeId),
-    /// A create operation reuses an id.
-    DuplicateNode(NodeId),
-    /// The root is immutable.
-    RootRemoval,
-    /// A reparent would create a cycle.
-    Cycle { node: NodeId, parent: NodeId },
-    /// The requested parent does not exist.
-    MissingParent(NodeId),
-    /// A content identity is invalid.
-    InvalidContent(ContentId),
-    /// A property value has NaN or infinity.
-    NonFiniteProperty(PropKind),
-    /// The property and its value variant do not agree.
-    PropertyMismatch { expected: PropKind, actual: PropKind },
-    /// Motion contains invalid delay or velocity.
-    InvalidMotion,
-    /// Too many nodes are currently leaving.
-    TooManyDeparting,
+pub enum How {
+    /// Set the model and seen values immediately.
+    Now,
+    /// Set the model immediately and move the seen value toward it.
+    Animate {
+        /// The semantic reason for choosing a motion profile.
+        kind: ChangeKind,
+        /// Velocity at the instant the change is accepted.
+        velocity: Option<Velocity>,
+        /// Delay before the property begins moving.
+        delay: Duration,
+        /// Correlates the resulting event with a caller operation.
+        tag: Tag,
+    },
+    /// Like [`How::Animate`], for a motion a finger or pointer takes over (D106): it always continues from what is seen, whatever `interrupt` says for `kind`, and `velocity: None` keeps the running velocity.
+    Grab {
+        /// The semantic reason for choosing a motion profile.
+        kind: ChangeKind,
+        /// As in [`How::Animate`].
+        velocity: Option<Velocity>,
+        /// Delay before the property begins moving.
+        delay: Duration,
+        /// Correlates the resulting event with a caller operation.
+        tag: Tag,
+    },
 }
-// impl Display, Error
+
+/// Flags owned by the compositor core.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NodeFlags(pub(crate) _);
+// (and private fields)
+impl NodeFlags {
+    /// The node does not receive hit testing while it leaves.
+    pub const INERT: Self = Self(1 << 0);
+    /// The node's animation is paused.
+    pub const FROZEN: Self = Self(1 << 1);
+    /// The node is departing.
+    pub const DEPARTING: Self = Self(1 << 2);
+    /// No flags.
+    pub const NONE: Self = Self(0);
+    /// Whether all bits in `other` are present.
+    pub const fn contains(self, other: Self) -> bool;
+}
 
 /// Why a time step was rejected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -982,17 +915,45 @@ pub enum TickError {
     /// Time must be monotonic.
     TimeWentBackwards { previous: Duration, requested: Duration },
 }
+// impl Display, Error
 
-/// The complete model and seen values for one node.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Properties { /* private fields */ }
-impl Properties {
-    /// Read a property.
-    pub fn get(&self, kind: PropKind) -> Prop;
-    /// Read every property in the stable [`PropKind::all`] order.
-    pub const fn all(&self) -> [Prop; PropKind::COUNT];
+/// What [`crate::Tree::take_events`] hands back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Events {
+    /// The queued events, oldest first.
+    pub events: Vec<Event>,
+    /// How many events were dropped since the previous take.
+    pub dropped: u64,
 }
-// impl Default
+impl Events {
+    /// Whether nothing happened and nothing was lost.
+    pub fn is_empty(&self) -> bool;
+    /// Whether the consumer must resynchronise from the tree.
+    pub const fn needs_resync(&self) -> bool;
+}
+
+/// Content classification for a node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Content {
+    /// A grouping node with no pixels of its own.
+    Group,
+    /// A client surface or a shell surface.
+    Surface(ContentId),
+    /// A compositor-owned finished picture, such as a frame or shadow.
+    Picture(ContentId),
+}
+
+/// An application-owned content identity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ContentId(pub u64);
+
+/// A stable scene node identity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NodeId(pub u64);
+
+/// A caller-chosen tag returned with motion events.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Tag(pub u64);
 
 /// One node in the flattened scene, with both model and currently seen state.
 #[derive(Clone, Debug, PartialEq)]
@@ -1013,9 +974,81 @@ pub struct FlatNode {
     pub shown: Properties,
 }
 
+/// A property value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Prop {
+    /// Position and size.
+    Frame(Rect),
+    /// Translation.
+    Translate(Vec2),
+    /// X/Y scale.
+    Scale(Vec2),
+    /// Opacity, clamped to `0..=1`.
+    Opacity(f32),
+    /// Dim amount, clamped to `0..=1`.
+    Dim(f32),
+    /// Corner radius, clamped to a finite non-negative value.
+    Radius(f32),
+    /// Clip rectangle.
+    Clip(Rect),
+}
+impl Prop {
+    /// The property key represented by this value.
+    pub const fn kind(self) -> PropKind;
+}
+
+/// The closed set of properties the retained scene can animate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PropKind {
+    /// Position and size in the parent's logical coordinate space.
+    Frame,
+    /// Translation applied after the frame.
+    Translate,
+    /// X/Y scale.
+    Scale,
+    /// Opacity in `0..=1`.
+    Opacity,
+    /// Additional dim amount in `0..=1`.
+    Dim,
+    /// Uniform corner radius in logical pixels.
+    Radius,
+    /// Clip rectangle in the parent's logical coordinate space.
+    Clip,
+}
+impl PropKind {
+    /// Every property in stable order.
+    pub const fn all() -> [Self; Self::COUNT];
+}
+
+/// The complete model and seen values for one node.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Properties { /* private fields */ }
+impl Properties {
+    /// Read a property.
+    pub fn get(&self, kind: PropKind) -> Prop;
+    /// Read every property in the stable [`PropKind::all`] order.
+    pub const fn all(&self) -> [Prop; PropKind::COUNT];
+}
+// impl Default
+
+/// Four-component velocity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Velocity(pub [f32; 4]);
+impl Velocity {
+    /// Zero velocity.
+    pub const ZERO: Self = Self([0.0; 4]);
+}
+
 /// The retained scene and its deterministic animation state.
 #[derive(Clone, Debug)]
 pub struct Tree { /* private fields */ }
+impl Tree {
+    /// Apply a bounded batch atomically.
+    pub fn apply<I>(&mut self, changes: I) -> Result<(), ApplyError>
+    where
+        I: IntoIterator<Item = Change>,
+    {}
+}
 impl Tree {
     /// Make a tree with one immutable root group at time zero.
     pub fn new() -> Self;
@@ -1025,21 +1058,28 @@ impl Tree {
     pub fn set_motion(&mut self, motion: MotionConfig);
     /// The current monotonic scene time.
     pub const fn now(&self) -> Duration;
+    /// The number of nodes, the root included.
+    pub fn len(&self) -> usize;
+    /// Always false: the root exists for the tree's whole life.
+    pub fn is_empty(&self) -> bool;
+    /// Whether anything is moving or leaving; an idle tree's tick does nothing.
+    pub fn is_animating(&self) -> bool;
+    /// The smallest id a new node may take.
+    pub const fn next_id(&self) -> NodeId;
     /// Read a target property.
     pub fn model(&self, node: NodeId, prop: PropKind) -> Option<Prop>;
     /// Read the property currently seen by the presenter and hit tester.
     pub fn shown(&self, node: NodeId, prop: PropKind) -> Option<Prop>;
+    /// The node's flags.
+    pub fn flags(&self, node: NodeId) -> Option<NodeFlags>;
+    /// The velocity a property is moving at now, zero when it is at rest.
+    pub fn velocity(&self, node: NodeId, prop: PropKind) -> Option<Velocity>;
     /// Flatten the scene depth-first, with parents before children.
     pub fn flatten(&self) -> Vec<FlatNode>;
-    /// Apply a bounded batch atomically.
-    pub fn apply<I>(&mut self, changes: I) -> Result<(), ApplyError>
-    where
-        I: IntoIterator<Item = Change>,
-    {}
     /// Advance all unfrozen motion to `now`.
     pub fn tick(&mut self, now: Duration) -> Result<(), TickError>;
-    /// Drain all currently queued events in FIFO order.
-    pub fn take_events(&mut self) -> Vec<Event>;
+    /// Drain all currently queued events in FIFO order, with the count of events lost to overflow since the last drain.
+    pub fn take_events(&mut self) -> Events;
 }
 // impl Default
 ```

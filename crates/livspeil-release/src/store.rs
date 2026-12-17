@@ -70,6 +70,13 @@ impl Release {
         self.dir.join("bin").join(name)
     }
 
+    /// Whether it carries the type families (`share/fonts`); a release made
+    /// before D99 does not, and the font link then points at nothing.
+    #[must_use]
+    pub fn has_fonts(&self) -> bool {
+        self.dir.join(FONTS_DIR).is_dir()
+    }
+
     /// Whether it was built after `other` (by the moment, then by id).
     #[must_use]
     pub fn is_newer_than(&self, other: &Release) -> bool {

@@ -142,6 +142,10 @@ pub struct MotionConfig {
     pub profiles: BTreeMap<String, MotionProfile>,
     /// Per-scope overrides.
     pub overrides: BTreeMap<String, ScopeOverride>,
+    /// The person's `interrupt` for every kind of change, if set.
+    pub interrupt: Option<Interrupt>,
+    /// The person's `interrupt` for single kinds (`[changes.<kind>]`).
+    pub change_interrupt: BTreeMap<ChangeKind, Interrupt>,
 }
 impl MotionConfig {
     /// The active profile (falls back to Snappy if the name is unknown, which parsing never allows).
@@ -164,6 +168,8 @@ impl MotionConfig {
         class: MotionClass,
         kind: PropertyKind,
     ) -> MotionSpec;
+    /// What a new change of `kind` does to a running motion (D106).
+    pub fn resolve_interrupt(&self, kind: ChangeKind) -> Interrupt;
     /// Parse `motion.toml` source, merging it over the defaults.
     pub fn parse(source: &str) -> Result<MotionConfig, ConfigError>;
 }
@@ -310,6 +316,58 @@ pub struct Sample<R> {
 
 /// Advance one spring component analytically by `dt` seconds.
 pub fn spring_step(x: f32, v: f32, dt: f32, omega: f32, zeta: f32) -> (f32, f32);
+
+/// Semantic motion categories used to select a configured style and the interrupt rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ChangeKind {
+    /// A node appeared.
+    Open,
+    /// A node is leaving.
+    Close,
+    /// A node moved between groups or workspaces.
+    Send,
+    /// A node moved.
+    Move,
+    /// A node changed size.
+    Resize,
+    /// The shown workspace changed.
+    Workspace,
+    /// Appearance changed.
+    Fade,
+}
+impl ChangeKind {
+    /// Every kind, in the order `motion.toml` documents them.
+    pub const ALL: [ChangeKind; 7] = [
+        Self::Open,
+        Self::Close,
+        Self::Send,
+        Self::Move,
+        Self::Resize,
+        Self::Workspace,
+        Self::Fade,
+    ];
+    /// The motion class whose style this kind uses.
+    pub fn class(self) -> MotionClass;
+    /// The name used in `motion.toml` (`[changes.<name>]`).
+    pub fn name(self) -> &'static str;
+    /// The kind called `name` in `motion.toml`, if any.
+    pub fn from_name(name: &str) -> Option<Self>;
+    /// What a new change of this kind does to a running motion when no person's setting says otherwise: continue, except a workspace switch, which lands the running one first.
+    pub fn builtin_interrupt(self) -> Interrupt;
+}
+
+/// What a new change does to a motion that is still running (D106).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Interrupt {
+    /// Start the new motion from what is seen, at its speed.
+    Continue,
+    /// Land the running motion at its end at once; start the new one there.
+    Finish,
+}
+impl Interrupt {
+    /// The value written in `motion.toml`.
+    pub fn name(self) -> &'static str;
+}
 
 /// Tween easing curves.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -9,7 +9,8 @@
 .PHONY: help check api build release wake try nested session dream gallery test-gpu probe goldens
 
 # `SPAWN` is one shell command, optionally with arguments: for example
-# `make try SPAWN='vkcube --wsi wayland'`. Use the CLI directly with
+# `make try SPAWN='vkcube --wsi wayland'`. `SPAWN="a b"` is ONE command `a`
+# with argument `b`, never two applications. Use the CLI directly with
 # repeated `--spawn` when more than one command is needed.
 # No application is started implicitly; choose one explicitly with SPAWN.
 SPAWN ?=
@@ -40,12 +41,12 @@ release: ## (owner) Build and install the clean Git-tagged commit
 wake: build ## (owner, from a console) Live on the seat; logs are created by Livspeil
 	target/release/livspeil wake $(if $(strip $(SPAWN)),--spawn "$(SPAWN)") $(ARGS)
 
-try: build ## (owner) Live in a window; SPAWN="app" starts nested clients, or ARGS=--demo
+try: build ## (owner) Live in a window; SPAWN="cmd args" is ONE command (repeat --spawn in the CLI for more), or ARGS=--demo
 	target/release/livspeil try $(if $(strip $(SPAWN)),--spawn "$(SPAWN)") $(ARGS)
 
-nested: try ## (owner) Compatibility name for `make try` with real apps
+nested: try ## (owner) Compatibility name for `make try`; SPAWN="a b" is one command, not two apps
 
-session: wake ## (owner, from a console) Compatibility name for `make wake`; SPAWN=... starts apps
+session: wake ## (owner, from a console) Compatibility name for `make wake`; SPAWN="cmd args" is one command
 
 dream: ## (owner) Dream Mode on ROOM=examples/sun-and-lamp.room
 	cargo run --release -p livspeil-dream -- $(ROOM)
