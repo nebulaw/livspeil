@@ -557,8 +557,10 @@ impl ServerState {
     ) {
         let down = match self.xwayland.policy.after_death(streak, served) {
             AfterDeath::Restart { after, streak } => {
-                self.wait_to_restart_xwayland(after, streak);
-                XwaylandDown::Restarting { why, after }
+                match self.wait_to_restart_xwayland(after, streak) {
+                    Ok(()) => XwaylandDown::Restarting { why, after },
+                    Err(down) => down,
+                }
             }
             AfterDeath::GiveUp { streak } => {
                 let down = XwaylandDown::GaveUp {
@@ -570,7 +572,7 @@ impl ServerState {
             }
         };
         match &down {
-            XwaylandDown::GaveUp { .. } => {
+            XwaylandDown::GaveUp { .. } | XwaylandDown::CannotStart(_) => {
                 tracing::error!(x_display = ?number, reason = %down, "floor server: XWayland stopped");
             }
             _ => {
@@ -591,20 +593,32 @@ impl ServerState {
         self.dh.remove_global::<ServerState>(dead.global());
     }
 
-    fn wait_to_restart_xwayland(&mut self, after: Duration, streak: u32) {
+    /// Wait `after`, then start a server. Without a timer nothing would
+    /// start it: X11 is down for the session, and that is what Live is
+    /// told (it must not wait for a server that never comes).
+    fn wait_to_restart_xwayland(
+        &mut self,
+        after: Duration,
+        streak: u32,
+    ) -> Result<(), XwaylandDown> {
         let timer =
             self.handle
                 .insert_source(Timer::from_duration(after), |_, (), data: &mut Data| {
                     data.state.restart_xwayland();
                     TimeoutAction::Drop
                 });
-        self.xwayland.life = match timer {
-            Ok(timer) => Life::Waiting { timer, streak },
+        match timer {
+            Ok(timer) => {
+                self.xwayland.life = Life::Waiting { timer, streak };
+                Ok(())
+            }
             Err(e) => {
                 let why = format!("no restart timer: {e}");
-                Life::Down(XwaylandDown::CannotStart(bounded_server_diagnostic(why)))
+                let down = XwaylandDown::CannotStart(bounded_server_diagnostic(why));
+                self.xwayland.life = Life::Down(down.clone());
+                Err(down)
             }
-        };
+        }
     }
 
     fn restart_xwayland(&mut self) {
