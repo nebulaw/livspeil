@@ -34,6 +34,7 @@ Other compositors (Hyprland, niri, Smithay's anvil, KWin) are sources of ideas, 
 - **Approve the direction once.** Each area opens with one review of its experience and architecture; once the owner approves it, the slices run without asking at each step. The owner is asked only for decisions that are theirs, each with a recommendation.
 - **Keep the pace.** Something new is placed in an area, or named as new scope that changes the plan.
 - **No god files, and no number for it.** Size is a judgement of readability and responsibility, not a limit to count lines against; do not state a line count as the rule anywhere (owner, 2026-12-17).
+- **Spend context like money.** Read what the task needs and no more: `rg` for names and rules, line ranges for code, a short Python script when a read needs joining or counting, never a whole file to find one thing. Before each task decide who does it: the lead, for a change it can hold in a few reads; a subagent with a brief that names the files, lines and invariants, for a change that needs many reads or long runs, so its reading stays out of the lead's context (owner, 2026-12-18).
 - **Learn and adapt.** When the owner says how to work better, record it in this section in the same turn.
 
 ## Keep tool output small (context budget)
