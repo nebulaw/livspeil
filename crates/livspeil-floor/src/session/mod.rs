@@ -93,6 +93,8 @@
 #[cfg(feature = "session")]
 mod backend;
 #[cfg(feature = "session")]
+mod connectors;
+#[cfg(feature = "session")]
 mod cursor_plane;
 #[cfg(feature = "session")]
 mod driver;

@@ -29,18 +29,18 @@ use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{all_gpus, primary_gpu};
 use smithay::reexports::calloop::{self, EventLoop};
-use smithay::reexports::drm::control::{Device as ControlDevice, Mode, connector, crtc};
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 
+use super::connectors::pick_output;
 use super::driver::{Refusal, ScreenDriver, VblankAt};
-use super::probe::{connector_name, mode_info};
+use super::probe::mode_info;
 use super::recovery::Recovery;
 use super::seat::{Action, SeatInput};
 use super::seat_loss::{ErrorClass, classify};
 use super::{
     CLIENT_FRAMEBUFFERS, Candidate, DamageRect, DmabufPlane, Flips, Frame, FromSession, PointerIn,
-    Screen, Step, ToSession, choose_layouts, pick_mode,
+    Screen, Step, ToSession, choose_layouts,
 };
 
 /// How to start the session's screen.
@@ -105,7 +105,7 @@ impl std::fmt::Display for SessionError {
 
 impl std::error::Error for SessionError {}
 
-fn ctx(what: &str, e: impl std::fmt::Display) -> SessionError {
+pub(super) fn ctx(what: &str, e: impl std::fmt::Display) -> SessionError {
     SessionError::Failed(format!("{what}: {e}"))
 }
 
@@ -320,16 +320,6 @@ impl Outbox {
             (self.wake)();
         }
     }
-}
-
-/// A connector to light.
-struct Pick {
-    connector: connector::Handle,
-    crtc: crtc::Handle,
-    mode: Mode,
-    name: String,
-    /// The monitor's size in millimetres, when it says.
-    size_mm: Option<(u32, u32)>,
 }
 
 /// One scanout buffer: its GBM buffer object and DRM framebuffer.
@@ -737,64 +727,6 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
         recovery: Recovery::default(),
     };
     Ok((output, (session_notifier, drm_notifier, input_source)))
-}
-
-/// The connector named `wanted`, or the first connected one, with its
-/// mode ([`pick_mode`]) and a CRTC: the one driving it now, else a free
-/// one it can use. As DRM master, so the monitor is probed again.
-fn pick_output(drm: &DrmDevice, wanted: Option<&str>) -> Result<Pick, SessionError> {
-    let resources = drm
-        .resource_handles()
-        .map_err(|e| ctx("DRM resources", e))?;
-    let mut used: Vec<crtc::Handle> = Vec::new();
-    let mut connectors = Vec::new();
-    for handle in resources.connectors() {
-        let Ok(info) = drm.get_connector(*handle, true) else {
-            continue;
-        };
-        if let Some(crtc) = info
-            .current_encoder()
-            .and_then(|e| drm.get_encoder(e).ok())
-            .and_then(|e| e.crtc())
-        {
-            used.push(crtc);
-        }
-        connectors.push(info);
-    }
-    for info in &connectors {
-        let name = connector_name(info);
-        if wanted.is_some_and(|w| w != name) || info.state() != connector::State::Connected {
-            continue;
-        }
-        let modes: Vec<_> = info.modes().iter().map(mode_info).collect();
-        let Some(index) = pick_mode(&modes) else {
-            continue;
-        };
-        let current = info
-            .current_encoder()
-            .and_then(|e| drm.get_encoder(e).ok())
-            .and_then(|e| e.crtc());
-        let crtc = current.or_else(|| {
-            info.encoders()
-                .iter()
-                .filter_map(|e| drm.get_encoder(*e).ok())
-                .flat_map(|e| resources.filter_crtcs(e.possible_crtcs()))
-                .find(|c| !used.contains(c))
-        });
-        if let Some(crtc) = crtc {
-            return Ok(Pick {
-                connector: info.handle(),
-                crtc,
-                mode: info.modes()[index],
-                name,
-                size_mm: info.size(),
-            });
-        }
-    }
-    Err(SessionError::Failed(match wanted {
-        Some(w) => format!("connector {w} is not connected or has no free CRTC"),
-        None => "no connected connector with a free CRTC".into(),
-    }))
 }
 
 impl Output {
