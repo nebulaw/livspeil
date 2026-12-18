@@ -34,7 +34,9 @@ use super::display::spawn;
 use super::process::{own_xwayland_process, stop_private_xwayland};
 use super::reader::Reader;
 use super::watchdog::{Cutoff, Limits, TurnClock, Turns, Watchdog, cut_off};
-use super::{ClientKey, Data, FromFloor, ServerState};
+use super::{ClientKey, Data, Focus, FromFloor, ServerState};
+use smithay::reexports::wayland_server::Resource as _;
+use smithay::utils::IsAlive as _;
 
 /// XWayland's life in this session, and what is left of its last server.
 #[derive(Debug)]
@@ -516,6 +518,15 @@ impl ServerState {
             // No descriptor of its process: found and stopped by its lock.
             _ => stop_private_xwayland(number),
         }
+        // The seat lets go of its windows now: its client may only be
+        // cleaned up at the next dispatch.
+        let dead = client.id();
+        self.release_seat(|focus| match focus {
+            Focus::X11(_) => true,
+            Focus::Surface(surface) => {
+                !surface.alive() || surface.client().is_some_and(|c| c.id() == dead)
+            }
+        });
         // Buffers its surfaces committed before they were associated.
         for (_, kept) in self.unpaired.drain() {
             kept.drop_now();

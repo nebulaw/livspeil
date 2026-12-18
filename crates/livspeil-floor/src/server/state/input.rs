@@ -442,6 +442,41 @@ impl ServerState {
     }
 
     /// Close the menus that hold the grab, and end it.
+    /// Let go of what the seat holds that `held` names: the popup grab,
+    /// the keyboard focus, and the pointer's focus and grab. A client that
+    /// is gone at once (a buried XWayland) must not leave the seat aimed at
+    /// its surfaces until the backend has cleaned it up.
+    pub(super) fn release_seat(&mut self, held: impl Fn(&Focus) -> bool) {
+        if self
+            .popup_grab
+            .as_ref()
+            .and_then(PopupGrab::current_grab)
+            .is_some_and(|grabbed| held(&grabbed))
+        {
+            self.dismiss_popup_grab();
+        }
+        let serial = SERIALS.next_serial();
+        if let Some(keyboard) = self.seat.get_keyboard()
+            && keyboard.current_focus().is_some_and(|focus| held(&focus))
+        {
+            keyboard.set_focus(self, None, serial);
+        }
+        if let Some(pointer) = self.seat.get_pointer()
+            && pointer
+                .current_focus()
+                .is_some_and(|surface| held(&Focus::Surface(surface)))
+        {
+            pointer.unset_grab(self, serial, self.time());
+            let event = MotionEvent {
+                location: pointer.current_location(),
+                serial,
+                time: self.time(),
+            };
+            pointer.motion(self, None, &event);
+            pointer.frame(self);
+        }
+    }
+
     pub(super) fn dismiss_popup_grab(&mut self) {
         if let Some(mut grab) = self.popup_grab.take() {
             grab.ungrab(PopupUngrabStrategy::All);

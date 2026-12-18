@@ -108,24 +108,7 @@ impl ServerState {
         // window list. Clear them before releasing X11 resources so a
         // focused or grabbed X11 window cannot keep its connection alive.
         self.dismiss_popup_grab();
-        let serial = SERIALS.next_serial();
-        if let Some(keyboard) = self.seat.get_keyboard()
-            && keyboard.current_focus().is_some()
-        {
-            keyboard.set_focus(self, None, serial);
-        }
-        if let Some(pointer) = self.seat.get_pointer()
-            && pointer.current_focus().is_some()
-        {
-            pointer.unset_grab(self, serial, self.time());
-            let event = MotionEvent {
-                location: pointer.current_location(),
-                serial,
-                time: self.time(),
-            };
-            pointer.motion(self, None, &event);
-            pointer.frame(self);
-        }
+        self.release_seat(|_| true);
 
         let backend = self.dh.backend_handle();
         // Smithay's XWayland client data owns the child process and consumes

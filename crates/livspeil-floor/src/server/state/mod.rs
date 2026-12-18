@@ -903,6 +903,9 @@ struct Data {
 impl Data {
     /// After each turn of the loop: what the turn left to send or tidy.
     fn settle(&mut self) {
+        // First: a burial dispatches clients, and what that dispatch
+        // answers leaves with this turn's flush.
+        self.settle_xwayland();
         if let Err(e) = self.display.flush_clients() {
             tracing::debug!("floor server: flush: {e}");
         }
@@ -910,7 +913,6 @@ impl Data {
         self.state.flush_surface_frames();
         self.state.prune_input_method_popups();
         self.state.prune_dnd_icons();
-        self.settle_xwayland();
         self.state.tell_gone();
         // A client may have destroyed its constraint.
         self.state.update_constraint();

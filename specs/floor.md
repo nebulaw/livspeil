@@ -144,9 +144,12 @@ XWayland's life (A78) is one state in the Floor, `x11::life::Keeper`:
 off, starting, running, waiting to start again, or down for the session.
 A server that dies (it exits, crashes, is killed, is not ready within
 `XwaylandPolicy::start_limit`, or its window manager cannot start) is
-buried at the end of the turn that saw it, outside Smithay's callbacks:
+buried at the end of the turn that saw it, outside Smithay's callbacks
+and before the turn's flush, so what the burial's dispatch answers leaves
+in the same turn:
 its window manager and reader go, its process is stopped, its windows
-close through the removal path of any gone client, and its loop source
+close through the removal path of any gone client, the seat lets go of
+them at once (popup grab, keyboard focus, pointer focus and grab), and its loop source
 goes, which disconnects its Wayland client once and removes the display's
 lock and sockets. Smithay's shell state, which pairs surface serials with
 surfaces and never forgets them, is made anew with each server, as a new

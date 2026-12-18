@@ -58,6 +58,19 @@ fn kill_xwayland(display: u32) {
     signal_xwayland(display, Signal::KILL);
 }
 
+/// Whether the keyboard and the pointer have a focus.
+fn seat_on(state: &mut ServerState) -> (bool, bool) {
+    let keyboard = state
+        .seat
+        .get_keyboard()
+        .is_some_and(|k| k.current_focus().is_some());
+    let pointer = state
+        .seat
+        .get_pointer()
+        .is_some_and(|p| p.current_focus().is_some());
+    (keyboard, pointer)
+}
+
 /// Wait until process `pid` is gone (reaped).
 fn until_gone(pid: Pid) {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -109,6 +122,14 @@ fn x08_a_killed_xwayland_starts_again_and_x11_apps_open_on_it() {
     floor.until("the X11 window opens", |state| {
         state.windows.iter().any(|w| w.mapped)
     });
+    // The seat is on it: keyboard and pointer.
+    let (keyboard, pointer) = floor.ask(|state| {
+        let window = state.windows[0].id;
+        state.keyboard_focus(window, true);
+        state.pointer_motion(window, (1.0, 1.0), None);
+        seat_on(state)
+    });
+    assert!(keyboard && pointer, "the seat is on the X11 window");
 
     kill_xwayland(display);
     assert_eq!(
@@ -117,6 +138,12 @@ fn x08_a_killed_xwayland_starts_again_and_x11_apps_open_on_it() {
             why: XwaylandExit::Exited,
             after: FIRST_RESTART,
         })
+    );
+    // Let go at the burial, before the backend cleans the client up.
+    assert_eq!(
+        floor.ask(seat_on),
+        (false, false),
+        "the seat still holds it"
     );
     floor.until("its window closed", |state| state.windows.is_empty());
     let display = floor.xwayland_said().expect("a new XWayland");
