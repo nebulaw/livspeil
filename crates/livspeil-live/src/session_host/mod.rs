@@ -159,10 +159,13 @@ pub fn run<R: SceneRenderer>(
     let wake = move || {
         let _ = session_wake.send(());
     };
-    let (output, messages) = match output {
-        Output::Seat => SessionOutput::start(Default::default(), wake),
-        Output::Headless(options) => SessionOutput::start_headless(options, wake),
-    }?;
+    let (started, memory_faults) = match output {
+        Output::Seat => (SessionOutput::start(Default::default(), wake), Vec::new()),
+        Output::Headless { screen, memory } => {
+            (SessionOutput::start_headless(screen, wake), memory)
+        }
+    };
+    let (output, messages) = started?;
     let (live, pointer_view) = (mounted.live, mounted.pointer);
     #[allow(clippy::cast_possible_truncation)]
     let server = ServerOptions {
@@ -194,7 +197,10 @@ pub fn run<R: SceneRenderer>(
     // environment becomes ours only after the first usable physical screen
     // has crossed the Floor boundary; failed startup must not advertise a
     // dead Wayland display to D-Bus-activated applications.
-    let pictures = nested.pictures();
+    let mut pictures = nested.pictures();
+    if !memory_faults.is_empty() {
+        pictures.fail_memory(memory_faults);
+    }
     let sender = output.sender();
     // How the mice and touchpads behave (`seat.toml`).
     sender.send(ToSession::Input(input_settings(&seat)));
@@ -275,7 +281,12 @@ pub enum Output {
     Seat,
     /// A screen with no monitor, on a render node (the presentation tests):
     /// no input, and nothing published outside the process.
-    Headless(livspeil_floor::session::HeadlessOptions),
+    Headless {
+        /// The screen: its mode, its run, its input and its driver's faults.
+        screen: livspeil_floor::session::HeadlessOptions,
+        /// Windows whose content gets no video memory, and when (D109).
+        memory: Vec<crate::nested::MemoryFault>,
+    },
 }
 
 #[cfg(test)]

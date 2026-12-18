@@ -1606,6 +1606,9 @@ impl<'g> Rig<'g> {
     /// One frame: the window's picture, the GPU done with it, the refresh
     /// that showed it, a step.
     fn frame(&mut self, fx: &mut Fx) -> Option<livspeil_ui_host_winit::SurfaceTexture> {
+        use livspeil_ui_host_winit::SurfaceSource as _;
+        // The pictures' upkeep, as the hosts run it before each frame.
+        self.pictures.maintain();
         let shown = self.frame_only(&mut fx.h.app);
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
@@ -2573,5 +2576,6 @@ fn n110_the_floor_reports_its_windows_over_the_message_boundary() {
 
 mod floor_report;
 mod fullscreen;
+mod memory;
 mod menus;
 mod presentation;

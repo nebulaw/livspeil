@@ -118,6 +118,7 @@ impl SurfaceSource for Pictures {
             // failed one keeps the last good picture on screen.
             self.retire_standalone(window);
             self.resend_pending.remove(&window);
+            self.memory.settled(window);
         }
         // A root shown alone was laid out by its own content (an upload, or
         // the GPU buffer's crop), not by a composition's layout.
@@ -143,6 +144,7 @@ impl SurfaceSource for Pictures {
 
     fn maintain(&mut self) {
         self.tidy();
+        self.retry_refused();
     }
 }
 
@@ -262,6 +264,7 @@ impl Pictures {
         self.trace_pictures(window, &frame);
         let samples_client_buffers = self.frame_requires_gpu(window, &frame);
         let started = Instant::now();
+        let refusals = self.store.borrow().counts.memory_refusals;
         let composed = match self.compose_gpu_frame(window, &frame) {
             Ok(()) => {
                 let mut store = self.store.borrow_mut();
@@ -277,6 +280,12 @@ impl Pictures {
                 self.log_composition_failure(window, frame.generation, "gpu", error);
                 if matches!(error, CompositionError::MissingPart) {
                     self.request_resend(window);
+                }
+                if self.store.borrow().counts.memory_refusals != refusals {
+                    // The GPU refused a part (D109): what the window kept
+                    // of its parts may be older than what the Floor gave,
+                    // so all of them come again (`Pictures::retry_refused`).
+                    self.clear_surface_cache(window);
                 }
                 false
             }
@@ -386,14 +395,16 @@ impl Pictures {
     }
 
     /// Upload `picture` as `window`'s texture; a GPU buffer it showed
-    /// before goes back.
+    /// before goes back. When the GPU takes no upload the window keeps
+    /// what it showed, that buffer too (D109).
     fn show_picture(&mut self, window: WindowId, picture: &Picture) {
-        self.upload(window, picture);
-        if self.textures.contains_key(&window) {
-            self.rendered_sizes.insert(window, picture.logical);
-            // The Floor cropped this picture; Live applied no crop.
-            self.rendered_layouts.remove(&window);
+        if !self.upload(window, picture) {
+            return;
         }
+        self.memory.settled(window);
+        self.rendered_sizes.insert(window, picture.logical);
+        // The Floor cropped this picture; Live applied no crop.
+        self.rendered_layouts.remove(&window);
         let shown = self.store.borrow_mut().showing.remove(&window);
         if let Some((id, commit)) = shown {
             self.release_after_gpu(id, commit);

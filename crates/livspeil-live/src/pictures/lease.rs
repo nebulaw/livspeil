@@ -142,20 +142,21 @@ impl Pictures {
             self.store.borrow().send(ToFloor::Resend(window));
             return None;
         };
+        // The Floor sends a buffer's planes with its first commit only: kept
+        // here, they let its next commit be imported if the GPU refuses
+        // this one (a swapchain commits the same buffer again).
+        let kept = copy_planes(&planes);
         let format = planes.first().map(|plane| plane.format);
-        let imported_result = match (format, planes.len()) {
+        let request = match (format, planes.len()) {
             (Some(NV12), 2) => {
                 let uv = planes.pop().expect("plane count checked");
                 let y = planes.pop().expect("plane count checked");
                 if uv.format != NV12 || uv.modifier != y.modifier {
-                    self.store.borrow_mut().counts.refused += 1;
-                    if self.refused.insert(id) {
-                        tracing::warn!(id, "GPU buffer has inconsistent NV12 plane metadata");
-                    }
-                    self.release_now(id, buffer.commit);
+                    let why = "inconsistent NV12 plane metadata";
+                    self.refuse_import(window, id, buffer.commit, Some(&why));
                     return None;
                 }
-                let dmabuf = Nv12Dmabuf {
+                Ok(ImportRequest::Nv12(Nv12Dmabuf {
                     y_fd: y.fd,
                     uv_fd: uv.fd,
                     modifier: y.modifier,
@@ -165,8 +166,7 @@ impl Pictures {
                     y_stride: y.stride,
                     uv_offset: uv.offset,
                     uv_stride: uv.stride,
-                };
-                import_nv12(&device, dmabuf).map(|imported| (imported, None))
+                }))
             }
             (Some(_), 1) => {
                 let plane = planes.pop().expect("plane count checked");
@@ -184,8 +184,7 @@ impl Pictures {
                         buffer.size,
                     )
                 });
-                import(
-                    &device,
+                Ok(ImportRequest::Rgb(
                     Dmabuf {
                         fd: plane.fd,
                         format: plane.format,
@@ -195,55 +194,63 @@ impl Pictures {
                         offset: plane.offset,
                         stride: plane.stride,
                     },
-                )
-                .map(|imported| (imported, scan))
+                    scan,
+                ))
             }
             _ => Err(livspeil_gpu_interop::ImportError::Planes),
         };
-        match imported_result {
-            Ok((imported, scan)) => {
-                let (view, chroma) = match imported.format {
-                    ImportedFormat::Rgb => (
-                        imported
-                            .texture
-                            .create_view(&wgpu::TextureViewDescriptor::default()),
-                        None,
-                    ),
-                    ImportedFormat::Nv12 => (
-                        imported.texture.create_view(&wgpu::TextureViewDescriptor {
-                            format: Some(wgpu::TextureFormat::R8Unorm),
-                            aspect: wgpu::TextureAspect::Plane0,
-                            ..Default::default()
-                        }),
-                        Some(imported.texture.create_view(&wgpu::TextureViewDescriptor {
-                            format: Some(wgpu::TextureFormat::Rg8Unorm),
-                            aspect: wgpu::TextureAspect::Plane1,
-                            ..Default::default()
-                        })),
-                    ),
-                };
-                self.imported.insert(
-                    id,
-                    Imported {
-                        texture: imported.texture,
-                        view,
-                        chroma,
-                        opaque: imported.opaque,
-                        scan,
-                        format: imported.format,
-                    },
-                );
+        // The driver refusing the import is the GPU refusing memory for
+        // the window (`vkAllocateMemory`); the other errors are the buffer's.
+        let imported = match request {
+            Ok(request) => self.client_gpu(&device, window, || match request.import(&device) {
+                Err(ImportError::Driver(why)) => Err(Refused::Rejected(bounded_log_text(&why))),
+                other => Ok(other),
+            }),
+            Err(error) => Ok(Err(error)),
+        };
+        match imported {
+            Ok(Ok(imported)) => {
+                self.imported.insert(id, imported);
                 Some(id)
             }
-            Err(e) => {
-                self.store.borrow_mut().counts.refused += 1;
-                if self.refused.insert(id) {
-                    tracing::warn!(window = window.0, error = %e, "GPU buffer import refused");
+            Ok(Err(error)) => {
+                self.refuse_import(window, id, buffer.commit, Some(&error));
+                None
+            }
+            Err(_) => {
+                // Said by the window's memory episode (`client_gpu`). The
+                // buffer goes back, so the Floor will not send it again: the
+                // client's next commit heals the window, from the planes
+                // kept for it.
+                if let Some(kept) = kept {
+                    self.store.borrow_mut().keep_planes(id, kept);
                 }
-                self.release_now(id, buffer.commit);
+                self.refuse_import(window, id, buffer.commit, None);
+                self.memory.settled(window);
                 None
             }
         }
+    }
+
+    /// GPU buffer `id` could not be imported: counted, its commit given back
+    /// at once, and `why` said at a bounded rate for the window (1, 2, 3, 4,
+    /// 8, ... refusals).
+    fn refuse_import(
+        &mut self,
+        window: WindowId,
+        id: u64,
+        commit: u64,
+        why: Option<&dyn std::fmt::Display>,
+    ) {
+        self.store.borrow_mut().counts.refused += 1;
+        if let Some(why) = why {
+            let count = self.import_warning_counts.entry(window).or_default();
+            *count = count.saturating_add(1);
+            if should_log_composition_failure(*count) {
+                tracing::warn!(window = window.0, id, count = *count, error = %why, "GPU buffer import refused");
+            }
+        }
+        self.release_now(id, commit);
     }
 
     /// Reproject the still-held standalone GPU source after a state-only
@@ -280,10 +287,16 @@ impl Pictures {
         let native_rgb = imported.format == ImportedFormat::Rgb;
         if whole && native_rgb {
             self.textures.remove(&window);
-        } else if let Err(error) = self.copy(window, id, layout.crop, &device, &queue) {
-            self.sync_blocked.insert(id);
-            tracing::error!(window = window.0, id, %error, "cannot reproject retained GPU source");
-            return false;
+        } else {
+            match self.copy(window, id, layout.crop, &device, &queue) {
+                Ok(true) => {}
+                Ok(false) => return false,
+                Err(error) => {
+                    self.sync_blocked.insert(id);
+                    tracing::error!(window = window.0, id, %error, "cannot reproject retained GPU source");
+                    return false;
+                }
+            }
         }
         self.rendered_sizes.insert(window, layout.logical);
         self.rendered_layouts.insert(window, layout);
@@ -315,7 +328,13 @@ impl Pictures {
             self.textures.remove(&window);
         } else {
             match self.copy(window, id, buffer.crop, &device, &queue) {
-                Ok(()) => self.release_after_gpu(id, commit),
+                Ok(true) => self.release_after_gpu(id, commit),
+                Ok(false) => {
+                    // No texture for its part (D109): the window keeps
+                    // what it showed, and this buffer goes back.
+                    self.keep_showing(window, before, (id, commit));
+                    return false;
+                }
                 Err(error) => {
                     self.sync_blocked.insert(id);
                     self.store.borrow_mut().showing.insert(window, (id, commit));
@@ -328,6 +347,7 @@ impl Pictures {
         {
             self.release_after_gpu(old, old_commit);
         }
+        self.memory.settled(window);
         self.rendered_sizes.insert(window, buffer.logical);
         self.rendered_layouts.insert(
             window,
@@ -340,7 +360,24 @@ impl Pictures {
         true
     }
 
-    /// Copy `crop` of imported buffer `id` into `window`'s texture.
+    /// `window` shows `before` still, not `new`, which goes back unless it
+    /// is a later commit of the same buffer (it holds the buffer then).
+    fn keep_showing(&mut self, window: WindowId, before: Option<(u64, u64)>, new: (u64, u64)) {
+        match before {
+            Some((old, _)) if old == new.0 => {
+                self.store.borrow_mut().showing.insert(window, new);
+            }
+            Some(before) => {
+                self.store.borrow_mut().showing.insert(window, before);
+                self.release_after_gpu(new.0, new.1);
+            }
+            None => self.release_after_gpu(new.0, new.1),
+        }
+    }
+
+    /// Copy `crop` of imported buffer `id` into `window`'s texture:
+    /// whether it did. It did not when the GPU made no texture for it
+    /// (D109): the window's texture is what it was.
     pub(super) fn copy(
         &mut self,
         window: WindowId,
@@ -348,9 +385,9 @@ impl Pictures {
         crop: Area,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-    ) -> Result<(), SyncError> {
+    ) -> Result<bool, SyncError> {
         let Some(source) = self.imported.get(&id) else {
-            return Ok(());
+            return Ok(true);
         };
         let (texture, format, opaque, source) = (
             source.texture.clone(),
@@ -363,15 +400,14 @@ impl Pictures {
         } else {
             format
         };
-        let target_texture = {
-            let Some((t, _)) =
-                self.window_texture(window, (crop.width, crop.height), target_format)
-            else {
-                return Ok(());
-            };
-            t.opaque = opaque;
-            t.texture.clone()
+        let Some((mut target, _)) =
+            self.window_texture(window, (crop.width, crop.height), target_format)
+        else {
+            return Ok(false);
         };
+        target.opaque = opaque;
+        target.whole_next = false;
+        let target_texture = target.texture.clone();
         match source {
             LayerSource::Rgb(_) => {
                 let acquire = acquire_sampled(device, &texture, ExternalSampledUse::Transfer)?;
@@ -423,6 +459,69 @@ impl Pictures {
                 queue.submit([release]);
             }
         }
-        Ok(())
+        self.textures.insert(window, target);
+        Ok(true)
     }
+}
+
+/// A GPU buffer's planes, checked, to import.
+enum ImportRequest {
+    Nv12(Nv12Dmabuf),
+    /// One plane, and a copy of it to show on the screen as it is.
+    Rgb(Dmabuf, Option<(DmabufPlane, (u32, u32))>),
+}
+
+impl ImportRequest {
+    /// The buffer imported into `device`, with its views.
+    fn import(self, device: &wgpu::Device) -> Result<Imported, livspeil_gpu_interop::ImportError> {
+        let (imported, scan) = match self {
+            ImportRequest::Nv12(dmabuf) => (import_nv12(device, dmabuf)?, None),
+            ImportRequest::Rgb(dmabuf, scan) => (import(device, dmabuf)?, scan),
+        };
+        let (view, chroma) = match imported.format {
+            ImportedFormat::Rgb => (
+                imported
+                    .texture
+                    .create_view(&wgpu::TextureViewDescriptor::default()),
+                None,
+            ),
+            ImportedFormat::Nv12 => (
+                imported.texture.create_view(&wgpu::TextureViewDescriptor {
+                    format: Some(wgpu::TextureFormat::R8Unorm),
+                    aspect: wgpu::TextureAspect::Plane0,
+                    ..Default::default()
+                }),
+                Some(imported.texture.create_view(&wgpu::TextureViewDescriptor {
+                    format: Some(wgpu::TextureFormat::Rg8Unorm),
+                    aspect: wgpu::TextureAspect::Plane1,
+                    ..Default::default()
+                })),
+            ),
+        };
+        Ok(Imported {
+            texture: imported.texture,
+            view,
+            chroma,
+            opaque: imported.opaque,
+            scan,
+            format: imported.format,
+        })
+    }
+}
+
+/// A copy of `planes` (their files duplicated), or `None` if a file could
+/// not be.
+fn copy_planes(planes: &[DmabufPlane]) -> Option<Vec<DmabufPlane>> {
+    planes
+        .iter()
+        .map(|plane| {
+            Some(DmabufPlane {
+                fd: plane.fd.try_clone().ok()?,
+                format: plane.format,
+                modifier: plane.modifier,
+                offset: plane.offset,
+                stride: plane.stride,
+            })
+        })
+        .collect()
 }

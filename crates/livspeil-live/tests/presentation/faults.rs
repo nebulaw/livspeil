@@ -3,7 +3,9 @@
 
 //! The whole session on a screen whose driver refuses and whose seat goes
 //! (A73, A64): the picture comes back with no input, with one pointer, and a
-//! session that must end ends once, with its reason.
+//! session that must end ends once, with its reason. And on a GPU with no
+//! video memory for one window (A76): the session goes on, and a window
+//! that draws nothing more still shows once memory is back.
 
 use std::time::Duration;
 
@@ -173,5 +175,293 @@ fn t87_an_apps_refused_buffer_is_composed_and_the_next_goes_direct() {
         eprintln!("after {from:?}: {direct} of feh's buffers, {composed} of Live's");
         assert!(composed > 0, "the refused one is composed");
         assert!(direct > 0, "the others are shown as they are");
+    }
+}
+
+/// T95's greys: window 1 changes between three; window 2 is one grey, its
+/// child (a subsurface) another. None is a colour the desktop draws.
+const FIRST: [u8; 3] = [100, 112, 124];
+const SECOND_ROOT: u8 = 170;
+const SECOND_CHILD: u8 = 230;
+/// When T95's second window adds its child, after the probe starts.
+const CHILD_AT: Duration = Duration::from_millis(7500);
+
+/// How many pixels of `grey` a frame shows.
+type Greys = Vec<(u8, usize)>;
+
+/// T95 (A76, D109): two windows, and no video memory for the second one's
+/// content from 5.5 to 10.5 seconds: Live's work for it is replaced by a
+/// texture over the device's limits inside the same error scopes (a
+/// validation error, taken for no memory), so the scopes are crossed. In the
+/// middle of that it adds a child surface, whose texture cannot be made.
+/// The session goes on, the second window keeps its last picture (without
+/// the child), the first keeps changing, and once memory is back the second
+/// window's next picture shows its child.
+#[test]
+#[ignore = "a probe: needs a GPU"]
+fn t95_a_window_without_video_memory_keeps_its_picture_and_the_session_goes_on() {
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    use livspeil_live::nested::{MemoryFault, server::WindowId};
+
+    let Some(reader) = super::pixels::Reader::new() else {
+        return;
+    };
+    let started = Instant::now();
+    let child_at = SystemTime::now()
+        .checked_add(CHILD_AT)
+        .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |at| at.as_millis());
+    let exe = std::env::current_exe().expect("the test binary");
+    let client = |role: &str| {
+        format!(
+            "env LIVSPEIL_PROBE_ROLE={role} LIVSPEIL_PROBE_AT={child_at} {exe} \
+             --exact faults::t95_memory_client --ignored --nocapture",
+            exe = exe.display(),
+        )
+    };
+    let command = format!("{} & sleep 1; {}; wait", client("first"), client("second"));
+    let memory = vec![MemoryFault {
+        window: WindowId(2),
+        from: Duration::from_millis(5500),
+        until: Duration::from_millis(10_500),
+    }];
+    let Some(seen) = greys_seen(reader, started, memory, &command) else {
+        return;
+    };
+    let shows = |greys: &Greys, grey: u8, least: usize| {
+        greys
+            .iter()
+            .any(|&(g, pixels)| g == grey && pixels >= least)
+    };
+    let during = |from: u64, to: u64| {
+        let (from, to) = (Duration::from_millis(from), Duration::from_millis(to));
+        seen.iter()
+            .filter(move |(at, _)| (from..to).contains(at))
+            .map(|(_, greys)| greys)
+    };
+    let window = 20_000;
+    let child = 3_000;
+    assert!(
+        during(4000, 5300).any(|g| shows(g, SECOND_ROOT, window)),
+        "the second window was not shown before its memory ran out"
+    );
+    let short: Vec<&Greys> = during(8500, 10_000).collect();
+    eprintln!(
+        "{} frames read while the second window had no memory",
+        short.len()
+    );
+    assert!(!short.is_empty(), "no frame read while memory was short");
+    for greys in &short {
+        assert!(
+            shows(greys, SECOND_ROOT, window),
+            "it lost its picture: {greys:?}"
+        );
+        assert!(
+            !shows(greys, SECOND_CHILD, child),
+            "a child without memory: {greys:?}"
+        );
+    }
+    let first_shown = FIRST
+        .iter()
+        .filter(|&&grey| short.iter().any(|g| shows(g, grey, window)))
+        .count();
+    assert!(
+        first_shown >= 2,
+        "the first window stopped changing: {short:?}"
+    );
+    assert!(
+        during(11_500, 13_800).any(|g| shows(g, SECOND_CHILD, child)),
+        "the child did not show once memory was back"
+    );
+}
+
+/// T96 (A76, D109): one window on an otherwise idle desktop, no input. It
+/// adds a child surface while it has no video memory (5.5 to 10.5 seconds)
+/// and then draws nothing at all. Once memory is back the child shows: the
+/// session wakes by itself to ask for the window's content again, though
+/// nothing else draws.
+#[test]
+#[ignore = "a probe: needs a GPU"]
+fn t96_a_still_window_refused_shows_once_memory_is_back_on_an_idle_desktop() {
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    use livspeil_live::nested::{MemoryFault, server::WindowId};
+
+    let Some(reader) = super::pixels::Reader::new() else {
+        return;
+    };
+    let started = Instant::now();
+    let child_at = SystemTime::now()
+        .checked_add(CHILD_AT)
+        .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |at| at.as_millis());
+    let exe = std::env::current_exe().expect("the test binary");
+    let command = format!(
+        "env LIVSPEIL_PROBE_ROLE=still LIVSPEIL_PROBE_AT={child_at} {exe} \
+         --exact faults::t95_memory_client --ignored --nocapture",
+        exe = exe.display(),
+    );
+    let memory = vec![MemoryFault {
+        window: WindowId(1),
+        from: Duration::from_millis(5500),
+        until: Duration::from_millis(10_500),
+    }];
+    let Some(seen) = greys_seen(reader, started, memory, &command) else {
+        return;
+    };
+    let shows = |greys: &Greys, grey: u8, least: usize| {
+        greys
+            .iter()
+            .any(|&(g, pixels)| g == grey && pixels >= least)
+    };
+    let after = |from: u64| {
+        let from = Duration::from_millis(from);
+        seen.iter()
+            .filter(move |(at, _)| *at >= from)
+            .map(|(_, greys)| greys)
+    };
+    assert!(
+        seen.iter()
+            .filter(|(at, _)| *at < Duration::from_millis(5300))
+            .any(|(_, g)| shows(g, SECOND_ROOT, 20_000)),
+        "the window was not shown before the fault ({} flips, the last {:?})",
+        seen.len(),
+        seen.last()
+    );
+    let during: Vec<&Greys> = seen
+        .iter()
+        .filter(|(at, _)| (Duration::from_millis(5500)..Duration::from_millis(10_000)).contains(at))
+        .map(|(_, greys)| greys)
+        .collect();
+    assert!(
+        during.iter().all(|g| !shows(g, SECOND_CHILD, 3_000)),
+        "a child without memory"
+    );
+    assert!(
+        after(10_500).any(|g| shows(g, SECOND_CHILD, 3_000)),
+        "the child did not show once memory was back ({} frames after it)",
+        after(10_500).count()
+    );
+}
+
+/// Run `command` in a session with `memory` faults, and describe every
+/// flip by the greys it shows and their pixels, with when it came after
+/// `started`; `None` when the session could not run (said).
+fn greys_seen(
+    reader: super::pixels::Reader,
+    started: std::time::Instant,
+    memory: Vec<livspeil_live::nested::MemoryFault>,
+    command: &str,
+) -> Option<Vec<(Duration, Greys)>> {
+    use std::sync::mpsc;
+
+    use livspeil_floor::session::{FlipTap, FlippedFrame};
+
+    let (send, frames) = mpsc::channel();
+    let tap = FlipTap::new(move |shown: FlippedFrame| {
+        let pixels = shown
+            .plane
+            .map_err(|e| e.to_string())
+            .and_then(|plane| reader.read(plane, shown.size));
+        let _ = send.send((started.elapsed(), pixels, shown.size.0 as usize));
+    });
+    let described = std::thread::spawn(move || {
+        frames
+            .into_iter()
+            .map(
+                |(at, pixels, width): (Duration, Result<_, String>, usize)| {
+                    let pixels: super::pixels::Pixels = pixels.expect("a frame read");
+                    let greys: Greys = super::pixels::coverage(&pixels.bands(), width)
+                        .iter()
+                        .filter_map(|c| {
+                            let [_, r, g, b] = c.colour.to_be_bytes();
+                            (r == g && g == b).then_some((r, c.pixels))
+                        })
+                        .collect();
+                    (at, greys)
+                },
+            )
+            .collect::<Vec<(Duration, Greys)>>()
+    });
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let display = Display {
+        on_flip: Some(tap),
+        memory,
+        ..Display::default()
+    };
+    let ran = session_on(display, command, Vec::new(), seat_file(dir.path(), ""));
+    let seen = described.join().expect("every frame described");
+    let (ended, _) = ran?;
+    went_on(&ended);
+    Some(seen)
+}
+
+/// T95's and T96's clients, run by them inside the session host. "first"
+/// paints its window a new grey of [`FIRST`] five times a second; "second"
+/// paints its window [`SECOND_ROOT`], and from `LIVSPEIL_PROBE_AT`
+/// (milliseconds since the epoch) a child surface [`SECOND_CHILD`] too;
+/// "still" draws only when it is configured and when it adds the child.
+/// Each stops after 13 seconds.
+#[test]
+#[ignore = "run by t95 inside the session host"]
+fn t95_memory_client() {
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    use livspeil_floor::testclient::{ClientConfig, TestClient};
+
+    let Some(role) = std::env::var_os("LIVSPEIL_PROBE_ROLE") else {
+        return;
+    };
+    let first = role == "first";
+    let still = role == "still";
+    let child_at: u128 = std::env::var("LIVSPEIL_PROBE_AT")
+        .ok()
+        .and_then(|at| at.parse().ok())
+        .unwrap_or(u128::MAX);
+    let conn = wayland_client::Connection::connect_to_env().expect("the Floor's socket");
+    // The first is larger, so the second never hides it all.
+    let config = ClientConfig {
+        title: format!("t95 {}", role.to_string_lossy()),
+        size: if first { (960, 600) } else { (480, 300) },
+        ..ClientConfig::default()
+    };
+    let (mut client, mut queue) = TestClient::new(&conn, config).expect("client");
+    while !client.configured {
+        queue.blocking_dispatch(&mut client).expect("configure");
+    }
+    let qh = queue.handle();
+    let whole = (0, 0, 1 << 14, 1 << 14);
+    let started = Instant::now();
+    let mut child = None;
+    let mut tick = 0usize;
+    let mut painted_for = None;
+    while started.elapsed() < Duration::from_secs(13) {
+        if first {
+            let grey = FIRST[tick % FIRST.len()];
+            client.paint(&qh, whole, |_, _| grey);
+        } else {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |now| now.as_millis());
+            let adds_child = child.is_none() && now >= child_at;
+            if adds_child {
+                child = client.create_subsurface(&qh, (20, 20));
+            }
+            if let Some(child) = child.as_ref().filter(|_| adds_child || !still) {
+                client.draw_subsurface(child, &qh, (80, 80), SECOND_CHILD);
+            }
+            // A still client draws again only when it must: when it is
+            // configured (to its size on the screen) or adds its child.
+            if painted_for != Some(client.configures) || adds_child || !still {
+                client.paint(&qh, whole, |_, _| SECOND_ROOT);
+                painted_for = Some(client.configures);
+            }
+        }
+        if queue.roundtrip(&mut client).is_err() {
+            return;
+        }
+        tick += 1;
+        std::thread::sleep(Duration::from_millis(200));
     }
 }

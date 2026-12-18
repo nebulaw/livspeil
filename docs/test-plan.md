@@ -465,6 +465,11 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N160 | Through real XWayland (`server/state/removal_tests.rs`, on the Floor's own state): an X11 window destroyed while open, unmapped or withdrawn first, a new one made at once with its X11 id; one hidden, shown and hidden again, then destroyed; one with the keyboard destroyed while Live has its picture (A46) | Closed once for each time it was open, and gone; the new one is a window of its own; the keyboard is nobody's, and nothing is kept or charged once the picture is back |
 | N161 | A menu that takes the grab and is not under the pointer is closed by its client (Escape); then a press and a drag on the same window, the pointer not moved; the same after a key went to the menu (A47) | The drag starts; the keyboard is back in the window with no further input |
 | N162 | A model (`server/state/pointer_tests.rs`): 400 seeded sequences of ten steps with two apps (move, press, release, wheel, menus opened and closed by their app, a press outside or Escape, drags, leave and return, pause and resume, a window closed or moved), each run with every place told and with only the new ones; `POINTER_SEQUENCES` runs more (A47) | Each app is sent the same buttons, wheel, keys, enters, leaves and drags, at the same places: all but the repeated motions. A difference is printed with the fewest steps that show it |
+| N170 | On this machine's GPU, no video memory for one window's content (`MemoryFault`: the window's work replaced by a texture over the device's limits inside Live's error scopes, taken for no memory, D109): its first picture, then a picture while it shows one, then a picture that changes only a corner once memory is back (A76) | No picture at first and the host goes on; its next picture once memory is free; while refused it keeps the picture it had; the corner-only picture shows whole, since the refused upload left the rest behind |
+| N171 | The same fault while a window adds a child surface, drawn once and never again (A76) | While refused the window keeps its picture without the child; once memory is free the child shows with no further commit (Live asks the Floor for the window's content again) |
+| N172 | The same fault while a window's child surface grows (its larger texture refused), then the window commits only its root (A76) | The child shows at its new size with its new picture: never its old texture stretched, never blank |
+| N173 | The same fault while a window shows GPU buffers (DMA-BUF): one buffer committed during it (A76) | The window keeps the buffer it showed, the refused one goes back to its client, and once memory is free the client's next commit of the same wl_buffer shows (Live kept its planes, which the Floor sends with the first commit only). Without kept planes: it never shows |
+| N174 | The same fault while a window adds a child surface; after 0.15 s without commits the window is asked for again and that resend is refused too; then its root commits every frame, and memory comes back (A76) | The child shows though a frame of the window always waits. With the ask only on a frame-less picture: it never shows |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
@@ -585,14 +590,14 @@ text console.
 | T69 | Variable refresh (`session_host::refresh`): a 60 fps game, a 24 fps video, a slideshow, a short scroll and another after a pause, a 200 ms hitch then idling, redraws of something else, another window or none, `fullscreen` and `off`; a window that says game or video, says photo while drawing steadily, starts saying game mid-run | On after a second of steady frames and from then; on; never, no deadline; never (the run starts again); on through the hitch, off exactly at the idle deadline; never; off at once; on while covered and off, never; on with the first frame, off when idle, on again with the next; never; on at its next frame and kept |
 | T57 | (owner) On the seat: open and close the launcher, move and raise windows, type in Alacritty, leave to another console and come back | Nothing left behind anywhere (no trails, stale corners, half-drawn windows or shadows); after coming back the whole screen is right |
 
-T70 to T87 are the presentation and input probes of F2 and F5 (`crates/livspeil-live/tests/presentation.rs`,
+T70 to T87, T95 and T96 are the presentation and input probes of F2 and F5 (`crates/livspeil-live/tests/presentation.rs`,
 `--ignored`): Live's real session host, Floor and XWayland on a headless
 screen (`session_host::Output::Headless`: GBM buffers on the render node,
 flips completed by a timer at the mode's refresh, 60 Hz except for T82's
 case at 165, a cursor plane, no input, nothing published outside the
 process; pointer input from a script, as the seat sends it). T70 to T73 play a generated 60 fps video of 300 frames in mpv
-fullscreen; T75 to T77, T83 and T84 run an X11 client and T78 a Wayland client that
-is the test binary itself; T79 runs VS Code (or `LIVSPEIL_PROBE_APP`).
+fullscreen; T75 to T77, T83 and T84 run an X11 client and T78, T95 and T96 Wayland clients that
+are the test binary itself; T79 runs VS Code (or `LIVSPEIL_PROBE_APP`).
 Every app starts on a D-Bus session bus of its own (`dbus-run-session`):
 on the owner's bus Spotify handed its arguments to the owner's running
 Spotify and exited (December 13), and an app could reach the owner's
@@ -633,6 +638,8 @@ desktop runs one session in a process.
 | T85 | The desktop at rest with the pointer on it, and no input (A73, A64): a console switch with the next two commits refused, two quick switches, and access denied just before the seat goes | The session goes on, the picture is back within a second of each, and the pointer is on the cursor plane or in the frame, never both or neither |
 | T86 | A driver that refuses every commit after a console switch (A73) | The session ends once, after about four seconds, and says that seven frames in a row were refused and why |
 | T87 | feh's slideshow with `scanout = "on"`: one of its buffers refused right after a console switch, another in the middle (A73) | The refused image is composed, later ones are shown as they are again, and the session goes on |
+| T95 | Two Wayland windows, and no video memory for the second one's content from 5.5 to 10.5 seconds (`MemoryFault` through `Output::Headless`: its work replaced by a texture over the device's limits inside Live's error scopes, D109); in the middle of that it adds a child surface; every flip read back (A76) | The session runs its time; the second window keeps its last picture without the child while memory is short, the first keeps changing, and the child shows once memory is back. Without the error scopes: wgpu's handler panics and the session ends |
+| T96 | One Wayland window that draws only when configured; no video memory for its content from 5.5 to 10.5 seconds, and in the middle of that it adds a child surface and then draws nothing; nothing else on the screen changes (A76) | The child shows after 10.5 seconds: the session wakes by itself and asks for the window again (`Pictures::next_retry`). With the ask only in a picture of the window: the child never shows |
 
 Not automated: the seat, the modeset, flips and vblanks themselves
 (`SessionOutput` needs the screen), pause and resume by a VT switch.

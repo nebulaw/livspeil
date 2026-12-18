@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! F2's presentation probes (`specs/floor.md`, part 6; `docs/test-plan.md`
-//! rows T70 to T87): the real session host, the real Floor and a real app, on
+//! rows T70 to T87, T95 and T96): the real session host, the real Floor and a real app, on
 //! a headless screen. Run them with
 //!
 //! ```text
@@ -189,6 +189,8 @@ struct Display {
     on_flip: Option<FlipTap>,
     /// What the driver and the seat do wrong, and when.
     faults: Vec<(Duration, Fault)>,
+    /// Windows whose content gets no video memory, and when.
+    memory: Vec<livspeil_live::nested::MemoryFault>,
 }
 
 impl Default for Display {
@@ -198,6 +200,7 @@ impl Default for Display {
             refresh_mhz: 60_000,
             on_flip: None,
             faults: Vec::new(),
+            memory: Vec::new(),
         }
     }
 }
@@ -289,7 +292,10 @@ fn session_on(
         mounted,
         &[command],
         settings,
-        Output::Headless(options),
+        Output::Headless {
+            screen: options,
+            memory: display.memory,
+        },
     );
     // Only a machine with no usable GPU is skipped: a session that did not
     // start, or ended on its GPU or its screen, is a failure to see.

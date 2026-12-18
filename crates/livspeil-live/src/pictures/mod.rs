@@ -19,6 +19,10 @@
 //! [`Pictures`] is the host's [`SurfaceSource`], which uploads, imports and
 //! answers each frame.
 //!
+//! Every texture and upload for a window's content is made through one
+//! path (`memory`, D109): when the GPU refuses (no video memory), the
+//! window keeps what it had and the session goes on.
+//!
 //! On the seat a window's GPU buffer can also go to the screen as it is
 //! (direct scanout, [`Pictures::scanout`]): then the screen holds it too,
 //! and a commit of it goes back to its client only once the screen let
@@ -41,8 +45,8 @@ use livspeil_floor::{
     },
 };
 use livspeil_gpu_interop::{
-    Dmabuf, ExternalSampledUse, ImportedFormat, NV12, Nv12Dmabuf, SyncError, acquire_sampled,
-    dmabuf_support, import, import_nv12, release_sampled,
+    Dmabuf, ExternalSampledUse, ImportError, ImportedFormat, NV12, Nv12Dmabuf, SyncError,
+    acquire_sampled, dmabuf_support, import, import_nv12, release_sampled,
 };
 use livspeil_ui_core::App;
 use livspeil_ui_host_winit::wgpu;
@@ -59,6 +63,9 @@ mod composer;
 mod inspect;
 pub use inspect::PicturesReport;
 mod lease;
+mod memory;
+pub use memory::MemoryFault;
+use memory::{ClientMemory, Refused, content_texture};
 mod source;
 mod store;
 
@@ -110,6 +117,10 @@ pub struct Counts {
     pub released: u64,
     /// GPU buffers that could not be imported.
     pub refused: u64,
+    /// Textures and uploads for windows' content the GPU refused (no
+    /// memory, or an error a client's buffer caused): each window kept
+    /// what it had (D109).
+    pub memory_refusals: u64,
     /// Complete surface frames successfully composed through the GPU path.
     pub gpu_compositions: u64,
     /// Complete surface frames successfully composed through the SHM path.
@@ -341,11 +352,15 @@ struct PartLayout {
     opaque: bool,
 }
 
+#[derive(Clone)]
 struct Texture {
     view: wgpu::TextureView,
     size: (u32, u32),
     opaque: bool,
     texture: wgpu::Texture,
+    /// An upload into it was refused: it still shows the picture before,
+    /// so the next one is uploaded whole, not only what changed.
+    whole_next: bool,
 }
 
 /// A GPU buffer made a texture.
@@ -527,8 +542,8 @@ pub struct Pictures {
     /// Buffers whose external ownership handoff failed. They remain retained
     /// until the device is rebuilt rather than being returned unsafely.
     sync_blocked: HashSet<u64>,
-    /// GPU buffers that failed to import (said once).
-    refused: HashSet<u64>,
+    /// Per-window import refusals, for their warnings' backoff.
+    import_warning_counts: HashMap<WindowId, u32>,
     /// Imported client images acquired for the current host GPU frame.
     sampled: HashSet<u64>,
     /// GPU buffers the screen holds, and those it would not show.
@@ -556,6 +571,8 @@ pub struct Pictures {
     /// Windows asked to send their parts again because a `Keep` named a
     /// part Live does not hold; one request in flight per window.
     resend_pending: HashSet<WindowId>,
+    /// Each window's video memory episodes (D109).
+    memory: ClientMemory,
 }
 
 impl std::fmt::Debug for Pictures {
@@ -666,7 +683,7 @@ impl Pictures {
             imported: HashMap::new(),
             forgotten: HashSet::new(),
             sync_blocked: HashSet::new(),
-            refused: HashSet::new(),
+            import_warning_counts: HashMap::new(),
             sampled: HashSet::new(),
             screen: ScreenHolds::default(),
             offered: HashSet::new(),
@@ -676,6 +693,7 @@ impl Pictures {
             composition_warning_counts: HashMap::new(),
             traced_pictures: HashMap::new(),
             resend_pending: HashSet::new(),
+            memory: ClientMemory::default(),
         }
     }
 
@@ -875,8 +893,10 @@ impl Pictures {
             self.rendered_sizes.remove(&w);
             self.rendered_layouts.remove(&w);
             self.composition_warning_counts.remove(&w);
+            self.import_warning_counts.remove(&w);
             self.traced_pictures.retain(|(window, _), _| *window != w);
             self.resend_pending.remove(&w);
+            self.memory.forget(w);
             let shown = self.store.borrow_mut().showing.remove(&w);
             if let Some((id, commit)) = shown {
                 self.release_after_gpu(id, commit);

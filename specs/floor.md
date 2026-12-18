@@ -590,6 +590,70 @@ commit back. Live gives back each commit it is done with by number
 in two windows, is not let go early; `wl_buffer.release` follows once no
 commit holds the buffer.
 
+### Video memory (D109, A76)
+
+Every texture and upload for a window's content goes through one path,
+`Pictures::client_gpu` (`pictures/memory.rs`): the window's picture
+texture and its uploads, a surface part's texture and uploads, a GPU
+buffer's snapshot, the copy of its cropped part, and its import with its
+views. The path runs the work inside wgpu error scopes (out of memory,
+validation, internal), so the GPU's refusal becomes a typed `Refused`
+instead of reaching wgpu's default handler, which panics on the UI thread.
+A validation or internal error that a client's odd buffer causes is caught
+the same way and touches only that window (F7.1). The driver refusing a
+GPU buffer's import (`vkAllocateMemory`, `ImportError::Driver`) counts as
+a refusal too. A scope is a push and a pop on that thread, paid only when
+a client's content is made or uploaded, never per frame.
+
+What survives on wgpu 30 (`wgpu-core` 30.0.2): out of memory for a
+texture's own allocation (`device/resource.rs:1671`,
+`handle_hal_error_with_nonfatal_oom`). Out of memory for an upload's
+staging buffer (`resource.rs:1274` and `:1276`, from `device/queue.rs:998`
+and `:1013`), a texture view (`device/resource.rs:2124`) or a render
+target's clear views (`:1710`) goes through `handle_hal_error`, which loses
+the device (`:701` to `:707`): the device-lost callback ends the session
+cleanly with its reason (D107), and no scope can keep the window. Board
+row A82 is the work to remove that gap.
+
+When the GPU refuses, the window keeps what it had. A new texture enters
+Live's books only once it has been drawn into, so a refusal on the way
+leaves the window's texture as it was; a refused upload leaves the texture
+showing the picture before, so the next picture is uploaded whole. A
+refused surface part drops the window's retained parts, so no part is ever
+drawn from an older texture than the Floor gave, and the window shows its
+last composed picture until all its parts come again. A refused GPU buffer
+goes back to its client and the window keeps the buffer it showed; none if
+it had none yet. Nothing is latched: while one of a window's pictures was
+refused, Live asks the Floor for its content again (`ToFloor::Resend`)
+after 0.1, 0.2, 0.4 ... seconds, then every 2 seconds, until the window
+shows its content. The ask is the pictures' upkeep
+(`SurfaceSource::maintain`), not a frame of the window: the session host
+wakes for it (`Pictures::next_retry`) when nothing else draws, and it is
+asked whether or not a frame of the window waits, so a window that never
+draws again, and one whose root commits every frame, show once memory is
+free. The Floor does not send again a GPU buffer Live gave back and sends
+a buffer's planes with its first commit only, so Live keeps the planes of
+a refused buffer and it shows with its client's next commit of it. A window whose size changed while its new texture is refused shows
+the placeholder, as during any resize, never its old picture stretched.
+The log says why once when a window's episode begins and once when it
+ends, for the first four episodes of a window and then every power of two;
+import refusals are sampled the same way per window. `Counts::memory_refusals`
+counts every refusal. The other windows and the session go on. A window's
+frame is composed of at most 4096 layers (the Floor's bound on a surface
+tree), so the layer parameters a client can make Live allocate stay below
+1 MiB.
+
+Live's own frame is not on this path: a frame of ours that the GPU fails
+to draw ends the session (`GpuFailure::Frame`), as a lost device does
+(`GpuFailure::Lost`, from the device-lost callback) (D107). Probes give
+the fault where the GPU refuses (`MemoryFault`: a window, from and until;
+`Pictures::fail_memory`, or `Output::Headless`'s `memory`): the window's
+work is replaced by a texture over the device's limits inside the same
+scopes, a validation error that loses nothing, taken for no memory (N170
+to N174, T95, T96). Not covered: how much video memory clients' GPU buffers
+take (A77), and an uncaptured error from Live's own work, which still
+panics.
+
 ### Not verified
 
 The owner has run the basic session on the RTX 5070 Ti / DP-1, but reports

@@ -6,101 +6,82 @@
 use super::*;
 
 impl Pictures {
-    /// The texture of `window`, made anew unless it already has this
-    /// size and format; also whether it is new. `None` when the size is
-    /// out of the device's range.
+    /// The texture to draw `window`'s next picture into: its own when it
+    /// has this size and format, else a new one; also whether it is new. A
+    /// new texture enters `textures` only once the caller has drawn into it
+    /// (`textures.insert`), so a refusal on the way leaves the window's
+    /// texture as it was. `None` when the size is out of the device's
+    /// range, or when the GPU made no new texture (D109).
     pub(super) fn window_texture(
         &mut self,
         window: WindowId,
         size: (u32, u32),
         format: wgpu::TextureFormat,
-    ) -> Option<(&mut Texture, bool)> {
-        let (device, _) = self.gpu.as_ref()?;
+    ) -> Option<(Texture, bool)> {
+        let (device, _) = self.gpu.clone()?;
         let (w, h) = size;
         let max = device.limits().max_texture_dimension_2d;
         if w == 0 || h == 0 || w > max || h > max {
             self.textures.remove(&window);
             return None;
         }
-        let reuse = self
+        if let Some(texture) = self
             .textures
             .get(&window)
-            .is_some_and(|t| t.size == size && t.texture.format() == format);
-        if !reuse {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("wayland window"),
-                size: wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_DST
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            self.textures.insert(
-                window,
-                Texture {
-                    view,
-                    size,
-                    opaque: false,
-                    texture,
-                },
-            );
+            .filter(|t| t.size == size && t.texture.format() == format)
+        {
+            return Some((texture.clone(), false));
         }
-        self.textures.get_mut(&window).map(|t| (t, !reuse))
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let descriptor = content_texture("wayland window", size, format, usage);
+        let texture = self
+            .client_texture(&device, window, &descriptor, false)
+            .ok()?;
+        Some((texture, true))
     }
 
-    pub(super) fn upload(&mut self, window: WindowId, picture: &Picture) {
-        let Some((_, queue)) = self.gpu.clone() else {
-            return;
+    /// Upload `picture` into `window`'s texture: whether the texture shows
+    /// it now. When the GPU refuses, the window's texture shows what it
+    /// showed, and its next picture is uploaded whole.
+    pub(super) fn upload(&mut self, window: WindowId, picture: &Picture) -> bool {
+        let Some((device, queue)) = self.gpu.clone() else {
+            return false;
         };
         let (w, h) = (picture.width, picture.height);
-        let Some((t, new)) = self.window_texture(window, (w, h), wgpu::TextureFormat::Bgra8Unorm)
+        let Some((mut texture, new)) =
+            self.window_texture(window, (w, h), wgpu::TextureFormat::Bgra8Unorm)
         else {
-            return;
+            return false;
         };
-        let area = if new {
+        let area = if new || texture.whole_next {
             picture.whole()
         } else {
             picture.changed
         };
-        t.opaque = picture.opaque;
-        let Some(copy) = Upload::of(area, (w, h)) else {
-            return;
-        };
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &t.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: copy.x,
-                    y: copy.y,
-                    z: 0,
-                },
-                aspect: wgpu::TextureAspect::All,
-            },
-            &picture.pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: copy.offset,
-                bytes_per_row: Some(w * 4),
-                rows_per_image: Some(copy.height),
-            },
-            wgpu::Extent3d {
-                width: copy.width,
-                height: copy.height,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.add_shm_upload_bytes(rgba_bytes((copy.width, copy.height)));
+        if let Some(copy) = Upload::of(area, (w, h)) {
+            let written = self.client_gpu(&device, window, || {
+                copy.write(&queue, &texture.texture, &picture.pixels, w);
+                Ok(())
+            });
+            if written.is_err() {
+                if let Some(kept) = self.textures.get_mut(&window).filter(|_| !new) {
+                    kept.whole_next = true;
+                }
+                return false;
+            }
+            self.add_shm_upload_bytes(rgba_bytes((copy.width, copy.height)));
+        }
+        texture.whole_next = false;
+        texture.opaque = picture.opaque;
+        self.textures.insert(window, texture);
+        true
     }
 
+    /// Upload `picture` into `part`'s texture: its view, or `None` when the
+    /// size is out of range or the GPU refused (the caller then drops the
+    /// window's retained parts). A new texture is kept only once written.
     pub(super) fn upload_part(
         &mut self,
         window: WindowId,
@@ -115,71 +96,39 @@ impl Pictures {
             self.part_textures.remove(&key);
             return None;
         }
-        let reuse = self
+        let kept = self
             .part_textures
             .get(&key)
-            .is_some_and(|texture| texture.size == size);
-        if !reuse {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("surface part"),
-                size: wgpu::Extent3d {
-                    width: size.0,
-                    height: size.1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Bgra8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            self.part_textures.insert(
-                key,
-                Texture {
-                    view,
-                    size,
-                    opaque: picture.opaque,
-                    texture,
-                },
-            );
-        }
-        let area = if reuse {
-            picture.changed
-        } else {
+            .filter(|texture| texture.size == size)
+            .cloned();
+        let (texture, new) = match kept {
+            Some(texture) => (texture, false),
+            None => {
+                let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+                let descriptor =
+                    content_texture("surface part", size, wgpu::TextureFormat::Bgra8Unorm, usage);
+                let texture = self
+                    .client_texture(&device, window, &descriptor, picture.opaque)
+                    .ok()?;
+                (texture, true)
+            }
+        };
+        let area = if new {
             picture.whole()
+        } else {
+            picture.changed
         };
         if let Some(copy) = Upload::of(area, size) {
-            let texture = &self.part_textures.get(&key)?.texture;
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: copy.x,
-                        y: copy.y,
-                        z: 0,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &picture.pixels,
-                wgpu::TexelCopyBufferLayout {
-                    offset: copy.offset,
-                    bytes_per_row: Some(size.0 * 4),
-                    rows_per_image: Some(copy.height),
-                },
-                wgpu::Extent3d {
-                    width: copy.width,
-                    height: copy.height,
-                    depth_or_array_layers: 1,
-                },
-            );
+            self.client_gpu(&device, window, || {
+                copy.write(&queue, &texture.texture, &picture.pixels, size.0);
+                Ok(())
+            })
+            .ok()?;
             self.add_shm_upload_bytes(rgba_bytes((copy.width, copy.height)));
         }
-        self.part_textures
-            .get(&key)
-            .map(|texture| texture.view.clone())
+        let view = texture.view.clone();
+        self.part_textures.insert(key, texture);
+        Some(view)
     }
 
     /// Copy a DMA-BUF part into storage owned by the compositor.
@@ -229,40 +178,26 @@ impl Pictures {
         } else {
             format
         };
-        let reuse = self.part_textures.get(&key).is_some_and(|texture| {
-            texture.size == size && texture.texture.format() == snapshot_format
-        });
-        if !reuse {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("surface DMA-BUF snapshot"),
-                size: wgpu::Extent3d {
-                    width: size.0,
-                    height: size.1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: snapshot_format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
+        let kept = self
+            .part_textures
+            .get(&key)
+            .filter(|texture| texture.size == size && texture.texture.format() == snapshot_format)
+            .cloned();
+        // A new texture is kept only once the copy into it is submitted.
+        let mut snapshot = match kept {
+            Some(texture) => texture,
+            None => {
+                let usage = wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::COPY_DST
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            self.part_textures.insert(
-                key,
-                Texture {
-                    view,
-                    size,
-                    opaque,
-                    texture,
-                },
-            );
-        } else if let Some(texture) = self.part_textures.get_mut(&key) {
-            texture.opaque = opaque;
-        }
-        let destination = &self.part_textures.get(&key)?.texture;
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT;
+                let descriptor =
+                    content_texture("surface DMA-BUF snapshot", size, snapshot_format, usage);
+                self.client_texture(&device, window, &descriptor, opaque)
+                    .ok()?
+            }
+        };
+        snapshot.opaque = opaque;
+        let destination = &snapshot.texture.clone();
         let usage = if matches!(source_layer, LayerSource::Nv12 { .. }) {
             ExternalSampledUse::Fragment
         } else {
@@ -321,6 +256,7 @@ impl Pictures {
             }
         };
         queue.submit([release]);
+        self.part_textures.insert(key, snapshot);
         self.add_gpu_snapshot_bytes(rgba_bytes(source_size));
         Some(CachedPart::Snapshot {
             source_size,
@@ -337,6 +273,9 @@ impl Pictures {
         frame: &SurfaceFrame,
     ) -> Result<(), CompositionError> {
         let (device, queue) = self.gpu.clone().ok_or(CompositionError::MissingGpu)?;
+        if frame.parts.len() > composer::MAX_LAYERS {
+            return Err(CompositionError::InvalidFrame);
+        }
         let root = frame
             .parts
             .iter()
@@ -456,18 +395,17 @@ impl Pictures {
                 return Err(CompositionError::ExternalSync);
             }
         }
-        let target_texture = {
-            let (target, _) = self
-                .window_texture(window, target_size, wgpu::TextureFormat::Bgra8Unorm)
-                .ok_or(CompositionError::TargetUnavailable)?;
-            target.opaque = root_opaque;
-            target.texture.clone()
-        };
+        let (mut target, _) = self
+            .window_texture(window, target_size, wgpu::TextureFormat::Bgra8Unorm)
+            .ok_or(CompositionError::TargetUnavailable)?;
+        target.opaque = root_opaque;
+        target.whole_next = false;
         let composer = self
             .composer
             .as_mut()
             .ok_or(CompositionError::ComposerUnavailable)?;
-        let gpu_time = composer.render(&device, &queue, &target_texture, &layers);
+        let gpu_time = composer.render(&device, &queue, &target.texture, &layers);
+        self.textures.insert(window, target);
         // The per-part textures are the retained state now; CPU copies are
         // kept only by the compositor for hosts without a GPU.
         self.store.borrow_mut().forget_cpu_parts(window);
@@ -676,5 +614,39 @@ impl Upload {
             height,
             offset: (u64::from(y) * u64::from(w) + u64::from(x)) * 4,
         })
+    }
+
+    /// Write this part of `pixels` (a picture `width` pixels wide, four
+    /// bytes each) into `texture`.
+    pub(super) fn write(
+        &self,
+        queue: &wgpu::Queue,
+        texture: &wgpu::Texture,
+        pixels: &[u8],
+        width: u32,
+    ) {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: self.x,
+                    y: self.y,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: self.offset,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(self.height),
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 }

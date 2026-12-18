@@ -112,6 +112,13 @@ impl Store {
         self.planes.remove(&id)
     }
 
+    /// Keep `planes` of GPU buffer `id` again, for its next commit: the GPU
+    /// refused to import it (D109). They go with the buffer, as planes not
+    /// taken yet do.
+    pub(crate) fn keep_planes(&mut self, id: u64, planes: Vec<DmabufPlane>) {
+        self.planes.insert(id, planes);
+    }
+
     /// The client destroyed GPU buffer `id`. Wayland lets it destroy a
     /// buffer it committed: a frame waiting that names it is still shown,
     /// so its planes stay until no waiting frame does

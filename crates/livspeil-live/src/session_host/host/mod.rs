@@ -73,7 +73,8 @@ pub(in crate::session_host) struct Host<R> {
 
 impl<R: SceneRenderer> Host<R> {
     /// How long the loop may sleep: not at all when a frame may be drawn,
-    /// else until the held key's next repeat (at most [`IDLE`]).
+    /// else until the held key's next repeat, the presenter's retry or the
+    /// pictures' next ask for a refused window (at most [`IDLE`]).
     pub(in crate::session_host) fn wait(&mut self) -> Duration {
         let buffer_free = self
             .st
@@ -96,7 +97,16 @@ impl<R: SceneRenderer> Host<R> {
             PresentDecision::Wait { retry_at, .. } => retry_at.map(|at| at.saturating_sub(now)),
             PresentDecision::Compose { .. } | PresentDecision::Scanout { .. } => None,
         };
-        retry.map_or(repeat, |duration| repeat.min(duration))
+        // A window whose picture the GPU refused is asked for again by the
+        // pictures' upkeep (`pump`), on time even when nothing draws (D109).
+        let pictures = self
+            .pictures
+            .next_retry()
+            .map(|at| at.saturating_duration_since(Instant::now()));
+        [retry, pictures]
+            .into_iter()
+            .flatten()
+            .fold(repeat, Duration::min)
     }
 
     /// Why the GPU can no longer be used, once it cannot.

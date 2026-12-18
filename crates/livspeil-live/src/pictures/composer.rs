@@ -5,6 +5,11 @@
 
 use super::*;
 
+/// The most layers one window's frame is composed of: the Floor's bound on
+/// a surface tree (`MAX_SURFACE_TREE_NODES`), so the layer parameters a
+/// client can make Live allocate stay bounded (1 MiB at 256-byte strides).
+pub(super) const MAX_LAYERS: usize = 4096;
+
 impl FrameComposer {
     pub(super) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -181,6 +186,8 @@ impl FrameComposer {
         }
     }
 
+    /// Grow the layer parameters to `layers`, which a caller keeps at most
+    /// [`MAX_LAYERS`]: the buffer stays below `MAX_LAYERS` strides.
     pub(super) fn ensure_uniform_capacity(&mut self, device: &wgpu::Device, layers: usize) {
         let needed = self.uniform_stride * u64::try_from(layers.max(1)).unwrap_or(u64::MAX);
         if needed <= self.uniform_capacity {

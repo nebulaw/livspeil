@@ -755,6 +755,7 @@ pub fn load(path: &Path) -> Result<Saved, LoadError>;
 
 Also re-exported here, not expanded (from another crate, or made by a macro):
 
+- `crate::pictures::MemoryFault`
 - `crate::pictures::PicturesReport`
 - `livspeil_floor::server`
 
@@ -772,6 +773,8 @@ pub struct Counts {
     pub released: u64,
     /// GPU buffers that could not be imported.
     pub refused: u64,
+    /// Textures and uploads for windows' content the GPU refused (no memory, or an error a client's buffer caused): each window kept what it had (D109).
+    pub memory_refusals: u64,
     /// Complete surface frames successfully composed through the GPU path.
     pub gpu_compositions: u64,
     /// Complete surface frames successfully composed through the SHM path.
@@ -847,6 +850,12 @@ impl Pictures {
     pub fn resume(&mut self);
     /// Buffers offered to the screen that their clients destroyed since the last call: the screen may let go of their framebuffers.
     pub fn take_gone_scanouts(&mut self) -> Vec<u64>;
+}
+impl Pictures {
+    /// Probes: refuse windows' content as a full GPU would, as `faults` say (times from now).
+    pub fn fail_memory(&mut self, faults: Vec<MemoryFault>);
+    /// When the pictures next need the host awake: a refused window's content is due to be asked for again (D109).
+    pub fn next_retry(&self) -> Option<Instant>;
 }
 // impl Debug, Inspect, SurfaceSource
 
@@ -1329,7 +1338,12 @@ pub enum Output {
     /// The seat's: the seat taken through libseat, its monitor through DRM and its devices through libinput (`livspeil wake`).
     Seat,
     /// A screen with no monitor, on a render node (the presentation tests): no input, and nothing published outside the process.
-    Headless(livspeil_floor::session::HeadlessOptions),
+    Headless {
+        /// The screen: its mode, its run, its input and its driver's faults.
+        screen: livspeil_floor::session::HeadlessOptions,
+        /// Windows whose content gets no video memory, and when (D109).
+        memory: Vec<crate::nested::MemoryFault>,
+    },
 }
 ```
 
