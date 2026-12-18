@@ -1,6 +1,6 @@
 # Livspeil
 
-An Arch-based operating system whose desktop is a scene you author: 2D or 3D, built from **Charms** (typed-port node-graph widgets), edited in place in **Dream Mode** and used in **Live Mode**. Think Houdini/Blender/Affinity-grade tools as the substrate, not a set of example scenes.
+An Arch-based operating system whose desktop is a scene you author, 2D or 3D, edited in place in **Dream Mode** and used in **Live Mode**. The scene is built from **Charms**: widgets and mini apps, each with its own backend built as a typed graph of nodes and scripts, connected to each other through typed inputs and outputs. Think Houdini/Blender/Affinity-grade tools as the substrate, not a set of example scenes.
 
 ## Status
 

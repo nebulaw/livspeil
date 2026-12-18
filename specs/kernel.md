@@ -59,7 +59,8 @@ interface (`wit/livspeil-node.wit`).
   the rest of the graph but takes no part in evaluation. Coordinates are
   within ±10,000,000. Nodes inside a Charm
   instance have none, and definitions carry none.
-- A **Charm** is a subnet with metadata (`CharmMeta`: name, version, icon,
+- A **Charm** (a widget or mini app on the scene, D111) is, in the kernel, a
+  subnet with metadata (`CharmMeta`: name, version, icon,
   required capabilities, minimum tier). Metadata does not affect cooking.
 - **Shared Charm definitions**: a graph holds a library of `CharmDef`s. An
   instance (`core.charm@1`) materializes the definition's nodes with ids

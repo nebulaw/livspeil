@@ -66,9 +66,12 @@ T07", "slice T1".
 - **Room**: a document package `Name.room/` (`room.kdl`, assets,
   `assets.lock`), kept in `~/Livspeil` (D70); the `livspeil-room` crate.
 - **Scene**: what a room shows, made by nodes (D72); the authored desktop.
-- **Node, Charm**: a node is a typed function in a room's graph; a Charm
-  is a graph packaged with an interface, shareable and publishable (D9,
-  D33).
+- **Node, Charm**: a node is a typed function in a graph. A Charm is what
+  a person places and uses on the scene: a widget or a mini app such as an
+  applet. Its backend is a typed graph of nodes and scripts, which carries
+  its UI and its logic; it has zero or more typed inputs and outputs, through
+  which Charms connect to each other. Shareable and publishable (D9, D33,
+  D111).
 - **World**: the runtime that shows a scene behind and in front of the
   windows (L5; not built).
 - **Debug mode**: Live's mode for inspecting any part of the desktop
