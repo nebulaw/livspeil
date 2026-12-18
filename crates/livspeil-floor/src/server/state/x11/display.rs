@@ -302,6 +302,21 @@ mod tests {
         assert!(!owns_display(init));
     }
 
+    /// Wait until a dropped listener's socket refuses. A child forked by
+    /// another test (an XWayland start) holds a copy of every descriptor
+    /// until it executes, the listener's too: the socket goes quiet once
+    /// that copy is closed.
+    fn until_quiet(path: &std::path::Path) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while x11_socket_active(path) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "a dropped listener still answers"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn socket_probe_only_calls_a_listener_active() {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -314,7 +329,7 @@ mod tests {
         let listener = UnixListener::bind(&path).expect("test socket");
         assert!(x11_socket_active(&path));
         drop(listener);
-        assert!(!x11_socket_active(&path));
+        until_quiet(&path);
         let _ = std::fs::remove_file(path);
     }
 
@@ -418,6 +433,7 @@ mod tests {
         assert!(stale_lock.exists());
         assert!(stale_socket.exists());
         drop(stale_listener);
+        until_quiet(&stale_socket);
 
         // Once both the owner and listener are gone, both artifacts are
         // reclaimed and the display becomes available.
