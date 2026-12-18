@@ -159,6 +159,26 @@ ones, find a display without a socket-activation path. Each quick death
 quick deaths in a row give up for the session, logged as an error and
 told to Live (`XwaylandDown::GaveUp`). Wayland clients are not affected.
 
+The Floor's thread never waits long on its X server (A78). Its own
+connections (the reader of initial window states, and the watchdog's)
+wait at most `XwaylandPolicy::reply_limit` (1 s) for each answer; the
+reader's question to a server that does not answer ends then, and the
+server is cut off. Smithay's window manager asks and waits with no
+limit, so a watchdog thread per server looks at how long the Floor's
+current turn has run (a loop source marks each turn's start after the
+poll and its end before the next): past half the limit it asks the server
+itself, and if no answer comes within the limit while the Floor is still
+in that same turn, it cuts the server off. The cutoff shuts down the
+window manager's socket, which ends every wait on it at once, and kills
+the process through a pidfd (a stopped one too); the death is then
+buried as any other, with `XwaylandExit::Unresponsive`. The Floor is held
+at most about twice the reply limit (measured 0.6 s with a 0.3 s limit).
+A server that does not answer while the Floor does not wait on it (a
+debugger's stop) is left alone; only its X11 apps wait. XWayland 24.1
+goes on answering its window manager and other clients during an app's
+server grab (measured), so a held grab holds neither the Floor nor the
+watchdog's question, and does not stop the server.
+
 Layer-shell is available as an explicit, opt-in capability for protocol
 fixtures and future hosts: the current bridge accepts
 `zwlr_layer_surface_v1` surfaces and their layer-parented XDG popups, computes

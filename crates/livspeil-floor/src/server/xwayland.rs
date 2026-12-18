@@ -29,6 +29,11 @@ pub struct XwaylandPolicy {
     pub healthy_after: Duration,
     /// A server not ready this long after it started is stopped, as dead.
     pub start_limit: Duration,
+    /// The longest the Floor waits for an answer from its X server. A
+    /// server that does not answer in time while the Floor waits on it
+    /// (stopped, or held by an app's server grab) is stopped, as dead; the
+    /// Floor's thread is held at most about twice this.
+    pub reply_limit: Duration,
 }
 
 impl Default for XwaylandPolicy {
@@ -39,6 +44,7 @@ impl Default for XwaylandPolicy {
             give_up_after: 6,
             healthy_after: Duration::from_secs(60),
             start_limit: Duration::from_secs(10),
+            reply_limit: Duration::from_secs(1),
         }
     }
 }
@@ -78,6 +84,8 @@ pub enum XwaylandExit {
     Failed(String),
     /// It exited, or was killed, while it served.
     Exited,
+    /// It did not answer the Floor within the reply limit, and was stopped.
+    Unresponsive,
 }
 
 impl fmt::Display for XwaylandExit {
@@ -85,6 +93,7 @@ impl fmt::Display for XwaylandExit {
         match self {
             XwaylandExit::Failed(detail) => write!(f, "failed: {detail}"),
             XwaylandExit::Exited => f.write_str("exited"),
+            XwaylandExit::Unresponsive => f.write_str("did not answer in time"),
         }
     }
 }
@@ -141,6 +150,7 @@ mod tests {
             give_up_after: 5,
             healthy_after: 1000 * MS,
             start_limit: 1000 * MS,
+            reply_limit: 1000 * MS,
         }
     }
 

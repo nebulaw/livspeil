@@ -74,7 +74,7 @@ smithay = { version = "0.7", default-features = false, features = [
   # Rust), encoding_rs and scopeguard.
   "xwayland",
 ] }
-rustix = { version = "1.1", features = ["process"] }
+rustix = { version = "1.1", features = ["event", "process"] }
 tracing = "0.1"
 # The Floor's own X11 connection to its XWayland (A34): it reads what
 # Smithay's window manager leaves to it (a window's initial

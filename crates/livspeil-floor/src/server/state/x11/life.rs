@@ -13,6 +13,7 @@
 //! policy's wait, normally on the same display number.
 
 use std::os::unix::net::UnixStream;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use smithay::{
@@ -30,8 +31,9 @@ use smithay::{
 use super::super::super::bounded_server_diagnostic;
 use super::super::super::xwayland::{AfterDeath, XwaylandDown, XwaylandExit, XwaylandPolicy};
 use super::reader::Reader;
+use super::watchdog::{Cutoff, TurnClock, Turns, Watchdog};
 use super::{ClientKey, Data, FromFloor, ServerState};
-use super::{spawn, stop_private_xwayland};
+use super::{own_xwayland_process, spawn, stop_private_xwayland};
 
 /// XWayland's life in this session, and what is left of its last server.
 #[derive(Debug)]
@@ -41,6 +43,8 @@ pub(in crate::server::state) struct Keeper {
     /// forgotten by the backend (see [`Grave`]).
     grave: Option<Grave>,
     policy: XwaylandPolicy,
+    /// The Floor's turns, once a watchdog needs them.
+    turns: Option<Arc<Turns>>,
 }
 
 /// Where XWayland is in its life.
@@ -93,6 +97,10 @@ struct Running {
     /// The Floor's own connection: a window's initial state and its app.
     /// `None` when it could not be made (X11 windows still open).
     reader: Option<Reader>,
+    /// Its watchdog: `None` when its thread could not start.
+    watchdog: Option<Watchdog>,
+    /// What stops it if it does not answer.
+    cutoff: Arc<Cutoff>,
     server: Xwayland,
     ready_at: Instant,
 }
@@ -136,6 +144,7 @@ impl Keeper {
             life: Life::Off,
             grave: None,
             policy,
+            turns: None,
         }
     }
 
@@ -169,6 +178,13 @@ impl Keeper {
         match &self.life {
             Life::Running(r) => r.reader.as_ref(),
             _ => None,
+        }
+    }
+
+    /// Cut off a running server that did not answer in time.
+    pub(in crate::server::state) fn cut_off(&self) {
+        if let Life::Running(running) = &self.life {
+            running.cutoff.fire();
         }
     }
 
@@ -282,21 +298,39 @@ impl ServerState {
         self.out.send(FromFloor::Xwayland(Err(why)));
     }
 
-    /// XWayland is ready: become its window manager and tell Live.
+    /// XWayland is ready: become its window manager, watch it, and tell
+    /// Live.
     fn xwayland_ready(&mut self, socket: UnixStream, number: u32) {
         let Life::Starting(x) = &self.xwayland.life else {
             return;
         };
-        let wm = match X11Wm::start_wm(self.handle.clone(), socket, x.client.clone()) {
+        let client = x.client.clone();
+        // A second descriptor of the window manager's connection, to end
+        // its waits if the server stops answering.
+        let wm_socket = match socket.try_clone() {
+            Ok(copy) => copy,
+            Err(e) => {
+                let why = format!("X11 window manager socket: {e}");
+                return self.xwayland_died(XwaylandExit::Failed(why));
+            }
+        };
+        let wm = match X11Wm::start_wm(self.handle.clone(), socket, client) {
             Ok(wm) => wm,
             Err(e) => {
                 let why = bounded_server_diagnostic(format!("X11 window manager: {e}"));
                 return self.xwayland_died(XwaylandExit::Failed(why));
             }
         };
+        let limit = self.xwayland.policy.reply_limit;
+        let cutoff = Arc::new(Cutoff::new(own_xwayland_process(number), wm_socket));
+        let watchdog = self.turn_clock().and_then(|turns| {
+            Watchdog::start(number, limit, turns, cutoff.clone())
+                .inspect_err(|e| tracing::warn!("floor server: no X11 watchdog: {e}"))
+                .ok()
+        });
         // Without it X11 windows still open, as before A34: none starts
         // fullscreen, and only XWayland's first takes the focus.
-        let reader = Reader::connect(number)
+        let reader = Reader::connect(number, limit)
             .inspect_err(|e| tracing::warn!("floor server: X11 window states not read: {e}"))
             .ok();
         let Life::Starting(mut server) = std::mem::take(&mut self.xwayland.life) else {
@@ -308,11 +342,26 @@ impl ServerState {
         self.xwayland.life = Life::Running(Box::new(Running {
             wm,
             reader,
+            watchdog,
+            cutoff,
             server,
             ready_at: Instant::now(),
         }));
         tracing::info!("floor server: X11 on DISPLAY=:{number}");
         self.out.send(FromFloor::Xwayland(Ok(number)));
+    }
+
+    /// What marks the Floor's turns for the watchdogs: its source is
+    /// added to the loop once.
+    fn turn_clock(&mut self) -> Option<Arc<Turns>> {
+        if self.xwayland.turns.is_none() {
+            let (clock, turns) = TurnClock::new();
+            match self.handle.insert_source(clock, |(), (), _: &mut Data| {}) {
+                Ok(_) => self.xwayland.turns = Some(turns),
+                Err(e) => tracing::warn!("floor server: no turn clock: {e}"),
+            }
+        }
+        self.xwayland.turns.clone()
     }
 
     /// The server died (the first cause seen is kept): it is buried at
@@ -335,13 +384,16 @@ impl ServerState {
                 let Running {
                     wm,
                     reader,
+                    watchdog,
+                    cutoff,
                     server,
                     ready_at,
                 } = *running;
                 // Their X11 connections go before the client.
                 drop(wm);
                 drop(reader);
-                (server, Some(ready_at.elapsed()))
+                drop(watchdog);
+                (server, Some((ready_at.elapsed(), cutoff)))
             }
             other => {
                 self.xwayland.life = other;
@@ -357,13 +409,22 @@ impl ServerState {
             streak,
             dead,
         } = server;
-        let why = dead.unwrap_or(XwaylandExit::Exited);
+        let (served, cutoff) = served.unzip();
+        let why = if cutoff.as_ref().is_some_and(|c| c.fired()) {
+            XwaylandExit::Unresponsive
+        } else {
+            dead.unwrap_or(XwaylandExit::Exited)
+        };
         if let Some(timer) = start_limit {
             self.handle.remove(timer);
         }
-        // A server that died has nothing left to stop; one whose window
-        // manager failed, or that was not ready in time, still runs.
-        stop_private_xwayland(number);
+        // A server that died has nothing left to stop; one that does not
+        // answer, whose window manager failed, or that was not ready in
+        // time still runs.
+        match cutoff {
+            Some(cutoff) => cutoff.kill(),
+            None => stop_private_xwayland(number),
+        }
         // Buffers its surfaces committed before they were associated.
         for (_, kept) in self.unpaired.drain() {
             kept.drop_now();

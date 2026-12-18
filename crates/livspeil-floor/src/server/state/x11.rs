@@ -7,6 +7,7 @@
 //! through the surface XWayland associates with each; override-redirect
 //! windows (menus, tooltips) go as overlays ([`FromFloor::Overlay`]).
 
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -33,8 +34,10 @@ use smithay::{
     },
 };
 
+mod deadline;
 mod life;
 mod reader;
+mod watchdog;
 
 pub(super) use self::life::Keeper;
 use super::super::picture::Area;
@@ -271,6 +274,28 @@ pub(super) fn xwayland_pid(number: u32) -> Option<Pid> {
     private_xwayland_pid(owner, number)
 }
 
+/// The XWayland process `owner` started for display `number`, and a
+/// descriptor that names that process and no other.
+fn private_xwayland_process(owner: Pid, number: u32) -> Option<(Pid, OwnedFd)> {
+    let pid = private_xwayland_pid(owner, number)?;
+    match pidfd_open(pid, PidfdFlags::empty()) {
+        Ok(pidfd) => Some((pid, pidfd)),
+        Err(e) => {
+            tracing::debug!(
+                x_display = number,
+                "private XWayland pidfd unavailable: {e}"
+            );
+            None
+        }
+    }
+}
+
+/// This process's own XWayland on display `number`, as a descriptor.
+pub(super) fn own_xwayland_process(number: u32) -> Option<OwnedFd> {
+    let owner = Pid::from_raw(i32::try_from(std::process::id()).ok()?)?;
+    private_xwayland_process(owner, number).map(|(_, pidfd)| pidfd)
+}
+
 /// Stop the XWayland process owned by a private display.
 ///
 /// Smithay's X11 event source owns an extra connection reference, so closing
@@ -294,11 +319,7 @@ pub(super) fn stop_private_xwayland(number: u32) {
         );
         return;
     }
-    let Some(pid) = private_xwayland_pid(owner, number) else {
-        return;
-    };
-    let Ok(pidfd) = pidfd_open(pid, PidfdFlags::empty()) else {
-        tracing::debug!(x_display = number, "private XWayland pidfd unavailable");
+    let Some((pid, pidfd)) = private_xwayland_process(owner, number) else {
         return;
     };
     let pid_number = pid.as_raw_pid();
@@ -657,12 +678,14 @@ impl ServerState {
     /// What a mapping X11 window asked for before (EWMH's initial
     /// `_NET_WM_STATE`): a fullscreen wish is Live's once the window is
     /// open, as an xdg window's from before its first commit is.
-    fn read_initial_state(&mut self, window: &X11Surface) {
+    pub(super) fn read_initial_state(&mut self, window: &X11Surface) {
         let Some(reader) = self.xwayland.reader() else {
             return;
         };
-        if !reader.initial(window.window_id()).fullscreen {
-            return;
+        match reader.initial(window.window_id()) {
+            Ok(initial) if initial.fullscreen => {}
+            Ok(_) => return,
+            Err(reader::Unresponsive) => return self.xwayland.cut_off(),
         }
         // Smithay's copy of the state follows the client's property, so
         // Live's answer (fullscreen or refused) rewrites it.

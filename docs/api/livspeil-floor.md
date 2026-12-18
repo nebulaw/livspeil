@@ -1212,6 +1212,8 @@ pub enum XwaylandExit {
     Failed(String),
     /// It exited, or was killed, while it served.
     Exited,
+    /// It did not answer the Floor within the reply limit, and was stopped.
+    Unresponsive,
 }
 // impl Display
 
@@ -1228,6 +1230,8 @@ pub struct XwaylandPolicy {
     pub healthy_after: Duration,
     /// A server not ready this long after it started is stopped, as dead.
     pub start_limit: Duration,
+    /// The longest the Floor waits for an answer from its X server.
+    pub reply_limit: Duration,
 }
 // impl Default
 

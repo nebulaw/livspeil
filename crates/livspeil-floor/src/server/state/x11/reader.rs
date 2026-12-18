@@ -15,14 +15,17 @@
 //! The connection goes to the Floor's own display by number, never to
 //! `DISPLAY`. Its requests are synchronous on the Floor's thread, as
 //! Smithay's window manager's are: XWayland answers them without waiting
-//! for the compositor.
+//! for the compositor. Each waits a bounded time (A78): a server that does
+//! not answer in time is [`Unresponsive`], and the Floor stops it.
 
 use std::fmt;
+use std::time::Duration;
 
 use x11rb::connection::Connection as _;
 use x11rb::errors::{ConnectError, ConnectionError, ReplyError};
 use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, Window};
-use x11rb::rust_connection::RustConnection;
+
+use super::deadline::{self, Timed};
 
 /// At most this many atoms of a window's `_NET_WM_STATE` are read: EWMH
 /// defines thirteen states, so a longer list is a client's mistake.
@@ -70,9 +73,13 @@ impl From<ReplyError> for ReaderError {
     }
 }
 
+/// The X server did not answer in time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::server::state) struct Unresponsive;
+
 /// The Floor's connection to its XWayland, and the atoms it reads.
 pub(in crate::server::state) struct Reader {
-    conn: RustConnection,
+    conn: Timed,
     /// The server's split of an id into client and resource (the same
     /// for every client of a server).
     resource_mask: u32,
@@ -89,10 +96,13 @@ impl fmt::Debug for Reader {
 }
 
 impl Reader {
-    /// Connect to the Floor's XWayland on display `display`.
-    pub(in crate::server::state) fn connect(display: u32) -> Result<Reader, ReaderError> {
-        let (conn, _) =
-            x11rb::connect(Some(&format!(":{display}"))).map_err(ReaderError::Connect)?;
+    /// Connect to the Floor's XWayland on display `display`, waiting at
+    /// most `limit` for each answer.
+    pub(in crate::server::state) fn connect(
+        display: u32,
+        limit: Duration,
+    ) -> Result<Reader, ReaderError> {
+        let conn = deadline::connect(display, limit).map_err(ReaderError::Connect)?;
         let resource_mask = conn.setup().resource_id_mask;
         let atom = |name: &[u8]| -> Result<Atom, ReaderError> {
             Ok(conn.intern_atom(false, name)?.reply()?.atom)
@@ -109,8 +119,12 @@ impl Reader {
 
     /// What `window` asked for before it was mapped. A window that is gone,
     /// a property of the wrong type or a failed request reads as nothing
-    /// asked: the window opens as any other.
-    pub(in crate::server::state) fn initial(&self, window: Window) -> Initial {
+    /// asked: the window opens as any other. A server that does not answer
+    /// in time is [`Unresponsive`].
+    pub(in crate::server::state) fn initial(
+        &self,
+        window: Window,
+    ) -> Result<Initial, Unresponsive> {
         let reply = self
             .conn
             .get_property(
@@ -127,6 +141,7 @@ impl Reader {
             Ok(reply) => reply
                 .value32()
                 .is_some_and(|mut atoms| atoms.any(|atom| atom == self.fullscreen)),
+            Err(e) if deadline::timed_out(&e) => return Err(Unresponsive),
             Err(e) => {
                 tracing::debug!(
                     window,
@@ -135,7 +150,7 @@ impl Reader {
                 false
             }
         };
-        Initial { fullscreen }
+        Ok(Initial { fullscreen })
     }
 
     /// The app `window` is of.
