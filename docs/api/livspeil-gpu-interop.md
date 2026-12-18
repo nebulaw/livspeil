@@ -198,6 +198,9 @@ pub fn release_target(
     state: ExternalTargetState,
 ) -> Result<wgpu::CommandBuffer, SyncError>;
 
+/// The memory clients' buffers live in, in bytes, or `None` when Vulkan cannot say (another backend, or no heap).
+pub fn graphics_memory(adapter: &wgpu::Adapter) -> Option<u64>;
+
 /// A DRM format code, as `fourcc` makes it.
 pub const fn fourcc(code: &[u8; 4]) -> u32;
 

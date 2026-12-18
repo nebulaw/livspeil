@@ -10,7 +10,7 @@ use std::fs::{File, OpenOptions};
 
 use livspeil_gpu_interop::{
     ARGB8888, Dmabuf, ImportedFormat, MOD_LINEAR, NV12, Nv12Dmabuf, dev_minor, dmabuf_support,
-    import, import_nv12,
+    graphics_memory, import, import_nv12,
 };
 
 /// A Vulkan adapter and a device made with the DMA-BUF feature, or `None`.
@@ -204,6 +204,18 @@ fn layouts_are_offered_and_dmabufs_import_without_a_copy() {
         .expect("tiled import");
         assert_eq!(imported.texture.width(), 256);
     }
+}
+
+/// The memory clients' buffers live in, which the Floor's DMA-BUF budget
+/// follows (A77), is read from Vulkan on every vendor's driver.
+#[test]
+fn the_gpus_memory_is_read() {
+    let Some((adapter, _device, _queue)) = device() else {
+        return;
+    };
+    let memory = graphics_memory(&adapter).expect("Vulkan says");
+    eprintln!("{}: {} MiB", adapter.get_info().name, memory >> 20);
+    assert!(memory >= 256 << 20, "no GPU that imports DMA-BUFs has less");
 }
 
 #[test]

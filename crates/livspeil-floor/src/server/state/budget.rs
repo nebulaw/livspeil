@@ -11,7 +11,11 @@
 //! What a window makes the Floor keep is charged to its [`Payer`]: the
 //! Wayland client it is of.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use super::ClientKey;
 
@@ -37,8 +41,8 @@ pub(super) struct Budget(Rc<Ledger>);
 
 #[derive(Debug)]
 struct Ledger {
-    limit: usize,
-    limit_per_payer: usize,
+    limit: Cell<usize>,
+    limit_per_payer: Cell<usize>,
     charged: RefCell<Charged>,
 }
 
@@ -52,10 +56,22 @@ struct Charged {
 impl Budget {
     pub(super) fn new(limit: usize, limit_per_payer: usize) -> Self {
         Self(Rc::new(Ledger {
-            limit,
-            limit_per_payer,
+            limit: Cell::new(limit),
+            limit_per_payer: Cell::new(limit_per_payer),
             charged: RefCell::default(),
         }))
+    }
+
+    /// New limits from now on. What is charged stays charged: a payer over
+    /// a lower limit is refused until it is under it.
+    pub(super) fn set_limits(&self, limit: usize, limit_per_payer: usize) {
+        self.0.limit.set(limit);
+        self.0.limit_per_payer.set(limit_per_payer);
+    }
+
+    /// What one payer may be charged.
+    pub(super) fn limit_per_payer(&self) -> usize {
+        self.0.limit_per_payer.get()
     }
 
     /// Charge `payer` for `bytes`, or nothing when they do not fit.
@@ -64,7 +80,7 @@ impl Budget {
         let before = charged.by_payer.get(&payer).copied().unwrap_or(0);
         let total = charged.total.checked_add(bytes)?;
         let of_payer = before.checked_add(bytes)?;
-        if total > self.0.limit || of_payer > self.0.limit_per_payer {
+        if total > self.0.limit.get() || of_payer > self.0.limit_per_payer.get() {
             return None;
         }
         charged.total = total;
@@ -144,6 +160,18 @@ mod tests {
         let _third = budget.charge(THIRD, 1).expect("room again");
         assert_eq!(budget.total(), 51);
         assert_eq!(budget.by_payer(), [(SECOND, 50), (THIRD, 1)]);
+    }
+
+    #[test]
+    fn lower_limits_keep_what_is_charged_and_refuse_until_under() {
+        let budget = Budget::new(100, 100);
+        let first = budget.charge(FIRST, 60).expect("fits");
+        budget.set_limits(50, 25);
+        assert_eq!(budget.total(), 60, "what was charged stays");
+        assert!(budget.charge(SECOND, 1).is_none(), "over the new total");
+        drop(first);
+        assert!(budget.charge(SECOND, 26).is_none(), "over the new share");
+        let _second = budget.charge(SECOND, 25).expect("under both");
     }
 
     #[test]

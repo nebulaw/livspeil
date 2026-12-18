@@ -109,6 +109,7 @@ fn fx<C>(new: impl FnOnce(&Connection) -> (C, EventQueue<C>)) -> Fx<C> {
             max_width: 4096,
             max_height: 4096,
         }],
+        memory: None,
     });
     let (client, queue) = new(&connect(&server));
     Fx {

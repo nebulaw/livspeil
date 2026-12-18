@@ -1047,6 +1047,22 @@ pub fn run(opts: Options) -> Result<(), NestedError>;
 ## `server`
 
 ```rust
+/// The memory assumed when Live cannot say how much the GPU has (no Vulkan heap): 2 GiB, so the budget is the 1 GiB in all it was before it followed the GPU.
+pub const ASSUMED_GRAPHICS_MEMORY: u64 = 2 << 30;
+
+/// How many bytes of clients' GPU buffers (DMA-BUFs) the Floor accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DmabufLimits {
+    /// In all.
+    pub total: usize,
+    /// Of one app: a Wayland client, or one X11 app of XWayland's.
+    pub per_app: usize,
+}
+impl DmabufLimits {
+    /// The limits for `memory` bytes of graphics memory, or for [`ASSUMED_GRAPHICS_MEMORY`] when it is not known: half of it in all, and a quarter of that for one app.
+    pub fn for_memory(memory: Option<u64>) -> Self;
+}
+
 /// A rectangle of a picture, in pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Area {
@@ -1242,12 +1258,6 @@ pub const MAX_SHM_BYTES: usize = 1 << 30;
 
 /// Maximum shared-memory picture storage charged to one client.
 pub const MAX_SHM_BYTES_PER_CLIENT: usize = 512 << 20;
-
-/// Maximum DMA-BUF storage tracked by one Floor across all clients.
-pub const MAX_DMABUF_BYTES: usize = 1 << 30;
-
-/// Maximum DMA-BUF storage tracked for one client.
-pub const MAX_DMABUF_BYTES_PER_CLIENT: usize = 512 << 20;
 
 /// A toplevel window of a client, numbered by the server from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1661,6 +1671,8 @@ pub enum ToFloor {
         render_node: u64,
         /// The layouts and the importing device's maximum dimensions.
         layouts: Vec<DmabufLayout>,
+        /// The memory clients' buffers live in, in bytes, when the GPU says: the DMA-BUF budget follows it ([`DmabufLimits`]).
+        memory: Option<u64>,
     },
     /// Live is done with commit `upto` of GPU buffer `id`, and with every earlier commit of it to the same window (nothing shows them and the GPU work that read them finished).
     Release {

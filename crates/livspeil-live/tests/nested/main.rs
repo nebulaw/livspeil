@@ -630,6 +630,7 @@ fn n35_a_gpu_buffer_replaced_before_any_frame_drew_it_goes_back_at_once() {
             max_width: 8192,
             max_height: 8192,
         }],
+        memory: None,
     });
     let i = fx.open("one");
     // The fixture redraws once with shared memory after Live configures

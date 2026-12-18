@@ -3604,6 +3604,7 @@ fn fx_offering(layouts: Vec<(u32, u64)>) -> Fx {
                 max_height: MAX_SIDE as u32,
             })
             .collect(),
+        memory: None,
     });
     let (client, queue) = client_of(&server, ClientConfig::default());
     Fx {
@@ -4035,6 +4036,7 @@ fn n54_after_lives_device_is_made_again_planes_are_sent_again() {
             max_width: MAX_SIDE as u32,
             max_height: MAX_SIDE as u32,
         }],
+        memory: None,
     });
     fx.server.send(ToFloor::Resend(window));
     while gpu_sent(&fx).len() < 2 {

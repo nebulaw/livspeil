@@ -60,7 +60,7 @@ impl ServerState {
             tracing::warn!(
                 ?payer,
                 bytes,
-                limit = MAX_DMABUF_BYTES_PER_CLIENT,
+                limit = self.gpu_budget.limit_per_payer(),
                 "floor: DMA-BUF storage budget exhausted"
             );
             return None;
@@ -515,11 +515,30 @@ impl ServerState {
         }
     }
 
+    /// Follow the GPU's `memory` (A77): the DMA-BUF budget's limits from
+    /// now on ([`DmabufLimits::for_memory`]).
+    fn limit_dmabufs(&mut self, memory: Option<u64>) {
+        let limits = DmabufLimits::for_memory(memory);
+        self.gpu_budget.set_limits(limits.total, limits.per_app);
+        tracing::info!(
+            memory,
+            total_mib = limits.total >> 20,
+            per_app_mib = limits.per_app >> 20,
+            "floor: DMA-BUF budget"
+        );
+    }
+
     /// Offer `linux-dmabuf-v1` with `layouts` on `render_node` (the
     /// first time; later only the planes are sent again, Live's device
     /// having been made again).
-    pub(super) fn offer_dmabuf(&mut self, render_node: u64, layouts: Vec<DmabufLayout>) {
+    pub(super) fn offer_dmabuf(
+        &mut self,
+        render_node: u64,
+        layouts: Vec<DmabufLayout>,
+        memory: Option<u64>,
+    ) {
         self.gpu_sent.clear();
+        self.limit_dmabufs(memory);
         if self.dmabuf_global.is_some() {
             return;
         }

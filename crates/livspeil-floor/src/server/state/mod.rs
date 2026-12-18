@@ -180,9 +180,9 @@ use super::layer_geometry::LayerArrangement;
 use super::picture::{Area, Crop, Picture, crop_of};
 use super::shm::{self, ReadError};
 use super::{
-    ClientKey, Constraint, ContentKind, DmabufPlane, Edges, FromFloor, GpuBuffer, LayerSurfaceKind,
-    MAX_DMABUF_BYTES, MAX_DMABUF_BYTES_PER_CLIENT, MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT, Mods,
-    Outbox, PresentationDiscardReason, PresentedWindow, RelativeMove, ServerError, ServerOptions,
+    ClientKey, Constraint, ContentKind, DmabufLimits, DmabufPlane, Edges, FromFloor, GpuBuffer,
+    LayerSurfaceKind, MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT, Mods, Outbox,
+    PresentationDiscardReason, PresentedWindow, RelativeMove, ServerError, ServerOptions,
     SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
 };
 

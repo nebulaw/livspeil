@@ -87,7 +87,10 @@ impl ServerState {
             dnd_source: None,
             scratch: Vec::new(),
             shm: Budget::new(MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT),
-            gpu_budget: Budget::new(MAX_DMABUF_BYTES, MAX_DMABUF_BYTES_PER_CLIENT),
+            gpu_budget: {
+                let limits = DmabufLimits::for_memory(None);
+                Budget::new(limits.total, limits.per_app)
+            },
             shm_pools: PoolFiles::new(crate::open_files::current_limit()),
             lendings: Lendings::default(),
             dmabuf: DmabufState::new(),

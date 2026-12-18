@@ -755,6 +755,36 @@ commit back. Live gives back each commit it is done with by number
 in two windows, is not let go early; `wl_buffer.release` follows once no
 commit holds the buffer.
 
+### The GPU buffer budget (A77, D114)
+
+Each GPU buffer a client commits is charged to its app, by a
+conservative estimate of its size (every plane's stride times the
+buffer's height), from its first commit until the client destroys it or
+leaves. The budget bounds what clients make Live hold and shares it
+fairly; keeping the GPU from running out is D109's, per window.
+
+**Limits** (`DmabufLimits::for_memory`, `server/dmabuf_limits.rs`): half of
+the memory clients' buffers live in, for all of them, and a quarter of
+that for one app, so no fewer than four apps at their limit fill it. On a
+GPU under 4 GiB that quarter would be less than the 512 MiB an app always
+had, so an app gets 512 MiB there too, but never more than half of the
+total: `max(total / 4, min(512 MiB, total / 2))`, which is 256 MiB of 512
+on a 1 GiB GPU, 512 MiB of 1 GiB on 2, and 2 GiB of 8 on 16. The rest
+is Live's own textures (its copies of clients' buffers among them),
+what apps allocate and never show, and the rest of the system. Live reads
+the memory from its Vulkan device (`livspeil_gpu_interop::graphics_memory`)
+and gives it with `ToFloor::Dmabuf`: a discrete GPU's largest
+device-local heap (its video memory; NVIDIA has no sysfs file for it, and
+Vulkan says it for every vendor), an integrated GPU's largest heap of any
+kind (the system memory it shares; its device-local heap is a small
+carve-out). When Live cannot say, 2 GiB is assumed
+(`ASSUMED_GRAPHICS_MEMORY`), which keeps the limits of before. The
+RTX 5070 Ti here says 16303 MiB: about 8 GiB for all apps and 2 GiB for
+one, some 48 full-screen windows of an app at 2560x1440 with three
+buffers each. Limits that change (Live's device made again) apply from
+then on: what is charged stays, and an app over a lower limit is refused
+until it is under it.
+
 ### Video memory (D109, A76)
 
 Every texture and upload for a window's content goes through one path,

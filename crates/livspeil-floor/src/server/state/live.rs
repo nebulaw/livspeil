@@ -27,7 +27,8 @@ impl ServerState {
             ToFloor::Dmabuf {
                 render_node,
                 layouts,
-            } => self.offer_dmabuf(render_node, layouts),
+                memory,
+            } => self.offer_dmabuf(render_node, layouts, memory),
             ToFloor::Release { id, upto } => self.release_gpu(id, upto),
             ToFloor::Close(window) => match self.window(window).map(|w| &w.shell) {
                 Some(Shell::Xdg(t)) => t.send_close(),

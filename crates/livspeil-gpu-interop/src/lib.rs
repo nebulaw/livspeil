@@ -15,6 +15,9 @@
 //!   those usages: sampled and copied from, or drawn into (with blending) and
 //!   copied to. RGB layouts are single-plane; linear NV12 is advertised only
 //!   when the device exposes the native two-plane texture feature.
+//! - [`graphics_memory`] tells how much memory clients' buffers live in
+//!   (the largest device-local heap of a discrete GPU, the largest heap of
+//!   an integrated one), for the Floor's DMA-BUF budget (A77).
 //! - [`import`] makes a client's DMA-BUF a [`wgpu::Texture`] with no copy,
 //!   through wgpu-hal's `texture_from_dmabuf_fd`; dropping the texture frees
 //!   the Vulkan image and its memory.
@@ -45,6 +48,8 @@
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod memory;
 
 #[cfg(target_os = "linux")]
 pub use linux::{
@@ -52,6 +57,8 @@ pub use linux::{
     ImportedFormat, Layout, NV12, Nv12Dmabuf, SyncError, acquire_sampled, acquire_target,
     dmabuf_support, import, import_nv12, import_target, release_sampled, release_target,
 };
+#[cfg(target_os = "linux")]
+pub use memory::graphics_memory;
 
 /// A DRM format code, as `fourcc` makes it.
 #[must_use]

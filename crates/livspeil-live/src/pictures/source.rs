@@ -55,6 +55,8 @@ impl SurfaceSource for Pictures {
                         max_height: l.max.1,
                     })
                     .collect(),
+                // The budget for clients' buffers follows it (A77).
+                memory: graphics_memory(gpu.adapter),
             }),
             None => tracing::warn!("GPU cannot import DMA-BUFs; clients use shared memory"),
         }

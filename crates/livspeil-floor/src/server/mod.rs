@@ -109,6 +109,7 @@
 //! pointer and keyboard popup grabs before mapping, and routes popup input
 //! through the active grab until dismissal.
 
+mod dmabuf_limits;
 pub(crate) mod layer_geometry;
 mod picture;
 mod shm;
@@ -125,6 +126,7 @@ use smithay::reexports::calloop;
 
 use crate::DmabufLayout;
 
+pub use dmabuf_limits::{ASSUMED_GRAPHICS_MEMORY, DmabufLimits};
 pub use picture::{Area, MAX_SIDE, Picture};
 pub use surface_frame::{
     InvalidSurfaceFrame, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId,
@@ -140,17 +142,6 @@ pub const MAX_SHM_BYTES: usize = 1 << 30;
 
 /// Maximum shared-memory picture storage charged to one client.
 pub const MAX_SHM_BYTES_PER_CLIENT: usize = 512 << 20;
-
-/// Maximum DMA-BUF storage tracked by one Floor across all clients.
-///
-/// This is a conservative accounting bound for imported client buffers. It
-/// does not assume that the compositor owns or can measure the driver's
-/// physical allocation; it bounds the metadata and retained import surface
-/// that an untrusted client can keep live at the protocol boundary.
-pub const MAX_DMABUF_BYTES: usize = 1 << 30;
-
-/// Maximum DMA-BUF storage tracked for one client.
-pub const MAX_DMABUF_BYTES_PER_CLIENT: usize = 512 << 20;
 
 /// Maximum time a server worker may take to publish its startup result.
 ///
@@ -677,6 +668,9 @@ pub enum ToFloor {
         render_node: u64,
         /// The layouts and the importing device's maximum dimensions.
         layouts: Vec<DmabufLayout>,
+        /// The memory clients' buffers live in, in bytes, when the GPU
+        /// says: the DMA-BUF budget follows it ([`DmabufLimits`]).
+        memory: Option<u64>,
     },
     /// Live is done with commit `upto` of GPU buffer `id`, and with
     /// every earlier commit of it to the same window (nothing shows them

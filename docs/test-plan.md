@@ -479,6 +479,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N180 | A clipboard tool with no window copies, clipboard and primary selection (A85, `tests/clipboard.rs`) | The app with the keyboard is offered it and reads its bytes; no window opens |
 | N181 | An app copies; a tool that never has the keyboard pastes, both selections (A85, `tests/clipboard.rs`) | The tool reads the app's bytes; no window opens |
 | N182 | The real `wl-copy` and `wl-paste` on the test's own socket (A85, `tests/clipboard.rs`, ignored: needs wl-clipboard) | The text comes back and neither opens a window |
+| N183 | Live's GPU says 256 MiB, then says nothing; each time a window commits a 4096x4096 GPU buffer (64 MiB), then a second (A77, `tests/dmabuf_budget.rs`) | With 256 MiB an app's share is 64 MiB and the second is not shown; with nothing said (2 GiB assumed, 512 MiB a share) both are |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

@@ -46,7 +46,7 @@ use livspeil_floor::{
 };
 use livspeil_gpu_interop::{
     Dmabuf, ExternalSampledUse, ImportError, ImportedFormat, NV12, Nv12Dmabuf, SyncError,
-    acquire_sampled, dmabuf_support, import, import_nv12, release_sampled,
+    acquire_sampled, dmabuf_support, graphics_memory, import, import_nv12, release_sampled,
 };
 use livspeil_ui_core::App;
 use livspeil_ui_host_winit::wgpu;
