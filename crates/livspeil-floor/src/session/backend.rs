@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The session's screen on a thread of its own (feature `session`): the
-//! seat through libseat, the primary GPU through udev, the mode and the
+//! seat through libseat, the primary GPU and its monitor's comings and
+//! goings through udev, the mode and the
 //! flips through Smithay's DRM backend, the scanout buffers through GBM,
 //! the input devices through libinput (`seat`). See the module docs of
 //! `session` for the exchange with Live.
@@ -27,12 +28,13 @@ use smithay::backend::drm::{
 use smithay::backend::libinput::LibinputInputBackend;
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
-use smithay::backend::udev::{all_gpus, primary_gpu};
+use smithay::backend::udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu};
 use smithay::reexports::calloop::{self, EventLoop};
+use smithay::reexports::drm::control::{Mode, connector};
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 
-use super::connectors::pick_output;
+use super::connectors::{Keep, Pick, nothing_picked, pick_output};
 use super::driver::{Refusal, ScreenDriver, VblankAt};
 use super::monitor::{self, Look};
 use super::probe::mode_info;
@@ -478,10 +480,8 @@ struct Output {
     gbm: GbmDevice<DrmDeviceFd>,
     surface: DrmSurface,
     render_node: u64,
-    name: String,
-    size: (u32, u32),
-    size_mm: Option<(u32, u32)>,
-    refresh_mhz: u32,
+    /// The monitor the screen is made for: its connector and mode.
+    made_for: monitor::Output,
     /// The primary plane's format and modifier pairs.
     plane: Vec<(u32, u64)>,
     /// The cursor plane, when the screen has one Live may use.
@@ -502,8 +502,13 @@ struct Output {
     /// The seat's input devices, when read.
     input: Option<SeatInput>,
     session: LibSeatSession,
-    /// The seat's comings and goings, and what follows a refused commit.
+    /// The seat's comings and goings, what follows a refused commit, and
+    /// the monitor's comings and goings.
     recovery: Recovery,
+    /// The connector the person asked for, if any (`--connector`).
+    wanted: Option<String>,
+    /// What Live draws into ([`ToSession::Targets`]), for each screen made.
+    layouts: Vec<crate::DmabufLayout>,
 }
 
 fn run(
@@ -549,6 +554,7 @@ fn run(
                 .map_err(|e| ctx("session source", e.error))
         })
         .and_then(|_| {
+            insert_udev(&handle, &output.session.seat());
             let Some(source) = input_source else {
                 return Ok(());
             };
@@ -581,6 +587,23 @@ fn run(
     }
     // `output` drops here: the buffers, the surface and device, then the
     // seat (field order).
+}
+
+/// udev's events of the seat's GPUs, so the screen follows its monitor
+/// (A74). Without them the session still runs, and does not follow it.
+fn insert_udev(handle: &calloop::LoopHandle<'_, Output>, seat: &str) {
+    let inserted = UdevBackend::new(seat)
+        .map_err(|e| e.to_string())
+        .and_then(|udev| {
+            handle
+                .insert_source(udev, |event, (), output: &mut Output| {
+                    output.udev_event(&event);
+                })
+                .map_err(|e| e.error.to_string())
+        });
+    if let Err(e) = inserted {
+        tracing::warn!("udev: {e}; the screen does not follow its monitor");
+    }
 }
 
 type Notifiers = (
@@ -625,7 +648,8 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
         .ok_or_else(|| {
             SessionError::NoRenderNode(format!("{} has no render node", path.display()))
         })?;
-    let pick = pick_output(&drm, options.connector.as_deref())?;
+    let wanted = options.connector.as_deref();
+    let pick = pick_output(&drm, wanted, None)?.ok_or_else(|| nothing_picked(wanted))?;
     let info = mode_info(&pick.mode);
     tracing::info!(
         "output {}: {} at {}.{:03} Hz, atomic {}",
@@ -665,10 +689,71 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
             None
         }
     };
-    // VRR only where it switches without a modeset (the screen never
-    // goes dark for it), and off until Live asks (another session may
-    // have left it on).
-    let vrr = match surface.vrr_supported(pick.connector) {
+    let vrr = vrr_switchable(&surface, pick.connector);
+    let made_for = pick.output();
+    let count = scanout_count(options.buffers);
+    if count != options.buffers {
+        tracing::warn!(
+            requested = options.buffers,
+            using = count,
+            "session: scanout buffer count outside supported range"
+        );
+    }
+    let mut output = Output {
+        screen: None,
+        retired: Vec::new(),
+        drm,
+        drm_fd,
+        gbm,
+        surface,
+        render_node,
+        made_for: made_for.clone(),
+        plane,
+        cursor,
+        vrr,
+        vrr_wanted: false,
+        clients: Vec::new(),
+        forgotten: Vec::new(),
+        count,
+        serial: 0,
+        outbox,
+        stop: false,
+        input,
+        session,
+        recovery: Recovery::default(),
+        wanted: options.connector.clone(),
+        layouts: Vec::new(),
+    };
+    output.recovery.monitor.drives(made_for);
+    Ok((output, (session_notifier, drm_notifier, input_source)))
+}
+
+/// Make `connectors` and `mode` the surface's pending state. Smithay tests
+/// each change with the other as it is, which the old or the new monitor may
+/// refuse: either may go first.
+fn set_pending(
+    surface: &DrmSurface,
+    connectors: &[connector::Handle],
+    mode: Mode,
+) -> Result<(), DrmError> {
+    let connector_first = || {
+        surface
+            .set_connectors(connectors)
+            .and_then(|()| surface.use_mode(mode))
+    };
+    let mode_first = || {
+        surface
+            .use_mode(mode)
+            .and_then(|()| surface.set_connectors(connectors))
+    };
+    connector_first().or_else(|_| mode_first())
+}
+
+/// Whether VRR is used on `connector`: only where it switches without a
+/// modeset (the screen never goes dark for it), and off until Live asks
+/// (another session may have left it on).
+fn vrr_switchable(surface: &DrmSurface, connector: connector::Handle) -> bool {
+    match surface.vrr_supported(connector) {
         Ok(VrrSupport::Supported) => match surface.use_vrr(false) {
             Ok(()) => {
                 tracing::info!("VRR: supported, on for fullscreen apps");
@@ -691,43 +776,7 @@ fn open(options: &OutputOptions, outbox: Outbox) -> Result<(Output, Notifiers), 
             tracing::info!("VRR: unknown ({e}); not used");
             false
         }
-    };
-    let (w, h) = pick.mode.size();
-    let count = scanout_count(options.buffers);
-    if count != options.buffers {
-        tracing::warn!(
-            requested = options.buffers,
-            using = count,
-            "session: scanout buffer count outside supported range"
-        );
     }
-    let output = Output {
-        screen: None,
-        retired: Vec::new(),
-        drm,
-        drm_fd,
-        gbm,
-        surface,
-        render_node,
-        name: pick.name,
-        size: (u32::from(w), u32::from(h)),
-        size_mm: pick.size_mm,
-        refresh_mhz: info.refresh_mhz,
-        plane,
-        cursor,
-        vrr,
-        vrr_wanted: false,
-        clients: Vec::new(),
-        forgotten: Vec::new(),
-        count,
-        serial: 0,
-        outbox,
-        stop: false,
-        input,
-        session,
-        recovery: Recovery::default(),
-    };
-    Ok((output, (session_notifier, drm_notifier, input_source)))
 }
 
 impl Output {
@@ -736,7 +785,7 @@ impl Output {
             ToSession::Targets {
                 render_node,
                 layouts,
-            } => self.targets(render_node, &layouts),
+            } => self.targets(render_node, layouts),
             ToSession::Present {
                 screen,
                 epoch,
@@ -839,8 +888,8 @@ impl Output {
         plane: DmabufPlane,
         size: (u32, u32),
     ) -> Result<GbmFramebuffer, String> {
-        if size != self.size {
-            return Err(format!("{size:?}, the screen is {:?}", self.size));
+        if size != self.made_for.size {
+            return Err(format!("{size:?}, the screen is {:?}", self.made_for.size));
         }
         let format = Fourcc::try_from(plane.format).map_err(|e| e.to_string())?;
         // Shown opaque: an alpha format goes as its opaque twin.
@@ -934,7 +983,7 @@ impl Output {
 
     /// Live said what it draws into: make the screen with a layout both
     /// it and the plane take.
-    fn targets(&mut self, render_node: u64, layouts: &[crate::DmabufLayout]) {
+    fn targets(&mut self, render_node: u64, layouts: Vec<crate::DmabufLayout>) {
         if render_node != self.render_node {
             self.stop_screen(StopReason::new(
                 StopClass::Output,
@@ -945,19 +994,27 @@ impl Output {
             ));
             return;
         }
-        let candidates = choose_layouts(&self.plane, layouts, self.size);
+        self.layouts = layouts;
+        if let Err(reason) = self.make_screen() {
+            self.stop_screen(reason);
+        }
+    }
+
+    /// Make a screen for the monitor with a layout both Live and the plane
+    /// take, and lend it to Live.
+    fn make_screen(&mut self) -> Result<(), StopReason> {
+        let candidates = choose_layouts(&self.plane, &self.layouts, self.made_for.size);
         if candidates.is_empty() {
-            self.stop_screen(StopReason::new(
+            return Err(StopReason::new(
                 StopClass::Output,
                 "no layout both the primary plane and Live take",
             ));
-            return;
         }
         for candidate in candidates {
             match self.allocate(&candidate) {
                 Ok(buffers) => {
                     self.lend(buffers);
-                    return;
+                    return Ok(());
                 }
                 Err(e) => tracing::warn!(
                     "format {:#010x}, modifiers {:x?}: {e}",
@@ -966,17 +1023,64 @@ impl Output {
                 ),
             }
         }
-        self.stop_screen(StopReason::new(
+        Err(StopReason::new(
             StopClass::Resource,
             "no scanout buffer could be made and shown",
-        ));
+        ))
+    }
+
+    /// Show on `pick`, another connector or mode for the screen's CRTC: the
+    /// surface takes it, and a screen is made for it. On failure the surface
+    /// is as it was.
+    fn show_on(&mut self, output: &monitor::Output, pick: &Pick) -> Result<(), String> {
+        if pick.crtc != self.surface.crtc() {
+            return Err(format!(
+                "{} needs another CRTC than the screen's (F4.2)",
+                output.connector
+            ));
+        }
+        let mode = self.surface.pending_mode();
+        let connectors: Vec<_> = self.surface.pending_connectors().into_iter().collect();
+        let taken = set_pending(&self.surface, &[pick.connector], pick.mode)
+            .map_err(|e| e.to_string())
+            .and_then(|()| {
+                let made_for = std::mem::replace(&mut self.made_for, output.clone());
+                self.make_screen().map_err(|reason| {
+                    self.made_for = made_for;
+                    reason.message()
+                })
+            });
+        taken.map_err(|why| match set_pending(&self.surface, &connectors, mode) {
+            Ok(()) => why,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "the surface could not be put back as it was; its next commit sets the mode"
+                );
+                format!("{why}; and the surface could not be put back: {e}")
+            }
+        })
+    }
+
+    /// udev says that a device of the seat changed.
+    fn udev_event(&mut self, event: &UdevEvent) {
+        let ours = self.drm.device_id();
+        match event {
+            UdevEvent::Changed { device_id } if *device_id == ours => {
+                self.recovery.monitor.changed(Instant::now());
+            }
+            UdevEvent::Removed { device_id } if *device_id == ours => {
+                self.stop_screen(StopReason::new(StopClass::Drm, "the GPU was removed"));
+            }
+            _ => {}
+        }
     }
 
     /// Make the scanout buffers of `candidate`, add their framebuffers,
     /// and check the first can be shown with the mode.
     fn allocate(&self, candidate: &Candidate) -> Result<Vec<Scanout>, SessionError> {
         let format = Fourcc::try_from(candidate.format).map_err(|e| ctx("format", e))?;
-        let (w, h) = self.size;
+        let (w, h) = self.made_for.size;
         let mut buffers: Vec<Scanout> = Vec::with_capacity(self.count);
         for _ in 0..self.count {
             let bo = self
@@ -1079,10 +1183,10 @@ impl Output {
         self.outbox.send(FromSession::Screen(Screen {
             serial: self.serial,
             epoch: self.recovery.seat.epoch,
-            connector: self.name.clone(),
-            size: self.size,
-            size_mm: self.size_mm,
-            refresh_mhz: self.refresh_mhz,
+            connector: self.made_for.connector.clone(),
+            size: self.made_for.size,
+            size_mm: self.made_for.size_mm,
+            refresh_mhz: self.made_for.refresh_mhz,
             cursor: self
                 .cursor
                 .as_ref()
@@ -1104,7 +1208,7 @@ impl Output {
         fb: smithay::reexports::drm::control::framebuffer::Handle,
         damage: Option<&'a PlaneDamageClips>,
     ) -> PlaneState<'a> {
-        let (w, h) = self.size;
+        let (w, h) = self.made_for.size;
         let (wi, hi) = (
             i32::try_from(w).unwrap_or(i32::MAX),
             i32::try_from(h).unwrap_or(i32::MAX),
@@ -1126,7 +1230,7 @@ impl Output {
     /// The rectangles of `damage` as DRM takes them; `None` for the whole
     /// buffer.
     fn damage_clips(&self, damage: &[DamageRect]) -> Option<PlaneDamageClips> {
-        let (w, h) = self.size;
+        let (w, h) = self.made_for.size;
         let src = Rectangle::from_size(Size::from((f64::from(w), f64::from(h))));
         let dst = Rectangle::<i32, Physical>::from_size(Size::from((
             i32::try_from(w).unwrap_or(i32::MAX),
@@ -1394,7 +1498,7 @@ impl Output {
 }
 
 impl ScreenDriver for Output {
-    type Found = ();
+    type Found = Pick;
 
     fn reset(&mut self) -> Result<(), Refusal> {
         self.surface.reset_state().map_err(|e| refusal(&e))?;
@@ -1412,12 +1516,47 @@ impl ScreenDriver for Output {
         Ok(())
     }
 
-    fn look(&mut self) -> Option<Look<()>> {
-        None
+    fn look(&mut self) -> Option<Look<Pick>> {
+        if !self.session.is_active() {
+            return None;
+        }
+        let keep = Keep {
+            name: &self.made_for.connector,
+            crtc: self.surface.crtc(),
+        };
+        let found = match pick_output(&self.drm, self.wanted.as_deref(), Some(keep)) {
+            Ok(found) => found,
+            Err(e) => {
+                tracing::warn!("the connectors cannot be read: {e}");
+                return None;
+            }
+        };
+        Some(Look {
+            link_bad: found.as_ref().is_some_and(|pick| pick.bad_link.is_some()),
+            found: found.map(|pick| (pick.output(), pick)),
+        })
     }
 
-    fn new_output(&mut self, _output: &monitor::Output, (): ()) -> Result<(), String> {
-        Err("the seat's screen does not follow its monitor yet".into())
+    fn relink(&mut self, pick: &Pick) {
+        if pick.bad_link.is_some() {
+            tracing::info!(
+                connector = pick.name,
+                "the link failed: it is trained again"
+            );
+        }
+        if let Err(e) = pick.relink(&self.drm) {
+            tracing::warn!(
+                connector = pick.name,
+                "the link cannot be trained again: {e}"
+            );
+        }
+    }
+
+    fn new_output(&mut self, output: &monitor::Output, pick: Pick) -> Result<(), String> {
+        self.relink(&pick);
+        self.show_on(output, &pick)?;
+        self.vrr = vrr_switchable(&self.surface, pick.connector);
+        Ok(())
     }
 
     fn parts(&mut self) -> Option<(u64, &mut Flips, &mut Recovery)> {

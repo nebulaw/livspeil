@@ -309,6 +309,11 @@ fn finish<C>(result: Result<(), livspeil_ui_host_winit::HostError>, children: C)
     code
 }
 
+/// The session log's filter when `RUST_LOG` says none. Smithay says every
+/// udev event at `info`, and the seat's udev source (the monitor, A74) hears
+/// every connector change: those lines go only at `warn`.
+const SESSION_LOG: &str = "info,smithay::backend::udev=warn";
+
 /// Configure the process log on stderr, as `RUST_LOG` says, else warnings
 /// (and, on the session, what the seat, screen and devices are doing).
 /// A session writes a numbered, dated log file of its own (see
@@ -321,7 +326,7 @@ fn log(session: bool) -> Option<std::path::PathBuf> {
     use tracing_subscriber::util::SubscriberInitExt as _;
     use tracing_subscriber::{EnvFilter, Layer as _};
     let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(if session { "info" } else { "warn" }));
+        .unwrap_or_else(|_| EnvFilter::new(if session { SESSION_LOG } else { "warn" }));
     let captured = session.then(capture_session_log);
     // The log goes to stderr as `RUST_LOG` says, and its recent lines to
     // the ring the Debug mode's Log tab shows (with its own filter).

@@ -85,8 +85,12 @@
 //! stays off. It is turned off when the Floor starts and set again as
 //! Live wants it after a console switch.
 //!
-//! Not done (later, the hub's F4.2): hotplug and a second
-//! monitor, tearing control and gamma; touch screens, tablets' pens and
+//! The screen follows its one monitor: switched off or unplugged, it goes
+//! dark and the session goes on; back, the mode is set again; another
+//! monitor or mode gets a screen of its own (`specs/floor.md`, part 4, A74).
+//!
+//! Not done (later, the hub's F4.2): a second monitor, tearing control and
+//! gamma; touch screens, tablets' pens and
 //! gestures. Output damage, direct scanout and fullscreen VRR are implemented;
 //! real-seat acceptance remains owner validation.
 

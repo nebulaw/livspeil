@@ -901,6 +901,28 @@ since nothing can look without it. A look means one of three things:
   monitor before the driver makes and lends the screen, so the lend finds it
   lit; when the screen cannot be made, the monitor driven before is put back.
 
+On the seat, udev's events of the screen's GPU ask for the look (Smithay's
+`UdevBackend`, filtered by the device's number; the GPU removed ends the
+session as `drm`; without udev the session runs and does not follow its
+monitor). A look probes every connector as DRM master (`connectors.rs`,
+`pick_output`, which also picks at the start): the connector asked for
+(`--connector`), else the one the screen shows on, else the first connected;
+the screen's CRTC when it can drive it. A probe reads each monitor's EDID and
+can take some tens of milliseconds on the session thread, once or twice a
+burst. A monitor back whose `link-status` reads BAD gets it set to GOOD before
+the mode, which the kernel documents as the way to train the link again;
+setting it is a blocking modeset on the session thread (a frame or two),
+before the flip's own. A link that still reads BAD after that is not set again
+until a look has read it good, so a link that never trains costs one modeset,
+not two a second. Smithay logs each udev event at `info`; the session's
+default log filter lowers its udev target to `warn`. Another monitor or mode
+is set on the screen's surface (its connector, then its mode, or the other way
+round, as Smithay tests each against the other), and the scanout buffers are
+made anew from the layouts Live last sent; on failure the surface is put back
+the same way (either order) and the screen stays dark; when it cannot be put
+back, that is logged and said with the failure, and its next commit sets the
+mode. A monitor that only another CRTC can drive is not shown on (F4.2).
+
 The headless screen plays the monitor too (`Fault::Unplug`, `Fault::Plug`
 with the same size or another, `Fault::CannotMake`), and a reset denied on the
 seat's return (`Fault::DenyResets`), through the same loop; it lends the
@@ -912,7 +934,8 @@ seat's screen and the headless one.
 
 ### Not done
 
-- Hotplug, a second monitor, a mode chosen by the person.
+- A second monitor (F4.2), a mode chosen by the person, a monitor that only
+  another CRTC can drive, and no monitor at login (board A81).
 - Broader driver and monitor acceptance of the output path, direct scanout,
   cursor plane and VRR behavior. The NVIDIA RTX 5070 Ti / DP-1 owner run is
   recorded as validated above.
@@ -929,8 +952,6 @@ seat's screen and the headless one.
   lifecycle around compositor snapshots and direct composition; direct
   scanout remains a DRM-owned path and is not acquired for GPU sampling.
   Single-plane layouts only; the owner's run is the first proof on NVIDIA.
-- After a pause the screen keeps its buffers and mode; a monitor changed
-  while away is not noticed.
 
 ## Part 5: Owner checklist: the Floor on real hardware
 
