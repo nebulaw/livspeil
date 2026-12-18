@@ -130,12 +130,15 @@ launches still wait for the picture source's GPU-ready boundary; they simply
 receive no `DISPLAY`.
 It never uses the outer desktop's X server.
 
-Displays are reclaimed by one compositor at a time (A78): an advisory
-lock on `/tmp/.X11-unix`, which every user can open and the kernel
-releases if its holder dies; a reclaim that waits more than 200 ms
-counts the display as taken. A stale lock is removed only while it is
-still the file that was read, so two compositors reclaiming the same
-display never remove each other's lock.
+Displays are reclaimed by one compositor at a time (A78). A display is
+looked at without any lock; only when a stale lock or socket is found is
+the reclaim right taken: an advisory lock on `/tmp/.X11-unix`, which
+every user can open and the kernel releases if its holder dies; a
+reclaim that waits more than 200 ms for it counts the display as taken.
+Under it, only what was looked at is removed (the same lock file with
+the same contents, the same socket file), so two compositors reclaiming
+the same display never remove each other's lock; the connect that tells
+a live socket from a dead one never runs under it.
 
 XWayland's life (A78) is one state in the Floor, `x11::life::Keeper`:
 off, starting, running, waiting to start again, or down for the session.

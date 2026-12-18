@@ -62,47 +62,93 @@ fn display_taken(number: u32) -> bool {
 }
 
 fn display_taken_at(root: &Path, number: u32) -> bool {
+    let (lock, socket) = display_paths_at(root, number);
+    let stale = match look_at(&lock, &socket) {
+        Look::Free => return false,
+        Look::Taken => return true,
+        Look::Stale(stale) => stale,
+    };
+    // Reclaim under the right, and only what was looked at: a lock or
+    // socket made meanwhile is another server's. Nothing that may block
+    // (a connect) runs while the right is held.
     let Some(_reclaiming) = Reclaiming::take(root) else {
         return true;
     };
-    let (lock, socket) = display_paths_at(root, number);
-    let stale = match read_lock(&lock) {
+    if let Some(read) = &stale.lock
+        && !remove_stale_lock(&lock, read)
+    {
+        return true;
+    }
+    if let Some(file) = stale.socket
+        && !remove_if_same(&socket, file)
+    {
+        return true;
+    }
+    tracing::info!(x_display = number, "reclaimed stale X11 display");
+    false
+}
+
+/// What a display's files say, read without the reclaim right.
+enum Look {
+    Free,
+    Taken,
+    /// Left by a server that is gone: the lock and socket as they were.
+    Stale(Stale),
+}
+
+struct Stale {
+    lock: Option<LockRead>,
+    socket: Option<FileId>,
+}
+
+/// A file's device and inode.
+type FileId = (u64, u64);
+
+fn file_id(path: &Path) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|meta| (meta.dev(), meta.ino()))
+}
+
+fn look_at(lock: &Path, socket: &Path) -> Look {
+    let read = match read_lock(lock) {
         Ok(read) => read,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            if x11_socket_active(&socket) {
-                return true;
+            if x11_socket_active(socket) {
+                return Look::Taken;
             }
-            if socket.exists() {
-                let _ = std::fs::remove_file(&socket);
-                tracing::info!(x_display = number, "reclaimed stale X11 socket");
-            }
-            return false;
+            return match file_id(socket) {
+                Some(file) => Look::Stale(Stale {
+                    lock: None,
+                    socket: Some(file),
+                }),
+                None => Look::Free,
+            };
         }
-        Err(_) => return true,
+        Err(_) => return Look::Taken,
     };
-    let Some(pid) = std::str::from_utf8(&stale.contents)
+    let Some(pid) = std::str::from_utf8(&read.contents)
         .ok()
         .and_then(|contents| contents.trim().parse::<u32>().ok())
     else {
-        return true;
+        return Look::Taken;
     };
-    if lock_owner_alive(pid) || x11_socket_active(&socket) {
-        return true;
+    // Only after proving both the lock owner and listener are gone. If the
+    // PID was reused by an unrelated process, or an active server has a
+    // stale lock, the display remains occupied and untouched.
+    if lock_owner_alive(pid) || x11_socket_active(socket) {
+        return Look::Taken;
     }
+    Look::Stale(Stale {
+        lock: Some(read),
+        socket: file_id(socket),
+    })
+}
 
-    // Only remove the socket after proving both the lock owner and listener
-    // are gone. If the PID was reused by an unrelated process, or an active
-    // server has a stale lock, the display remains occupied and untouched.
-    if !remove_stale_lock(&lock, &stale) {
-        return true;
-    }
-    let _ = std::fs::remove_file(socket);
-    tracing::info!(
-        x_display = number,
-        owner_pid = pid,
-        "reclaimed stale X11 display"
-    );
-    false
+/// Remove `path` only while it is still the file `file`.
+fn remove_if_same(path: &Path, file: FileId) -> bool {
+    file_id(path) == Some(file) && std::fs::remove_file(path).is_ok()
 }
 
 /// A lock file as it was read: what it said, and which file it was.
@@ -128,8 +174,9 @@ fn read_lock(path: &Path) -> std::io::Result<LockRead> {
 }
 
 /// Remove the lock that was read as `stale`, and never another: only
-/// while it is still that file. Called with the reclaim held
-/// ([`Reclaiming`]), so no other reclaim replaces it meanwhile.
+/// while it is still that file, with the same contents. Called with the
+/// reclaim right held ([`Reclaiming`]), so no other reclaim replaces it
+/// meanwhile.
 fn remove_stale_lock(lock: &Path, stale: &LockRead) -> bool {
     read_lock(lock).is_ok_and(|now| now == *stale) && std::fs::remove_file(lock).is_ok()
 }
@@ -314,10 +361,20 @@ mod tests {
         std::fs::write(&lock, u32::MAX.to_string()).expect("stale lock");
 
         // Another holds the right: the stale display is neither touched
-        // nor handed out.
+        // nor handed out, and the right is not waited for where there is
+        // nothing to reclaim.
         let other = Reclaiming::take(&root).expect("the right");
         assert!(display_taken_at(&root, 6));
         assert!(lock.exists());
+        let started = std::time::Instant::now();
+        assert!(!display_taken_at(&root, 7), "a free display");
+        let (live, _) = display_paths_at(&root, 8);
+        std::fs::write(&live, std::process::id().to_string()).expect("live lock");
+        assert!(display_taken_at(&root, 8), "a live display");
+        assert!(
+            started.elapsed() < Reclaiming::WAIT / 2,
+            "the right was waited for"
+        );
 
         // Once it is free, the stale display is reclaimed.
         drop(other);
