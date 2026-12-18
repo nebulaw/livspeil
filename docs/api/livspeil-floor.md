@@ -1805,6 +1805,8 @@ pub struct Vblank {
     pub sequence: u32,
     /// The frame a flip put on the screen at this vblank, if one did.
     pub flipped: Option<Frame>,
+    /// The number of the screen lent last ([`Screen::serial`]): a new one is lent for another mode.
+    pub screen: u64,
     /// A state-only commit (cursor, variable refresh) ended here.
     pub state: bool,
     /// Variable refresh as Live last asked for it.
@@ -2158,6 +2160,18 @@ pub enum Fault {
         /// How many commits.
         commits: u32,
     },
+    /// The monitor is unplugged, or switched off.
+    Unplug,
+    /// A monitor is plugged, or switched on, with a mode of `size` pixels: the one before when the size is the same.
+    Plug {
+        /// The mode's size in pixels.
+        size: (u32, u32),
+    },
+    /// The next `screens` screens asked for another monitor or mode cannot be made.
+    CannotMake {
+        /// How many screens.
+        screens: u32,
+    },
 }
 
 /// Where the pointer is seen.
@@ -2180,6 +2194,10 @@ impl VirtualScreen {
     /// Let `time` pass, then do what is due.
     #[cfg(any(test, feature = "testing"))]
     pub fn pass(&mut self, time: std::time::Duration);
+    /// A screen was lent for another monitor ([`Fault::Plug`] with another size): its mode, once.
+    pub fn take_remade(&mut self) -> Option<(u32, u32)>;
+    /// The number of the screen lent last.
+    pub fn serial(&self) -> Option<u64>;
     /// Whether the screen gave up; it said why ([`FromSession::Stopped`]).
     pub fn stopped(&self) -> bool;
     /// How many commits were tried.
@@ -2525,6 +2543,14 @@ impl Flips {
     pub fn failed(&mut self, buffer: usize, modeset: bool) -> Vec<Step>;
     /// The driver refused to show client buffer `id` (a [`Step::FlipClient`], or its framebuffer could not be made): as [`Flips::failed`], and Live is told it was refused rather than that it is free.
     pub fn failed_client(&mut self, id: u64, modeset: bool) -> Vec<Step>;
+    /// The monitor is gone: no commit starts until [`Flips::lit`].
+    pub fn go_dark(&mut self);
+    /// The monitor is back: the next flip sets the mode, with the newest frame waiting, or else the one shown before, again (Live is not told of it), so the picture comes back with no frame of Live's.
+    pub fn lit(&mut self) -> Vec<Step>;
+    /// The frame the commit in flight shows, if it is a flip.
+    pub fn flipping(&self) -> Option<Frame>;
+    /// Whether the monitor is gone ([`Flips::go_dark`]).
+    pub fn dark(&self) -> bool;
     /// The commit in flight never ended: its vblank did not come in time.
     pub fn lost(&mut self) -> Vec<Step>;
     /// The session paused: every frame goes back to Live (each one Live did not hold is freed), and the next flip sets the mode.

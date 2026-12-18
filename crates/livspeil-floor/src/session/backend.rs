@@ -34,6 +34,7 @@ use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 
 use super::connectors::pick_output;
 use super::driver::{Refusal, ScreenDriver, VblankAt};
+use super::monitor::{self, Look};
 use super::probe::mode_info;
 use super::recovery::Recovery;
 use super::seat::{Action, SeatInput};
@@ -1056,7 +1057,7 @@ impl Output {
         if !self.drm.is_active() {
             let _ = flips.pause();
         }
-        self.recovery.screen_lent();
+        self.recovery.screen_lent(&mut flips);
         let old = self.screen.replace(Scanouts {
             serial: self.serial,
             buffers,
@@ -1393,6 +1394,8 @@ impl Output {
 }
 
 impl ScreenDriver for Output {
+    type Found = ();
+
     fn reset(&mut self) -> Result<(), Refusal> {
         self.surface.reset_state().map_err(|e| refusal(&e))?;
         // Another session may have changed it.
@@ -1407,6 +1410,14 @@ impl ScreenDriver for Output {
             input.resume();
         }
         Ok(())
+    }
+
+    fn look(&mut self) -> Option<Look<()>> {
+        None
+    }
+
+    fn new_output(&mut self, _output: &monitor::Output, (): ()) -> Result<(), String> {
+        Err("the seat's screen does not follow its monitor yet".into())
     }
 
     fn parts(&mut self) -> Option<(u64, &mut Flips, &mut Recovery)> {

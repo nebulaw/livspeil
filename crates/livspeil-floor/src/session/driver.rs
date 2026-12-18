@@ -7,11 +7,14 @@
 //! The seat's screen (`backend`, real DRM) and the screen with no monitor
 //! (`virtual_screen`) are both a [`ScreenDriver`]: each says how a commit is
 //! made, and the loop around it is the same, so what a test sees on the one
-//! is what the other does.
+//! is what the other does. So is the monitor: each driver looks at its
+//! connectors, and the loop does what the look means
+//! ([`Monitor`](super::monitor::Monitor)).
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use super::monitor::{Change, Look, Output, Settled};
 use super::recovery::{Due, Reaction, Recovery};
 use super::seat_epoch::Admission;
 use super::seat_loss::ErrorClass;
@@ -66,9 +69,23 @@ fn message_of(step: &Step, screen: u64, vblank: VblankAt) -> Option<FromSession>
 
 /// A screen that can be committed to.
 pub(super) trait ScreenDriver {
+    /// What only the driver needs to show on a monitor a look found.
+    type Found;
+
     /// Reset what the driver holds when the seat comes back, before frames
     /// go out again.
     fn reset(&mut self) -> Result<(), Refusal>;
+
+    /// Look at the connectors; `None` when nothing can look now.
+    fn look(&mut self) -> Option<Look<Self::Found>>;
+
+    /// What the driver does before the mode is set again on the monitor the
+    /// screen was made for, which came back or whose link failed.
+    fn relink(&mut self, _found: &Self::Found) {}
+
+    /// Make the screen anew for `output`, another monitor or mode, and lend
+    /// it: Live hears of it as of any new screen. `Err` says why it cannot.
+    fn new_output(&mut self, output: &Output, found: Self::Found) -> Result<(), String>;
 
     /// The current screen: its number and the ledger of its frames, with
     /// what to do when the driver refuses.
@@ -119,6 +136,7 @@ pub(super) trait ScreenDriver {
                 self.steps(steps.unwrap_or_default(), VblankAt::default());
             }
             Due::FlipLost => self.flip_lost(),
+            Due::Look(settled) => self.look_again(settled),
             Due::TrySeat { on_return } => {
                 tracing::warn!(
                     on_return,
@@ -139,12 +157,8 @@ pub(super) trait ScreenDriver {
     /// the screen, if it showed one.
     fn ended(&mut self, vblank: VblankAt) -> Option<Frame> {
         let (_, flips, recovery) = self.parts()?;
+        let flipped = flips.flipping();
         let steps = flips.flipped();
-        let flipped = steps.iter().find_map(|step| match step {
-            Step::Shown(buffer) => Some(Frame::Buffer(*buffer)),
-            Step::ShownClient(id) => Some(Frame::Client(*id)),
-            _ => None,
-        });
         recovery.vblank(flipped.is_some());
         self.steps(steps, vblank);
         flipped
@@ -164,6 +178,51 @@ pub(super) trait ScreenDriver {
         let mut queue = VecDeque::new();
         if self.react(reaction, &mut queue) {
             self.steps(queue.into(), VblankAt::default());
+        }
+    }
+
+    /// Look at the connectors and do what the look means.
+    fn look_again(&mut self, settled: Settled) {
+        let Some(look) = self.look() else {
+            return;
+        };
+        match self.recovery().monitor.looked(look, settled) {
+            Change::Nothing => {}
+            Change::Gone => {
+                tracing::warn!("the monitor is gone: the screen is dark until it is back");
+                self.go_dark();
+            }
+            Change::Back(found) => {
+                tracing::info!("the monitor is back: the mode is set again");
+                self.relink(&found);
+                let steps = self.parts().map(|(_, flips, _)| flips.lit());
+                self.steps(steps.unwrap_or_default(), VblankAt::default());
+            }
+            Change::New(output, found) => {
+                tracing::info!(
+                    connector = output.connector,
+                    size = ?output.size,
+                    refresh_mhz = output.refresh_mhz,
+                    "another monitor or mode: the screen is made anew"
+                );
+                // The old screen goes dark; the monitor is driven before the
+                // new screen is lent, so the lend finds it lit
+                // ([`Recovery::screen_lent`]), on every driver.
+                self.go_dark();
+                let previous = self.recovery().monitor.drives(output.clone());
+                if let Err(why) = self.new_output(&output, found) {
+                    tracing::warn!(why, "the screen cannot show on it and stays dark");
+                    self.recovery().monitor.not_driven(previous);
+                }
+            }
+        }
+    }
+
+    /// The screen shows on no monitor: nothing is committed until it is back.
+    fn go_dark(&mut self) {
+        if let Some((_, flips, recovery)) = self.parts() {
+            flips.go_dark();
+            recovery.monitor_gone();
         }
     }
 
@@ -195,7 +254,10 @@ pub(super) trait ScreenDriver {
     /// here.
     fn come_back(&mut self) {
         match self.reset() {
-            Ok(()) => self.resumed(),
+            Ok(()) => {
+                self.recovery().returned();
+                self.resumed();
+            }
             Err(refusal) if refusal.class == ErrorClass::Permission => {
                 tracing::warn!(
                     why = refusal.why,
@@ -232,6 +294,7 @@ pub(super) trait ScreenDriver {
         let epoch = self.recovery().seat.epoch;
         self.tell(FromSession::Resumed { epoch });
         let now = self.now();
+        self.recovery().monitor.seat_back(now);
         if self.recovery().cursor.seat_back(now) {
             self.cursor_restored();
         }

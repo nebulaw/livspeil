@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! F2's presentation probes (`specs/floor.md`, part 6; `docs/test-plan.md`
-//! rows T70 to T88, T95 and T96): the real session host, the real Floor and a real app, on
+//! rows T70 to T90, T95 and T96): the real session host, the real Floor and a real app, on
 //! a headless screen. Run them with
 //!
 //! ```text

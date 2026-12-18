@@ -33,8 +33,12 @@ impl Rig {
     }
 
     fn present_with(&mut self, buffer: usize, pointer: PointerIn) {
+        self.present_on(1, buffer, pointer);
+    }
+
+    fn present_on(&mut self, screen: u64, buffer: usize, pointer: PointerIn) {
         self.screen.message(ToSession::Present {
-            screen: 1,
+            screen,
             epoch: self.epoch,
             buffer,
             damage: None,
@@ -672,5 +676,297 @@ fn a_screen_that_never_ends_a_commit_ends_the_session_once() {
         [
             "stopped: the screen refused or never showed 7 frames in a row, the last one with no vblank within 1s"
         ]
+    );
+}
+
+/// Long enough for a look at the connectors to be due and made: at once for
+/// the first event of a burst, when it settles for the others.
+const A_LOOK: Duration = crate::session::monitor::SETTLE;
+
+/// Buffer 0 on the screen, then the monitor gone and the screen dark.
+fn unplugged() -> Rig {
+    let mut rig = Rig::new();
+    rig.present(0);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["shown 0"]);
+    rig.screen.fault(Fault::Unplug);
+    rig.screen.pass(A_LOOK);
+    rig
+}
+
+#[test]
+fn without_its_monitor_the_screen_commits_nothing_and_the_session_goes_on() {
+    let mut rig = unplugged();
+    let tries = rig.screen.tries();
+    rig.present(1);
+    rig.present(2);
+    rig.point(3);
+    for _ in 0..600 {
+        rig.screen.pass(SECOND / 60);
+        rig.screen.vblank();
+    }
+    assert_eq!(rig.screen.tries(), tries, "nothing is committed");
+    assert_eq!(rig.said(), ["free 1"], "the newest frame waits");
+    assert!(!rig.screen.stopped());
+}
+
+#[test]
+fn a_monitor_switched_on_again_gets_the_last_picture_with_no_frame_of_lives() {
+    let mut rig = unplugged();
+    rig.screen.pass(SECOND * 10);
+    rig.screen.fault(Fault::Plug { size: (1, 1) });
+    rig.screen.pass(A_LOOK);
+    assert_eq!(rig.screen.tries(), 2, "the mode is set at once");
+    assert!(!sets_the_mode(&rig.screen), "with the frame shown before");
+    assert_eq!(rig.screen.vblank().flipped, Some(Frame::Buffer(0)));
+    assert_eq!(rig.said(), [""; 0], "Live hears nothing of it");
+    rig.present(1);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["free 0", "shown 1"]);
+}
+
+#[test]
+fn a_frame_drawn_while_dark_is_the_one_shown_when_the_monitor_is_back() {
+    let mut rig = unplugged();
+    rig.present(1);
+    rig.screen.fault(Fault::Plug { size: (1, 1) });
+    rig.screen.pass(A_LOOK);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["free 0", "shown 1"]);
+}
+
+#[test]
+fn a_monitor_gone_during_a_flip_lets_it_end_and_shows_it_when_back() {
+    let mut rig = Rig::new();
+    rig.present(0);
+    rig.screen.fault(Fault::Unplug);
+    rig.screen.pass(A_LOOK);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["shown 0"]);
+    rig.screen.fault(Fault::Plug { size: (1, 1) });
+    rig.screen.pass(A_LOOK);
+    assert_eq!(rig.screen.vblank().flipped, Some(Frame::Buffer(0)));
+}
+
+#[test]
+fn a_flip_lost_without_a_monitor_does_not_count_against_the_screen() {
+    let mut rig = Rig::new();
+    rig.screen.fault(Fault::LoseVblanks { commits: 1 });
+    rig.present(0);
+    rig.screen.fault(Fault::Unplug);
+    rig.screen.pass(A_LOOK);
+    rig.screen.pass(FLIGHT_LIMIT);
+    assert_eq!(rig.said(), ["free 0"]);
+    rig.refuse(CommitKind::Any, 6);
+    rig.screen.fault(Fault::Plug { size: (1, 1) });
+    rig.screen.pass(A_LOOK);
+    let said = keep_presenting(&mut rig, 600, SECOND / 60);
+    assert!(
+        !rig.screen.stopped(),
+        "six refusals are not seven: {said:?}"
+    );
+}
+
+#[test]
+fn a_monitor_unplugged_during_a_console_switch_is_seen_on_return() {
+    let mut rig = Rig::new();
+    rig.present(0);
+    rig.screen.vblank();
+    rig.screen.fault(Fault::Pause);
+    rig.screen.fault(Fault::Unplug);
+    rig.screen.pass(SECOND);
+    rig.screen.fault(Fault::Resume);
+    assert_eq!(rig.said(), ["shown 0", "free 0", "paused", "resumed"]);
+    rig.screen.pass(A_LOOK);
+    let tries = rig.screen.tries();
+    rig.present(1);
+    assert_eq!(rig.screen.tries(), tries, "dark: the frame waits");
+    rig.screen.fault(Fault::Plug { size: (1, 1) });
+    rig.screen.pass(A_LOOK);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["shown 1"]);
+}
+
+#[test]
+fn a_storm_of_plugs_sets_the_mode_a_bounded_number_of_times() {
+    let mut rig = unplugged();
+    let tries = rig.screen.tries();
+    for turn in 0..1000u32 {
+        let fault = if turn % 2 == 0 {
+            Fault::Plug { size: (1, 1) }
+        } else {
+            Fault::Unplug
+        };
+        rig.screen.fault(fault);
+        rig.screen.pass(Duration::from_millis(1));
+        rig.screen.vblank();
+    }
+    let modesets = rig.screen.tries() - tries;
+    assert!(modesets <= 4, "{modesets} commits in a second of events");
+    rig.screen.fault(Fault::Plug { size: (1, 1) });
+    rig.screen.pass(SECOND);
+    rig.screen.vblank();
+    rig.present(1);
+    rig.screen.vblank();
+    assert!(rig.said().ends_with(&["shown 1".into()]), "it settles lit");
+}
+
+#[test]
+fn another_monitor_after_an_unplug_gets_a_screen_of_its_own_that_shows() {
+    let mut rig = unplugged();
+    let tries = rig.screen.tries();
+    rig.screen.fault(Fault::Plug { size: (2, 2) });
+    rig.screen.pass(A_LOOK);
+    assert_eq!(rig.screen.serial(), Some(2), "lent as the seat lends it");
+    assert_eq!(rig.screen.take_remade(), Some((2, 2)));
+    assert_eq!(rig.screen.take_remade(), None, "once");
+    rig.present(1);
+    assert_eq!(
+        rig.screen.tries(),
+        tries,
+        "a frame of the old screen is dropped"
+    );
+    rig.present_on(2, 0, PointerIn::Plane);
+    assert_eq!(rig.screen.tries(), tries + 1, "the new one is lit");
+    rig.screen.vblank();
+    assert!(rig.said().contains(&"shown 0".to_owned()));
+    rig.screen.fault(Fault::Plug { size: (2, 2) });
+    rig.screen.pass(SECOND);
+    assert_eq!(rig.screen.take_remade(), None, "it is the monitor's now");
+}
+
+#[test]
+fn a_refusal_pause_running_when_the_monitor_goes_ends_with_the_dark() {
+    let mut rig = Rig::new();
+    rig.present(0);
+    rig.screen.vblank();
+    rig.refuse(CommitKind::Any, 1);
+    rig.present(1);
+    rig.said();
+    rig.screen.fault(Fault::Unplug);
+    rig.screen.pass(Duration::from_millis(1));
+    rig.screen.fault(Fault::Plug { size: (1, 1) });
+    rig.screen.pass(SECOND);
+    rig.screen.pass(SECOND);
+    rig.screen.vblank();
+    let tries = rig.screen.tries();
+    rig.present(1);
+    rig.screen.pass(SECOND * 10);
+    rig.screen.vblank();
+    assert!(
+        rig.screen.tries() > tries,
+        "nothing was committed after the monitor came back"
+    );
+    assert!(rig.said().contains(&"shown 1".to_owned()));
+}
+
+#[test]
+fn a_screen_that_cannot_be_made_during_a_refusal_pause_leaves_the_old_one_to_its_monitor() {
+    let mut rig = Rig::new();
+    rig.present(0);
+    rig.screen.vblank();
+    rig.refuse(CommitKind::Any, 3);
+    let ms = Duration::from_millis;
+    rig.present(1);
+    rig.screen.pass(ms(20));
+    rig.present(2);
+    rig.screen.pass(ms(200));
+    rig.present(1);
+    // The third refusal in a row: a pause of half a second, longer than a
+    // look.
+    rig.screen.fault(Fault::CannotMake { screens: 1 });
+    rig.screen.fault(Fault::Plug { size: (2, 2) });
+    rig.screen.pass(A_LOOK);
+    assert_eq!(rig.screen.take_remade(), None, "it could not be made");
+    rig.screen.fault(Fault::Plug { size: (1, 1) });
+    rig.screen.pass(ms(1));
+    rig.screen.vblank();
+    rig.said();
+    let tries = rig.screen.tries();
+    rig.present(1);
+    rig.screen.vblank();
+    assert_eq!(rig.screen.tries(), tries + 1, "the first monitor is back");
+    assert!(rig.said().contains(&"shown 1".to_owned()));
+}
+
+#[test]
+fn access_denied_without_a_monitor_waits_for_it_to_try() {
+    let mut rig = Rig::new();
+    rig.present(0);
+    rig.screen.vblank();
+    rig.screen.fault(Fault::DenyAccess { commits: 1 });
+    rig.present(1);
+    rig.screen.fault(Fault::Unplug);
+    rig.screen.pass(A_LOOK);
+    for _ in 0..30 {
+        rig.screen.pass(SECOND);
+    }
+    assert!(!rig.screen.stopped(), "a monitor off ends nothing");
+    assert_eq!(
+        rig.said(),
+        ["shown 0", "paused", "free 0", "free 1"],
+        "Live stays paused, drawing nothing, while the try waits"
+    );
+    rig.screen.fault(Fault::Plug { size: (1, 1) });
+    rig.screen.pass(A_LOOK);
+    rig.screen.pass(SECOND);
+    assert_eq!(rig.said(), ["resumed"], "the try at the monitor's return");
+    let tries = rig.screen.tries();
+    assert!(sets_the_mode(&rig.screen), "the try sets the mode");
+    rig.present(2);
+    rig.screen.vblank();
+    assert_eq!(rig.screen.tries(), tries + 1);
+    assert_eq!(rig.said(), ["shown 2"]);
+    rig.screen.pass(SECOND * 30);
+    assert!(!rig.screen.stopped());
+}
+
+#[test]
+fn a_reset_denied_on_return_while_dark_is_done_again_without_waiting_for_the_monitor() {
+    let mut rig = unplugged();
+    rig.screen.fault(Fault::Pause);
+    rig.screen.fault(Fault::DenyResets { resets: 1 });
+    rig.screen.fault(Fault::Resume);
+    rig.said();
+    rig.screen.pass(SECOND);
+    assert_eq!(rig.said(), ["resumed"], "Live is not left paused");
+    for _ in 0..30 {
+        rig.screen.pass(SECOND);
+    }
+    assert!(!rig.screen.stopped(), "{:?}", rig.said());
+    rig.screen.fault(Fault::Plug { size: (1, 1) });
+    rig.screen.pass(A_LOOK);
+    rig.screen.pass(SECOND);
+    rig.present(1);
+    rig.screen.vblank();
+    assert!(rig.said().contains(&"shown 1".to_owned()));
+    rig.screen.pass(SECOND * 30);
+    assert!(!rig.screen.stopped());
+}
+
+#[test]
+fn a_screen_lent_without_a_monitor_is_dark_until_it_is_back() {
+    let mut rig = unplugged();
+    let tries = rig.screen.tries();
+    rig.screen.lend(2, 3);
+    rig.present_on(2, 0, PointerIn::Plane);
+    assert_eq!(rig.screen.tries(), tries, "nothing commits while dark");
+    rig.screen.fault(Fault::Plug { size: (1, 1) });
+    rig.screen.pass(A_LOOK);
+    assert_eq!(rig.screen.tries(), tries + 1, "the frame waiting is shown");
+}
+
+#[test]
+fn a_monitor_seen_before_its_description_is_readable_waits_for_the_burst_to_settle() {
+    let mut rig = unplugged();
+    rig.screen.fault(Fault::Plug { size: (2, 2) });
+    rig.screen.pass(Duration::from_millis(1));
+    assert_eq!(rig.screen.take_remade(), None, "not at once");
+    rig.screen.fault(Fault::Plug { size: (3, 3) });
+    rig.screen.pass(A_LOOK);
+    assert_eq!(
+        rig.screen.take_remade(),
+        Some((3, 3)),
+        "its real mode, once settled"
     );
 }

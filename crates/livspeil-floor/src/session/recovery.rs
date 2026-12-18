@@ -18,6 +18,8 @@
 //!
 //! - A commit whose vblank never comes ([`Flight`], A74): it is taken as
 //!   refused when its time is up, and its frame goes back.
+//! - The monitor came or went ([`Monitor`], A74): a look at the connectors
+//!   is due.
 //!
 //! Each of these is one deadline of [`Recovery::timeout`] and
 //! [`Recovery::due`].
@@ -27,6 +29,7 @@ use std::time::{Duration, Instant};
 use super::cursor_plane::CursorPlane;
 use super::driver::Refusal;
 use super::flight::{FLIGHT_LIMIT, Flight};
+use super::monitor::{Monitor, Settled};
 use super::refusals::{After, Refusals, TRIES};
 use super::seat_epoch::SeatEpoch;
 use super::seat_loss::{ErrorClass, Grace, SeatLoss};
@@ -62,6 +65,9 @@ pub(super) enum Due {
     },
     /// The commit in flight had no vblank in time ([`Recovery::lost`]).
     FlipLost,
+    /// Look at the connectors ([`Monitor`]), and whether the changes
+    /// settled.
+    Look(Settled),
     /// The cursor plane may be used again.
     CursorRestored,
     /// The screen cannot go on, for this reason.
@@ -75,6 +81,7 @@ pub(super) struct Recovery {
     seat_loss: SeatLoss,
     refusals: Refusals,
     flight: Flight,
+    pub(super) monitor: Monitor,
     pub(super) cursor: CursorPlane,
 }
 
@@ -102,9 +109,10 @@ impl Recovery {
     /// mode (what the screen does is not known), and it counts in the row
     /// of refusals, so a screen that never ends a commit ends the session.
     pub(super) fn lost(&mut self, flips: &mut Flips, now: Instant) -> Reaction {
-        if !flips.in_flight() {
+        if !flips.in_flight() || flips.dark() {
+            // Nothing in flight, or no monitor to blame.
             return Reaction::GoOn {
-                steps: Vec::new(),
+                steps: flips.lost(),
                 cursor_aside: false,
             };
         }
@@ -176,11 +184,20 @@ impl Recovery {
         }
     }
 
-    /// A new screen is lent: what the old one refused says nothing of it,
-    /// and nothing of it is in flight.
-    pub(super) fn screen_lent(&mut self) {
+    /// The monitor is gone: what it refused says nothing of the next.
+    pub(super) fn monitor_gone(&mut self) {
+        self.refusals.clear();
+    }
+
+    /// A new screen is lent, with its ledger `flips`: what the old one
+    /// refused says nothing of it, nothing of it is in flight, and it is dark
+    /// while the monitor is ([`Flips::go_dark`]).
+    pub(super) fn screen_lent(&mut self, flips: &mut Flips) {
         self.refusals.clear();
         self.flight.ended();
+        if !self.monitor.lit() {
+            flips.go_dark();
+        }
     }
 
     /// The driver denied access: the seat may be going. `flips` gives every
@@ -210,6 +227,12 @@ impl Recovery {
         freed
     }
 
+    /// The seat's return was done again and its reset taken
+    /// ([`SeatLoss::returned`]).
+    pub(super) fn returned(&mut self) {
+        self.seat_loss.returned();
+    }
+
     /// The seat went (`active` false) or came back: what was suspected or
     /// refused before is over. False for a repeated callback, which changes
     /// nothing.
@@ -227,9 +250,10 @@ impl Recovery {
     /// again; `None` while there is nothing to wait for.
     pub(super) fn timeout(&self, now: Instant) -> Option<Duration> {
         [
-            self.seat_loss.ends_at(),
+            self.seat_loss.ends_at(self.monitor.lit()),
             self.refusals.again_at(),
             self.flight.ends_at(),
+            self.monitor.look_at(),
             self.cursor.again_at(),
         ]
         .into_iter()
@@ -240,7 +264,7 @@ impl Recovery {
 
     /// What `now` brings.
     pub(super) fn due(&mut self, now: Instant, seat_active: bool) -> Due {
-        match self.seat_loss.check(now, seat_active) {
+        match self.seat_loss.check(now, seat_active, self.monitor.lit()) {
             Grace::Wait => {}
             Grace::Try { on_return } => return Due::TrySeat { on_return },
             Grace::GiveUp(why) => {
@@ -252,6 +276,9 @@ impl Recovery {
         }
         if self.flight.lost(now) {
             return Due::FlipLost;
+        }
+        if let Some(settled) = self.monitor.due(now, seat_active) {
+            return Due::Look(settled);
         }
         if self.cursor.pause_over(now, seat_active) {
             return Due::CursorRestored;

@@ -822,7 +822,13 @@ Live is told `Paused` at the denial, as for a console switch, so it draws
 nothing during the grace, and `Resumed` at the try, so it draws a whole frame
 even on an idle desktop.
 A commit taken ends the suspicion; access denied to the try, or nothing taken
-within a second more, fails closed as `drm`, with what was denied first. A suspicion still pending when the seat reads inactive is stale and is
+within a second more, fails closed as `drm`, with what was denied first.
+Without a monitor no frame can show, so the try waits until the screen is lit
+again and is made then, even when one was made already: a monitor only
+switched off never ends the session. Live stays paused meanwhile, so it draws
+nothing while the try waits. The return done again after a denied reset needs
+no monitor and is tried while dark too; its frame then waits for the monitor. A suspicion still pending when the seat
+reads inactive is stale and is
 dropped at the next check, so it cannot keep the loop awake. A `reset_state`
 failure on the way back sends no `Resumed`, so Live can see `Paused` twice;
 if that pause never comes, the try does the return again (the reset, then
@@ -864,6 +870,42 @@ pointer to the plane goes back unshown. The plane is tried again after 2 s,
 then twice as long after each failure up to five minutes (from 2 s again once
 it worked for a minute), and at once after a console switch
 (`CursorRestored`).
+
+The screen follows its monitor (A74, `session/monitor.rs`), one monitor (a
+second is F4.2). udev says that the GPU changed, never what, often as a burst
+of events; the first event of a burst looks at the connectors at once, and one
+more look comes when the burst settles (300 ms after its last event, at most a
+second after its first), so a storm of events costs at most two looks a second
+and sets the mode at most as often. A look also comes when the seat returns,
+since nothing can look without it. A look means one of three things:
+
+- The monitor is gone: the screen goes dark and the session goes on. Nothing
+  is committed; frames Live presents wait, the newest wins (Live's presenter
+  gives a frame up after a second, so a session at rest draws nothing and an
+  animated one about once a second), the frame shown stays, and apps are
+  answered by the Floor's once-a-second answer. A commit in flight ends at its
+  vblank or its time limit, which then does not count against the screen.
+  Going dark ends the refusals' row and a pause running, and a screen lent
+  while dark (a new layout from Live) is dark too.
+- The monitor the screen was made for is back, or its link failed: the next
+  flip sets the mode, with the newest frame waiting or else the one shown
+  before, again, so the picture comes back with no frame of Live's (Live is
+  not told of it). That commit is refused, retried and bounded as any other.
+- Another monitor, or another mode: the screen is made anew for it, and Live
+  takes it as any new screen (`FromSession::Screen`, a higher serial): the
+  desktop is laid out at its size and scale and drawn whole. When the screen
+  cannot be made for it, it stays dark and the next event looks again. It is
+  taken only at the look of a settled burst: the look at once may come before
+  the monitor's EDID is readable, and its modes would make a screen of the
+  wrong size. A monitor gone or back is acted on at once. The loop drives the
+  monitor before the driver makes and lends the screen, so the lend finds it
+  lit; when the screen cannot be made, the monitor driven before is put back.
+
+The headless screen plays the monitor too (`Fault::Unplug`, `Fault::Plug`
+with the same size or another, `Fault::CannotMake`), and a reset denied on the
+seat's return (`Fault::DenyResets`), through the same loop; it lends the
+screen for another monitor inside the driver's `new_output`, as the seat does,
+and its owner makes the buffers for it.
 
 `session/driver.rs` is the one loop that commits and reacts, for the
 seat's screen and the headless one.

@@ -8,12 +8,14 @@
 //! It is a [`ScreenDriver`], so everything around a commit is the seat's own
 //! code; only the commit itself is replaced by a script: it is accepted and
 //! ends at the next [`VirtualScreen::vblank`], unless a [`Fault`] says that
-//! it is refused. The headless screen gives it buffers and a timer; tests of
+//! it is refused. Its monitor is a script too: unplugged and plugged again,
+//! with the same mode or another. The headless screen gives it buffers and a timer; tests of
 //! Live's side drive it by hand, with no GPU (feature `testing`).
 
 use std::time::Instant;
 
 use super::driver::{Refusal, ScreenDriver, VblankAt};
+use super::monitor::{Look, Output};
 use super::recovery::Recovery;
 use super::seat_loss::ErrorClass;
 use super::{Flips, Frame, FromSession, PointerIn, Step, ToSession};
@@ -54,7 +56,24 @@ pub enum Fault {
         /// How many commits.
         commits: u32,
     },
+    /// The monitor is unplugged, or switched off.
+    Unplug,
+    /// A monitor is plugged, or switched on, with a mode of `size` pixels:
+    /// the one before when the size is the same.
+    Plug {
+        /// The mode's size in pixels.
+        size: (u32, u32),
+    },
+    /// The next `screens` screens asked for another monitor or mode cannot
+    /// be made.
+    CannotMake {
+        /// How many screens.
+        screens: u32,
+    },
 }
+
+/// The connector's name of a virtual screen's monitor.
+const CONNECTOR: &str = "HEADLESS-1";
 
 /// Which commits a [`Fault::Refuse`] is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +124,14 @@ pub struct PointerSeen {
 pub struct VirtualScreen {
     screen: Option<(u64, Flips)>,
     size: (u32, u32),
+    refresh_mhz: u32,
+    /// The monitor plugged in, as a look finds it.
+    plugged: Option<Output>,
+    /// The monitor a screen was lent for, whose buffers the owner makes
+    /// ([`Self::take_remade`]).
+    remade: Option<Output>,
+    /// How many buffers the screen lent last has.
+    buffers: usize,
     recovery: Recovery,
     seat_active: bool,
     cursor: Option<Cursor>,
@@ -113,6 +140,8 @@ pub struct VirtualScreen {
     losing: u32,
     /// Resets on the seat's return still to be denied.
     denying_resets: u32,
+    /// Screens for another monitor or mode that still cannot be made.
+    cannot_make: u32,
     /// A commit was accepted and its vblank has not come.
     in_flight: bool,
     /// The pointer with the commit in flight, and on the screen now.
@@ -139,22 +168,31 @@ impl std::fmt::Debug for VirtualScreen {
 }
 
 impl VirtualScreen {
-    /// A seat with no screen yet, `size` pixels large, with a cursor plane
-    /// or without. `tell` gets each message for Live.
+    /// A seat with no screen yet, its monitor's mode `size` pixels large at
+    /// `refresh_mhz`, with a cursor plane or without. `tell` gets each
+    /// message for Live.
     pub(super) fn new(
-        size: (u32, u32),
+        (size, refresh_mhz): ((u32, u32), u32),
         cursor: bool,
         tell: impl Fn(FromSession) + Send + 'static,
     ) -> Self {
+        let output = monitor(size, refresh_mhz);
+        let mut recovery = Recovery::default();
+        recovery.monitor.drives(output.clone());
         VirtualScreen {
             screen: None,
             size,
-            recovery: Recovery::default(),
+            refresh_mhz,
+            plugged: Some(output),
+            remade: None,
+            buffers: 0,
+            recovery,
             seat_active: true,
             cursor: cursor.then(Cursor::default),
             refusing: Vec::new(),
             losing: 0,
             denying_resets: 0,
+            cannot_make: 0,
             in_flight: false,
             pointer_next: PointerSeen::default(),
             pointer: PointerSeen::default(),
@@ -174,7 +212,7 @@ impl VirtualScreen {
     #[must_use]
     pub fn scripted(buffers: usize) -> (Self, std::sync::mpsc::Receiver<FromSession>) {
         let (tx, rx) = std::sync::mpsc::channel();
-        let mut screen = Self::new((1, 1), true, move |message| {
+        let mut screen = Self::new(((1, 1), 60_000), true, move |message| {
             let _ = tx.send(message);
         });
         screen.clock = Some(Instant::now());
@@ -184,11 +222,12 @@ impl VirtualScreen {
 
     /// Lend screen `serial` of `buffers` buffers: the ledger starts anew.
     pub fn lend(&mut self, serial: u64, buffers: usize) {
+        self.buffers = buffers;
         let mut flips = Flips::new(buffers);
         if !self.seat_active {
             let _ = flips.pause();
         }
-        self.recovery.screen_lent();
+        self.recovery.screen_lent(&mut flips);
         self.in_flight = false;
         self.screen = Some((serial, flips));
     }
@@ -198,6 +237,19 @@ impl VirtualScreen {
     pub fn pass(&mut self, time: std::time::Duration) {
         self.clock = self.clock.map(|now| now + time);
         self.due();
+    }
+
+    /// A screen was lent for another monitor ([`Fault::Plug`] with another
+    /// size): its mode, once. The owner of the buffers makes them for the
+    /// screen lent last ([`Self::serial`]).
+    pub fn take_remade(&mut self) -> Option<(u32, u32)> {
+        self.remade.take().map(|output| output.size)
+    }
+
+    /// The number of the screen lent last.
+    #[must_use]
+    pub fn serial(&self) -> Option<u64> {
+        self.screen.as_ref().map(|(serial, _)| *serial)
     }
 
     /// The seat's epoch, for a screen lent now.
@@ -255,7 +307,17 @@ impl VirtualScreen {
             Fault::Resume => self.resume(),
             Fault::LoseVblanks { commits } => self.losing = commits,
             Fault::DenyResets { resets } => self.denying_resets = resets,
+            Fault::Unplug => self.plug(None),
+            Fault::Plug { size } => self.plug(Some(monitor(size, self.refresh_mhz))),
+            Fault::CannotMake { screens } => self.cannot_make = screens,
         }
+    }
+
+    /// The monitor is `plugged` now, and udev says so.
+    fn plug(&mut self, plugged: Option<Output>) {
+        self.plugged = plugged;
+        let now = self.now();
+        self.recovery.monitor.changed(now);
     }
 
     fn pause(&mut self) {
@@ -391,7 +453,19 @@ impl VirtualScreen {
     }
 }
 
+/// The monitor of a virtual screen with a mode of `size` at `refresh_mhz`.
+fn monitor(size: (u32, u32), refresh_mhz: u32) -> Output {
+    Output {
+        connector: CONNECTOR.to_owned(),
+        size,
+        refresh_mhz,
+        size_mm: None,
+    }
+}
+
 impl ScreenDriver for VirtualScreen {
+    type Found = ();
+
     fn reset(&mut self) -> Result<(), Refusal> {
         if self.denying_resets == 0 {
             return Ok(());
@@ -401,6 +475,27 @@ impl ScreenDriver for VirtualScreen {
             class: ErrorClass::Permission,
             why: "scripted: reset denied".into(),
         })
+    }
+
+    fn look(&mut self) -> Option<Look<()>> {
+        self.seat_active.then(|| Look {
+            found: self.plugged.clone().map(|output| (output, ())),
+            link_bad: false,
+        })
+    }
+
+    fn new_output(&mut self, output: &Output, (): ()) -> Result<(), String> {
+        if self.cannot_make > 0 {
+            self.cannot_make -= 1;
+            return Err("scripted: no screen can be made".into());
+        }
+        // As the seat's driver does: the screen is lent here, and its
+        // buffers follow.
+        self.size = output.size;
+        let serial = self.serial().map_or(1, |serial| serial + 1);
+        self.lend(serial, self.buffers);
+        self.remade = Some(output.clone());
+        Ok(())
     }
 
     fn parts(&mut self) -> Option<(u64, &mut Flips, &mut Recovery)> {

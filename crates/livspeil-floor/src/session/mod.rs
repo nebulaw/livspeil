@@ -103,6 +103,8 @@ mod flight;
 #[cfg(feature = "session")]
 mod headless;
 mod input;
+#[cfg(feature = "session")]
+mod monitor;
 mod probe;
 #[cfg(feature = "session")]
 mod recovery;
@@ -652,12 +654,20 @@ pub struct Flips {
     state_dirty: bool,
     /// No commit starts now ([`Flips::hold`]): frames wait.
     held_off: bool,
+    /// The monitor is gone ([`Flips::go_dark`]): no commit starts, frames
+    /// wait.
+    dark: bool,
+    /// The monitor is back ([`Flips::lit`]): the frame shown before it went
+    /// is shown again with the mode, unless a newer one comes first.
+    relight: bool,
 }
 
 #[derive(Clone, Debug)]
 struct PendingFrame {
     frame: Frame,
     damage: Option<Vec<DamageRect>>,
+    /// Shown again after the monitor came back: Live was told of it.
+    again: bool,
 }
 
 /// [`Flips::present`] of a buffer the screen does not have.
@@ -708,6 +718,8 @@ impl Flips {
             state: false,
             state_dirty: false,
             held_off: false,
+            dark: false,
+            relight: false,
         }
     }
 
@@ -776,6 +788,7 @@ impl Flips {
     }
 
     fn start(&mut self, pending: PendingFrame) -> Step {
+        self.relight = false;
         let frame = pending.frame;
         let damage = pending.damage.clone();
         self.flipping = Some(pending);
@@ -796,11 +809,21 @@ impl Flips {
     /// After a commit ended or failed: the waiting frame flips, else a
     /// cursor change waiting goes alone.
     fn next(&mut self) -> Option<Step> {
-        if self.held_off {
+        if self.held_off || self.dark {
             return None;
         }
         if let Some(next) = self.ready.take() {
             return Some(self.start(next));
+        }
+        if self.relight
+            && self.active
+            && let Some(frame) = self.shown.take()
+        {
+            return Some(self.start(PendingFrame {
+                frame,
+                damage: None,
+                again: true,
+            }));
         }
         if self.state_dirty && self.active && !self.modeset {
             self.state_dirty = false;
@@ -852,11 +875,15 @@ impl Flips {
     }
 
     fn present_frame(&mut self, frame: Frame, damage: Option<Vec<DamageRect>>) -> Vec<Step> {
-        let pending = PendingFrame { frame, damage };
+        let pending = PendingFrame {
+            frame,
+            damage,
+            again: false,
+        };
         if !self.active {
             return vec![free_pending(pending)];
         }
-        if self.busy() || self.held_off {
+        if self.busy() || self.held_off || self.dark {
             let old = self.ready.replace(pending);
             return old.map(free_pending).into_iter().collect();
         }
@@ -892,7 +919,10 @@ impl Flips {
         match self.held(buffer).ok_or(NotLive(buffer))? {
             Held::Live => {}
             Held::Shown => return Ok(vec![Step::Shown(buffer)]),
-            Held::Flipping => return Ok(Vec::new()),
+            Held::Flipping => {
+                self.answer_in_flight(Frame::Buffer(buffer));
+                return Ok(Vec::new());
+            }
             Held::Ready => {
                 // Drawn over while it waits: what changed is not known.
                 if let Some(ready) = &mut self.ready {
@@ -915,9 +945,18 @@ impl Flips {
             return vec![Step::ShownClient(id)];
         }
         if self.uses_client(id) {
+            self.answer_in_flight(Frame::Client(id));
             return Vec::new();
         }
         self.present_frame(Frame::Client(id), None)
+    }
+
+    /// Live presents `frame`, which is in flight: when it is shown again
+    /// after the monitor came back, Live is told at its vblank after all.
+    fn answer_in_flight(&mut self, frame: Frame) {
+        if let Some(flipping) = self.flipping.as_mut().filter(|f| f.frame == frame) {
+            flipping.again = false;
+        }
     }
 
     /// The commit in flight ended (its vblank came). A flip's frame is
@@ -936,7 +975,9 @@ impl Flips {
             .map(free)
             .into_iter()
             .collect();
-        steps.push(shown(new.frame));
+        if !new.again {
+            steps.push(shown(new.frame));
+        }
         steps.extend(self.next());
         steps
     }
@@ -957,17 +998,60 @@ impl Flips {
     }
 
     fn failed_frame(&mut self, frame: Frame, modeset: bool) -> Vec<Step> {
-        if self.flipping.as_ref().map(|f| f.frame) != Some(frame) {
+        let Some(failed) = self.flipping.take_if(|f| f.frame == frame) else {
             return Vec::new();
-        }
-        self.flipping = None;
+        };
         self.modeset |= modeset;
+        if failed.again {
+            // The screen still shows it, as before the commit: it is tried
+            // again, and Live hears nothing of it.
+            self.shown = Some(frame);
+            self.relight = true;
+            return self.next().into_iter().collect();
+        }
         let mut steps = vec![match frame {
             Frame::Buffer(b) => Step::Free(b),
             Frame::Client(id) => Step::Refused(id),
         }];
         steps.extend(self.next());
         steps
+    }
+
+    /// The monitor is gone: no commit starts until [`Flips::lit`]. Frames
+    /// presented meanwhile wait, the newest wins, and the one shown stays
+    /// (nothing shows it, and nothing draws into it). A commit in flight
+    /// ends at its vblank or its time limit.
+    pub fn go_dark(&mut self) {
+        self.dark = true;
+        self.relight = false;
+        // A pause after refused commits ends here: no commit is refused while
+        // dark, and the monitor's return sets the mode anyway.
+        self.held_off = false;
+    }
+
+    /// The monitor is back: the next flip sets the mode, with the newest
+    /// frame waiting, or else the one shown before, again (Live is not told
+    /// of it), so the picture comes back with no frame of Live's.
+    pub fn lit(&mut self) -> Vec<Step> {
+        self.dark = false;
+        self.relight = true;
+        self.modeset = true;
+        if self.busy() {
+            return Vec::new();
+        }
+        self.next().into_iter().collect()
+    }
+
+    /// The frame the commit in flight shows, if it is a flip.
+    #[must_use]
+    pub fn flipping(&self) -> Option<Frame> {
+        self.flipping.as_ref().map(|f| f.frame)
+    }
+
+    /// Whether the monitor is gone ([`Flips::go_dark`]).
+    #[must_use]
+    pub fn dark(&self) -> bool {
+        self.dark
     }
 
     /// The commit in flight never ended: its vblank did not come in time. As
@@ -991,6 +1075,7 @@ impl Flips {
         self.state = false;
         self.state_dirty = false;
         self.held_off = false;
+        self.relight = false;
         let pending = [self.flipping.take(), self.ready.take()];
         let mut frames = [self.shown.take(), None, None];
         for (slot, pending) in frames[1..].iter_mut().zip(pending) {
@@ -1407,6 +1492,91 @@ mod tests {
         );
         f.flipped();
         assert_eq!(f.state_changed(), vec![Step::State], "the pointer moves on");
+    }
+
+    fn flip(buffer: usize, modeset: bool) -> Step {
+        Step::Flip {
+            buffer,
+            modeset,
+            damage: None,
+        }
+    }
+
+    #[test]
+    fn without_a_monitor_nothing_commits_and_the_newest_frame_waits() {
+        let mut f = Flips::new(3);
+        f.present(0).expect("live");
+        f.flipped();
+        f.go_dark();
+        assert_eq!(f.present(1), Ok(vec![]));
+        assert_eq!(f.present(2), Ok(vec![Step::Free(1)]), "the newest wins");
+        assert_eq!(f.state_changed(), vec![], "nor the pointer");
+        assert_eq!(f.try_again(), vec![], "a pause's end does not light it");
+        assert_eq!(f.held(0), Some(Held::Shown), "nothing draws into it");
+        assert_eq!(f.lit(), vec![flip(2, true)]);
+        assert_eq!(
+            f.flipped(),
+            vec![Step::Free(0), Step::Shown(2)],
+            "the pointer went with the mode"
+        );
+    }
+
+    #[test]
+    fn a_monitor_back_shows_the_last_frame_again_with_the_mode() {
+        let mut f = Flips::new(3);
+        f.present(0).expect("live");
+        f.flipped();
+        f.go_dark();
+        assert_eq!(f.lit(), vec![flip(0, true)], "with no frame of Live's");
+        assert_eq!(f.held(0), Some(Held::Flipping));
+        assert_eq!(f.flipped(), vec![], "Live hears nothing of it");
+        assert_eq!(f.held(0), Some(Held::Shown));
+        assert_eq!(f.present(1), Ok(vec![flip(1, false)]));
+        assert_eq!(f.flipped(), vec![Step::Free(0), Step::Shown(1)], "once");
+    }
+
+    #[test]
+    fn a_refused_relight_keeps_the_frame_on_the_screen_and_is_tried_again() {
+        let mut f = Flips::new(3);
+        f.present(0).expect("live");
+        f.flipped();
+        f.go_dark();
+        f.lit();
+        f.hold();
+        assert_eq!(f.failed(0, true), vec![], "Live hears nothing of it");
+        assert_eq!(f.held(0), Some(Held::Shown));
+        assert_eq!(f.try_again(), vec![flip(0, true)]);
+        assert_eq!(f.pause(), vec![Step::Free(0)], "given back once");
+    }
+
+    #[test]
+    fn a_monitor_back_during_a_flip_sets_the_mode_after_it() {
+        let mut f = Flips::new(3);
+        f.present(0).expect("live");
+        f.go_dark();
+        assert_eq!(f.lit(), vec![], "one commit at a time");
+        assert_eq!(f.flipped(), vec![Step::Shown(0), flip(0, true)]);
+        assert_eq!(f.present(0), Ok(vec![]), "Live presents it again");
+        assert_eq!(f.flipped(), vec![Step::Shown(0)], "and is answered");
+    }
+
+    #[test]
+    fn a_client_frame_shown_again_is_kept_until_replaced() {
+        let mut f = Flips::new(3);
+        f.present_client(5);
+        f.flipped();
+        f.go_dark();
+        assert_eq!(
+            f.lit(),
+            vec![Step::FlipClient {
+                id: 5,
+                modeset: true
+            }]
+        );
+        assert!(f.uses_client(5));
+        assert_eq!(f.flipped(), vec![]);
+        f.present(0).expect("live");
+        assert_eq!(f.flipped(), vec![Step::FreeClient(5), Step::Shown(0)]);
     }
 
     #[test]

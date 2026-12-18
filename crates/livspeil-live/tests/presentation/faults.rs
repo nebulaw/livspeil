@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The whole session on a screen whose driver refuses, loses vblanks and
-//! whose seat goes (A73, A64, A74): the picture comes back with no input,
-//! with one pointer, and a session that must end ends once, with its reason.
-//! And on a GPU with no video memory for one window (A76): the session goes
-//! on, and a window that draws nothing more still shows once memory is back.
+//! The whole session on a screen whose driver refuses, loses vblanks, whose
+//! seat goes and whose monitor comes and goes (A73, A64, A74): the picture
+//! comes back with no input, with one pointer, and a session that must end
+//! ends once, with its reason. And on a GPU with no video memory for one
+//! window (A76): the session goes on, and a window that draws nothing more
+//! still shows once memory is back.
 
 use std::time::Duration;
 
@@ -519,4 +520,68 @@ fn t88_a_vblank_that_never_comes_does_not_freeze_the_screen() {
         .count();
     eprintln!("the pointer moved on its plane {moved} times after the lost one");
     assert!(moved > 0, "the cursor plane stays frozen");
+}
+
+/// T89: the monitor switched off for three seconds, then on; then off and on
+/// again within a tenth of a second (A74). The desktop at rest, the pointer
+/// moving while there is no monitor.
+#[test]
+#[ignore = "a probe: needs a GPU"]
+fn t89_a_monitor_switched_off_and_on_gets_its_picture_back_with_no_input() {
+    let faults = vec![
+        (4 * SECOND, Fault::Unplug),
+        (7 * SECOND, Fault::Plug { size: super::SIZE }),
+        (10 * SECOND, Fault::Unplug),
+        (10 * SECOND + SECOND / 10, Fault::Plug { size: super::SIZE }),
+    ];
+    let moves: Vec<Duration> = (0..20).map(|i| 5 * SECOND + i * SECOND / 10).collect();
+    let mut input = a_pointer();
+    input.extend(pointer_moves(&moves));
+    let Some((ended, vblanks)) = run(NO_APP, faults, input) else {
+        return;
+    };
+    went_on(&ended);
+    let dark = between(&vblanks, 4 * SECOND + SECOND / 2, 7 * SECOND);
+    let committed = dark.iter().filter(|v| v.state || v.flipped.is_some());
+    eprintln!("{} commits ended without a monitor", committed.count());
+    assert!(
+        dark.iter().all(|v| !v.state && v.flipped.is_none()),
+        "nothing is committed without a monitor"
+    );
+    for (from, what) in [
+        (7 * SECOND, "switched on"),
+        (10 * SECOND, "off and on quickly"),
+    ] {
+        let after = between(&vblanks, from, from + SECOND);
+        let back = after.iter().position(|v| v.flipped.is_some());
+        eprintln!("{what}: the picture is back after {back:?} refreshes");
+        assert!(back.is_some(), "{what}: the screen stays dark");
+    }
+    assert!(
+        vblanks.iter().all(|v| v.screen <= 1),
+        "the same screen (0 before the first)"
+    );
+}
+
+/// T90: the monitor unplugged, and one with another mode plugged in (A74):
+/// a new screen of its size is lent, and Live draws on it.
+#[test]
+#[ignore = "a probe: needs a GPU"]
+fn t90_a_monitor_with_another_mode_gets_a_screen_of_its_own() {
+    let faults = vec![
+        (4 * SECOND, Fault::Unplug),
+        (5 * SECOND, Fault::Plug { size: (1024, 768) }),
+    ];
+    let Some((ended, vblanks)) = run(NO_APP, faults, a_pointer()) else {
+        return;
+    };
+    went_on(&ended);
+    let after = between(&vblanks, 5 * SECOND, 7 * SECOND);
+    let drawn = after
+        .iter()
+        .position(|v| v.screen == 2 && matches!(v.flipped, Some(Frame::Buffer(_))));
+    eprintln!("the new screen's first frame after {drawn:?} refreshes");
+    assert!(drawn.is_some(), "nothing is drawn on the new screen");
+    let end = between(&vblanks, 8 * SECOND, RUN_FOR);
+    assert!(end.iter().all(|v| v.screen == 2), "the new screen stays");
 }

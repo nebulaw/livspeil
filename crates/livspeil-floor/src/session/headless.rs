@@ -12,7 +12,9 @@
 //! ([`VirtualScreen`]); only the driver is replaced: a commit in flight
 //! completes at the next tick of a timer running at the mode's refresh, and
 //! that tick is the vblank. A test may ask for commits to be refused and for
-//! the seat to go ([`HeadlessOptions::faults`]); none does by default. Each vblank is recorded ([`HeadlessRecord`]) for the test to
+//! the seat to go, and for its monitor to be unplugged and plugged again,
+//! with the same mode or another ([`HeadlessOptions::faults`]); none does by
+//! default. Each vblank is recorded ([`HeadlessRecord`]) for the test to
 //! read; a test that needs the pixels too gets each flipped buffer at
 //! that moment ([`FlipTap`]). There is no DRM master, no modeset, no
 //! devices (pointer input comes from [`HeadlessOptions::input`]) and no
@@ -39,6 +41,7 @@ use super::{
     Candidate, DmabufPlane, FORMATS, Flips, Frame, FromSession, MOD_INVALID, PointerInput, Screen,
     ToSession, choose_layouts,
 };
+use crate::DmabufLayout;
 
 /// The most vblanks a [`HeadlessRecord`] keeps; later ones are counted
 /// in [`HeadlessRecord::dropped`] only.
@@ -130,6 +133,9 @@ pub struct Vblank {
     pub sequence: u32,
     /// The frame a flip put on the screen at this vblank, if one did.
     pub flipped: Option<Frame>,
+    /// The number of the screen lent last ([`Screen::serial`]): a new one is
+    /// lent for another mode.
+    pub screen: u64,
     /// A state-only commit (cursor, variable refresh) ended here.
     pub state: bool,
     /// Variable refresh as Live last asked for it.
@@ -314,9 +320,11 @@ struct Headless {
     planes: Planes,
     screen: VirtualScreen,
     signal: LoopSignal,
+    /// What Live draws into ([`ToSession::Targets`]), for each screen made.
+    layouts: Vec<DmabufLayout>,
+    /// The mode's size of the screen lent last.
+    size: (u32, u32),
 }
-
-const SERIAL: u64 = 1;
 
 fn run(
     options: HeadlessOptions,
@@ -337,7 +345,12 @@ fn run(
     let input = options.input.clone();
     let faults = options.faults.clone();
     let told = outbox.clone();
-    let screen = VirtualScreen::new(options.size, options.cursor, move |m| told.send(m));
+    let screen = VirtualScreen::new(
+        (options.size, options.refresh_mhz),
+        options.cursor,
+        move |m| told.send(m),
+    );
+    let size = options.size;
     let mut state = Headless {
         options,
         render_node,
@@ -347,6 +360,8 @@ fn run(
         planes: Planes::default(),
         screen,
         signal: event_loop.get_signal(),
+        layouts: Vec::new(),
+        size,
     };
     let sources = [
         handle
@@ -418,17 +433,10 @@ impl Headless {
                     self.stop("Live draws on another render node");
                     return;
                 }
-                // The headless "plane" takes every layout Live draws into.
-                let plane: Vec<(u32, u64)> = layouts
-                    .iter()
-                    .filter(|l| FORMATS.contains(&l.format))
-                    .map(|l| (l.format, l.modifier))
-                    .collect();
-                let candidates = choose_layouts(&plane, &layouts, self.options.size);
-                match candidates.iter().find_map(|c| self.allocate(c).ok()) {
-                    Some(screen) => self.outbox.send(FromSession::Screen(screen)),
-                    None => self.stop("no layout GBM makes and Live draws into"),
-                }
+                self.layouts = layouts;
+                let serial = self.serial() + 1;
+                self.screen.lend(serial, BUFFERS);
+                self.make_screen();
             }
             ToSession::Scanout {
                 screen,
@@ -459,10 +467,32 @@ impl Headless {
         self.options.on_flip.as_ref().and_then(|_| copy(plane).ok())
     }
 
+    /// The number of the screen lent last; 0 before the first.
+    fn serial(&self) -> u64 {
+        self.screen.serial().unwrap_or(0)
+    }
+
+    /// Make the buffers of the screen lent last, of the mode's size, in a
+    /// layout Live draws into, and send it to Live.
+    fn make_screen(&mut self) {
+        // The headless "plane" takes every layout Live draws into.
+        let plane: Vec<(u32, u64)> = self
+            .layouts
+            .iter()
+            .filter(|l| FORMATS.contains(&l.format))
+            .map(|l| (l.format, l.modifier))
+            .collect();
+        let candidates = choose_layouts(&plane, &self.layouts, self.size);
+        match candidates.iter().find_map(|c| self.allocate(c).ok()) {
+            Some(screen) => self.outbox.send(FromSession::Screen(screen)),
+            None => self.stop("no layout GBM makes and Live draws into"),
+        }
+    }
+
     fn allocate(&mut self, candidate: &Candidate) -> Result<Screen, SessionError> {
         let format = Fourcc::try_from(candidate.format)
             .map_err(|e| SessionError::Failed(format!("format: {e}")))?;
-        let (w, h) = self.options.size;
+        let (w, h) = self.size;
         let modifiers: Vec<Modifier> = candidate
             .modifiers
             .iter()
@@ -511,12 +541,11 @@ impl Headless {
             }
         }
         self.buffers = buffers;
-        self.screen.lend(SERIAL, BUFFERS);
         Ok(Screen {
-            serial: SERIAL,
+            serial: self.serial(),
             epoch: self.screen.epoch(),
             connector: "HEADLESS-1".into(),
-            size: self.options.size,
+            size: self.size,
             size_mm: None,
             refresh_mhz: self.options.refresh_mhz,
             cursor: self.options.cursor.then_some(CURSOR_PLANE),
@@ -532,6 +561,7 @@ impl Headless {
         let vblank = Vblank {
             sequence: self.screen.sequence(),
             flipped: ended.flipped,
+            screen: self.serial(),
             state: ended.state,
             vrr: self.screen.vrr(),
             pointer: self.screen.pointer(),
@@ -540,6 +570,10 @@ impl Headless {
         self.planes.prune(self.screen.flips());
         self.options.record.push(vblank);
         self.screen.due();
+        if let Some(size) = self.screen.take_remade() {
+            self.size = size;
+            self.make_screen();
+        }
         if self.screen.stopped() {
             self.signal.stop();
         }
@@ -554,7 +588,7 @@ impl Headless {
             sequence: vblank.sequence,
             frame,
             plane: self.planes.copy(frame),
-            size: self.options.size,
+            size: self.size,
         });
     }
 

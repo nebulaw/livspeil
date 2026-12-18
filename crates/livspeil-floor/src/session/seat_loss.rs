@@ -121,20 +121,46 @@ impl SeatLoss {
     }
 
     /// When the grace or the try ends; `None` when nothing is suspected.
-    pub(super) fn ends_at(&self) -> Option<Instant> {
-        self.suspicion.as_ref().map(|s| s.ends)
+    /// None while the monitor is not `lit`, since the try waits for it
+    /// ([`Self::check`]).
+    pub(super) fn ends_at(&self, lit: bool) -> Option<Instant> {
+        self.suspicion
+            .as_ref()
+            .filter(|s| lit || s.on_return)
+            .map(|s| s.ends)
+    }
+
+    /// The seat's return was done again and its reset taken: what is left
+    /// to try is a frame, which waits for a monitor ([`Self::check`]).
+    pub(super) fn returned(&mut self) {
+        if let Some(suspicion) = &mut self.suspicion {
+            suspicion.on_return = false;
+        }
     }
 
     /// What `now` brings. A seat that already reads as inactive means its
     /// pause was handled (libseat clears `is_active` in the same callback), so
     /// the suspicion is stale and is dropped: it must not keep the loop awake.
-    pub(super) fn check(&mut self, now: Instant, seat_active: bool) -> Grace {
+    ///
+    /// Without a `lit` monitor no frame can show, so the try of a frame waits
+    /// for it and a try made already is made again: a monitor only switched
+    /// off must not end the session. The seat's return is tried while dark
+    /// too, since a reset needs no monitor.
+    pub(super) fn check(&mut self, now: Instant, seat_active: bool, lit: bool) -> Grace {
         if !seat_active {
             self.suspicion = None;
         }
-        let Some(suspicion) = self.suspicion.as_mut().filter(|s| s.ends <= now) else {
+        let Some(suspicion) = self.suspicion.as_mut() else {
             return Grace::Wait;
         };
+        // A reset needs no monitor: the return is tried while dark too.
+        if !lit && !suspicion.on_return {
+            suspicion.tried = false;
+            return Grace::Wait;
+        }
+        if suspicion.ends > now {
+            return Grace::Wait;
+        }
         if suspicion.tried {
             let why = std::mem::take(&mut suspicion.why);
             self.suspicion = None;
@@ -192,9 +218,12 @@ mod tests {
         let now = t0();
         let mut loss = SeatLoss::default();
         loss.suspect(now, "flip", false);
-        assert_eq!(loss.check(now, true), Grace::Wait);
+        assert_eq!(loss.check(now, true, true), Grace::Wait);
         loss.clear();
-        assert_eq!(loss.check(now + SEAT_LOSS_GRACE * 5, true), Grace::Wait);
+        assert_eq!(
+            loss.check(now + SEAT_LOSS_GRACE * 5, true, true),
+            Grace::Wait
+        );
     }
 
     #[test]
@@ -204,20 +233,20 @@ mod tests {
         loss.suspect(now, "first", false);
         loss.suspect(now + SEAT_LOSS_GRACE / 2, "second", false);
         assert_eq!(
-            loss.check(now + SEAT_LOSS_GRACE - Duration::from_nanos(1), true),
+            loss.check(now + SEAT_LOSS_GRACE - Duration::from_nanos(1), true, true),
             Grace::Wait,
             "a repeat does not extend the grace"
         );
         let end = now + SEAT_LOSS_GRACE;
-        assert_eq!(loss.check(end, true), Grace::Try { on_return: false });
-        assert_eq!(loss.check(end, true), Grace::Wait, "one try");
+        assert_eq!(loss.check(end, true, true), Grace::Try { on_return: false });
+        assert_eq!(loss.check(end, true, true), Grace::Wait, "one try");
         loss.suspect(end + SEAT_LOSS_GRACE / 4, "the try", false);
         assert_eq!(
-            loss.check(end + SEAT_LOSS_GRACE / 4, true),
+            loss.check(end + SEAT_LOSS_GRACE / 4, true, true),
             Grace::GiveUp("first".into()),
             "a denied try ends it at once"
         );
-        assert_eq!(loss.ends_at(), None, "spent once");
+        assert_eq!(loss.ends_at(true), None, "spent once");
     }
 
     #[test]
@@ -226,12 +255,12 @@ mod tests {
         let mut loss = SeatLoss::default();
         loss.suspect(now, "flip", false);
         assert_eq!(
-            loss.check(now + SEAT_LOSS_GRACE, true),
+            loss.check(now + SEAT_LOSS_GRACE, true, true),
             Grace::Try { on_return: false }
         );
         let end = now + SEAT_LOSS_GRACE * 2;
-        assert_eq!(loss.ends_at(), Some(end));
-        assert_eq!(loss.check(end, true), Grace::GiveUp("flip".into()));
+        assert_eq!(loss.ends_at(true), Some(end));
+        assert_eq!(loss.check(end, true, true), Grace::GiveUp("flip".into()));
     }
 
     #[test]
@@ -240,16 +269,55 @@ mod tests {
         let mut loss = SeatLoss::default();
         loss.suspect(now, "flip", false);
         assert_eq!(
-            loss.check(now + SEAT_LOSS_GRACE, true),
+            loss.check(now + SEAT_LOSS_GRACE, true, true),
             Grace::Try { on_return: false }
         );
         loss.clear();
-        assert_eq!(loss.check(now + SEAT_LOSS_GRACE * 9, true), Grace::Wait);
+        assert_eq!(
+            loss.check(now + SEAT_LOSS_GRACE * 9, true, true),
+            Grace::Wait
+        );
         loss.suspect(now + SEAT_LOSS_GRACE * 9, "again", false);
         assert_eq!(
-            loss.check(now + SEAT_LOSS_GRACE * 10, true),
+            loss.check(now + SEAT_LOSS_GRACE * 10, true, true),
             Grace::Try { on_return: false },
             "a new denial gets a try of its own"
+        );
+    }
+
+    #[test]
+    fn without_a_monitor_the_try_waits_for_it_and_is_made_again() {
+        let now = t0();
+        let mut loss = SeatLoss::default();
+        loss.suspect(now, "flip", false);
+        let end = now + SEAT_LOSS_GRACE;
+        assert_eq!(loss.check(end, true, false), Grace::Wait);
+        assert_eq!(loss.ends_at(false), None, "the loop may sleep");
+        assert_eq!(loss.check(end, true, true), Grace::Try { on_return: false });
+        let later = end + SEAT_LOSS_GRACE;
+        assert_eq!(loss.check(later, true, false), Grace::Wait, "dark again");
+        assert_eq!(
+            loss.check(later, true, true),
+            Grace::Try { on_return: false },
+            "its frames could not show"
+        );
+    }
+
+    #[test]
+    fn a_denied_return_is_tried_without_a_monitor_and_its_frame_waits_for_one() {
+        let now = t0();
+        let mut loss = SeatLoss::default();
+        loss.suspect(now, "reset", true);
+        let end = now + SEAT_LOSS_GRACE;
+        assert_eq!(loss.ends_at(false), Some(end));
+        assert_eq!(loss.check(end, true, false), Grace::Try { on_return: true });
+        loss.returned();
+        let later = end + SEAT_LOSS_GRACE;
+        assert_eq!(loss.ends_at(false), None, "the frame waits for a monitor");
+        assert_eq!(loss.check(later, true, false), Grace::Wait);
+        assert_eq!(
+            loss.check(later, true, true),
+            Grace::Try { on_return: false }
         );
     }
 
@@ -259,7 +327,7 @@ mod tests {
         let mut loss = SeatLoss::default();
         loss.suspect(now, "reset", true);
         assert_eq!(
-            loss.check(now + SEAT_LOSS_GRACE, true),
+            loss.check(now + SEAT_LOSS_GRACE, true, true),
             Grace::Try { on_return: true }
         );
     }
@@ -271,7 +339,10 @@ mod tests {
         let now = t0();
         let mut loss = SeatLoss::default();
         loss.suspect(now, "event", false);
-        assert_eq!(loss.check(now + SEAT_LOSS_GRACE * 3, false), Grace::Wait);
-        assert_eq!(loss.ends_at(), None, "the loop may sleep again");
+        assert_eq!(
+            loss.check(now + SEAT_LOSS_GRACE * 3, false, true),
+            Grace::Wait
+        );
+        assert_eq!(loss.ends_at(true), None, "the loop may sleep again");
     }
 }
