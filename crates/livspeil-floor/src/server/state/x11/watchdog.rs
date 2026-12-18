@@ -11,10 +11,14 @@
 //! when it has run half the reply limit, it asks the X server itself, on
 //! its own connection, and waits for that answer. While none comes and the
 //! Floor is still in that turn, the server's process state decides
-//! ([`cut_off`]): stopped, it is cut off after the reply limit; waiting in
-//! the kernel (a GPU stall), never; running but not answering, after the
-//! much longer stuck limit. Cut off ([`Cutoff`]), every wait on it ends at
-//! once and it is buried and started again as any dead server. A server
+//! ([`cut_off`]): stopped, it is cut off after the reply limit; running or
+//! sleeping but not answering (a GPU stall shows so: fence and syncobj
+//! waits are interruptible), after the much longer stuck limit; in an
+//! uninterruptible kernel wait (a hung network or FUSE file system, a
+//! wedged driver), after three stuck limits. Cut off ([`Cutoff`]), every
+//! wait on it ends at once (its socket is shut down, which frees the Floor
+//! even when the kill cannot end the process) and it is buried and started
+//! again as any dead server. A server
 //! that does not answer while the Floor does not wait on it (a debugger's
 //! stop) is left alone: only its X11 apps wait.
 
@@ -251,11 +255,14 @@ pub(in crate::server::state) enum Activity {
     /// Stopped (`T`, `t`: SIGSTOP, or a debugger): it will not answer
     /// until it is continued.
     Stopped,
-    /// Waiting in the kernel (`D`), usually on the GPU or a file system.
+    /// In an uninterruptible kernel wait (`D`): disk or network I/O, a
+    /// FUSE or NFS mount (fonts), a driver. Usually brief; it may also
+    /// never end, and a kill waits for it.
     InKernel,
     /// Exited (`Z`, `X`): its death is seen by the window manager.
     Gone,
-    /// Running or sleeping (`R`, `S`, ...), or unknown.
+    /// Running or sleeping (`R`, `S`, ...), or unknown. A GPU stall shows
+    /// here: fence and syncobj waits are interruptible.
     Other,
 }
 
@@ -272,11 +279,12 @@ impl Activity {
 
 /// Whether to cut off a server that has not answered for `unanswered`
 /// while the Floor waits on it: the one rule, for the watchdog and for
-/// the Floor's own questions. Only evidence that it makes no progress
-/// counts: a stopped server after the reply limit; one that runs or
-/// sleeps but does not answer after the much longer stuck limit; one
-/// waiting in the kernel never (a GPU stall the session survives, which
-/// the Floor likely waits on too).
+/// the Floor's own questions. The longer it may be making progress, the
+/// longer it is given: a stopped server, the reply limit; one that runs
+/// or sleeps but does not answer (a GPU stall the session survives shows
+/// so), the stuck limit; one in an uninterruptible kernel wait, three
+/// stuck limits, as such a wait is usually brief but may never end (then
+/// the Floor would be held for good). An exited one is left to its burial.
 pub(in crate::server::state) fn cut_off(
     activity: Activity,
     unanswered: Duration,
@@ -284,15 +292,10 @@ pub(in crate::server::state) fn cut_off(
 ) -> bool {
     match activity {
         Activity::Stopped => unanswered >= limits.reply,
-        Activity::InKernel | Activity::Gone => false,
         Activity::Other => unanswered >= limits.stuck,
+        Activity::InKernel => unanswered >= limits.stuck * 3,
+        Activity::Gone => false,
     }
-}
-
-/// The rule without a question asked (no connection yet): only a stopped
-/// server is cut off, after the reply limit of the Floor's turn.
-fn cut_off_unasked(activity: Activity, turn_ran: Duration, limits: Limits) -> bool {
-    activity == Activity::Stopped && cut_off(activity, turn_ran, limits)
 }
 
 /// A question to the server, waiting for its answer.
@@ -337,11 +340,11 @@ fn watch(
             forget(conn, question.take());
         }
         let Some(conn) = &conn else {
-            // Not connected yet: a long turn while the server is stopped
-            // is evidence enough; then try to connect (it waits at most a
-            // look).
+            // Not connected yet (the window manager is starting): how long
+            // the turn has run stands for how long the server has not
+            // answered; then try to connect (it waits at most a look).
             if let Some((_, ran)) = turns.current()
-                && cut_off_unasked(cutoff.activity(), ran, limits)
+                && cut_off(cutoff.activity(), ran, limits)
             {
                 cutoff.fire();
                 return;
@@ -420,10 +423,11 @@ mod tests {
     }
 
     #[test]
-    fn a_server_waiting_in_the_kernel_is_never_cut_off() {
+    fn a_server_in_an_uninterruptible_wait_gets_three_stuck_limits() {
         let waiting = Activity::from_state('D');
         assert_eq!(waiting, Activity::InKernel);
-        assert!(!cut_off(waiting, Duration::from_secs(3600), LIMITS));
+        assert!(!cut_off(waiting, Duration::from_secs(29), LIMITS));
+        assert!(cut_off(waiting, Duration::from_secs(30), LIMITS));
     }
 
     #[test]

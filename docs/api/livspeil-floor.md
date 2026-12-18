@@ -1232,7 +1232,7 @@ pub struct XwaylandPolicy {
     pub start_limit: Duration,
     /// The longest the Floor waits for an answer from its X server.
     pub reply_limit: Duration,
-    /// How long a server that runs but does not answer while the Floor waits on it is given before it is stopped.
+    /// How long a server that runs or sleeps but does not answer while the Floor waits on it is given before it is stopped.
     pub stuck_limit: Duration,
 }
 // impl Default

@@ -34,12 +34,14 @@ pub struct XwaylandPolicy {
     /// Floor waits on it is stopped, as dead; the Floor's thread is held at
     /// most about twice this.
     pub reply_limit: Duration,
-    /// How long a server that runs but does not answer while the Floor
-    /// waits on it is given before it is stopped. Longer than any stall a
-    /// session survives: the kernel's GPU job timeout (10 s on amdgpu and
-    /// i915), after which a hung GPU is reset, and a slow modeset. A server
-    /// waiting in the kernel (state `D`, usually on the GPU) is never
-    /// stopped while it waits: the Floor is likely waiting on the same.
+    /// How long a server that runs or sleeps but does not answer while
+    /// the Floor waits on it is given before it is stopped. Longer than
+    /// any stall a session survives: the kernel's GPU job timeout (10 s on
+    /// amdgpu and i915), after which a hung GPU is reset, and a slow
+    /// modeset (fence and syncobj waits are interruptible, so a GPU stall
+    /// shows as sleeping). A server in an uninterruptible kernel wait
+    /// (state `D`) is given three times this: such waits are usually
+    /// brief, but may never end.
     pub stuck_limit: Duration,
 }
 

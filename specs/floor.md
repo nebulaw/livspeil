@@ -197,18 +197,22 @@ process state in `/proc/<pid>/stat` (`watchdog::cut_off`, also applied
 when the reader's question goes unanswered):
 
 - stopped (`T`, `t`): cut off after `reply_limit`;
-- waiting in the kernel (`D`, usually on the GPU): never, while it
-  lasts; the Floor is likely waiting on the same GPU, and a stall the
-  session survives must not kill every X11 app;
-- running or sleeping but not answering: cut off after `stuck_limit`
-  (10 s, the kernel's GPU job timeout on amdgpu and i915, after which a
-  hung GPU is reset).
+- running or sleeping but not answering (`R`, `S`): cut off after
+  `stuck_limit` (10 s, the kernel's GPU job timeout on amdgpu and i915,
+  after which a hung GPU is reset). A GPU stall the session survives
+  shows here, since fence and syncobj waits are interruptible, and must
+  not kill every X11 app;
+- in an uninterruptible kernel wait (`D`: disk or network I/O, a hung
+  FUSE or NFS font mount, a wedged driver): cut off after three
+  `stuck_limit` (30 s). Such a wait is usually brief, but it may never
+  end, and the Floor must not be held for good.
 
 Until the watchdog has its connection (the server answers it only once
-its window manager runs), a long turn while the server is stopped is the
-evidence. The cutoff shuts down the window manager's socket, which ends
-every wait on it at once, and kills the process through a pidfd (a
-stopped one too); the death is then buried as any other, with
+its window manager runs), how long the Floor's turn has run stands for
+how long the server has not answered, under the same rule. The cutoff
+shuts down the window manager's socket, which ends every wait on it at
+once (so it frees the Floor even when a kill cannot end a process in
+`D`), and kills the process through a pidfd (a stopped one too); the death is then buried as any other, with
 `XwaylandExit::Unresponsive`. A stopped server holds the Floor at most
 about twice the reply limit (measured 0.45 to 0.6 s with a 0.3 s limit).
 A server that does not answer while the Floor does not wait on it (a
