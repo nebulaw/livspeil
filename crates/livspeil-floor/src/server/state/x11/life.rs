@@ -30,10 +30,11 @@ use smithay::{
 
 use super::super::super::bounded_server_diagnostic;
 use super::super::super::xwayland::{AfterDeath, XwaylandDown, XwaylandExit, XwaylandPolicy};
+use super::display::spawn;
+use super::process::{own_xwayland_process, stop_private_xwayland};
 use super::reader::Reader;
 use super::watchdog::{Cutoff, TurnClock, Turns, Watchdog};
 use super::{ClientKey, Data, FromFloor, ServerState};
-use super::{own_xwayland_process, spawn, stop_private_xwayland};
 
 /// XWayland's life in this session, and what is left of its last server.
 #[derive(Debug)]
