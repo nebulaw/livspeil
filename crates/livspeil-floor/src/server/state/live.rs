@@ -131,13 +131,11 @@ impl ServerState {
         // already joined.
         self.windows.clear();
         self.unpaired.clear();
-        // Drop the WM connection and XWayland's client handle while the
-        // event loop is still alive. This makes private XWayland teardown
+        // Drop the WM connection and stop XWayland while the event loop is
+        // still alive; its source (and the display's files) goes at the
+        // loop's last settle. This makes private XWayland teardown
         // deterministic for repeated nested sessions and test probes.
-        let display = self.end_xwayland();
-        if let Some(display) = display {
-            x11::stop_private_xwayland(display);
-        }
+        self.end_xwayland();
     }
 
     pub(super) fn configure(

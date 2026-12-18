@@ -35,7 +35,6 @@ mod reader;
 mod watchdog;
 
 pub(super) use self::life::Keeper;
-pub(super) use self::process::stop_private_xwayland;
 #[cfg(test)]
 pub(super) use self::process::xwayland_pid;
 use super::super::picture::Area;

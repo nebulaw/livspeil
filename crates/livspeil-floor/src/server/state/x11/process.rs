@@ -109,7 +109,7 @@ pub(super) fn own_xwayland_process(number: u32) -> Option<(Pid, OwnedFd)> {
 /// signal is sent so a stale or reused lock can never target an unrelated
 /// process. This is intentionally best-effort: the server is already
 /// shutting down, and an unavailable pidfd leaves the unknown process alone.
-pub(in crate::server::state) fn stop_private_xwayland(number: u32) {
+pub(super) fn stop_private_xwayland(number: u32) {
     let Some(owner) = display_owner_pid(number) else {
         return;
     };

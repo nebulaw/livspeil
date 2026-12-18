@@ -167,7 +167,10 @@ told to Live (`XwaylandDown::GaveUp`). Wayland clients are not affected.
 A restart that cannot start a server (no memory or descriptors just
 after a crash) is one more quick death; only the session's first start
 gives X11 up when it cannot start (`XwaylandDown::CannotStart`).
-An ended server's window manager is kept until its event source has
+When the server shuts down, XWayland is stopped the same way and its
+source goes at the loop's last settle, so a session (and each test's
+Floor) leaves no display files behind. An ended server's window manager
+is kept until its event source has
 delivered its last event (its connection is shut down so that comes
 soon), and only the running server's manager reaches the Floor's
 handlers: late events of an ended server never touch the new one.

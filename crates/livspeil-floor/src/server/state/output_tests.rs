@@ -64,6 +64,16 @@ impl Floor {
                     Err(mpsc::TryRecvError::Disconnected) => break,
                 }
             }
+            // End XWayland as the server's shutdown does, and turn until
+            // its source (and the display's files) is gone: the loop
+            // itself is never dropped (Smithay's window manager keeps a
+            // handle to it), so nothing else would remove them.
+            data.state.end_xwayland();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while data.state.xwayland.has_grave() && Instant::now() < deadline {
+                let _ = event_loop.dispatch(Some(Duration::from_millis(1)), &mut data);
+                data.settle();
+            }
         });
         Self {
             messages,

@@ -42,9 +42,9 @@ use smithay::utils::IsAlive as _;
 #[derive(Debug)]
 pub(in crate::server::state) struct Keeper {
     life: Life,
-    /// The loop source of a buried server, until its Wayland client is
+    /// The loop sources of ended servers, until their Wayland clients are
     /// forgotten by the backend (see [`Grave`]).
-    grave: Option<Grave>,
+    graves: Vec<Grave>,
     policy: XwaylandPolicy,
     /// The Floor's turns, once a watchdog needs them.
     turns: Option<Arc<Turns>>,
@@ -155,7 +155,7 @@ impl Keeper {
     pub(in crate::server::state) fn new(policy: XwaylandPolicy) -> Self {
         Keeper {
             life: Life::Off,
-            grave: None,
+            graves: Vec::new(),
             policy,
             turns: None,
             #[cfg(test)]
@@ -275,7 +275,7 @@ impl Keeper {
     /// Whether a buried server's source still waits (tests).
     #[cfg(test)]
     pub(in crate::server::state) fn has_grave(&self) -> bool {
-        self.grave.is_some()
+        !self.graves.is_empty()
     }
 
     /// What the Floor report says of it.
@@ -492,35 +492,24 @@ impl ServerState {
                 return;
             }
         };
-        let Xwayland {
-            display: number,
-            key,
-            client,
-            source,
-            start_limit,
-            streak,
-            dead,
-        } = server;
         let (served, cutoff) = served.unzip();
         let why = if cutoff.as_ref().is_some_and(|c| c.fired()) {
             XwaylandExit::Unresponsive
         } else {
-            dead.unwrap_or(XwaylandExit::Exited)
+            server.dead.clone().unwrap_or(XwaylandExit::Exited)
         };
-        if let Some(timer) = start_limit {
-            self.handle.remove(timer);
-        }
+        let (number, key, streak, dead) = (
+            server.display,
+            server.key,
+            server.streak,
+            server.client.id(),
+        );
         // A server that died has nothing left to stop; one that does not
         // answer, whose window manager failed, or that was not ready in
         // time still runs.
-        match cutoff {
-            Some(cutoff) if cutoff.has_process() => cutoff.kill(),
-            // No descriptor of its process: found and stopped by its lock.
-            _ => stop_private_xwayland(number),
-        }
+        self.stop_xwayland(server, cutoff.as_deref());
         // The seat lets go of its windows now: its client may only be
         // cleaned up at the next dispatch.
-        let dead = client.id();
         self.release_seat(|focus| match focus {
             Focus::X11(_) => true,
             Focus::Surface(surface) => {
@@ -536,11 +525,25 @@ impl ServerState {
             gone.push(key);
         }
         self.forget_xwayland_serials();
-        self.xwayland.grave = Some(Grave {
-            source,
-            client: client.id(),
-        });
         self.after_xwayland_death(Some(number), why, streak, served);
+    }
+
+    /// Stop a server's process, and keep its loop source in a grave until
+    /// its client is forgotten (the source then goes with the display's
+    /// lock and sockets).
+    fn stop_xwayland(&mut self, server: Xwayland, cutoff: Option<&Cutoff>) {
+        if let Some(timer) = server.start_limit {
+            self.handle.remove(timer);
+        }
+        match cutoff {
+            Some(cutoff) if cutoff.has_process() => cutoff.kill(),
+            // No descriptor of its process: found and stopped by its lock.
+            _ => stop_private_xwayland(server.display),
+        }
+        self.xwayland.graves.push(Grave {
+            source: server.source,
+            client: server.client.id(),
+        });
     }
 
     /// What follows a death, by the policy: a wait before the next server,
@@ -606,45 +609,47 @@ impl ServerState {
 
     fn restart_xwayland(&mut self) {
         if let Life::Waiting { streak, .. } = self.xwayland.life {
-            self.close_xwayland_grave();
+            self.close_xwayland_graves();
             self.spawn_xwayland(streak);
         }
     }
 
-    /// Remove a buried server's source once its client is forgotten:
-    /// the display's lock and sockets go with it. Returns whether a grave
-    /// still waits.
-    fn close_xwayland_grave(&mut self) -> bool {
-        let Some(grave) = &self.xwayland.grave else {
-            return false;
-        };
-        if client_life(&self.dh, &grave.client) == ClientLife::Killed {
-            return true;
+    /// Remove the sources of ended servers whose clients are forgotten:
+    /// the displays' locks and sockets go with them. Returns whether a
+    /// grave still waits.
+    fn close_xwayland_graves(&mut self) -> bool {
+        let graves = std::mem::take(&mut self.xwayland.graves);
+        for grave in graves {
+            if client_life(&self.dh, &grave.client) == ClientLife::Killed {
+                self.xwayland.graves.push(grave);
+            } else {
+                self.handle.remove(grave.source);
+            }
         }
-        if let Some(grave) = self.xwayland.grave.take() {
-            self.handle.remove(grave.source);
-        }
-        false
+        !self.xwayland.graves.is_empty()
     }
 
     /// Stop XWayland as the server shuts down: it is not started again.
-    /// Returns the display it ran on, if one ran.
+    /// Its process is stopped, and its source goes once its client is
+    /// forgotten. Returns the display it ran on, if one ran.
     pub(in crate::server::state) fn end_xwayland(&mut self) -> Option<u32> {
         let display = self.xwayland.display();
         let ended = XwaylandDown::CannotStart("the server stopped".to_owned());
         match std::mem::replace(&mut self.xwayland.life, Life::Down(ended)) {
             Life::Running(running) => {
                 let Running {
-                    wm, closed, cutoff, ..
+                    wm,
+                    closed,
+                    cutoff,
+                    server,
+                    ..
                 } = *running;
                 self.xwayland.retire(wm, closed, &cutoff);
+                self.stop_xwayland(server, Some(&cutoff));
             }
+            Life::Starting(server) => self.stop_xwayland(server, None),
             Life::Waiting { timer, .. } => self.handle.remove(timer),
-            Life::Starting(Xwayland {
-                start_limit: Some(timer),
-                ..
-            }) => self.handle.remove(timer),
-            _ => {}
+            Life::Off | Life::Down(_) => {}
         }
         display
     }
@@ -656,11 +661,11 @@ impl Data {
     /// it forget a client killed in this turn).
     pub(in crate::server::state) fn settle_xwayland(&mut self) {
         self.state.bury_dead_xwayland();
-        if self.state.close_xwayland_grave() {
+        if self.state.close_xwayland_graves() {
             if let Err(e) = self.display.dispatch_clients(&mut self.state) {
                 tracing::debug!("floor server: dispatch: {e}");
             }
-            self.state.close_xwayland_grave();
+            self.state.close_xwayland_graves();
         }
     }
 }
