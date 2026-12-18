@@ -202,7 +202,7 @@ pub struct Data {
     pub state: FloorState,
     pub display: Display<FloorState>,
 }
-// impl Debug, XWaylandShellHandler, XwmHandler
+// impl Debug, ClientData, XWaylandShellHandler, XwmHandler
 
 /// Fatal error of a backend.
 #[derive(Debug)]
@@ -267,6 +267,9 @@ pub fn raise_limit();
 
 /// The soft limit the process started with, when [`raise_limit`] raised it.
 pub fn original_limit() -> Option<u64>;
+
+/// The soft limit of the descriptors the process may have open now.
+pub fn current_limit() -> Option<u64>;
 
 /// A command for `program` (its arguments are added to it as to [`Command::new`]'s) that runs with the process's original limit.
 pub fn program_command(program: impl AsRef<OsStr>) -> io::Result<Command>;

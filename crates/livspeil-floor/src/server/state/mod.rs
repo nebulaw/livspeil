@@ -19,6 +19,7 @@ mod output_tests;
 mod pictures;
 #[cfg(test)]
 mod pointer_tests;
+mod pool_files;
 mod popups;
 #[cfg(test)]
 mod removal_tests;
@@ -30,6 +31,8 @@ use content::*;
 use frames::*;
 use gpu::*;
 use pictures::{Lendings, StoredPicture};
+use pool_files::PoolFiles;
+pub(crate) use pool_files::{PoolFile, PoolsFull};
 use popups::*;
 
 use std::cell::RefCell;
@@ -811,6 +814,8 @@ pub(crate) struct ServerState {
     shm: Budget,
     /// Imported DMA-BUF objects, estimated conservatively.
     gpu_budget: Budget,
+    /// The `wl_shm` pool files each client holds (A75).
+    shm_pools: PoolFiles,
     /// The shared-memory pictures Live has.
     lendings: Lendings,
     dmabuf: DmabufState,

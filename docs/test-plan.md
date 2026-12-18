@@ -472,6 +472,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N174 | The same fault while a window adds a child surface; after 0.15 s without commits the window is asked for again and that resend is refused too; then its root commits every frame, and memory comes back (A76) | The child shows though a frame of the window always waits. With the ask only on a frame-less picture: it never shows |
 | N175 | Every descriptor of the process in use (its soft limit lowered to 128), an app connects; 0.8 s later descriptors are freed (A75, `tests/descriptors.rs`) | The server goes on and spends under 0.2 s of CPU meanwhile; the app gets in and its round trip is answered. Before A75: the session ended (`Too many open files`) |
 | N176 | A process whose soft limit is 200 raises it, then starts `cat /proc/self/limits` directly and through `sh -c`; it raises it again (A75, `tests/descriptors.rs`) | Its soft limit is the hard one, and both programs read 200; the second raise changes nothing |
+| N177 | With a soft limit of 256 (a cap of 64), one client makes 64 `wl_shm` pools, then a 65th; another client then makes a pool and a buffer (A75, `tests/descriptors.rs`) | The 64 are kept (the server holds their files); the 65th is `wl_shm.invalid_fd` and its client is cut off; the other's round trip is answered and the files of the first are given back |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

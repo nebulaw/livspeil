@@ -82,6 +82,7 @@ impl ServerState {
             scratch: Vec::new(),
             shm: Budget::new(MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT),
             gpu_budget: Budget::new(MAX_DMABUF_BYTES, MAX_DMABUF_BYTES_PER_CLIENT),
+            shm_pools: PoolFiles::new(crate::open_files::current_limit()),
             lendings: Lendings::default(),
             dmabuf: DmabufState::new(),
             dmabuf_global: None,
@@ -186,6 +187,15 @@ impl ServerState {
             send_surface_state(surface, states, scale.ceil() as i32, Transform::Normal);
             with_fractional_scale(states, |fs| fs.set_preferred_scale(scale));
         });
+    }
+
+    /// One more `wl_shm` pool file for `client`, unless it holds its cap.
+    pub(crate) fn take_pool_file(&mut self, client: &Client) -> Result<PoolFile, PoolsFull> {
+        let xwayland = self
+            .xwayland
+            .as_ref()
+            .is_some_and(|x| x.client_id() == client.id());
+        self.shm_pools.take(client.id(), xwayland)
     }
 
     pub(super) fn add_client(&mut self, stream: UnixStream) {

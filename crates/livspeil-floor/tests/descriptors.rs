@@ -9,7 +9,10 @@
 
 use std::{
     fs::File,
-    os::unix::{fs::FileExt, net::UnixStream},
+    os::{
+        fd::AsFd,
+        unix::{fs::FileExt, net::UnixStream},
+    },
     path::PathBuf,
     process::Command,
     sync::mpsc::{self, Receiver},
@@ -19,10 +22,21 @@ use std::{
 
 use livspeil_floor::{
     open_files,
-    server::{FromFloor, Server, ServerOptions},
+    server::{FromFloor, Server, ServerOptions, ToFloor},
 };
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-use wayland_client::Connection;
+use wayland_client::{
+    Connection, Dispatch, DispatchError, EventQueue, QueueHandle,
+    backend::WaylandError,
+    delegate_noop,
+    globals::{GlobalListContents, registry_queue_init},
+    protocol::{
+        wl_buffer::WlBuffer,
+        wl_registry::{self, WlRegistry},
+        wl_shm::{self, WlShm},
+        wl_shm_pool::WlShmPool,
+    },
+};
 
 /// Set in the child process that runs one case alone.
 const ALONE: &str = "LIVSPEIL_DESCRIPTORS_ALONE";
@@ -231,4 +245,120 @@ fn n176_alone() {
     // Once is enough: a second call changes nothing.
     open_files::raise_limit();
     assert_eq!(open_files::original_limit(), Some(200));
+}
+
+/// A client that only uses `wl_shm`.
+struct ShmUser;
+
+impl Dispatch<WlRegistry, GlobalListContents> for ShmUser {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+delegate_noop!(ShmUser: ignore WlShm);
+delegate_noop!(ShmUser: ignore WlShmPool);
+delegate_noop!(ShmUser: ignore WlBuffer);
+
+/// A client of `server` with its `wl_shm`.
+fn shm_client(server: &Server) -> (EventQueue<ShmUser>, WlShm) {
+    let (ours, theirs) = UnixStream::pair().expect("socket pair");
+    server.send(ToFloor::AddClient(ours));
+    let conn = Connection::from_socket(theirs).expect("connection");
+    let (globals, queue) = registry_queue_init::<ShmUser>(&conn).expect("globals");
+    let shm = globals
+        .bind::<WlShm, _, _>(&queue.handle(), 1..=1, ())
+        .expect("wl_shm");
+    (queue, shm)
+}
+
+/// The descriptors this process has open.
+fn open_descriptors() -> usize {
+    std::fs::read_dir("/proc/self/fd")
+        .expect("/proc/self/fd")
+        .count()
+}
+
+/// N177: a client that makes more pools than it may hold gets a protocol
+/// error and gives them all back; another client goes on.
+#[test]
+fn n177_a_client_with_too_many_pools_is_cut_off_and_others_go_on() {
+    run_alone("n177_alone");
+}
+
+#[test]
+#[ignore = "run by n177_… in a process of its own"]
+fn n177_alone() {
+    if !alone() {
+        return;
+    }
+    // A quarter of 256: each client may hold 64 pool files.
+    set_soft_limit(256);
+    let (server, _rx) = Server::start(
+        ServerOptions {
+            output: (1280, 800),
+            scale: 1.0,
+            listen: false,
+            xwayland: false,
+            presentation: false,
+            layer_shell: false,
+            text_input: false,
+            unrefreshed_answer: Duration::from_secs(600),
+        },
+        || {},
+    )
+    .expect("server");
+    let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").expect("runtime dir"));
+    let file = File::create(runtime.join("pool")).expect("pool file");
+    file.set_len(4096).expect("pool size");
+
+    let (mut hostile, hostile_shm) = shm_client(&server);
+    let (mut other, other_shm) = shm_client(&server);
+    let before = open_descriptors();
+    let pools: Vec<WlShmPool> = (0..64)
+        .map(|_| hostile_shm.create_pool(file.as_fd(), 4096, &hostile.handle(), ()))
+        .collect();
+    hostile
+        .roundtrip(&mut ShmUser)
+        .expect("64 pools are allowed");
+    assert!(
+        open_descriptors() >= before + 64,
+        "the server holds the pools"
+    );
+
+    let _one_too_many = hostile_shm.create_pool(file.as_fd(), 4096, &hostile.handle(), ());
+    let refused = hostile.roundtrip(&mut ShmUser);
+    let Err(DispatchError::Backend(WaylandError::Protocol(error))) = refused else {
+        panic!("the 65th pool was not refused: {refused:?}");
+    };
+    assert_eq!(error.object_interface, "wl_shm");
+    assert_eq!(error.code, wl_shm::Error::InvalidFd as u32);
+    drop(pools);
+
+    // The other client goes on: a pool, a buffer and a round trip.
+    let pool = other_shm.create_pool(file.as_fd(), 4096, &other.handle(), ());
+    let _buffer = pool.create_buffer(0, 16, 16, 64, wl_shm::Format::Argb8888, &other.handle(), ());
+    other
+        .roundtrip(&mut ShmUser)
+        .expect("the other client goes on");
+    // The cut-off client's files are given back.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while open_descriptors() > before + 8 && std::time::Instant::now() < deadline {
+        other
+            .roundtrip(&mut ShmUser)
+            .expect("the other client goes on");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        open_descriptors() <= before + 8,
+        "the pools were kept: {} open, {before} before",
+        open_descriptors()
+    );
+    drop(server);
 }

@@ -73,6 +73,12 @@ pub fn original_limit() -> Option<u64> {
     ORIGINAL.get().copied()
 }
 
+/// The soft limit of the descriptors the process may have open now.
+#[must_use]
+pub fn current_limit() -> Option<u64> {
+    getrlimit(Resource::Nofile).current
+}
+
 /// A command for `program` (its arguments are added to it as to
 /// [`Command::new`]'s) that runs with the process's original limit.
 ///
