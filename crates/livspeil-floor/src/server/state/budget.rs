@@ -7,54 +7,73 @@
 //! it is the only way to give them back: what is charged lives exactly as
 //! long as the value that carries the charge, whatever becomes of the window,
 //! surface or client it was made for.
+//!
+//! What a window makes the Floor keep is charged to its [`Payer`]: the
+//! Wayland client it is of.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use super::ClientKey;
 
-/// Bytes clients may make the Floor keep: together, and each.
+/// Who is charged for what a window makes the Floor keep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) enum Payer {
+    /// A Wayland client.
+    Client(ClientKey),
+}
+
+impl Payer {
+    /// The Wayland client whose connection holds what is charged.
+    pub(super) fn client(self) -> ClientKey {
+        match self {
+            Payer::Client(client) => client,
+        }
+    }
+}
+
+/// Bytes clients may make the Floor keep: together, and each payer.
 #[derive(Debug)]
 pub(super) struct Budget(Rc<Ledger>);
 
 #[derive(Debug)]
 struct Ledger {
     limit: usize,
-    limit_per_client: usize,
+    limit_per_payer: usize,
     charged: RefCell<Charged>,
 }
 
 #[derive(Debug, Default)]
 struct Charged {
     total: usize,
-    /// Only clients charged something.
-    by_client: HashMap<ClientKey, usize>,
+    /// Only payers charged something.
+    by_payer: HashMap<Payer, usize>,
 }
 
 impl Budget {
-    pub(super) fn new(limit: usize, limit_per_client: usize) -> Self {
+    pub(super) fn new(limit: usize, limit_per_payer: usize) -> Self {
         Self(Rc::new(Ledger {
             limit,
-            limit_per_client,
+            limit_per_payer,
             charged: RefCell::default(),
         }))
     }
 
-    /// Charge `client` for `bytes`, or nothing when they do not fit.
-    pub(super) fn charge(&self, client: ClientKey, bytes: usize) -> Option<Charge> {
+    /// Charge `payer` for `bytes`, or nothing when they do not fit.
+    pub(super) fn charge(&self, payer: Payer, bytes: usize) -> Option<Charge> {
         let mut charged = self.0.charged.borrow_mut();
-        let before = charged.by_client.get(&client).copied().unwrap_or(0);
+        let before = charged.by_payer.get(&payer).copied().unwrap_or(0);
         let total = charged.total.checked_add(bytes)?;
-        let of_client = before.checked_add(bytes)?;
-        if total > self.0.limit || of_client > self.0.limit_per_client {
+        let of_payer = before.checked_add(bytes)?;
+        if total > self.0.limit || of_payer > self.0.limit_per_payer {
             return None;
         }
         charged.total = total;
         if bytes != 0 {
-            charged.by_client.insert(client, of_client);
+            charged.by_payer.insert(payer, of_payer);
         }
         Some(Charge {
             ledger: self.0.clone(),
-            client,
+            payer,
             bytes,
         })
     }
@@ -64,27 +83,27 @@ impl Budget {
         self.0.charged.borrow().total
     }
 
-    /// What each client is charged, in the order they connected.
-    pub(super) fn by_client(&self) -> Vec<(ClientKey, usize)> {
+    /// What each payer is charged, in the order their clients connected.
+    pub(super) fn by_payer(&self) -> Vec<(Payer, usize)> {
         let charged = self.0.charged.borrow();
-        let mut clients: Vec<_> = charged.by_client.iter().map(|(&c, &b)| (c, b)).collect();
-        clients.sort_unstable_by_key(|(client, _)| client.0);
-        clients
+        let mut payers: Vec<_> = charged.by_payer.iter().map(|(&p, &b)| (p, b)).collect();
+        payers.sort_unstable_by_key(|&(payer, _)| payer);
+        payers
     }
 }
 
-/// Bytes charged to a client until this is dropped.
+/// Bytes charged to a payer until this is dropped.
 #[derive(Debug)]
 pub(super) struct Charge {
     ledger: Rc<Ledger>,
-    client: ClientKey,
+    payer: Payer,
     bytes: usize,
 }
 
 impl Charge {
-    /// The client charged.
-    pub(super) fn client(&self) -> ClientKey {
-        self.client
+    /// Who is charged.
+    pub(super) fn payer(&self) -> Payer {
+        self.payer
     }
 }
 
@@ -92,23 +111,23 @@ impl Drop for Charge {
     fn drop(&mut self) {
         let mut charged = self.ledger.charged.borrow_mut();
         charged.total = charged.total.saturating_sub(self.bytes);
-        let Some(of_client) = charged.by_client.get_mut(&self.client) else {
+        let Some(of_payer) = charged.by_payer.get_mut(&self.payer) else {
             return;
         };
-        *of_client = of_client.saturating_sub(self.bytes);
-        if *of_client == 0 {
-            charged.by_client.remove(&self.client);
+        *of_payer = of_payer.saturating_sub(self.bytes);
+        if *of_payer == 0 {
+            charged.by_payer.remove(&self.payer);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Budget, ClientKey};
+    use super::{Budget, ClientKey, Payer};
 
-    const FIRST: ClientKey = ClientKey(1);
-    const SECOND: ClientKey = ClientKey(2);
-    const THIRD: ClientKey = ClientKey(3);
+    const FIRST: Payer = Payer::Client(ClientKey(1));
+    const SECOND: Payer = Payer::Client(ClientKey(2));
+    const THIRD: Payer = Payer::Client(ClientKey(3));
 
     #[test]
     fn storage_is_bounded_fairly_and_reusable() {
@@ -124,7 +143,7 @@ mod tests {
         drop(first);
         let _third = budget.charge(THIRD, 1).expect("room again");
         assert_eq!(budget.total(), 51);
-        assert_eq!(budget.by_client(), [(SECOND, 50), (THIRD, 1)]);
+        assert_eq!(budget.by_payer(), [(SECOND, 50), (THIRD, 1)]);
     }
 
     #[test]
@@ -134,6 +153,6 @@ mod tests {
         assert!(budget.charge(FIRST, usize::MAX).is_none());
         assert!(budget.charge(SECOND, usize::MAX).is_none());
         assert_eq!(budget.total(), 1);
-        assert_eq!(budget.by_client(), [(FIRST, 1)]);
+        assert_eq!(budget.by_payer(), [(FIRST, 1)]);
     }
 }

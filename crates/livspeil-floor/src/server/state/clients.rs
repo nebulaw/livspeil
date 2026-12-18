@@ -264,7 +264,7 @@ impl ServerState {
         let ids: Vec<u64> = self
             .gpu
             .iter()
-            .filter_map(|(&id, gpu)| (gpu.charge.client() == client).then_some(id))
+            .filter_map(|(&id, gpu)| (gpu.charge.payer().client() == client).then_some(id))
             .collect();
         for id in ids {
             self.forget_gpu(id);
@@ -290,6 +290,11 @@ impl ServerState {
                 }
             }
         }
+    }
+
+    /// Who pays for what window `index` makes the Floor keep.
+    pub(super) fn payer(&self, index: usize) -> Payer {
+        Payer::Client(self.windows[index].client)
     }
 
     pub(super) fn client_key(&self, surface: &WlSurface) -> Option<ClientKey> {

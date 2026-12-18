@@ -366,8 +366,8 @@ impl ServerState {
                 if self.admitted_dmabuf(&buffer).is_some() =>
             {
                 let window = self.windows[index].id;
-                let client = self.windows[index].client;
-                let Some((number, commit)) = self.next_commit(&buffer, client) else {
+                let payer = self.payer(index);
+                let Some((number, commit)) = self.next_commit(&buffer, payer) else {
                     signal(release);
                     buffer.release();
                     return;

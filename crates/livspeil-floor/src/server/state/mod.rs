@@ -28,7 +28,7 @@ mod x11;
 #[cfg(test)]
 mod xwayland_tests;
 
-use budget::{Budget, Charge};
+use budget::{Budget, Charge, Payer};
 use content::*;
 use frames::*;
 use gpu::*;

@@ -19,13 +19,13 @@ pub(super) struct StoredPicture {
 }
 
 impl StoredPicture {
-    /// A black `width` by `height` picture charged to `client`, or nothing
+    /// A black `width` by `height` picture charged to `payer`, or nothing
     /// when its budget or the memory does not allow it.
-    fn allocate(budget: &Budget, client: ClientKey, width: u32, height: u32) -> Option<Self> {
+    fn allocate(budget: &Budget, payer: Payer, width: u32, height: u32) -> Option<Self> {
         let bytes = (width as usize)
             .checked_mul(height as usize)?
             .checked_mul(4)?;
-        let charge = budget.charge(client, bytes)?;
+        let charge = budget.charge(payer, bytes)?;
         let picture = Picture::try_new(width, height).ok()?;
         Some(Self { picture, charge })
     }
@@ -109,7 +109,7 @@ impl ServerState {
     /// its client; nothing comes of a buffer that is not shared memory.
     pub(super) fn read_picture(
         &mut self,
-        client: ClientKey,
+        payer: Payer,
         kept: Option<StoredPicture>,
         view: View,
         buffer: &WlBuffer,
@@ -119,9 +119,9 @@ impl ServerState {
         let (mut stored, area) = match kept {
             Some(stored) => (stored, view.crop.damage(damage)),
             None => {
-                let Some(stored) = StoredPicture::allocate(&self.shm, client, width, height) else {
+                let Some(stored) = StoredPicture::allocate(&self.shm, payer, width, height) else {
                     tracing::warn!(
-                        ?client,
+                        ?payer,
                         width,
                         height,
                         "floor: shared-memory picture budget exhausted"
@@ -202,7 +202,7 @@ mod tests {
 
     use super::*;
 
-    const CLIENT: ClientKey = ClientKey(1);
+    const CLIENT: Payer = Payer::Client(ClientKey(1));
     const WINDOW: WindowId = WindowId(1);
 
     fn stored(budget: &Budget, side: u32) -> StoredPicture {

@@ -120,9 +120,9 @@ impl ServerState {
         let Some(view) = view_of(&surface, buffer) else {
             return;
         };
-        let client = self.windows[index].client;
+        let payer = self.payer(index);
         let kept = self.windows[index].content.take_kept(view);
-        let Some(stored) = self.read_picture(client, kept, view, buffer, damage) else {
+        let Some(stored) = self.read_picture(payer, kept, view, buffer, damage) else {
             return;
         };
         let w = &mut self.windows[index];
@@ -172,8 +172,8 @@ impl ServerState {
                 if self.admitted_dmabuf(&buffer).is_some() =>
             {
                 self.set_popup_mapped(surface, true);
-                let client = self.windows[index].client;
-                let Some((_id, commit)) = self.next_commit(&buffer, client) else {
+                let payer = self.payer(index);
+                let Some((_id, commit)) = self.next_commit(&buffer, payer) else {
                     signal(release);
                     buffer.release();
                     return;
@@ -266,13 +266,13 @@ impl ServerState {
         let Some(view) = view_of(surface, buffer) else {
             return;
         };
-        let client = self.windows[index].client;
+        let payer = self.payer(index);
         let Some(content) = self.windows[index].child_content.get_mut(&part) else {
             tracing::error!(?part, "floor: child SHM ledger disappeared before read");
             return;
         };
         let kept = content.take_kept(view);
-        let Some(stored) = self.read_picture(client, kept, view, buffer, damage) else {
+        let Some(stored) = self.read_picture(payer, kept, view, buffer, damage) else {
             return;
         };
         let Some(content) = self.windows[index].child_content.get_mut(&part) else {

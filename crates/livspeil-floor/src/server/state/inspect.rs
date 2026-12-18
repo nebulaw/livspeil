@@ -95,24 +95,25 @@ impl Inspect for ServerState {
 impl ServerState {
     /// Memory clients hold, by client, and the buffers in flight to Live.
     fn inspect_memory(&self, out: &mut Inspector<'_>) {
-        let by_client = |out: &mut Inspector<'_>, budget: &Budget| {
-            for (client, bytes) in budget.by_client() {
+        let by_payer = |out: &mut Inspector<'_>, budget: &Budget| {
+            for (payer, bytes) in budget.by_payer() {
+                let client = payer.client().0;
                 out.row_about(
-                    &format!("client {}", client.0),
+                    &format!("client {client}"),
                     mib(bytes),
-                    Subject::Client(client.0),
+                    Subject::Client(client),
                 );
             }
         };
         out.section("shared memory held", mib(self.shm.total()), None, |out| {
-            by_client(out, &self.shm);
+            by_payer(out, &self.shm);
         });
         out.section(
             "GPU memory held",
             mib(self.gpu_budget.total()),
             None,
             |out| {
-                by_client(out, &self.gpu_budget);
+                by_payer(out, &self.gpu_budget);
             },
         );
         out.section("in flight", "", None, |out| {

@@ -46,11 +46,7 @@ impl ServerState {
     /// A new commit of GPU `buffer`: its number (given the first time)
     /// and the commit's. A new buffer is admitted only when its conservative
     /// byte estimate fits both the global and per-client budgets.
-    pub(super) fn next_commit(
-        &mut self,
-        buffer: &WlBuffer,
-        client: ClientKey,
-    ) -> Option<(u64, u64)> {
+    pub(super) fn next_commit(&mut self, buffer: &WlBuffer, payer: Payer) -> Option<(u64, u64)> {
         self.admitted_dmabuf(buffer)?;
         if let Some(&id) = self.gpu_ids.get(&buffer.id()) {
             let gpu = self.gpu.get_mut(&id)?;
@@ -60,9 +56,9 @@ impl ServerState {
         }
 
         let bytes = Self::dmabuf_bytes(buffer)?;
-        let Some(charge) = self.gpu_budget.charge(client, bytes) else {
+        let Some(charge) = self.gpu_budget.charge(payer, bytes) else {
             tracing::warn!(
-                ?client,
+                ?payer,
                 bytes,
                 limit = MAX_DMABUF_BYTES_PER_CLIENT,
                 "floor: DMA-BUF storage budget exhausted"
