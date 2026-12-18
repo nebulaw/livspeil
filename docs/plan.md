@@ -338,8 +338,7 @@ the right place.
   desktop and back, a killed app.
 - F7.2 Suspend and resume restore everything.
 - F7.3 Live restarting keeps the session's apps (Later).
-- F7.4 Lock screen; starting from a login manager; log out and power off
-  (Later; today Live starts from a text console).
+- F7.4 Lock screen, login manager, log out and power off: now F14.6.
 - F7.5 The shell failing never takes the desktop down (D97): the
   compositor core keeps every app on screen with its default behaviour and
   restarts the shell, as macOS relaunches the Dock. Check: a test that
@@ -354,10 +353,10 @@ the right place.
 network, power and battery, Bluetooth, notifications, removable drives and
 printing, visible and controlled from the Shell.
 
-- F8.1 Notifications shown by the Shell.
+- F8.1 Notifications shown by the Shell: now F14.4.
 - F8.2 Audio, network, power and Bluetooth status and controls in the
-  Shell.
-- Today: none in Live; the owner uses existing tools (Later).
+  Shell: now F14.3.
+- Removable drives and printing stay here (Later).
 
 **F9 Settings.** Every setting is discoverable, documented and applied as
 it changes; a mistake is shown and the last good settings are kept.
@@ -365,7 +364,8 @@ it changes; a mistake is shown and the last good settings are kept.
 - F9.1 Every setting has a documented file, key, default and range;
   changes apply on save. Check: a reference page kept true by a test;
   seat: change `vrr`, the scale and the pointer speed while running.
-- F9.2 A Settings app (D27, D28; Later).
+- F9.2 A Settings app (D27, D28): now F14.5. How settings are stored and
+  changed: D113, F14.7.
 - Today: every file applies on save in every host, on the seat too
   (D100; A39, T80): before, the seat watched none of them. The reference
   is `docs/configuration.md`, kept true by `tests/configuration_page.rs`.
@@ -408,6 +408,36 @@ still the user's to change (D101: the Fixed, Default and Yours tiers).
   latency under load.
 - Today: new scope (2026-12-14); direction only, built with F10.2.
 
+**F14 The everyday desktop.** What a person meets first and uses every
+day, as on macOS and GNOME: the menubar, the dock, status and controls for
+the machine, notifications, Settings, accounts and logging in (owner,
+2026-12-18). Its parts run in the shell and services of D112; settings are
+D113. Each part opens with the experience on macOS, GNOME and KDE, then its
+design in `specs/desk.md`, reviewed by the owner once.
+
+- F14.1 The menubar: the app's menus (D20), the clock and date, and the
+  status items of F14.3.
+- F14.2 The dock: running and kept apps, opening, switching, and what a
+  window minimised to it looks like.
+- F14.3 Status and controls: network and Wi-Fi, Bluetooth, battery and
+  power, sound and its devices, brightness. Each comes from a system
+  service through an adapter in `livspeil-services` (D112), with a fake for
+  headless tests.
+- F14.4 Notifications: shown, grouped, kept in a list, and do not disturb.
+- F14.5 Settings, an app (D27): displays (scale, mode, refresh, variable
+  refresh), pointer and keyboard, appearance and motion, sound, network,
+  Bluetooth, power, users and accounts.
+- F14.6 Accounts and logging in: a login manager, the lock screen (it
+  stays locked when the shell fails), log out, restart and power off;
+  users added and removed, each with a password and a picture. A
+  hand-drawn signature is an optional personal touch of an account (shown,
+  for example, on the login screen); it never unlocks anything.
+- F14.7 Settings are changed with `livspeil settings` and by the Settings
+  app, through one typed store (D113); no file is edited by hand.
+- Today: none of it, apart from the launcher (L2) and settings as files
+  (D100, which D113 replaces). Starts after the stability work and S4 to
+  S6, so that its parts are built once, on the scene.
+
 ### Track L: Livspeil
 
 The vision's own part. Each area grows with the vision; its deliverables
@@ -419,7 +449,7 @@ are written when it starts, the same way as the Foundation's.
   (D66; board U01 to U15).
 - **L2 The desktop**: Live Mode's Desk and Shell (desk spec, desktop
   layers spec, D79 to D85, D95): floating and tiling, frames, workspaces,
-  the launcher, the menubar (D20), modes (A27). Open: the launcher's look
+  the launcher, modes (A27); the menubar and the dock are F14. Open: the launcher's look
   (behind Spotlight; to redo), its icons, localised names, desktop actions,
   and apps installed while Live runs; workspace wrap, and the
   desk spec's L5 and L6; a snapshot for closing windows.
@@ -467,6 +497,12 @@ retires Live's spring adapter. Waves 1 to 3 are merged (December 17).
 Stability of the compositor and the window manager comes before anything
 new (owner, 2026-12-18). The Debug mode's speed (A66) is on the shelf.
 
+The stability work ends when the audit's rows (A74 to A78), the rules
+without a test (R04, T01, R09) and A02 are closed; no trial period follows
+(owner, 2026-12-18). The desktop then comes before rooms and Charms: Charms
+and the world are shelved until the everyday desktop is ready (owner,
+2026-12-18).
+
 Now, in this order (2026-12-18):
 1. Done: the wheel (A47) and the X11 windows that never left the Floor
    (A46), seat-verified in Eden 0.1.3.
@@ -480,11 +516,17 @@ Now, in this order (2026-12-18):
 4. The rest of A58: Desk, windows and workspaces on the scene (S4, S5, S6),
    which also retire Live's spring adapter. `interrupt` (S3, D106) is built
    in the theme and the scene.
-5. Then the output thread (stage 3: F2.6, F5.1), transactions (stage 4:
-   F6.3) and the core and shell as processes (stage 5: F7.5), so that a
-   crash of the shell does not take the apps.
+5. The everyday desktop (F14): menubar, dock, status and controls,
+   notifications, Settings and the settings store, accounts and logging in,
+   built against the core and shell messages of D112 in one process.
+6. Then the output thread (stage 3: F2.6, F5.1), transactions (stage 4:
+   F6.3) and the core, shell and services as processes (stage 5: F7.5,
+   D112), so that a crash of the shell does not take the apps.
 
 After: app identity (F1.6, D102), then portals and appearance (F1.4).
+
+Where Charms and the world run is decided when they are taken up again
+(D112).
 
 Later: F13 with the installer and the ISO (F10.2, D101); F3 on AMD and
 Intel (with the iGPU laptop, open question 1), F4.2, F8, F11 and the Later
@@ -555,8 +597,8 @@ are integrated incrementally.
 | Part              | Holds                                                                                                                     | Must never                                          |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 | **Core** process  | Floor, seat, Desk (policy, focus, workspaces, layout, shortcuts), the retained scene, animation, presenter, window frames | run user-authored content, wait for the shell       |
-| **Shell** process | desktop, launcher, menus, Debug view; later the world and Charms                                                          | be needed for a window to be shown, moved or closed |
-| **Services**      | portals; later notifications and others                                                                                   | hold window state                                   |
+| **Shell** process | menubar, dock, launcher, notifications, control centre, menus, Debug view (D112)                                          | be needed for a window to be shown, moved or closed |
+| **Services**      | `livspeil-services`: one adapter per system service (D112); portals                                                       | hold window state, or block the core or the shell   |
 
 In the core, the protocol, output and frame-drawing work are separate
 threads. The output thread does per refresh only: apply ready changes,
