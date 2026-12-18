@@ -1249,31 +1249,7 @@ impl Output {
                     self.stop_screen(StopReason::new(StopClass::Drm, format!("activate: {e}")));
                     return;
                 }
-                if let Err(e) = self.surface.reset_state() {
-                    // Switched away again before the reset: the next pause
-                    // is on its way. No `Resumed` is sent, so Live can see
-                    // `Paused` twice.
-                    if self.seat_loss_steps(&e, "surface reset").is_some() {
-                        return;
-                    }
-                    self.stop_screen(StopReason::new(
-                        StopClass::Drm,
-                        format!("surface reset: {e}"),
-                    ));
-                    return;
-                }
-                // Another session may have changed it.
-                self.apply_vrr();
-                // reset_state clears the kernel's remembered plane state.
-                // Keep our cursor logically hidden until Live supplies a
-                // fresh position; its next update is committed while active.
-                if let Some(cursor) = self.cursor.as_mut() {
-                    cursor.at = None;
-                }
-                if let Some(input) = &mut self.input {
-                    input.resume();
-                }
-                self.resumed();
+                self.come_back();
             }
         }
     }
@@ -1353,11 +1329,13 @@ impl Output {
             %error,
             "{what}: the seat may be going; waiting for its pause"
         );
-        Some(self.recovery.access_denied(
+        let freed = self.recovery.access_denied(
             &format!("{what}: {error}"),
             self.screen.as_mut().map(|s| &mut s.flips),
             Instant::now(),
-        ))
+        );
+        self.seat_suspected();
+        Some(freed)
     }
 
     /// Return all output-owned frames during an ordinary shutdown. This is
@@ -1415,6 +1393,22 @@ impl Output {
 }
 
 impl ScreenDriver for Output {
+    fn reset(&mut self) -> Result<(), Refusal> {
+        self.surface.reset_state().map_err(|e| refusal(&e))?;
+        // Another session may have changed it.
+        self.apply_vrr();
+        // reset_state clears the kernel's remembered plane state. Keep our
+        // cursor logically hidden until Live supplies a fresh position; its
+        // next update is committed while active.
+        if let Some(cursor) = self.cursor.as_mut() {
+            cursor.at = None;
+        }
+        if let Some(input) = &mut self.input {
+            input.resume();
+        }
+        Ok(())
+    }
+
     fn parts(&mut self) -> Option<(u64, &mut Flips, &mut Recovery)> {
         self.screen
             .as_mut()

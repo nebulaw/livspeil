@@ -6,7 +6,8 @@
 //! carries it out, on the seat's screen and on the virtual one alike.
 //!
 //! - Access denied: the seat is being taken away. Every frame goes back and
-//!   the seat's pause is awaited ([`SeatLoss`]).
+//!   the seat's pause is awaited ([`SeatLoss`]); without it, frames go out
+//!   once more, the first setting the mode, before the session ends.
 //! - An app's buffer refused: only that buffer is, and Live draws it. It says
 //!   nothing about the screen and is never counted against it.
 //! - A frame of the screen's own refused: it goes back, Live draws again, and
@@ -28,7 +29,7 @@ use super::driver::Refusal;
 use super::flight::{FLIGHT_LIMIT, Flight};
 use super::refusals::{After, Refusals, TRIES};
 use super::seat_epoch::SeatEpoch;
-use super::seat_loss::{ErrorClass, SeatLoss};
+use super::seat_loss::{ErrorClass, Grace, SeatLoss};
 use super::{Flips, Step};
 
 /// What a refused commit leads to.
@@ -53,6 +54,12 @@ pub(super) enum Due {
     Nothing,
     /// The pause after a refusal is over.
     TryAgain,
+    /// Access was denied and the seat stayed active: frames go out again,
+    /// the next one setting the mode, once ([`SeatLoss`]). When the denial
+    /// came on the seat's return, the return is done again first.
+    TrySeat {
+        on_return: bool,
+    },
     /// The commit in flight had no vblank in time ([`Recovery::lost`]).
     FlipLost,
     /// The cursor plane may be used again.
@@ -184,10 +191,23 @@ impl Recovery {
         flips: Option<&mut Flips>,
         now: Instant,
     ) -> Vec<Step> {
-        self.seat_loss.suspect(now, why);
+        self.seat_loss.suspect(now, why, false);
         self.refusals.clear();
         self.flight.ended();
         flips.map(Flips::pause).unwrap_or_default()
+    }
+
+    /// The driver denied access to the reset on the seat's return: as
+    /// [`Self::access_denied`], and the grace's try returns again.
+    pub(super) fn access_denied_on_return(
+        &mut self,
+        why: &str,
+        flips: Option<&mut Flips>,
+        now: Instant,
+    ) -> Vec<Step> {
+        let freed = self.access_denied(why, flips, now);
+        self.seat_loss.suspect(now, why, true);
+        freed
     }
 
     /// The seat went (`active` false) or came back: what was suspected or
@@ -220,8 +240,12 @@ impl Recovery {
 
     /// What `now` brings.
     pub(super) fn due(&mut self, now: Instant, seat_active: bool) -> Due {
-        if let Some(why) = self.seat_loss.check(now, seat_active) {
-            return Due::GiveUp(format!("access denied and the seat stayed active: {why}"));
+        match self.seat_loss.check(now, seat_active) {
+            Grace::Wait => {}
+            Grace::Try { on_return } => return Due::TrySeat { on_return },
+            Grace::GiveUp(why) => {
+                return Due::GiveUp(format!("access denied and the seat stayed active: {why}"));
+            }
         }
         if self.refusals.pause_over(now) {
             return Due::TryAgain;

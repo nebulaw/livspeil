@@ -815,10 +815,19 @@ state commit, a DRM event or the reset on the way back pauses the frame
 ledger at once (every frame back to Live once, the next flip sets the mode)
 and starts a grace of one second (`SEAT_LOSS_GRACE`) for the seat's pause.
 Nothing is tried during the grace, so only the seat's pause clears the
-suspicion, and its return lets frames go out again; a seat still active when the grace ends fails closed as `drm`, with what was denied
-first. A suspicion still pending when the seat reads inactive is stale and is
+suspicion, and its return lets frames go out again. A seat still active when
+the grace ends gets one try (A74): frames go out again and the first sets the
+mode, for a driver that denied a commit for a moment and took the master back.
+Live is told `Paused` at the denial, as for a console switch, so it draws
+nothing during the grace, and `Resumed` at the try, so it draws a whole frame
+even on an idle desktop.
+A commit taken ends the suspicion; access denied to the try, or nothing taken
+within a second more, fails closed as `drm`, with what was denied first. A suspicion still pending when the seat reads inactive is stale and is
 dropped at the next check, so it cannot keep the loop awake. A `reset_state`
-failure on the way back sends no `Resumed`, so Live can see `Paused` twice.
+failure on the way back sends no `Resumed`, so Live can see `Paused` twice;
+if that pause never comes, the try does the return again (the reset, then
+`Resumed` with the new epoch, so Live presents again), and a second denial
+ends the session.
 
 Every other refusal is the picture's, not the seat's (A73,
 `session/recovery.rs`). A client's buffer refused is `Refused` and only that

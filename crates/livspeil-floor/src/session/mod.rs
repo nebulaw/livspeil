@@ -180,8 +180,9 @@ pub enum FromSession {
         /// The client buffer.
         id: u64,
     },
-    /// The session paused (a VT switch away): every buffer is Live's and
-    /// nothing is shown until [`FromSession::Resumed`].
+    /// The session paused (a VT switch away, or access denied while the seat
+    /// may be going): every buffer is Live's and nothing is shown until
+    /// [`FromSession::Resumed`].
     Paused,
     /// The session is active again: present a frame (it sets the mode).
     Resumed {

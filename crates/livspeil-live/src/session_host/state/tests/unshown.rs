@@ -50,13 +50,13 @@ fn a_frame_released_unshown_is_drawn_again_after_one_refresh() {
 }
 
 #[test]
-fn an_output_that_frees_every_frame_costs_one_draw_a_refresh() {
+fn access_denied_pauses_the_drawing_until_the_try() {
     let mut seat = Seat::new();
-    // Access denied, and no pause ever comes: every frame goes back at once.
+    // Access denied, and no pause ever comes: the Floor pauses Live until
+    // the try, so the frames it gives back are not drawn again meanwhile.
     seat.floor.fault(Fault::DenyAccess { commits: 1 });
-    let (refresh, steps) = (Duration::from_micros(16_667), 5_000);
     let mut drawn = 0;
-    for step in 0..steps {
+    for step in 0..5_000 {
         let now = Duration::from_millis(step);
         seat.now = step;
         if seat.app.needs_frame() || step == 0 {
@@ -70,11 +70,14 @@ fn an_output_that_frees_every_frame_costs_one_draw_a_refresh() {
         seat.floor_reads();
         seat.host_reads();
     }
-    let refreshes = u128::from(steps) * 1000 / refresh.as_micros();
-    assert!(drawn > 10, "it keeps trying: {drawn}");
+    assert_eq!(drawn, 1, "nothing is drawn while the seat may be going");
+    seat.floor.pass(Duration::from_secs(1));
+    seat.host_reads();
+    let now = seat.tick();
+    let decision = decide_compose(&mut seat.state, now);
     assert!(
-        drawn <= refreshes + 1,
-        "{drawn} draws in {refreshes} refreshes"
+        decision.route().is_some(),
+        "the try resumes it: {decision:?}"
     );
 }
 
@@ -117,10 +120,8 @@ fn an_unshown_frame_is_not_drawn_again_when_a_newer_one_is_on_its_way() {
 
 #[test]
 fn an_apps_buffer_that_did_not_reach_the_screen_is_composed_until_a_frame_shows() {
-    for fault in [
-        refuse(CommitKind::Client, 1),
-        Fault::DenyAccess { commits: 1 },
-    ] {
+    // Access denied pauses Live instead (`access_denied_pauses_the_drawing_until_the_try`).
+    for fault in [refuse(CommitKind::Client, 1)] {
         let mut seat = Seat::new();
         seat.host_submits(Some(9));
         at_rest(&mut seat);

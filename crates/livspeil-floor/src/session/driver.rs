@@ -66,6 +66,10 @@ fn message_of(step: &Step, screen: u64, vblank: VblankAt) -> Option<FromSession>
 
 /// A screen that can be committed to.
 pub(super) trait ScreenDriver {
+    /// Reset what the driver holds when the seat comes back, before frames
+    /// go out again.
+    fn reset(&mut self) -> Result<(), Refusal>;
+
     /// The current screen: its number and the ledger of its frames, with
     /// what to do when the driver refuses.
     fn parts(&mut self) -> Option<(u64, &mut Flips, &mut Recovery)>;
@@ -115,6 +119,17 @@ pub(super) trait ScreenDriver {
                 self.steps(steps.unwrap_or_default(), VblankAt::default());
             }
             Due::FlipLost => self.flip_lost(),
+            Due::TrySeat { on_return } => {
+                tracing::warn!(
+                    on_return,
+                    "access was denied and the seat stayed active: frames go out once more, the first setting the mode"
+                );
+                if on_return {
+                    self.come_back();
+                } else {
+                    self.resumed();
+                }
+            }
             Due::CursorRestored => self.cursor_restored(),
             Due::GiveUp(why) => self.give_up(why),
         }
@@ -171,6 +186,42 @@ pub(super) trait ScreenDriver {
             tracing::warn!(why, "the cursor plane is put aside; Live draws the pointer");
             self.tell(FromSession::CursorDisabled);
         }
+    }
+
+    /// The seat came back: what the driver holds is reset, then frames go
+    /// out again. A reset with access denied means the seat went again before
+    /// its pause was heard of: its pause is awaited, and Live, told nothing,
+    /// stays paused; if the pause never comes, the grace's try comes back
+    /// here.
+    fn come_back(&mut self) {
+        match self.reset() {
+            Ok(()) => self.resumed(),
+            Err(refusal) if refusal.class == ErrorClass::Permission => {
+                tracing::warn!(
+                    why = refusal.why,
+                    "the reset on the seat's return was denied; waiting for its pause"
+                );
+                let now = self.now();
+                let freed = match self.parts() {
+                    Some((_, flips, recovery)) => {
+                        recovery.access_denied_on_return(&refusal.why, Some(flips), now)
+                    }
+                    None => self
+                        .recovery()
+                        .access_denied_on_return(&refusal.why, None, now),
+                };
+                self.steps(freed, VblankAt::default());
+            }
+            Err(refusal) => self.give_up(format!("surface reset: {}", refusal.why)),
+        }
+    }
+
+    /// Access was denied: the seat may be going. Live pauses as for a console
+    /// switch, so it draws nothing while the seat's pause or the grace's try
+    /// is awaited; the try says `Resumed` ([`Self::resumed`]).
+    fn seat_suspected(&mut self) {
+        tracing::warn!("the seat may be going; Live pauses until its pause or the try");
+        self.tell(FromSession::Paused);
     }
 
     /// The seat came back and commits work again: Live may present.
@@ -300,7 +351,7 @@ pub(super) trait ScreenDriver {
     fn react(&mut self, reaction: Reaction, queue: &mut VecDeque<Step>) -> bool {
         match reaction {
             Reaction::SeatLost(freed) => {
-                tracing::warn!("the seat may be going; waiting for its pause");
+                self.seat_suspected();
                 queue.retain(|s| !s.is_commit());
                 queue.extend(freed);
                 true

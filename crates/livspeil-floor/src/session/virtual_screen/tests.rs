@@ -264,7 +264,10 @@ fn access_denied_before_the_pause_is_the_pause_and_not_a_failure() {
     rig.screen.vblank();
     assert_eq!(rig.said(), ["shown 0"]);
     // Twice: the second switch comes right after the first one's return.
-    for freed in [&["free 0", "free 1"][..], &["free 1"][..]] {
+    for freed in [
+        &["paused", "free 0", "free 1"][..],
+        &["paused", "free 1"][..],
+    ] {
         rig.screen.fault(Fault::DenyAccess { commits: 1 });
         rig.present(1);
         assert_eq!(rig.said(), freed, "every frame goes back");
@@ -280,7 +283,7 @@ fn access_denied_before_the_pause_is_the_pause_and_not_a_failure() {
 }
 
 #[test]
-fn access_denied_on_a_seat_that_stays_ends_once_with_what_was_denied() {
+fn access_denied_on_a_seat_that_stays_ends_once_after_one_try() {
     let mut rig = Rig::new();
     rig.screen.fault(Fault::DenyAccess { commits: u32::MAX });
     rig.present(0);
@@ -288,12 +291,98 @@ fn access_denied_on_a_seat_that_stays_ends_once_with_what_was_denied() {
         rig.screen.pass(SECOND);
         rig.present(0);
     }
+    assert_eq!(rig.screen.tries(), 2, "the first and the try");
     let said = rig.said();
     let stops: Vec<_> = said.iter().filter(|s| s.starts_with("stopped")).collect();
     assert_eq!(
         stops,
         ["stopped: access denied and the seat stayed active: scripted: permission denied"]
     );
+}
+
+#[test]
+fn a_reset_denied_on_the_seats_return_is_done_again_at_the_try() {
+    let mut rig = Rig::new();
+    rig.present(0);
+    rig.screen.vblank();
+    rig.screen.fault(Fault::Pause);
+    rig.screen.fault(Fault::DenyResets { resets: 1 });
+    rig.screen.fault(Fault::Resume);
+    assert_eq!(
+        rig.said(),
+        ["shown 0", "free 0", "paused"],
+        "Live stays paused"
+    );
+    rig.screen.pass(SECOND);
+    assert_eq!(rig.said(), ["resumed"], "the return is done again");
+    rig.present(1);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["shown 1"]);
+    rig.screen.pass(SECOND * 60);
+    assert!(!rig.screen.stopped(), "{:?}", rig.said());
+}
+
+#[test]
+fn a_reset_denied_again_at_the_try_ends_the_session_once() {
+    let mut rig = Rig::new();
+    rig.screen.fault(Fault::Pause);
+    rig.screen.fault(Fault::DenyResets { resets: 2 });
+    rig.screen.fault(Fault::Resume);
+    for _ in 0..5 {
+        rig.screen.pass(SECOND);
+    }
+    let said = rig.said();
+    let stops: Vec<_> = said.iter().filter(|s| s.starts_with("stopped")).collect();
+    assert_eq!(
+        stops,
+        ["stopped: access denied and the seat stayed active: scripted: reset denied"]
+    );
+}
+
+#[test]
+fn access_denied_for_a_moment_on_a_seat_that_stays_is_tried_again_with_the_mode() {
+    let mut rig = Rig::new();
+    rig.present(0);
+    rig.screen.vblank();
+    rig.screen.fault(Fault::DenyAccess { commits: 1 });
+    rig.present(1);
+    assert_eq!(rig.said(), ["shown 0", "paused", "free 0", "free 1"]);
+    rig.present(1);
+    assert_eq!(rig.said(), ["free 1"], "nothing goes out during the grace");
+    rig.screen.pass(SECOND);
+    assert_eq!(
+        rig.said(),
+        ["resumed"],
+        "the try tells Live, which draws whole"
+    );
+    assert!(sets_the_mode(&rig.screen), "the next frame sets the mode");
+    rig.present(1);
+    assert_eq!(rig.screen.tries(), 3, "it is tried");
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["shown 1"]);
+    rig.screen.pass(SECOND * 60);
+    assert!(!rig.screen.stopped(), "{:?}", rig.said());
+}
+
+#[test]
+fn a_denied_pointer_commit_on_an_idle_desktop_gets_a_frame_at_the_try() {
+    let mut rig = with_a_pointer();
+    rig.screen.fault(Fault::DenyAccess { commits: 1 });
+    rig.point(2);
+    assert_eq!(
+        rig.said(),
+        ["paused", "free 0"],
+        "Live draws nothing while the seat may be going"
+    );
+    rig.screen.pass(SECOND);
+    assert_eq!(rig.said(), ["resumed"], "Live redraws whole at the try");
+    let tries = rig.screen.tries();
+    rig.present(1);
+    assert_eq!(rig.screen.tries(), tries + 1);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["shown 1"]);
+    rig.screen.pass(SECOND * 60);
+    assert!(!rig.screen.stopped(), "{:?}", rig.said());
 }
 
 #[test]

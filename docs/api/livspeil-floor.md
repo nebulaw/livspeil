@@ -2148,6 +2148,11 @@ pub enum Fault {
     Pause,
     /// The seat comes back.
     Resume,
+    /// The driver denies access to the next `resets` resets on the seat's return, as when the seat went again before its pause was heard of.
+    DenyResets {
+        /// How many resets.
+        resets: u32,
+    },
     /// The vblanks of the next `commits` commits the driver takes never come.
     LoseVblanks {
         /// How many commits.
@@ -2229,7 +2234,7 @@ pub enum FromSession {
         /// The client buffer.
         id: u64,
     },
-    /// The session paused (a VT switch away): every buffer is Live's and nothing is shown until [`FromSession::Resumed`].
+    /// The session paused (a VT switch away, or access denied while the seat may be going): every buffer is Live's and nothing is shown until [`FromSession::Resumed`].
     Paused,
     /// The session is active again: present a frame (it sets the mode).
     Resumed {

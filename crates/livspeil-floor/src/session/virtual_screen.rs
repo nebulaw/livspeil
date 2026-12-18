@@ -42,6 +42,12 @@ pub enum Fault {
     Pause,
     /// The seat comes back.
     Resume,
+    /// The driver denies access to the next `resets` resets on the seat's
+    /// return, as when the seat went again before its pause was heard of.
+    DenyResets {
+        /// How many resets.
+        resets: u32,
+    },
     /// The vblanks of the next `commits` commits the driver takes never
     /// come.
     LoseVblanks {
@@ -105,6 +111,8 @@ pub struct VirtualScreen {
     refusing: Vec<Refusing>,
     /// Commits still to be taken whose vblank never comes.
     losing: u32,
+    /// Resets on the seat's return still to be denied.
+    denying_resets: u32,
     /// A commit was accepted and its vblank has not come.
     in_flight: bool,
     /// The pointer with the commit in flight, and on the screen now.
@@ -146,6 +154,7 @@ impl VirtualScreen {
             cursor: cursor.then(Cursor::default),
             refusing: Vec::new(),
             losing: 0,
+            denying_resets: 0,
             in_flight: false,
             pointer_next: PointerSeen::default(),
             pointer: PointerSeen::default(),
@@ -245,6 +254,7 @@ impl VirtualScreen {
             Fault::Pause => self.pause(),
             Fault::Resume => self.resume(),
             Fault::LoseVblanks { commits } => self.losing = commits,
+            Fault::DenyResets { resets } => self.denying_resets = resets,
         }
     }
 
@@ -271,7 +281,7 @@ impl VirtualScreen {
         if !self.recovery.seat_changed(true) {
             return;
         }
-        self.resumed();
+        self.come_back();
     }
 
     /// Take in one of Live's messages about frames, the cursor or variable
@@ -382,6 +392,17 @@ impl VirtualScreen {
 }
 
 impl ScreenDriver for VirtualScreen {
+    fn reset(&mut self) -> Result<(), Refusal> {
+        if self.denying_resets == 0 {
+            return Ok(());
+        }
+        self.denying_resets -= 1;
+        Err(Refusal {
+            class: ErrorClass::Permission,
+            why: "scripted: reset denied".into(),
+        })
+    }
+
     fn parts(&mut self) -> Option<(u64, &mut Flips, &mut Recovery)> {
         self.screen
             .as_mut()

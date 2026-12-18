@@ -9,10 +9,12 @@
 //! `EPERM` while the seat still reads as active. That error means "the
 //! seat may be going away", not "the screen is broken". [`SeatLoss`] is
 //! the one place that rule lives: a denied commit marks the suspicion, the
-//! seat's pause clears it, and only a seat that is still active when the
-//! grace ends is a real failure. No commit is tried during the grace, since
-//! the frame ledger is paused until the seat returns; only a screen lent
-//! meanwhile could make one, and its success clears the suspicion too.
+//! seat's pause clears it, and a seat still active when the grace ends gets
+//! one try that sets the mode (A74): the driver may have denied a commit for
+//! a moment and taken the master back. No commit is tried during the grace,
+//! since the frame ledger is paused; only a screen lent meanwhile could make
+//! one, and its success clears the suspicion too. Only access denied to the
+//! try, or no commit taken within a grace of its own, is a real failure.
 //!
 //! Smithay folds the errno of a refused modeset away (`TestFailed`), so one
 //! refused because the seat went reads as an ordinary refusal: it is tried
@@ -60,43 +62,89 @@ fn classify_io(error: &std::io::Error) -> ErrorClass {
     }
 }
 
+/// What the end of a grace brings ([`SeatLoss::check`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Grace {
+    /// Nothing yet.
+    Wait,
+    /// The grace ended with the seat still active: let frames go out again,
+    /// the next one setting the mode, once; after the seat's return is done
+    /// again when the denial came on it (`on_return`).
+    Try { on_return: bool },
+    /// The try was denied too, or nothing was taken in its time: a real
+    /// failure, with what was denied first.
+    GiveUp(String),
+}
+
 /// The suspicion that the seat is being taken away.
 #[derive(Debug, Default)]
 pub(super) struct SeatLoss {
-    /// Since when, and what was denied.
-    since: Option<(Instant, String)>,
+    suspicion: Option<Suspicion>,
+}
+
+#[derive(Debug)]
+struct Suspicion {
+    /// What was denied first.
+    why: String,
+    /// When the grace, or the try's time, ends.
+    ends: Instant,
+    /// The one try was made.
+    tried: bool,
+    /// Access was denied to the reset on the seat's return.
+    on_return: bool,
 }
 
 impl SeatLoss {
     /// Access was denied at `now`, in the driver's words `why`. The first one
     /// starts the grace; later ones do not extend it (a failing seat cannot
-    /// keep the session alive by failing repeatedly).
-    pub(super) fn suspect(&mut self, now: Instant, why: &str) {
-        self.since.get_or_insert_with(|| (now, why.to_owned()));
-    }
-
-    /// The seat paused or came back, or the driver took a commit of a screen
-    /// lent since: the suspicion is over.
-    pub(super) fn clear(&mut self) {
-        self.since = None;
-    }
-
-    /// When the grace ends; `None` when nothing is suspected.
-    pub(super) fn ends_at(&self) -> Option<Instant> {
-        self.since.as_ref().map(|(at, _)| *at + SEAT_LOSS_GRACE)
-    }
-
-    /// What was denied, once the grace ended with the seat still active: a
-    /// real failure. A seat that already reads as inactive means its pause was
-    /// handled (libseat clears `is_active` in the same callback), so the
-    /// suspicion is stale and is dropped: it must not keep the loop awake.
-    pub(super) fn check(&mut self, now: Instant, seat_active: bool) -> Option<String> {
-        if !seat_active {
-            self.since = None;
+    /// keep the session alive by failing repeatedly). One after the try ends
+    /// the try at once. `on_return`: it was the reset on the seat's return.
+    pub(super) fn suspect(&mut self, now: Instant, why: &str, on_return: bool) {
+        match &mut self.suspicion {
+            None => {
+                self.suspicion = Some(Suspicion {
+                    why: why.to_owned(),
+                    ends: now + SEAT_LOSS_GRACE,
+                    tried: false,
+                    on_return,
+                });
+            }
+            Some(suspicion) if suspicion.tried => suspicion.ends = suspicion.ends.min(now),
+            Some(suspicion) => suspicion.on_return |= on_return,
         }
-        self.since
-            .take_if(|(at, _)| now.saturating_duration_since(*at) >= SEAT_LOSS_GRACE)
-            .map(|(_, why)| why)
+    }
+
+    /// The seat paused or came back, or the driver took a commit: the
+    /// suspicion is over.
+    pub(super) fn clear(&mut self) {
+        self.suspicion = None;
+    }
+
+    /// When the grace or the try ends; `None` when nothing is suspected.
+    pub(super) fn ends_at(&self) -> Option<Instant> {
+        self.suspicion.as_ref().map(|s| s.ends)
+    }
+
+    /// What `now` brings. A seat that already reads as inactive means its
+    /// pause was handled (libseat clears `is_active` in the same callback), so
+    /// the suspicion is stale and is dropped: it must not keep the loop awake.
+    pub(super) fn check(&mut self, now: Instant, seat_active: bool) -> Grace {
+        if !seat_active {
+            self.suspicion = None;
+        }
+        let Some(suspicion) = self.suspicion.as_mut().filter(|s| s.ends <= now) else {
+            return Grace::Wait;
+        };
+        if suspicion.tried {
+            let why = std::mem::take(&mut suspicion.why);
+            self.suspicion = None;
+            return Grace::GiveUp(why);
+        }
+        suspicion.tried = true;
+        suspicion.ends = now + SEAT_LOSS_GRACE;
+        Grace::Try {
+            on_return: suspicion.on_return,
+        }
     }
 }
 
@@ -143,26 +191,77 @@ mod tests {
     fn a_pause_inside_the_grace_is_not_a_failure() {
         let now = t0();
         let mut loss = SeatLoss::default();
-        loss.suspect(now, "flip");
-        assert_eq!(loss.check(now, true), None);
+        loss.suspect(now, "flip", false);
+        assert_eq!(loss.check(now, true), Grace::Wait);
         loss.clear();
-        assert_eq!(loss.check(now + SEAT_LOSS_GRACE * 5, true), None);
+        assert_eq!(loss.check(now + SEAT_LOSS_GRACE * 5, true), Grace::Wait);
     }
 
     #[test]
-    fn an_active_seat_after_the_grace_fails_closed_on_the_first_denial() {
+    fn an_active_seat_after_the_grace_gets_one_try_then_fails_on_the_first_denial() {
         let now = t0();
         let mut loss = SeatLoss::default();
-        loss.suspect(now, "first");
-        loss.suspect(now + SEAT_LOSS_GRACE / 2, "second");
+        loss.suspect(now, "first", false);
+        loss.suspect(now + SEAT_LOSS_GRACE / 2, "second", false);
         assert_eq!(
             loss.check(now + SEAT_LOSS_GRACE - Duration::from_nanos(1), true),
-            None,
+            Grace::Wait,
             "a repeat does not extend the grace"
         );
-        let failed = loss.check(now + SEAT_LOSS_GRACE, true);
-        assert_eq!(failed.as_deref(), Some("first"));
+        let end = now + SEAT_LOSS_GRACE;
+        assert_eq!(loss.check(end, true), Grace::Try { on_return: false });
+        assert_eq!(loss.check(end, true), Grace::Wait, "one try");
+        loss.suspect(end + SEAT_LOSS_GRACE / 4, "the try", false);
+        assert_eq!(
+            loss.check(end + SEAT_LOSS_GRACE / 4, true),
+            Grace::GiveUp("first".into()),
+            "a denied try ends it at once"
+        );
         assert_eq!(loss.ends_at(), None, "spent once");
+    }
+
+    #[test]
+    fn a_try_that_nothing_answers_ends_after_a_grace_of_its_own() {
+        let now = t0();
+        let mut loss = SeatLoss::default();
+        loss.suspect(now, "flip", false);
+        assert_eq!(
+            loss.check(now + SEAT_LOSS_GRACE, true),
+            Grace::Try { on_return: false }
+        );
+        let end = now + SEAT_LOSS_GRACE * 2;
+        assert_eq!(loss.ends_at(), Some(end));
+        assert_eq!(loss.check(end, true), Grace::GiveUp("flip".into()));
+    }
+
+    #[test]
+    fn a_try_the_driver_takes_ends_the_suspicion() {
+        let now = t0();
+        let mut loss = SeatLoss::default();
+        loss.suspect(now, "flip", false);
+        assert_eq!(
+            loss.check(now + SEAT_LOSS_GRACE, true),
+            Grace::Try { on_return: false }
+        );
+        loss.clear();
+        assert_eq!(loss.check(now + SEAT_LOSS_GRACE * 9, true), Grace::Wait);
+        loss.suspect(now + SEAT_LOSS_GRACE * 9, "again", false);
+        assert_eq!(
+            loss.check(now + SEAT_LOSS_GRACE * 10, true),
+            Grace::Try { on_return: false },
+            "a new denial gets a try of its own"
+        );
+    }
+
+    #[test]
+    fn a_denial_on_the_seats_return_says_so_at_the_try() {
+        let now = t0();
+        let mut loss = SeatLoss::default();
+        loss.suspect(now, "reset", true);
+        assert_eq!(
+            loss.check(now + SEAT_LOSS_GRACE, true),
+            Grace::Try { on_return: true }
+        );
     }
 
     #[test]
@@ -171,8 +270,8 @@ mod tests {
         // before it clears anything, so the check must.
         let now = t0();
         let mut loss = SeatLoss::default();
-        loss.suspect(now, "event");
-        assert_eq!(loss.check(now + SEAT_LOSS_GRACE * 3, false), None);
+        loss.suspect(now, "event", false);
+        assert_eq!(loss.check(now + SEAT_LOSS_GRACE * 3, false), Grace::Wait);
         assert_eq!(loss.ends_at(), None, "the loop may sleep again");
     }
 }
