@@ -737,7 +737,13 @@ One piece of work each, on `main` when the checks pass.
   ids) is marked `new_app` in `FromFloor::Opened`, and Live tells the desk
   it is a launch (A34). Not yet: the clipboard between X11 and Wayland
   apps, X11 apps at scales above 1, an X11 window's initial maximized
-  state, legacy fullscreen without EWMH.
+  state, legacy fullscreen without EWMH. When the clipboard bridge is
+  built (`allow_selection_access` answering yes): Smithay's selection
+  transfers add loop sources of their own that ask for their window
+  manager by id, and an ended server's manager is kept only until its
+  event source's last event (A78, specs/floor.md); a transfer still
+  waiting after that would panic in `xwm_state`. The bridge must end its
+  transfers when the server ends, or keep the manager until they end.
 
 - **T3: the seat's screen (D94).** Built (2026-12-05), tested headless,
   not run on a real seat yet.

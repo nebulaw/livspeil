@@ -171,6 +171,8 @@ ones, find a display without a socket-activation path. Each quick death
 `first_restart` (500 ms) up to `max_restart` (5 s); `give_up_after` (6)
 quick deaths in a row give up for the session, logged as an error and
 told to Live (`XwaylandDown::GaveUp`). Wayland clients are not affected.
+Nothing yet tells the person: the notice that X11 apps are gone for the
+session comes with notifications (F14.4).
 A restart that cannot start a server (no memory or descriptors just
 after a crash) is one more quick death; only the session's first start
 gives X11 up when it cannot start (`XwaylandDown::CannotStart`).
