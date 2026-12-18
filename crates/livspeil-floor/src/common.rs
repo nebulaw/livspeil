@@ -23,6 +23,7 @@ use smithay::{
 
 use crate::{
     listener::Listener,
+    open_files::shell_command,
     state::{ClientState, FloorState},
 };
 
@@ -182,14 +183,6 @@ impl Children {
     }
 }
 
-/// Build a shell command without allowing a command beginning with `-` to be
-/// parsed as another shell option. The argument after `-c` supplies `$0`.
-fn shell_command(cmd: &str) -> Command {
-    let mut command = Command::new("sh");
-    command.args(["-c", "--", cmd]);
-    command
-}
-
 fn bounded_command(command: &str) -> String {
     if command.len() <= MAX_COMMAND_LOG_BYTES {
         return command.to_owned();
@@ -218,10 +211,7 @@ mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    use super::{
-        Children, MAX_COMMAND_LOG_BYTES, bounded_command, configure_client_environment,
-        shell_command,
-    };
+    use super::{Children, MAX_COMMAND_LOG_BYTES, bounded_command, configure_client_environment};
 
     fn value(command: &Command, name: &str) -> Option<OsString> {
         command
@@ -277,19 +267,5 @@ mod tests {
         assert!(bounded.len() <= MAX_COMMAND_LOG_BYTES);
         assert!(bounded.ends_with('…'));
         assert!(bounded.is_char_boundary(bounded.len()));
-    }
-
-    #[test]
-    fn shell_command_keeps_a_leading_dash_in_the_script() {
-        let command = shell_command("--not-a-shell-option");
-        let args: Vec<_> = command.get_args().collect();
-        assert_eq!(
-            args,
-            [
-                OsStr::new("-c"),
-                OsStr::new("--"),
-                OsStr::new("--not-a-shell-option")
-            ]
-        );
     }
 }

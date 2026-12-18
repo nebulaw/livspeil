@@ -17,7 +17,10 @@ use std::{
     time::Duration,
 };
 
-use livspeil_floor::server::{FromFloor, Server, ServerOptions};
+use livspeil_floor::{
+    open_files,
+    server::{FromFloor, Server, ServerOptions},
+};
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use wayland_client::Connection;
 
@@ -176,4 +179,56 @@ fn n175_alone() {
         "the waiting app was not let in: {answer:?}"
     );
     drop(server);
+}
+
+/// The soft "Max open files" in a `/proc/<pid>/limits` text.
+fn soft_limit_in(limits: &str) -> Option<u64> {
+    limits
+        .lines()
+        .find(|line| line.starts_with("Max open files"))?
+        .split_whitespace()
+        .nth(3)?
+        .parse()
+        .ok()
+}
+
+/// N176: the session raises its soft limit to the hard one; a program it
+/// starts, directly or through a shell, gets the one it was given.
+#[test]
+fn n176_the_session_raises_its_limit_and_its_programs_get_the_old_one() {
+    run_alone("n176_alone");
+}
+
+#[test]
+#[ignore = "run by n176_… in a process of its own"]
+fn n176_alone() {
+    if !alone() {
+        return;
+    }
+    let hard = getrlimit(Resource::Nofile).maximum.expect("a hard limit");
+    assert!(hard > 200, "the hard limit {hard} leaves nothing to raise");
+    set_soft_limit(200);
+
+    open_files::raise_limit();
+    assert_eq!(getrlimit(Resource::Nofile).current, Some(hard));
+    assert_eq!(open_files::original_limit(), Some(200));
+
+    let direct = open_files::program_command("cat")
+        .expect("cat")
+        .arg("/proc/self/limits")
+        .output()
+        .expect("run cat");
+    let shell = open_files::shell_command("cat /proc/self/limits")
+        .output()
+        .expect("run sh");
+    for out in [direct, shell] {
+        assert!(out.status.success());
+        assert_eq!(
+            soft_limit_in(&String::from_utf8_lossy(&out.stdout)),
+            Some(200)
+        );
+    }
+    // Once is enough: a second call changes nothing.
+    open_files::raise_limit();
+    assert_eq!(open_files::original_limit(), Some(200));
 }

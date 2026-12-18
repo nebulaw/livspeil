@@ -42,6 +42,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use livspeil_desk::{ClientId, Launch, Refused, Reply, Request, Size, SurfaceId, limits};
 use livspeil_floor::{
     common::configure_client_environment,
+    open_files::{program_command, shell_command},
     server::{
         ClientKey, Constraint, Edges, FloorSender, FromFloor, LayerSurfaceKind, Mods, RelativeMove,
         Server, ServerError, ServerOptions, ToFloor, WindowId,
@@ -146,7 +147,9 @@ impl Children {
     /// `WAYLAND_DISPLAY` is set to it, and the parent's display
     /// (`WAYLAND_SOCKET`, the outer `DISPLAY` for X11) is removed so the
     /// program cannot open on the desktop Live runs in. Standard desktop
-    /// identity variables describe the client environment as Wayland.
+    /// identity variables describe the client environment as Wayland. It
+    /// runs with the open-files limit the session started with
+    /// ([`livspeil_floor::open_files`]).
     ///
     /// # Errors
     /// When the shell cannot be started.
@@ -170,8 +173,8 @@ impl Children {
         Ok(())
     }
 
-    /// Start the program `argv[0]` with the arguments after it, not through
-    /// a shell, as a client of the socket `socket`, as [`Children::spawn`]
+    /// Start the program `argv[0]` with the arguments after it, never read
+    /// by a shell, as a client of the socket `socket`, as [`Children::spawn`]
     /// does; its input is empty. Programs that have ended are let go
     /// first.
     ///
@@ -194,7 +197,7 @@ impl Children {
                 "no program to start",
             ));
         };
-        let mut command = std::process::Command::new(program);
+        let mut command = program_command(program)?;
         command.args(args).stdin(std::process::Stdio::null());
         configure_client_environment(&mut command, socket, display);
         let child = command.spawn()?;
@@ -203,14 +206,6 @@ impl Children {
         running.0.push(child);
         Ok(())
     }
-}
-
-/// Build a shell command without allowing a command beginning with `-` to be
-/// parsed as another shell option. The argument after `-c` supplies `$0`.
-fn shell_command(cmd: &str) -> std::process::Command {
-    let mut command = std::process::Command::new("sh");
-    command.args(["-c", "--", cmd]);
-    command
 }
 
 impl Drop for Running {
@@ -1318,7 +1313,7 @@ mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    use super::{Children, MouseMove, Nested, PointerState, shell_command};
+    use super::{Children, MouseMove, Nested, PointerState};
     use crate::Live;
     use livspeil_floor::common::configure_client_environment;
     use livspeil_floor::server::{FloorSender, RelativeMove, ServerOptions, ToFloor, WindowId};
@@ -1489,20 +1484,6 @@ mod tests {
 
         configure_client_environment(&mut command, "wayland-42", Some(7));
         assert_eq!(env(&command, "DISPLAY").as_deref(), Some(":7"));
-    }
-
-    #[test]
-    fn shell_command_keeps_a_leading_dash_in_the_script() {
-        let command = shell_command("--not-a-shell-option");
-        let args: Vec<_> = command.get_args().collect();
-        assert_eq!(
-            args,
-            [
-                OsStr::new("-c"),
-                OsStr::new("--"),
-                OsStr::new("--not-a-shell-option")
-            ]
-        );
     }
 
     #[test]

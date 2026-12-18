@@ -105,6 +105,7 @@ fn main() {
             std::process::exit(2);
         }
     };
+    livspeil_floor::open_files::raise_limit();
     if let Err(err) = livspeil_floor::nested::run(opts) {
         tracing::error!(error = %err, "floor-nested: session failed");
         std::process::exit(1);

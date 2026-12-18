@@ -114,6 +114,10 @@ fn main() -> ExitCode {
         }
     };
     let session_log = log(args.session);
+    // The session holds descriptors for every app it serves (A75); the
+    // programs it starts get the old limit back.
+    #[cfg(target_os = "linux")]
+    livspeil_floor::open_files::raise_limit();
     if args.nested && !cfg!(target_os = "linux") {
         tracing::error!("--nested needs Linux (it serves Wayland clients)");
         return ExitCode::from(2);
@@ -286,9 +290,16 @@ fn restart_hook() -> releases::Restart {
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
-            let err = std::process::Command::new(&live)
-                .args(std::env::args_os().skip(1))
-                .exec();
+            // The new Live raises the open-files limit again; it starts
+            // from the one this process was given.
+            #[cfg(target_os = "linux")]
+            let command = livspeil_floor::open_files::program_command(&live);
+            #[cfg(not(target_os = "linux"))]
+            let command = Ok::<_, std::io::Error>(std::process::Command::new(&live));
+            let err = match command {
+                Ok(mut command) => command.args(std::env::args_os().skip(1)).exec(),
+                Err(e) => e,
+            };
             tracing::error!(path = %live.display(), error = %err, "cannot restart into release");
         }
         #[cfg(not(unix))]

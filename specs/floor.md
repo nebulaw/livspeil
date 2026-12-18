@@ -315,6 +315,25 @@ the session.
   it, the trick does nothing for `ENFILE` or memory, and it turns away an
   app that a moment later could have come in. calloop's timers need no
   descriptor, so one can be armed when none are left.
+- **The limit is raised; the programs started get the old one.** Live
+  and the spike binaries raise the soft `RLIMIT_NOFILE` to the hard one
+  when they start (`open_files::raise_limit`; usually 1024 to 524288).
+  Every program the session starts gets the soft limit the session was
+  given, because some break with a large one (`select` stops at 1023,
+  some close every descriptor up to the limit). Setting it between `fork`
+  and `exec` needs `pre_exec`, which is `unsafe`, so the one way to build
+  a child's command (`open_files::program_command`, `shell_command`) runs
+  `sh -c 'ulimit -S -n N; exec -- "$0" "$@"'` with the program as `$0`: one
+  process, so stopping the child stops the program, and the arguments are
+  never read as script. A program that is not found or not executable is
+  an error before it starts, as with `Command::spawn`. It costs one `exec`
+  of `sh` per launch, and nothing when the limit was not raised. Users:
+  Live's `Children` (the launcher's programs), the spike's `Children`,
+  and Live's restart into a new release (which raises again from the old
+  limit). Xwayland keeps the raised limit: Smithay starts it with no hook,
+  and an X server, built on `epoll`, takes it without harm; X11 apps are
+  started by Live with the old one. Short helpers that start nothing
+  (`systemctl`, `dbus-update-activation-environment`) are not wrapped.
 
 ## Part 2: Surface trees
 

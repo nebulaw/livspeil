@@ -259,6 +259,22 @@ impl Listener {
 }
 ```
 
+## `open_files`
+
+```rust
+/// Raise the soft open-files limit to the hard one, once, at the start of a process that serves clients; remember the old one for its children.
+pub fn raise_limit();
+
+/// The soft limit the process started with, when [`raise_limit`] raised it.
+pub fn original_limit() -> Option<u64>;
+
+/// A command for `program` (its arguments are added to it as to [`Command::new`]'s) that runs with the process's original limit.
+pub fn program_command(program: impl AsRef<OsStr>) -> io::Result<Command>;
+
+/// `sh -c -- script`, with the process's original limit.
+pub fn shell_command(script: &str) -> Command;
+```
+
 ## `state`
 
 ```rust

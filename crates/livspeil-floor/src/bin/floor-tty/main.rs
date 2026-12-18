@@ -130,6 +130,7 @@ fn main() {
         }
         return;
     }
+    livspeil_floor::open_files::raise_limit();
     if let Err(e) = run(o) {
         tracing::error!(error = %e, "floor-tty: session failed");
         std::process::exit(1);

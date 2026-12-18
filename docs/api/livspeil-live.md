@@ -917,7 +917,7 @@ impl Children {
         socket: &str,
         display: Option<u32>,
     ) -> std::io::Result<()>;
-    /// Start the program `argv[0]` with the arguments after it, not through a shell, as a client of the socket `socket`, as [`Children::spawn`] does; its input is empty.
+    /// Start the program `argv[0]` with the arguments after it, never read by a shell, as a client of the socket `socket`, as [`Children::spawn`] does; its input is empty.
     pub fn spawn_args(&mut self, argv: &[String], socket: &str) -> std::io::Result<()>;
     /// Start `argv` with an optional display owned by this nested compositor.
     pub fn spawn_args_with_display(

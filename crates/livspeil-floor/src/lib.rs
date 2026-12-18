@@ -90,6 +90,9 @@ pub mod common;
 pub mod listener;
 
 #[cfg(target_os = "linux")]
+pub mod open_files;
+
+#[cfg(target_os = "linux")]
 pub mod state;
 
 #[cfg(target_os = "linux")]
