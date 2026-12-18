@@ -17,6 +17,7 @@
 
 use std::ffi::OsString;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 const WAYLAND_DISPLAY: &str = "WAYLAND_DISPLAY";
 const DISPLAY: &str = "DISPLAY";
@@ -31,6 +32,25 @@ const ACTIVATION_KEYS: [&str; 5] = [
     CURRENT_DESKTOP,
     SESSION_DESKTOP,
 ];
+
+/// The longest a publication is waited for (before the next one, and at
+/// the end of the session); a stuck bus does not hold the session.
+const PUBLISH_WAIT: Duration = Duration::from_secs(2);
+
+/// Wait for `child` at most `limit`; past it, kill and reap it.
+fn wait_at_most(child: &mut Child, limit: Duration) -> std::io::Result<Option<ExitStatus>> {
+    let deadline = Instant::now() + limit;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if Instant::now() >= deadline {
+            child.kill()?;
+            return child.wait().map(Some);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 
 /// The activation environment owned by one physical Livspeil session.
 #[derive(Debug)]
@@ -133,15 +153,15 @@ impl SessionEnvironment {
         }
     }
 
-    /// Reap a finished publication (waiting for it if `wait`), and record
-    /// how it went.
+    /// Reap a finished publication (waiting for it, at most
+    /// [`PUBLISH_WAIT`], if `wait`), and record how it went.
     fn reap(&mut self, wait: bool) {
         let Some((child, operation)) = &mut self.publishing else {
             return;
         };
         let operation = *operation;
         let finished: std::io::Result<Option<ExitStatus>> = if wait {
-            child.wait().map(Some)
+            wait_at_most(child, PUBLISH_WAIT)
         } else {
             child.try_wait()
         };
@@ -216,7 +236,10 @@ fn names_display(environment: &str, socket: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{SessionEnvironment, names_display};
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    use super::{SessionEnvironment, names_display, wait_at_most};
 
     #[test]
     fn the_environment_names_a_session_only_by_its_own_display() {
@@ -231,6 +254,18 @@ mod tests {
             "wayland-17"
         ));
         assert!(!names_display("", "wayland-17"));
+    }
+
+    #[test]
+    fn a_publication_is_waited_for_no_longer_than_its_limit() {
+        let mut child = Command::new("sleep").arg("30").spawn().expect("sleep");
+        let started = Instant::now();
+        let status = wait_at_most(&mut child, Duration::from_millis(100)).expect("reaped");
+        assert!(status.is_some_and(|s| !s.success()), "killed");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let mut quick = Command::new("true").spawn().expect("true");
+        let status = wait_at_most(&mut quick, Duration::from_secs(2)).expect("reaped");
+        assert!(status.is_some_and(|s| s.success()));
     }
 
     #[test]

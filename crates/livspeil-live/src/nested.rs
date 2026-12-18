@@ -38,6 +38,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 use livspeil_desk::{ClientId, Launch, Refused, Reply, Request, Size, SurfaceId, limits};
 use livspeil_floor::{
@@ -76,11 +77,24 @@ pub type XDisplay = Rc<Cell<Option<u32>>>;
 #[derive(Clone, Debug)]
 pub(crate) struct LaunchGate(Rc<RefCell<LaunchGateState>>);
 
+/// How long a launch waits for XWayland's display before it starts
+/// without one. XWayland is ready in well under a second, and its first
+/// restart waits 0.5 s: three seconds covers both with room for a loaded
+/// machine. Past that X11 is struggling (the Floor's own limits run to a
+/// minute), and a person who launched something must see it start: a
+/// Wayland app loses nothing, an X11 one fails as it would with no X11.
+const LAUNCH_WAIT: Duration = Duration::from_secs(3);
+
 #[derive(Debug)]
 struct LaunchGateState {
     socket: String,
     children: Children,
     pending: Vec<Vec<String>>,
+    /// When the oldest pending launch was asked for.
+    waiting_since: Option<Instant>,
+    /// The wait ran out: until XWayland says again, launches start at once
+    /// without a display.
+    overdue: bool,
     resolved: bool,
     display: Option<u32>,
 }
@@ -91,6 +105,8 @@ impl LaunchGate {
             socket,
             children,
             pending: Vec::new(),
+            waiting_since: None,
+            overdue: false,
             resolved: false,
             display: None,
         })))
@@ -98,7 +114,8 @@ impl LaunchGate {
 
     fn launch(&self, argv: &[String]) -> std::io::Result<()> {
         let mut state = self.0.borrow_mut();
-        if !state.resolved {
+        if !state.resolved && !state.overdue {
+            state.waiting_since.get_or_insert_with(Instant::now);
             state.pending.push(argv.to_vec());
             return Ok(());
         }
@@ -115,14 +132,45 @@ impl LaunchGate {
     pub(crate) fn unresolve(&self) {
         let mut state = self.0.borrow_mut();
         state.resolved = false;
+        state.overdue = false;
         state.display = None;
     }
 
+    /// Start the launches that waited longer than [`LAUNCH_WAIT`], without
+    /// a display (logged once per wait). Called from the pump.
+    pub(crate) fn release_overdue(&self, now: Instant) {
+        let overdue = {
+            let state = self.0.borrow();
+            !state.resolved
+                && state
+                    .waiting_since
+                    .is_some_and(|since| now.saturating_duration_since(since) >= LAUNCH_WAIT)
+        };
+        if overdue {
+            tracing::warn!(
+                waited = ?LAUNCH_WAIT,
+                "XWayland is not ready; launching without DISPLAY"
+            );
+            self.start_pending(None);
+            self.0.borrow_mut().overdue = true;
+        }
+    }
+
     pub(crate) fn resolve(&self, display: Option<u32>) {
-        let (socket, children, pending) = {
+        {
             let mut state = self.0.borrow_mut();
             state.resolved = true;
+            state.overdue = false;
             state.display = display;
+        }
+        self.start_pending(display);
+    }
+
+    /// Start every pending launch with `display`.
+    fn start_pending(&self, display: Option<u32>) {
+        let (socket, children, pending) = {
+            let mut state = self.0.borrow_mut();
+            state.waiting_since = None;
             (
                 state.socket.clone(),
                 state.children.clone(),
@@ -451,6 +499,7 @@ impl Nested {
                 }
             }
         }
+        self.store.borrow().release_overdue_launches(Instant::now());
         let live = self.live.read(app);
         let output = live.desktop().output();
         // Clients draw at the desktop's scale: the emulated one in the
@@ -1337,7 +1386,7 @@ mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    use super::{Children, LaunchGate, MouseMove, Nested, PointerState};
+    use super::{Children, LAUNCH_WAIT, LaunchGate, MouseMove, Nested, PointerState};
     use crate::Live;
     use livspeil_floor::common::configure_client_environment;
     use livspeil_floor::server::{FloorSender, RelativeMove, ServerOptions, ToFloor, WindowId};
@@ -1530,6 +1579,27 @@ mod tests {
         gate.unresolve();
         gate.resolve(None);
         assert_eq!(gate.0.borrow().display, None);
+    }
+
+    /// A78: a launch waits for XWayland at most `LAUNCH_WAIT`, then starts
+    /// without a display, and so do launches after it until XWayland says
+    /// again.
+    #[test]
+    fn a_launch_waits_for_xwayland_no_longer_than_its_cap() {
+        let gate = LaunchGate::new("wayland-42".to_owned(), Children::default());
+        gate.launch(&["true".to_owned()]).expect("queued");
+        let asked = gate.0.borrow().waiting_since.expect("waiting");
+        gate.release_overdue(asked + LAUNCH_WAIT - Duration::from_millis(1));
+        assert_eq!(gate.0.borrow().pending.len(), 1, "still waits");
+        gate.release_overdue(asked + LAUNCH_WAIT);
+        assert!(gate.0.borrow().pending.is_empty(), "started without one");
+        gate.launch(&["true".to_owned()]).expect("started");
+        assert!(gate.0.borrow().pending.is_empty(), "no new wait");
+        // A restart: launches wait again.
+        gate.resolve(Some(3));
+        gate.unresolve();
+        gate.launch(&["true".to_owned()]).expect("queued");
+        assert_eq!(gate.0.borrow().pending.len(), 1);
     }
 
     #[test]

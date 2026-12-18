@@ -193,6 +193,13 @@ impl Store {
         }
     }
 
+    /// Start launches that waited too long for XWayland (see the gate).
+    pub(crate) fn release_overdue_launches(&self, now: std::time::Instant) {
+        if let Some(gate) = &self.ready_gate {
+            gate.release_overdue(now);
+        }
+    }
+
     /// XWayland is starting again: launches wait for its new display.
     pub(crate) fn xwayland_restarting(&mut self) {
         if let Some(gate) = &self.ready_gate {

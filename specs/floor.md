@@ -155,12 +155,19 @@ lock and sockets. Smithay's shell state, which pairs surface serials with
 surfaces and never forgets them, is made anew with each server, as a new
 server counts its serials from the start again. Live is told at once
 (`FromFloor::Xwayland(Err(XwaylandDown::Restarting { .. }))`): the
-launcher's launches wait for the new server, as at the session's start
-(bounded by the restart wait and the start limit, after which the Floor
-says again), and start with its number; the session's activation
-environment keeps the old `DISPLAY` until a new number replaces it, so
-it is published once per new display, by a `dbus-update-activation-environment`
-that runs beside the session host's pump and is reaped by a later pump.
+launcher's launches wait for the new server, as at the session's start,
+and start with its number; a launch waits at most `LAUNCH_WAIT` (3 s:
+XWayland is ready in well under a second and its first restart waits
+0.5 s), then it and those after it start without a `DISPLAY` (logged
+once) until XWayland says again. The session's activation environment
+keeps the old `DISPLAY` until a new number replaces it, so it is
+published once per new display, by a `dbus-update-activation-environment`
+that runs beside the session host's pump and is reaped by a later pump
+(waited for at most 2 s before the next one and at the session's end,
+then killed). This is a deliberate trade: a D-Bus-activated X11 app
+started in the gap gets the dead display if the new server takes
+another number (normally it takes the same); clearing it would cost two
+publications per restart and still fail such an app.
 The new number is the same one when the old server's files are gone
 (normally), else the next free one. When X11 is given up or cannot start,
 launches start without a `DISPLAY` and the activation environment
