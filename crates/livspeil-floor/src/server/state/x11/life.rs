@@ -472,8 +472,9 @@ impl ServerState {
         // answer, whose window manager failed, or that was not ready in
         // time still runs.
         match cutoff {
-            Some(cutoff) => cutoff.kill(),
-            None => stop_private_xwayland(number),
+            Some(cutoff) if cutoff.has_process() => cutoff.kill(),
+            // No descriptor of its process: found and stopped by its lock.
+            _ => stop_private_xwayland(number),
         }
         // Buffers its surfaces committed before they were associated.
         for (_, kept) in self.unpaired.drain() {

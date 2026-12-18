@@ -172,6 +172,11 @@ impl Cutoff {
         }
     }
 
+    /// Whether it can kill the process itself (a descriptor was opened).
+    pub(in crate::server::state) fn has_process(&self) -> bool {
+        self.process.is_some()
+    }
+
     /// Whether the server was cut off.
     pub(in crate::server::state) fn fired(&self) -> bool {
         self.fired.load(Ordering::Acquire)

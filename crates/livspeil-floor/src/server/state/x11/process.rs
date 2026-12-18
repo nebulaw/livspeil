@@ -5,9 +5,9 @@
 //! and stopping it.
 
 use std::os::fd::OwnedFd;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 
 use super::display::{display_owner_pid, owns_display};
@@ -36,19 +36,38 @@ fn is_xwayland(pid: Pid, number: u32) -> bool {
             .any(|arg| arg == expected_display.as_slice())
 }
 
-/// Locate the XWayland child Smithay started for `owner`.
+/// Locate the XWayland child Smithay started for `owner`: the newest, if
+/// an old one on the same display has not yet exited.
 pub(super) fn private_xwayland_pid(owner: Pid, number: u32) -> Option<Pid> {
     if is_xwayland(owner, number) {
         return Some(owner);
     }
     let owner_number = owner.as_raw_pid();
     let entries = std::fs::read_dir("/proc").ok()?;
-    entries.flatten().find_map(|entry| {
-        let pid = Pid::from_raw(entry.file_name().to_str()?.parse::<i32>().ok()?)?;
-        (process_parent(pid).is_some_and(|parent| parent.as_raw_pid() == owner_number)
-            && is_xwayland(pid, number))
-        .then_some(pid)
-    })
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let pid = Pid::from_raw(entry.file_name().to_str()?.parse::<i32>().ok()?)?;
+            (process_parent(pid).is_some_and(|parent| parent.as_raw_pid() == owner_number)
+                && is_xwayland(pid, number))
+            .then(|| (started_at(pid), pid))
+        })
+        .max_by_key(|(started, _)| *started)
+        .map(|(_, pid)| pid)
+}
+
+/// When a process started, in clock ticks since boot (field 22 of its
+/// `stat`); 0 if unreadable.
+fn started_at(pid: Pid) -> u64 {
+    std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_pid()))
+        .ok()
+        .and_then(|stat| {
+            // The command (field 2) may hold spaces; fields after it are
+            // counted from its closing parenthesis.
+            let after = &stat[stat.rfind(')')? + 1..];
+            after.split_whitespace().nth(19)?.parse().ok()
+        })
+        .unwrap_or(0)
 }
 
 /// The process of this process's own XWayland on display `number` (tests).
@@ -106,20 +125,73 @@ pub(in crate::server::state) fn stop_private_xwayland(number: u32) {
     let Some((pid, pidfd)) = private_xwayland_process(owner, number) else {
         return;
     };
-    let pid_number = pid.as_raw_pid();
     if pidfd_send_signal(&pidfd, Signal::TERM).is_err() {
         return;
     }
-    let deadline = Instant::now() + Duration::from_millis(250);
-    while Instant::now() < deadline && Path::new("/proc").join(pid_number.to_string()).exists() {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    if Path::new("/proc").join(pid_number.to_string()).exists() {
+    if !exits_within(&pidfd, Duration::from_millis(250)) {
         let _ = pidfd_send_signal(&pidfd, Signal::KILL);
         tracing::warn!(
             x_display = number,
-            pid = pid_number,
+            pid = pid.as_raw_pid(),
             "private XWayland required forced termination"
         );
+    }
+}
+
+/// Whether the process exits within `limit`. Its pidfd is readable once
+/// it has exited, reaped or not (a zombie keeps its `/proc` entry, so
+/// that entry says nothing).
+fn exits_within(pidfd: &OwnedFd, limit: Duration) -> bool {
+    let timeout = Timespec {
+        tv_sec: i64::try_from(limit.as_secs()).unwrap_or(i64::MAX),
+        tv_nsec: i64::from(limit.subsec_nanos()),
+    };
+    let deadline = Instant::now() + limit;
+    loop {
+        let mut fds = [PollFd::new(pidfd, PollFlags::IN)];
+        match poll(&mut fds, Some(&timeout)) {
+            Ok(0) => return false,
+            Ok(_) => return true,
+            Err(rustix::io::Errno::INTR) if Instant::now() < deadline => {}
+            Err(_) => return false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use rustix::process::{Pid, PidfdFlags, pidfd_open};
+
+    use super::{exits_within, started_at};
+
+    #[test]
+    fn an_exited_process_is_seen_at_once_even_before_it_is_reaped() {
+        let mut child = std::process::Command::new("true").spawn().expect("true");
+        let pid = Pid::from_raw(i32::try_from(child.id()).expect("pid")).expect("pid");
+        let pidfd = pidfd_open(pid, PidfdFlags::empty()).expect("pidfd");
+        let started = Instant::now();
+        assert!(exits_within(&pidfd, Duration::from_secs(5)));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // Not reaped yet: its /proc entry is still there.
+        assert!(std::path::Path::new(&format!("/proc/{}", child.id())).exists());
+        child.wait().expect("reaped");
+    }
+
+    #[test]
+    fn a_running_process_is_waited_for_no_longer_than_asked() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .expect("sleep");
+        let pid = Pid::from_raw(i32::try_from(child.id()).expect("pid")).expect("pid");
+        let pidfd = pidfd_open(pid, PidfdFlags::empty()).expect("pidfd");
+        assert!(started_at(pid) > 0);
+        let started = Instant::now();
+        assert!(!exits_within(&pidfd, Duration::from_millis(50)));
+        assert!(started.elapsed() < Duration::from_millis(500));
+        child.kill().expect("killed");
+        child.wait().expect("reaped");
     }
 }
