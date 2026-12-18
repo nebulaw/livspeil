@@ -433,7 +433,8 @@ design in `specs/desk.md`, reviewed by the owner once.
   hand-drawn signature is an optional personal touch of an account (shown,
   for example, on the login screen); it never unlocks anything.
 - F14.7 Settings are changed with `livspeil settings` and by the Settings
-  app, through one typed store (D113); no file is edited by hand.
+  app, through one typed store, a `postcard` file with TOML export and
+  import (D113); no file is edited by hand.
 - Today: none of it, apart from the launcher (L2) and settings as files
   (D100, which D113 replaces). Starts after the stability work and S4 to
   S6, so that its parts are built once, on the scene.
