@@ -130,6 +130,13 @@ launches still wait for the picture source's GPU-ready boundary; they simply
 receive no `DISPLAY`.
 It never uses the outer desktop's X server.
 
+Displays are reclaimed by one compositor at a time (A78): an advisory
+lock on `/tmp/.X11-unix`, which every user can open and the kernel
+releases if its holder dies; a reclaim that waits more than 200 ms
+counts the display as taken. A stale lock is removed only while it is
+still the file that was read, so two compositors reclaiming the same
+display never remove each other's lock.
+
 Layer-shell is available as an explicit, opt-in capability for protocol
 fixtures and future hosts: the current bridge accepts
 `zwlr_layer_surface_v1` surfaces and their layer-parented XDG popups, computes

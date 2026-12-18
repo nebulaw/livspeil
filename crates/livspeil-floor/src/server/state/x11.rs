@@ -91,9 +91,12 @@ fn display_taken(number: u32) -> bool {
 }
 
 fn display_taken_at(root: &Path, number: u32) -> bool {
+    let Some(_reclaiming) = Reclaiming::take(root) else {
+        return true;
+    };
     let (lock, socket) = display_paths_at(root, number);
-    let lock_contents = match std::fs::read(&lock) {
-        Ok(contents) => contents,
+    let stale = match read_lock(&lock) {
+        Ok(read) => read,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             if x11_socket_active(&socket) {
                 return true;
@@ -106,7 +109,7 @@ fn display_taken_at(root: &Path, number: u32) -> bool {
         }
         Err(_) => return true,
     };
-    let Some(pid) = std::str::from_utf8(&lock_contents)
+    let Some(pid) = std::str::from_utf8(&stale.contents)
         .ok()
         .and_then(|contents| contents.trim().parse::<u32>().ok())
     else {
@@ -119,7 +122,7 @@ fn display_taken_at(root: &Path, number: u32) -> bool {
     // Only remove the socket after proving both the lock owner and listener
     // are gone. If the PID was reused by an unrelated process, or an active
     // server has a stale lock, the display remains occupied and untouched.
-    if std::fs::remove_file(&lock).is_err() {
+    if !remove_stale_lock(&lock, &stale) {
         return true;
     }
     let _ = std::fs::remove_file(socket);
@@ -129,6 +132,78 @@ fn display_taken_at(root: &Path, number: u32) -> bool {
         "reclaimed stale X11 display"
     );
     false
+}
+
+/// A lock file as it was read: what it said, and which file it was.
+#[derive(Debug, PartialEq, Eq)]
+struct LockRead {
+    contents: Vec<u8>,
+    /// Its device and inode.
+    file: (u64, u64),
+}
+
+/// Read a lock file (its first bytes: a lock holds a PID and a newline).
+fn read_lock(path: &Path) -> std::io::Result<LockRead> {
+    use std::io::Read as _;
+    use std::os::unix::fs::MetadataExt as _;
+    let file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    let mut contents = Vec::new();
+    file.take(64).read_to_end(&mut contents)?;
+    Ok(LockRead {
+        contents,
+        file: (meta.dev(), meta.ino()),
+    })
+}
+
+/// Remove the lock that was read as `stale`, and never another: only
+/// while it is still that file. Called with the reclaim held
+/// ([`Reclaiming`]), so no other reclaim replaces it meanwhile.
+fn remove_stale_lock(lock: &Path, stale: &LockRead) -> bool {
+    read_lock(lock).is_ok_and(|now| now == *stale) && std::fs::remove_file(lock).is_ok()
+}
+
+/// The right to reclaim displays, held by one compositor at a time (A78).
+/// Two compositors reclaiming the same stale display at once could each
+/// remove the lock the other just made, and both start a server on it;
+/// the second one's failure then removed the first one's lock and socket.
+/// The right is an advisory lock on the sockets' directory, which every
+/// user can open and which the kernel releases if its holder dies.
+struct Reclaiming(Option<std::fs::File>);
+
+impl Reclaiming {
+    /// How long to wait for another compositor's reclaim (which takes
+    /// microseconds) before the display is counted as taken.
+    const WAIT: Duration = Duration::from_millis(200);
+
+    /// Take the right under `root`; `None` if another holds it for longer
+    /// than [`Self::WAIT`]. Without a sockets' directory there is nothing
+    /// to serialise against (Smithay makes it when it opens a socket).
+    fn take(root: &Path) -> Option<Self> {
+        let Ok(dir) = std::fs::File::open(root.join(".X11-unix")) else {
+            return Some(Reclaiming(None));
+        };
+        let deadline = Instant::now() + Self::WAIT;
+        loop {
+            match dir.try_lock() {
+                Ok(()) => return Some(Reclaiming(Some(dir))),
+                Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(std::fs::TryLockError::WouldBlock) => return None,
+                // A file system without advisory locks: as before A78.
+                Err(std::fs::TryLockError::Error(_)) => return Some(Reclaiming(None)),
+            }
+        }
+    }
+}
+
+impl Drop for Reclaiming {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.0 {
+            let _ = dir.unlock();
+        }
+    }
 }
 
 /// Return the PID recorded for a private XWayland display, if it is a valid
@@ -244,7 +319,8 @@ mod tests {
     use rustix::process::Pid;
 
     use super::{
-        display_paths_at, display_taken_at, lock_owner_alive, owns_display, x11_socket_active,
+        Reclaiming, display_paths_at, display_taken_at, lock_owner_alive, owns_display, read_lock,
+        remove_stale_lock, x11_socket_active,
     };
 
     #[test]
@@ -275,6 +351,62 @@ mod tests {
         drop(listener);
         assert!(!x11_socket_active(&path));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn reclaiming_a_stale_lock_never_removes_one_made_after_it_was_read() {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "livspeil-x11-reclaim-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&root).expect("test directory");
+        let (lock, _) = display_paths_at(&root, 6);
+
+        // Read as stale; then another compositor reclaims the display and
+        // makes its own lock before this one removes it.
+        std::fs::write(&lock, u32::MAX.to_string()).expect("stale lock");
+        let stale = read_lock(&lock).expect("read");
+        std::fs::remove_file(&lock).expect("reclaimed by the other");
+        std::fs::write(&lock, std::process::id().to_string()).expect("its lock");
+        assert!(!remove_stale_lock(&lock, &stale));
+        let theirs = std::fs::read_to_string(&lock).expect("still there");
+        assert_eq!(theirs, std::process::id().to_string());
+
+        // The stale lock itself is removed.
+        std::fs::write(&lock, u32::MAX.to_string()).expect("stale lock");
+        let stale = read_lock(&lock).expect("read");
+        assert!(remove_stale_lock(&lock, &stale));
+        assert!(!lock.exists());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_display_another_compositor_is_reclaiming_is_taken() {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "livspeil-x11-reclaiming-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(root.join(".X11-unix")).expect("test directory");
+        let (lock, _) = display_paths_at(&root, 6);
+        std::fs::write(&lock, u32::MAX.to_string()).expect("stale lock");
+
+        // Another holds the right: the stale display is neither touched
+        // nor handed out.
+        let other = Reclaiming::take(&root).expect("the right");
+        assert!(display_taken_at(&root, 6));
+        assert!(lock.exists());
+
+        // Once it is free, the stale display is reclaimed.
+        drop(other);
+        assert!(!display_taken_at(&root, 6));
+        assert!(!lock.exists());
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
