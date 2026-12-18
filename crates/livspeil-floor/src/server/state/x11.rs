@@ -36,8 +36,9 @@ use smithay::{
 mod life;
 mod reader;
 
-pub(super) use self::life::Life;
+pub(super) use self::life::Keeper;
 use super::super::picture::Area;
+use super::super::xwayland::XwaylandExit;
 use super::{
     ClientKey, Data, FromFloor, ServerState, Shell, Window, WindowId, clamp_size, signal,
     take_commit,
@@ -261,6 +262,13 @@ fn private_xwayland_pid(owner: Pid, number: u32) -> Option<Pid> {
             && is_xwayland(pid, number))
         .then_some(pid)
     })
+}
+
+/// The process of this process's own XWayland on display `number` (tests).
+#[cfg(test)]
+pub(super) fn xwayland_pid(number: u32) -> Option<Pid> {
+    let owner = display_owner_pid(number).filter(|owner| owns_display(*owner))?;
+    private_xwayland_pid(owner, number)
 }
 
 /// Stop the XWayland process owned by a private display.
@@ -1029,14 +1037,10 @@ impl XwmHandler for ServerState {
     fn move_request(&mut self, _xwm: XwmId, _window: X11Surface, _button: u32) {}
 
     fn disconnected(&mut self, _xwm: XwmId) {
-        // XWayland is gone: its windows close, and Live hears its client
-        // went (after the loop cleaned up, as for any client).
-        tracing::info!("floor server: Xwayland stopped");
-        if let Some(key) = self.xwayland_key()
-            && let Ok(mut gone) = self.gone.lock()
-        {
-            gone.push(key);
-        }
+        // XWayland is gone: it is buried at the end of the turn, its
+        // windows close as any gone client's do, and Live hears whether a
+        // new one comes.
+        self.xwayland_died(XwaylandExit::Exited);
     }
 }
 

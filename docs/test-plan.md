@@ -494,6 +494,8 @@ without the Xwayland binary.
 | X05 | An X11 app makes a window it never shows, then destroys it (`floor_report::x05_windows_an_x11_app_never_shows_are_reported_apart`) | The Floor report lists it under "X11 windows not shown", one row with its class, size and place; the windows count only what is open; destroyed, it is gone (A46) |
 | X06 | An X11 app opens and destroys 20 windows (`floor_report::x06_destroyed_x11_windows_leave_the_floor`) | The report is as long as before the first. Before: all 20 stayed until the session ended |
 | X07 | The X11 window with the keyboard is destroyed, another X11 app's window being open (`floor_report::x07_after_the_focused_x11_window_is_destroyed_the_next_has_the_keyboard`) | The next window has the focus on the desktop and the X server's input focus (A46) |
+| X08 | The Floor's own XWayland is killed (SIGKILL) while an X11 window is open, then an X11 app opens a window (`crates/livspeil-floor/src/server/state/xwayland_tests.rs`, `x08_a_killed_xwayland_starts_again_and_x11_apps_open_on_it`) | Live is told it is down and starts again after 50 ms; the window closes; a new XWayland is ready and no dead server's serial names a surface; the new window opens. Before: no X11 app started until the next login (A78) |
+| X09 | The same XWayland killed each time it is ready, with a give-up after 3 quick deaths (`x09_an_xwayland_that_keeps_dying_is_given_up_and_the_session_goes_on`) | Waits of 50 then 100 ms, then `GaveUp { deaths: 3 }`; a later start request starts nothing; a Wayland client is served (A78) |
 
 
 ## R. Local releases (D93)

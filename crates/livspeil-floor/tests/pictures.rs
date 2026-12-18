@@ -19,7 +19,7 @@ use livspeil_floor::{
     DmabufLayout,
     server::{
         FromFloor, MAX_SHM_BYTES_PER_CLIENT, Server, ServerOptions, SurfaceContent, SurfaceFrame,
-        SurfacePart, SurfacePartId, ToFloor, WindowId,
+        SurfacePart, SurfacePartId, ToFloor, WindowId, XwaylandPolicy,
     },
     testclient::{ClientConfig, LayerClientConfig, LayerTestClient, TestClient},
 };
@@ -91,6 +91,7 @@ fn fx<C>(new: impl FnOnce(&Connection) -> (C, EventQueue<C>)) -> Fx<C> {
             scale: 1.0,
             listen: false,
             xwayland: false,
+            xwayland_policy: XwaylandPolicy::default(),
             presentation: false,
             layer_shell: true,
             text_input: true,

@@ -25,6 +25,8 @@ mod popups;
 mod removal_tests;
 mod shell;
 mod x11;
+#[cfg(test)]
+mod xwayland_tests;
 
 use budget::{Budget, Charge};
 use content::*;
@@ -171,7 +173,7 @@ use smithay::{
 
 use crate::{DmabufLayout, listener::Listener};
 
-use x11::{Focus, Life, Unpaired, opened_x11};
+use x11::{Focus, Keeper, Unpaired, opened_x11};
 
 use super::layer_geometry::LayerArrangement;
 use super::picture::{Area, Crop, Picture, crop_of};
@@ -840,9 +842,9 @@ pub(crate) struct ServerState {
     next_wait: u64,
     /// The render node opening of the wait being applied now.
     applying: Option<u64>,
-    /// XWayland's life: whether it runs, and its process and window
-    /// manager while it does.
-    xwayland: Life,
+    /// XWayland's life: whether it runs, its process and window manager
+    /// while it does, and when a dead one starts again.
+    xwayland: Keeper,
     /// Kept alive: it owns the `xwayland_shell_v1` global (only XWayland
     /// sees it).
     xwayland_shell: XWaylandShellState,
@@ -908,6 +910,7 @@ impl Data {
         self.state.flush_surface_frames();
         self.state.prune_input_method_popups();
         self.state.prune_dnd_icons();
+        self.settle_xwayland();
         self.state.tell_gone();
         // A client may have destroyed its constraint.
         self.state.update_constraint();

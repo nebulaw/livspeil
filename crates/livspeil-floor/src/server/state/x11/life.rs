@@ -4,54 +4,170 @@
 //! XWayland's life in a session (A78): one owner, one state. Whether it
 //! runs, its process, display and window manager are recorded here and
 //! nowhere else; every change of state goes through this module.
+//!
+//! A server that dies is buried at the end of the turn that saw it die,
+//! outside Smithay's callbacks: its window manager and reader go, its
+//! process is stopped, its windows close through the removal path of any
+//! client, and its loop source goes, which disconnects its Wayland client
+//! and removes its display's lock and sockets. A new one starts after the
+//! policy's wait, normally on the same display number.
 
 use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
 
 use smithay::{
-    reexports::wayland_server::{Client, backend::ClientId},
+    reexports::{
+        calloop::{
+            RegistrationToken,
+            timer::{TimeoutAction, Timer},
+        },
+        wayland_server::{Client, DisplayHandle, backend::ClientId},
+    },
+    wayland::xwayland_shell::XWaylandShellState,
     xwayland::{X11Wm, XWaylandEvent},
 };
 
 use super::super::super::bounded_server_diagnostic;
+use super::super::super::xwayland::{AfterDeath, XwaylandDown, XwaylandExit, XwaylandPolicy};
 use super::reader::Reader;
 use super::{ClientKey, Data, FromFloor, ServerState};
 use super::{spawn, stop_private_xwayland};
 
-/// XWayland's life in this session.
+/// XWayland's life in this session, and what is left of its last server.
+#[derive(Debug)]
+pub(in crate::server::state) struct Keeper {
+    life: Life,
+    /// The loop source of a buried server, until its Wayland client is
+    /// forgotten by the backend (see [`Grave`]).
+    grave: Option<Grave>,
+    policy: XwaylandPolicy,
+}
+
+/// Where XWayland is in its life.
 #[derive(Debug, Default)]
-pub(in crate::server::state) enum Life {
+enum Life {
     /// Live has not asked for it.
     #[default]
     Off,
     /// Its process runs; it has not said it is ready.
     Starting(Xwayland),
     /// Ready: the Floor is its window manager.
-    Running(Xwayland),
-    /// It failed or stopped, and is not started again: why.
-    Down(String),
+    Running(Box<Running>),
+    /// It died; a new one starts when the timer fires.
+    Waiting {
+        timer: RegistrationToken,
+        /// Quick deaths in a row so far.
+        streak: u32,
+    },
+    /// It is not started again in this session: why.
+    Down(XwaylandDown),
 }
 
-impl Life {
+/// XWayland, once started.
+#[derive(Debug)]
+pub(in crate::server::state) struct Xwayland {
+    /// The private X display and its lock-owned process.
+    display: u32,
+    /// Its client key: every X11 window is its.
+    key: ClientKey,
+    /// Its Wayland client: disconnected when its source goes.
+    client: Client,
+    /// Its loop source: it holds the display's lock and sockets, and
+    /// disconnects the client when it is removed.
+    source: RegistrationToken,
+    /// The timer that stops it if it is not ready in time.
+    start_limit: Option<RegistrationToken>,
+    /// Quick deaths in a row before it.
+    streak: u32,
+    /// Why it died, once it did: it is buried at the end of the turn.
+    dead: Option<XwaylandExit>,
+}
+
+/// XWayland that is ready.
+///
+/// Fields drop in declaration order: the window manager and the reader
+/// release their X11 connections before the server's client handle goes.
+#[derive(Debug)]
+struct Running {
+    wm: X11Wm,
+    /// The Floor's own connection: a window's initial state and its app.
+    /// `None` when it could not be made (X11 windows still open).
+    reader: Option<Reader>,
+    server: Xwayland,
+    ready_at: Instant,
+}
+
+/// A buried server's loop source, kept until its Wayland client is
+/// forgotten. Removing the source kills the client, and Smithay takes the
+/// process from its client data when it is told of the disconnection;
+/// a client already killed and not yet forgotten would be told twice, so
+/// the source waits for the backend to forget it.
+#[derive(Debug)]
+struct Grave {
+    source: RegistrationToken,
+    client: ClientId,
+}
+
+/// Where the backend is with a client.
+#[derive(Debug, PartialEq, Eq)]
+enum ClientLife {
+    Connected,
+    Killed,
+    Forgotten,
+}
+
+fn client_life(dh: &DisplayHandle, id: &ClientId) -> ClientLife {
+    let backend = dh.backend_handle();
+    if backend.get_client_data(id.clone()).is_err() {
+        return ClientLife::Forgotten;
+    }
+    let mut connected = false;
+    backend.with_all_clients(|client| connected |= client == *id);
+    if connected {
+        ClientLife::Connected
+    } else {
+        ClientLife::Killed
+    }
+}
+
+impl Keeper {
+    pub(in crate::server::state) fn new(policy: XwaylandPolicy) -> Self {
+        Keeper {
+            life: Life::Off,
+            grave: None,
+            policy,
+        }
+    }
+
     /// The server, starting or running.
-    pub(in crate::server::state) fn server(&self) -> Option<&Xwayland> {
-        match self {
-            Life::Starting(x) | Life::Running(x) => Some(x),
-            Life::Off | Life::Down(_) => None,
+    fn server(&self) -> Option<&Xwayland> {
+        match &self.life {
+            Life::Starting(x) => Some(x),
+            Life::Running(r) => Some(&r.server),
+            Life::Off | Life::Waiting { .. } | Life::Down(_) => None,
+        }
+    }
+
+    fn server_mut(&mut self) -> Option<&mut Xwayland> {
+        match &mut self.life {
+            Life::Starting(x) => Some(x),
+            Life::Running(r) => Some(&mut r.server),
+            Life::Off | Life::Waiting { .. } | Life::Down(_) => None,
         }
     }
 
     /// The window manager, once it runs.
     pub(in crate::server::state) fn wm_mut(&mut self) -> Option<&mut X11Wm> {
-        match self {
-            Life::Running(x) => x.wm.as_mut(),
+        match &mut self.life {
+            Life::Running(r) => Some(&mut r.wm),
             _ => None,
         }
     }
 
     /// The Floor's own connection, once it runs and could be made.
     pub(in crate::server::state) fn reader(&self) -> Option<&Reader> {
-        match self {
-            Life::Running(x) => x.reader.as_ref(),
+        match &self.life {
+            Life::Running(r) => r.reader.as_ref(),
             _ => None,
         }
     }
@@ -71,55 +187,43 @@ impl Life {
         self.server().map(|x| x.display)
     }
 
+    /// Whether a buried server's source still waits (tests).
+    #[cfg(test)]
+    pub(in crate::server::state) fn has_grave(&self) -> bool {
+        self.grave.is_some()
+    }
+
     /// What the Floor report says of it.
     pub(in crate::server::state) fn describe(&self) -> String {
-        match self {
+        match &self.life {
             Life::Off => "not started".to_owned(),
             Life::Starting(x) => format!("starting on display :{}", x.display),
-            Life::Running(x) => format!("display :{}, client {}", x.display, x.key.0),
-            Life::Down(why) => format!("failed or stopped: {why}"),
+            Life::Running(r) => {
+                format!("display :{}, client {}", r.server.display, r.server.key.0)
+            }
+            Life::Waiting { streak, .. } => {
+                format!("stopped; starting again ({streak} quick deaths in a row)")
+            }
+            Life::Down(why) => why.to_string(),
         }
     }
-}
-
-/// XWayland, once started.
-#[derive(Debug)]
-pub(in crate::server::state) struct Xwayland {
-    /// The private X display and its lock-owned process.
-    display: u32,
-    /// Its client key: every X11 window is its.
-    key: ClientKey,
-    /// The window manager, once XWayland is ready.
-    ///
-    /// This field deliberately precedes `client`: Rust drops fields in
-    /// declaration order, and the WM must release its X11 connection before
-    /// the Wayland client is disconnected. Reversing this order can leave
-    /// XWayland alive while the Floor server is shutting down.
-    wm: Option<X11Wm>,
-    /// The Floor's own connection, once XWayland is ready: a window's
-    /// initial state and its app. Dropped before the client, as the WM.
-    reader: Option<Reader>,
-    /// Its Wayland client. Dropped after the WM above.
-    client: Client,
 }
 
 impl ServerState {
     /// Start XWayland (once); Live is told how it went.
     pub(in crate::server::state) fn start_xwayland(&mut self) {
-        if !matches!(self.xwayland, Life::Off) {
-            return;
+        if matches!(self.xwayland.life, Life::Off) {
+            self.spawn_xwayland(0);
         }
+    }
+
+    /// Start a server, `streak` quick deaths after the last that served.
+    fn spawn_xwayland(&mut self, streak: u32) {
         let key = ClientKey(self.next_client);
         self.next_client += 1;
         let (xwayland, client) = match spawn(&self.dh, key) {
             Ok(started) => started,
-            Err(e) => {
-                let reason = bounded_server_diagnostic(format!("Xwayland: {e}"));
-                tracing::warn!(reason = %reason, "floor server: no X11");
-                self.xwayland = Life::Down(reason.clone());
-                self.out.send(FromFloor::Xwayland(Err(reason)));
-                return;
-            }
+            Err(e) => return self.cannot_start_xwayland(format!("Xwayland: {e}")),
         };
         let display = xwayland.display_number();
         let inserted =
@@ -129,71 +233,253 @@ impl ServerState {
                         x11_socket,
                         display_number,
                     } => data.state.xwayland_ready(x11_socket, display_number),
-                    XWaylandEvent::Error => data
-                        .state
-                        .xwayland_failed("Xwayland stopped while starting".to_owned()),
+                    XWaylandEvent::Error => data.state.xwayland_died(XwaylandExit::Failed(
+                        "Xwayland stopped while starting".to_owned(),
+                    )),
                 });
-        if let Err(e) = inserted {
-            let reason = bounded_server_diagnostic(format!("Xwayland source: {e}"));
-            self.xwayland = Life::Down(reason.clone());
-            self.out.send(FromFloor::Xwayland(Err(reason)));
-            stop_private_xwayland(display);
-            return;
-        }
-        self.xwayland = Life::Starting(Xwayland {
+        let source = match inserted {
+            Ok(source) => source,
+            Err(e) => {
+                // The source is dropped with the error: the client is
+                // disconnected and the display's files removed.
+                stop_private_xwayland(display);
+                return self.cannot_start_xwayland(format!("Xwayland source: {e}"));
+            }
+        };
+        let limit = self.xwayland.policy.start_limit;
+        let start_limit = self
+            .handle
+            .insert_source(
+                Timer::from_duration(limit),
+                move |_, (), data: &mut Data| {
+                    if let Some(x) = data.state.xwayland.server_mut() {
+                        x.start_limit = None;
+                    }
+                    data.state.xwayland_died(XwaylandExit::Failed(format!(
+                        "not ready within {} ms",
+                        limit.as_millis()
+                    )));
+                    TimeoutAction::Drop
+                },
+            )
+            .inspect_err(|e| tracing::warn!("floor server: no XWayland start limit: {e}"))
+            .ok();
+        self.xwayland.life = Life::Starting(Xwayland {
             display,
             key,
             client,
-            wm: None,
-            reader: None,
+            source,
+            start_limit,
+            streak,
+            dead: None,
         });
+    }
+
+    fn cannot_start_xwayland(&mut self, why: String) {
+        let why = XwaylandDown::CannotStart(bounded_server_diagnostic(why));
+        tracing::warn!(reason = %why, "floor server: no X11");
+        self.xwayland.life = Life::Down(why.clone());
+        self.out.send(FromFloor::Xwayland(Err(why)));
     }
 
     /// XWayland is ready: become its window manager and tell Live.
     fn xwayland_ready(&mut self, socket: UnixStream, number: u32) {
-        let Life::Starting(x) = &self.xwayland else {
+        let Life::Starting(x) = &self.xwayland.life else {
             return;
         };
-        match X11Wm::start_wm(self.handle.clone(), socket, x.client.clone()) {
-            Ok(wm) => {
-                // Without it X11 windows still open, as before A34: none
-                // starts fullscreen, and only XWayland's first takes the
-                // focus.
-                let reader = Reader::connect(number)
-                    .inspect_err(|e| {
-                        tracing::warn!("floor server: X11 window states not read: {e}");
-                    })
-                    .ok();
-                if let Life::Starting(mut x) = std::mem::take(&mut self.xwayland) {
-                    x.wm = Some(wm);
-                    x.reader = reader;
-                    self.xwayland = Life::Running(x);
-                }
-                tracing::info!("floor server: X11 on DISPLAY=:{number}");
-                self.out.send(FromFloor::Xwayland(Ok(number)));
+        let wm = match X11Wm::start_wm(self.handle.clone(), socket, x.client.clone()) {
+            Ok(wm) => wm,
+            Err(e) => {
+                let why = bounded_server_diagnostic(format!("X11 window manager: {e}"));
+                return self.xwayland_died(XwaylandExit::Failed(why));
             }
-            Err(e) => self.xwayland_failed(format!("X11 window manager: {e}")),
+        };
+        // Without it X11 windows still open, as before A34: none starts
+        // fullscreen, and only XWayland's first takes the focus.
+        let reader = Reader::connect(number)
+            .inspect_err(|e| tracing::warn!("floor server: X11 window states not read: {e}"))
+            .ok();
+        let Life::Starting(mut server) = std::mem::take(&mut self.xwayland.life) else {
+            return;
+        };
+        if let Some(timer) = server.start_limit.take() {
+            self.handle.remove(timer);
+        }
+        self.xwayland.life = Life::Running(Box::new(Running {
+            wm,
+            reader,
+            server,
+            ready_at: Instant::now(),
+        }));
+        tracing::info!("floor server: X11 on DISPLAY=:{number}");
+        self.out.send(FromFloor::Xwayland(Ok(number)));
+    }
+
+    /// The server died (the first cause seen is kept): it is buried at
+    /// the end of the turn, outside the callback that saw it.
+    pub(in crate::server::state) fn xwayland_died(&mut self, why: XwaylandExit) {
+        if let Some(x) = self.xwayland.server_mut() {
+            x.dead.get_or_insert(why);
         }
     }
 
-    fn xwayland_failed(&mut self, why: String) {
-        let why = bounded_server_diagnostic(why);
-        tracing::warn!("floor server: no X11 ({why})");
-        if let Life::Starting(x) | Life::Running(x) =
-            std::mem::replace(&mut self.xwayland, Life::Down(why.clone()))
-        {
-            let display = x.display;
-            x.client.kill(
-                &self.dh,
-                smithay::reexports::wayland_server::backend::protocol::ProtocolError {
-                    code: 0,
-                    object_id: 1,
-                    object_interface: "wl_display".to_owned(),
-                    message: why.clone(),
-                },
-            );
-            stop_private_xwayland(display);
+    /// Bury a server that died in this turn, and tell Live what follows.
+    fn bury_dead_xwayland(&mut self) {
+        let dead = self.xwayland.server().is_some_and(|x| x.dead.is_some());
+        if !dead {
+            return;
         }
-        self.out.send(FromFloor::Xwayland(Err(why)));
+        let (server, served) = match std::mem::take(&mut self.xwayland.life) {
+            Life::Starting(server) => (server, None),
+            Life::Running(running) => {
+                let Running {
+                    wm,
+                    reader,
+                    server,
+                    ready_at,
+                } = *running;
+                // Their X11 connections go before the client.
+                drop(wm);
+                drop(reader);
+                (server, Some(ready_at.elapsed()))
+            }
+            other => {
+                self.xwayland.life = other;
+                return;
+            }
+        };
+        let Xwayland {
+            display: number,
+            key,
+            client,
+            source,
+            start_limit,
+            streak,
+            dead,
+        } = server;
+        let why = dead.unwrap_or(XwaylandExit::Exited);
+        if let Some(timer) = start_limit {
+            self.handle.remove(timer);
+        }
+        // A server that died has nothing left to stop; one whose window
+        // manager failed, or that was not ready in time, still runs.
+        stop_private_xwayland(number);
+        // Buffers its surfaces committed before they were associated.
+        for (_, kept) in self.unpaired.drain() {
+            kept.drop_now();
+        }
+        // Its windows close as any gone client's do.
+        if let Ok(mut gone) = self.gone.lock() {
+            gone.push(key);
+        }
+        self.forget_xwayland_serials();
+        self.xwayland.grave = Some(Grave {
+            source,
+            client: client.id(),
+        });
+        let down = match self.xwayland.policy.after_death(streak, served) {
+            AfterDeath::Restart { after, streak } => {
+                self.wait_to_restart_xwayland(after, streak);
+                XwaylandDown::Restarting { why, after }
+            }
+            AfterDeath::GiveUp { streak } => {
+                let down = XwaylandDown::GaveUp {
+                    why,
+                    deaths: streak,
+                };
+                self.xwayland.life = Life::Down(down.clone());
+                down
+            }
+        };
+        match &down {
+            XwaylandDown::GaveUp { .. } => {
+                tracing::error!(x_display = number, reason = %down, "floor server: XWayland stopped");
+            }
+            _ => {
+                tracing::warn!(x_display = number, reason = %down, "floor server: XWayland stopped")
+            }
+        }
+        self.out.send(FromFloor::Xwayland(Err(down)));
+    }
+
+    /// Forget which surface a dead server's serials named. Smithay keeps
+    /// them in the shell state for good, and a new server counts its
+    /// serials from the start again: its windows would be paired with the
+    /// dead server's surfaces and never open. Each server has a shell
+    /// state (and global) of its own.
+    fn forget_xwayland_serials(&mut self) {
+        let fresh = XWaylandShellState::new::<ServerState>(&self.dh);
+        let dead = std::mem::replace(&mut self.xwayland_shell, fresh);
+        self.dh.remove_global::<ServerState>(dead.global());
+    }
+
+    fn wait_to_restart_xwayland(&mut self, after: Duration, streak: u32) {
+        let timer =
+            self.handle
+                .insert_source(Timer::from_duration(after), |_, (), data: &mut Data| {
+                    data.state.restart_xwayland();
+                    TimeoutAction::Drop
+                });
+        self.xwayland.life = match timer {
+            Ok(timer) => Life::Waiting { timer, streak },
+            Err(e) => {
+                let why = format!("no restart timer: {e}");
+                Life::Down(XwaylandDown::CannotStart(bounded_server_diagnostic(why)))
+            }
+        };
+    }
+
+    fn restart_xwayland(&mut self) {
+        if let Life::Waiting { streak, .. } = self.xwayland.life {
+            self.close_xwayland_grave();
+            self.spawn_xwayland(streak);
+        }
+    }
+
+    /// Remove a buried server's source once its client is forgotten:
+    /// the display's lock and sockets go with it. Returns whether a grave
+    /// still waits.
+    fn close_xwayland_grave(&mut self) -> bool {
+        let Some(grave) = &self.xwayland.grave else {
+            return false;
+        };
+        if client_life(&self.dh, &grave.client) == ClientLife::Killed {
+            return true;
+        }
+        if let Some(grave) = self.xwayland.grave.take() {
+            self.handle.remove(grave.source);
+        }
+        false
+    }
+
+    /// Stop XWayland as the server shuts down: it is not started again.
+    /// Returns the display it ran on, if one ran.
+    pub(in crate::server::state) fn end_xwayland(&mut self) -> Option<u32> {
+        let display = self.xwayland.display();
+        let ended = XwaylandDown::CannotStart("the server stopped".to_owned());
+        match std::mem::replace(&mut self.xwayland.life, Life::Down(ended)) {
+            Life::Waiting { timer, .. } => self.handle.remove(timer),
+            Life::Starting(Xwayland {
+                start_limit: Some(timer),
+                ..
+            }) => self.handle.remove(timer),
+            _ => {}
+        }
+        display
+    }
+}
+
+impl Data {
+    /// After each turn: bury a server that died in it, and remove its
+    /// source once the backend has forgotten its client (a dispatch makes
+    /// it forget a client killed in this turn).
+    pub(in crate::server::state) fn settle_xwayland(&mut self) {
+        self.state.bury_dead_xwayland();
+        if self.state.close_xwayland_grave() {
+            if let Err(e) = self.display.dispatch_clients(&mut self.state) {
+                tracing::debug!("floor server: dispatch: {e}");
+            }
+            self.state.close_xwayland_grave();
+        }
     }
 }

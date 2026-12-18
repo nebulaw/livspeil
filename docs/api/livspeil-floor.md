@@ -1183,6 +1183,54 @@ pub struct SurfacePart {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SurfacePartId(pub u64);
 
+/// There is no XWayland now: why, and what the Floor does next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum XwaylandDown {
+    /// It could not be started (not installed, no free display, the server stopping): the detail.
+    CannotStart(String),
+    /// It stopped; a new one starts after `after`, and Live is told its display once it is ready.
+    Restarting {
+        /// Why it stopped.
+        why: XwaylandExit,
+        /// The wait before the new one starts.
+        after: Duration,
+    },
+    /// It stopped `deaths` times in a row, each soon after it started; it is not started again in this session.
+    GaveUp {
+        /// Why it stopped the last time.
+        why: XwaylandExit,
+        /// The quick deaths in a row.
+        deaths: u32,
+    },
+}
+// impl Display
+
+/// Why XWayland stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum XwaylandExit {
+    /// It stopped before it was ready, was not ready in time, or its window manager could not start: the detail.
+    Failed(String),
+    /// It exited, or was killed, while it served.
+    Exited,
+}
+// impl Display
+
+/// When a dead XWayland is started again, and when the Floor gives up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct XwaylandPolicy {
+    /// The wait before the first start after a death.
+    pub first_restart: Duration,
+    /// The longest wait before a start.
+    pub max_restart: Duration,
+    /// After this many quick deaths in a row it is not started again (at least one).
+    pub give_up_after: u32,
+    /// A server that served this long did not die quickly.
+    pub healthy_after: Duration,
+    /// A server not ready this long after it started is stopped, as dead.
+    pub start_limit: Duration,
+}
+// impl Default
+
 /// Maximum shared-memory picture storage across all clients of one Floor.
 pub const MAX_SHM_BYTES: usize = 1 << 30;
 
@@ -1384,8 +1432,8 @@ pub enum FromFloor {
         /// Its logical size.
         size: (u32, u32),
     },
-    /// XWayland started ([`ToFloor::StartXwayland`]) on this display number (`DISPLAY=:N` for the programs Live starts), or why it did not; without it Live goes on without X11.
-    Xwayland(Result<u32, String>),
+    /// XWayland is ready ([`ToFloor::StartXwayland`]) on this display number (`DISPLAY=:N` for the programs Live starts), or there is none now: why, and whether a new one comes.
+    Xwayland(Result<u32, XwaylandDown>),
     /// A window is gone: its client destroyed or unmapped it.
     Closed(WindowId),
     /// A client disconnected (or was disconnected); its windows were closed before.
@@ -1637,7 +1685,7 @@ pub enum ToFloor {
         /// Down.
         y: i32,
     },
-    /// Start XWayland, once (later ones are ignored): X11 programs then open windows as Wayland ones do.
+    /// Start XWayland, once (later ones are ignored): X11 programs then open windows as Wayland ones do, and the Floor keeps it running as [`ServerOptions::xwayland_policy`] says.
     StartXwayland,
     /// Serve a client connected over `stream` (tests, or a launcher that made the socket pair itself).
     AddClient(UnixStream),
@@ -1656,6 +1704,8 @@ pub struct ServerOptions {
     pub listen: bool,
     /// Start a private XWayland server when Live requests it.
     pub xwayland: bool,
+    /// When a dead XWayland is started again, and when it is given up.
+    pub xwayland_policy: XwaylandPolicy,
     /// Enable the experimental `wp_presentation` path and accept physical vblank reports from the session host.
     pub presentation: bool,
     /// Advertise the experimental layer-shell path, including layer-parented XDG popups.

@@ -16,6 +16,7 @@ use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
 use x11rb::rust_connection::RustConnection;
 
 use super::*;
+use crate::server::{XwaylandDown, XwaylandPolicy};
 use crate::testclient::{ClientConfig, LayerClientConfig, LayerTestClient, TestClient};
 
 type Job = Box<dyn FnOnce(&mut ServerState) + Send>;
@@ -30,6 +31,11 @@ pub(super) struct Floor {
 
 impl Floor {
     pub(super) fn start() -> Self {
+        Self::with_xwayland(XwaylandPolicy::default())
+    }
+
+    /// The Floor, keeping its XWayland as `policy` says.
+    pub(super) fn with_xwayland(policy: XwaylandPolicy) -> Self {
         let (messages, channel) = smithay::reexports::calloop::channel::channel();
         let (jobs, todo) = mpsc::channel::<Job>();
         let (tx, told) = mpsc::channel();
@@ -38,6 +44,7 @@ impl Floor {
             layer_shell: true,
             presentation: true,
             unrefreshed_answer: Duration::from_secs(600),
+            xwayland_policy: policy,
             ..ServerOptions::default()
         };
         let thread = std::thread::spawn(move || {
@@ -106,20 +113,27 @@ impl Floor {
     /// An X11 app's connection to the Floor's XWayland, started for it;
     /// `None` (said) if it does not start.
     pub(super) fn x11(&self) -> Option<RustConnection> {
+        self.x11_display().map(x11_app)
+    }
+
+    /// The Floor's XWayland, started; its display, or `None` (said) if it
+    /// does not start.
+    pub(super) fn x11_display(&self) -> Option<u32> {
         self.messages.send(ToFloor::StartXwayland).expect("sent");
-        let display = loop {
+        self.xwayland_said()
+            .inspect_err(|e| eprintln!("SKIPPING: XWayland did not start: {e}"))
+            .ok()
+    }
+
+    /// The next word about XWayland, other messages passed over.
+    pub(super) fn xwayland_said(&self) -> Result<u32, XwaylandDown> {
+        loop {
             match self.told.recv_timeout(Duration::from_secs(10)) {
-                Ok(FromFloor::Xwayland(Ok(display))) => break display,
-                Ok(FromFloor::Xwayland(Err(e))) => {
-                    eprintln!("SKIPPING: XWayland did not start: {e}");
-                    return None;
-                }
+                Ok(FromFloor::Xwayland(said)) => return said,
                 Ok(_) => {}
                 Err(e) => panic!("XWayland said nothing: {e}"),
             }
-        };
-        let (conn, _) = x11rb::connect(Some(&format!(":{display}"))).expect("X11 connection");
-        Some(conn)
+        }
     }
 
     pub(super) fn connect(&self) -> Connection {
@@ -280,6 +294,12 @@ fn n126_a_layer_surfaces_menu_leaves_nothing_on_the_output() {
 }
 
 /// Make and map `window`, an X11 window of XWayland's.
+/// An X11 app's connection to display `display`.
+pub(super) fn x11_app(display: u32) -> RustConnection {
+    let (conn, _) = x11rb::connect(Some(&format!(":{display}"))).expect("X11 connection");
+    conn
+}
+
 pub(super) fn x11_window(conn: &RustConnection, window: u32) {
     let root = conn.setup().roots[0].root;
     let aux = CreateWindowAux::new().background_pixel(0x0040_4040);

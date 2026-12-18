@@ -96,7 +96,7 @@ impl ServerState {
             waits: HashMap::new(),
             next_wait: 0,
             applying: None,
-            xwayland: Life::Off,
+            xwayland: Keeper::new(options.xwayland_policy),
             xwayland_shell: XWaylandShellState::new::<ServerState>(dh),
             unpaired: HashMap::new(),
             handle,

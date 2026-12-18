@@ -175,9 +175,11 @@ impl Store {
     }
 
     /// Complete startup after the Floor has either started XWayland or
-    /// reported that it is unavailable. The result is deliberately
-    /// optional: Wayland-only clients should still start when XWayland is
-    /// not installed or cannot acquire a display.
+    /// reported that it is unavailable, and from then on follow its
+    /// display: the launcher hands out the newest (none while XWayland is
+    /// down, A78). The result is deliberately optional: Wayland-only
+    /// clients should still start when XWayland is not installed or
+    /// cannot acquire a display.
     pub(crate) fn xwayland_ready(&mut self, display: Option<u32>) {
         if let Some((commands, socket, mut children)) = self.start.take() {
             for cmd in commands {

@@ -137,6 +137,28 @@ counts the display as taken. A stale lock is removed only while it is
 still the file that was read, so two compositors reclaiming the same
 display never remove each other's lock.
 
+XWayland's life (A78) is one state in the Floor, `x11::life::Keeper`:
+off, starting, running, waiting to start again, or down for the session.
+A server that dies (it exits, crashes, is killed, is not ready within
+`XwaylandPolicy::start_limit`, or its window manager cannot start) is
+buried at the end of the turn that saw it, outside Smithay's callbacks:
+its window manager and reader go, its process is stopped, its windows
+close through the removal path of any gone client, and its loop source
+goes, which disconnects its Wayland client once and removes the display's
+lock and sockets. Smithay's shell state, which pairs surface serials with
+surfaces and never forgets them, is made anew with each server, as a new
+server counts its serials from the start again. Live is told at once
+(`FromFloor::Xwayland(Err(XwaylandDown::Restarting { .. }))`), so the
+launcher and the session environment hand out no `DISPLAY` until the new
+server is ready; then it is told the new number, which is the same one
+when its files are gone (normally), else the next free one. The restart
+is eager, after a wait: programs started meanwhile, and D-Bus-activated
+ones, find a display without a socket-activation path. Each quick death
+(before ready, or within `healthy_after`) doubles the wait from
+`first_restart` (500 ms) up to `max_restart` (5 s); `give_up_after` (6)
+quick deaths in a row give up for the session, logged as an error and
+told to Live (`XwaylandDown::GaveUp`). Wayland clients are not affected.
+
 Layer-shell is available as an explicit, opt-in capability for protocol
 fixtures and future hosts: the current bridge accepts
 `zwlr_layer_surface_v1` surfaces and their layer-parented XDG popups, computes

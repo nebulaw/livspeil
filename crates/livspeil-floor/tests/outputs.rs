@@ -14,7 +14,7 @@ use std::{
 };
 
 use livspeil_floor::{
-    server::{FromFloor, Server, ServerOptions, ToFloor},
+    server::{FromFloor, Server, ServerOptions, ToFloor, XwaylandPolicy},
     testclient::{ClientConfig, LayerClientConfig, LayerTestClient, OutputTold, TestClient},
 };
 use wayland_client::{Connection, EventQueue, Proxy, protocol::wl_surface::WlSurface};
@@ -37,6 +37,7 @@ fn fx<C>(scale: f64, new: impl FnOnce(&Connection) -> (C, EventQueue<C>)) -> Fx<
             scale,
             listen: false,
             xwayland: false,
+            xwayland_policy: XwaylandPolicy::default(),
             presentation: false,
             layer_shell: true,
             text_input: false,

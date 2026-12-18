@@ -567,6 +567,11 @@ impl Nested {
                 }
             }
             FromFloor::Xwayland(result) => {
+                // Programs started while there is none get no DISPLAY; a
+                // new server's number replaces it (A78).
+                if let Err(down) = &result {
+                    tracing::warn!(reason = %down, "no XWayland");
+                }
                 let display = result.ok();
                 self.xdisplay.set(display);
                 self.store.borrow_mut().xwayland_ready(display);
@@ -1313,7 +1318,7 @@ mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    use super::{Children, MouseMove, Nested, PointerState};
+    use super::{Children, LaunchGate, MouseMove, Nested, PointerState};
     use crate::Live;
     use livspeil_floor::common::configure_client_environment;
     use livspeil_floor::server::{FloorSender, RelativeMove, ServerOptions, ToFloor, WindowId};
@@ -1484,6 +1489,19 @@ mod tests {
 
         configure_client_environment(&mut command, "wayland-42", Some(7));
         assert_eq!(env(&command, "DISPLAY").as_deref(), Some(":7"));
+    }
+
+    /// A78: every word from the Floor about XWayland replaces the display
+    /// the launcher hands out, so a dead server's is never given again.
+    #[test]
+    fn the_launcher_hands_out_only_the_newest_xwayland_display() {
+        let gate = LaunchGate::new("wayland-42".to_owned(), Children::default());
+        gate.resolve(Some(7));
+        assert_eq!(gate.0.borrow().display, Some(7));
+        gate.resolve(None);
+        assert_eq!(gate.0.borrow().display, None, "the dead server's display");
+        gate.resolve(Some(8));
+        assert_eq!(gate.0.borrow().display, Some(8));
     }
 
     #[test]

@@ -113,6 +113,7 @@ mod picture;
 mod shm;
 mod state;
 mod surface_frame;
+mod xwayland;
 
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, mpsc};
@@ -127,6 +128,7 @@ pub use picture::{Area, MAX_SIDE, Picture};
 pub use surface_frame::{
     InvalidSurfaceFrame, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId,
 };
+pub use xwayland::{XwaylandDown, XwaylandExit, XwaylandPolicy};
 
 /// Maximum shared-memory picture storage across all clients of one Floor.
 ///
@@ -392,10 +394,13 @@ pub enum FromFloor {
         /// Its logical size.
         size: (u32, u32),
     },
-    /// XWayland started ([`ToFloor::StartXwayland`]) on this display
-    /// number (`DISPLAY=:N` for the programs Live starts), or why it did
-    /// not; without it Live goes on without X11.
-    Xwayland(Result<u32, String>),
+    /// XWayland is ready ([`ToFloor::StartXwayland`]) on this display
+    /// number (`DISPLAY=:N` for the programs Live starts), or there is
+    /// none now: why, and whether a new one comes. Sent again at every
+    /// change: a server that dies is started again (A78), on the same
+    /// number when its files are gone, else on the next free one. Without
+    /// it Live goes on without X11.
+    Xwayland(Result<u32, XwaylandDown>),
     /// A window is gone: its client destroyed or unmapped it.
     Closed(WindowId),
     /// A client disconnected (or was disconnected); its windows were
@@ -714,9 +719,10 @@ pub enum ToFloor {
         y: i32,
     },
     /// Start XWayland, once (later ones are ignored): X11 programs then
-    /// open windows as Wayland ones do. Live is told its display number,
-    /// or why it did not start ([`FromFloor::Xwayland`]). Send it after
-    /// [`ToFloor::Dmabuf`], so XWayland draws on the GPU.
+    /// open windows as Wayland ones do, and the Floor keeps it running as
+    /// [`ServerOptions::xwayland_policy`] says. Live is told its display
+    /// number, or why there is none ([`FromFloor::Xwayland`]). Send it
+    /// after [`ToFloor::Dmabuf`], so XWayland draws on the GPU.
     StartXwayland,
     /// Serve a client connected over `stream` (tests, or a launcher that
     /// made the socket pair itself).
@@ -737,6 +743,8 @@ pub struct ServerOptions {
     pub listen: bool,
     /// Start a private XWayland server when Live requests it.
     pub xwayland: bool,
+    /// When a dead XWayland is started again, and when it is given up.
+    pub xwayland_policy: XwaylandPolicy,
     /// Enable the experimental `wp_presentation` path and accept physical
     /// vblank reports from the session host. Production hosts currently keep
     /// this disabled until retained-content and pause/resume paths carry
@@ -771,6 +779,7 @@ impl Default for ServerOptions {
             scale: 1.0,
             listen: true,
             xwayland: true,
+            xwayland_policy: XwaylandPolicy::default(),
             presentation: false,
             layer_shell: false,
             text_input: false,

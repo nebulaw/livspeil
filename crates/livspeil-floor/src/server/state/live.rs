@@ -151,8 +151,7 @@ impl ServerState {
         // Drop the WM connection and XWayland's client handle while the
         // event loop is still alive. This makes private XWayland teardown
         // deterministic for repeated nested sessions and test probes.
-        let display = self.xwayland.display();
-        self.xwayland = Life::Down("the server stopped".to_owned());
+        let display = self.end_xwayland();
         if let Some(display) = display {
             x11::stop_private_xwayland(display);
         }
