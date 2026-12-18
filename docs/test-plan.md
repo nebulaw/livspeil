@@ -500,6 +500,7 @@ without the Xwayland binary.
 | X11 | An X11 app grabs the X server and opens a window while it holds the grab for four reply limits (`x11_a_held_server_grab_neither_holds_the_floor_nor_stops_xwayland`) | The window opens; the Floor is not held; XWayland is not stopped (XWayland 24.1 answers its window manager and other clients during a grab) (A78) |
 | X12 | XWayland is stopped, then the Floor reads a mapping window's initial state (`x12_the_floors_own_question_to_a_stopped_xwayland_ends_within_the_limit`) | The read ends within the 0.3 s limit (measured 0.3 s); the server is cut off and started again (A78) |
 | X13 | XWayland is stopped while the Floor does not wait on it, for four reply limits, then continued (`x13_a_stopped_xwayland_the_floor_does_not_wait_on_is_left_alone`) | Nothing is said and the Floor is not held; continued, an X11 window opens on it (A78) |
+| X14 | An X11 app opens 200 windows, and XWayland is ended while their events are queued, three times (`x14_events_a_window_manager_left_queued_never_stop_the_floor`) | The Floor goes on answering. Before: its thread panicked asking for a window manager that was gone (A78) |
 
 
 ## R. Local releases (D93)

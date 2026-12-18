@@ -158,6 +158,10 @@ ones, find a display without a socket-activation path. Each quick death
 `first_restart` (500 ms) up to `max_restart` (5 s); `give_up_after` (6)
 quick deaths in a row give up for the session, logged as an error and
 told to Live (`XwaylandDown::GaveUp`). Wayland clients are not affected.
+An ended server's window manager is kept until its event source has
+delivered its last event (its connection is shut down so that comes
+soon), and only the running server's manager reaches the Floor's
+handlers: late events of an ended server never touch the new one.
 
 The Floor's thread never waits long on its X server (A78). Its own
 connections (the reader of initial window states, and the watchdog's)

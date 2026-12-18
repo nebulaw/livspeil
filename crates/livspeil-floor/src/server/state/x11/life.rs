@@ -25,7 +25,7 @@ use smithay::{
         wayland_server::{Client, DisplayHandle, backend::ClientId},
     },
     wayland::xwayland_shell::XWaylandShellState,
-    xwayland::{X11Wm, XWaylandEvent},
+    xwayland::{X11Wm, XWaylandEvent, xwm::XwmId},
 };
 
 use super::super::super::bounded_server_diagnostic;
@@ -45,6 +45,11 @@ pub(in crate::server::state) struct Keeper {
     policy: XwaylandPolicy,
     /// The Floor's turns, once a watchdog needs them.
     turns: Option<Arc<Turns>>,
+    /// Window managers of ended servers whose event source has not yet
+    /// delivered its last event. Smithay asks for a manager by its id for
+    /// every event its source delivers, so a manager lives until then; its
+    /// connection is shut down when it retires, so that comes soon.
+    retired: Vec<X11Wm>,
 }
 
 /// Where XWayland is in its life.
@@ -101,6 +106,8 @@ struct Running {
     watchdog: Option<Watchdog>,
     /// What stops it if it does not answer.
     cutoff: Arc<Cutoff>,
+    /// Whether the manager's event source delivered its last event.
+    closed: bool,
     server: Xwayland,
     ready_at: Instant,
 }
@@ -145,6 +152,7 @@ impl Keeper {
             grave: None,
             policy,
             turns: None,
+            retired: Vec::new(),
         }
     }
 
@@ -170,6 +178,45 @@ impl Keeper {
         match &mut self.life {
             Life::Running(r) => Some(&mut r.wm),
             _ => None,
+        }
+    }
+
+    /// Whether `id` is the running server's window manager (and not one
+    /// of an ended server).
+    pub(in crate::server::state) fn serves(&self, id: XwmId) -> bool {
+        matches!(&self.life, Life::Running(r) if r.wm.id() == id)
+    }
+
+    /// Window manager `id`: the running one, or one that retired and still
+    /// has events to deliver.
+    pub(in crate::server::state) fn wm_for(&mut self, id: XwmId) -> Option<&mut X11Wm> {
+        if let Life::Running(r) = &mut self.life
+            && r.wm.id() == id
+        {
+            return Some(&mut r.wm);
+        }
+        self.retired.iter_mut().find(|wm| wm.id() == id)
+    }
+
+    /// The event source of window manager `id` delivered its last event:
+    /// a retired manager goes. Returns whether it was the running one's.
+    pub(in crate::server::state) fn source_closed(&mut self, id: XwmId) -> bool {
+        if let Life::Running(r) = &mut self.life
+            && r.wm.id() == id
+        {
+            r.closed = true;
+            return true;
+        }
+        self.retired.retain(|wm| wm.id() != id);
+        false
+    }
+
+    /// A running server ends: its manager is kept until its source's last
+    /// event, and its connection is shut down so that comes soon.
+    fn retire(&mut self, wm: X11Wm, closed: bool, cutoff: &Cutoff) {
+        cutoff.disconnect();
+        if !closed {
+            self.retired.push(wm);
         }
     }
 
@@ -344,6 +391,7 @@ impl ServerState {
             reader,
             watchdog,
             cutoff,
+            closed: false,
             server,
             ready_at: Instant::now(),
         }));
@@ -386,11 +434,12 @@ impl ServerState {
                     reader,
                     watchdog,
                     cutoff,
+                    closed,
                     server,
                     ready_at,
                 } = *running;
                 // Their X11 connections go before the client.
-                drop(wm);
+                self.xwayland.retire(wm, closed, &cutoff);
                 drop(reader);
                 drop(watchdog);
                 (server, Some((ready_at.elapsed(), cutoff)))
@@ -519,6 +568,12 @@ impl ServerState {
         let display = self.xwayland.display();
         let ended = XwaylandDown::CannotStart("the server stopped".to_owned());
         match std::mem::replace(&mut self.xwayland.life, Life::Down(ended)) {
+            Life::Running(running) => {
+                let Running {
+                    wm, closed, cutoff, ..
+                } = *running;
+                self.xwayland.retire(wm, closed, &cutoff);
+            }
             Life::Waiting { timer, .. } => self.handle.remove(timer),
             Life::Starting(Xwayland {
                 start_limit: Some(timer),

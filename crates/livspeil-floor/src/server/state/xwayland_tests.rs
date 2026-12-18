@@ -289,3 +289,28 @@ fn x13_a_stopped_xwayland_the_floor_does_not_wait_on_is_left_alone() {
         state.windows.iter().any(|w| w.mapped)
     });
 }
+
+/// X14: the X11 window manager's events still queued when its server ends
+/// (an app was busy opening windows) reach the Floor after it: they are
+/// handled by that manager and never stop the Floor. Before, the Floor's
+/// thread panicked asking for a manager that was gone.
+#[test]
+fn x14_events_a_window_manager_left_queued_never_stop_the_floor() {
+    let floor = Floor::with_xwayland(quick(6));
+    let Some(display) = floor.x11_display() else {
+        return;
+    };
+    let app = x11_app(display);
+    for _ in 0..3 {
+        for _ in 0..200 {
+            x11_window(&app, app.generate_id().expect("id"));
+        }
+        floor.ask(|state| {
+            state.end_xwayland();
+        });
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(5));
+            floor.ask(|_| ());
+        }
+    }
+}
