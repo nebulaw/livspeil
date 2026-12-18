@@ -169,25 +169,38 @@ delivered its last event (its connection is shut down so that comes
 soon), and only the running server's manager reaches the Floor's
 handlers: late events of an ended server never touch the new one.
 
-The Floor's thread never waits long on its X server (A78). Its own
+The Floor's thread never waits long on a stopped X server (A78). Its own
 connections (the reader of initial window states, and the watchdog's)
-wait at most `XwaylandPolicy::reply_limit` (1 s) for each answer; the
-reader's question to a server that does not answer ends then, and the
-server is cut off. Smithay's window manager asks and waits with no
-limit, so a watchdog thread per server looks at how long the Floor's
-current turn has run (a loop source marks each turn's start after the
-poll and its end before the next): past half the limit it asks the server
-itself, and if no answer comes within the limit while the Floor is still
-in that same turn, it cuts the server off. The cutoff shuts down the
-window manager's socket, which ends every wait on it at once, and kills
-the process through a pidfd (a stopped one too); the death is then
-buried as any other, with `XwaylandExit::Unresponsive`. The Floor is held
-at most about twice the reply limit (measured 0.6 s with a 0.3 s limit).
+wait at most `XwaylandPolicy::reply_limit` (1 s) for each answer.
+Smithay's window manager asks and waits with no limit, so a watchdog
+thread per server, started before the window manager is, looks at how
+long the Floor's current turn has run (a loop source marks each turn's
+start after the poll and its end before the next): past half the limit
+it asks the server itself, and waits for that answer. While none comes
+and the Floor is still in that same turn, one rule decides, from the
+process state in `/proc/<pid>/stat` (`watchdog::cut_off`, also applied
+when the reader's question goes unanswered):
+
+- stopped (`T`, `t`): cut off after `reply_limit`;
+- waiting in the kernel (`D`, usually on the GPU): never, while it
+  lasts; the Floor is likely waiting on the same GPU, and a stall the
+  session survives must not kill every X11 app;
+- running or sleeping but not answering: cut off after `stuck_limit`
+  (10 s, the kernel's GPU job timeout on amdgpu and i915, after which a
+  hung GPU is reset).
+
+Until the watchdog has its connection (the server answers it only once
+its window manager runs), a long turn while the server is stopped is the
+evidence. The cutoff shuts down the window manager's socket, which ends
+every wait on it at once, and kills the process through a pidfd (a
+stopped one too); the death is then buried as any other, with
+`XwaylandExit::Unresponsive`. A stopped server holds the Floor at most
+about twice the reply limit (measured 0.45 to 0.6 s with a 0.3 s limit).
 A server that does not answer while the Floor does not wait on it (a
 debugger's stop) is left alone; only its X11 apps wait. XWayland 24.1
-goes on answering its window manager and other clients during an app's
-server grab (measured), so a held grab holds neither the Floor nor the
-watchdog's question, and does not stop the server.
+goes on answering its window manager during an app's server grab
+(measured), so a held grab holds neither the Floor nor the watchdog's
+question, and does not stop the server.
 
 Layer-shell is available as an explicit, opt-in capability for protocol
 fixtures and future hosts: the current bridge accepts

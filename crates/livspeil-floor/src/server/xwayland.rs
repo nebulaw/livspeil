@@ -30,10 +30,17 @@ pub struct XwaylandPolicy {
     /// A server not ready this long after it started is stopped, as dead.
     pub start_limit: Duration,
     /// The longest the Floor waits for an answer from its X server. A
-    /// server that does not answer in time while the Floor waits on it
-    /// (stopped, or held by an app's server grab) is stopped, as dead; the
-    /// Floor's thread is held at most about twice this.
+    /// stopped server (SIGSTOP) that does not answer in time while the
+    /// Floor waits on it is stopped, as dead; the Floor's thread is held at
+    /// most about twice this.
     pub reply_limit: Duration,
+    /// How long a server that runs but does not answer while the Floor
+    /// waits on it is given before it is stopped. Longer than any stall a
+    /// session survives: the kernel's GPU job timeout (10 s on amdgpu and
+    /// i915), after which a hung GPU is reset, and a slow modeset. A server
+    /// waiting in the kernel (state `D`, usually on the GPU) is never
+    /// stopped while it waits: the Floor is likely waiting on the same.
+    pub stuck_limit: Duration,
 }
 
 impl Default for XwaylandPolicy {
@@ -45,6 +52,7 @@ impl Default for XwaylandPolicy {
             healthy_after: Duration::from_secs(60),
             start_limit: Duration::from_secs(10),
             reply_limit: Duration::from_secs(1),
+            stuck_limit: Duration::from_secs(10),
         }
     }
 }
@@ -151,6 +159,7 @@ mod tests {
             healthy_after: 1000 * MS,
             start_limit: 1000 * MS,
             reply_limit: 1000 * MS,
+            stuck_limit: 1000 * MS,
         }
     }
 

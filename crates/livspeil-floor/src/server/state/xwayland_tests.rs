@@ -191,29 +191,47 @@ fn x09_an_xwayland_that_keeps_dying_is_given_up_and_the_session_goes_on() {
 #[test]
 fn x10_a_stopped_xwayland_holds_the_floor_no_longer_than_the_limit() {
     let floor = Floor::with_xwayland(answering_within(LIMIT));
-    let Some(display) = floor.x11_display() else {
+    let Some(mut display) = floor.x11_display() else {
         return;
     };
-    let pid = signal_xwayland(display, Signal::STOP);
-    let (held, answered) = timed(&floor, |state| {
-        let wm = state.xwayland.wm_mut().expect("its window manager");
-        wm.get_randr_primary_output().is_ok()
-    });
-    eprintln!("x10: the Floor was held {held:?}");
-    assert!(!answered, "a stopped server answered");
-    assert!(held < HELD_AT_MOST, "the Floor was held {held:?}");
-    restarted_as_unresponsive(&floor);
-    until_gone(pid);
+    // Stopped at once (the watchdog may not have its connection yet: the
+    // process state is the evidence), then a server watched for a while
+    // (the watchdog asks it, and waits).
+    for pause in [Duration::ZERO, LIMIT * 3] {
+        std::thread::sleep(pause);
+        let pid = signal_xwayland(display, Signal::STOP);
+        let (held, answered) = timed(&floor, |state| {
+            let wm = state.xwayland.wm_mut().expect("its window manager");
+            wm.get_randr_primary_output().is_ok()
+        });
+        eprintln!("x10: after {pause:?}, the Floor was held {held:?}");
+        assert!(!answered, "a stopped server answered");
+        assert!(held < HELD_AT_MOST, "the Floor was held {held:?}");
+        assert_eq!(
+            floor.xwayland_said(),
+            Err(XwaylandDown::Restarting {
+                why: XwaylandExit::Unresponsive,
+                after: if pause.is_zero() {
+                    FIRST_RESTART
+                } else {
+                    FIRST_RESTART * 2
+                },
+            })
+        );
+        display = floor.xwayland_said().expect("a new XWayland");
+        until_gone(pid);
+    }
     let (mut client, mut queue) = floor.client();
     queue
         .roundtrip(&mut client)
         .expect("Wayland clients are served");
 }
 
-/// X11: an X11 app grabs the X server and, holding it, opens a window.
-/// XWayland (24.1) goes on answering its window manager and other clients
-/// during a grab, so nothing is held: the window opens, and the server is
-/// not stopped while the app holds the grab for several reply limits.
+/// X11: an X11 app grabs the X server and, holding it, opens a window;
+/// the Floor then asks the server through its window manager, four times
+/// over four reply limits. XWayland (24.1) answers its window manager
+/// during a grab, so nothing is held: the window opens, each question is
+/// answered at once, and the server is not stopped.
 #[test]
 fn x11_a_held_server_grab_neither_holds_the_floor_nor_stops_xwayland() {
     let floor = Floor::with_xwayland(answering_within(LIMIT));
@@ -226,9 +244,16 @@ fn x11_a_held_server_grab_neither_holds_the_floor_nor_stops_xwayland() {
     floor.until("the X11 window opens", |state| {
         state.windows.iter().any(|w| w.mapped)
     });
-    std::thread::sleep(LIMIT * 4);
-    let (held, ()) = timed(&floor, |_| ());
-    assert!(held < LIMIT, "the Floor was held {held:?}");
+    // The Floor waits on the server while the grab is held.
+    for _ in 0..4 {
+        let (held, answered) = timed(&floor, |state| {
+            let wm = state.xwayland.wm_mut().expect("its window manager");
+            wm.get_randr_primary_output().is_ok()
+        });
+        assert!(answered, "the window manager was not answered");
+        assert!(held < LIMIT, "the Floor was held {held:?}");
+        std::thread::sleep(LIMIT);
+    }
     let said: Vec<_> = floor
         .told
         .try_iter()

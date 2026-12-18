@@ -33,7 +33,7 @@ use super::super::super::xwayland::{AfterDeath, XwaylandDown, XwaylandExit, Xway
 use super::display::spawn;
 use super::process::{own_xwayland_process, stop_private_xwayland};
 use super::reader::Reader;
-use super::watchdog::{Cutoff, TurnClock, Turns, Watchdog};
+use super::watchdog::{Cutoff, Limits, TurnClock, Turns, Watchdog, cut_off};
 use super::{ClientKey, Data, FromFloor, ServerState};
 
 /// XWayland's life in this session, and what is left of its last server.
@@ -234,10 +234,24 @@ impl Keeper {
         }
     }
 
-    /// Cut off a running server that did not answer in time.
-    pub(in crate::server::state) fn cut_off(&self) {
-        if let Life::Running(running) = &self.life {
+    /// The running server did not answer the Floor's own question within
+    /// the reply limit: it is cut off if the rule says so ([`cut_off`]).
+    pub(in crate::server::state) fn unanswered(&self) {
+        if let Life::Running(running) = &self.life
+            && cut_off(
+                running.cutoff.activity(),
+                self.policy.reply_limit,
+                self.limits(),
+            )
+        {
             running.cutoff.fire();
+        }
+    }
+
+    fn limits(&self) -> Limits {
+        Limits {
+            reply: self.policy.reply_limit,
+            stuck: self.policy.stuck_limit,
         }
     }
 
@@ -384,20 +398,24 @@ impl ServerState {
                 return self.xwayland_died(XwaylandExit::Failed(why));
             }
         };
+        // Watched from before the window manager starts: it asks the
+        // server and waits as it starts.
+        let limits = self.xwayland.limits();
+        let cutoff = Arc::new(Cutoff::new(own_xwayland_process(number), wm_socket));
+        let watchdog = self.turn_clock().and_then(|turns| {
+            Watchdog::start(number, limits, turns, cutoff.clone())
+                .inspect_err(|e| tracing::warn!("floor server: no X11 watchdog: {e}"))
+                .ok()
+        });
         let wm = match X11Wm::start_wm(self.handle.clone(), socket, client) {
             Ok(wm) => wm,
+            Err(_) if cutoff.fired() => return self.xwayland_died(XwaylandExit::Unresponsive),
             Err(e) => {
                 let why = bounded_server_diagnostic(format!("X11 window manager: {e}"));
                 return self.xwayland_died(XwaylandExit::Failed(why));
             }
         };
-        let limit = self.xwayland.policy.reply_limit;
-        let cutoff = Arc::new(Cutoff::new(own_xwayland_process(number), wm_socket));
-        let watchdog = self.turn_clock().and_then(|turns| {
-            Watchdog::start(number, limit, turns, cutoff.clone())
-                .inspect_err(|e| tracing::warn!("floor server: no X11 watchdog: {e}"))
-                .ok()
-        });
+        let limit = limits.reply;
         // Without it X11 windows still open, as before A34: none starts
         // fullscreen, and only XWayland's first takes the focus.
         let reader = Reader::connect(number, limit)

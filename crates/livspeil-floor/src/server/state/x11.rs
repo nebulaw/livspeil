@@ -203,7 +203,7 @@ impl ServerState {
         match reader.initial(window.window_id()) {
             Ok(initial) if initial.fullscreen => {}
             Ok(_) => return,
-            Err(reader::Unresponsive) => return self.xwayland.cut_off(),
+            Err(reader::Unresponsive) => return self.xwayland.unanswered(),
         }
         // Smithay's copy of the state follows the client's property, so
         // Live's answer (fullscreen or refused) rewrites it.

@@ -1,20 +1,22 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The Floor's thread never waits long on its X server (A78).
+//! The Floor's thread never waits long on a stopped X server (A78).
 //!
 //! Smithay's window manager asks XWayland and waits for the answer on the
-//! Floor's thread, with no time limit. An XWayland that is stopped, or
-//! held by an X11 app's server grab, answers nobody, and the whole desktop
-//! froze with it. The Floor's own requests have a limit
-//! ([`super::deadline`]); Smithay's cannot be given one. A watchdog thread
-//! looks at how long the Floor's current turn has run ([`Turns`]); when it
-//! has run half the reply limit, it asks the X server itself, on its own
-//! connection with the limit. No answer in time: the server is cut off
-//! ([`Cutoff`]), which ends every wait on it at once, and it is buried and
-//! started again as any dead server. A server that does not answer while
-//! the Floor does not wait on it (a debugger's stop, a grab with no window
-//! manager work) is left alone: only its X11 apps wait.
+//! Floor's thread, with no time limit. A stopped XWayland answers nobody,
+//! and the whole desktop froze with it. The Floor's own requests have a
+//! limit ([`super::deadline`]); Smithay's cannot be given one. A watchdog
+//! thread looks at how long the Floor's current turn has run ([`Turns`]);
+//! when it has run half the reply limit, it asks the X server itself, on
+//! its own connection, and waits for that answer. While none comes and the
+//! Floor is still in that turn, the server's process state decides
+//! ([`cut_off`]): stopped, it is cut off after the reply limit; waiting in
+//! the kernel (a GPU stall), never; running but not answering, after the
+//! much longer stuck limit. Cut off ([`Cutoff`]), every wait on it ends at
+//! once and it is buried and started again as any dead server. A server
+//! that does not answer while the Floor does not wait on it (a debugger's
+//! stop) is left alone: only its X11 apps wait.
 
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
@@ -23,10 +25,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use rustix::process::{Signal, pidfd_send_signal};
+use rustix::process::{Pid, Signal, pidfd_send_signal};
 use smithay::reexports::calloop::{
     self, EventIterator, EventSource, Poll, PostAction, Readiness, Token, TokenFactory,
 };
+use x11rb::connection::{DiscardMode, RequestConnection as _, RequestKind, SequenceNumber};
+use x11rb::errors::ConnectionError;
 use x11rb::protocol::xproto::ConnectionExt as _;
 
 use super::deadline;
@@ -129,15 +133,16 @@ impl EventSource for TurnClock {
 /// process, and the window manager's socket. Either thread may use it.
 #[derive(Debug)]
 pub(in crate::server::state) struct Cutoff {
-    /// The XWayland process; `None` when it could not be found.
-    process: Option<OwnedFd>,
+    /// The XWayland process, and a descriptor that names it and no other;
+    /// `None` when it could not be found.
+    process: Option<(Pid, OwnedFd)>,
     /// The window manager's connection (a duplicate of its descriptor).
     wm: UnixStream,
     fired: AtomicBool,
 }
 
 impl Cutoff {
-    pub(in crate::server::state) fn new(process: Option<OwnedFd>, wm: UnixStream) -> Self {
+    pub(in crate::server::state) fn new(process: Option<(Pid, OwnedFd)>, wm: UnixStream) -> Self {
         Cutoff {
             process,
             wm,
@@ -167,9 +172,25 @@ impl Cutoff {
     /// Kill the process, if it still runs. The descriptor names the
     /// process itself, so a reused number is never signalled.
     pub(in crate::server::state) fn kill(&self) {
-        if let Some(process) = &self.process {
+        if let Some((_, process)) = &self.process {
             let _ = pidfd_send_signal(process, Signal::KILL);
         }
+    }
+
+    /// What the process is doing, as the kernel says (`Other` if unknown).
+    pub(in crate::server::state) fn activity(&self) -> Activity {
+        self.process
+            .as_ref()
+            .and_then(|(pid, _)| {
+                std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_pid())).ok()
+            })
+            .and_then(|stat| {
+                // The command (field 2) may hold spaces; the state follows
+                // its closing parenthesis.
+                let after = &stat[stat.rfind(')')? + 1..];
+                after.split_whitespace().next()?.chars().next()
+            })
+            .map_or(Activity::Other, Activity::from_state)
     }
 
     /// Whether it can kill the process itself (a descriptor was opened).
@@ -191,83 +212,237 @@ pub(in crate::server::state) struct Watchdog {
 }
 
 impl Watchdog {
-    /// Watch the server on `display`: `limit` is the longest the Floor
-    /// waits for an answer from it. The watchdog's connection is made
-    /// here, on the Floor's thread, before the server is announced: a
-    /// server stopped right after it is announced is still watched.
+    /// Watch the server on `display`, from before its window manager
+    /// starts. Its connection is made on its own thread (the server
+    /// answers it only once its window manager runs); until then, and
+    /// whenever it cannot ask, the process state alone is the evidence.
     pub(in crate::server::state) fn start(
         display: u32,
-        limit: Duration,
+        limits: Limits,
         turns: Arc<Turns>,
         cutoff: Arc<Cutoff>,
-    ) -> Result<Self, WatchdogError> {
-        let conn = deadline::connect(display, limit).map_err(WatchdogError::Connect)?;
+    ) -> std::io::Result<Self> {
         let (stop, stopped) = mpsc::channel();
         std::thread::Builder::new()
             .name(format!("floor-x11-watchdog-{display}"))
-            .spawn(move || watch(&conn, limit, &turns, &cutoff, &stopped))
-            .map_err(WatchdogError::Thread)?;
+            .spawn(move || watch(display, limits, &turns, &cutoff, &stopped))?;
         Ok(Watchdog { _stop: stop })
     }
 }
 
-/// Why a server has no watchdog.
-#[derive(Debug)]
-pub(in crate::server::state) enum WatchdogError {
-    Connect(x11rb::errors::ConnectError),
-    Thread(std::io::Error),
+/// The time limits of one server's watch (from `XwaylandPolicy`).
+#[derive(Clone, Copy, Debug)]
+pub(in crate::server::state) struct Limits {
+    pub(in crate::server::state) reply: Duration,
+    pub(in crate::server::state) stuck: Duration,
 }
 
-impl std::fmt::Display for WatchdogError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            WatchdogError::Connect(e) => write!(f, "cannot connect: {e}"),
-            WatchdogError::Thread(e) => write!(f, "no thread: {e}"),
+impl Limits {
+    /// How often the watchdog looks, and how long each of its waits lasts.
+    fn look(self) -> Duration {
+        (self.reply / 2).max(Duration::from_millis(1))
+    }
+}
+
+/// What an X server's process is doing, from the state the kernel shows
+/// in `/proc/<pid>/stat`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::server::state) enum Activity {
+    /// Stopped (`T`, `t`: SIGSTOP, or a debugger): it will not answer
+    /// until it is continued.
+    Stopped,
+    /// Waiting in the kernel (`D`), usually on the GPU or a file system.
+    InKernel,
+    /// Exited (`Z`, `X`): its death is seen by the window manager.
+    Gone,
+    /// Running or sleeping (`R`, `S`, ...), or unknown.
+    Other,
+}
+
+impl Activity {
+    fn from_state(state: char) -> Self {
+        match state {
+            'T' | 't' => Activity::Stopped,
+            'D' => Activity::InKernel,
+            'Z' | 'X' | 'x' => Activity::Gone,
+            _ => Activity::Other,
         }
     }
 }
 
+/// Whether to cut off a server that has not answered for `unanswered`
+/// while the Floor waits on it: the one rule, for the watchdog and for
+/// the Floor's own questions. Only evidence that it makes no progress
+/// counts: a stopped server after the reply limit; one that runs or
+/// sleeps but does not answer after the much longer stuck limit; one
+/// waiting in the kernel never (a GPU stall the session survives, which
+/// the Floor likely waits on too).
+pub(in crate::server::state) fn cut_off(
+    activity: Activity,
+    unanswered: Duration,
+    limits: Limits,
+) -> bool {
+    match activity {
+        Activity::Stopped => unanswered >= limits.reply,
+        Activity::InKernel | Activity::Gone => false,
+        Activity::Other => unanswered >= limits.stuck,
+    }
+}
+
+/// The rule without a question asked (no connection yet): only a stopped
+/// server is cut off, after the reply limit of the Floor's turn.
+fn cut_off_unasked(activity: Activity, turn_ran: Duration, limits: Limits) -> bool {
+    activity == Activity::Stopped && cut_off(activity, turn_ran, limits)
+}
+
+/// A question to the server, waiting for its answer.
+struct Question {
+    turn: u64,
+    sequence: SequenceNumber,
+    asked: Instant,
+}
+
 fn watch(
-    conn: &deadline::Timed,
-    limit: Duration,
+    display: u32,
+    limits: Limits,
     turns: &Turns,
     cutoff: &Cutoff,
     stopped: &mpsc::Receiver<()>,
 ) {
-    let look = (limit / 2).max(Duration::from_millis(1));
+    let look = limits.look();
+    let mut conn: Option<deadline::Timed> = None;
+    let mut question: Option<Question> = None;
     loop {
-        match stopped.recv_timeout(look) {
+        // Between looks it sleeps; while a question waits, each wait for
+        // its answer is the pause.
+        let stop = match &question {
+            None => stopped.recv_timeout(look),
+            Some(_) => stopped.try_recv().map_err(|e| match e {
+                mpsc::TryRecvError::Empty => RecvTimeoutError::Timeout,
+                mpsc::TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+            }),
+        };
+        match stop {
             Err(RecvTimeoutError::Timeout) => {}
             Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
         }
         let turn = match turns.current() {
-            Some((turn, ran)) if ran >= look => turn,
-            _ => continue,
+            Some((turn, ran)) if ran >= look => Some(turn),
+            _ => None,
+        };
+        // A question from a turn that ended was not holding the Floor.
+        if let Some(conn) = &conn
+            && question.as_ref().is_some_and(|q| Some(q.turn) != turn)
+        {
+            forget(conn, question.take());
+        }
+        let Some(conn) = &conn else {
+            // Not connected yet: a long turn while the server is stopped
+            // is evidence enough; then try to connect (it waits at most a
+            // look).
+            if let Some((_, ran)) = turns.current()
+                && cut_off_unasked(cutoff.activity(), ran, limits)
+            {
+                cutoff.fire();
+                return;
+            }
+            conn = deadline::connect(display, look).ok();
+            continue;
+        };
+        let Some(turn) = turn else {
+            continue;
         };
         // The Floor is in a long turn: does the server answer?
-        let answer = conn
-            .get_input_focus()
-            .map_err(x11rb::errors::ReplyError::from)
-            .and_then(x11rb::cookie::Cookie::reply);
-        match answer {
+        let asked = match question.take() {
+            Some(asked) => asked,
+            None => match ask(conn, turn) {
+                Some(asked) => asked,
+                // Gone: its death is seen by the window manager.
+                None => return,
+            },
+        };
+        match conn.wait_for_reply_or_raw_error(asked.sequence) {
+            // It answers: what holds the Floor is not this server.
             Ok(_) => {}
-            // Only if the Floor is still in that turn: one that ended
-            // while the question waited was not held by this server.
-            Err(e) if deadline::timed_out(&e) => {
-                if turns.current().is_some_and(|(now, _)| now == turn) {
+            Err(ConnectionError::IoError(e)) if e.kind() == std::io::ErrorKind::TimedOut => {
+                let still = turns.current().is_some_and(|(now, _)| now == asked.turn);
+                if still && cut_off(cutoff.activity(), asked.asked.elapsed(), limits) {
                     cutoff.fire();
                     return;
                 }
+                question = Some(asked);
             }
-            // Gone: its death is seen by the window manager.
             Err(_) => return,
         }
+    }
+}
+
+/// Ask the server something every server answers at once.
+fn ask(conn: &deadline::Timed, turn: u64) -> Option<Question> {
+    let cookie = conn.get_input_focus().ok()?;
+    let sequence = cookie.sequence_number();
+    // The answer is waited for (and forgotten) by its number.
+    std::mem::forget(cookie);
+    Some(Question {
+        turn,
+        sequence,
+        asked: Instant::now(),
+    })
+}
+
+/// Drop a question's answer, when it comes.
+fn forget(conn: &deadline::Timed, question: Option<Question>) {
+    if let Some(question) = question {
+        conn.discard_reply(
+            question.sequence,
+            RequestKind::HasResponse,
+            DiscardMode::DiscardReplyAndError,
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LIMITS: Limits = Limits {
+        reply: Duration::from_secs(1),
+        stuck: Duration::from_secs(10),
+    };
+
+    #[test]
+    fn a_stopped_server_is_cut_off_after_the_reply_limit() {
+        let stopped = Activity::from_state('T');
+        assert_eq!(stopped, Activity::Stopped);
+        assert_eq!(Activity::from_state('t'), Activity::Stopped);
+        assert!(!cut_off(stopped, Duration::from_millis(999), LIMITS));
+        assert!(cut_off(stopped, Duration::from_secs(1), LIMITS));
+    }
+
+    #[test]
+    fn a_server_waiting_in_the_kernel_is_never_cut_off() {
+        let waiting = Activity::from_state('D');
+        assert_eq!(waiting, Activity::InKernel);
+        assert!(!cut_off(waiting, Duration::from_secs(3600), LIMITS));
+    }
+
+    #[test]
+    fn a_running_server_that_does_not_answer_gets_the_stuck_limit() {
+        for state in ['R', 'S', 'I', '?'] {
+            let running = Activity::from_state(state);
+            assert_eq!(running, Activity::Other);
+            assert!(!cut_off(running, Duration::from_secs(9), LIMITS));
+            assert!(cut_off(running, Duration::from_secs(10), LIMITS));
+        }
+    }
+
+    #[test]
+    fn an_exited_server_is_left_to_its_burial() {
+        for state in ['Z', 'X'] {
+            assert_eq!(Activity::from_state(state), Activity::Gone);
+            assert!(!cut_off(Activity::Gone, Duration::from_secs(3600), LIMITS));
+        }
+    }
 
     #[test]
     fn a_turn_is_timed_from_its_start_and_a_sleeping_loop_is_in_none() {

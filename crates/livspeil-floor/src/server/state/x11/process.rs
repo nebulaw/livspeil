@@ -93,10 +93,11 @@ fn private_xwayland_process(owner: Pid, number: u32) -> Option<(Pid, OwnedFd)> {
     }
 }
 
-/// This process's own XWayland on display `number`, as a descriptor.
-pub(super) fn own_xwayland_process(number: u32) -> Option<OwnedFd> {
+/// This process's own XWayland on display `number`, and a descriptor
+/// that names it and no other.
+pub(super) fn own_xwayland_process(number: u32) -> Option<(Pid, OwnedFd)> {
     let owner = Pid::from_raw(i32::try_from(std::process::id()).ok()?)?;
-    private_xwayland_process(owner, number).map(|(_, pidfd)| pidfd)
+    private_xwayland_process(owner, number)
 }
 
 /// Stop the XWayland process owned by a private display.
