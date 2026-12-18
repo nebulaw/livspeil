@@ -826,9 +826,21 @@ buffer's: it never counts against the screen. A frame of the screen's own
 goes back to Live, which draws again, and the next frame waits out a pause
 before it is tried: 20 ms, 200 ms, 500 ms, then a second three times, for a
 monitor that wakes or a link that retrains; from the third try on it sets the
-mode. A frame the driver takes ends the row, a commit of the state alone does
-not. The seventh refusal in a row ends the session, once, with what was
-refused. Smithay folds the errno of a refused modeset into `TestFailed`, so
+mode. A frame shown (its vblank came) ends the row; a commit of the state
+alone does not, nor one the driver took whose vblank never came. The seventh
+refusal in a row ends the session, once, with what was refused.
+
+A commit whose vblank never comes would freeze the screen, since one commit is
+in flight at a time (A74, `session/flight.rs`). One not over after a second
+(`FLIGHT_LIMIT`, far beyond a refresh at the lowest variable rate) is taken as
+refused, once, and logged: its frame goes back to Live (an app's as refused,
+so Live composes it) and the next flip waits out the pause and sets the mode,
+since what the screen shows is not known; a commit of the state alone is
+dropped, and the next one carries the pointer. It counts in the same row, so a
+screen that never ends a commit ends the session after the seventh. A vblank
+of the lost commit that comes after all is read as the next commit's, which
+is then reported shown one vblank early; its buffer, given back, may be drawn
+into while still shown, for a frame. Smithay folds the errno of a refused modeset into `TestFailed`, so
 one that lost the master is tried the same way until the seat's pause ends
 that too.
 

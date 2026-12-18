@@ -99,6 +99,8 @@ mod cursor_plane;
 #[cfg(feature = "session")]
 mod driver;
 #[cfg(feature = "session")]
+mod flight;
+#[cfg(feature = "session")]
 mod headless;
 mod input;
 mod probe;
@@ -760,6 +762,13 @@ impl Flips {
         self.active
     }
 
+    /// Whether a commit is in flight: a flip or a commit of the state alone,
+    /// whose vblank has not come.
+    #[must_use]
+    pub fn in_flight(&self) -> bool {
+        self.busy()
+    }
+
     /// A commit is in flight: a flip or a cursor commit.
     fn busy(&self) -> bool {
         self.state || self.flipping.is_some()
@@ -958,6 +967,18 @@ impl Flips {
         }];
         steps.extend(self.next());
         steps
+    }
+
+    /// The commit in flight never ended: its vblank did not come in time. As
+    /// when the driver refuses it, a frame goes back to Live (an app's is
+    /// refused, so Live draws it) and the next flip sets the mode, since what
+    /// the screen shows now is not known; a state change is dropped (the
+    /// next one carries the state). Then a waiting frame may flip.
+    pub fn lost(&mut self) -> Vec<Step> {
+        match self.flipping.as_ref().map(|f| f.frame) {
+            Some(frame) => self.failed_frame(frame, true),
+            None => self.state_failed(),
+        }
     }
 
     /// The session paused: every frame goes back to Live (each one Live
@@ -1338,6 +1359,53 @@ mod tests {
         );
         // Not flipping: nothing.
         assert_eq!(f.failed(0, false), vec![]);
+    }
+
+    #[test]
+    fn a_lost_flip_gives_its_frame_back_and_the_next_one_sets_the_mode() {
+        let mut f = Flips::new(3);
+        f.present(0).expect("live");
+        f.flipped();
+        assert_eq!(f.lost(), vec![], "nothing in flight");
+        f.present(1).expect("live");
+        f.present(2).expect("live");
+        assert!(f.in_flight());
+        assert_eq!(
+            f.lost(),
+            vec![
+                Step::Free(1),
+                Step::Flip {
+                    buffer: 2,
+                    modeset: true,
+                    damage: None,
+                }
+            ],
+            "the shown frame stays, the waiting one goes with the mode"
+        );
+        assert_eq!(f.held(0), Some(Held::Shown));
+        assert_eq!(f.present_client(7), vec![]);
+        f.flipped();
+        assert_eq!(f.lost(), vec![Step::Refused(7)], "an app's frame is drawn");
+        assert!(!f.in_flight());
+    }
+
+    #[test]
+    fn a_lost_state_commit_holds_back_neither_frames_nor_the_pointer() {
+        let mut f = Flips::new(3);
+        f.present(0).expect("live");
+        f.flipped();
+        assert_eq!(f.state_changed(), vec![Step::State]);
+        assert_eq!(f.present(1), Ok(vec![]), "it waits behind the state");
+        assert_eq!(
+            f.lost(),
+            vec![Step::Flip {
+                buffer: 1,
+                modeset: false,
+                damage: None,
+            }]
+        );
+        f.flipped();
+        assert_eq!(f.state_changed(), vec![Step::State], "the pointer moves on");
     }
 
     #[test]

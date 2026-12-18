@@ -114,8 +114,41 @@ pub(super) trait ScreenDriver {
                 let steps = self.parts().map(|(_, flips, _)| flips.try_again());
                 self.steps(steps.unwrap_or_default(), VblankAt::default());
             }
+            Due::FlipLost => self.flip_lost(),
             Due::CursorRestored => self.cursor_restored(),
             Due::GiveUp(why) => self.give_up(why),
+        }
+    }
+
+    /// The vblank of the commit in flight came: it ended. The frame it put on
+    /// the screen, if it showed one.
+    fn ended(&mut self, vblank: VblankAt) -> Option<Frame> {
+        let (_, flips, recovery) = self.parts()?;
+        let steps = flips.flipped();
+        let flipped = steps.iter().find_map(|step| match step {
+            Step::Shown(buffer) => Some(Frame::Buffer(*buffer)),
+            Step::ShownClient(id) => Some(Frame::Client(*id)),
+            _ => None,
+        });
+        recovery.vblank(flipped.is_some());
+        self.steps(steps, vblank);
+        flipped
+    }
+
+    /// The commit in flight had no vblank in time: it is taken as refused
+    /// ([`Recovery::lost`]).
+    fn flip_lost(&mut self) {
+        let now = self.now();
+        let Some((_, flips, recovery)) = self.parts() else {
+            return;
+        };
+        let reaction = recovery.lost(flips, now);
+        tracing::warn!(
+            "the commit in flight had no vblank in time; its frame goes back and the next one sets the mode"
+        );
+        let mut queue = VecDeque::new();
+        if self.react(reaction, &mut queue) {
+            self.steps(queue.into(), VblankAt::default());
         }
     }
 
@@ -254,11 +287,18 @@ pub(super) trait ScreenDriver {
             return false;
         };
         let Some(refusal) = refused else {
-            recovery.accepted(step);
+            recovery.accepted(now);
             return true;
         };
         tracing::warn!(?step, why = refusal.why, "the screen refused a commit");
-        match recovery.refused(step, with_cursor, &refusal, flips, now) {
+        let reaction = recovery.refused(step, with_cursor, &refusal, flips, now);
+        self.react(reaction, queue)
+    }
+
+    /// Carry out what a refused or lost commit leads to; what follows goes
+    /// into `queue`. False when the screen stopped.
+    fn react(&mut self, reaction: Reaction, queue: &mut VecDeque<Step>) -> bool {
+        match reaction {
             Reaction::SeatLost(freed) => {
                 tracing::warn!("the seat may be going; waiting for its pause");
                 queue.retain(|s| !s.is_commit());

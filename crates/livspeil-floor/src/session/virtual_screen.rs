@@ -42,6 +42,12 @@ pub enum Fault {
     Pause,
     /// The seat comes back.
     Resume,
+    /// The vblanks of the next `commits` commits the driver takes never
+    /// come.
+    LoseVblanks {
+        /// How many commits.
+        commits: u32,
+    },
 }
 
 /// Which commits a [`Fault::Refuse`] is about.
@@ -97,6 +103,8 @@ pub struct VirtualScreen {
     seat_active: bool,
     cursor: Option<Cursor>,
     refusing: Vec<Refusing>,
+    /// Commits still to be taken whose vblank never comes.
+    losing: u32,
     /// A commit was accepted and its vblank has not come.
     in_flight: bool,
     /// The pointer with the commit in flight, and on the screen now.
@@ -137,6 +145,7 @@ impl VirtualScreen {
             seat_active: true,
             cursor: cursor.then(Cursor::default),
             refusing: Vec::new(),
+            losing: 0,
             in_flight: false,
             pointer_next: PointerSeen::default(),
             pointer: PointerSeen::default(),
@@ -235,6 +244,7 @@ impl VirtualScreen {
             }),
             Fault::Pause => self.pause(),
             Fault::Resume => self.resume(),
+            Fault::LoseVblanks { commits } => self.losing = commits,
         }
     }
 
@@ -329,27 +339,18 @@ impl VirtualScreen {
         self.steps(steps, VblankAt::default());
     }
 
-    /// The next vblank: the commit in flight ends.
+    /// The next vblank: the commit in flight ends, unless its vblank was
+    /// lost ([`Fault::LoseVblanks`]).
     pub fn vblank(&mut self) -> Ended {
         self.sequence = self.sequence.wrapping_add(1);
         if !std::mem::take(&mut self.in_flight) {
             return Ended::default();
         }
-        let steps = self
-            .parts()
-            .map(|(_, flips, _)| flips.flipped())
-            .unwrap_or_default();
         self.pointer = self.pointer_next;
-        let flipped = steps.iter().find_map(|s| match s {
-            Step::Shown(b) => Some(Frame::Buffer(*b)),
-            Step::ShownClient(id) => Some(Frame::Client(*id)),
-            _ => None,
-        });
-        let vblank = VblankAt {
+        let flipped = self.ended(VblankAt {
             sequence: self.sequence,
             time: None,
-        };
-        self.steps(steps, vblank);
+        });
         Ended {
             flipped,
             state: flipped.is_none(),
@@ -419,6 +420,10 @@ impl ScreenDriver for VirtualScreen {
         };
         if let Some(refusal) = self.refusal(step, seen.plane) {
             return Err(refusal);
+        }
+        if self.losing > 0 {
+            self.losing -= 1;
+            return Ok(());
         }
         self.in_flight = true;
         self.pointer_next = seen;

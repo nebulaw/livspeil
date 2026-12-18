@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::session::DmabufPlane;
+use crate::session::flight::FLIGHT_LIMIT;
 use crate::session::refusals::TRIES;
 
 struct Rig {
@@ -141,7 +142,7 @@ fn a_client_buffer_refused_with_the_mode_does_not_end_the_session() {
 }
 
 /// Present buffer 0 whenever Live has it, as a host does, for `turns` of
-/// `step` each; what was said.
+/// `step` each, a vblank ending each; what was said.
 fn keep_presenting(rig: &mut Rig, turns: usize, step: Duration) -> Vec<String> {
     let mut all = Vec::new();
     let mut held = true;
@@ -153,6 +154,7 @@ fn keep_presenting(rig: &mut Rig, turns: usize, step: Duration) -> Vec<String> {
             rig.present(0);
         }
         rig.screen.pass(step);
+        rig.screen.vblank();
         let said = rig.said();
         held = said.iter().any(|s| s == "free 0");
         all.extend(said);
@@ -183,8 +185,7 @@ fn a_monitor_that_wakes_late_gets_its_picture() {
     rig.refuse(CommitKind::Any, 6);
     let said = keep_presenting(&mut rig, 300, SECOND / 60);
     assert!(!rig.screen.stopped(), "{said:?}");
-    rig.screen.vblank();
-    assert_eq!(rig.said(), ["shown 0"]);
+    assert_eq!(said.last().map(String::as_str), Some("shown 0"));
 }
 
 #[test]
@@ -501,4 +502,86 @@ fn a_present_of_a_buffer_the_floor_still_has_is_answered() {
     assert_eq!(rig.said(), ["free 1", "shown app 9", "shown app 9"]);
     rig.present(8);
     assert_eq!(rig.said(), [""; 0], "no such buffer");
+}
+
+fn sets_the_mode(rig: &VirtualScreen) -> bool {
+    format!("{rig:?}").contains("modeset: true")
+}
+
+#[test]
+fn a_commit_whose_vblank_never_comes_gives_its_frame_back_and_the_next_sets_the_mode() {
+    let mut rig = Rig::new();
+    rig.present(0);
+    rig.screen.vblank();
+    rig.screen.fault(Fault::LoseVblanks { commits: 1 });
+    rig.present(1);
+    for _ in 0..10 {
+        rig.screen.vblank();
+    }
+    assert_eq!(rig.said(), ["shown 0"], "its vblank never came");
+    rig.screen.pass(FLIGHT_LIMIT);
+    assert_eq!(rig.said(), ["free 1"], "taken as lost");
+    rig.present(1);
+    assert_eq!(rig.screen.tries(), 2, "the next one waits out a pause");
+    assert!(sets_the_mode(&rig.screen));
+    rig.screen.pass(SECOND / 10);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["free 0", "shown 1"]);
+    rig.screen.pass(SECOND * 60);
+    assert_eq!(rig.said(), [""; 0], "the session goes on");
+}
+
+#[test]
+fn a_cursor_commit_whose_vblank_never_comes_does_not_hold_back_the_frames() {
+    let mut rig = with_a_pointer();
+    rig.screen.fault(Fault::LoseVblanks { commits: 1 });
+    rig.point(2);
+    rig.present(1);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), [""; 0], "the frame waits behind the cursor");
+    rig.screen.pass(FLIGHT_LIMIT);
+    rig.screen.pass(SECOND / 10);
+    rig.screen.vblank();
+    assert_eq!(rig.said(), ["free 0", "shown 1"]);
+    rig.point(3);
+    assert!(rig.screen.vblank().state, "the pointer moves on");
+}
+
+#[test]
+fn a_lost_cursor_commit_on_a_still_screen_lets_the_pointer_move_on() {
+    let mut rig = with_a_pointer();
+    rig.screen.fault(Fault::LoseVblanks { commits: 1 });
+    rig.point(2);
+    assert!(!rig.screen.vblank().state, "its vblank never came");
+    rig.screen.pass(FLIGHT_LIMIT);
+    rig.point(3);
+    rig.screen.pass(SECOND / 10);
+    assert!(rig.screen.vblank().state, "the pointer moves on");
+    assert_eq!(rig.said(), [""; 0], "no frame was asked for");
+}
+
+#[test]
+fn a_vblank_late_but_in_time_is_not_lost() {
+    let mut rig = Rig::new();
+    rig.present(0);
+    rig.screen.pass(FLIGHT_LIMIT - Duration::from_millis(1));
+    rig.screen.vblank();
+    rig.screen.pass(SECOND * 60);
+    assert_eq!(rig.said(), ["shown 0"]);
+    assert_eq!(rig.screen.tries(), 1);
+}
+
+#[test]
+fn a_screen_that_never_ends_a_commit_ends_the_session_once() {
+    let mut rig = Rig::new();
+    rig.screen.fault(Fault::LoseVblanks { commits: u32::MAX });
+    let said = keep_presenting(&mut rig, 3000, SECOND / 60);
+    assert_eq!(rig.screen.tries(), 7, "{said:?}");
+    let stops: Vec<_> = said.iter().filter(|s| s.starts_with("stopped")).collect();
+    assert_eq!(
+        stops,
+        [
+            "stopped: the screen refused or never showed 7 frames in a row, the last one with no vblank within 1s"
+        ]
+    );
 }

@@ -15,14 +15,17 @@
 //! - Refused with the pointer on the cursor plane, the plane may be the
 //!   reason: it is put aside for a while ([`CursorPlane`]).
 //!
+//! - A commit whose vblank never comes ([`Flight`], A74): it is taken as
+//!   refused when its time is up, and its frame goes back.
+//!
 //! Each of these is one deadline of [`Recovery::timeout`] and
-//! [`Recovery::due`]; the time limit of a flip whose vblank never comes
-//! (A74) belongs here too.
+//! [`Recovery::due`].
 
 use std::time::{Duration, Instant};
 
 use super::cursor_plane::CursorPlane;
 use super::driver::Refusal;
+use super::flight::{FLIGHT_LIMIT, Flight};
 use super::refusals::{After, Refusals, TRIES};
 use super::seat_epoch::SeatEpoch;
 use super::seat_loss::{ErrorClass, SeatLoss};
@@ -50,6 +53,8 @@ pub(super) enum Due {
     Nothing,
     /// The pause after a refusal is over.
     TryAgain,
+    /// The commit in flight had no vblank in time ([`Recovery::lost`]).
+    FlipLost,
     /// The cursor plane may be used again.
     CursorRestored,
     /// The screen cannot go on, for this reason.
@@ -62,17 +67,53 @@ pub(super) struct Recovery {
     pub(super) seat: SeatEpoch,
     seat_loss: SeatLoss,
     refusals: Refusals,
+    flight: Flight,
     pub(super) cursor: CursorPlane,
 }
 
 impl Recovery {
-    /// The driver took `commit`: access is not denied, and a frame taken ends
-    /// a row of refusals. A commit of the state alone does not: the pointer
-    /// moving would keep a screen alive that shows no frame.
-    pub(super) fn accepted(&mut self, commit: &Step) {
+    /// The driver took a commit at `now`: access is not denied, and its
+    /// vblank is awaited.
+    pub(super) fn accepted(&mut self, now: Instant) {
         self.seat_loss.clear();
-        if *commit != Step::State {
+        self.flight.started(now);
+    }
+
+    /// The vblank of the commit in flight came; it showed a frame when
+    /// `shown`, which ends a row of refusals. A commit of the state alone
+    /// does not: the pointer moving would keep a screen alive that shows no
+    /// frame. Nor does a commit the driver took whose vblank never came.
+    pub(super) fn vblank(&mut self, shown: bool) {
+        self.flight.ended();
+        if shown {
             self.refusals.clear();
+        }
+    }
+
+    /// The commit in flight had no vblank in time: it is taken as refused.
+    /// Its frame goes back, the next commit waits out a pause and sets the
+    /// mode (what the screen does is not known), and it counts in the row
+    /// of refusals, so a screen that never ends a commit ends the session.
+    pub(super) fn lost(&mut self, flips: &mut Flips, now: Instant) -> Reaction {
+        if !flips.in_flight() {
+            return Reaction::GoOn {
+                steps: Vec::new(),
+                cursor_aside: false,
+            };
+        }
+        flips.hold();
+        match self.refusals.refused(now) {
+            After::Pause { .. } => Reaction::GoOn {
+                steps: flips.lost(),
+                cursor_aside: false,
+            },
+            After::GiveUp => Reaction::GiveUp(
+                flips.lost(),
+                format!(
+                    "the screen refused or never showed {TRIES} frames in a row, \
+                     the last one with no vblank within {FLIGHT_LIMIT:?}"
+                ),
+            ),
         }
     }
 
@@ -128,9 +169,11 @@ impl Recovery {
         }
     }
 
-    /// A new screen is lent: what the old one refused says nothing of it.
+    /// A new screen is lent: what the old one refused says nothing of it,
+    /// and nothing of it is in flight.
     pub(super) fn screen_lent(&mut self) {
         self.refusals.clear();
+        self.flight.ended();
     }
 
     /// The driver denied access: the seat may be going. `flips` gives every
@@ -143,6 +186,7 @@ impl Recovery {
     ) -> Vec<Step> {
         self.seat_loss.suspect(now, why);
         self.refusals.clear();
+        self.flight.ended();
         flips.map(Flips::pause).unwrap_or_default()
     }
 
@@ -155,6 +199,7 @@ impl Recovery {
         }
         self.seat_loss.clear();
         self.refusals.clear();
+        self.flight.ended();
         true
     }
 
@@ -164,6 +209,7 @@ impl Recovery {
         [
             self.seat_loss.ends_at(),
             self.refusals.again_at(),
+            self.flight.ends_at(),
             self.cursor.again_at(),
         ]
         .into_iter()
@@ -179,6 +225,9 @@ impl Recovery {
         }
         if self.refusals.pause_over(now) {
             return Due::TryAgain;
+        }
+        if self.flight.lost(now) {
+            return Due::FlipLost;
         }
         if self.cursor.pause_over(now, seat_active) {
             return Due::CursorRestored;
@@ -201,17 +250,12 @@ mod tests {
     #[test]
     fn a_commit_that_succeeds_clears_the_suspicion() {
         let now = Instant::now();
-        for taken in [
-            Step::State,
-            Step::FlipClient {
-                id: 1,
-                modeset: false,
-            },
-        ] {
+        for shown in [false, true] {
             let mut recovery = Recovery::default();
             recovery.access_denied("no", None, now);
             assert!(recovery.timeout(now).is_some());
-            recovery.accepted(&taken);
+            recovery.accepted(now);
+            recovery.vblank(shown);
             assert_eq!(recovery.timeout(now), None);
             assert_eq!(
                 recovery.due(now + Duration::from_secs(60), true),

@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The whole session on a screen whose driver refuses and whose seat goes
-//! (A73, A64): the picture comes back with no input, with one pointer, and a
-//! session that must end ends once, with its reason. And on a GPU with no
-//! video memory for one window (A76): the session goes on, and a window
-//! that draws nothing more still shows once memory is back.
+//! The whole session on a screen whose driver refuses, loses vblanks and
+//! whose seat goes (A73, A64, A74): the picture comes back with no input,
+//! with one pointer, and a session that must end ends once, with its reason.
+//! And on a GPU with no video memory for one window (A76): the session goes
+//! on, and a window that draws nothing more still shows once memory is back.
 
 use std::time::Duration;
 
@@ -464,4 +464,59 @@ fn t95_memory_client() {
         tick += 1;
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// The pointer at `x` across the screen at each of `times` after the start.
+fn pointer_moves(times: &[Duration]) -> Vec<(Duration, PointerInput)> {
+    let at = |(i, time): (usize, &Duration)| {
+        #[allow(clippy::cast_precision_loss)]
+        let x = 0.2 + 0.05 * (i % 10) as f64;
+        let event = PointerInput::Absolute {
+            x,
+            y: 0.5,
+            time: *time,
+        };
+        (*time, event)
+    };
+    times.iter().enumerate().map(at).collect()
+}
+
+/// T88: commits whose vblank never comes (A74). The first frame after a
+/// console switch, then a move of the pointer on its plane: each is given up
+/// after a second, and the picture and the pointer move again with no other
+/// input.
+#[test]
+#[ignore = "a probe: needs a GPU"]
+fn t88_a_vblank_that_never_comes_does_not_freeze_the_screen() {
+    let resume = 4 * SECOND + SECOND / 10;
+    let faults = vec![
+        (4 * SECOND, Fault::Pause),
+        (4 * SECOND, Fault::LoseVblanks { commits: 1 }),
+        (resume, Fault::Resume),
+        (8 * SECOND, Fault::LoseVblanks { commits: 1 }),
+    ];
+    let moves: Vec<Duration> = (0..30).map(|i| 8 * SECOND + i * SECOND / 10).collect();
+    let mut input = a_pointer();
+    input.extend(pointer_moves(&moves));
+    let Some((ended, vblanks)) = run(NO_APP, faults, input) else {
+        return;
+    };
+    went_on(&ended);
+    let flipped = |from, to| {
+        between(&vblanks, from, to)
+            .iter()
+            .filter(|v| matches!(v.flipped, Some(Frame::Buffer(_))))
+            .count()
+    };
+    let lost = flipped(resume, resume + SECOND * 8 / 10);
+    let back = flipped(resume, resume + 2 * SECOND);
+    eprintln!("after the switch: {lost} frames in the first 0.8 s, {back} in 2 s");
+    assert_eq!(lost, 0, "the first frame's vblank was lost");
+    assert!(back > 0, "the screen stays frozen");
+    let moved = between(&vblanks, 9 * SECOND + SECOND / 2, 11 * SECOND)
+        .iter()
+        .filter(|v| v.state)
+        .count();
+    eprintln!("the pointer moved on its plane {moved} times after the lost one");
+    assert!(moved > 0, "the cursor plane stays frozen");
 }

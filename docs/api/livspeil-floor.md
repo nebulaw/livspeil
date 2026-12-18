@@ -2148,6 +2148,11 @@ pub enum Fault {
     Pause,
     /// The seat comes back.
     Resume,
+    /// The vblanks of the next `commits` commits the driver takes never come.
+    LoseVblanks {
+        /// How many commits.
+        commits: u32,
+    },
 }
 
 /// Where the pointer is seen.
@@ -2184,7 +2189,7 @@ impl VirtualScreen {
     pub fn fault(&mut self, fault: Fault);
     /// Take in one of Live's messages about frames, the cursor or variable refresh; the others are the owner's of the buffers.
     pub fn message(&mut self, message: ToSession);
-    /// The next vblank: the commit in flight ends.
+    /// The next vblank: the commit in flight ends, unless its vblank was lost ([`Fault::LoseVblanks`]).
     pub fn vblank(&mut self) -> Ended;
 }
 // impl Debug, ScreenDriver
@@ -2488,6 +2493,8 @@ impl Flips {
     pub fn pointer_with(&self, commit: &Step) -> PointerIn;
     /// Whether the session is active (not paused).
     pub fn active(&self) -> bool;
+    /// Whether a commit is in flight: a flip or a commit of the state alone, whose vblank has not come.
+    pub fn in_flight(&self) -> bool;
     /// Start no commit until [`Flips::try_again`] or a pause: the driver refused one, and the next is tried a little later.
     pub fn hold(&mut self);
     /// The hold is over: the waiting frame flips, or a waiting state change goes.
@@ -2513,6 +2520,8 @@ impl Flips {
     pub fn failed(&mut self, buffer: usize, modeset: bool) -> Vec<Step>;
     /// The driver refused to show client buffer `id` (a [`Step::FlipClient`], or its framebuffer could not be made): as [`Flips::failed`], and Live is told it was refused rather than that it is free.
     pub fn failed_client(&mut self, id: u64, modeset: bool) -> Vec<Step>;
+    /// The commit in flight never ended: its vblank did not come in time.
+    pub fn lost(&mut self) -> Vec<Step>;
     /// The session paused: every frame goes back to Live (each one Live did not hold is freed), and the next flip sets the mode.
     pub fn pause(&mut self) -> Vec<Step>;
     /// The session is active again.

@@ -1168,12 +1168,7 @@ impl Output {
     fn drm_event(&mut self, event: &DrmEvent, meta: Option<&DrmEventMetadata>) {
         match event {
             DrmEvent::VBlank(crtc) if *crtc == self.surface.crtc() => {
-                let steps = self
-                    .screen
-                    .as_mut()
-                    .map(|s| s.flips.flipped())
-                    .unwrap_or_default();
-                self.steps(steps, vblank_of(meta));
+                self.ended(vblank_of(meta));
             }
             DrmEvent::VBlank(_) => {}
             DrmEvent::Error(e) => {
