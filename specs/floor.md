@@ -161,6 +161,9 @@ ones, find a display without a socket-activation path. Each quick death
 `first_restart` (500 ms) up to `max_restart` (5 s); `give_up_after` (6)
 quick deaths in a row give up for the session, logged as an error and
 told to Live (`XwaylandDown::GaveUp`). Wayland clients are not affected.
+A restart that cannot start a server (no memory or descriptors just
+after a crash) is one more quick death; only the session's first start
+gives X11 up when it cannot start (`XwaylandDown::CannotStart`).
 An ended server's window manager is kept until its event source has
 delivered its last event (its connection is shut down so that comes
 soon), and only the running server's manager reaches the Floor's

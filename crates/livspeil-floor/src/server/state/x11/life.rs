@@ -46,6 +46,9 @@ pub(in crate::server::state) struct Keeper {
     policy: XwaylandPolicy,
     /// The Floor's turns, once a watchdog needs them.
     turns: Option<Arc<Turns>>,
+    /// Starts to refuse, as a full system would (tests).
+    #[cfg(test)]
+    pub(in crate::server::state) fail_spawns: u32,
     /// Window managers of ended servers whose event source has not yet
     /// delivered its last event. Smithay asks for a manager by its id for
     /// every event its source delivers, so a manager lives until then; its
@@ -153,6 +156,8 @@ impl Keeper {
             grave: None,
             policy,
             turns: None,
+            #[cfg(test)]
+            fail_spawns: 0,
             retired: Vec::new(),
         }
     }
@@ -285,9 +290,14 @@ impl ServerState {
     fn spawn_xwayland(&mut self, streak: u32) {
         let key = ClientKey(self.next_client);
         self.next_client += 1;
+        #[cfg(test)]
+        if self.xwayland.fail_spawns > 0 {
+            self.xwayland.fail_spawns -= 1;
+            return self.xwayland_spawn_failed(streak, "Xwayland: refused by the test".to_owned());
+        }
         let (xwayland, client) = match spawn(&self.dh, key) {
             Ok(started) => started,
-            Err(e) => return self.cannot_start_xwayland(format!("Xwayland: {e}")),
+            Err(e) => return self.xwayland_spawn_failed(streak, format!("Xwayland: {e}")),
         };
         let display = xwayland.display_number();
         let inserted =
@@ -307,7 +317,7 @@ impl ServerState {
                 // The source is dropped with the error: the client is
                 // disconnected and the display's files removed.
                 stop_private_xwayland(display);
-                return self.cannot_start_xwayland(format!("Xwayland source: {e}"));
+                return self.xwayland_spawn_failed(streak, format!("Xwayland source: {e}"));
             }
         };
         let limit = self.xwayland.policy.start_limit;
@@ -337,6 +347,18 @@ impl ServerState {
             streak,
             dead: None,
         });
+    }
+
+    /// A server could not be started. The first start gives X11 up (the
+    /// system has no working XWayland); a restart's failure (no memory or
+    /// descriptors just after a crash) is one more quick death, under the
+    /// policy.
+    fn xwayland_spawn_failed(&mut self, streak: u32, why: String) {
+        if streak == 0 {
+            return self.cannot_start_xwayland(why);
+        }
+        let why = XwaylandExit::Failed(bounded_server_diagnostic(why));
+        self.after_xwayland_death(None, why, streak, None);
     }
 
     fn cannot_start_xwayland(&mut self, why: String) {
@@ -489,6 +511,18 @@ impl ServerState {
             source,
             client: client.id(),
         });
+        self.after_xwayland_death(Some(number), why, streak, served);
+    }
+
+    /// What follows a death, by the policy: a wait before the next server,
+    /// or the end of X11 for the session. Live is told either way.
+    fn after_xwayland_death(
+        &mut self,
+        number: Option<u32>,
+        why: XwaylandExit,
+        streak: u32,
+        served: Option<Duration>,
+    ) {
         let down = match self.xwayland.policy.after_death(streak, served) {
             AfterDeath::Restart { after, streak } => {
                 self.wait_to_restart_xwayland(after, streak);
@@ -505,10 +539,10 @@ impl ServerState {
         };
         match &down {
             XwaylandDown::GaveUp { .. } => {
-                tracing::error!(x_display = number, reason = %down, "floor server: XWayland stopped");
+                tracing::error!(x_display = ?number, reason = %down, "floor server: XWayland stopped");
             }
             _ => {
-                tracing::warn!(x_display = number, reason = %down, "floor server: XWayland stopped")
+                tracing::warn!(x_display = ?number, reason = %down, "floor server: XWayland stopped")
             }
         }
         self.out.send(FromFloor::Xwayland(Err(down)));

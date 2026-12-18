@@ -314,3 +314,45 @@ fn x14_events_a_window_manager_left_queued_never_stop_the_floor() {
         }
     }
 }
+
+/// X15: a restart that cannot start a server (no memory or descriptors
+/// just after a crash) is one more quick death: the next one is tried
+/// after a longer wait, and X11 apps open on it. Only the first start of
+/// the session gives X11 up when it cannot start.
+#[test]
+fn x15_a_restart_that_cannot_start_is_tried_again() {
+    let floor = Floor::with_xwayland(quick(6));
+    let Some(display) = floor.x11_display() else {
+        return;
+    };
+    floor.ask(|state| state.xwayland.fail_spawns = 1);
+    kill_xwayland(display);
+    assert_eq!(
+        floor.xwayland_said(),
+        Err(XwaylandDown::Restarting {
+            why: XwaylandExit::Exited,
+            after: FIRST_RESTART,
+        })
+    );
+    assert_eq!(
+        floor.xwayland_said(),
+        Err(XwaylandDown::Restarting {
+            why: XwaylandExit::Failed("Xwayland: refused by the test".to_owned()),
+            after: FIRST_RESTART * 2,
+        })
+    );
+    let display = floor.xwayland_said().expect("a new XWayland");
+    let app = x11_app(display);
+    x11_window(&app, app.generate_id().expect("id"));
+    floor.until("an X11 window opens", |state| {
+        state.windows.iter().any(|w| w.mapped)
+    });
+
+    let first = Floor::with_xwayland(quick(6));
+    first.ask(|state| state.xwayland.fail_spawns = 1);
+    first.messages.send(ToFloor::StartXwayland).expect("sent");
+    assert!(matches!(
+        first.xwayland_said(),
+        Err(XwaylandDown::CannotStart(_))
+    ));
+}
