@@ -28,15 +28,15 @@ use smithay::{
         xwayland_shell::{XWAYLAND_SHELL_ROLE, XWaylandShellHandler, XWaylandShellState},
     },
     xwayland::{
-        X11Surface, X11Wm, XWayland, XWaylandClientData, XWaylandEvent, XwmHandler,
+        X11Surface, X11Wm, XWayland, XWaylandClientData, XwmHandler,
         xwm::{Reorder, ResizeEdge, WmWindowProperty, X11Window, XwmId},
     },
 };
 
+mod life;
 mod reader;
 
-use self::reader::Reader;
-use super::super::bounded_server_diagnostic;
+pub(super) use self::life::Life;
 use super::super::picture::Area;
 use super::{
     ClientKey, Data, FromFloor, ServerState, Shell, Window, WindowId, clamp_size, signal,
@@ -429,33 +429,6 @@ impl KeyboardTarget<ServerState> for Focus {
     }
 }
 
-/// XWayland, once started.
-#[derive(Debug)]
-pub(super) struct Xwayland {
-    /// The private X display and its lock-owned process.
-    pub(super) display: u32,
-    /// Its client key: every X11 window is its.
-    pub(super) key: ClientKey,
-    /// The window manager, once XWayland is ready.
-    ///
-    /// This field deliberately precedes `client`: Rust drops fields in
-    /// declaration order, and the WM must release its X11 connection before
-    /// the Wayland client is disconnected. Reversing this order can leave
-    /// XWayland alive while the Floor server is shutting down.
-    wm: Option<X11Wm>,
-    /// The Floor's own connection, once XWayland is ready: a window's
-    /// initial state and its app. Dropped before the client, as the WM.
-    reader: Option<Reader>,
-    /// Its Wayland client. Dropped after the WM above.
-    client: Client,
-}
-
-impl Xwayland {
-    pub(super) fn client_id(&self) -> smithay::reexports::wayland_server::backend::ClientId {
-        self.client.id()
-    }
-}
-
 /// A buffer an XWayland surface committed before it was associated with
 /// its X11 window, kept (the newest only) until it is.
 #[derive(Debug)]
@@ -541,99 +514,11 @@ pub(super) fn opened_x11(
 }
 
 impl ServerState {
-    /// Start XWayland (once); Live is told how it went.
-    pub(super) fn start_xwayland(&mut self) {
-        if std::mem::replace(&mut self.xwayland_tried, true) {
-            return;
-        }
-        let key = ClientKey(self.next_client);
-        self.next_client += 1;
-        let (xwayland, client) = match spawn(&self.dh, key) {
-            Ok(started) => started,
-            Err(e) => {
-                let reason = bounded_server_diagnostic(format!("Xwayland: {e}"));
-                tracing::warn!(reason = %reason, "floor server: no X11");
-                self.out.send(FromFloor::Xwayland(Err(reason)));
-                return;
-            }
-        };
-        let display = xwayland.display_number();
-        let inserted =
-            self.handle
-                .insert_source(xwayland, |event, (), data: &mut Data| match event {
-                    XWaylandEvent::Ready {
-                        x11_socket,
-                        display_number,
-                    } => data.state.xwayland_ready(x11_socket, display_number),
-                    XWaylandEvent::Error => data
-                        .state
-                        .xwayland_failed("Xwayland stopped while starting".to_owned()),
-                });
-        if let Err(e) = inserted {
-            let reason = bounded_server_diagnostic(format!("Xwayland source: {e}"));
-            self.out.send(FromFloor::Xwayland(Err(reason)));
-            stop_private_xwayland(display);
-            return;
-        }
-        self.xwayland = Some(Xwayland {
-            display,
-            key,
-            client,
-            wm: None,
-            reader: None,
-        });
-    }
-
-    /// XWayland is ready: become its window manager and tell Live.
-    fn xwayland_ready(&mut self, socket: UnixStream, number: u32) {
-        let Some(client) = self.xwayland.as_ref().map(|x| x.client.clone()) else {
-            return;
-        };
-        match X11Wm::start_wm(self.handle.clone(), socket, client) {
-            Ok(wm) => {
-                // Without it X11 windows still open, as before A34: none
-                // starts fullscreen, and only XWayland's first takes the
-                // focus.
-                let reader = Reader::connect(number)
-                    .inspect_err(|e| {
-                        tracing::warn!("floor server: X11 window states not read: {e}");
-                    })
-                    .ok();
-                if let Some(x) = self.xwayland.as_mut() {
-                    x.wm = Some(wm);
-                    x.reader = reader;
-                }
-                tracing::info!("floor server: X11 on DISPLAY=:{number}");
-                self.out.send(FromFloor::Xwayland(Ok(number)));
-            }
-            Err(e) => self.xwayland_failed(format!("X11 window manager: {e}")),
-        }
-    }
-
-    fn xwayland_failed(&mut self, why: String) {
-        let why = bounded_server_diagnostic(why);
-        tracing::warn!("floor server: no X11 ({why})");
-        if let Some(x) = self.xwayland.take() {
-            let display = x.display;
-            x.client.kill(
-                &self.dh,
-                smithay::reexports::wayland_server::backend::protocol::ProtocolError {
-                    code: 0,
-                    object_id: 1,
-                    object_interface: "wl_display".to_owned(),
-                    message: why.clone(),
-                },
-            );
-            stop_private_xwayland(display);
-        }
-        self.out.send(FromFloor::Xwayland(Err(why)));
-    }
-
     /// What a mapping X11 window asked for before (EWMH's initial
     /// `_NET_WM_STATE`): a fullscreen wish is Live's once the window is
     /// open, as an xdg window's from before its first commit is.
     fn read_initial_state(&mut self, window: &X11Surface) {
-        let Some(reader) = self.xwayland.as_ref().and_then(|x| x.reader.as_ref()) else {
+        let Some(reader) = self.xwayland.reader() else {
             return;
         };
         if !reader.initial(window.window_id()).fullscreen {
@@ -653,7 +538,7 @@ impl ServerState {
     /// app's first, as a Wayland client's first window is. False without
     /// the Floor's connection (every X11 window is XWayland's then).
     pub(super) fn x11_new_app(&self, index: usize) -> bool {
-        let Some(reader) = self.xwayland.as_ref().and_then(|x| x.reader.as_ref()) else {
+        let Some(reader) = self.xwayland.reader() else {
             return false;
         };
         let app = |w: &Window| w.x11().map(|x| reader.app(x.window_id()));
@@ -680,7 +565,7 @@ impl ServerState {
     }
 
     fn xwayland_key(&self) -> Option<ClientKey> {
-        self.xwayland.as_ref().map(|x| x.key)
+        self.xwayland.key()
     }
 
     /// Note where Live shows window `id`'s content; an X11 window is
@@ -725,7 +610,7 @@ impl ServerState {
         // The focused window is on top of X11's stack too, so its menus
         // and the windows it opens come above the others.
         if activated
-            && let Some(wm) = self.xwayland.as_mut().and_then(|x| x.wm.as_mut())
+            && let Some(wm) = self.xwayland.wm_mut()
             && let Err(e) = wm.raise_window(&x)
         {
             tracing::debug!("floor server: cannot raise an X11 window: {e}");
@@ -862,8 +747,7 @@ impl XwmHandler for ServerState {
         // from surfaces of the XWayland it manages: the manager exists
         // from before its first event, and is kept until the server ends.
         self.xwayland
-            .as_mut()
-            .and_then(|x| x.wm.as_mut())
+            .wm_mut()
             .expect("an X11 window manager is running")
     }
 

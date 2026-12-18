@@ -74,20 +74,7 @@ impl Inspect for ServerState {
                 );
         });
         self.inspect_memory(out);
-        out.row(
-            "XWayland",
-            self.xwayland.as_ref().map_or_else(
-                || {
-                    if self.xwayland_tried {
-                        "failed or stopped"
-                    } else {
-                        "not started"
-                    }
-                    .to_owned()
-                },
-                |x| format!("display :{}, client {}", x.display, x.key.0),
-            ),
-        );
+        out.row("XWayland", self.xwayland.describe());
         let (hidden, windows): (Vec<_>, Vec<_>) =
             self.windows.iter().partition(|w| w.hidden_x11().is_some());
         out.section("windows", windows.len(), None, |out| {

@@ -96,8 +96,7 @@ impl ServerState {
             waits: HashMap::new(),
             next_wait: 0,
             applying: None,
-            xwayland: None,
-            xwayland_tried: false,
+            xwayland: Life::Off,
             xwayland_shell: XWaylandShellState::new::<ServerState>(dh),
             unpaired: HashMap::new(),
             handle,
@@ -191,10 +190,7 @@ impl ServerState {
 
     /// One more `wl_shm` pool file for `client`, unless it holds its cap.
     pub(crate) fn take_pool_file(&mut self, client: &Client) -> Result<PoolFile, PoolsFull> {
-        let xwayland = self
-            .xwayland
-            .as_ref()
-            .is_some_and(|x| x.client_id() == client.id());
+        let xwayland = self.xwayland.client_id() == Some(client.id());
         self.shm_pools.take(client.id(), xwayland)
     }
 

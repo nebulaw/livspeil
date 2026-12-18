@@ -171,7 +171,7 @@ use smithay::{
 
 use crate::{DmabufLayout, listener::Listener};
 
-use x11::{Focus, Unpaired, Xwayland, opened_x11};
+use x11::{Focus, Life, Unpaired, opened_x11};
 
 use super::layer_geometry::LayerArrangement;
 use super::picture::{Area, Crop, Picture, crop_of};
@@ -840,10 +840,9 @@ pub(crate) struct ServerState {
     next_wait: u64,
     /// The render node opening of the wait being applied now.
     applying: Option<u64>,
-    /// XWayland, once Live asked for it and it could start.
-    xwayland: Option<Xwayland>,
-    /// Starting it was tried (once).
-    xwayland_tried: bool,
+    /// XWayland's life: whether it runs, and its process and window
+    /// manager while it does.
+    xwayland: Life,
     /// Kept alive: it owns the `xwayland_shell_v1` global (only XWayland
     /// sees it).
     xwayland_shell: XWaylandShellState,

@@ -133,7 +133,7 @@ impl ServerState {
         // generic path: the explicit private-process shutdown below is its
         // single lifetime boundary, avoiding a second disconnect callback
         // racing the first child take.
-        let xwayland_client = self.xwayland.as_ref().map(Xwayland::client_id);
+        let xwayland_client = self.xwayland.client_id();
         let mut clients = Vec::new();
         backend.with_all_clients(|client| clients.push(client));
         for client in clients {
@@ -151,8 +151,8 @@ impl ServerState {
         // Drop the WM connection and XWayland's client handle while the
         // event loop is still alive. This makes private XWayland teardown
         // deterministic for repeated nested sessions and test probes.
-        let display = self.xwayland.as_ref().map(|x| x.display);
-        self.xwayland.take();
+        let display = self.xwayland.display();
+        self.xwayland = Life::Down("the server stopped".to_owned());
         if let Some(display) = display {
             x11::stop_private_xwayland(display);
         }
