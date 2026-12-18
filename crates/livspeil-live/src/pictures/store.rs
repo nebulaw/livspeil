@@ -193,6 +193,13 @@ impl Store {
         }
     }
 
+    /// XWayland is starting again: launches wait for its new display.
+    pub(crate) fn xwayland_restarting(&mut self) {
+        if let Some(gate) = &self.ready_gate {
+            gate.unresolve();
+        }
+    }
+
     pub(crate) fn set_ready_gate(&mut self, gate: LaunchGate) {
         self.ready_gate = Some(gate);
     }

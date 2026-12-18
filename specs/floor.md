@@ -154,10 +154,17 @@ goes, which disconnects its Wayland client once and removes the display's
 lock and sockets. Smithay's shell state, which pairs surface serials with
 surfaces and never forgets them, is made anew with each server, as a new
 server counts its serials from the start again. Live is told at once
-(`FromFloor::Xwayland(Err(XwaylandDown::Restarting { .. }))`), so the
-launcher and the session environment hand out no `DISPLAY` until the new
-server is ready; then it is told the new number, which is the same one
-when its files are gone (normally), else the next free one. The restart
+(`FromFloor::Xwayland(Err(XwaylandDown::Restarting { .. }))`): the
+launcher's launches wait for the new server, as at the session's start
+(bounded by the restart wait and the start limit, after which the Floor
+says again), and start with its number; the session's activation
+environment keeps the old `DISPLAY` until a new number replaces it, so
+it is published once per new display, by a `dbus-update-activation-environment`
+that runs beside the session host's pump and is reaped by a later pump.
+The new number is the same one when the old server's files are gone
+(normally), else the next free one. When X11 is given up or cannot start,
+launches start without a `DISPLAY` and the activation environment
+clears it. The restart
 is eager, after a wait: programs started meanwhile, and D-Bus-activated
 ones, find a display without a socket-activation path. Each quick death
 (before ready, or within `healthy_after`) doubles the wait from

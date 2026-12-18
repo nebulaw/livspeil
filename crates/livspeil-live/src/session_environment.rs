@@ -16,7 +16,7 @@
 //! activation environment is not modified by nested Live.
 
 use std::ffi::OsString;
-use std::process::Command;
+use std::process::{Child, Command, ExitStatus, Stdio};
 
 const WAYLAND_DISPLAY: &str = "WAYLAND_DISPLAY";
 const DISPLAY: &str = "DISPLAY";
@@ -41,6 +41,9 @@ pub(crate) struct SessionEnvironment {
     /// Whether at least one publication succeeded and this instance owns the
     /// activation keys it may later restore.
     owned: bool,
+    /// A publication still running: it runs beside the session host's pump
+    /// and is reaped by a later one.
+    publishing: Option<(Child, &'static str)>,
 }
 
 impl SessionEnvironment {
@@ -55,6 +58,7 @@ impl SessionEnvironment {
             xwayland_display: None,
             previous,
             owned: false,
+            publishing: None,
         };
         environment.publish("start");
         environment
@@ -64,6 +68,7 @@ impl SessionEnvironment {
     /// `None` is also meaningful: it removes a stale outer `DISPLAY` from the
     /// activation environment while the native Wayland path is active.
     pub(crate) fn set_xwayland_display(&mut self, display: Option<u32>) {
+        self.reap(false);
         if self.xwayland_display == display {
             return;
         }
@@ -105,24 +110,19 @@ impl SessionEnvironment {
         ]
     }
 
+    /// Start publishing this session's assignments; the update runs beside
+    /// the pump (a publication still running is waited for first, so they
+    /// apply in order).
     fn publish(&mut self, operation: &'static str) {
+        self.reap(true);
         let assignments = self.assignments();
         match Command::new("dbus-update-activation-environment")
             .arg("--systemd")
             .args(assignments)
-            .status()
+            .stdin(Stdio::null())
+            .spawn()
         {
-            Ok(status) if status.success() => {
-                self.owned = true;
-                tracing::debug!(operation, "session activation environment updated");
-            }
-            Ok(status) => {
-                tracing::warn!(
-                    operation,
-                    status = ?status.code(),
-                    "session activation environment update was rejected"
-                );
-            }
+            Ok(child) => self.publishing = Some((child, operation)),
             Err(error) => {
                 tracing::warn!(
                     operation,
@@ -131,6 +131,38 @@ impl SessionEnvironment {
                 );
             }
         }
+    }
+
+    /// Reap a finished publication (waiting for it if `wait`), and record
+    /// how it went.
+    fn reap(&mut self, wait: bool) {
+        let Some((child, operation)) = &mut self.publishing else {
+            return;
+        };
+        let operation = *operation;
+        let finished: std::io::Result<Option<ExitStatus>> = if wait {
+            child.wait().map(Some)
+        } else {
+            child.try_wait()
+        };
+        match finished {
+            Ok(None) => return,
+            Ok(Some(status)) if status.success() => {
+                self.owned = true;
+                tracing::debug!(operation, "session activation environment updated");
+            }
+            Ok(Some(status)) => {
+                tracing::warn!(
+                    operation,
+                    status = ?status.code(),
+                    "session activation environment update was rejected"
+                );
+            }
+            Err(error) => {
+                tracing::warn!(operation, error = %error, "session activation environment update lost");
+            }
+        }
+        self.publishing = None;
     }
 
     fn restore(&self) {
@@ -161,6 +193,7 @@ impl SessionEnvironment {
 
 impl Drop for SessionEnvironment {
     fn drop(&mut self) {
+        self.reap(true);
         if !self.owned {
             return;
         }
@@ -207,6 +240,7 @@ mod tests {
             xwayland_display: None,
             previous: Vec::new(),
             owned: false,
+            publishing: None,
         };
         assert_eq!(
             environment.assignments(),

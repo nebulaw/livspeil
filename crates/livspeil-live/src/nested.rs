@@ -45,7 +45,7 @@ use livspeil_floor::{
     open_files::{program_command, shell_command},
     server::{
         ClientKey, Constraint, Edges, FloorSender, FromFloor, LayerSurfaceKind, Mods, RelativeMove,
-        Server, ServerError, ServerOptions, ToFloor, WindowId,
+        Server, ServerError, ServerOptions, ToFloor, WindowId, XwaylandDown,
     },
 };
 use livspeil_ui_core::{
@@ -107,6 +107,15 @@ impl LaunchGate {
         state
             .children
             .spawn_args_with_display(argv, &socket, display)
+    }
+
+    /// XWayland is starting again (A78): launches wait for the new
+    /// display, as at the session's start (the wait is bounded by the
+    /// Floor's restart wait and start limit, after which it says).
+    pub(crate) fn unresolve(&self) {
+        let mut state = self.0.borrow_mut();
+        state.resolved = false;
+        state.display = None;
     }
 
     pub(crate) fn resolve(&self, display: Option<u32>) {
@@ -566,16 +575,26 @@ impl Nested {
                     self.deliver(app, client, message);
                 }
             }
-            FromFloor::Xwayland(result) => {
-                // Programs started while there is none get no DISPLAY; a
-                // new server's number replaces it (A78).
-                if let Err(down) = &result {
-                    tracing::warn!(reason = %down, "no XWayland");
+            FromFloor::Xwayland(result) => match result {
+                // A new server's number replaces the old one (A78).
+                Ok(display) => {
+                    self.xdisplay.set(Some(display));
+                    self.store.borrow_mut().xwayland_ready(Some(display));
                 }
-                let display = result.ok();
-                self.xdisplay.set(display);
-                self.store.borrow_mut().xwayland_ready(display);
-            }
+                // Launches wait for the new server. The published DISPLAY
+                // stays until a new one replaces it (usually the same
+                // number), so it is published once per new display.
+                Err(down @ XwaylandDown::Restarting { .. }) => {
+                    tracing::warn!(reason = %down, "XWayland starts again");
+                    self.store.borrow_mut().xwayland_restarting();
+                }
+                // None for the session: programs start without a DISPLAY.
+                Err(down) => {
+                    tracing::warn!(reason = %down, "no XWayland");
+                    self.xdisplay.set(None);
+                    self.store.borrow_mut().xwayland_ready(None);
+                }
+            },
             FromFloor::Closed(window) => self.closed(app, window, message),
             FromFloor::Disconnected(client) => {
                 self.owners.retain(|_, c| *c != client);
@@ -1498,10 +1517,19 @@ mod tests {
         let gate = LaunchGate::new("wayland-42".to_owned(), Children::default());
         gate.resolve(Some(7));
         assert_eq!(gate.0.borrow().display, Some(7));
-        gate.resolve(None);
+        // XWayland starts again: a launch meanwhile waits for the new
+        // display instead of starting without one.
+        gate.unresolve();
         assert_eq!(gate.0.borrow().display, None, "the dead server's display");
+        gate.launch(&["true".to_owned()]).expect("queued");
+        assert_eq!(gate.0.borrow().pending.len(), 1, "it waits");
         gate.resolve(Some(8));
         assert_eq!(gate.0.borrow().display, Some(8));
+        assert!(gate.0.borrow().pending.is_empty(), "started on the new one");
+        // Given up: launches start without a display.
+        gate.unresolve();
+        gate.resolve(None);
+        assert_eq!(gate.0.borrow().display, None);
     }
 
     #[test]
