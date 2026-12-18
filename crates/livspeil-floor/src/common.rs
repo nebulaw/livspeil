@@ -19,10 +19,12 @@ use smithay::{
         calloop::{Interest, LoopHandle, Mode as PollMode, PostAction, generic::Generic},
         wayland_server::Display,
     },
-    wayland::socket::ListeningSocketSource,
 };
 
-use crate::state::{ClientState, FloorState};
+use crate::{
+    listener::Listener,
+    state::{ClientState, FloorState},
+};
 
 /// Keep a client-controlled command useful in diagnostics without allowing a
 /// malformed launch option to create an unbounded log record.
@@ -89,10 +91,10 @@ pub fn insert_wayland_sources(
     handle: &LoopHandle<'_, Data>,
     display: &mut Display<FloorState>,
 ) -> Result<String, BackendError> {
-    let socket = ListeningSocketSource::new_auto().map_err(|e| ctx("wayland socket", e))?;
-    let name = socket.socket_name().to_string_lossy().into_owned();
-    handle
-        .insert_source(socket, |stream, _, data| {
+    let socket = Listener::bind().map_err(|e| ctx("wayland socket", e))?;
+    let name = socket.name();
+    socket
+        .insert(handle, |stream, data: &mut Data| {
             if let Err(err) = data
                 .display
                 .handle()

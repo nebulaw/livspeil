@@ -239,6 +239,26 @@ impl Children {
 // impl Drop
 ```
 
+## `listener`
+
+```rust
+/// The bound socket (`$XDG_RUNTIME_DIR/wayland-N`), before it is in a loop.
+#[derive(Debug)]
+pub struct Listener { /* private fields */ }
+impl Listener {
+    /// Bind the first free `wayland-1` to `wayland-32` (not `wayland-0`, which clients without `WAYLAND_DISPLAY` would take for another compositor).
+    pub fn bind() -> Result<Self, BindError>;
+    /// The socket's name, for `WAYLAND_DISPLAY`.
+    pub fn name(&self) -> String;
+    /// Listen in `handle`'s loop: each connection goes to `on_client`; a failed `accept` waits and tries again, and never ends the loop.
+    pub fn insert<'l, D: 'l>(
+        self,
+        handle: &LoopHandle<'l, D>,
+        mut on_client: impl FnMut(UnixStream, &mut D) + 'l,
+    ) -> Result<RegistrationToken, calloop::Error>;
+}
+```
+
 ## `state`
 
 ```rust

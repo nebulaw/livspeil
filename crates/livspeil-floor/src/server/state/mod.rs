@@ -156,7 +156,6 @@ use smithay::{
             XdgPopupSurfaceData, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
             decoration::{XdgDecorationHandler, XdgDecorationState},
         },
-        socket::ListeningSocketSource,
         text_input::TextInputManagerState,
         viewporter::{ViewportCachedState, ViewporterState},
         xdg_activation::{
@@ -167,7 +166,7 @@ use smithay::{
     xwayland::X11Surface,
 };
 
-use crate::DmabufLayout;
+use crate::{DmabufLayout, listener::Listener};
 
 use x11::{Focus, Unpaired, Xwayland, opened_x11};
 
@@ -970,10 +969,10 @@ fn open(
     let state = ServerState::new(&dh, &options, out, event_loop.get_signal(), handle.clone());
 
     let socket = if options.listen {
-        let socket = ListeningSocketSource::new_auto().map_err(|e| fail("wayland socket", e))?;
-        let name = socket.socket_name().to_string_lossy().into_owned();
-        handle
-            .insert_source(socket, |stream, (), data: &mut Data| {
+        let socket = Listener::bind().map_err(|e| fail("wayland socket", e))?;
+        let name = socket.name();
+        socket
+            .insert(&handle, |stream, data: &mut Data| {
                 data.state.add_client(stream);
             })
             .map_err(|e| fail("socket source", e))?;

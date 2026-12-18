@@ -290,6 +290,32 @@ all modes. The Floor owns untrusted client input, Linux seat/display access
 and protocol lifecycle. The only `unsafe` code is isolated in the GPU
 interop crate for DMA-BUF import and DRM presentation.
 
+### File descriptors (A75)
+
+Every client costs the session's process descriptors: its connection,
+and the files it hands over. Running out of them must cost one app, never
+the session.
+
+- **Accepting never ends the loop.** Apps connect through one source,
+  `livspeil_floor::listener::Listener`, used by the server and by the
+  spike backends (`common.rs`). Smithay's `ListeningSocketSource`
+  returned `accept`'s error from `process_events`, and calloop's `run`
+  ended with it, so with every descriptor in use the next app ended the
+  session (`SessionEnd::Floor`). Now an error that is not one
+  connection's own (`EMFILE`, `ENFILE`, `ENOBUFS`, `ENOMEM`) disables the
+  source, and a one-shot timer enables it again after 50 ms, doubling to
+  1 s while the error lasts; should the loop fail to take the socket
+  back (`epoll` out of memory too), the timer tries again every second.
+  The first failure is logged, then one line every 10 s, and one line
+  once accepts have worked for 10 s: accepts that flap at the limit keep
+  the long wait and the sampled log. The app waits in
+  the socket's backlog meanwhile and gets in once descriptors are free.
+  A timer rather than the reserve-descriptor trick: the process has
+  several threads, so the freed slot can be taken before `accept` gets
+  it, the trick does nothing for `ENFILE` or memory, and it turns away an
+  app that a moment later could have come in. calloop's timers need no
+  descriptor, so one can be armed when none are left.
+
 ## Part 2: Surface trees
 
 Implementation status (December 6): this is a design contract, not an

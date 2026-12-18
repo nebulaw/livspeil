@@ -87,6 +87,9 @@ impl DmabufLayout {
 pub mod common;
 
 #[cfg(target_os = "linux")]
+pub mod listener;
+
+#[cfg(target_os = "linux")]
 pub mod state;
 
 #[cfg(target_os = "linux")]

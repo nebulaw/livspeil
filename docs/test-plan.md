@@ -470,6 +470,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N172 | The same fault while a window's child surface grows (its larger texture refused), then the window commits only its root (A76) | The child shows at its new size with its new picture: never its old texture stretched, never blank |
 | N173 | The same fault while a window shows GPU buffers (DMA-BUF): one buffer committed during it (A76) | The window keeps the buffer it showed, the refused one goes back to its client, and once memory is free the client's next commit of the same wl_buffer shows (Live kept its planes, which the Floor sends with the first commit only). Without kept planes: it never shows |
 | N174 | The same fault while a window adds a child surface; after 0.15 s without commits the window is asked for again and that resend is refused too; then its root commits every frame, and memory comes back (A76) | The child shows though a frame of the window always waits. With the ask only on a frame-less picture: it never shows |
+| N175 | Every descriptor of the process in use (its soft limit lowered to 128), an app connects; 0.8 s later descriptors are freed (A75, `tests/descriptors.rs`) | The server goes on and spends under 0.2 s of CPU meanwhile; the app gets in and its round trip is answered. Before A75: the session ended (`Too many open files`) |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
