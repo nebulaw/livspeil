@@ -239,14 +239,14 @@ impl ServerState {
     /// Give back a DMA-BUF commit that never reached Live: signal its
     /// release point and release the buffer, unless Live still holds an
     /// earlier commit of it (that hold's return releases it), `kept` is
-    /// the same buffer committed again, or another surface's commit of it
-    /// still waits for room.
+    /// the same buffer committed again, or another commit of it is unsent
+    /// ([`PartState::has_unsent`]).
     pub(super) fn drop_unsent_gpu(&mut self, unsent: Option<UnsentGpu>, kept: Option<&WlBuffer>) {
         let Some(UnsentGpu { buffer, release }) = unsent else {
             return;
         };
         signal(release);
-        if kept.is_some_and(|kept| kept.id() == buffer.id()) || self.waits_for_room(&buffer) {
+        if kept.is_some_and(|kept| kept.id() == buffer.id()) || self.has_unsent(&buffer) {
             return;
         }
         let ledger = self
@@ -328,23 +328,30 @@ impl ServerState {
     }
 
     /// Tell the client that GPU buffer `id`, which Live holds no more, is its
-    /// own again, unless it still waits for room on some surface: what
-    /// takes that commit away then gives it back.
+    /// own again, unless a surface has a commit of it Live has not received:
+    /// the client drawing in it would change what that commit shows. It
+    /// goes back after that commit, or with it.
     ///
-    /// No test makes that happen: a buffer is both known to Live and
-    /// refused only if it is committed on windows of two payers, as X11
-    /// apps that share a pixmap could.
+    /// No test has such a commit wait for room: a buffer is both known to
+    /// Live and refused only if it is committed on windows of two payers,
+    /// as X11 apps that share a pixmap could.
     fn release_unless_used(&mut self, id: u64) {
         let Some(buffer) = self.gpu.get(&id).map(|g| g.buffer.clone()) else {
             return;
         };
-        if self.waits_for_room(&buffer) {
+        if self.has_unsent(&buffer) {
             return;
         }
         if let Some(g) = self.gpu.get_mut(&id) {
             g.released = true;
             g.buffer.release();
         }
+    }
+
+    /// Whether some surface has a commit of `buffer` Live has not received.
+    fn has_unsent(&self, buffer: &WlBuffer) -> bool {
+        let mut parts = self.windows.iter().flat_map(Window::parts);
+        parts.any(|part| part.has_unsent(buffer))
     }
 
     /// Whether a window has content deferred because its GPU hold budget was

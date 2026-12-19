@@ -3853,6 +3853,39 @@ fn n51b_gpu_hold_budget_defers_the_seventeenth_commit_until_release() {
     fx.until(|client| client.released.contains(&buffer_id));
 }
 
+/// N194: Live gives back every commit it has of a buffer while a newer one
+/// is not sent yet. The buffer stays the server's until Live is done with
+/// that one too.
+#[test]
+fn n194_a_buffer_with_a_commit_not_sent_yet_is_not_given_back() {
+    const MAX_HELD: u64 = 16;
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    fx.opened();
+    let plane = file(480 * 300 * 4);
+    let qh = fx.queue.handle();
+    let buffer = fx
+        .client
+        .dmabuf_buffer(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    for n in 1..=MAX_HELD {
+        fx.client.attach(&buffer, 480, 300);
+        fx.expect(|m| root_buffer(m).filter(|(_, b)| b.commit == n).map(|_| ()));
+    }
+    let id = commits(&fx)[0].0;
+    fx.client.attach(&buffer, 480, 300);
+    fx.step();
+    fx.server.send(ToFloor::Release { id, upto: MAX_HELD });
+    let upto = MAX_HELD + 1;
+    fx.expect(|m| root_buffer(m).filter(|(_, b)| b.commit == upto).map(|_| ()));
+    fx.step();
+    assert!(fx.client.released.is_empty(), "Live has the newest commit");
+
+    fx.server.send(ToFloor::Release { id, upto });
+    let buffer = wayland_client::Proxy::id(&buffer);
+    fx.until(|c| c.released.contains(&buffer));
+    assert_eq!(fx.client.released.len(), 1, "back once");
+}
+
 #[test]
 fn n51c_explicit_sync_hold_budget_preserves_release_order() {
     let Some(gpu) = gpu("n51c") else {
@@ -4450,9 +4483,7 @@ fn n189_the_release_point_of_a_commit_not_sent_yet_survives_a_reopening() {
     reopen_render_node(&mut fx, &gpu);
     let sent = usize::try_from(MAX_HELD).expect("small");
     assert_eq!(commits(&fx).len(), sent, "the last commit waits");
-    // All but one, which still holds the buffer.
-    let upto = MAX_HELD - 1;
-    fx.server.send(ToFloor::Release { id, upto });
+    fx.server.send(ToFloor::Release { id, upto: MAX_HELD });
     let upto = MAX_HELD + 1;
     fx.expect(|m| root_buffer(m).filter(|(_, b)| b.commit == upto).map(|_| ()));
     assert_eq!(gpu.reached(handle), 1, "Live has it");

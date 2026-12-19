@@ -513,6 +513,14 @@ impl PartState {
         }
     }
 
+    /// Whether it keeps a commit of `buffer` that Live has not received:
+    /// to be sent, or waiting for room.
+    fn has_unsent(&self, buffer: &WlBuffer) -> bool {
+        let to_send = self.gpu.as_ref().filter(|_| self.gpu_unsent);
+        to_send.is_some_and(|(unsent, _)| unsent.id() == buffer.id())
+            || self.waiting.as_ref().is_some_and(|w| w.is_of(buffer))
+    }
+
     /// The release points it keeps.
     fn releases(&self) -> impl Iterator<Item = &Release> {
         let waiting = self.waiting.iter().filter_map(Waiting::release);

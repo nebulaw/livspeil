@@ -83,7 +83,7 @@ impl Waiting {
         self.unsent
     }
 
-    fn is_of(&self, buffer: &WlBuffer) -> bool {
+    pub(super) fn is_of(&self, buffer: &WlBuffer) -> bool {
         self.unsent.buffer.id() == buffer.id()
     }
 }
@@ -221,11 +221,6 @@ impl ServerState {
             BufferAssignment::Removed => None,
         };
         self.drop_unsent_gpu(Some(older.into_unsent()), kept);
-    }
-
-    /// Whether `buffer` waits for room on some surface.
-    pub(super) fn waits_for_room(&self, buffer: &WlBuffer) -> bool {
-        self.waiting.get() != 0 && self.all_waiting().any(|waiting| waiting.is_of(buffer))
     }
 
     /// The client destroyed `buffer`: it waits for room nowhere, so nothing

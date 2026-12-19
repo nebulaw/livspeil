@@ -754,7 +754,8 @@ point is signalled by the Floor (from the CPU) when Live gives that
 commit back. Live gives back each commit it is done with by number
 (`ToFloor::Release { id, upto }`), so a buffer committed again, or shown
 in two windows, is not let go early; `wl_buffer.release` follows once no
-commit holds the buffer.
+commit holds the buffer: none Live has, and none the Floor has still to
+send or keeps waiting for room.
 
 ### The GPU buffer budget (A77, D114)
 
