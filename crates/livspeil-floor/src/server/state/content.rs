@@ -166,7 +166,7 @@ impl ServerState {
         self.pending_surface_frames.insert(self.windows[index].id);
         let part = self.ensure_child_part(index, surface);
         let (assignment, damage) = take_commit(surface);
-        let release = with_states(surface, release_of);
+        let release = self.take_release(surface);
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer))
                 if self.admitted_dmabuf(&buffer).is_some() =>
@@ -239,7 +239,7 @@ impl ServerState {
         part: SurfacePartId,
         surface: &WlSurface,
         buffer: WlBuffer,
-        release: Option<DrmSyncPoint>,
+        release: Option<Release>,
     ) {
         let payer = self.payer(index);
         let Some((_id, commit)) = self.next_commit(&buffer, payer) else {
@@ -308,7 +308,7 @@ impl ServerState {
                     if let (Some(BufferAssignment::NewBuffer(buffer)), _) = commit_of(states) {
                         buffer.release();
                     }
-                    signal(release);
+                    signal_point(release);
                 });
             }
         }) {

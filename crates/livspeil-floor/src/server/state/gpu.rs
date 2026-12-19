@@ -183,6 +183,16 @@ impl ServerState {
         self.syncobj.as_ref().map_or(0, |s| s.generation)
     }
 
+    /// Take the release point of the commit `surface` last applied (see
+    /// [`release_of`]), made under the render node opening of now, or of
+    /// when the commit began to wait.
+    pub(super) fn take_release(&self, surface: &WlSurface) -> Option<Release> {
+        let now = self.generation();
+        let generation = self.applying.map_or(now, |g| g.min(now));
+        let point = with_states(surface, release_of)?;
+        Some(Release { point, generation })
+    }
+
     /// Hold GPU buffer `id` for commit `commit` of `window`, sent to
     /// Live, with its `release` point, until Live gives it back.
     pub(super) fn hold(
@@ -190,10 +200,8 @@ impl ServerState {
         id: u64,
         commit: u64,
         window: WindowId,
-        release: Option<DrmSyncPoint>,
+        release: Option<Release>,
     ) {
-        let now = self.generation();
-        let generation = self.applying.map_or(now, |g| g.min(now));
         let Some(g) = self.gpu.get_mut(&id) else {
             signal(release);
             return;
@@ -202,7 +210,6 @@ impl ServerState {
             commit,
             window,
             release,
-            generation,
         });
         if g.held.len() > MAX_HELD {
             tracing::error!(
@@ -389,24 +396,28 @@ impl ServerState {
         self.prune_devices();
     }
 
-    /// Close the earlier openings of the render node no waiting or held
-    /// commit was made under.
+    /// Every release point the Floor keeps to signal later, of commits that
+    /// are applied. One not applied yet is counted by its [`Wait`], but only
+    /// until its acquire point fires: a commit that waits for more than
+    /// that (a synchronized subsurface, a FIFO barrier) is not (board row
+    /// A95).
+    fn releases(&self) -> impl Iterator<Item = &Release> {
+        let held = self.gpu.values().flat_map(|gpu| &gpu.held);
+        let parts = self.windows.iter().flat_map(Window::parts);
+        held.filter_map(|held| held.release.as_ref())
+            .chain(parts.flat_map(PartState::releases))
+            .chain(self.unpaired.values().filter_map(Unpaired::release))
+    }
+
+    /// Close the earlier openings of the render node no waiting commit was
+    /// made under and no release point needs.
     pub(super) fn prune_devices(&mut self) {
         if self.syncobj.as_ref().is_none_or(|s| s.old.is_empty()) {
             return;
         }
-        let oldest = self
-            .waits
-            .values()
-            .map(|w| w.generation)
-            .chain(
-                self.gpu
-                    .values()
-                    .flat_map(|g| g.held.iter())
-                    .filter(|h| h.release.is_some())
-                    .map(|h| h.generation),
-            )
-            .min();
+        let waits = self.waits.values().map(|wait| wait.generation);
+        let releases = self.releases().map(|release| release.generation);
+        let oldest = waits.chain(releases).min();
         if let Some(syncobj) = self.syncobj.as_mut() {
             syncobj
                 .old
@@ -459,6 +470,8 @@ impl ServerState {
         point: &DrmSyncPoint,
         release: Option<DrmSyncPoint>,
     ) -> bool {
+        let generation = self.generation();
+        let release = release.map(|point| Release { point, generation });
         let (Some(client), Some(key)) = (surface.client(), self.client_key(surface)) else {
             return false;
         };
@@ -497,7 +510,6 @@ impl ServerState {
         });
         match inserted {
             Ok(token) => {
-                let generation = self.generation();
                 self.waits.insert(
                     n,
                     Wait {
@@ -641,8 +653,13 @@ pub(super) fn release_of(states: &SurfaceData) -> Option<DrmSyncPoint> {
     current.release_point.take()
 }
 
-/// Signal `point`: the client may use its buffer again.
-pub(super) fn signal(point: Option<DrmSyncPoint>) {
+/// Signal a commit's `release` point: the client may use its buffer again.
+pub(super) fn signal(release: Option<Release>) {
+    signal_point(release.map(|release| release.point));
+}
+
+/// As [`signal`], for a point never kept.
+pub(super) fn signal_point(point: Option<DrmSyncPoint>) {
     if let Some(point) = point
         && let Err(e) = point.signal()
     {

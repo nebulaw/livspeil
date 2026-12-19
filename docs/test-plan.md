@@ -32,7 +32,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/goldens.rs`    | J50, K10 (pictures)      |
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73 (the Floor; N56 to N62 and N64 skipped without render node 226:128 or syncobj eventfd) |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189 (the Floor; N56 to N62, N64 and N189 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151, N153 to N155 (what clients are charged for shared-memory pictures) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
@@ -481,6 +481,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N182 | The real `wl-copy` and `wl-paste` on the test's own socket (A85, `tests/clipboard.rs`, ignored: needs wl-clipboard) | The text comes back and neither opens a window |
 | N183 | Live's GPU says 256 MiB, then says nothing; each time a window commits a 4096x4096 GPU buffer (64 MiB), then a second (A77, `tests/dmabuf_budget.rs`) | With 256 MiB an app's share is 64 MiB and the second is not shown; with nothing said (2 GiB assumed, 512 MiB a share) both are |
 | N184 | Two X11 apps (two X11 connections) each map a window on the test's own Xwayland; one app is then charged its whole share of the GPU buffer budget (A77, `state/x11_budget_tests.rs`) | Each window's GPU buffers are charged to its own app, past its share the one is refused and the other still gets a whole share; the pictures of both are charged to XWayland, as one client |
+| N189 | As N64, for a commit Live was not sent yet: its buffer is already held 16 times, by commits made before explicit sync (A77, `tests/server.rs`) | The commit shows once Live gives an older one back, and its release point is signalled when Live gives it back |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

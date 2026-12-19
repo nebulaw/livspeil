@@ -263,7 +263,8 @@ const REOPEN_GAP: Duration = Duration::from_secs(1);
 /// or after [`REOPEN_IMPORTS`] imports, at most once per [`REOPEN_GAP`]:
 /// Smithay imports the timelines still alive on the new file
 /// (`update_device`), and the old file, with every handle on it, is
-/// closed once no commit made with it waits or is held.
+/// closed once no commit made with it waits or has its release point to
+/// come.
 #[derive(Debug)]
 struct Syncobj {
     state: DrmSyncobjState,
@@ -273,8 +274,8 @@ struct Syncobj {
     /// Which opening it is, from 0.
     generation: u64,
     /// Earlier openings, by generation, kept while a commit of theirs
-    /// waits or is held (a timeline whose object the client destroyed
-    /// keeps the device it was imported on).
+    /// waits or its release point is kept (a timeline whose object the
+    /// client destroyed keeps the device it was imported on).
     old: Vec<(u64, DrmDeviceFd)>,
     /// Timelines imported since the last opening, and since the start.
     imports: u64,
@@ -290,6 +291,17 @@ struct Syncobj {
     timer: bool,
 }
 
+/// A commit's release point (explicit sync), from its commit until it is
+/// signalled. Whatever keeps one is counted in
+/// [`ServerState::prune_devices`], or the opening it needs may be closed
+/// and the point never signalled.
+#[derive(Debug)]
+struct Release {
+    point: DrmSyncPoint,
+    /// The render node opening the commit was made under.
+    generation: u64,
+}
+
 /// A commit of a GPU buffer sent to Live and not given back yet.
 #[derive(Debug)]
 struct Held {
@@ -298,9 +310,7 @@ struct Held {
     /// The window it was committed to.
     window: WindowId,
     /// Its release point (explicit sync).
-    release: Option<DrmSyncPoint>,
-    /// The render node opening it was made under.
-    generation: u64,
+    release: Option<Release>,
 }
 
 /// A GPU buffer, by number, while it lives.
@@ -327,7 +337,7 @@ struct Wait {
     /// The source that wakes it.
     token: RegistrationToken,
     /// Its release point, signalled if the commit is dropped.
-    release: Option<DrmSyncPoint>,
+    release: Option<Release>,
     /// The render node opening it was made under.
     generation: u64,
 }
@@ -393,7 +403,7 @@ struct PartState {
     view: Option<View>,
     /// Release point belonging to the current GPU commit until it is put in
     /// a complete frame's global hold ledger.
-    gpu_release: Option<DrmSyncPoint>,
+    gpu_release: Option<Release>,
     /// A new commit must be transferred instead of retained by `Keep`.
     dirty: bool,
     /// Live has received at least one frame for this part.
@@ -409,7 +419,7 @@ struct PartState {
 #[derive(Debug)]
 struct UnsentGpu {
     buffer: WlBuffer,
-    release: Option<DrmSyncPoint>,
+    release: Option<Release>,
 }
 
 impl PartState {
@@ -422,7 +432,7 @@ impl PartState {
         &mut self,
         buffer: WlBuffer,
         commit: u64,
-        release: Option<DrmSyncPoint>,
+        release: Option<Release>,
     ) -> Option<UnsentGpu> {
         let replaced = self.take_unsent_gpu();
         if let Some((older, _)) = self.held.take() {
@@ -496,6 +506,11 @@ impl PartState {
         } else {
             self.presented && self.tree_presented
         }
+    }
+
+    /// The release points it keeps.
+    fn releases(&self) -> impl Iterator<Item = &Release> {
+        self.gpu_release.iter()
     }
 
     /// Drop content that cannot remain visible after unmapping, handing back
@@ -694,6 +709,11 @@ impl Window {
     /// Whether `surface` is its surface.
     fn is(&self, surface: &WlSurface) -> bool {
         self.surface.as_ref() == Some(surface)
+    }
+
+    /// What each of its surfaces shows, the root's first.
+    fn parts(&self) -> impl Iterator<Item = &PartState> {
+        std::iter::once(&self.content).chain(self.child_content.values())
     }
 
     /// Forget its picture and buffers (it was unmapped): the next picture

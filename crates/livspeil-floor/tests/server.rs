@@ -4387,8 +4387,17 @@ fn n64_a_held_release_point_still_comes_after_the_render_node_is_opened_again() 
         .expect("signal");
     fx.expect(|m| root_buffer(m).is_some().then_some(()));
     let (id, upto) = commits(&fx)[0];
-    // Another client imports a timeline and goes: the render node is
-    // opened again (within a second).
+    reopen_render_node(&mut fx, &gpu);
+    assert_eq!(gpu.reached(handle), 1);
+    fx.server.send(ToFloor::Release { id, upto });
+    let buffer = wayland_client::Proxy::id(&buffer);
+    fx.until(|c| c.released.contains(&buffer));
+    assert!(gpu.reached(handle) >= 2, "the release point is signalled");
+}
+
+/// Another client imports a timeline and goes, so the server opens the
+/// render node again (within a second).
+fn reopen_render_node(fx: &mut Fx, gpu: &Gpu) {
     let (mut other, mut queue) = client_of(&fx.server, ClientConfig::default());
     let qh = queue.handle();
     let (_, fd) = gpu.timeline();
@@ -4399,7 +4408,49 @@ fn n64_a_held_release_point_still_comes_after_the_render_node_is_opened_again() 
     while Instant::now() < deadline {
         fx.step();
     }
-    assert_eq!(gpu.reached(handle), 1);
+}
+
+/// N189: as N64, for a commit Live was not sent yet, its buffer held as
+/// often as it may be by commits made before explicit sync.
+#[test]
+fn n189_the_release_point_of_a_commit_not_sent_yet_survives_a_reopening() {
+    const MAX_HELD: u64 = 16;
+    let Some(gpu) = gpu("n189") else {
+        return;
+    };
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    fx.opened();
+    let qh = fx.queue.handle();
+    let plane = file(480 * 300 * 4);
+    let buffer = fx
+        .client
+        .dmabuf_buffer(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    for n in 1..=MAX_HELD {
+        fx.client.attach(&buffer, 480, 300);
+        fx.expect(|m| root_buffer(m).filter(|(_, b)| b.commit == n).map(|_| ()));
+    }
+    let id = commits(&fx)[0].0;
+    assert!(fx.client.explicit_sync(&qh), "explicit sync offered");
+    let (handle, fd) = gpu.timeline();
+    let timeline = fx
+        .client
+        .import_timeline(&qh, fd.as_fd())
+        .expect("timeline");
+    gpu.syncobj_timeline_signal(&[handle], &[1])
+        .expect("signal");
+    fx.client.set_sync_points(&timeline, 1, 2);
+    fx.client.attach(&buffer, 480, 300);
+    timeline.destroy();
+    reopen_render_node(&mut fx, &gpu);
+    let sent = usize::try_from(MAX_HELD).expect("small");
+    assert_eq!(commits(&fx).len(), sent, "the last commit waits");
+    // All but one, which still holds the buffer.
+    let upto = MAX_HELD - 1;
+    fx.server.send(ToFloor::Release { id, upto });
+    let upto = MAX_HELD + 1;
+    fx.expect(|m| root_buffer(m).filter(|(_, b)| b.commit == upto).map(|_| ()));
+    assert_eq!(gpu.reached(handle), 1, "Live has it");
     fx.server.send(ToFloor::Release { id, upto });
     let buffer = wayland_client::Proxy::id(&buffer);
     fx.until(|c| c.released.contains(&buffer));

@@ -41,11 +41,10 @@ pub(super) use self::reader::App;
 use super::super::picture::Area;
 use super::super::xwayland::XwaylandExit;
 use super::{
-    ClientKey, Data, FromFloor, ServerState, Shell, Window, WindowId, clamp_size, signal,
+    ClientKey, Data, FromFloor, Release, ServerState, Shell, Window, WindowId, clamp_size, signal,
     take_commit,
 };
 use smithay::backend::input::KeyState;
-use smithay::wayland::drm_syncobj::DrmSyncPoint;
 
 /// The keyboard focus: a Wayland surface, or an X11 window (which is
 /// given the X11 input focus as well as its surface's keyboard).
@@ -147,10 +146,15 @@ impl KeyboardTarget<ServerState> for Focus {
 #[derive(Debug)]
 pub(super) struct Unpaired {
     buffer: smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer,
-    release: Option<DrmSyncPoint>,
+    release: Option<Release>,
 }
 
 impl Unpaired {
+    /// The buffer's release point, to come.
+    pub(super) fn release(&self) -> Option<&Release> {
+        self.release.as_ref()
+    }
+
     /// Give the buffer back and signal its release point.
     pub(super) fn drop_now(self) {
         if self.buffer.is_alive() {
@@ -329,7 +333,7 @@ impl ServerState {
         if !ours || get_role(root) != Some(XWAYLAND_SHELL_ROLE) {
             return false;
         }
-        let release = smithay::wayland::compositor::with_states(root, super::release_of);
+        let release = self.take_release(root);
         match take_commit(root).0 {
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 let older = self

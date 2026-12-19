@@ -220,7 +220,7 @@ impl ServerState {
             return;
         }
         // A popup or a surface with no role: its picture is not shown.
-        signal(with_states(root, release_of));
+        signal_point(with_states(root, release_of));
         if let (Some(BufferAssignment::NewBuffer(buffer)), _) = take_commit(root) {
             buffer.release();
         }
@@ -326,7 +326,7 @@ impl ServerState {
         }
         // Kept with a GPU buffer Live was sent; any other is signalled
         // at once (the buffer is read or let go now).
-        let release = with_states(root, release_of);
+        let release = self.take_release(root);
         self.apply(index, root, assignment, damage, release);
         if self.windows[index].mapped && matches!(self.windows[index].shell, Shell::DndIcon(_)) {
             self.tell_dnd_icon(index, (1, 1));
@@ -344,7 +344,7 @@ impl ServerState {
         root: &WlSurface,
         assignment: Option<BufferAssignment>,
         damage: Area,
-        release: Option<DrmSyncPoint>,
+        release: Option<Release>,
     ) {
         if matches!(self.windows[index].shell, Shell::DndIcon(_)) {
             self.windows[index].dnd_offset = dnd_buffer_offset(root);
@@ -445,7 +445,7 @@ impl ServerState {
         index: usize,
         root: &WlSurface,
         buffer: WlBuffer,
-        release: Option<DrmSyncPoint>,
+        release: Option<Release>,
     ) {
         let window = self.windows[index].id;
         let payer = self.payer(index);
