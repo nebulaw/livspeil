@@ -172,28 +172,7 @@ impl ServerState {
                 if self.admitted_dmabuf(&buffer).is_some() =>
             {
                 self.set_popup_mapped(surface, true);
-                let payer = self.payer(index);
-                let Some((_id, commit)) = self.next_commit(&buffer, payer) else {
-                    signal(release);
-                    buffer.release();
-                    return;
-                };
-                let view = self
-                    .admitted_dmabuf(&buffer)
-                    .and_then(|dmabuf| view_at(surface, (dmabuf.size().w, dmabuf.size().h), false));
-                let offset = view.map_or((0, 0), |view| view.offset);
-                let Some(content) = self.windows[index].child_content.get_mut(&part) else {
-                    tracing::error!(
-                        ?part,
-                        "floor: child DMA-BUF ledger disappeared during commit"
-                    );
-                    self.drop_unsent_gpu(Some(UnsentGpu { buffer, release }), None);
-                    return;
-                };
-                let replaced = content.set_gpu(buffer.clone(), commit, release);
-                content.offset = offset;
-                content.view = view;
-                self.drop_unsent_gpu(replaced, Some(&buffer));
+                self.keep_child_gpu(index, part, surface, buffer, release);
             }
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
                 tracing::warn!(?part, "floor: rejected unsupported child DMA-BUF commit");
@@ -250,6 +229,40 @@ impl ServerState {
                 }
             }
         }
+    }
+
+    /// Keep GPU `buffer`, committed on child `surface` (`part` of window
+    /// `index`) with the commit's `release` point, for the next tree frame.
+    pub(super) fn keep_child_gpu(
+        &mut self,
+        index: usize,
+        part: SurfacePartId,
+        surface: &WlSurface,
+        buffer: WlBuffer,
+        release: Option<DrmSyncPoint>,
+    ) {
+        let payer = self.payer(index);
+        let Some((_id, commit)) = self.next_commit(&buffer, payer) else {
+            signal(release);
+            buffer.release();
+            return;
+        };
+        let view = self
+            .admitted_dmabuf(&buffer)
+            .and_then(|dmabuf| view_at(surface, (dmabuf.size().w, dmabuf.size().h), false));
+        let offset = view.map_or((0, 0), |view| view.offset);
+        let Some(content) = self.windows[index].child_content.get_mut(&part) else {
+            tracing::error!(
+                ?part,
+                "floor: child DMA-BUF ledger disappeared during commit"
+            );
+            self.drop_unsent_gpu(Some(UnsentGpu { buffer, release }), None);
+            return;
+        };
+        let replaced = content.set_gpu(buffer.clone(), commit, release);
+        content.offset = offset;
+        content.view = view;
+        self.drop_unsent_gpu(replaced, Some(&buffer));
     }
 
     /// Read one child surface's SHM buffer into its persistent part ledger.

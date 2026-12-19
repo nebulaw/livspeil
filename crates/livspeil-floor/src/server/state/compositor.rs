@@ -365,50 +365,7 @@ impl ServerState {
             Some(BufferAssignment::NewBuffer(buffer))
                 if self.admitted_dmabuf(&buffer).is_some() =>
             {
-                let window = self.windows[index].id;
-                let payer = self.payer(index);
-                let Some((number, commit)) = self.next_commit(&buffer, payer) else {
-                    signal(release);
-                    buffer.release();
-                    return;
-                };
-                let view = self
-                    .admitted_dmabuf(&buffer)
-                    .map(|d| d.size())
-                    .and_then(|size| view_at(root, (size.w, size.h), false));
-                let Some(view) = view else {
-                    self.drop_unsent_gpu(Some(UnsentGpu { buffer, release }), None);
-                    return;
-                };
-                if !self.windows[index].mapped {
-                    self.map_window(index, view.logical);
-                }
-                self.windows[index].offset = view.offset;
-                self.windows[index].content.offset = view.offset;
-                self.windows[index].content.view = Some(view);
-                let replaced = self.windows[index]
-                    .content
-                    .set_gpu(buffer.clone(), commit, release);
-                self.drop_unsent_gpu(replaced, Some(&buffer));
-                if self.root_waits_for_tree(index) {
-                    return;
-                }
-                // Sent alone now, with what a frame still due would carry.
-                self.pending_surface_frames.remove(&window);
-                if !self.can_hold(number, 1) {
-                    self.pending_surface_frames.insert(window);
-                    return;
-                }
-                let generation = self.next_content_generation();
-                self.windows[index].content.generation = generation;
-                if self.show_gpu(root, window, &buffer, number, commit, generation) {
-                    let release = self.windows[index].content.gpu_release.take();
-                    self.hold(number, commit, window, release);
-                    self.windows[index].content.gpu_sent();
-                } else {
-                    let unsent = self.windows[index].content.clear_gpu();
-                    self.drop_unsent_gpu(unsent, None);
-                }
+                self.show_root_gpu(index, root, buffer, release);
             }
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
                 tracing::warn!(
@@ -478,6 +435,61 @@ impl ServerState {
                     self.pending_surface_frames.insert(self.windows[index].id);
                 }
             }
+        }
+    }
+
+    /// Show GPU `buffer`, committed on window `index`'s surface `root`, with
+    /// the commit's `release` point: alone, or in the next tree frame.
+    pub(super) fn show_root_gpu(
+        &mut self,
+        index: usize,
+        root: &WlSurface,
+        buffer: WlBuffer,
+        release: Option<DrmSyncPoint>,
+    ) {
+        let window = self.windows[index].id;
+        let payer = self.payer(index);
+        let Some((number, commit)) = self.next_commit(&buffer, payer) else {
+            signal(release);
+            buffer.release();
+            return;
+        };
+        let view = self
+            .admitted_dmabuf(&buffer)
+            .map(|d| d.size())
+            .and_then(|size| view_at(root, (size.w, size.h), false));
+        let Some(view) = view else {
+            self.drop_unsent_gpu(Some(UnsentGpu { buffer, release }), None);
+            return;
+        };
+        if !self.windows[index].mapped {
+            self.map_window(index, view.logical);
+        }
+        self.windows[index].offset = view.offset;
+        self.windows[index].content.offset = view.offset;
+        self.windows[index].content.view = Some(view);
+        let replaced = self.windows[index]
+            .content
+            .set_gpu(buffer.clone(), commit, release);
+        self.drop_unsent_gpu(replaced, Some(&buffer));
+        if self.root_waits_for_tree(index) {
+            return;
+        }
+        // Sent alone now, with what a frame still due would carry.
+        self.pending_surface_frames.remove(&window);
+        if !self.can_hold(number, 1) {
+            self.pending_surface_frames.insert(window);
+            return;
+        }
+        let generation = self.next_content_generation();
+        self.windows[index].content.generation = generation;
+        if self.show_gpu(root, window, &buffer, number, commit, generation) {
+            let release = self.windows[index].content.gpu_release.take();
+            self.hold(number, commit, window, release);
+            self.windows[index].content.gpu_sent();
+        } else {
+            let unsent = self.windows[index].content.clear_gpu();
+            self.drop_unsent_gpu(unsent, None);
         }
     }
 }
