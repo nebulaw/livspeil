@@ -180,6 +180,7 @@ impl BufferHandler for ServerState {
             // memory back (what Live made of it stays its own).
             self.forget_gpu(id);
         }
+        self.forget_waiting(buffer);
     }
 }
 

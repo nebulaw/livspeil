@@ -361,6 +361,9 @@ impl ServerState {
                 );
             }
         }
+        if let Some(assignment) = &assignment {
+            self.supersede_waiting(index, PartOf::Root, assignment);
+        }
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer))
                 if self.admitted_dmabuf(&buffer).is_some() =>
@@ -449,10 +452,17 @@ impl ServerState {
     ) {
         let window = self.windows[index].id;
         let payer = self.payer(index);
-        let Some((number, commit)) = self.next_commit(&buffer, payer) else {
-            signal(release);
-            buffer.release();
-            return;
+        let (number, commit) = match self.next_commit(&buffer, payer) {
+            Ok(taken) => taken,
+            Err(NotTaken::NoRoom(why)) => {
+                let unsent = UnsentGpu { buffer, release };
+                return self.wait_for_room(index, PartOf::Root, root, unsent, why);
+            }
+            Err(NotTaken::Unsupported) => {
+                signal(release);
+                buffer.release();
+                return;
+            }
         };
         let view = self
             .admitted_dmabuf(&buffer)

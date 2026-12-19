@@ -42,6 +42,15 @@ impl Payer {
     }
 }
 
+/// Why a charge does not fit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoRoom {
+    /// The payer would be over its own share.
+    Payer,
+    /// The payer would not, but all of them together would.
+    Total,
+}
+
 /// Bytes clients may make the Floor keep: together, and each payer.
 #[derive(Debug)]
 pub(super) struct Budget(Rc<Ledger>);
@@ -51,6 +60,8 @@ struct Ledger {
     limit: Cell<usize>,
     limit_per_payer: Cell<usize>,
     charged: RefCell<Charged>,
+    /// Something may fit that did not before ([`Budget::take_freed`]).
+    freed: Cell<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -66,6 +77,7 @@ impl Budget {
             limit: Cell::new(limit),
             limit_per_payer: Cell::new(limit_per_payer),
             charged: RefCell::default(),
+            freed: Cell::new(false),
         }))
     }
 
@@ -74,6 +86,7 @@ impl Budget {
     pub(super) fn set_limits(&self, limit: usize, limit_per_payer: usize) {
         self.0.limit.set(limit);
         self.0.limit_per_payer.set(limit_per_payer);
+        self.0.freed.set(true);
     }
 
     /// What one payer may be charged.
@@ -81,20 +94,38 @@ impl Budget {
         self.0.limit_per_payer.get()
     }
 
-    /// Charge `payer` for `bytes`, or nothing when they do not fit.
-    pub(super) fn charge(&self, payer: Payer, bytes: usize) -> Option<Charge> {
-        let mut charged = self.0.charged.borrow_mut();
+    /// Whether room came free (a charge dropped, or new limits) since the
+    /// last call.
+    pub(super) fn take_freed(&self) -> bool {
+        self.0.freed.take()
+    }
+
+    /// What all payers and `payer` would be charged with `bytes` more, if
+    /// they fit.
+    fn with(&self, payer: Payer, bytes: usize) -> Result<(usize, usize), NoRoom> {
+        let charged = self.0.charged.borrow();
         let before = charged.by_payer.get(&payer).copied().unwrap_or(0);
-        let total = charged.total.checked_add(bytes)?;
-        let of_payer = before.checked_add(bytes)?;
-        if total > self.0.limit.get() || of_payer > self.0.limit_per_payer.get() {
-            return None;
-        }
+        let within =
+            |before: usize, limit: usize| before.checked_add(bytes).filter(|&after| after <= limit);
+        let of_payer = within(before, self.0.limit_per_payer.get()).ok_or(NoRoom::Payer)?;
+        let total = within(charged.total, self.0.limit.get()).ok_or(NoRoom::Total)?;
+        Ok((total, of_payer))
+    }
+
+    /// Whether a charge of `bytes` to `payer` would fit now.
+    pub(super) fn fits(&self, payer: Payer, bytes: usize) -> bool {
+        self.with(payer, bytes).is_ok()
+    }
+
+    /// Charge `payer` for `bytes`, or say why they do not fit.
+    pub(super) fn charge(&self, payer: Payer, bytes: usize) -> Result<Charge, NoRoom> {
+        let (total, of_payer) = self.with(payer, bytes)?;
+        let mut charged = self.0.charged.borrow_mut();
         charged.total = total;
         if bytes != 0 {
             charged.by_payer.insert(payer, of_payer);
         }
-        Some(Charge {
+        Ok(Charge {
             ledger: self.0.clone(),
             payer,
             bytes,
@@ -132,6 +163,7 @@ impl Charge {
 
 impl Drop for Charge {
     fn drop(&mut self) {
+        self.ledger.freed.set(true);
         let mut charged = self.ledger.charged.borrow_mut();
         charged.total = charged.total.saturating_sub(self.bytes);
         let Some(of_payer) = charged.by_payer.get_mut(&self.payer) else {
@@ -146,7 +178,7 @@ impl Drop for Charge {
 
 #[cfg(test)]
 mod tests {
-    use super::{Budget, ClientKey, Payer};
+    use super::{Budget, ClientKey, NoRoom, Payer};
 
     const FIRST: Payer = Payer::Client(ClientKey(1));
     const SECOND: Payer = Payer::Client(ClientKey(2));
@@ -157,11 +189,11 @@ mod tests {
         let budget = Budget::new(100, 50);
         let first = budget.charge(FIRST, 50).expect("fits");
         assert!(
-            budget.charge(FIRST, 1).is_none(),
+            budget.charge(FIRST, 1).is_err(),
             "one client cannot monopolize it"
         );
         let _second = budget.charge(SECOND, 50).expect("fits");
-        assert!(budget.charge(THIRD, 1).is_none(), "the total is enforced");
+        assert!(budget.charge(THIRD, 1).is_err(), "the total is enforced");
 
         drop(first);
         let _third = budget.charge(THIRD, 1).expect("room again");
@@ -170,14 +202,29 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_says_whose_limit_it_is_and_room_that_comes_free_is_told_once() {
+        let budget = Budget::new(100, 50);
+        let first = budget.charge(FIRST, 50).expect("fits");
+        assert_eq!(budget.charge(FIRST, 1).err(), Some(NoRoom::Payer));
+        let _second = budget.charge(SECOND, 45).expect("fits");
+        assert_eq!(budget.charge(THIRD, 6).err(), Some(NoRoom::Total));
+        assert!(budget.fits(THIRD, 5) && !budget.fits(THIRD, 6));
+        assert!(!budget.take_freed(), "nothing came free");
+        drop(first);
+        assert!(budget.take_freed() && !budget.take_freed());
+        budget.set_limits(200, 100);
+        assert!(budget.take_freed(), "new limits are room too");
+    }
+
+    #[test]
     fn lower_limits_keep_what_is_charged_and_refuse_until_under() {
         let budget = Budget::new(100, 100);
         let first = budget.charge(FIRST, 60).expect("fits");
         budget.set_limits(50, 25);
         assert_eq!(budget.total(), 60, "what was charged stays");
-        assert!(budget.charge(SECOND, 1).is_none(), "over the new total");
+        assert!(budget.charge(SECOND, 1).is_err(), "over the new total");
         drop(first);
-        assert!(budget.charge(SECOND, 26).is_none(), "over the new share");
+        assert!(budget.charge(SECOND, 26).is_err(), "over the new share");
         let _second = budget.charge(SECOND, 25).expect("under both");
     }
 
@@ -185,8 +232,8 @@ mod tests {
     fn a_refused_or_overflowing_charge_leaves_the_budget_as_it_was() {
         let budget = Budget::new(usize::MAX, usize::MAX);
         let _one = budget.charge(FIRST, 1).expect("fits");
-        assert!(budget.charge(FIRST, usize::MAX).is_none());
-        assert!(budget.charge(SECOND, usize::MAX).is_none());
+        assert!(budget.charge(FIRST, usize::MAX).is_err());
+        assert!(budget.charge(SECOND, usize::MAX).is_err());
         assert_eq!(budget.total(), 1);
         assert_eq!(budget.by_payer(), [(FIRST, 1)]);
     }

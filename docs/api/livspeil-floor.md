@@ -1047,7 +1047,7 @@ pub fn run(opts: Options) -> Result<(), NestedError>;
 ## `server`
 
 ```rust
-/// The memory assumed when Live cannot say how much the GPU has (no Vulkan heap): 2 GiB, so the budget is the 1 GiB in all it was before it followed the GPU.
+/// The memory assumed when Live cannot say how much the GPU has (no Vulkan heap): 2 GiB, so the budget is the 1 GiB in all and 512 MiB an app it was before it followed the GPU.
 pub const ASSUMED_GRAPHICS_MEMORY: u64 = 2 << 30;
 
 /// How many bytes of clients' GPU buffers (DMA-BUFs) the Floor accepts.
@@ -1059,7 +1059,7 @@ pub struct DmabufLimits {
     pub per_app: usize,
 }
 impl DmabufLimits {
-    /// The limits for `memory` bytes of graphics memory, or for [`ASSUMED_GRAPHICS_MEMORY`] when it is not known: half of it in all, and a quarter of that for one app.
+    /// The limits for `memory` bytes of graphics memory, or for [`ASSUMED_GRAPHICS_MEMORY`] when it is not known: half of it in all, and for one app a quarter of that, or 512 MiB if that is more, but at most half.
     pub fn for_memory(memory: Option<u64>) -> Self;
 }
 
@@ -1340,6 +1340,17 @@ pub enum FromFloor {
         max: (u32, u32),
         /// The first shown window of an app that shares its client with others (an X11 app: XWayland is one client for all of them).
         new_app: bool,
+    },
+    /// The DMA-BUF budget has no room for a window's new GPU buffer ([`DmabufLimits`]): the window keeps the picture it had, or is not open yet if it had none, until there is.
+    NoRoom {
+        /// The window (Live may not know it yet).
+        window: WindowId,
+        /// Its title (may be empty).
+        title: String,
+        /// Its application id, or an X11 window's class (may be empty).
+        app_id: String,
+        /// The app's own share is full, so only its own windows make room; otherwise all apps' together is.
+        of_app: bool,
     },
     /// A mapped window has a new title.
     Retitled {

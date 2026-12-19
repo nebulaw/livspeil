@@ -5,6 +5,15 @@
 
 use super::*;
 
+/// Why a GPU buffer's commit is not taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NotTaken {
+    /// Not a buffer Live imports.
+    Unsupported,
+    /// The budget has no room for it.
+    NoRoom(NoRoom),
+}
+
 impl ServerState {
     /// Whether an imported DMA-BUF matches the layouts Live advertised and
     /// the resource limits enforced by the protocol boundary.
@@ -45,26 +54,25 @@ impl ServerState {
 
     /// A new commit of GPU `buffer`: its number (given the first time)
     /// and the commit's. A new buffer is admitted only when its conservative
-    /// byte estimate fits both the global and per-client budgets.
-    pub(super) fn next_commit(&mut self, buffer: &WlBuffer, payer: Payer) -> Option<(u64, u64)> {
-        self.admitted_dmabuf(buffer)?;
+    /// byte estimate fits the budget, in all and for `payer`.
+    pub(super) fn next_commit(
+        &mut self,
+        buffer: &WlBuffer,
+        payer: Payer,
+    ) -> Result<(u64, u64), NotTaken> {
+        self.admitted_dmabuf(buffer).ok_or(NotTaken::Unsupported)?;
         if let Some(&id) = self.gpu_ids.get(&buffer.id()) {
-            let gpu = self.gpu.get_mut(&id)?;
+            let gpu = self.gpu.get_mut(&id).ok_or(NotTaken::Unsupported)?;
             gpu.commits += 1;
             gpu.released = false;
-            return Some((id, gpu.commits));
+            return Ok((id, gpu.commits));
         }
 
-        let bytes = Self::dmabuf_bytes(buffer)?;
-        let Some(charge) = self.gpu_budget.charge(payer, bytes) else {
-            tracing::warn!(
-                ?payer,
-                bytes,
-                limit = self.gpu_budget.limit_per_payer(),
-                "floor: DMA-BUF storage budget exhausted"
-            );
-            return None;
-        };
+        let bytes = Self::dmabuf_bytes(buffer).ok_or(NotTaken::Unsupported)?;
+        let charge = self
+            .gpu_budget
+            .charge(payer, bytes)
+            .map_err(NotTaken::NoRoom)?;
         self.next_gpu += 1;
         let id = self.next_gpu;
         self.gpu_ids.insert(buffer.id(), id);
@@ -78,7 +86,14 @@ impl ServerState {
                 released: false,
             },
         );
-        Some((id, 1))
+        Ok((id, 1))
+    }
+
+    /// Whether the budget has room for GPU `buffer` as `payer`'s: one
+    /// already charged needs none.
+    pub(super) fn has_room(&self, buffer: &WlBuffer, payer: Payer) -> bool {
+        self.gpu_ids.contains_key(&buffer.id())
+            || Self::dmabuf_bytes(buffer).is_some_and(|bytes| self.gpu_budget.fits(payer, bytes))
     }
 
     /// Send Live commit `commit` of GPU `buffer` (number `id`), committed
@@ -223,14 +238,15 @@ impl ServerState {
 
     /// Give back a DMA-BUF commit that never reached Live: signal its
     /// release point and release the buffer, unless Live still holds an
-    /// earlier commit of it (that hold's return releases it) or `kept` is
-    /// the same buffer committed again.
+    /// earlier commit of it (that hold's return releases it), `kept` is
+    /// the same buffer committed again, or another surface's commit of it
+    /// still waits for room.
     pub(super) fn drop_unsent_gpu(&mut self, unsent: Option<UnsentGpu>, kept: Option<&WlBuffer>) {
         let Some(UnsentGpu { buffer, release }) = unsent else {
             return;
         };
         signal(release);
-        if kept.is_some_and(|kept| kept.id() == buffer.id()) {
+        if kept.is_some_and(|kept| kept.id() == buffer.id()) || self.waits_for_room(&buffer) {
             return;
         }
         let ledger = self
@@ -249,9 +265,13 @@ impl ServerState {
     }
 
     /// Give back every DMA-BUF commit of `unsent`: what unmapping gave up.
+    /// A buffer committed on more than one surface goes back once.
     pub(super) fn give_back_unsent(&mut self, unsent: impl IntoIterator<Item = UnsentGpu>) {
+        let mut seen = HashSet::new();
         for unsent in unsent {
-            self.drop_unsent_gpu(Some(unsent), None);
+            let buffer = unsent.buffer.clone();
+            let again = !seen.insert(buffer.id());
+            self.drop_unsent_gpu(Some(unsent), again.then_some(&buffer));
         }
     }
 
@@ -281,33 +301,49 @@ impl ServerState {
     /// whose frame carried the buffer, so a stale or malformed frame cannot
     /// release another window's in-flight commit.
     pub(super) fn release_gpu_for(&mut self, id: u64, upto: u64, window: Option<WindowId>) {
-        let target_window = {
-            let Some(g) = self.gpu.get_mut(&id) else {
-                return;
-            };
-            let Some(target_window) = g
-                .held
-                .iter()
-                .find(|h| h.commit == upto && window.is_none_or(|window| h.window == window))
-                .map(|h| h.window)
-            else {
-                return;
-            };
-            let (done, held): (Vec<Held>, Vec<Held>) = std::mem::take(&mut g.held)
-                .into_iter()
-                .partition(|h| h.window == target_window && h.commit <= upto);
-            g.held = held;
-            for h in done {
-                signal(h.release);
-            }
-            if g.held.is_empty() && !g.released {
-                g.released = true;
-                g.buffer.release();
-            }
-            target_window
+        let Some(g) = self.gpu.get_mut(&id) else {
+            return;
         };
+        let Some(target_window) = g
+            .held
+            .iter()
+            .find(|h| h.commit == upto && window.is_none_or(|window| h.window == window))
+            .map(|h| h.window)
+        else {
+            return;
+        };
+        let (done, held): (Vec<Held>, Vec<Held>) = std::mem::take(&mut g.held)
+            .into_iter()
+            .partition(|h| h.window == target_window && h.commit <= upto);
+        g.held = held;
+        for h in done {
+            signal(h.release);
+        }
+        if g.held.is_empty() && !g.released {
+            self.release_unless_used(id);
+        }
         if self.window_needs_gpu_retry(target_window) {
             self.pending_surface_frames.insert(target_window);
+        }
+    }
+
+    /// Tell the client that GPU buffer `id`, which Live holds no more, is its
+    /// own again, unless it still waits for room on some surface: what
+    /// takes that commit away then gives it back.
+    ///
+    /// No test makes that happen: a buffer is both known to Live and
+    /// refused only if it is committed on windows of two payers, as X11
+    /// apps that share a pixmap could.
+    fn release_unless_used(&mut self, id: u64) {
+        let Some(buffer) = self.gpu.get(&id).map(|g| g.buffer.clone()) else {
+            return;
+        };
+        if self.waits_for_room(&buffer) {
+            return;
+        }
+        if let Some(g) = self.gpu.get_mut(&id) {
+            g.released = true;
+            g.buffer.release();
         }
     }
 

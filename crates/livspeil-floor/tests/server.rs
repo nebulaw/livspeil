@@ -3588,14 +3588,12 @@ const RENDER_DEV: u64 = (226 << 8) | 128;
 const ARGB: u32 = 0x3432_5241;
 const LINEAR: u64 = 0;
 
-/// The fixture with `linux-dmabuf-v1` offered for `layouts` before the
-/// client connects, as Live does once its GPU is known.
-fn fx_offering(layouts: Vec<(u32, u64)>) -> Fx {
-    let (server, rx) = server();
-    server.send(ToFloor::Dmabuf {
+/// Live offers its GPU, with `layouts` and `memory`.
+fn dmabuf(layouts: Vec<(u32, u64)>, memory: Option<u64>) -> ToFloor {
+    let layouts = layouts.into_iter();
+    ToFloor::Dmabuf {
         render_node: RENDER_DEV,
         layouts: layouts
-            .into_iter()
             .map(|(format, modifier)| DmabufLayout {
                 format,
                 modifier,
@@ -3604,8 +3602,15 @@ fn fx_offering(layouts: Vec<(u32, u64)>) -> Fx {
                 max_height: MAX_SIDE as u32,
             })
             .collect(),
-        memory: None,
-    });
+        memory,
+    }
+}
+
+/// The fixture with `linux-dmabuf-v1` offered for `layouts` before the
+/// client connects, as Live does once its GPU is known.
+fn fx_offering(layouts: Vec<(u32, u64)>) -> Fx {
+    let (server, rx) = server();
+    server.send(dmabuf(layouts, None));
     let (client, queue) = client_of(&server, ClientConfig::default());
     Fx {
         server,
@@ -4450,6 +4455,53 @@ fn n189_the_release_point_of_a_commit_not_sent_yet_survives_a_reopening() {
     fx.server.send(ToFloor::Release { id, upto });
     let upto = MAX_HELD + 1;
     fx.expect(|m| root_buffer(m).filter(|(_, b)| b.commit == upto).map(|_| ()));
+    assert_eq!(gpu.reached(handle), 1, "Live has it");
+    fx.server.send(ToFloor::Release { id, upto });
+    let buffer = wayland_client::Proxy::id(&buffer);
+    fx.until(|c| c.released.contains(&buffer));
+    assert!(gpu.reached(handle) >= 2, "the release point is signalled");
+}
+
+/// N191 (A77): as N64, for a commit that waits for room in the DMA-BUF
+/// budget and shows after the reopening.
+#[test]
+fn n191_the_release_point_of_a_commit_waiting_for_room_survives_a_reopening() {
+    const BYTES: u64 = 480 * 300 * 4;
+    let Some(gpu) = gpu("n191") else {
+        return;
+    };
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    fx.opened();
+    // An app's share is now one buffer.
+    fx.server
+        .send(dmabuf(vec![(ARGB, LINEAR)], Some(4 * BYTES)));
+    let qh = fx.queue.handle();
+    let plane = file(BYTES);
+    let first = fx
+        .client
+        .attach_dmabuf(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    fx.expect(|m| root_buffer(m).map(|_| ()));
+    assert!(fx.client.explicit_sync(&qh), "explicit sync offered");
+    let (handle, fd) = gpu.timeline();
+    let timeline = fx
+        .client
+        .import_timeline(&qh, fd.as_fd())
+        .expect("timeline");
+    gpu.syncobj_timeline_signal(&[handle], &[1])
+        .expect("signal");
+    let plane = file(BYTES);
+    let buffer = commit_synced(&mut fx, &timeline, &plane);
+    timeline.destroy();
+    reopen_render_node(&mut fx, &gpu);
+    assert_eq!(commits(&fx).len(), 1, "the second waits for room");
+    first.destroy();
+    let (id, upto) = loop {
+        fx.step();
+        if let [_, second] = commits(&fx)[..] {
+            break second;
+        }
+    };
     assert_eq!(gpu.reached(handle), 1, "Live has it");
     fx.server.send(ToFloor::Release { id, upto });
     let buffer = wayland_client::Proxy::id(&buffer);

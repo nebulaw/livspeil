@@ -91,6 +91,8 @@ impl ServerState {
                 let limits = DmabufLimits::for_memory(None);
                 Budget::new(limits.total, limits.per_app)
             },
+            refusals: Episodes::default(),
+            waiting: WaitingCount::default(),
             shm_pools: PoolFiles::new(crate::open_files::current_limit()),
             lendings: Lendings::default(),
             dmabuf: DmabufState::new(),

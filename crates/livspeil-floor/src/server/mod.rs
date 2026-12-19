@@ -44,7 +44,9 @@
 //! buffer is forgotten. Asked to send a window again
 //! ([`ToFloor::Resend`]), the Floor does not send a buffer Live gave back
 //! (its client may be drawing into it): the window waits for its next
-//! commit.
+//! commit. A buffer the budget ([`DmabufLimits`]) has no room for waits in
+//! the Floor and is sent once there is; Live is told
+//! ([`FromFloor::NoRoom`]).
 //!
 //! Waiting for the client's GPU (D92): without explicit sync, until the
 //! buffer's file polls readable (implicit sync). With the first
@@ -248,6 +250,21 @@ pub enum FromFloor {
         /// The desktop takes it as that app's launch, as it takes a
         /// client's first window; always false for a Wayland client's.
         new_app: bool,
+    },
+    /// The DMA-BUF budget has no room for a window's new GPU buffer
+    /// ([`DmabufLimits`]): the window keeps the picture it had, or is not
+    /// open yet if it had none, until there is. Said once while an app goes
+    /// on being refused, whatever it commits, with the first window refused.
+    NoRoom {
+        /// The window (Live may not know it yet).
+        window: WindowId,
+        /// Its title (may be empty).
+        title: String,
+        /// Its application id, or an X11 window's class (may be empty).
+        app_id: String,
+        /// The app's own share is full, so only its own windows make room;
+        /// otherwise all apps' together is.
+        of_app: bool,
     },
     /// A mapped window has a new title.
     Retitled {

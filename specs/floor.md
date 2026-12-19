@@ -451,7 +451,8 @@ the session.
   once at start, at `error`, with the caps it gives.
 - **Not bounded yet:** the number of clients (each costs its
   connection; the raised limit and the waiting listener cover it),
-  DMA-BUF planes (A77 reworks their budget) and descriptors waiting in a
+  DMA-BUF planes (the GPU buffer budget of part 3 bounds their bytes, not
+  their number) and descriptors waiting in a
   connection's buffer before their request is read (`wayland-backend`'s,
   not counted here).
 
@@ -803,6 +804,58 @@ each X11 app would let a few of them take the 1 GiB of all clients, and
 would protect none of them: a picture there is no room for is a protocol
 error on XWayland's connection, which ends every X11 app (board row A93).
 
+**No room** (`server/state/room.rs`): the window keeps the picture it had,
+or is not open yet if it had none. The newest refused buffer of each
+surface, a root's or a child's, waits with that surface's content; it is
+charged to nobody and Live does not know it. It goes back to its client
+(buffer and release point) when the surface commits another buffer or is
+unmapped, and is forgotten when the client destroys it, so a client cannot
+make the Floor keep memory it gave up. When room comes free (a buffer
+destroyed, a client gone, new limits), the server's turn ends by showing
+what waits and fits: the oldest window first, its root before its
+children, one that does not fit passed over. What was committed in that
+same turn was charged before, so a new buffer takes freed room ahead of
+one that waits, and small buffers ahead of a large one: nothing keeps room
+for a buffer that waits, as that would stop apps that fit, and the person
+is told what to close. A buffer waiting on two surfaces goes back once
+neither wants it. The window then shows without
+another commit. Waiting for the client's next commit was not enough: an
+app that drew once sends none, and one refused before its window opened
+waits for a frame callback that only an open window gets. Live's own
+retry (`ToFloor::Resend`, D109) does not fit either: it asks for content
+the Floor has taken, for a window Live knows. A turn costs one flag when
+nothing came free.
+
+**Telling the person:** the Floor sends `FromFloor::NoRoom` with the first
+refusal of an episode, and says so once in the log. An episode is of one
+limit: an app's share, or the total, which is one for every app. It goes
+on while buffers are refused at that limit or one waits for it, and ends 10
+seconds after the last of either, so it is told once whatever an app
+commits. Two messages are at least 10 seconds apart, whoever is refused
+(`BETWEEN_MESSAGES`): each connection is an app of its own, so a client
+that connects, is refused and leaves in a loop would be told each time.
+
+A window that cannot open for want of room is told even so, once each time
+it closes: the total can stay full for hours while one app waits, and a
+refusal can come too soon after another app's message. The refresh tick
+(`ServerOptions::unrefreshed_answer`, a second) tells the one that has
+waited longest without being told, once 10 seconds have passed since the
+last message (`tell_of_closed_windows`). An open window shows its last
+picture and is not told this way. A refusal not told when it comes is in
+the log at `debug`.
+
+An X11 app given the resource base of one that left less than 10 seconds ago
+inherits its episode, and is not told: the Floor does not know when an X11
+app's connection closes without asking the X server. A window of it that
+cannot open is told all the same.
+
+Live shows one notice, "Not enough graphics memory", with the app's name
+(its title, else its id: one line of at most 40 characters, without
+bidirectional controls and zero-width characters) and what helps: closing
+one of the app's own windows when its share is full, any window when the
+total is. A second app refused while the first's notice shows replaces it,
+so apps cannot stack notices.
+
 ### Video memory (D109, A76)
 
 Every texture and upload for a window's content goes through one path,
@@ -863,9 +916,9 @@ the fault where the GPU refuses (`MemoryFault`: a window, from and until;
 `Pictures::fail_memory`, or `Output::Headless`'s `memory`): the window's
 work is replaced by a texture over the device's limits inside the same
 scopes, a validation error that loses nothing, taken for no memory (N170
-to N174, T95, T96). Not covered: how much video memory clients' GPU buffers
-take (A77), and an uncaptured error from Live's own work, which still
-panics.
+to N174, T95, T96). Not covered: an uncaptured error from Live's own work,
+which still panics. How much clients' GPU buffers may take is the budget's
+(above).
 
 ### Not verified
 

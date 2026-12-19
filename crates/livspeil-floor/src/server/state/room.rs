@@ -1,0 +1,370 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! GPU buffers the budget has no room for (A77, D114).
+//!
+//! The newest buffer refused on a surface waits with the surface's content
+//! ([`PartState`]), which goes on showing what it had. It is charged to
+//! nobody and Live does not know it; it goes back to its client when the
+//! surface commits another, shows nothing more or goes, and is forgotten
+//! when the client destroys it. When the budget has room again it is shown
+//! without a new commit: an app that drew once and waits draws no more by
+//! itself.
+//!
+//! Live is told of refusals once, when they begin ([`Episodes`]), and of a
+//! window that cannot open for want of room once too, if it was not told
+//! then ([`ServerState::tell_of_closed_windows`]).
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use super::budget::NoRoom;
+use super::*;
+
+/// How long a limit must go without a refused or waiting buffer before the
+/// next refusal at it is told again.
+const QUIET: Duration = Duration::from_secs(10);
+
+/// The least time between two messages to Live, whoever is refused. Each
+/// connection is an app of its own, so a client that opens one after
+/// another would begin an episode with each. Live's notices replace one
+/// another, so closer ones could not be read anyway.
+const BETWEEN_MESSAGES: Duration = Duration::from_secs(10);
+
+/// The limit a buffer was refused at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Full {
+    /// The app's own share.
+    Share(Payer),
+    /// The total: the same for every app.
+    Total,
+}
+
+impl Full {
+    /// The limit a buffer of `payer` was refused at, by `why`.
+    fn of(payer: Payer, why: NoRoom) -> Self {
+        match why {
+            NoRoom::Payer => Full::Share(payer),
+            NoRoom::Total => Full::Total,
+        }
+    }
+}
+
+/// How many buffers wait: each [`Waiting`] holds a share of it.
+#[derive(Debug, Default)]
+pub(super) struct WaitingCount(Rc<()>);
+
+impl WaitingCount {
+    pub(super) fn get(&self) -> usize {
+        Rc::strong_count(&self.0) - 1
+    }
+}
+
+/// A GPU buffer waiting for room, and the surface it was committed on.
+#[derive(Debug)]
+pub(super) struct Waiting {
+    surface: WlSurface,
+    unsent: UnsentGpu,
+    full: Full,
+    since: Instant,
+    /// Its share of [`WaitingCount`].
+    _counted: Rc<()>,
+}
+
+impl Waiting {
+    /// The commit's release point, to come.
+    pub(super) fn release(&self) -> Option<&Release> {
+        self.unsent.release.as_ref()
+    }
+
+    /// The commit, to give back ([`ServerState::give_back_unsent`]).
+    pub(super) fn into_unsent(self) -> UnsentGpu {
+        self.unsent
+    }
+
+    fn is_of(&self, buffer: &WlBuffer) -> bool {
+        self.unsent.buffer.id() == buffer.id()
+    }
+}
+
+/// Whether an episode last refused at `at` goes on at `now` by itself.
+fn is_recent(at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(at) < QUIET
+}
+
+/// The refusals going on: one at the same limit, however often, is one
+/// episode, told when it begins.
+#[derive(Debug, Default)]
+pub(super) struct Episodes {
+    /// By limit, when each was last refused.
+    last: HashMap<Full, Instant>,
+    /// When one was last told.
+    told: Option<Instant>,
+}
+
+impl Episodes {
+    /// A buffer is refused at `full` at `now`: whether to tell it, as it
+    /// begins an episode and the last message is long enough ago. Too soon
+    /// after one, nothing begins, so a later refusal is told, or the window
+    /// is once it may be ([`Episodes::told_late`]). `waiting`
+    /// gives the limits buffers wait for, whose episodes go on however long
+    /// ago the refusal was; it is asked only when an episode may begin.
+    fn refused(
+        &mut self,
+        full: Full,
+        now: Instant,
+        waiting: impl FnOnce() -> HashSet<Full>,
+    ) -> bool {
+        if let Some(at) = self.last.get_mut(&full)
+            && is_recent(*at, now)
+        {
+            *at = now;
+            return false;
+        }
+        if !self.may_tell(now) {
+            return false;
+        }
+        let begins = self.go_on(full, now, &waiting());
+        if begins {
+            self.told = Some(now);
+        }
+        begins
+    }
+
+    /// Whether the last message is long enough ago for another at `now`.
+    fn may_tell(&self, now: Instant) -> bool {
+        self.told
+            .is_none_or(|at| now.saturating_duration_since(at) >= BETWEEN_MESSAGES)
+    }
+
+    /// A buffer that waits for `full` is told at `now`, after the refusal.
+    fn told_late(&mut self, full: Full, now: Instant, waiting: &HashSet<Full>) {
+        self.go_on(full, now, waiting);
+        self.told = Some(now);
+    }
+
+    /// The episode of `full` goes on at `now`, and those that are over are
+    /// forgotten. Returns whether it begins.
+    fn go_on(&mut self, full: Full, now: Instant, waiting: &HashSet<Full>) -> bool {
+        self.last
+            .retain(|full, at| is_recent(*at, now) || waiting.contains(full));
+        self.last.insert(full, now).is_none()
+    }
+
+    /// A buffer stopped waiting for `full` at `now`: the episode ends only
+    /// [`QUIET`] from then.
+    fn stopped_waiting(&mut self, full: Full, now: Instant) {
+        if let Some(at) = self.last.get_mut(&full) {
+            *at = now;
+        }
+    }
+}
+
+impl ServerState {
+    /// `buffer`, committed on `surface` (`part` of window `index`), has no
+    /// room in the budget: it waits for it, and Live is told if the
+    /// refusals begin.
+    pub(super) fn wait_for_room(
+        &mut self,
+        index: usize,
+        part: PartOf,
+        surface: &WlSurface,
+        unsent: UnsentGpu,
+        why: NoRoom,
+    ) {
+        let payer = self.payer(index);
+        let full = Full::of(payer, why);
+        // Asked before the buffer waits, which would make every episode old.
+        let mut episodes = std::mem::take(&mut self.refusals);
+        let now = Instant::now();
+        let tell = episodes.refused(full, now, || self.waited_for());
+        self.refusals = episodes;
+        if tell {
+            self.tell_no_room(index, full);
+        } else {
+            let window = self.windows[index].id.0;
+            tracing::debug!(?payer, window, ?why, "floor: a GPU buffer waits for room");
+        }
+        let waiting = Waiting {
+            surface: surface.clone(),
+            unsent,
+            full,
+            since: now,
+            _counted: self.waiting.0.clone(),
+        };
+        let Some(content) = self.part_state_mut(index, part) else {
+            self.drop_unsent_gpu(Some(waiting.into_unsent()), None);
+            return;
+        };
+        let older = content.waiting.replace(waiting);
+        self.give_back_unsent(older.map(Waiting::into_unsent));
+    }
+
+    /// Surface `part` of window `index` committed `assignment`: what waited
+    /// for room on it is out of date and goes back to its client.
+    pub(super) fn supersede_waiting(
+        &mut self,
+        index: usize,
+        part: PartOf,
+        assignment: &BufferAssignment,
+    ) {
+        let Some(older) = self
+            .part_state_mut(index, part)
+            .and_then(|content| content.waiting.take())
+        else {
+            return;
+        };
+        self.refusals.stopped_waiting(older.full, Instant::now());
+        let kept = match assignment {
+            BufferAssignment::NewBuffer(buffer) => Some(buffer),
+            BufferAssignment::Removed => None,
+        };
+        self.drop_unsent_gpu(Some(older.into_unsent()), kept);
+    }
+
+    /// Whether `buffer` waits for room on some surface.
+    pub(super) fn waits_for_room(&self, buffer: &WlBuffer) -> bool {
+        self.waiting.get() != 0 && self.all_waiting().any(|waiting| waiting.is_of(buffer))
+    }
+
+    /// The client destroyed `buffer`: it waits for room nowhere, so nothing
+    /// of it is kept.
+    pub(super) fn forget_waiting(&mut self, buffer: &WlBuffer) {
+        if self.waiting.get() == 0 {
+            return;
+        }
+        for window in &mut self.windows {
+            for content in window.parts_mut() {
+                if let Some(gone) = content.waiting.take_if(|waiting| waiting.is_of(buffer)) {
+                    signal(gone.unsent.release);
+                }
+            }
+        }
+    }
+
+    /// Show the buffers that waited for room, if any came free since the
+    /// last call: the oldest window's first, its root before its children,
+    /// each that fits. Returns whether one was shown.
+    pub(super) fn show_what_fits(&mut self) -> bool {
+        if !self.gpu_budget.take_freed() || self.waiting.get() == 0 {
+            return false;
+        }
+        let mut parts: Vec<(WindowId, PartOf)> = Vec::new();
+        for window in &self.windows {
+            let children = window.child_content.iter();
+            let children = children.map(|(&part, content)| (PartOf::Child(part), content));
+            parts.extend(
+                std::iter::once((PartOf::Root, &window.content))
+                    .chain(children)
+                    .filter(|(_, content)| content.waiting.is_some())
+                    .map(|(part, _)| (window.id, part)),
+            );
+        }
+        // Windows are numbered as they are made, and a root sorts first.
+        parts.sort_unstable();
+        let mut shown = false;
+        for (window, part) in parts {
+            if let Some(index) = self.windows.iter().position(|w| w.id == window) {
+                shown |= self.show_if_it_fits(index, part);
+            }
+        }
+        shown
+    }
+
+    /// Show the buffer waiting on surface `part` of window `index` if the
+    /// budget has room for it. Returns whether it has.
+    fn show_if_it_fits(&mut self, index: usize, part: PartOf) -> bool {
+        let payer = self.payer(index);
+        let Some(waiting) = self
+            .part_state_mut(index, part)
+            .and_then(|content| content.waiting.take())
+        else {
+            return false;
+        };
+        if !self.has_room(&waiting.unsent.buffer, payer) {
+            if let Some(content) = self.part_state_mut(index, part) {
+                content.waiting = Some(waiting);
+            }
+            return false;
+        }
+        self.refusals.stopped_waiting(waiting.full, Instant::now());
+        let surface = waiting.surface.clone();
+        let UnsentGpu { buffer, release } = waiting.into_unsent();
+        match part {
+            PartOf::Root => self.show_root_gpu(index, &surface, buffer, release),
+            PartOf::Child(part) => {
+                self.keep_child_gpu(index, part, &surface, buffer, release);
+                let window = self.windows[index].id;
+                self.pending_surface_frames.insert(window);
+            }
+        }
+        true
+    }
+
+    /// Every buffer that waits for room.
+    fn all_waiting(&self) -> impl Iterator<Item = &Waiting> {
+        let parts = self.windows.iter().flat_map(Window::parts);
+        parts.filter_map(|content| content.waiting.as_ref())
+    }
+
+    /// The limits buffers wait for.
+    fn waited_for(&self) -> HashSet<Full> {
+        self.all_waiting().map(|waiting| waiting.full).collect()
+    }
+
+    /// Tell Live of the window that has waited longest to open for want of
+    /// room without its being told, once the last message is long enough
+    /// ago: an episode going on, or another app's message just before, kept
+    /// its refusal quiet, and nothing else says why it does not open. (An
+    /// open window shows its last picture.) Called each refresh tick.
+    pub(super) fn tell_of_closed_windows(&mut self) {
+        let now = Instant::now();
+        if self.waiting.get() == 0 || !self.refusals.may_tell(now) {
+            return;
+        }
+        let closed = self.windows.iter().enumerate();
+        let untold = closed
+            .filter(|(_, window)| !window.mapped && !window.no_room_told)
+            .filter_map(|(index, window)| Some((index, window.content.waiting.as_ref()?)))
+            .min_by_key(|(_, waiting)| waiting.since)
+            .map(|(index, waiting)| (index, waiting.full));
+        if let Some((index, full)) = untold {
+            let waiting = self.waited_for();
+            self.refusals.told_late(full, now, &waiting);
+            self.tell_no_room(index, full);
+        }
+    }
+
+    /// Tell Live (and the log) that window `index` was refused at `full`.
+    fn tell_no_room(&mut self, index: usize, full: Full) {
+        let payer = self.payer(index);
+        self.windows[index].no_room_told = true;
+        let window = &self.windows[index];
+        let (title, app_id) = match &window.shell {
+            Shell::Xdg(toplevel) => (
+                self.toplevel_text(toplevel, true),
+                self.toplevel_text(toplevel, false),
+            ),
+            Shell::X11(x) => (x.title(), x.class()),
+            Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => Default::default(),
+        };
+        tracing::warn!(
+            ?payer,
+            window = window.id.0,
+            ?full,
+            held = self.gpu_budget.total(),
+            share = self.gpu_budget.limit_per_payer(),
+            "floor: no room for an app's GPU buffer; it waits"
+        );
+        self.out.send(FromFloor::NoRoom {
+            window: window.id,
+            title,
+            app_id,
+            of_app: matches!(full, Full::Share(_)),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests;

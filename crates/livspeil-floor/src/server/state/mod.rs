@@ -23,6 +23,7 @@ mod pool_files;
 mod popups;
 #[cfg(test)]
 mod removal_tests;
+mod room;
 mod shell;
 mod x11;
 #[cfg(test)]
@@ -30,7 +31,7 @@ mod x11_budget_tests;
 #[cfg(test)]
 mod xwayland_tests;
 
-use budget::{Budget, Charge, Payer};
+use budget::{Budget, Charge, NoRoom, Payer};
 use content::*;
 use frames::*;
 use gpu::*;
@@ -38,6 +39,7 @@ use pictures::{Lendings, StoredPicture};
 use pool_files::PoolFiles;
 pub(crate) use pool_files::{PoolFile, PoolsFull};
 use popups::*;
+use room::{Episodes, Waiting, WaitingCount};
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, hash_map::Entry};
@@ -404,6 +406,9 @@ struct PartState {
     /// Release point belonging to the current GPU commit until it is put in
     /// a complete frame's global hold ledger.
     gpu_release: Option<Release>,
+    /// The newest DMA-BUF commit, while the budget has no room for it; the
+    /// part shows what it had.
+    waiting: Option<Waiting>,
     /// A new commit must be transferred instead of retained by `Keep`.
     dirty: bool,
     /// Live has received at least one frame for this part.
@@ -510,14 +515,15 @@ impl PartState {
 
     /// The release points it keeps.
     fn releases(&self) -> impl Iterator<Item = &Release> {
-        self.gpu_release.iter()
+        let waiting = self.waiting.iter().filter_map(Waiting::release);
+        self.gpu_release.iter().chain(waiting)
     }
 
     /// Drop content that cannot remain visible after unmapping, handing back
-    /// a DMA-BUF commit Live never received.
-    #[must_use]
-    fn unmap(&mut self) -> Option<UnsentGpu> {
-        let unsent = self.clear_gpu();
+    /// the DMA-BUF commits Live never received.
+    fn unmap(&mut self) -> impl Iterator<Item = UnsentGpu> + use<> {
+        let waiting = self.waiting.take().map(Waiting::into_unsent);
+        let unsent = self.clear_gpu().into_iter().chain(waiting);
         self.offset = (0, 0);
         self.view = None;
         if let Some((buffer, _)) = self.held.take() {
@@ -617,6 +623,9 @@ struct Window {
     wants_fullscreen: Option<bool>,
     /// What it says it shows, as Live was last told.
     content_kind: ContentKind,
+    /// Live was told that it has no room for its GPU buffer, since it last
+    /// closed ([`ServerState::tell_of_closed_windows`]).
+    no_room_told: bool,
 }
 
 impl Window {
@@ -650,6 +659,7 @@ impl Window {
             force: false,
             wants_fullscreen: None,
             content_kind: ContentKind::None,
+            no_room_told: false,
         }
     }
 
@@ -716,12 +726,17 @@ impl Window {
         std::iter::once(&self.content).chain(self.child_content.values())
     }
 
+    /// As [`Window::parts`], to change.
+    fn parts_mut(&mut self) -> impl Iterator<Item = &mut PartState> {
+        std::iter::once(&mut self.content).chain(self.child_content.values_mut())
+    }
+
     /// Forget its picture and buffers (it was unmapped): the next picture
     /// is read whole. Returns whether Live was told it is open, and the
     /// DMA-BUF commits to give back ([`ServerState::give_back_unsent`]).
     #[must_use]
     fn unmap(&mut self) -> (bool, Vec<UnsentGpu>) {
-        let mut unsent: Vec<UnsentGpu> = self.content.unmap().into_iter().collect();
+        let mut unsent: Vec<UnsentGpu> = self.content.unmap().collect();
         for (_, mut part) in self.child_content.drain() {
             unsent.extend(part.unmap());
         }
@@ -729,6 +744,7 @@ impl Window {
         for popup in &mut self.popups {
             popup.mapped = false;
         }
+        self.no_room_told = false;
         (std::mem::take(&mut self.mapped), unsent)
     }
 }
@@ -842,6 +858,10 @@ pub(crate) struct ServerState {
     /// Imported DMA-BUF objects, estimated conservatively, charged to
     /// [`ServerState::payer`].
     gpu_budget: Budget,
+    /// The apps whose GPU buffers are being refused for want of room.
+    refusals: Episodes,
+    /// How many buffers wait for room ([`Waiting`]).
+    waiting: WaitingCount,
     /// The `wl_shm` pool files each client holds (A75).
     shm_pools: PoolFiles,
     /// The shared-memory pictures Live has.
@@ -940,6 +960,10 @@ impl Data {
         self.state.prune_input_method_popups();
         self.state.prune_dnd_icons();
         self.state.tell_gone();
+        // Last of what frees room: a client gone gave its own back.
+        if self.state.show_what_fits() {
+            self.state.flush_surface_frames();
+        }
         // A client may have destroyed its constraint.
         self.state.update_constraint();
         self.state.reopen_if_due();
@@ -1033,14 +1057,14 @@ fn open(
             },
         )
         .map_err(|e| fail("display source", e))?;
-    // The hidden windows' refresh; the 10 ms floor keeps a zero option
+    // The refresh tick; the 10 ms floor keeps a zero option
     // from spinning the loop.
     let tick = options
         .unrefreshed_answer
         .max(std::time::Duration::from_millis(10));
     handle
         .insert_source(Timer::from_duration(tick), move |_, (), data: &mut Data| {
-            data.state.answer_unrefreshed();
+            data.state.refresh_tick();
             TimeoutAction::ToDuration(tick)
         })
         .map_err(|e| fail("refresh tick", e))?;

@@ -25,7 +25,7 @@ impl StoredPicture {
         let bytes = (width as usize)
             .checked_mul(height as usize)?
             .checked_mul(4)?;
-        let charge = budget.charge(payer, bytes)?;
+        let charge = budget.charge(payer, bytes).ok()?;
         let picture = Picture::try_new(width, height).ok()?;
         Some(Self { picture, charge })
     }

@@ -167,6 +167,9 @@ impl ServerState {
         let part = self.ensure_child_part(index, surface);
         let (assignment, damage) = take_commit(surface);
         let release = self.take_release(surface);
+        if let Some(assignment) = &assignment {
+            self.supersede_waiting(index, PartOf::Child(part), assignment);
+        }
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer))
                 if self.admitted_dmabuf(&buffer).is_some() =>
@@ -215,8 +218,8 @@ impl ServerState {
                 let unsent = self.windows[index]
                     .child_content
                     .get_mut(&part)
-                    .and_then(PartState::unmap);
-                self.drop_unsent_gpu(unsent, None);
+                    .map(PartState::unmap);
+                self.give_back_unsent(unsent.into_iter().flatten());
             }
             None => {
                 signal(release);
@@ -242,10 +245,17 @@ impl ServerState {
         release: Option<Release>,
     ) {
         let payer = self.payer(index);
-        let Some((_id, commit)) = self.next_commit(&buffer, payer) else {
-            signal(release);
-            buffer.release();
-            return;
+        let commit = match self.next_commit(&buffer, payer) {
+            Ok((_id, commit)) => commit,
+            Err(NotTaken::NoRoom(why)) => {
+                let unsent = UnsentGpu { buffer, release };
+                return self.wait_for_room(index, PartOf::Child(part), surface, unsent, why);
+            }
+            Err(NotTaken::Unsupported) => {
+                signal(release);
+                buffer.release();
+                return;
+            }
         };
         let view = self
             .admitted_dmabuf(&buffer)

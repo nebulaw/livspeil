@@ -84,13 +84,20 @@ impl ServerState {
         self.refreshed_since_tick.insert(window);
     }
 
+    /// What is done once a `ServerOptions::unrefreshed_answer`, whatever
+    /// clients and Live do.
+    pub(super) fn refresh_tick(&mut self) {
+        self.answer_unrefreshed();
+        self.tell_of_closed_windows();
+    }
+
     /// The hidden windows' refresh, once a `ServerOptions::unrefreshed_answer`
     /// (a second by default): every mapped window that no refresh showed
     /// since the last tick (on another workspace, minimized, covered) is
     /// answered, so its client goes on at a slow pace instead of stopping.
     /// Its callbacks may be filed with a frame or still on its surfaces
     /// (a frame of it Live has not taken yet), so every such window is.
-    pub(super) fn answer_unrefreshed(&mut self) {
+    fn answer_unrefreshed(&mut self) {
         let waiting: Vec<WindowId> = self
             .windows
             .iter()
@@ -1081,7 +1088,7 @@ mod presentation_callback_drain_tests {
 }
 
 /// Which content record of a window a part's state is.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum PartOf {
     Root,
     Child(SurfacePartId),

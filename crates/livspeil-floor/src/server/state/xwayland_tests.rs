@@ -20,7 +20,7 @@ use crate::server::{XwaylandDown, XwaylandExit, XwaylandPolicy};
 const FIRST_RESTART: Duration = Duration::from_millis(50);
 
 /// Quick restarts, given up after `give_up_after` quick deaths.
-fn quick(give_up_after: u32) -> XwaylandPolicy {
+pub(super) fn quick(give_up_after: u32) -> XwaylandPolicy {
     XwaylandPolicy {
         first_restart: FIRST_RESTART,
         max_restart: Duration::from_millis(200),
@@ -54,7 +54,7 @@ fn signal_xwayland(display: u32, signal: Signal) -> Pid {
 
 /// Kill the test's own XWayland on `display`, as a crash or the OOM
 /// killer would.
-fn kill_xwayland(display: u32) {
+pub(super) fn kill_xwayland(display: u32) {
     signal_xwayland(display, Signal::KILL);
 }
 
