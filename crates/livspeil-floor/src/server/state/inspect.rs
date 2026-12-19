@@ -93,16 +93,17 @@ impl Inspect for ServerState {
 }
 
 impl ServerState {
-    /// Memory clients hold, by client, and the buffers in flight to Live.
+    /// Memory clients hold, by payer (a client, or an X11 app), and the
+    /// buffers in flight to Live.
     fn inspect_memory(&self, out: &mut Inspector<'_>) {
         let by_payer = |out: &mut Inspector<'_>, budget: &Budget| {
             for (payer, bytes) in budget.by_payer() {
                 let client = payer.client().0;
-                out.row_about(
-                    &format!("client {client}"),
-                    mib(bytes),
-                    Subject::Client(client),
-                );
+                let label = match payer {
+                    Payer::Client(_) => format!("client {client}"),
+                    Payer::X11 { app, .. } => format!("client {client}, X11 app {app}"),
+                };
+                out.row_about(&label, mib(bytes), Subject::Client(client));
             }
         };
         out.section("shared memory held", mib(self.shm.total()), None, |out| {

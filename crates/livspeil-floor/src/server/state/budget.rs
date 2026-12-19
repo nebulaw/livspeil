@@ -8,8 +8,9 @@
 //! long as the value that carries the charge, whatever becomes of the window,
 //! surface or client it was made for.
 //!
-//! What a window makes the Floor keep is charged to its [`Payer`]: the
-//! Wayland client it is of.
+//! Who is charged is the [`Payer`]: the Wayland client, or for the GPU
+//! buffers of an X11 window its X11 app (A77), as XWayland is one Wayland
+//! client for every X11 app.
 
 use std::{
     cell::{Cell, RefCell},
@@ -18,19 +19,25 @@ use std::{
 };
 
 use super::ClientKey;
+use super::x11::App;
 
 /// Who is charged for what a window makes the Floor keep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) enum Payer {
     /// A Wayland client.
     Client(ClientKey),
+    /// An X11 app of XWayland client `xwayland`.
+    X11 { xwayland: ClientKey, app: App },
 }
 
 impl Payer {
     /// The Wayland client whose connection holds what is charged.
     pub(super) fn client(self) -> ClientKey {
         match self {
-            Payer::Client(client) => client,
+            Payer::Client(client)
+            | Payer::X11 {
+                xwayland: client, ..
+            } => client,
         }
     }
 }

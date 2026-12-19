@@ -26,6 +26,8 @@ mod removal_tests;
 mod shell;
 mod x11;
 #[cfg(test)]
+mod x11_budget_tests;
+#[cfg(test)]
 mod xwayland_tests;
 
 use budget::{Budget, Charge, Payer};
@@ -814,9 +816,11 @@ pub(crate) struct ServerState {
     dnd_source: Option<WlDataSource>,
     /// Room for reading rows that are not packed, kept between reads.
     scratch: Vec<u8>,
-    /// Shared-memory pictures, kept by the Floor or lent to Live.
+    /// Shared-memory pictures, kept by the Floor or lent to Live, charged
+    /// to their clients (XWayland for every X11 app).
     shm: Budget,
-    /// Imported DMA-BUF objects, estimated conservatively.
+    /// Imported DMA-BUF objects, estimated conservatively, charged to
+    /// [`ServerState::payer`].
     gpu_budget: Budget,
     /// The `wl_shm` pool files each client holds (A75).
     shm_pools: PoolFiles,

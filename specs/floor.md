@@ -785,6 +785,24 @@ buffers each. Limits that change (Live's device made again) apply from
 then on: what is charged stays, and an app over a lower limit is refused
 until it is under it.
 
+**Who pays** (`ServerState::payer`): a Wayland client for its windows, and an X11 app for its own, as
+XWayland is one Wayland client for all of them. An X11 app is its X11
+connection, told by the resource base of its window ids: the X server
+gives each connection its base and refuses ids outside it, so an app
+cannot name another's. It sets `_NET_WM_PID` and `WM_CLASS` itself, so
+either would let it charge another app or a new name per window. An app
+that opens more connections gets more shares, as a Wayland client does;
+the total bounds both. The process behind a connection (the X-Resource
+extension) would not change that, as an app can start more processes, and
+costs a question to the X server. Until the Floor's own X11 connection is
+there, XWayland pays for every X11 window.
+
+Shared-memory pictures are charged to the Wayland client instead, so
+XWayland pays for those of every X11 app and stops at 512 MiB. Charging
+each X11 app would let a few of them take the 1 GiB of all clients, and
+would protect none of them: a picture there is no room for is a protocol
+error on XWayland's connection, which ends every X11 app (board row A93).
+
 ### Video memory (D109, A76)
 
 Every texture and upload for a window's content goes through one path,

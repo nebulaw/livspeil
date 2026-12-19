@@ -105,11 +105,11 @@ impl Lendings {
 impl ServerState {
     /// Read what changed of `buffer` (`damage`, buffer pixels), shown as
     /// `view`, into `kept` or, without it, all of it into a new picture. A
-    /// buffer that cannot be read, or does not fit the client's budget, ends
-    /// its client; nothing comes of a buffer that is not shared memory.
+    /// buffer that cannot be read, or does not fit `client`'s budget, ends
+    /// it; nothing comes of a buffer that is not shared memory.
     pub(super) fn read_picture(
         &mut self,
-        payer: Payer,
+        client: ClientKey,
         kept: Option<StoredPicture>,
         view: View,
         buffer: &WlBuffer,
@@ -119,9 +119,10 @@ impl ServerState {
         let (mut stored, area) = match kept {
             Some(stored) => (stored, view.crop.damage(damage)),
             None => {
+                let payer = Payer::Client(client);
                 let Some(stored) = StoredPicture::allocate(&self.shm, payer, width, height) else {
                     tracing::warn!(
-                        ?payer,
+                        client = client.0,
                         width,
                         height,
                         "floor: shared-memory picture budget exhausted"

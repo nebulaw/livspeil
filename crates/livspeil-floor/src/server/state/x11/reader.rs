@@ -39,9 +39,17 @@ pub(in crate::server::state) struct Initial {
 }
 
 /// An X11 app: the resource base of its client's ids, which every window
-/// it creates shares.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// it creates shares. The X server gives each connection its own base and
+/// a client can make ids only from its own, so an app cannot take another's
+/// (as it could with `_NET_WM_PID` or `WM_CLASS`, which it sets itself).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(in crate::server::state) struct App(u32);
+
+impl fmt::Display for App {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:#010x}", self.0)
+    }
+}
 
 /// Why the connection could not be made.
 #[derive(Debug)]

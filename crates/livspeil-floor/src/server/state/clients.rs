@@ -295,9 +295,18 @@ impl ServerState {
         }
     }
 
-    /// Who pays for what window `index` makes the Floor keep.
+    /// Who pays for the GPU buffers of window `index`: its client, or an
+    /// X11 window's app (A77). Without the Floor's own X11
+    /// connection, which tells the apps apart, XWayland pays for all.
     pub(super) fn payer(&self, index: usize) -> Payer {
-        Payer::Client(self.windows[index].client)
+        let window = &self.windows[index];
+        match (window.x11(), self.xwayland.reader()) {
+            (Some(x), Some(reader)) => Payer::X11 {
+                xwayland: window.client,
+                app: reader.app(x.window_id()),
+            },
+            _ => Payer::Client(window.client),
+        }
     }
 
     pub(super) fn client_key(&self, surface: &WlSurface) -> Option<ClientKey> {

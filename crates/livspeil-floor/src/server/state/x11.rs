@@ -37,6 +37,7 @@ mod watchdog;
 pub(super) use self::life::Keeper;
 #[cfg(test)]
 pub(super) use self::process::xwayland_pid;
+pub(super) use self::reader::App;
 use super::super::picture::Area;
 use super::super::xwayland::XwaylandExit;
 use super::{

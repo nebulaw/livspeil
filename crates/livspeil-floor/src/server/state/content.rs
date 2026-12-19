@@ -120,9 +120,9 @@ impl ServerState {
         let Some(view) = view_of(&surface, buffer) else {
             return;
         };
-        let payer = self.payer(index);
+        let client = self.windows[index].client;
         let kept = self.windows[index].content.take_kept(view);
-        let Some(stored) = self.read_picture(payer, kept, view, buffer, damage) else {
+        let Some(stored) = self.read_picture(client, kept, view, buffer, damage) else {
             return;
         };
         let w = &mut self.windows[index];
@@ -266,13 +266,13 @@ impl ServerState {
         let Some(view) = view_of(surface, buffer) else {
             return;
         };
-        let payer = self.payer(index);
+        let client = self.windows[index].client;
         let Some(content) = self.windows[index].child_content.get_mut(&part) else {
             tracing::error!(?part, "floor: child SHM ledger disappeared before read");
             return;
         };
         let kept = content.take_kept(view);
-        let Some(stored) = self.read_picture(payer, kept, view, buffer, damage) else {
+        let Some(stored) = self.read_picture(client, kept, view, buffer, damage) else {
             return;
         };
         let Some(content) = self.windows[index].child_content.get_mut(&part) else {
