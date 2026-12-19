@@ -1312,6 +1312,15 @@ pub enum SessionEnd {
 }
 // impl Display, Error, From
 
+/// A GPU that stays busy, for the probes ([`Output::Headless`]): the worker does not look for completions between these times after the session started, so none of its callbacks runs until then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompletionHold {
+    /// When the completions stop.
+    pub from: Duration,
+    /// When they come again.
+    pub until: Duration,
+}
+
 /// What the session's settings come from.
 #[derive(Clone, Debug, Default)]
 pub struct Settings {
@@ -1343,6 +1352,8 @@ pub enum Output {
         screen: livspeil_floor::session::HeadlessOptions,
         /// Windows whose content gets no video memory, and when (D109).
         memory: Vec<crate::nested::MemoryFault>,
+        /// When the GPU's completions are held back, as a GPU still busy with the work submitted then, if ever.
+        completions: Option<CompletionHold>,
     },
 }
 ```

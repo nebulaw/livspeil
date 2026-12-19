@@ -26,7 +26,7 @@ use livspeil_ui_core::{App, EntityId, Model};
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource};
 
 use super::end::{GpuFailure, SessionEnd};
-use super::gpu_poller::GpuPoller;
+use super::gpu_poller::{CompletionHold, GpuPoller};
 use super::retained_frame::RetainedFrame;
 use super::settings;
 use super::state::State;
@@ -55,6 +55,8 @@ pub(in crate::session_host) struct Host<R> {
     pub(super) pictures: crate::nested::Pictures,
     pub(super) nested: crate::nested::Nested,
     pub(super) gpu_poller: Option<GpuPoller>,
+    /// A probe's busy GPU: when the poller holds completions back.
+    pub(super) completion_hold: Option<(Instant, CompletionHold)>,
     /// The activation environment, published once the first usable
     /// screen crossed the Floor boundary (see [`super::run`]).
     pub(super) session_environment: Option<SessionEnvironment>,

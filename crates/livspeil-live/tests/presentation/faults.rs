@@ -6,12 +6,13 @@
 //! comes back with no input, with one pointer, and a session that must end
 //! ends once, with its reason. And on a GPU with no video memory for one
 //! window (A76): the session goes on, and a window that draws nothing more
-//! still shows once memory is back.
+//! still shows once memory is back. And on a GPU still busy (board T01):
+//! input is handled while no frame can be presented.
 
 use std::time::Duration;
 
 use livspeil_floor::session::{CommitKind, Fault, Frame, PointerInput, Vblank};
-use livspeil_live::session_host::SessionEnd;
+use livspeil_live::session_host::{CompletionHold, SessionEnd};
 
 use super::{Display, RUN_FOR, images, installed, seat_file, session_on, skip};
 
@@ -344,6 +345,58 @@ fn t96_a_still_window_refused_shows_once_memory_is_back_on_an_idle_desktop() {
         "the child did not show once memory was back ({} frames after it)",
         after(10_500).count()
     );
+}
+
+/// T97 (board T01): a GPU still busy with a frame. Its completions stop for
+/// 0.8 seconds (`CompletionHold`), less than the second after which Live
+/// gives an unshown frame up and draws another. One window repaints five
+/// times a second (T95's first client) and the pointer moves meanwhile: the
+/// pointer moves on its plane, so the session's thread handles input, and no
+/// frame of Live's is shown, so that thread did not wait for the GPU itself.
+/// Frames come again after.
+#[test]
+#[ignore = "a probe: needs a GPU"]
+fn t97_input_is_handled_while_the_gpu_is_still_busy() {
+    let (from, until) = (5 * SECOND, 5 * SECOND + SECOND * 8 / 10);
+    let exe = std::env::current_exe().expect("the test binary");
+    let command = format!(
+        "env LIVSPEIL_PROBE_ROLE=first {} --exact faults::t95_memory_client --ignored --nocapture",
+        exe.display(),
+    );
+    // The last frame before the hold was shown, and one waits for the GPU;
+    // a vblank's time is only known to a few refreshes (`between`).
+    let (settled, ending) = (from + SECOND / 4, until - SECOND / 10);
+    let moves: Vec<Duration> = (0..8).map(|i| settled + i * SECOND / 20).collect();
+    let mut input = a_pointer();
+    input.extend(pointer_moves(&moves));
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let display = Display {
+        completions: Some(CompletionHold { from, until }),
+        ..Display::default()
+    };
+    let settings = seat_file(dir.path(), "");
+    let Some((ended, vblanks)) = session_on(display, &command, input, settings) else {
+        return;
+    };
+    went_on(&ended);
+    let frames = |from, to| {
+        let shown = between(&vblanks, from, to).iter();
+        shown.filter(|v| v.flipped.is_some()).count()
+    };
+    let before = frames(from - SECOND, from);
+    let held = frames(settled, ending);
+    let after = frames(until, until + SECOND);
+    let busy = between(&vblanks, settled, ending);
+    let moved = busy.iter().filter(|v| v.state).count();
+    eprintln!(
+        "frames shown: {before} in the second before, {held} while the GPU was busy, {after} in \
+         the second after; {moved} of {} pointer moves shown while it was busy",
+        moves.len()
+    );
+    assert!(before > 0, "the window was not drawn before");
+    assert!(moved >= moves.len() / 2, "input waited for the GPU");
+    assert_eq!(held, 0, "the session's thread waited for the GPU itself");
+    assert!(after > 0, "no frame once the GPU was done");
 }
 
 /// Run `command` in a session with `memory` faults, and describe every

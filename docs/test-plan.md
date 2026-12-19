@@ -603,13 +603,13 @@ text console.
 | T69 | Variable refresh (`session_host::refresh`): a 60 fps game, a 24 fps video, a slideshow, a short scroll and another after a pause, a 200 ms hitch then idling, redraws of something else, another window or none, `fullscreen` and `off`; a window that says game or video, says photo while drawing steadily, starts saying game mid-run | On after a second of steady frames and from then; on; never, no deadline; never (the run starts again); on through the hitch, off exactly at the idle deadline; never; off at once; on while covered and off, never; on with the first frame, off when idle, on again with the next; never; on at its next frame and kept |
 | T57 | (owner) On the seat: open and close the launcher, move and raise windows, type in Alacritty, leave to another console and come back | Nothing left behind anywhere (no trails, stale corners, half-drawn windows or shadows); after coming back the whole screen is right |
 
-T70 to T90, T95 and T96 are the presentation and input probes of F2 and F5 (`crates/livspeil-live/tests/presentation.rs`,
+T70 to T90 and T95 to T97 are the presentation and input probes of F2 and F5 (`crates/livspeil-live/tests/presentation.rs`,
 `--ignored`): Live's real session host, Floor and XWayland on a headless
 screen (`session_host::Output::Headless`: GBM buffers on the render node,
 flips completed by a timer at the mode's refresh, 60 Hz except for T82's
 case at 165, a cursor plane, no input, nothing published outside the
 process; pointer input from a script, as the seat sends it). T70 to T73 play a generated 60 fps video of 300 frames in mpv
-fullscreen; T75 to T77, T83 and T84 run an X11 client and T78, T95 and T96 Wayland clients that
+fullscreen; T75 to T77, T83 and T84 run an X11 client and T78 and T95 to T97 Wayland clients that
 are the test binary itself; T79 runs VS Code (or `LIVSPEIL_PROBE_APP`).
 Every app starts on a D-Bus session bus of its own (`dbus-run-session`):
 on the owner's bus Spotify handed its arguments to the owner's running
@@ -656,6 +656,7 @@ desktop runs one session in a process.
 | T90 | The monitor unplugged, and one with another mode (1024x768) plugged a second later (A74) | A new screen of that size is lent, Live draws on it within two seconds and stays on it, and the session goes on |
 | T95 | Two Wayland windows, and no video memory for the second one's content from 5.5 to 10.5 seconds (`MemoryFault` through `Output::Headless`: its work replaced by a texture over the device's limits inside Live's error scopes, D109); in the middle of that it adds a child surface; every flip read back (A76) | The session runs its time; the second window keeps its last picture without the child while memory is short, the first keeps changing, and the child shows once memory is back. Without the error scopes: wgpu's handler panics and the session ends |
 | T96 | One Wayland window that draws only when configured; no video memory for its content from 5.5 to 10.5 seconds, and in the middle of that it adds a child surface and then draws nothing; nothing else on the screen changes (A76) | The child shows after 10.5 seconds: the session wakes by itself and asks for the window again (`Pictures::next_retry`). With the ask only in a picture of the window: the child never shows |
+| T97 | The GPU's completions held back from 5 to 5.8 seconds (`CompletionHold` through `Output::Headless`: the poller does not poll), one window repainting five times a second and the pointer moving meanwhile (T01 of the board; `faults::t97_input_is_handled_while_the_gpu_is_still_busy`) | The pointer moves on its plane and no frame is shown while they are held; frames come again after. With the session's thread waiting for the GPU itself: frames are shown meanwhile. The hold is shorter than the second after which Live draws an unshown frame again |
 
 Not automated: the seat, the modeset, flips and vblanks themselves
 (`SessionOutput` needs the screen), pause and resume by a VT switch.

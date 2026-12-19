@@ -85,8 +85,9 @@ impl<R: SceneRenderer> Host<R> {
             // Apps draw on this GPU: the Floor offers what it imports, then
             // the programs asked for start.
             if self.gpu_poller.is_none() {
-                let poller = GpuPoller::start(&gpu.context.device, self.wake.clone())
-                    .map_err(SessionEnd::Start)?;
+                let poller =
+                    GpuPoller::start(&gpu.context.device, self.wake.clone(), self.completion_hold)
+                        .map_err(SessionEnd::Start)?;
                 self.pictures.poll_completions_with(poller.waker());
                 self.gpu_poller = Some(poller);
             }

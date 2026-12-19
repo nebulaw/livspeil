@@ -8,7 +8,7 @@
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use livspeil_ui_host_winit::wgpu;
 
@@ -28,6 +28,30 @@ impl PollSignal {
     }
 }
 
+/// A GPU that stays busy, for the probes ([`Output::Headless`]): the worker
+/// does not look for completions between these times after the session
+/// started, so none of its callbacks runs until then.
+///
+/// [`Output::Headless`]: super::Output::Headless
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompletionHold {
+    /// When the completions stop.
+    pub from: Duration,
+    /// When they come again.
+    pub until: Duration,
+}
+
+impl CompletionHold {
+    /// How much of the hold is left, `at` this long after the start: nothing
+    /// outside it.
+    fn left(self, at: Duration) -> Duration {
+        if at < self.from {
+            return Duration::ZERO;
+        }
+        self.until.saturating_sub(at)
+    }
+}
+
 /// Drives wgpu completion callbacks away from the session/input thread.
 ///
 /// wgpu callbacks are delivered by `Device::poll`, but waiting for them on
@@ -41,7 +65,13 @@ pub(super) struct GpuPoller {
 }
 
 impl GpuPoller {
-    pub(super) fn start(device: &wgpu::Device, wake_tx: mpsc::Sender<()>) -> Result<Self, String> {
+    /// Start the worker. `hold` is a probe's, with when its session started;
+    /// the seat has none.
+    pub(super) fn start(
+        device: &wgpu::Device,
+        wake_tx: mpsc::Sender<()>,
+        hold: Option<(Instant, CompletionHold)>,
+    ) -> Result<Self, String> {
         let signal = Arc::new((Mutex::new(PollSignal::default()), Condvar::new()));
         let callback_signal = signal.clone();
         device.set_device_lost_callback(move |reason, message| {
@@ -66,6 +96,13 @@ impl GpuPoller {
                     while !state.stop && !state.submitted {
                         state = match wake.wait(state) {
                             Ok(state) => state,
+                            Err(_) => return,
+                        };
+                    }
+                    if let Some((started, hold)) = hold {
+                        let left = hold.left(started.elapsed());
+                        state = match wake.wait_timeout_while(state, left, |s| !s.stop) {
+                            Ok((state, _)) => state,
                             Err(_) => return,
                         };
                     }
@@ -195,6 +232,17 @@ mod tests {
             panic!("the poller's own panic, expected by this test");
         });
         assert_eq!(poisoned.failure(), Some(lost));
+    }
+
+    #[test]
+    fn a_hold_lasts_from_its_start_to_its_end() {
+        let ms = Duration::from_millis;
+        let hold = CompletionHold {
+            from: ms(500),
+            until: ms(700),
+        };
+        let left = [0, 499, 500, 650, 700, 900].map(|at| hold.left(ms(at)));
+        assert_eq!(left, [0, 0, 200, 50, 0, 0].map(ms));
     }
 
     #[test]

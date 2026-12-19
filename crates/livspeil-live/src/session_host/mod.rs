@@ -73,6 +73,7 @@ mod stats;
 mod timing;
 
 pub use end::{GpuFailure, SessionEnd};
+pub use gpu_poller::CompletionHold;
 pub use settings::Settings;
 
 use host::{Host, Pumped};
@@ -159,10 +160,19 @@ pub fn run<R: SceneRenderer>(
     let wake = move || {
         let _ = session_wake.send(());
     };
-    let (started, memory_faults) = match output {
-        Output::Seat => (SessionOutput::start(Default::default(), wake), Vec::new()),
-        Output::Headless { screen, memory } => {
-            (SessionOutput::start_headless(screen, wake), memory)
+    let (started, memory_faults, completion_hold) = match output {
+        Output::Seat => (
+            SessionOutput::start(Default::default(), wake),
+            Vec::new(),
+            None,
+        ),
+        Output::Headless {
+            screen,
+            memory,
+            completions,
+        } => {
+            let hold = completions.map(|hold| (Instant::now(), hold));
+            (SessionOutput::start_headless(screen, wake), memory, hold)
         }
     };
     let (output, messages) = started?;
@@ -228,6 +238,7 @@ pub fn run<R: SceneRenderer>(
         pictures,
         nested,
         gpu_poller: None,
+        completion_hold,
         session_environment: None,
         publish_environment,
         socket,
@@ -286,6 +297,9 @@ pub enum Output {
         screen: livspeil_floor::session::HeadlessOptions,
         /// Windows whose content gets no video memory, and when (D109).
         memory: Vec<crate::nested::MemoryFault>,
+        /// When the GPU's completions are held back, as a GPU still busy
+        /// with the work submitted then, if ever.
+        completions: Option<CompletionHold>,
     },
 }
 

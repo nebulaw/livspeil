@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! F2's presentation probes (`specs/floor.md`, part 6; `docs/test-plan.md`
-//! rows T70 to T90, T95 and T96): the real session host, the real Floor and a real app, on
+//! rows T70 to T90 and T95 to T97): the real session host, the real Floor and a real app, on
 //! a headless screen. Run them with
 //!
 //! ```text
@@ -191,6 +191,8 @@ struct Display {
     faults: Vec<(Duration, Fault)>,
     /// Windows whose content gets no video memory, and when.
     memory: Vec<livspeil_live::nested::MemoryFault>,
+    /// When the GPU's completions are held back (a GPU still busy).
+    completions: Option<livspeil_live::session_host::CompletionHold>,
 }
 
 impl Default for Display {
@@ -201,6 +203,7 @@ impl Default for Display {
             on_flip: None,
             faults: Vec::new(),
             memory: Vec::new(),
+            completions: None,
         }
     }
 }
@@ -295,6 +298,7 @@ fn session_on(
         Output::Headless {
             screen: options,
             memory: display.memory,
+            completions: display.completions,
         },
     );
     // Only a machine with no usable GPU is skipped: a session that did not
