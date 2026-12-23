@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Livspeil: vision and plan (the hub)
 
-Status: living doc. Rev 23 (2026-12-14). This file is the source of truth
+Status: living doc. Rev 24 (2026-12-23). This file is the source of truth
 for where Livspeil is going (the thesis) and how we get there (the plan:
 two tracks, their areas and deliverables, and the order). The numbered
 decisions are in [`decisions/README.md`](decisions/README.md); open work
@@ -96,7 +96,7 @@ Mode, Charms, Rooms and the world. That is **the Livspeil track**, where
 the vision grows. Where the two compete for the same hour the Foundation
 comes first: nobody authors a desktop they cannot use.
 
-## Where we are (2026-12-15)
+## Where we are (2026-12-23)
 
 - Built: the kernel; the UI kit; Dream Mode as a 2D editor of a room's
   graph (DM1 to DM4); the desktop model (Desk); and Live Mode, nested and as
@@ -108,8 +108,11 @@ comes first: nobody authors a desktop they cannot use.
 - Fixed on the seat: Minecraft frames only on input (A40) and feh's
   flicker (A38), and fullscreen apps showing other apps' content (A48, by
   composing them; the driver's cause is A50). Not good enough: browser video
-  and frame rate (V05). Rendering and frame pacing (F2; slices 1 and 2
-  built) is the first area to bring to the Foundation's bar.
+  and frame rate (V05). Since 2026-12-18 the stability of the compositor
+  and the window manager comes first ("The order"); of the rows that end
+  it, A77 and A02 are open.
+- Done in Eden 0.1.4 to 0.1.6 (December 18 and 19): the audit's rows A73
+  to A75 and A78, seat-verified, and A76, accepted without a seat test.
 - Completed in the current worktree cycle: A43's command boundary, shared
   session logs, diagnostics and safe wake/try behavior; A45's bundled font
   families and release propagation. Both branches are rebased onto and
@@ -189,9 +192,9 @@ Foundation is whole.
   cursors (Later).
 - Today: Firefox, GTK menus and X11 apps accepted on the seat. Open: S02
   (Minecraft's OpenGL start), S03 (XWayland start and recovery), S04 (the
-  environment of launched apps), S07 (IME, layer popups, drag and drop),
-  S09, V02; the clipboard between X11 and Wayland apps; X11 at scales
-  above 1.
+  environment of launched apps), S09; IME, layer popups and drag and drop
+  (F1.4, F5; S07 closed into them); the clipboard between X11 and Wayland
+  apps; X11 at scales above 1.
 
 **F2 Rendering and frame pacing.** On macOS every app's frames go through
 WindowServer at the display's rate, and a fullscreen app with nothing over
@@ -235,10 +238,9 @@ refresh and an overlay that never disturbs their frames.
 - F2.6 An animation keeps its rate while the shell or an app is busy: the
   compositor's retained scene runs it (D104). Check: an animation with the
   shell's thread stalled has a frame at every refresh.
-- Today: Open; the first area. Slices 1 and 2 built; A40 and A38 done and
-  seat-verified. Open: V05, and the
-  ownership and timing rows R02, R03, R05, R06, R08, R09, R11, T02 and T03 on the
-  board. Not
+- Today: Open. Slices 1 and 2 built; A40 and A38 done and seat-verified;
+  the audit's ownership and timing rows are closed but R11. Open: V05 and
+  R11 on the board. Not
   served yet: `commit-timing-v1` (`wp_presentation` is built and unadvertised until accepted, A56), tearing control
   (A41), Live's GPU fence exported into release points; `fifo-v1` is answered when Live takes a frame, not when it is
   shown.
@@ -305,8 +307,8 @@ the right place.
 - F5.3 Touchpad gestures; tablets and touch screens (Later); gamepads
   reach apps.
 - Today: layouts from `XKB_DEFAULT_*`, repeat, pointer lock and relative
-  motion built. Open: T01 (the UI thread waits on the GPU after each
-  frame), S06; the lock's cursor position hint, relative motion without a
+  motion built; the UI thread no longer waits on the GPU (T01). Open: S06;
+  the lock's cursor position hint, relative motion without a
   constraint, confinement to the client's region.
 
 **F6 Windows, focus and menus.**
@@ -346,8 +348,8 @@ the right place.
   and the shell are one process, and any failure in Live ends the session
   and every app's connection.
 - Today: start from a console, console switching, the way back
-  (Super+Shift+Q) accepted. Open: S01, T07, R04, F7.5 (its architecture
-  review comes right after F2).
+  (Super+Shift+Q) accepted; T07 and R04 closed. Open: S01, F7.5 (its
+  architecture review comes right after F2).
 
 **F8 System services.** Audio (PipeWire: volume, devices, per app),
 network, power and battery, Bluetooth, notifications, removable drives and
@@ -500,7 +502,8 @@ new (owner, 2026-12-18). The Debug mode's speed (A66) is on the shelf.
 
 The stability work ends when the audit's rows (A74 to A78), the rules
 without a test (R04, T01, R09) and A02 are closed; no trial period follows
-(owner, 2026-12-18). The desktop then comes before rooms and Charms: Charms
+(owner, 2026-12-18). Of these, A77 and A02 are open (December 23). The
+desktop then comes before rooms and Charms: Charms
 and the world are shelved until the everyday desktop is ready (owner,
 2026-12-18).
 
@@ -808,7 +811,7 @@ The `CLA` workflow stayed on, but does nothing until then. The sign-off check
 
 1. Own UI toolkit (text/IME/scroll/a11y) is the largest solo risk — now mostly built and working in a real window on the owner's Linux machine; screen readers, macOS and weaker GPUs are untested.
 2. Blur/effects cost on Intel iGPU.
-3. ~~Floor needs Linux while dev is on macOS~~ resolved by D51; the new risk is keeping macOS green without daily use (CI covers it).
+3. ~~Floor needs Linux while dev is on macOS~~ resolved by D51; the new risk is keeping macOS green without daily use: CI would cover it, but it is off until production (D77), so only a gate run on a Mac does.
 4. ~~Bevy churn~~ gone with Bevy (D78).
 5. ~~Floor renderer choice~~ decided: Live draws the session through wgpu and the Floor's GLES renderer stays research (D89, `docs/decisions/floor-renderer.md`).
 6. Third-party app menus/titlebars inconsistent.
