@@ -3,7 +3,7 @@ SPDX-PackageName = "livspeil"
 SPDX-PackageDownloadLocation = "https://github.com/nebulaw/livspeil"
 
 [[annotations]]
-path = ["Cargo.lock", ".gitignore", ".editorconfig", "rust-toolchain.toml", ".cargo/config.toml", "REUSE.toml", "deny.toml"]
+path = ["Cargo.lock", ".gitignore", ".editorconfig", "rust-toolchain.toml", ".cargo/config.toml", "REUSE.toml", "deny.toml", "**/*.proptest-regressions", "**/proptest-regressions/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Livspeil contributors"
 SPDX-License-Identifier = "CC0-1.0"
