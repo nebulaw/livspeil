@@ -4,6 +4,7 @@
 //! Motion profiles and `motion.toml`.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use serde::Deserialize;
 use toml::Spanned;
@@ -266,6 +267,28 @@ impl MotionConfig {
         kind: PropertyKind,
     ) -> MotionSpec {
         self.resolve(scope, class, kind).without_overshoot()
+    }
+
+    /// The spec a tween of `duration` under `easing` resolves to: that
+    /// curve sped up for `scope`, or instant when the scope's motion is off
+    /// or reduced (a tween of [`PropertyKind::Movement` always is under
+    /// Reduce Motion). One rule for every tween, in the element tree and in
+    /// widgets alike.
+    #[must_use]
+    pub fn tween(
+        &self,
+        scope: Option<&str>,
+        duration: Duration,
+        easing: Easing,
+        kind: PropertyKind,
+    ) -> MotionSpec {
+        match self.resolve(scope, MotionClass::Micro, kind) {
+            MotionSpec::Instant => MotionSpec::Instant,
+            MotionSpec::Run(_) => {
+                let speed = self.speed(scope).max(1e-3);
+                MotionSpec::Run(Style::curve(duration, easing).at_speed(speed))
+            }
+        }
     }
 
     /// What a new change of `kind` does to a running motion (D106). The

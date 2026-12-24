@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use livspeil_ui_layout::geometry::num;
 use livspeil_ui_layout::{LayoutNode, LayoutTree, Measure, Point, Rect, Transform2D, Vec2};
-use livspeil_ui_theme::{Color, MotionClass, MotionConfig, MotionSpec, PropertyKind, Style};
+use livspeil_ui_theme::{Color, MotionClass, MotionConfig, PropertyKind};
 
 use crate::anim::{Animatable, Animated};
 use crate::app::App;
@@ -133,15 +133,7 @@ fn drive<T: Animatable>(
             anim.animate_to(target, spec)
         }
         Some(Transition::Tween(duration, easing)) => {
-            // Tweens obey speed and Reduce Motion too (via the micro class).
-            let spec = match motion.resolve(scope, MotionClass::Micro, kind) {
-                MotionSpec::Instant => MotionSpec::Instant,
-                MotionSpec::Run(_) => {
-                    let speed = motion.speed(scope).max(1e-3);
-                    MotionSpec::Run(Style::curve(duration, easing).at_speed(speed))
-                }
-            };
-            anim.animate_to(target, spec)
+            anim.animate_to(target, motion.tween(scope, duration, easing, kind))
         }
     }
 }

@@ -168,6 +168,14 @@ impl MotionConfig {
         class: MotionClass,
         kind: PropertyKind,
     ) -> MotionSpec;
+    /// The spec a tween of `duration` under `easing` resolves to: that curve sped up for `scope`, or instant when the scope's motion is off or reduced (a tween of [`PropertyKind::Movement` always is under Reduce Motion).
+    pub fn tween(
+        &self,
+        scope: Option<&str>,
+        duration: Duration,
+        easing: Easing,
+        kind: PropertyKind,
+    ) -> MotionSpec;
     /// What a new change of `kind` does to a running motion (D106).
     pub fn resolve_interrupt(&self, kind: ChangeKind) -> Interrupt;
     /// Parse `motion.toml` source, merging it over the defaults.
