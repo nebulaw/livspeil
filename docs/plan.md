@@ -325,8 +325,7 @@ the right place.
   once: no gap or overlap while one app is slower, and a hung app holds it
   no longer than a timeout (D104). Check: a two-window resize with one
   slow client never shows a mixed state.
-- Today: menus accepted. Open: S05, A98 (menus opened by a
-  key), and the seat check of R12 (a crop change without a new buffer); the
+- Today: menus accepted. Open: S05 and the seat check of R12 (a crop change without a new buffer); the
   owner's question on size animations (open questions).
 
 **F7 Session and resilience.**
@@ -515,8 +514,8 @@ Now, in this order (2026-12-18):
    slices 3b and 6), a monitor switched off and on (A74), file descriptors
    (A75), GPU memory (A76, A77), XWayland starting again (A78). Then the
    rules that hold but have no test (R04, T01, R09) and A02.
-3. The rest of A64: one record of a frame's flight, and the host's state
-   split by owner.
+3. Done: the rest of A64, one record of a frame's flight, and the host's
+   state split by owner, seat-verified in Eden 0.1.11.
 4. The rest of A58: Desk, windows and workspaces on the scene (S4, S5, S6),
    which also retire Live's spring adapter. `interrupt` (S3, D106) is built
    in the theme and the scene.
