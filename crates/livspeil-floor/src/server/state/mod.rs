@@ -496,6 +496,8 @@ enum Shell {
     /// it can reuse the normal content and release ledger without becoming a
     /// desktop window or a pointer target.
     InputMethod(InputMethodPopupSurface),
+    /// A menu, tooltip or dropdown of a Wayland client.
+    Popup(PopupSurface),
     /// A client drag icon. It is a detached visual surface with no focus or
     /// input role in Livspeil's scene.
     DndIcon(WlSurface),
@@ -525,7 +527,7 @@ struct Window {
     /// once XWayland associated one (it goes when the window is
     /// unmapped).
     surface: Option<WlSurface>,
-    /// An X11 override-redirect, input-method, or drag-icon surface, shown
+    /// A popup, X11 override-redirect, input-method, or drag-icon surface, shown
     /// without a frame above the windows through its detached message.
     overlay: bool,
     /// Layer-shell metadata. Layer surfaces intentionally bypass the desk
@@ -547,9 +549,8 @@ struct Window {
     /// Content lifetime state for mapped child surfaces, keyed by their
     /// stable server-owned identity.
     child_content: HashMap<SurfacePartId, PartState>,
-    /// XDG popups belonging to this toplevel, in creation order. Popups are
-    /// not subsurfaces, so they must be added explicitly to the frame tree.
-    popups: Vec<Popup>,
+    /// What it is as an `xdg_popup`, if it is one.
+    popup: Option<Popup>,
     /// The configure sent and not answered yet, and when.
     configured: Option<(Serial, Instant)>,
     /// The size last sent.
@@ -579,6 +580,7 @@ impl Window {
             Shell::Xdg(t) => Some(t.wl_surface().clone()),
             Shell::X11(_) => None,
             Shell::Layer(layer) => Some(layer.wl_surface().clone()),
+            Shell::Popup(popup) => Some(popup.wl_surface().clone()),
             Shell::InputMethod(popup) => Some(popup.wl_surface().clone()),
             Shell::DndIcon(surface) => Some(surface.clone()),
         };
@@ -598,7 +600,7 @@ impl Window {
             offset: (0, 0),
             content: PartState::default(),
             child_content: HashMap::new(),
-            popups: Vec::new(),
+            popup: None,
             configured: None,
             sent_size: None,
             acked: None,
@@ -652,7 +654,11 @@ impl Window {
     fn toplevel(&self) -> Option<&ToplevelSurface> {
         match &self.shell {
             Shell::Xdg(t) => Some(t),
-            Shell::X11(_) | Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => None,
+            Shell::X11(_)
+            | Shell::Popup(_)
+            | Shell::Layer(_)
+            | Shell::InputMethod(_)
+            | Shell::DndIcon(_) => None,
         }
     }
 
@@ -660,7 +666,11 @@ impl Window {
     fn x11(&self) -> Option<&X11Surface> {
         match &self.shell {
             Shell::X11(x) => Some(x),
-            Shell::Xdg(_) | Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => None,
+            Shell::Xdg(_)
+            | Shell::Popup(_)
+            | Shell::Layer(_)
+            | Shell::InputMethod(_)
+            | Shell::DndIcon(_) => None,
         }
     }
 
@@ -688,46 +698,12 @@ impl Window {
         for (_, mut part) in self.child_content.drain() {
             unsent.extend(part.unmap());
         }
-        // Its menus' content went with the rest.
-        for popup in &mut self.popups {
-            popup.mapped = false;
-        }
         self.no_room_told = false;
+        if let Some(popup) = &mut self.popup {
+            popup.told = None;
+        }
         (std::mem::take(&mut self.mapped), unsent)
     }
-}
-
-#[derive(Debug, Clone)]
-struct Popup {
-    surface: PopupSurface,
-    /// The client's positioner state, retained so the popup can be
-    /// reconstrained when its parent or the output moves.
-    positioner: PositionerState,
-    /// Where its window geometry is relative to its parent's window
-    /// geometry (the positioner's placement), logical pixels.
-    relative: (i32, i32),
-    /// Where its window geometry is in the toplevel's visible rectangle
-    /// (the toplevel's window geometry), logical pixels: the sum of
-    /// `relative` up the popup chain. Its surface starts earlier by its own
-    /// geometry offset ([`popup_surface_origin`]).
-    offset: (i32, i32),
-    /// Configured popup extent in logical coordinates, used for hit-testing.
-    size: (i32, i32),
-    /// It committed since its configure: it is in its window's tree, so
-    /// its frame callbacks are answered and its subsurfaces collected, even
-    /// before its first buffer (a menu that waits for a callback to draw).
-    committed: bool,
-    /// It has a buffer (the protocol's mapped): it is drawn and takes the
-    /// pointer, and a grab it asks for now is refused (xdg_popup.grab must
-    /// come before the popup is mapped).
-    mapped: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PopupParent {
-    Root,
-    Popup(usize),
-    Missing,
 }
 
 /// The server's state.

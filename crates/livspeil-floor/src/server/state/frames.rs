@@ -71,8 +71,8 @@ impl ServerState {
         }
         let mut tree = Vec::new();
         collect_surface_tree(&root, (0, 0), &mut tree);
-        collect_popups(&self.windows[index], &self.surface_parts, &mut tree);
-        for (surface, _) in &tree {
+        let waiting = self.waiting_popups_of(window);
+        for surface in tree.iter().map(|(surface, _)| surface).chain(&waiting) {
             with_states(surface, |states| {
                 let mut attributes = states.cached_state.get::<SurfaceAttributes>();
                 for callback in attributes.current().frame_callbacks.drain(..) {
@@ -81,6 +81,9 @@ impl ServerState {
             });
         }
         self.signal_fifo_tree(index);
+        for surface in &waiting {
+            self.signal_fifo(surface);
+        }
         self.refreshed_since_tick.insert(window);
     }
 
@@ -192,7 +195,6 @@ impl ServerState {
         };
         let mut tree = Vec::new();
         collect_surface_tree(root, (0, 0), &mut tree);
-        collect_popups(&self.windows[index], &self.surface_parts, &mut tree);
         let root_offset = self.windows[index].content.offset;
         tree.into_iter()
             .filter_map(|(surface, offset)| {
@@ -249,7 +251,6 @@ impl ServerState {
         };
         let mut tree = Vec::new();
         collect_surface_tree(&root, (0, 0), &mut tree);
-        collect_popups(&self.windows[index], &self.surface_parts, &mut tree);
         if !self.surface_frame_has_capacity(index, &tree) {
             self.pending_surface_frames.insert(window);
             return;
@@ -730,7 +731,6 @@ impl ServerState {
         };
         let mut tree = Vec::new();
         collect_surface_tree(root, (0, 0), &mut tree);
-        collect_popups(window, &self.surface_parts, &mut tree);
         for (surface, _) in tree {
             self.signal_fifo(&surface);
         }
@@ -911,46 +911,6 @@ pub(super) fn collect_surface_tree(
             limit = MAX_SURFACE_TREE_NODES,
             "floor: surface offset chain truncated"
         );
-    }
-}
-
-/// Add the XDG popups owned by a toplevel to its frame snapshot, each with
-/// its own subsurface tree. Popups are separate shell roles rather than
-/// subsurfaces, so the walk of the root's tree does not visit them.
-///
-/// Offsets are surface origins in root-surface coordinates, like the
-/// subsurface walk's: a popup's is its visible surface origin
-/// ([`popup_surface_origin`]) plus the root's own geometry offset.
-pub(super) fn collect_popups(
-    window: &Window,
-    parts: &HashMap<ObjectId, SurfacePartId>,
-    tree: &mut Vec<(WlSurface, (i32, i32))>,
-) {
-    let mapped = window
-        .popups
-        .iter()
-        .filter(|popup| popup.surface.alive() && popup.committed);
-    for popup in mapped {
-        let room = MAX_SURFACE_TREE_NODES.saturating_sub(tree.len());
-        let Some(origin) = popup_surface_origin(window, parts, popup)
-            .and_then(|origin| checked_point_add(origin, window.content.offset))
-        else {
-            continue;
-        };
-        // A popup is a surface tree: its subsurfaces (where GTK and Firefox
-        // draw a menu's content) are placed from its origin, in its painter
-        // order.
-        let mut popup_tree = Vec::new();
-        collect_surface_tree(popup.surface.wl_surface(), origin, &mut popup_tree);
-        if popup_tree.len() > room {
-            tree.extend(popup_tree.into_iter().take(room));
-            tracing::warn!(
-                limit = MAX_SURFACE_TREE_NODES,
-                "floor: popup snapshot truncated"
-            );
-            return;
-        }
-        tree.extend(popup_tree);
     }
 }
 

@@ -173,14 +173,9 @@ impl ServerState {
             }
         }
         self.arrange_layers();
-        let popup_windows: Vec<usize> = self
-            .windows
-            .iter()
-            .enumerate()
-            .filter_map(|(index, window)| (!window.popups.is_empty()).then_some(index))
-            .collect();
-        for index in popup_windows {
-            self.reconstrain_popups(index);
+        let owners = self.windows.iter().filter(|w| w.popup.is_none());
+        for owner in owners.map(|w| w.id).collect::<Vec<_>>() {
+            self.reconstrain_popups(owner);
         }
         self.reposition_input_method_popups();
     }
@@ -360,23 +355,11 @@ impl ServerState {
         self.windows.iter().position(|w| w.is(surface))
     }
 
-    /// The window whose surface tree `top` tops: the window's root, or one
-    /// of its popups. A popup is a surface tree of its toplevel's (GTK and
-    /// Firefox draw a menu's content in a subsurface of it), and a submenu,
-    /// a popup of a popup, is tracked in the same window's list.
-    pub(super) fn index_of_tree(&self, top: &WlSurface) -> Option<usize> {
-        self.windows.iter().position(|w| {
-            w.is(top)
-                || w.popups
-                    .iter()
-                    .any(|popup| popup.surface.wl_surface() == top)
-        })
-    }
-
-    /// The window `surface` is part of, through its subsurface parents and
-    /// popups. None for a surface of no window, or past the work limit.
+    /// The window `surface` is part of, through its subsurface parents: a popup
+    /// is a window of its own ([`Self::owner_of`] says whose). None for a
+    /// surface of no window, or past the work limit.
     pub(super) fn window_of(&self, surface: &WlSurface) -> Option<usize> {
-        self.index_of_tree(&root_of(surface)?)
+        self.index_of(&root_of(surface)?)
     }
 
     /// Return the stable identity of `surface`, allocating it once if this
@@ -396,48 +379,6 @@ impl ServerState {
         let part = self.surface_part_id(surface);
         self.windows[index].child_content.entry(part).or_default();
         part
-    }
-
-    /// The popup `surface` committed: it is in its window's tree.
-    pub(super) fn set_popup_committed(&mut self, surface: &WlSurface) {
-        if let Some(popup) = self
-            .windows
-            .iter_mut()
-            .flat_map(|window| window.popups.iter_mut())
-            .find(|popup| popup.surface.wl_surface() == surface)
-        {
-            popup.committed = true;
-        }
-    }
-
-    /// The popup `surface` has content, or none any more: it is on the
-    /// output while it has (as [`Self::map_window`] for a window).
-    pub(super) fn set_popup_mapped(&mut self, surface: &WlSurface, mapped: bool) {
-        for window in &mut self.windows {
-            if let Some(popup) = window
-                .popups
-                .iter_mut()
-                .find(|popup| popup.surface.wl_surface() == surface)
-            {
-                if popup.mapped != mapped {
-                    tracing::debug!(
-                        window = ?window.id,
-                        mapped,
-                        relative = ?popup.relative,
-                        offset = ?popup.offset,
-                        size = ?popup.size,
-                        "floor server: popup mapped"
-                    );
-                    if mapped {
-                        self.output.enter(surface);
-                    } else {
-                        self.output.leave(surface);
-                    }
-                }
-                popup.mapped = mapped;
-                return;
-            }
-        }
     }
 
     pub(super) fn window(&self, id: WindowId) -> Option<&Window> {

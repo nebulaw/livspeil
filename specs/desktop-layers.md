@@ -92,7 +92,7 @@ workspace's stack, and they stay still while the stacks slide.
 | Windows | Windows, tiled and floating | Desk owns layout and policy; Live draws frames, motion and focus |
 | Fullscreen | A fullscreen window | Eligible for direct scanout only when nothing is drawn above it and the Stage is unscaled |
 | Above | Layer-shell `top` surfaces (client bars, docks) | Exclusive zones shrink the Workspaces area, as today |
-| Popups | Client menus and popups (xdg-popup) | Positioned in Stage space from their parent's place; constrained to the Stage, not clipped to the parent window (A15); hit-tested on their own |
+| Popups | Client menus and popups (xdg-popup) | Positioned in Stage space from their parent's place; constrained to the Stage, not clipped to the parent window (A15, built: in their window's workspace stack, above its windows); hit-tested on their own |
 | Overlay | Layer-shell `overlay`, X11 override-redirect menus | Above all client content |
 
 ### System

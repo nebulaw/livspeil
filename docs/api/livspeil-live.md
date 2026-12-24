@@ -239,6 +239,8 @@ pub trait Client {
     fn pointer_left(&mut self);
     /// The pointer pressed on the stage, after the content under it saw the press.
     fn pointer_pressed(&mut self);
+    /// `button` was let go, after the content that was pressed heard of it, if it is still there.
+    fn pointer_released(&mut self, _button: MouseButton);
     /// While the host holds the pointer (a client of the focused window `surface` locked or confined it): raw motion, or the end of the hold.
     fn grab(&mut self, _surface: SurfaceId, _event: &GrabEvent);
 }
@@ -419,11 +421,15 @@ impl Live {
         rect: Rect,
         layer: OverlayLayer,
     );
-    /// `client`'s overlay `key` is gone.
+    /// `client`'s overlay or popup `key` is gone.
     pub fn remove_overlay(&mut self, client: ClientId, key: u64);
+    /// Show a client's popup, or move it.
+    pub fn set_popup(&mut self, popup: Popup);
+    /// The popups, in the order they are drawn.
+    pub fn popups(&self) -> &[Popup];
     /// The overlays, in the order they are drawn.
     pub fn overlays(&self) -> &[Overlay];
-    /// What `overlay` shows, drawn by its client; nothing when the client is gone or failed.
+    /// What `overlay` (or a popup in its place) shows, drawn by its client; nothing when the client is gone or failed.
     pub fn overlay_content(&mut self, overlay: Overlay, theme: &Theme) -> Element;
     /// A key Live's own keys did not take: the focused window's client may take it.
     pub fn key(&mut self, key: &KeyEvent) -> bool;
@@ -437,6 +443,8 @@ impl Live {
     pub fn pointer_left(&mut self);
     /// The pointer pressed on the stage, after the content under it saw the press: a client whose windows it missed closes their menus.
     pub fn pointer_pressed(&mut self);
+    /// `button` was let go, wherever it was pressed.
+    pub fn pointer_released(&mut self, button: MouseButton);
     /// While `surface` is resized by hand, tell its client the size the pointer gives it (`rect`, its frame included, in whole pixels), so it draws at that size before the desktop places it there.
     pub fn resizing(&mut self, surface: SurfaceId, rect: Rect);
     /// The content of `surface` changed shape (a client's picture of another size): its window builds it again on the next frame.
@@ -483,6 +491,28 @@ pub struct Overlay {
     pub rect: Rect,
     /// Where it sits in the compositor stack.
     pub layer: OverlayLayer,
+}
+
+/// What a client's popup belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopupOver {
+    /// A window of the desktop: the popup is in its workspace, above every window there, and hidden while the window is.
+    Window(SurfaceId),
+    /// An overlay of the same client, by its key: above it.
+    Overlay(u64),
+}
+
+/// A client's popup (a menu, a tooltip): a surface with no frame, shown whole wherever it is on the output.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Popup {
+    /// Its client.
+    pub client: ClientId,
+    /// The client's name for it, among its overlays'.
+    pub key: u64,
+    /// What it belongs to.
+    pub over: PopupOver,
+    /// Where it is from the content of that (logical pixels), and its size.
+    pub rect: Rect,
 }
 ```
 

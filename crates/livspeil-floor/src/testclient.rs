@@ -334,6 +334,10 @@ pub struct TestClient {
     popup: Option<Popup>,
     /// Menus whose role is destroyed and whose surface is not.
     roleless_popups: Vec<Popup>,
+    /// Menus opened and left ([`TestClient::leak_popup`]).
+    leaked_popups: Vec<Popup>,
+    /// How many of them were dismissed.
+    pub leaked_done: usize,
     /// Submenus: the first a popup of the popup, each next one a popup of
     /// the one before.
     submenus: Vec<Popup>,
@@ -600,6 +604,8 @@ impl TestClient {
             pointer: None,
             popup: None,
             roleless_popups: Vec::new(),
+            leaked_popups: Vec::new(),
+            leaked_done: 0,
             submenus: Vec::new(),
             subsurfaces: Vec::new(),
             constraints,

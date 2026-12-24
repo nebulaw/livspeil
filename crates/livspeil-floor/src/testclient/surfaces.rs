@@ -285,6 +285,20 @@ impl TestClient {
         }
     }
 
+    /// Open one more menu of the window, never drawn or closed.
+    pub fn leak_popup(&mut self, qh: &QueueHandle<TestClient>, size: (i32, i32), at: (i32, i32)) {
+        use smithay_client_toolkit::shell::xdg::XdgSurface;
+        let Ok(positioner) = XdgPositioner::new(&self.xdg_shell) else {
+            return;
+        };
+        positioner.set_size(size.0, size.1);
+        positioner.set_anchor_rect(0, 0, 1, 1);
+        positioner.set_offset(at.0, at.1);
+        let parent = self.window.xdg_surface();
+        let popup = Popup::new(parent, &positioner, qh, &self.compositor, &self.xdg_shell);
+        self.leaked_popups.extend(popup);
+    }
+
     /// Destroy the fixture's popup role and surface.
     pub fn destroy_popup(&mut self) {
         self.popup.take();

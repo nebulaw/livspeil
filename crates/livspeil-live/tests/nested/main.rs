@@ -1571,6 +1571,13 @@ fn fill_dmabuf(bo: &mut gbm::BufferObject<()>, size: (u32, u32), bgra: [u8; 4]) 
 /// window's size, and one step of the app per frame. It is the picture
 /// source too (it dereferences to it).
 struct Rig<'g> {
+    queue: &'g wgpu::Queue,
+    /// The window's popups as the last frame drew them: where, and what.
+    popups: Vec<(
+        livspeil_desk::Rect,
+        u64,
+        Option<livspeil_ui_host_winit::SurfaceTexture>,
+    )>,
     device: &'g wgpu::Device,
     pictures: livspeil_live::nested::Pictures,
     request: livspeil_ui_host_winit::SurfaceRequest,
@@ -1583,7 +1590,7 @@ impl<'g> Rig<'g> {
             &wgpu::Instance,
             &wgpu::Adapter,
             &'g wgpu::Device,
-            &wgpu::Queue,
+            &'g wgpu::Queue,
         ),
         (width, height): (u32, u32),
     ) -> Self {
@@ -1595,6 +1602,8 @@ impl<'g> Rig<'g> {
             queue,
         });
         Rig {
+            queue,
+            popups: Vec::new(),
             device,
             pictures,
             request: livspeil_ui_host_winit::SurfaceRequest {
@@ -1612,6 +1621,19 @@ impl<'g> Rig<'g> {
         // The pictures' upkeep, as the hosts run it before each frame.
         self.pictures.maintain();
         let shown = self.frame_only(&mut fx.h.app);
+        let popups = fx.m.live.read(&fx.h.app).popups().to_vec();
+        self.popups = popups
+            .into_iter()
+            .map(|popup| {
+                let request = livspeil_ui_host_winit::SurfaceRequest {
+                    id: popup.key,
+                    width: popup.rect.width as u32,
+                    height: popup.rect.height as u32,
+                };
+                let drawn = self.pictures.picture(&mut fx.h.app, request);
+                (popup.rect, popup.key, drawn)
+            })
+            .collect();
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("poll");
@@ -1624,22 +1646,53 @@ impl<'g> Rig<'g> {
     /// screen (drawn, or the window's buffer scanned out).
     fn refresh(&mut self) {
         use livspeil_ui_host_winit::SurfaceSource as _;
-        let run = livspeil_ui_core::SurfaceRun {
-            element: livspeil_ui_core::ElementId(1),
-            rect: livspeil_ui_layout::Rect::new(
-                0.0,
-                0.0,
-                self.request.width as f32,
-                self.request.height as f32,
-            ),
-            radii: livspeil_ui_layout::Corners::all(0.0),
-            surface: livspeil_ui_core::SurfaceId(self.request.id),
-            placeholder: livspeil_ui_theme::Color::srgb(0.0, 0.0, 0.0, 1.0),
+        let run = |id: u64, r: livspeil_ui_layout::Rect| {
+            livspeil_ui_core::PaintCmd::Surface(livspeil_ui_core::SurfaceRun {
+                element: livspeil_ui_core::ElementId(id),
+                rect: r,
+                radii: livspeil_ui_layout::Corners::all(0.0),
+                surface: livspeil_ui_core::SurfaceId(id),
+                placeholder: livspeil_ui_theme::Color::srgb(0.0, 0.0, 0.0, 1.0),
+            })
         };
-        let scene = livspeil_ui_core::Scene {
-            commands: vec![livspeil_ui_core::PaintCmd::Surface(run)],
-        };
+        let (width, height) = (self.request.width as f32, self.request.height as f32);
+        let window = livspeil_ui_layout::Rect::new(0.0, 0.0, width, height);
+        let mut commands = vec![run(self.request.id, window)];
+        commands.extend(self.popups.iter().map(|(r, id, _)| {
+            run(
+                *id,
+                livspeil_ui_layout::Rect::new(r.x, r.y, r.width, r.height),
+            )
+        }));
+        let scene = livspeil_ui_core::Scene { commands };
         self.pictures.presented(&scene);
+    }
+
+    /// The pixel at (`x`, `y`) of the window's content, `size`, as the screen
+    /// shows it: of its topmost popup there, or of its picture, `shown`.
+    fn pixel(
+        &self,
+        shown: &livspeil_ui_host_winit::SurfaceTexture,
+        size: (u32, u32),
+        (x, y): (u32, u32),
+    ) -> [u8; 4] {
+        let (px, py) = (x as f32, y as f32);
+        let holds = |r: &livspeil_desk::Rect| {
+            px >= r.x && py >= r.y && px < r.x + r.width && py < r.y + r.height
+        };
+        let over = self.popups.iter().rev().find_map(|(rect, _, drawn)| {
+            Some((rect, drawn.as_ref()?)).filter(|(rect, _)| holds(rect))
+        });
+        let (view, size, x, y) = match over {
+            Some((rect, popup)) => (
+                &popup.view,
+                (rect.width as u32, rect.height as u32),
+                x - rect.x as u32,
+                y - rect.y as u32,
+            ),
+            None => (&shown.view, size, x, y),
+        };
+        read_surface_pixel(self.device, self.queue, view, size, x, y)
     }
 
     /// The window's picture alone, without waiting or stepping.

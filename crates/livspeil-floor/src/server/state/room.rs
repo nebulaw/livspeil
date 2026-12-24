@@ -364,14 +364,17 @@ impl ServerState {
     fn tell_no_room(&mut self, index: usize, full: Full) {
         let payer = self.payer(index);
         self.windows[index].no_room_told = true;
-        let window = &self.windows[index];
+        // A menu has no name of its own.
+        let window = &self.windows[self.owner_of(index)];
         let (title, app_id) = match &window.shell {
             Shell::Xdg(toplevel) => (
                 self.toplevel_text(toplevel, true),
                 self.toplevel_text(toplevel, false),
             ),
             Shell::X11(x) => (x.title(), x.class()),
-            Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => Default::default(),
+            Shell::Popup(_) | Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => {
+                Default::default()
+            }
         };
         let budget = match full.memory {
             AppMemory::Graphics => &self.gpu_budget,

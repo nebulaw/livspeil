@@ -58,7 +58,7 @@ use livspeil_ui_theme::Theme;
 use crate::client::{Client, ClientEvent, Configure, Outbox};
 use crate::frame::TITLE_BAR;
 use crate::launcher::command_for_log;
-use crate::live::{Live, OverlayLayer};
+use crate::live::{Live, OverlayLayer, Popup, PopupOver};
 use crate::no_room::no_room_notice;
 
 use crate::floor_report::{FloorAnswer, FloorReport};
@@ -295,7 +295,7 @@ pub struct Nested {
     live: Model<Live>,
     routes: HashMap<ClientKey, Route>,
     owners: HashMap<WindowId, ClientKey>,
-    /// Windows shown as desk overlays, not as windows (X11 override-redirect
+    /// Windows shown as desk overlays, not as windows (popups, X11 override-redirect
     /// menus, layer-shell surfaces, input-method popups and drag icons), by
     /// window: their Floor client and Live route. They differ only in the
     /// layer they are drawn in.
@@ -559,6 +559,18 @@ impl Nested {
             } => {
                 self.show_overlay(app, window, client, (x, y, size), OverlayLayer::External);
             }
+            FromFloor::Popup {
+                window,
+                client,
+                over,
+                x,
+                y,
+                size,
+            } => {
+                if !self.show_popup(app, window, client, over, (x, y, size)) {
+                    self.server.send(ToFloor::Close(window));
+                }
+            }
             FromFloor::Layer {
                 window,
                 client,
@@ -715,6 +727,7 @@ impl Nested {
     /// tells its desktop client (`message`).
     fn closed(&mut self, app: &mut App, window: WindowId, message: FromFloor) {
         self.store.borrow_mut().remove(window);
+        self.pointer.closed(window);
         // The desktop may otherwise be visually unchanged (in particular
         // when this was the last client window). A frame gives the host's
         // surface source a chance to run its maintenance hook and release
@@ -751,6 +764,41 @@ impl Nested {
         let rect = livspeil_desk::Rect::new(x as f32, y as f32, size.0 as f32, size.1 as f32);
         self.live.update(app, |l, cx| {
             l.set_layer_overlay(id, window.0, rect, layer);
+            cx.notify();
+        });
+        app.request_frame();
+        true
+    }
+
+    /// Show Floor window `window` of `client` as a popup of its window `over`,
+    /// from whose content it is at `x`, `y`. Returns false when that is not
+    /// shown (the desktop refused it).
+    fn show_popup(
+        &mut self,
+        app: &mut App,
+        window: WindowId,
+        client: ClientKey,
+        over: WindowId,
+        (x, y, size): (i32, i32, (u32, u32)),
+    ) -> bool {
+        let surface = self.store.borrow().surface(over).map(PopupOver::Window);
+        let overlay = || {
+            let shown = self.overlays.contains_key(&over);
+            shown.then_some(PopupOver::Overlay(over.0))
+        };
+        let (Some(over), Some(id)) = (surface.or_else(overlay), self.route(app, client)) else {
+            return false;
+        };
+        self.overlays.insert(window, (client, id));
+        #[allow(clippy::cast_precision_loss)]
+        let rect = livspeil_desk::Rect::new(x as f32, y as f32, size.0 as f32, size.1 as f32);
+        self.live.update(app, |l, cx| {
+            l.set_popup(Popup {
+                client: id,
+                key: window.0,
+                over,
+                rect,
+            });
             cx.notify();
         });
         app.request_frame();
@@ -843,6 +891,8 @@ struct PointerState {
     inside: Cell<Option<WindowId>>,
     /// The window whose constraint has Live's host hold the pointer.
     held: Cell<Option<WindowId>>,
+    /// The buttons the Floor was told are down.
+    down: RefCell<Vec<u32>>,
 }
 
 impl PointerState {
@@ -853,6 +903,7 @@ impl PointerState {
             claimed: Cell::new(false),
             inside: Cell::new(None),
             held: Cell::new(None),
+            down: RefCell::default(),
         }
     }
 
@@ -892,6 +943,32 @@ impl PointerState {
             dy,
             unaccelerated: Some((dx, dy)),
         }));
+    }
+
+    /// `button` was pressed or let go in the content the pointer is in.
+    fn button(&self, button: u32, pressed: bool) {
+        let mut down = self.down.borrow_mut();
+        down.retain(|&other| other != button);
+        if pressed {
+            down.push(button);
+        }
+        self.floor.send(ToFloor::PointerButton { button, pressed });
+    }
+
+    /// `button` was let go: the Floor is told even if the content that was
+    /// pressed is gone (a menu its client closed), or it would take the button
+    /// for held.
+    fn released(&self, button: u32) {
+        if self.down.borrow().contains(&button) {
+            self.button(button, false);
+        }
+    }
+
+    /// `window` closed: the pointer is in it no more, wherever it is.
+    fn closed(&self, window: WindowId) {
+        if self.inside.get() == Some(window) {
+            self.inside.set(None);
+        }
     }
 
     /// The desktop saw a move: before the content does, or after.
@@ -1115,6 +1192,7 @@ impl Client for Wayland {
                 | FromFloor::Forget(_)
                 | FromFloor::NoRoom { .. }
                 | FromFloor::Pointer { .. }
+                | FromFloor::Popup { .. }
                 | FromFloor::Overlay { .. }
                 | FromFloor::Layer { .. }
                 | FromFloor::InputMethodPopup { .. }
@@ -1236,6 +1314,12 @@ impl Client for Wayland {
         self.pointer.pressed();
     }
 
+    fn pointer_released(&mut self, button: MouseButton) {
+        if let Some(button) = button_code(button) {
+            self.pointer.released(button);
+        }
+    }
+
     fn grab(&mut self, _surface: SurfaceId, event: &GrabEvent) {
         match event {
             GrabEvent::Motion(raw) => self.pointer.raw(raw),
@@ -1301,8 +1385,8 @@ fn content(
     }
     let (moved, pressed, released, scrolled) = (
         pointer.clone(),
-        (pointer.clone(), floor.clone()),
-        (pointer.clone(), floor.clone()),
+        pointer.clone(),
+        pointer.clone(),
         (pointer.clone(), floor.clone()),
     );
     #[allow(clippy::cast_precision_loss)]
@@ -1327,28 +1411,22 @@ fn content(
         })
         .on_pointer_down(move |ev, cx| {
             let ((x, y), (global_x, global_y)) = positions(ev, cx);
-            let (pointer, floor) = &pressed;
+            let pointer = &pressed;
             pointer.at(window, x, y, global_x, global_y, ev.modifiers);
             if let PointerKind::Down(b) = ev.kind
                 && let Some(button) = button_code(b)
             {
-                floor.send(ToFloor::PointerButton {
-                    button,
-                    pressed: true,
-                });
+                pointer.button(button, true);
             }
         })
         .on_pointer_up(move |ev, cx| {
             let ((x, y), (global_x, global_y)) = positions(ev, cx);
-            let (pointer, floor) = &released;
+            let pointer = &released;
             pointer.at(window, x, y, global_x, global_y, ev.modifiers);
             if let PointerKind::Up(b) = ev.kind
                 && let Some(button) = button_code(b)
             {
-                floor.send(ToFloor::PointerButton {
-                    button,
-                    pressed: false,
-                });
+                pointer.button(button, false);
             }
         })
         .on_scroll(move |ev, cx| {
@@ -1502,6 +1580,41 @@ mod tests {
         assert!(
             matches!(told[..], [ToFloor::RelativeMotion(r)] if r == alone),
             "{told:?}"
+        );
+    }
+
+    /// N226 (A15): a button is let go once for the Floor, by the content that
+    /// was pressed or, if that is gone, by the desktop; and a window that
+    /// closed under the pointer has it no more.
+    #[test]
+    fn n226_a_release_reaches_the_floor_once_whatever_became_of_the_content() {
+        let (floor, receiver) = FloorSender::detached();
+        let pointer = PointerState::new(floor);
+        let told = || -> Vec<bool> {
+            std::iter::from_fn(|| receiver.try_recv().ok())
+                .filter_map(|message| match message {
+                    ToFloor::PointerButton { pressed, .. } => Some(pressed),
+                    _ => None,
+                })
+                .collect()
+        };
+        pointer.button(0x110, true);
+        pointer.button(0x110, false);
+        pointer.released(0x110);
+        assert_eq!(told(), [true, false], "the content let it go");
+        pointer.button(0x110, true);
+        pointer.released(0x110);
+        pointer.released(0x110);
+        assert_eq!(told(), [true, false], "the content is gone");
+
+        pointer.at(WindowId(2), 5.0, 5.0, 5.0, 5.0, Modifiers::NONE);
+        pointer.closed(WindowId(2));
+        while receiver.try_recv().is_ok() {}
+        pointer.pressed();
+        let outside = receiver.try_recv();
+        assert!(
+            matches!(outside, Ok(ToFloor::PressedOutside)),
+            "{outside:?}"
         );
     }
 

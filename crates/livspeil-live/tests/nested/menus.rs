@@ -36,7 +36,7 @@ fn n95_a_menu_is_drawn_over_its_window() {
         MENU_OFFSET.0 as u32 + MENU.0 / 2,
         MENU_OFFSET.1 as u32 + MENU.1 / 2,
     );
-    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+    let root_centre = rig.pixel(&first, ROOT, (centre.0, centre.1));
 
     let qh = fx.clients[i].queue.handle();
     let _menu = fx.clients[i]
@@ -47,7 +47,7 @@ fn n95_a_menu_is_drawn_over_its_window() {
     loop {
         let shown = rig.frame(&mut fx);
         if let Some(shown) = shown {
-            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            let pixel = rig.pixel(&shown, ROOT, (centre.0, centre.1));
             if pixel != root_centre {
                 assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
                 break;
@@ -155,7 +155,7 @@ fn n96_a_gpu_menu_is_drawn_over_a_gpu_window() {
     let mut last = None;
     loop {
         if let Some(shown) = rig.frame(&mut fx) {
-            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            let pixel = rig.pixel(&shown, ROOT, (centre.0, centre.1));
             if pixel == [0, 255, 0, 255] {
                 break;
             }
@@ -197,7 +197,7 @@ fn n97_a_menu_opened_after_a_pause_is_drawn() {
         MENU_OFFSET.0 as u32 + MENU.0 / 2,
         MENU_OFFSET.1 as u32 + MENU.1 / 2,
     );
-    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+    let root_centre = rig.pixel(&first, ROOT, (centre.0, centre.1));
 
     // A VT switch away and back.
     rig.pause();
@@ -219,7 +219,7 @@ fn n97_a_menu_opened_after_a_pause_is_drawn() {
     loop {
         let shown = rig.frame(&mut fx);
         if let Some(shown) = shown {
-            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            let pixel = rig.pixel(&shown, ROOT, (centre.0, centre.1));
             if pixel != root_centre {
                 assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
                 break;
@@ -265,7 +265,7 @@ fn n98_a_menu_with_its_own_shadow_over_a_window_with_a_shadow_is_drawn() {
         MENU_OFFSET.0 as u32 + MENU.0 / 2,
         MENU_OFFSET.1 as u32 + MENU.1 / 2,
     );
-    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+    let root_centre = rig.pixel(&first, ROOT, (centre.0, centre.1));
 
     let qh = fx.clients[i].queue.handle();
     let _menu = fx.clients[i]
@@ -276,7 +276,7 @@ fn n98_a_menu_with_its_own_shadow_over_a_window_with_a_shadow_is_drawn() {
     loop {
         let shown = rig.frame(&mut fx);
         if let Some(shown) = shown {
-            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            let pixel = rig.pixel(&shown, ROOT, (centre.0, centre.1));
             if pixel != root_centre {
                 assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
                 break;
@@ -321,7 +321,7 @@ fn n99_a_menu_that_waits_for_a_frame_callback_is_drawn() {
         MENU_OFFSET.0 as u32 + MENU.0 / 2,
         MENU_OFFSET.1 as u32 + MENU.1 / 2,
     );
-    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+    let root_centre = rig.pixel(&first, ROOT, (centre.0, centre.1));
 
     let qh = fx.clients[i].queue.handle();
     let _menu = fx.clients[i]
@@ -332,7 +332,7 @@ fn n99_a_menu_that_waits_for_a_frame_callback_is_drawn() {
     loop {
         let shown = rig.frame(&mut fx);
         if let Some(shown) = shown {
-            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            let pixel = rig.pixel(&shown, ROOT, (centre.0, centre.1));
             if pixel != root_centre {
                 assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
                 break;
@@ -434,7 +434,7 @@ fn n100_a_gpu_menu_is_drawn_over_a_window_whose_page_is_a_subsurface() {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(shown) = rig.frame(&mut fx)
-            && read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8) == [255, 0, 0, 255]
+            && rig.pixel(&shown, ROOT, (8, 8)) == [255, 0, 0, 255]
         {
             break;
         }
@@ -471,7 +471,7 @@ fn n100_a_gpu_menu_is_drawn_over_a_window_whose_page_is_a_subsurface() {
     let mut last = None;
     loop {
         if let Some(shown) = rig.frame(&mut fx) {
-            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            let pixel = rig.pixel(&shown, ROOT, (centre.0, centre.1));
             if pixel == [0, 255, 0, 255] {
                 break;
             }
@@ -575,7 +575,7 @@ fn n102_a_gpu_menu_is_drawn_over_an_opaque_page() {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(shown) = rig.frame(&mut fx)
-            && read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8) == [255, 0, 0, 255]
+            && rig.pixel(&shown, ROOT, (8, 8)) == [255, 0, 0, 255]
         {
             break;
         }
@@ -612,7 +612,7 @@ fn n102_a_gpu_menu_is_drawn_over_an_opaque_page() {
     let mut last = None;
     loop {
         if let Some(shown) = rig.frame(&mut fx) {
-            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            let pixel = rig.pixel(&shown, ROOT, (centre.0, centre.1));
             if pixel == [0, 255, 0, 255] {
                 break;
             }
@@ -654,7 +654,7 @@ fn n103_a_menu_drawn_again_shows_its_new_content() {
         MENU_OFFSET.0 as u32 + MENU.0 / 2,
         MENU_OFFSET.1 as u32 + MENU.1 / 2,
     );
-    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+    let root_centre = rig.pixel(&first, ROOT, (centre.0, centre.1));
 
     let qh = fx.clients[i].queue.handle();
     let _menu = fx.clients[i]
@@ -665,7 +665,7 @@ fn n103_a_menu_drawn_again_shows_its_new_content() {
     loop {
         let shown = rig.frame(&mut fx);
         if let Some(shown) = shown {
-            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            let pixel = rig.pixel(&shown, ROOT, (centre.0, centre.1));
             if pixel != root_centre {
                 assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
                 break;
@@ -685,7 +685,7 @@ fn n103_a_menu_drawn_again_shows_its_new_content() {
     let mut last = None;
     loop {
         if let Some(shown) = rig.frame(&mut fx) {
-            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            let pixel = rig.pixel(&shown, ROOT, (centre.0, centre.1));
             if pixel == [20, 200, 90, 255] {
                 break;
             }
@@ -772,7 +772,7 @@ fn n105_a_menu_stays_over_a_page_inside_a_shadowed_shared_memory_root() {
     let mut seen = None;
     loop {
         if let Some(shown) = rig.frame(&mut fx) {
-            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8);
+            let pixel = rig.pixel(&shown, ROOT, (8, 8));
             if pixel == [255, 0, 0, 255] {
                 break;
             }
@@ -796,7 +796,7 @@ fn n105_a_menu_stays_over_a_page_inside_a_shadowed_shared_memory_root() {
     let mut last = None;
     loop {
         if let Some(shown) = rig.frame(&mut fx) {
-            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            let pixel = rig.pixel(&shown, ROOT, (centre.0, centre.1));
             if pixel == [180, 120, 40, 255] {
                 break;
             }
@@ -838,7 +838,7 @@ fn n105_a_menu_stays_over_a_page_inside_a_shadowed_shared_memory_root() {
                 "step {step}: the page was not composed"
             );
         };
-        let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+        let pixel = rig.pixel(&shown, ROOT, (centre.0, centre.1));
         assert_eq!(
             pixel,
             [180, 120, 40, 255],
@@ -930,7 +930,9 @@ fn n108_a_menu_over_a_directly_shown_window_ends_direct_scanout_until_it_closes(
         // As the session host: a frame is shown directly when it may be,
         // and composed otherwise. Direct frames are allowed only until the
         // menu's frame arrives; after that the menu must be composed.
-        if rig.scanout(surface, ROOT).is_some() {
+        // The session host asks only while nothing is drawn over the window.
+        let covered = !fx.m.live.read(&fx.h.app).popups().is_empty();
+        if !covered && rig.scanout(surface, ROOT).is_some() {
             direct_frames += 1;
             fx.step();
             assert!(
@@ -941,10 +943,10 @@ fn n108_a_menu_over_a_directly_shown_window_ends_direct_scanout_until_it_closes(
             continue;
         }
         if let Some(shown) = rig.frame(&mut fx) {
-            let menu = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            let menu = rig.pixel(&shown, ROOT, (centre.0, centre.1));
             if menu == [180, 120, 40, 255] {
                 assert_eq!(
-                    read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8),
+                    rig.pixel(&shown, ROOT, (8, 8)),
                     [0, 0, 255, 255],
                     "the window under the menu"
                 );
@@ -1026,7 +1028,7 @@ fn n109_the_picture_store_reports_a_windows_parts_with_its_menu() {
         MENU_OFFSET.0 as u32 + MENU.0 / 2,
         MENU_OFFSET.1 as u32 + MENU.1 / 2,
     );
-    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+    let root_centre = rig.pixel(&first, ROOT, (centre.0, centre.1));
 
     let qh = fx.clients[i].queue.handle();
     let _menu = fx.clients[i]
@@ -1037,7 +1039,7 @@ fn n109_the_picture_store_reports_a_windows_parts_with_its_menu() {
     loop {
         let shown = rig.frame(&mut fx);
         if let Some(shown) = shown {
-            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            let pixel = rig.pixel(&shown, ROOT, (centre.0, centre.1));
             if pixel != root_centre {
                 assert_eq!(pixel, [180, 120, 40, 255], "the menu's colour (BGRA)");
                 break;
@@ -1051,8 +1053,8 @@ fn n109_the_picture_store_reports_a_windows_parts_with_its_menu() {
         );
     }
     // The Debug mode's Pictures inspection: asked, the renderer answers
-    // at its next frame. It names the window's desktop surface and its two
-    // composed parts, the menu where it was placed.
+    // at its next frame. It names the window's desktop surface, and the menu
+    // as a surface of its own.
     let report = livspeil_live::nested::PicturesReport::new(fx.nested.store());
     let _ = livspeil_inspect::Inspection::of(&report);
     rig.begin_frame();
@@ -1065,35 +1067,9 @@ fn n109_the_picture_store_reports_a_windows_parts_with_its_menu() {
     let Some(livspeil_inspect::Subject::Window(_)) = window.subject else {
         panic!("the window row is about its desktop surface: {window:?}");
     };
-    let parts = rows
-        .iter()
-        .find(|r| r.label == "composed parts")
-        .unwrap_or_else(|| panic!("its composed parts are reported: {rows:#?}"));
-    assert_eq!(parts.value, "2", "root and menu");
     assert!(
-        rows.iter().any(|r| r.label.starts_with("part ")
-            && r.value.starts_with("at 30,20, crop 0,0 80x40")
-            && matches!(r.subject, Some(livspeil_inspect::Subject::Part { .. }))),
-        "the menu's part at its place: {rows:#?}"
-    );
-    // The Debug mode outlines a selected part where the window shows it.
-    use livspeil_live::mode::Locate;
-    let menu = rows
-        .iter()
-        .find_map(|r| match r.subject {
-            Some(livspeil_inspect::Subject::Part { window, part })
-                if part != 0 && r.value.starts_with("at 30,20") =>
-            {
-                Some(livspeil_inspect::Subject::Part { window, part })
-            }
-            _ => None,
-        })
-        .expect("the menu's subject");
-    let located = report.locate(menu).expect("the menu is located");
-    assert_eq!(
-        located.within,
-        Some(livspeil_desk::Rect::new(30.0, 20.0, 80.0, 40.0)),
-        "in the window's content, where the Floor placed it"
+        rows.iter().any(|r| r.label == "window 2"),
+        "the menu is reported: {rows:#?}"
     );
 }
 
@@ -1128,8 +1104,7 @@ fn n111_a_menu_drawn_in_a_subsurface_of_its_popup_is_drawn() {
             let mut last = None;
             loop {
                 if let Some(shown) = rig.frame(fx) {
-                    let seen =
-                        read_surface_pixel(&device, &queue, &shown.view, ROOT, pixel.0, pixel.1);
+                    let seen = rig.pixel(&shown, ROOT, (pixel.0, pixel.1));
                     if seen == bgra {
                         return;
                     }
@@ -1218,8 +1193,7 @@ fn n112_submenus_opened_from_a_menu_at_any_depth_are_drawn() {
             let mut last = None;
             loop {
                 if let Some(shown) = rig.frame(fx) {
-                    let seen =
-                        read_surface_pixel(&device, &queue, &shown.view, ROOT, pixel.0, pixel.1);
+                    let seen = rig.pixel(&shown, ROOT, (pixel.0, pixel.1));
                     if seen == bgra {
                         return;
                     }
@@ -1327,5 +1301,167 @@ fn n115_a_press_on_lives_own_interface_closes_the_clients_menus() {
     fx.h.click(edge.x, edge.y);
     fx.until("every menu closed", |fx| {
         fx.client(i).popup_done && fx.client(i).submenus_done == 1
+    });
+}
+
+/// N222 (A15): a menu opened at its window's corner is drawn whole, past the
+/// window's edges and over the window beside it, and a press on the part
+/// outside is the menu's: not the other window's, which would also take the
+/// focus. It goes with its window's workspace.
+#[test]
+fn n222_a_menu_past_its_windows_edge_is_whole_and_takes_the_press() {
+    use livspeil_desk::{Command, Rect};
+    let mut fx = fx();
+    let beside = fx.open("beside");
+    let i = fx.open("menus");
+    let place = |fx: &mut Fx, title: &str, x: f32, y: f32| {
+        let (surface, live) = (fx.id(title), fx.m.live);
+        let at = fx.window(title).expect("open").rect();
+        let rect = Rect::new(x, y, at.width, at.height);
+        live.update(&mut fx.h.app, |l, cx| {
+            l.command(Command::Place { surface, rect }).expect("placed");
+            cx.notify();
+        });
+        fx.h.advance(Duration::from_secs(2));
+        fx.step();
+    };
+    place(&mut fx, "menus", 20.0, 40.0);
+    place(&mut fx, "beside", 520.0, 60.0);
+    fx.command(Command::Focus(fx.id("menus")));
+    fx.until("the keyboard", |fx| fx.client(i).keyboard_focus);
+
+    let qh = fx.clients[i].queue.handle();
+    let menu = fx.clients[i]
+        .client
+        .create_popup(&qh, (120, 80), (470, 100))
+        .expect("xdg popup");
+    fx.until("the menu", |fx| {
+        !fx.m.live.read(&fx.h.app).popups().is_empty()
+    });
+    fx.step();
+    let window = part(&fx, "menus", &["content", "wayland"]);
+    let shown = fx.h.app.find("popup").expect("the menu is laid out");
+    let bounds = fx.h.app.visual_bounds(shown).expect("drawn");
+    let want = (window.x + 470.0, window.y + 100.0, 120.0, 80.0);
+    assert_eq!((bounds.x, bounds.y, bounds.width, bounds.height), want);
+    let scene = fx.h.scene().expect("a frame").clone();
+    let last = scene
+        .commands
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            livspeil_ui_core::PaintCmd::Surface(run) => Some(run.rect),
+            _ => None,
+        });
+    let last = last.expect("surfaces");
+    assert_eq!(
+        (last.x, last.width),
+        (bounds.x, 120.0),
+        "above every window"
+    );
+
+    // Well past its window's edge, over the window beside it.
+    let (x, y) = (bounds.right() - 10.0, bounds.y + 30.0);
+    assert!(x > window.right() + 40.0);
+    fx.h.pointer_move(x, y);
+    fx.h.pointer_down(x, y);
+    fx.step();
+    fx.until("the press", |fx| fx.client(i).buttons == [(0x110, true)]);
+    fx.h.pointer_up(x, y);
+    fx.step();
+    let menu = wayland_client::Proxy::id(&menu);
+    assert_eq!(fx.client(i).pointer_surface, Some(menu));
+    assert_eq!(fx.client(i).pointer_at, (110.0, 30.0));
+    assert!(fx.client(beside).buttons.is_empty(), "the window under it");
+    assert!(!fx.client(i).popup_done && fx.client(i).keyboard_focus);
+}
+
+/// Two clients' worth of setup for a menu held open by its press: the window,
+/// its content's place, and the menu at (30, 20) in it, the button still down.
+fn menu_under_a_held_press() -> (
+    Fx,
+    usize,
+    livspeil_ui_layout::Rect,
+    wayland_client::backend::ObjectId,
+) {
+    let mut fx = fx();
+    let i = fx.open("menus");
+    fx.until("the keyboard", |fx| fx.client(i).keyboard_focus);
+    let window = part(&fx, "menus", &["content", "wayland"]);
+    let (x, y) = (window.x + 10.0, window.y + 10.0);
+    fx.h.pointer_move(x, y);
+    fx.h.pointer_down(x, y);
+    fx.until("the press", |fx| !fx.client(i).buttons.is_empty());
+    let (qh, serial) = (fx.clients[i].queue.handle(), fx.client(i).pointer_serial);
+    let menu = fx.clients[i]
+        .client
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), serial)
+        .expect("xdg popup");
+    fx.until("the menu", |fx| {
+        !fx.m.live.read(&fx.h.app).popups().is_empty()
+    });
+    fx.step();
+    let menu = wayland_client::Proxy::id(&menu);
+    (fx, i, window, menu)
+}
+
+/// N225 (A15): press, drag into the menu that opened, let go on an item: the
+/// menu hears the pointer and the release, though the press was its window's.
+#[test]
+fn n225_a_menu_opened_by_a_held_press_hears_the_drag_and_the_release() {
+    let (mut fx, i, window, menu) = menu_under_a_held_press();
+    let (x, y) = (window.x + 50.0, window.y + 40.0);
+    fx.h.pointer_move(x, y);
+    fx.until("the menu has the pointer", |fx| {
+        fx.client(i).pointer_surface.as_ref() == Some(&menu)
+    });
+    assert_eq!(fx.client(i).pointer_at, (20.0, 20.0));
+    fx.h.pointer_up(x, y);
+    fx.until("the release", |fx| {
+        fx.client(i).buttons == [(0x110, true), (0x110, false)]
+    });
+    assert_eq!(fx.client(i).pointer_surface.as_ref(), Some(&menu));
+    assert!(!fx.client(i).popup_done);
+}
+
+/// N226 (A15): a menu closed by its client while it is pressed: the button is
+/// let go for the Floor too, and the next click reaches the window.
+#[test]
+fn n226_a_menu_that_goes_while_pressed_does_not_keep_the_button() {
+    let mut fx = fx();
+    let i = fx.open("menus");
+    fx.until("drawn", |fx| fx.client(i).frames_drawn > 0);
+    let qh = fx.clients[i].queue.handle();
+    // No grab, as Firefox's.
+    fx.clients[i]
+        .client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    fx.until("the menu", |fx| {
+        !fx.m.live.read(&fx.h.app).popups().is_empty()
+    });
+    let window = part(&fx, "menus", &["content", "wayland"]);
+    let (x, y) = (window.x + 50.0, window.y + 40.0);
+    fx.h.pointer_move(x, y);
+    fx.h.pointer_down(x, y);
+    fx.until("the press", |fx| fx.client(i).buttons == [(0x110, true)]);
+    fx.clients[i].client.destroy_popup();
+    fx.until("the menu gone", |fx| {
+        fx.m.live.read(&fx.h.app).popups().is_empty()
+    });
+    fx.h.pointer_up(x, y);
+    fx.step();
+    // At once, not from the next click on.
+    let root = wayland_client::Proxy::id(&fx.client(i).window_surface());
+    fx.h.pointer_move(x + 2.0, y);
+    fx.until("the window has the pointer", |fx| {
+        fx.client(i).pointer_focus && fx.client(i).pointer_surface.as_ref() == Some(&root)
+    });
+    let before = fx.client(i).buttons.len();
+    fx.h.pointer_move(x + 5.0, y);
+    fx.h.pointer_down(x + 5.0, y);
+    fx.h.pointer_up(x + 5.0, y);
+    fx.until("the next click", |fx| {
+        fx.client(i).buttons[before..] == [(0x110, true), (0x110, false)]
     });
 }

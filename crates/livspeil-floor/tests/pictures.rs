@@ -281,7 +281,8 @@ impl Fx<TestClient> {
         self.client
             .create_popup(&qh, size, (30, 20))
             .expect("xdg popup");
-        self.frame(2)
+        // The window drew nothing new: the next picture is the menu's.
+        self.frame(1)
     }
 }
 
@@ -294,9 +295,7 @@ fn a_closed_menu_settles(close: impl FnOnce(&mut TestClient)) {
     fx.give_back(root);
     let shown = fx.menu((80, 40));
     close(&mut fx.client);
-    fx.until("the window without its menu", |fx| {
-        fx.held.iter().any(|(_, frame)| frame.parts.len() == 1)
-    });
+    fx.until("the menu closed", |fx| fx.closed == [shown.0]);
     fx.give_back(shown);
     fx.give_back_all();
     assert_eq!(
@@ -304,6 +303,7 @@ fn a_closed_menu_settles(close: impl FnOnce(&mut TestClient)) {
         0,
         "the closed menu's picture is still lent"
     );
+    fx.closed.clear();
     fx.client.unmap();
     fx.until("the window closed", |fx| !fx.closed.is_empty());
     assert_eq!(fx.charged(), Charged::NOTHING);
@@ -549,9 +549,8 @@ fn n147_menus_opened_and_closed_for_ever_stay_within_the_budget() {
     for _ in 0..=MAX_SHM_BYTES_PER_APP / each + 1 {
         let shown = fx.menu((SIDE, SIDE));
         fx.client.destroy_popup();
-        fx.until("the window without its menu", |fx| {
-            fx.held.iter().any(|(_, frame)| frame.parts.len() == 1)
-        });
+        fx.until("the menu closed", |fx| fx.closed == [shown.0]);
+        fx.closed.clear();
         fx.give_back(shown);
         fx.give_back_all();
     }

@@ -81,7 +81,7 @@ impl ServerState {
                 (state.keyboard_interactivity != KeyboardInteractivity::None)
                     .then(|| Focus::Surface(layer.wl_surface().clone()))
             }
-            Shell::InputMethod(_) | Shell::DndIcon(_) => None,
+            Shell::Popup(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => None,
         }
     }
 
@@ -147,7 +147,7 @@ impl ServerState {
         // The top of its tree (a window's root or a popup) is placed by the
         // server; the subsurfaces below it by their positions.
         let root = root_of(surface)?;
-        let top = self.tree_output_origin(&root)?;
+        let top = root_surface_origin(&self.windows[self.index_of(&root)?])?;
         let mut chain = Vec::new();
         let mut current = surface.clone();
         while current.id() != root.id() {
@@ -168,21 +168,6 @@ impl ServerState {
         chain.into_iter().rev().try_fold(top, |origin, location| {
             checked_point_add(origin, (location.x, location.y))
         })
-    }
-
-    /// Where a surface tree's top (a window's root or one of its popups)
-    /// starts on the output.
-    fn tree_output_origin(&self, top: &WlSurface) -> Option<(i32, i32)> {
-        let window = &self.windows[self.index_of_tree(top)?];
-        if window.is(top) {
-            return root_surface_origin(window);
-        }
-        let popup = window
-            .popups
-            .iter()
-            .find(|popup| popup.surface.wl_surface() == top)?;
-        let origin = popup_surface_origin(window, &self.surface_parts, popup)?;
-        checked_point_add(window.position, origin)
     }
 
     /// Compute the output origin of an input-method popup from its current
@@ -364,46 +349,13 @@ impl ServerState {
 }
 
 impl ServerState {
-    /// Pick the topmost mapped popup under a visible parent-window-local
-    /// point, or the toplevel surface when no popup contains it.
-    ///
-    /// Live reports coordinates in the visible client rectangle. Wayland's
-    /// `set_window_geometry` instead defines the root surface's protocol
-    /// origin, and popup offsets are relative to that root surface. Translate
-    /// both into the same visible coordinate space before hit-testing, then
-    /// return the corresponding visible origin for Smithay's local-coordinate
-    /// conversion.
-    pub(super) fn pointer_target(
-        &self,
-        window: WindowId,
-        x: f64,
-        y: f64,
-    ) -> Option<(WlSurface, (i32, i32))> {
+    /// The surface of `window` that takes the pointer, and where it starts in
+    /// the window's visible rectangle, which Live's places are in:
+    /// `set_window_geometry` puts that rectangle inside the surface.
+    pub(super) fn pointer_target(&self, window: WindowId) -> Option<(WlSurface, (i32, i32))> {
         let window = self.window(window).filter(|w| w.mapped)?;
-        let root = window.surface.clone()?;
-        let root_offset = window.content.offset;
-        for popup in window
-            .popups
-            .iter()
-            .rev()
-            .filter(|popup| popup.surface.alive() && popup.mapped)
-        {
-            // The menu as drawn is its window geometry, at `popup.offset`
-            // in the visible rectangle; the client hears coordinates from
-            // its surface's origin, shadow included.
-            let local_x = x - f64::from(popup.offset.0);
-            let local_y = y - f64::from(popup.offset.1);
-            if local_x >= 0.0
-                && local_y >= 0.0
-                && local_x < f64::from(popup.size.0)
-                && local_y < f64::from(popup.size.1)
-            {
-                let origin = popup_surface_origin(window, &self.surface_parts, popup)?;
-                return Some((popup.surface.wl_surface().clone(), origin));
-            }
-        }
-        let root_origin = checked_point_sub((0, 0), root_offset)?;
-        Some((root, root_origin))
+        let origin = checked_point_sub((0, 0), window.content.offset)?;
+        Some((window.surface.clone()?, origin))
     }
 
     /// A press closes every menu but those of the window it lands in (`on`,
@@ -414,26 +366,20 @@ impl ServerState {
     /// sends nothing again), whether or not they hold a grab; the press then
     /// goes on as it would.
     pub(super) fn press_closes_menus(&mut self, on: Option<usize>) {
-        let grabbed = self
-            .popup_grab
-            .as_ref()
-            .and_then(|grab| grab.current_grab())
-            .and_then(|focus| focus.wl_surface().map(std::borrow::Cow::into_owned))
-            .and_then(|surface| self.window_of(&surface));
+        let grabbed = self.grabbed_window().map(|index| self.owner_of(index));
         for (index, window) in self.windows.iter().enumerate() {
-            if Some(index) == on {
-                continue;
-            }
-            let Some(root) = window.surface.as_ref() else {
+            let Shell::Popup(surface) = &window.shell else {
                 continue;
             };
-            for popup in &window.popups {
-                if popup.surface.alive()
-                    && popup.surface.get_parent_surface().as_ref() == Some(root)
-                {
-                    let _ =
-                        PopupManager::dismiss_popup(root, &PopupKind::Xdg(popup.surface.clone()));
-                }
+            let owner = self.owner_of(index);
+            // The popup manager closes a tree from its first popup.
+            let first = window.popup.as_ref().map(|p| p.parent) == Some(self.windows[owner].id);
+            if first
+                && Some(owner) != on
+                && surface.alive()
+                && let Some(root) = &self.windows[owner].surface
+            {
+                let _ = PopupManager::dismiss_popup(root, &PopupKind::Xdg(surface.clone()));
             }
         }
         if grabbed.is_some() && grabbed != on {
@@ -564,12 +510,13 @@ impl ServerState {
         window: WindowId,
         (x, y): (f64, f64),
     ) -> bool {
-        let Some((surface, popup_offset)) = self.pointer_target(window, x, y) else {
-            return false;
-        };
         if !x.is_finite() || !y.is_finite() {
             return false;
         }
+        let (window, (x, y)) = self.place_in_menus(window, (x, y));
+        let Some((surface, popup_offset)) = self.pointer_target(window) else {
+            return false;
+        };
         // A locked pointer stays where it is: its client hears only
         // relative motion.
         if matches!(self.constraint, Some((_, Constraint::Locked))) {
@@ -801,13 +748,14 @@ impl ServerState {
         self.update_constraint();
     }
 
-    /// The window the pointer is on, also while a menus' grab keeps the
+    /// The window the pointer is on, or on a popup of, also while a menus' grab keeps the
     /// pointer from it: then no surface has the pointer, but the place Live
     /// last said is known.
     fn window_under(&self, pointer: &PointerHandle<Self>) -> Option<usize> {
         let focus = pointer.current_focus();
         let place = || Some(self.pointer_place.as_ref()?.target.0.clone());
-        self.window_of(&focus.or_else(place)?)
+        let window = self.window_of(&focus.or_else(place)?)?;
+        Some(self.owner_of(window))
     }
 
     pub(super) fn pointer_button(&mut self, button: u32, pressed: bool) {

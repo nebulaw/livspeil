@@ -39,6 +39,7 @@ impl ServerState {
                     }
                 }
                 Some(Shell::Layer(layer)) => layer.send_close(),
+                Some(Shell::Popup(popup)) => popup.send_popup_done(),
                 Some(Shell::InputMethod(_)) | Some(Shell::DndIcon(_)) => {}
                 None => {}
             },
@@ -154,7 +155,7 @@ impl ServerState {
             Shell::X11(_) => {
                 return self.configure_x11(window, size, (activated, maximized, fullscreen));
             }
-            Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => return,
+            Shell::Popup(_) | Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => return,
         };
         toplevel.with_pending_state(|s| {
             s.size = Some((clamp_size(size.0), clamp_size(size.1)).into());

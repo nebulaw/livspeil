@@ -202,17 +202,6 @@ impl LayerFx {
             self.step();
         }
     }
-
-    fn take_frame(&mut self) -> Option<(WindowId, SurfaceFrame)> {
-        let index = self
-            .log
-            .iter()
-            .position(|message| matches!(message, FromFloor::Frame { .. }))?;
-        match self.log.remove(index) {
-            FromFloor::Frame { window, frame } => Some((window, frame)),
-            _ => None,
-        }
-    }
 }
 
 fn client_of(server: &Server, cfg: ClientConfig) -> (TestClient, EventQueue<TestClient>) {
@@ -458,6 +447,24 @@ impl Fx {
     fn newest_layout(&self) -> SurfaceLayout {
         let mut layouts = self.log.iter().rev().filter_map(root_layout);
         layouts.next().expect("a picture")
+    }
+
+    /// The popup last told to be at `at` of its window: its number.
+    fn popup_at(&mut self, at: (i32, i32)) -> WindowId {
+        self.expect(|m| match m {
+            FromFloor::Popup { window, x, y, .. } if (*x, *y) == at => Some(*window),
+            _ => None,
+        })
+    }
+
+    /// The pointer is at a place in `window`, a popup for its own part.
+    fn point(&mut self, window: WindowId, (x, y): (f64, f64)) {
+        self.server.send(ToFloor::PointerMotion {
+            window,
+            x,
+            y,
+            relative: None,
+        });
     }
 
     /// A refresh of the output that shows `window` at `generation`, as a
@@ -963,9 +970,9 @@ fn n02b_p_root_picture_callbacks_wait_for_the_refresh() {
     assert_eq!(fx.client.frames_done, before + 2);
 }
 
-/// A popup's callback is its window's: the window's refresh answers it.
+/// A popup is shown for itself: the refresh that shows it answers its callback.
 #[test]
-fn n02b_r_popup_frame_callback_waits_for_its_windows_refresh() {
+fn n02b_r_a_popups_frame_callback_waits_for_a_refresh_that_shows_it() {
     let mut fx = fx();
     let window = fx.opened();
     fx.until(|client| client.configured);
@@ -974,28 +981,28 @@ fn n02b_r_popup_frame_callback_waits_for_its_windows_refresh() {
         .client
         .create_popup(&qh, (80, 40), (30, 20))
         .expect("xdg popup");
-    fx.until(|client| client.popup_configured);
+    let menu = fx.popup_at((30, 20));
     fx.show(window, 1);
-    let first = fx.take_frame(window);
+    let first = fx.take_frame(menu);
     settle(&mut fx);
     let before = fx.client.frames_done;
 
     fx.client.request_frame_on(&popup, &qh);
     settle(&mut fx);
     fx.server.send(ToFloor::SurfaceFrameDone {
-        window,
+        window: menu,
         frame: first,
     });
-    let second = fx.take_frame(window);
+    let second = fx.take_frame(menu);
     let generation = second.generation;
     fx.server.send(ToFloor::SurfaceFrameDone {
-        window,
+        window: menu,
         frame: second,
     });
     settle(&mut fx);
     assert_eq!(fx.client.frames_done, before);
 
-    fx.refresh(window, generation);
+    fx.refresh(menu, generation);
     fx.until(|client| client.frames_done > before);
 }
 
@@ -1126,67 +1133,47 @@ fn n02b_s_hidden_root_callback_is_not_completed_while_unmapped() {
 }
 
 #[test]
-fn n02b_l_xdg_popup_is_configured_and_emitted_with_its_parent_frame() {
+fn n02b_l_an_xdg_popup_is_a_surface_of_its_own() {
     let mut fx = fx();
     let window = fx.opened();
     fx.until(|client| client.configured);
     let qh = fx.queue.handle();
-    let popup = fx
-        .client
+    fx.client
         .create_popup(&qh, (80, 40), (30, 20))
         .expect("xdg popup");
     fx.until(|client| client.popup_configured);
     assert_eq!(fx.client.popup_geometry, Some(((30, 20), (80, 40))));
-
-    // The root's legacy lending must be returned before the complete tree
-    // frame can be emitted. The popup then shares that frame's ownership
-    // boundary instead of being a separately released surface.
-    fx.show(window, 1);
-    let first = fx.take_frame(window);
-    // Under load, the server may coalesce the popup map with the root's
-    // legacy return before the test observes the first frame. Both orders
-    // have the same ownership contract; only the complete frame matters.
-    let frame = if first.parts.len() == 1 {
-        fx.server.send(ToFloor::SurfaceFrameDone {
+    let (menu, over, size) = fx.expect(|m| match m {
+        FromFloor::Popup {
             window,
-            frame: first,
-        });
-        fx.take_frame(window)
-    } else {
-        first
-    };
-    assert_eq!(frame.parts.len(), 2);
-    assert_eq!(frame.parts[1].offset, (30, 20));
-    assert!(matches!(frame.parts[1].content, SurfaceContent::Picture(_)));
-    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+            over,
+            x: 30,
+            y: 20,
+            size,
+            ..
+        } => Some((*window, *over, *size)),
+        _ => None,
+    });
+    assert_eq!((over, size), (window, (80, 40)));
+    let frame = fx.take_frame(menu);
+    assert_eq!(frame.parts.len(), 1);
+    assert!(matches!(frame.parts[0].content, SurfaceContent::Picture(_)));
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window: menu,
+        frame,
+    });
+    // Its window's frames do not change for it.
+    fx.show(window, 1);
+    let root = frames_sent(&mut fx, window);
+    assert!(root.iter().all(|frame| frame.parts.len() == 1));
     assert!(!fx.client.popup_done);
 
     assert!(fx.client.reposition_popup((60, 25), 7));
     fx.until(|client| client.popup_geometry == Some(((60, 25), (80, 40))));
-    let frame = fx.take_frame(window);
-    assert_eq!(frame.parts.len(), 2);
-    assert_eq!(frame.parts[1].offset, (60, 25));
-    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    assert_eq!(fx.popup_at((60, 25)), menu);
 
-    drop(popup);
     fx.client.destroy_popup();
-    fx.step();
-    let first = fx.take_frame(window);
-    // Popup destruction and its surface-destruction hook may be observed in
-    // separate dispatch turns. Coalescing preserves the same ownership
-    // contract while the final snapshot removes the popup.
-    let frame = if first.parts.len() == 1 {
-        first
-    } else {
-        fx.server.send(ToFloor::SurfaceFrameDone {
-            window,
-            frame: first,
-        });
-        fx.take_frame(window)
-    };
-    assert_eq!(frame.parts.len(), 1);
-    assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
-    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    fx.expect(|m| matches!(m, FromFloor::Closed(w) if *w == menu).then_some(()));
 }
 
 #[test]
@@ -1291,12 +1278,8 @@ fn n02b_m_xdg_popup_grab_routes_pointer_and_keys_and_ends_on_a_press_outside() {
 
     // The popup is the hit target and receives coordinates in its own
     // surface-local space, not in the parent window's coordinates.
-    fx.server.send(ToFloor::PointerMotion {
-        window,
-        x: 35.0,
-        y: 25.0,
-        relative: None,
-    });
+    let menu = fx.popup_at((30, 20));
+    fx.point(menu, (5.0, 5.0));
     for _ in 0..5 {
         fx.step();
     }
@@ -1335,45 +1318,148 @@ fn n02b_m_xdg_popup_grab_routes_pointer_and_keys_and_ends_on_a_press_outside() {
     fx.until(|client| client.popup_done);
 }
 
-/// N129: a menu closed by its role alone goes from the window's tree, and
+/// N129: a menu closed by its role alone goes, and
 /// its surface made a menu again is drawn and takes the pointer where the
 /// new menu is.
 #[test]
 fn n129_a_menu_on_a_reused_surface_takes_the_pointer() {
     let mut fx = fx();
-    let window = fx.opened();
+    fx.opened();
     fx.until(|client| client.configured && client.has_seat());
     let qh = fx.queue.handle();
     fx.client
         .create_popup(&qh, (80, 40), (30, 20))
         .expect("xdg popup");
     fx.until(|client| client.popup_configured);
-    let parts = |fx: &mut Fx| {
-        let frame = fx.take_frame(window);
-        let offsets: Vec<_> = frame.parts.iter().map(|part| part.offset).collect();
-        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
-        offsets
-    };
-    while parts(&mut fx) != [(0, 0), (30, 20)] {}
-
+    let first = fx.popup_at((30, 20));
     let surface = fx.client.drop_popup_role().expect("the menu");
-    while parts(&mut fx) != [(0, 0)] {}
+    fx.expect(|m| matches!(m, FromFloor::Closed(w) if *w == first).then_some(()));
 
     fx.client
         .recreate_popup(&qh, &surface, (60, 30), (200, 100))
         .expect("a menu again");
-    fx.until(|client| client.popup_configured);
-    while parts(&mut fx) != [(0, 0), (200, 100)] {}
-    fx.server.send(ToFloor::PointerMotion {
-        window,
-        x: 205.0,
-        y: 105.0,
-        relative: None,
-    });
+    let again = fx.popup_at((200, 100));
+    assert_ne!(first, again);
+    fx.point(again, (5.0, 5.0));
     fx.until(|client| client.pointer_surface.is_some());
     fx.step();
     assert_eq!(fx.client.pointer_surface, Some(surface.id()));
     assert_eq!(fx.client.pointer_at, (5.0, 5.0));
+}
+
+/// N220 (A15): menus go with what they were opened from, the deepest first:
+/// the first menu closed, the window unmapped, the window destroyed.
+#[test]
+fn n220_menus_close_with_their_parent_deepest_first() {
+    let ways: [fn(&mut TestClient); 3] = [
+        |client| drop(client.drop_popup_role()),
+        |client| client.unmap(),
+        |client| client.drop_role(),
+    ];
+    for (n, close) in ways.into_iter().enumerate() {
+        let mut fx = fx();
+        fx.opened();
+        menu_chain(&mut fx);
+        let menu = fx.popup_at((30, 20));
+        let submenu = fx.popup_at((100, 30));
+        close(&mut fx.client);
+        fx.expect(|m| matches!(m, FromFloor::Closed(w) if *w == menu).then_some(()));
+        let closed: Vec<WindowId> = fx
+            .log
+            .iter()
+            .filter_map(|m| match m {
+                FromFloor::Closed(window) => Some(*window),
+                _ => None,
+            })
+            .filter(|w| [menu, submenu].contains(w))
+            .collect();
+        assert_eq!(closed, [submenu, menu], "way {n}");
+    }
+}
+
+/// N223 (A15): a chain of submenus as deep as a client can make it: past a
+/// limit a new one is refused, and the window's unmapping closes them all at
+/// once, each told that it is done.
+#[test]
+fn n223_a_deep_chain_of_menus_closes_at_once() {
+    let mut fx = fx();
+    fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    for _ in 0..40 {
+        fx.client
+            .create_submenu(&qh, (60, 30), (2, 2))
+            .expect("submenu");
+    }
+    settle(&mut fx);
+    let refused = fx.client.submenus_done;
+    assert!((1..40).contains(&refused), "{refused} refused");
+    let start = Instant::now();
+    fx.client.unmap();
+    fx.until(|client| client.popup_done && client.submenus_done == 40);
+    assert!(start.elapsed() < Duration::from_secs(1), "it took too long");
+}
+
+/// N224 (A15): one client opens menus without end; another can open its own.
+#[test]
+fn n224_a_clients_menus_do_not_take_anothers() {
+    let mut fx = fx();
+    let (mut other, _) = fx.other();
+    let qh = fx.queue.handle();
+    for _ in 0..300 {
+        // Kept by the server: each needs only its window.
+        fx.client.leak_popup(&qh, (8, 8), (1, 1));
+    }
+    settle(&mut fx);
+    assert!(fx.client.leaked_done > 0, "no limit");
+    let qh = other.queue.handle();
+    other
+        .client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    fx.until_other(&mut other, |c| c.popup_configured);
+    for _ in 0..3 {
+        fx.both(&mut other);
+    }
+    assert!(!other.client.popup_done, "refused for the other's");
+}
+
+/// N221 (A15): a menu and its submenu are placed on the output, past their
+/// window's edges, and follow it: their places in it are told once while they
+/// stay the same, and again when the output's edge moves them.
+#[test]
+fn n221_menus_are_kept_on_the_output_and_not_in_their_window() {
+    use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::ConstraintAdjustment;
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    fx.server.send(ToFloor::Position {
+        window,
+        x: 100,
+        y: 100,
+    });
+    let qh = fx.queue.handle();
+    let slide = ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY;
+    fx.client
+        .create_reactive_popup_with_constraints(&qh, (200, 100), (470, 290), slide)
+        .expect("xdg popup");
+    // The window is 480 by 300: nearly all of the menu is past its corner.
+    let menu = fx.popup_at((470, 290));
+    let told = |fx: &Fx| {
+        let of_menu =
+            |m: &&FromFloor| matches!(m, FromFloor::Popup { window, .. } if *window == menu);
+        fx.log.iter().filter(of_menu).count()
+    };
+    let position = |x, y| ToFloor::Position { window, x, y };
+    fx.server.send(position(120, 130));
+    settle(&mut fx);
+    assert_eq!(told(&fx), 1, "it stays where it was in its window");
+    // 1280 by 800: at (900, 500) the menu would pass both edges.
+    fx.server.send(position(900, 500));
+    assert_eq!(fx.popup_at((1280 - 200 - 900, 800 - 100 - 500)), menu);
 }
 
 /// A menu and its submenu, opened without a grab (as Firefox does).
@@ -1614,12 +1700,8 @@ fn n02b_m_a_window_geometry_translates_pointer_and_popup_coordinates() {
     // xdg-shell places the popup's window geometry at the parent's window
     // geometry plus the positioner location: (30,20) in the visible
     // rectangle, whatever the root geometry (20,12) is.
-    fx.server.send(ToFloor::PointerMotion {
-        window,
-        x: 35.0,
-        y: 25.0,
-        relative: None,
-    });
+    let menu = fx.popup_at((30, 20));
+    fx.point(menu, (5.0, 5.0));
     for _ in 0..5 {
         fx.step();
     }
@@ -1671,29 +1753,24 @@ fn n02b_m_a_popup_with_its_own_shadow_is_drawn_and_hit_where_it_is() {
     // pointer once drawn).
     fx.step();
 
-    // Drawn at its window geometry, (30,20) in the visible rectangle.
-    let framed = frame_of(&mut fx, window, 2);
-    let offset = framed
-        .parts
-        .iter()
-        .find(|part| part.id != framed.root)
-        .expect("popup part")
-        .offset;
-    fx.server.send(ToFloor::SurfaceFrameDone {
-        window,
-        frame: framed,
+    // Shown at its window geometry, (30,20) in the visible rectangle, and as
+    // large as that.
+    let (menu, size) = fx.expect(|m| match m {
+        FromFloor::Popup {
+            window,
+            x: 30,
+            y: 20,
+            size,
+            ..
+        } => Some((*window, *size)),
+        _ => None,
     });
-    assert_eq!(offset, (30, 20), "the popup is drawn off its geometry");
+    assert_eq!(size, (80, 40));
 
     // Hit near its bottom-right corner, inside the menu as drawn; the
     // client hears surface coordinates, shadow included.
-    for ((x, y), local) in [((35.0, 25.0), (11.0, 9.0)), ((105.0, 55.0), (81.0, 39.0))] {
-        fx.server.send(ToFloor::PointerMotion {
-            window,
-            x,
-            y,
-            relative: None,
-        });
+    for ((x, y), local) in [((5.0, 5.0), (11.0, 9.0)), ((75.0, 35.0), (81.0, 39.0))] {
+        fx.point(menu, (x, y));
         for _ in 0..5 {
             fx.step();
         }
@@ -4764,21 +4841,27 @@ fn frame_with_buffer(fx: &mut Fx, window: WindowId) -> SurfaceFrame {
 
 /// A window of shared memory with its menu open, every frame given back and
 /// none asked for.
-fn fx_with_menu() -> (Fx, WindowId, WlSurface) {
+fn fx_with_menu() -> (Fx, WindowId, (WlSurface, WindowId)) {
     let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
     let window = fx.opened();
     fx.until(|client| client.configured);
     let qh = fx.queue.handle();
-    let menu = fx
+    let surface = fx
         .client
         .create_popup(&qh, (80, 40), (30, 20))
         .expect("xdg popup");
-    fx.until(|client| client.popup_configured);
-    let frame = frame_of(&mut fx, window, 2);
-    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
-    let more = frames_sent(&mut fx, window);
-    assert!(more.is_empty(), "not idle: {more:?}");
-    (fx, window, menu)
+    let menu = fx.popup_at((30, 20));
+    let frame = fx.take_frame(menu);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window: menu,
+        frame,
+    });
+    for frame in frames_sent(&mut fx, window) {
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    }
+    let more = frames_sent(&mut fx, window).len() + frames_sent(&mut fx, menu).len();
+    assert_eq!(more, 0, "not idle");
+    (fx, window, (surface, menu))
 }
 
 /// Every frame `window` was sent for what its client did so far.
@@ -4816,20 +4899,21 @@ fn n156_a_gpu_commit_under_an_open_menu_is_sent_once() {
             client.attach_dmabuf(&qh, fd, 480, 300, 480 * 4, ARGB, LINEAR)
         }
         .expect("dmabuf buffer");
-        one_frame(&mut fx, window, "BK");
+        one_frame(&mut fx, window, "B");
     }
 }
 
 /// N156: the menu's own GPU commit, its window idle.
 #[test]
 fn n156_a_menus_gpu_commit_over_an_idle_window_is_sent_once() {
-    let (mut fx, window, menu) = fx_with_menu();
+    let (mut fx, window, (surface, menu)) = fx_with_menu();
     let qh = fx.queue.handle();
     let plane = file(80 * 40 * 4);
     fx.client
-        .attach_dmabuf_to(&qh, &menu, plane.as_fd(), 80, 40, 80 * 4, ARGB, LINEAR)
+        .attach_dmabuf_to(&qh, &surface, plane.as_fd(), 80, 40, 80 * 4, ARGB, LINEAR)
         .expect("dmabuf buffer");
-    one_frame(&mut fx, window, "KB");
+    one_frame(&mut fx, menu, "B");
+    assert!(frames_sent(&mut fx, window).is_empty(), "its window's too");
 }
 
 /// N156: the window's picture is out and a shared-memory buffer waits for it
@@ -4841,14 +4925,14 @@ fn n156_a_gpu_commit_under_an_open_menu_replaces_a_buffer_that_waited() {
     let qh = fx.queue.handle();
     fx.client.paint(&qh, (0, 0, 480, 300), |_, _| 50);
     let mut out = frames_sent(&mut fx, window);
-    assert_eq!(out.iter().map(content_kinds).collect::<Vec<_>>(), ["PK"]);
+    assert_eq!(out.iter().map(content_kinds).collect::<Vec<_>>(), ["P"]);
     fx.client.paint(&qh, (0, 0, 480, 300), |_, _| 60);
     assert!(frames_sent(&mut fx, window).is_empty(), "it waits");
     let plane = file(480 * 300 * 4);
     fx.client
         .attach_dmabuf(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
         .expect("dmabuf buffer");
-    one_frame(&mut fx, window, "BK");
+    one_frame(&mut fx, window, "B");
     let frame = out.remove(0);
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
     assert!(
@@ -5147,7 +5231,8 @@ fn n157_a_pointer_that_did_not_move_sends_no_motion() {
         .expect("xdg popup");
     fx.until(|c| c.popup_configured);
     fx.step();
-    fx.server.send(at(36.0, 25.0));
+    let menu = fx.popup_at((30, 20));
+    fx.point(menu, (6.0, 5.0));
     fx.server.send(wheel());
     fx.until(|c| c.scrolled >= 75.0);
     assert_eq!(fx.client.pointer_surface, Some(popup.id()));
@@ -6031,10 +6116,9 @@ fn n81_on_demand_layer_requires_explicit_focus() {
 }
 
 /// N82: a popup created through `zwlr_layer_surface_v1.get_popup` is admitted
-/// through the same bounded XDG popup ledger and emitted in the layer's frame
-/// rather than being dismissed by the protocol handler.
+/// as a window's is, and told over its layer surface.
 #[test]
-fn n82_layer_popup_is_configured_and_emitted_with_its_layer() {
+fn n82_a_layer_surfaces_popup_is_shown_over_it() {
     let mut fx = layer_fx();
     fx.until(|client| client.configured && client.drawn);
     let window = fx.expect(|message| match message {
@@ -6055,42 +6139,21 @@ fn n82_layer_popup_is_configured_and_emitted_with_its_layer() {
     fx.until(|client| client.popup_configured);
     assert_eq!(fx.client.popup_geometry, Some(((12, 8), (80, 40))));
 
-    // The popup's initial unbuffered commit schedules a root-only frame. It
-    // must cross the same ownership boundary before the popup content can
-    // be combined with the root in the next complete frame.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let (frame_window, initial) = loop {
-        if let Some(frame) = fx.take_frame() {
-            break frame;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "initial layer frame was not emitted"
-        );
-        fx.step();
-    };
-    assert_eq!(initial.parts.len(), 1);
-    fx.server.send(ToFloor::SurfaceFrameDone {
-        window: frame_window,
-        frame: initial,
-    });
-
-    let (parts, popup_offset) = fx.expect(|message| match message {
-        FromFloor::Frame { frame, .. } if frame.parts.len() == 2 => Some((
-            frame.parts.len(),
-            frame
-                .parts
-                .iter()
-                .map(|part| part.offset)
-                .collect::<Vec<_>>(),
-        )),
+    let menu = fx.expect(|message| match message {
+        FromFloor::Popup {
+            window,
+            over,
+            x: 12,
+            y: 8,
+            ..
+        } => Some((*window, *over)),
         _ => None,
     });
-    assert_eq!(parts, 2);
-    assert!(
-        popup_offset.contains(&(12, 8)),
-        "frame parts: {popup_offset:?}"
-    );
+    assert_eq!(menu.1, window, "over its layer surface");
+    fx.expect(|message| {
+        let picture = root_picture(message);
+        picture.filter(|(w, _)| **w == menu.0).map(|_| ())
+    });
 
     fx.server.send(ToFloor::Close(window));
     fx.until(|client| client.closed);

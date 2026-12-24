@@ -28,7 +28,7 @@ use crate::client::Blank;
 use crate::frame::{self, DROP, Hover, Layers, MARKER, Shared, command};
 use crate::keys::{self, Act};
 use crate::launcher::Launcher;
-use crate::live::{Live, Notice, Topic, notice_for};
+use crate::live::{Live, Notice, Overlay, Topic, notice_for};
 use crate::motion::{Bump, Exit, Origin, Stage, Switch, fade};
 
 /// What a window's frame shows of it: when this changes, it is drawn again.
@@ -623,7 +623,7 @@ impl Render for DesktopView {
         let (workspaces, shown) = self.sync(cx, viewport);
         let shown_id = workspaces[shown].0;
         self.drop_finished_copies(cx, &workspaces);
-        let stage = self.stage_element(cx, &workspaces, shown_id, viewport);
+        let stage = self.stage_element(cx, &workspaces, shown_id, viewport, &theme);
         let dots = workspace_dots(live.read(cx).desktop(), &workspaces, shown);
         let mut root = self
             .desktop_root(cx)
@@ -633,20 +633,11 @@ impl Render for DesktopView {
         // already sorted by Live's compositor-layer contract.
         let overlays = live.read(cx).overlays().to_vec();
         for o in overlays {
-            let content = live.update(cx, |l, _| l.overlay_content(o, &theme));
-            root = root.child(
-                div()
-                    .key(format!("overlay-{:?}-{}", o.client, o.key))
-                    .name("overlay")
-                    .absolute(livspeil_ui_layout::Rect::new(
-                        o.rect.x,
-                        o.rect.y,
-                        o.rect.width,
-                        o.rect.height,
-                    ))
-                    .hit_test(o.layer.hit_testable())
-                    .child(content),
-            );
+            root = root.child(unframed(cx, live, o, "overlay", &theme));
+            let popups = live.read(cx).popups_over_overlay(o);
+            for popup in popups {
+                root = root.child(unframed(cx, live, popup, "popup", &theme));
+            }
         }
         let moving = {
             let s = self.stage.borrow();
@@ -658,6 +649,24 @@ impl Render for DesktopView {
         }
         root
     }
+}
+
+/// A client's surface without a frame (`kind`), where Live places it.
+fn unframed(
+    cx: &mut ViewContext<'_, DesktopView>,
+    live: Model<Live>,
+    surface: Overlay,
+    kind: &'static str,
+    theme: &livspeil_ui_theme::Theme,
+) -> Element {
+    let content = live.update(cx, |l, _| l.overlay_content(surface, theme));
+    let r = surface.rect;
+    div()
+        .key(format!("{kind}-{:?}-{}", surface.client, surface.key))
+        .name(kind)
+        .absolute(livspeil_ui_layout::Rect::new(r.x, r.y, r.width, r.height))
+        .hit_test(surface.layer.hit_testable())
+        .child(content)
 }
 
 impl DesktopView {
@@ -737,6 +746,7 @@ impl DesktopView {
         workspaces: &Workspaces,
         shown_id: WorkspaceId,
         viewport: livspeil_ui_layout::Size,
+        theme: &livspeil_ui_theme::Theme,
     ) -> Element {
         let full = livspeil_ui_layout::Rect::new(0.0, 0.0, viewport.width, viewport.height);
         let live = self.live;
@@ -776,6 +786,11 @@ impl DesktopView {
             }
             for c in self.leaving.iter().filter(|c| c.workspace == *ws) {
                 group = group.child(Element::view(&c.view).key(format!("leaving-{}", c.n)));
+            }
+            // The popups of its windows, above them all and past their edges.
+            let popups = live.read(cx).popups_over(stack);
+            for popup in popups {
+                group = group.child(unframed(cx, live, popup, "popup", theme));
             }
             stage = stage.child(group);
         }
@@ -829,6 +844,13 @@ impl DesktopView {
                 });
             })
             .on_pointer_move(move |_, cx| live.update(cx, |l, _| l.pointer_moved(false)))
+            // After the content that was pressed, which may be gone (a menu
+            // closed by its press).
+            .on_pointer_up(move |ev, cx| {
+                if let livspeil_ui_core::PointerKind::Up(button) = ev.kind {
+                    live.update(cx, |l, _| l.pointer_released(button));
+                }
+            })
             // While the host holds the pointer for a client, its raw
             // motion goes to the focused window's client.
             .on_grab(move |ev, cx| live.update(cx, |l, _| l.grab(ev)))

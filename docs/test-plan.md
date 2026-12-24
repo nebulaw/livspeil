@@ -32,7 +32,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/goldens.rs`    | J50, K10 (pictures)      |
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204, N209, N210, N214 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204, N209, N210, N214, N220, N221, N223, N224 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151, N153 to N155 (what clients are charged for shared-memory pictures) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
@@ -398,7 +398,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N79 | Set a FIFO barrier on one content commit, submit a later commit with `wait_barrier`, and return the first frame only after the wait is observed | The later commit remains blocked while the first frame is held by Live, then is emitted after the exact first frame is consumed and Smithay's transaction queue is awakened |
 | N80 | An exclusive layer maps, then the physical session pauses and resumes | The layer loses keyboard focus, queued keys are rejected without disconnecting it, and focus plus key delivery return after resume |
 | N81 | An on-demand layer maps, then Live explicitly focuses it | It remains unfocused until selected, then receives the keyboard and its keys |
-| N82 | A layer creates a popup through `zwlr_layer_surface_v1.get_popup` | The popup is configured, emitted with its layer in one bounded frame, and closes cleanly |
+| N82 | A layer creates a popup through `zwlr_layer_surface_v1.get_popup` | The popup is configured, told over its layer surface with a picture of its own, and closes cleanly |
 | N83 | A physical-session pause withdraws an exclusive layer's keyboard | Repeated pause is idempotent; input is isolated while paused and effective focus is restored on resume |
 | N84 | Opt-in text input is enabled, then the seat pauses, resumes and loses focus | `zwp_text_input_v3` leave and `zwp_input_method_v2` deactivate/done are paired exactly once per transition; clients stay connected and re-enable successfully after resume |
 | N85 | An IME commits with a stale serial, then disconnects and is replaced | The text client receives a discard serial for stale state, remains connected, receives the valid serial, and reactivates with the replacement IME |
@@ -411,7 +411,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N92 | On this machine's GPU: a window with a child surface is resized by hand in six steps, the client redrawing its root at each size (`n92_a_tree_resized_by_hand_never_shows_the_placeholder`) | Every host frame has a picture; each step is laid out at its new width; no composition fails and nothing is withheld |
 | N93 | A client destroys a GPU buffer it committed before Live's next host frame (a swapchain made again on resize) (`n93_a_buffer_destroyed_after_its_commit_is_still_shown`) | The waiting frame is still imported and shown; its planes are never found gone |
 | N94 | On this machine's GPU: a window grows a GPU subsurface while the seat is on another console, then commits its root alone after the seat is back (`n94_a_part_first_shown_during_a_pause_is_drawn_after_resume`) | Live holds the part and the window is drawn whole without the client drawing it again |
-| N95 | On this machine's GPU: a shared-memory menu (an XDG popup) opens over a window (`menus::n95_a_menu_is_drawn_over_its_window`) | The menu is drawn in the window's picture where the Floor placed it |
+| N95 | On this machine's GPU: a shared-memory menu (an XDG popup) opens over a window (`menus::n95_a_menu_is_drawn_over_its_window`) | The menu is shown over the window where the Floor placed it |
 | N96 | On this machine's GPU: a DMA-BUF menu over a DMA-BUF window (`menus::n96_a_gpu_menu_is_drawn_over_a_gpu_window`) | The menu is drawn where the Floor placed it, and not dismissed |
 | N97 | On this machine's GPU: a menu opens after a VT switch away and back (`menus::n97_a_menu_opened_after_a_pause_is_drawn`) | It is drawn: the pause leaves nothing that stops a new part |
 | N98 | On this machine's GPU: a menu with its own shadow over a window whose shadow is outside its geometry (`menus::n98_a_menu_with_its_own_shadow_over_a_window_with_a_shadow_is_drawn`) | The menu's geometry, not its shadow, lands where the Floor placed it |
@@ -514,6 +514,13 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N216 | As N170: a lone window's next picture, of the same logical size at another scale, is refused (A02, A76) | Every host frame shows the picture before, none the placeholder |
 | N217 | A lone window shows a GPU buffer, sets its geometry to the right half without a new one, then to all of it (A02) | The right part each time; scanout only while it is whole |
 | N218 | A child whose buffer cannot be imported comes in the frame that changes its window; the child's next buffer is good (A02) | The change is shown |
+| N220 | A menu with a submenu, both past their window's frame; the menu is closed, the window unmapped, or its role destroyed (A15, `tests/server.rs`) | Live is told that the submenu closed, then the menu |
+| N221 | A menu mostly past its window's corner; the window moves inside the output, then to its edge (A15) | Its place in the window is told once while it stays, and again when the output's edge moves it |
+| N222 | Through Live: a menu at its window's corner, over the window beside it; a press on the part outside (A15, `nested/menus.rs`) | It is drawn whole and above every window; the press is the menu's, and the other window hears nothing |
+| N223 | A client opens 40 submenus in a chain, then unmaps its window (A15, `tests/server.rs`) | The chain ends at a limit; all are told that they are done, at once |
+| N224 | One client opens 300 menus; another opens one (A15) | The first meets its limit; the other's opens |
+| N225 | Through Live: a press opens a menu that takes the grab; the pointer is dragged into it and let go (A15, `nested/menus.rs`) | The menu hears the pointer and the release |
+| N226 | A menu is closed by its client while it is pressed (A15, `nested/menus.rs`, `nested.rs`) | The Floor hears the release once; the window has the pointer at once and the next click |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

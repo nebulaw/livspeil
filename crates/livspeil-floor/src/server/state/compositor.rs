@@ -135,10 +135,15 @@ impl CompositorHandler for ServerState {
         if surface == &root && !self.layer_ready(index, &root) {
             return;
         }
+        let window = self.windows[index].id;
         if surface == &root {
             self.commit_window_root(index, &root);
         } else {
             self.commit_child(index, surface);
+        }
+        // A bad buffer may have ended it.
+        if self.windows.get(index).is_some_and(|w| w.id == window) {
+            self.popup_committed(index);
         }
     }
 }
@@ -190,12 +195,9 @@ impl ServerState {
         false
     }
 
-    /// The root surface of the window `surface` belongs to. A popup is a
-    /// surface tree like a window (GTK and Firefox draw a menu's content in
-    /// a subsurface of the popup surface): the subsurface parent chain is
-    /// followed to the top of the tree, and a tree topped by an XDG popup (a
-    /// shell child, not a compositor-tree child) belongs to the popup's
-    /// toplevel. A chain past the work limit is a protocol error.
+    /// The root of the surface tree `surface` is in: a window's, a popup being
+    /// one too (GTK and Firefox draw a menu's content in a subsurface of it).
+    /// A chain past the work limit is a protocol error.
     fn commit_root(&self, surface: &WlSurface) -> Option<WlSurface> {
         let Some(top) = root_of(surface) else {
             tracing::warn!(
@@ -208,10 +210,7 @@ impl ServerState {
             );
             return None;
         };
-        let window_root = self
-            .index_of_tree(&top)
-            .and_then(|index| self.windows[index].surface.clone());
-        Some(window_root.unwrap_or(top))
+        Some(top)
     }
 
     /// A commit to a surface tree that is no window (yet): its buffers go
@@ -222,7 +221,7 @@ impl ServerState {
         if surface == root && self.keep_unpaired(root) {
             return;
         }
-        // A popup or a surface with no role: its picture is not shown.
+        // A surface with no role: its picture is not shown.
         drop(self.take_release(root));
         if let (Some(BufferAssignment::NewBuffer(buffer)), _) = take_commit(root) {
             buffer.release();
@@ -238,7 +237,11 @@ impl ServerState {
         }
         let layer = match &self.windows[index].shell {
             Shell::Layer(layer) => layer.clone(),
-            Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => {
+            Shell::Xdg(_)
+            | Shell::X11(_)
+            | Shell::Popup(_)
+            | Shell::InputMethod(_)
+            | Shell::DndIcon(_) => {
                 return false;
             }
         };
@@ -254,9 +257,8 @@ impl ServerState {
         true
     }
 
-    /// A commit to a subsurface or popup of window `index`. A synchronized
-    /// subsurface waits for its parent's commit; a desynchronized one, or a
-    /// popup, is shown on its own commit: a tree frame is published even
+    /// A commit to a subsurface of window `index`. A synchronized one waits for
+    /// its parent's commit; a desynchronized one is shown on its own: a tree frame is published even
     /// when the root is idle, or the child's update would wait for an
     /// unrelated parent commit.
     fn commit_child(&mut self, index: usize, surface: &WlSurface) {
@@ -278,10 +280,8 @@ impl ServerState {
         if is_sync_subsurface(surface) {
             return;
         }
-        self.set_popup_committed(surface);
         self.collect_child(index, surface);
-        // Its synchronized subsurfaces apply with it (a popup's, as a
-        // window root's do).
+        // Its synchronized subsurfaces apply with it.
         for child in subtree_below(surface) {
             self.collect_child(index, &child);
         }
@@ -331,6 +331,9 @@ impl ServerState {
         // at once (the buffer is read or let go now).
         let release = self.take_release(root);
         self.apply(index, root, assignment, damage, release);
+        if let Some(popup) = &mut self.windows[index].popup {
+            popup.committed = true;
+        }
         if self.windows[index].mapped && matches!(self.windows[index].shell, Shell::DndIcon(_)) {
             self.tell_dnd_icon(index, (1, 1));
         }
@@ -386,6 +389,7 @@ impl ServerState {
             Some(BufferAssignment::Removed) => {
                 let window = self.windows[index].id;
                 let is_layer = self.windows[index].layer.is_some();
+                self.close_popups_of(window, false);
                 let (told, unsent) = self.windows[index].unmap();
                 self.leave_output(&self.windows[index]);
                 self.give_back_unsent(unsent);

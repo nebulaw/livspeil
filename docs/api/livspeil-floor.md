@@ -660,6 +660,8 @@ pub struct TestClient {
     >,
     /// Selections of this client that another one replaced.
     pub cancelled: u32,
+    /// How many of them were dismissed.
+    pub leaked_done: usize,
     /// Whether its lock or confinement is active (`locked`, `confined`).
     pub constrained: bool,
     /// Relative motion it was sent: (dx, dy, unaccelerated dx, dy).
@@ -935,6 +937,13 @@ impl TestClient {
     pub fn drop_popup_role(&mut self) -> Option<wl_surface::WlSurface>;
     /// Destroy the menu's `wl_surface` before its role, out of the order xdg-shell asks for.
     pub fn destroy_popup_surface_first(&mut self);
+    /// Open one more menu of the window, never drawn or closed.
+    pub fn leak_popup(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        size: (i32, i32),
+        at: (i32, i32),
+    );
     /// Destroy the fixture's popup role and surface.
     pub fn destroy_popup(&mut self);
     /// Request an explicit grab for the fixture's popup.
@@ -1423,6 +1432,21 @@ pub enum FromFloor {
         /// Its top edge on the output.
         y: i32,
         /// Its size.
+        size: (u32, u32),
+    },
+    /// A menu, tooltip or dropdown of a Wayland client (`xdg_popup`) to show without a frame above every window, whole, also past the edge of the window it belongs to; it is kept on the output as its client allows.
+    Popup {
+        /// The popup.
+        window: WindowId,
+        /// Its client.
+        client: ClientKey,
+        /// The window or layer surface it belongs to, however many menus lead to it.
+        over: WindowId,
+        /// Its left edge in the visible rectangle of `over`.
+        x: i32,
+        /// Its top edge there.
+        y: i32,
+        /// Its size, logical pixels.
         size: (u32, u32),
     },
     /// A mapped `zwlr_layer_surface_v1`, placed by Floor's output arrangement and rendered by Live without a desktop frame.

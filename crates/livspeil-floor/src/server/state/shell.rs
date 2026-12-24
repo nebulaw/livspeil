@@ -94,7 +94,11 @@ impl ServerState {
                 != Some(geometry.rect);
             let layer = match &self.windows[index].shell {
                 Shell::Layer(layer) => layer.clone(),
-                Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => {
+                Shell::Xdg(_)
+                | Shell::X11(_)
+                | Shell::Popup(_)
+                | Shell::InputMethod(_)
+                | Shell::DndIcon(_) => {
                     continue;
                 }
             };
@@ -179,7 +183,9 @@ impl ServerState {
     /// surface dismissed. Live can no longer take the keyboard from it, so
     /// it wants it no more; the caller reconciles the focus.
     pub(super) fn remove_window(&mut self, index: usize) -> Window {
-        self.close_window(index);
+        // Its popups come after it in the list, so its index stays.
+        self.close_popups_of(self.windows[index].id, true);
+        self.close_alone(index);
         let window = self.windows.remove(index);
         if self.desired_keyboard_focus == Some(window.id) {
             self.desired_keyboard_focus = None;
@@ -191,6 +197,12 @@ impl ServerState {
     /// client, nothing is kept by its number, and Live is told it closed if
     /// it was open.
     pub(super) fn close_window(&mut self, index: usize) {
+        self.close_popups_of(self.windows[index].id, false);
+        self.close_alone(index);
+    }
+
+    /// [`Self::close_window`], its popups closed already.
+    pub(super) fn close_alone(&mut self, index: usize) {
         let window = &mut self.windows[index];
         let id = window.id;
         let (told, unsent) = window.unmap();
@@ -202,11 +214,9 @@ impl ServerState {
         }
     }
 
-    /// `window` shows nothing any more: neither it nor its menus, whose
-    /// content goes with it, are on the output.
+    /// `window` shows nothing any more: it is on no output.
     pub(super) fn leave_output(&self, window: &Window) {
-        let menus = window.popups.iter().map(|popup| popup.surface.wl_surface());
-        for surface in window.surface.iter().chain(menus) {
+        if let Some(surface) = &window.surface {
             self.output.leave(surface);
         }
     }
@@ -221,6 +231,7 @@ impl ServerState {
         }
         if self.windows[index].overlay {
             return match &self.windows[index].shell {
+                Shell::Popup(_) => self.tell_popup(index),
                 Shell::InputMethod(_) => self.tell_input_method_popup(index, size),
                 Shell::DndIcon(_) => self.tell_dnd_icon(index, size),
                 Shell::Xdg(_) | Shell::X11(_) | Shell::Layer(_) => self.tell_overlay(index, size),
@@ -248,6 +259,7 @@ impl ServerState {
             (Shell::Xdg(a), Shell::Xdg(b)) => a == b,
             (Shell::X11(a), Shell::X11(b)) => a == b,
             (Shell::Layer(a), Shell::Layer(b)) => a == b,
+            (Shell::Popup(a), Shell::Popup(b)) => a == b,
             (Shell::InputMethod(a), Shell::InputMethod(b)) => a == b,
             (Shell::DndIcon(a), Shell::DndIcon(b)) => a == b,
             _ => false,
@@ -275,7 +287,9 @@ impl ServerState {
             Shell::X11(x) => {
                 return Some(opened_x11(w.id, w.client, x, size, self.x11_new_app(index)));
             }
-            Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => return None,
+            Shell::Popup(_) | Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => {
+                return None;
+            }
         };
         let surface = toplevel.wl_surface();
         let (title, app_id, min, max) = with_states(surface, |states| {
@@ -380,7 +394,7 @@ impl WlrLayerShellHandler for ServerState {
             popup.send_popup_done();
             return;
         };
-        let _ = self.track_popup(index, popup, positioner);
+        self.track_popup(index, popup, positioner);
     }
 
     fn ack_configure(
@@ -393,7 +407,11 @@ impl WlrLayerShellHandler for ServerState {
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
         let Some(index) = self.windows.iter().position(|window| match &window.shell {
             Shell::Layer(candidate) => candidate == &surface,
-            Shell::Xdg(_) | Shell::X11(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => false,
+            Shell::Xdg(_)
+            | Shell::X11(_)
+            | Shell::Popup(_)
+            | Shell::InputMethod(_)
+            | Shell::DndIcon(_) => false,
         }) else {
             return;
         };
@@ -445,21 +463,18 @@ impl XdgShellHandler for ServerState {
             surface.send_popup_done();
             return;
         };
-        // The parent is a window or one of its popups (a submenu).
-        let Some(index) = self.index_of_tree(&root) else {
+        // The parent is a window or a popup (a submenu).
+        let Some(index) = self.index_of(&root) else {
             tracing::warn!("floor server: popup parent is not a managed window");
             surface.send_popup_done();
             return;
         };
-        let _ = self.track_popup(index, surface, positioner);
+        self.track_popup(index, surface, positioner);
     }
 
     fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, serial: Serial) {
         let popup_surface = surface.wl_surface().clone();
-        let tracked = self
-            .windows
-            .iter()
-            .any(|window| window.popups.iter().any(|popup| popup.surface == surface));
+        let tracked = self.index_of(&popup_surface);
         let client = self.client_key(&popup_surface);
         let valid_serial = self
             .last_pointer_press
@@ -467,28 +482,25 @@ impl XdgShellHandler for ServerState {
         // xdg-shell takes a grab only before the popup's initial commit;
         // refused here with popup_done, a later one never reaches the popup
         // manager, which would end the client with a protocol error.
-        let committed = self.windows.iter().any(|window| {
-            window
-                .popups
-                .iter()
-                .any(|popup| popup.surface == surface && popup.committed)
-        });
+        let committed = tracked
+            .and_then(|index| self.windows[index].popup.as_ref())
+            .is_none_or(|popup| popup.committed);
         // The keyboard stays with the popup's toplevel (a submenu's too).
-        let root_focus =
-            self.window_of(&popup_surface)
-                .and_then(|index| match &self.windows[index].shell {
-                    Shell::Xdg(toplevel) => Some(Focus::Surface(toplevel.wl_surface().clone())),
-                    Shell::X11(x11) => Some(Focus::X11(x11.clone())),
-                    Shell::Layer(layer)
-                        if Self::layer_cached_state(layer.wl_surface()).keyboard_interactivity
-                            != KeyboardInteractivity::None =>
-                    {
-                        Some(Focus::Surface(layer.wl_surface().clone()))
-                    }
-                    Shell::Layer(_) => None,
-                    Shell::InputMethod(_) | Shell::DndIcon(_) => None,
-                });
-        let grab = if tracked && valid_serial && !committed {
+        let root_focus = tracked.map(|index| self.owner_of(index)).and_then(|index| {
+            match &self.windows[index].shell {
+                Shell::Xdg(toplevel) => Some(Focus::Surface(toplevel.wl_surface().clone())),
+                Shell::X11(x11) => Some(Focus::X11(x11.clone())),
+                Shell::Layer(layer)
+                    if Self::layer_cached_state(layer.wl_surface()).keyboard_interactivity
+                        != KeyboardInteractivity::None =>
+                {
+                    Some(Focus::Surface(layer.wl_surface().clone()))
+                }
+                Shell::Layer(_) => None,
+                Shell::Popup(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => None,
+            }
+        });
+        let grab = if tracked.is_some() && valid_serial && !committed {
             root_focus.and_then(|root_focus| {
                 match self.popup_manager.grab_popup::<ServerState>(
                     root_focus,
@@ -526,7 +538,7 @@ impl XdgShellHandler for ServerState {
         } else {
             tracing::warn!(
                 serial = ?serial,
-                tracked,
+                tracked = tracked.is_some(),
                 valid_serial,
                 committed,
                 "floor server: rejected invalid popup grab"
@@ -549,39 +561,15 @@ impl XdgShellHandler for ServerState {
         positioner: PositionerState,
         token: u32,
     ) {
-        for window_index in 0..self.windows.len() {
-            let Some(popup_index) = self.windows[window_index]
-                .popups
-                .iter()
-                .position(|popup| popup.surface == surface)
-            else {
-                continue;
-            };
-            let Some(parent) = surface.get_parent_surface() else {
-                tracing::warn!("floor server: popup reposition lost its parent");
-                surface.send_popup_done();
-                return;
-            };
-            let Some(geometry) = self.popup_geometry(window_index, &parent, positioner) else {
-                tracing::warn!("floor server: rejected overflowing popup reposition");
-                return;
-            };
-            let window_id = self.windows[window_index].id;
-            surface.with_pending_state(|state| {
-                state.geometry = geometry;
-                state.positioner = positioner;
-            });
-            if let Some(popup) = self.windows[window_index].popups.get_mut(popup_index) {
-                popup.positioner = positioner;
-                popup.relative = (geometry.loc.x, geometry.loc.y);
-                popup.size = (geometry.size.w, geometry.size.h);
-                popup.surface.send_repositioned(token);
-            }
-            self.recompute_popup_offsets(window_index);
-            self.pending_surface_frames.insert(window_id);
+        let Some(index) = self.index_of(surface.wl_surface()) else {
+            surface.send_popup_done();
             return;
+        };
+        if self.reposition_popup(index, positioner) {
+            surface.send_repositioned(token);
+        } else {
+            tracing::warn!("floor server: rejected overflowing popup reposition");
         }
-        surface.send_popup_done();
     }
 
     fn popup_destroyed(&mut self, surface: PopupSurface) {
@@ -595,22 +583,8 @@ impl XdgShellHandler for ServerState {
             .iter()
             .position(|w| w.toplevel() == Some(&surface))
         {
-            let window = &self.windows[i];
-            let grabbed_surface = self
-                .popup_grab
-                .as_ref()
-                .and_then(|grab| grab.current_grab())
-                .and_then(|focus| focus.wl_surface().map(|surface| surface.into_owned()));
-            if grabbed_surface.as_ref().is_some_and(|grabbed| {
-                window
-                    .surface
-                    .as_ref()
-                    .is_some_and(|surface| surface == grabbed)
-                    || window
-                        .popups
-                        .iter()
-                        .any(|popup| popup.surface.wl_surface() == grabbed)
-            }) {
+            let grabbed = self.grabbed_window();
+            if grabbed.is_some_and(|grabbed| self.owner_of(grabbed) == i) {
                 self.dismiss_popup_grab();
             }
             self.remove_window(i);

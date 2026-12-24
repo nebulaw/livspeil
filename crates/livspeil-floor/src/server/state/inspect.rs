@@ -25,6 +25,7 @@ fn shell_kind(shell: &Shell) -> &'static str {
         Shell::Xdg(_) => "xdg toplevel",
         Shell::X11(_) => "X11",
         Shell::Layer(_) => "layer surface",
+        Shell::Popup(_) => "popup",
         Shell::InputMethod(_) => "input-method popup",
         Shell::DndIcon(_) => "drag icon",
     }
@@ -236,28 +237,8 @@ impl Window {
                         }),
                     );
                 }
-                if !self.popups.is_empty() {
-                    out.section("popups", self.popups.len(), None, |out| {
-                        for (i, popup) in self.popups.iter().enumerate() {
-                            out.row(
-                                &format!("popup {i}"),
-                                format!(
-                                    "at {},{} ({},{} from its parent), {}x{}{}",
-                                    popup.offset.0,
-                                    popup.offset.1,
-                                    popup.relative.0,
-                                    popup.relative.1,
-                                    popup.size.0,
-                                    popup.size.1,
-                                    match (popup.committed, popup.mapped) {
-                                        (_, true) => "",
-                                        (true, false) => ", no buffer yet",
-                                        (false, false) => ", not committed",
-                                    }
-                                ),
-                            );
-                        }
-                    });
+                if let Some(popup) = &self.popup {
+                    out.row("opened from", format!("window {}", popup.parent.0));
                 }
             },
         );

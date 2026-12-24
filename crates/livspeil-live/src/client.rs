@@ -11,7 +11,7 @@
 //! messages either way.
 
 use livspeil_desk::{Point, Refused, Reply, Request, Size, SurfaceId};
-use livspeil_ui_core::{Element, GrabEvent, KeyEvent, div};
+use livspeil_ui_core::{Element, GrabEvent, KeyEvent, MouseButton, div};
 use livspeil_ui_theme::Theme;
 
 /// What a client is told about its own windows.
@@ -117,6 +117,10 @@ pub trait Client {
     /// their menus (a press closes every menu but those of the window it
     /// lands in).
     fn pointer_pressed(&mut self) {}
+
+    /// `button` was let go, after the content that was pressed heard of it, if
+    /// it is still there.
+    fn pointer_released(&mut self, _button: MouseButton) {}
 
     /// While the host holds the pointer (a client of the focused window
     /// `surface` locked or confined it): raw motion, or the end of the

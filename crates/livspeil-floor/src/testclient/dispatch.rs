@@ -798,6 +798,9 @@ impl PopupHandler for TestClient {
         popup: &Popup,
         config: PopupConfigure,
     ) {
+        if self.leaked_popups.contains(popup) {
+            return;
+        }
         if config.width <= 0 || config.height <= 0 {
             return;
         }
@@ -819,7 +822,9 @@ impl PopupHandler for TestClient {
     }
 
     fn done(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, popup: &Popup) {
-        if self.submenu_depth(popup).is_some() {
+        if self.leaked_popups.contains(popup) {
+            self.leaked_done += 1;
+        } else if self.submenu_depth(popup).is_some() {
             self.submenus_done += 1;
         } else {
             self.popup_done = true;

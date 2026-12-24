@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use livspeil_desk::{
     Actor, ClientId, Command, Desktop, Event, Launch, Rect, Refused, Size, Surface, SurfaceId,
 };
-use livspeil_ui_core::{Element, GrabEvent, KeyEvent, div, text};
+use livspeil_ui_core::{Element, GrabEvent, KeyEvent, MouseButton, div, text};
 use livspeil_ui_theme::Theme;
 use livspeil_ui_widgets::ToastTone;
 
@@ -44,6 +44,8 @@ pub struct Live {
     focus: Option<SurfaceId>,
     /// The clients' overlays, oldest first (drawn in this order).
     overlays: Vec<Overlay>,
+    /// The clients' popups, parents first (drawn in this order).
+    popups: Vec<Popup>,
     /// Asked to leave the session.
     quit: bool,
     /// The seat's cursor plane shows the pointer.
@@ -116,6 +118,47 @@ pub struct Overlay {
     pub rect: Rect,
     /// Where it sits in the compositor stack.
     pub layer: OverlayLayer,
+}
+
+/// What a client's popup belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopupOver {
+    /// A window of the desktop: the popup is in its workspace, above every
+    /// window there, and hidden while the window is.
+    Window(SurfaceId),
+    /// An overlay of the same client, by its key: above it.
+    Overlay(u64),
+}
+
+/// A client's popup (a menu, a tooltip): a surface with no frame, shown whole
+/// wherever it is on the output. Its client draws it ([`Client::overlay`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Popup {
+    /// Its client.
+    pub client: ClientId,
+    /// The client's name for it, among its overlays'.
+    pub key: u64,
+    /// What it belongs to.
+    pub over: PopupOver,
+    /// Where it is from the content of that (logical pixels), and its size.
+    pub rect: Rect,
+}
+
+impl Popup {
+    /// It as an overlay, on what is at `over` on the output.
+    fn placed(&self, over: Rect) -> Overlay {
+        Overlay {
+            client: self.client,
+            key: self.key,
+            rect: Rect::new(
+                over.x + self.rect.x,
+                over.y + self.rect.y,
+                self.rect.width,
+                self.rect.height,
+            ),
+            layer: OverlayLayer::default(),
+        }
+    }
 }
 
 /// What a system notice is about. Notices of one kind do not stack: a
@@ -270,6 +313,7 @@ impl Live {
             desktop: Desktop::new(area),
             clients: HashMap::new(),
             overlays: Vec::new(),
+            popups: Vec::new(),
             changes: Changes::default(),
             notices: Vec::new(),
             configured: HashMap::new(),
@@ -566,6 +610,7 @@ impl Live {
     /// windows close without asking it.
     pub fn disconnect(&mut self, id: ClientId) {
         self.overlays.retain(|o| o.client != id);
+        self.popups.retain(|p| p.client != id);
         self.desktop.disconnect(id);
         self.pump();
         self.clients.remove(&id);
@@ -607,10 +652,50 @@ impl Live {
         self.overlays.sort_by_key(|overlay| overlay.layer);
     }
 
-    /// `client`'s overlay `key` is gone. Notify the model after.
+    /// `client`'s overlay or popup `key` is gone. Notify the model after.
     pub fn remove_overlay(&mut self, client: ClientId, key: u64) {
         self.overlays
             .retain(|o| !(o.client == client && o.key == key));
+        self.popups
+            .retain(|p| !(p.client == client && p.key == key));
+    }
+
+    /// Show a client's popup, or move it. Notify the model after.
+    pub fn set_popup(&mut self, popup: Popup) {
+        let same = |p: &&mut Popup| p.client == popup.client && p.key == popup.key;
+        match self.popups.iter_mut().find(same) {
+            Some(shown) => *shown = popup,
+            None => self.popups.push(popup),
+        }
+    }
+
+    /// The popups, in the order they are drawn.
+    #[must_use]
+    pub fn popups(&self) -> &[Popup] {
+        &self.popups
+    }
+
+    /// The popups over windows of `stack` that are shown, each with its place
+    /// on the output, in the order they are drawn.
+    pub(crate) fn popups_over(&self, stack: &[SurfaceId]) -> Vec<Overlay> {
+        let over_window = |popup: &Popup| {
+            let PopupOver::Window(id) = popup.over else {
+                return None;
+            };
+            let window = stack.contains(&id).then(|| self.desktop.surface(id))??;
+            Some(popup.placed(content_rect(window)))
+        };
+        self.popups.iter().filter_map(over_window).collect()
+    }
+
+    /// The popups over `overlay`, as [`Self::popups_over`].
+    pub(crate) fn popups_over_overlay(&self, overlay: Overlay) -> Vec<Overlay> {
+        let over = PopupOver::Overlay(overlay.key);
+        let popups = self.popups.iter();
+        popups
+            .filter(|p| p.client == overlay.client && p.over == over)
+            .map(|p| p.placed(overlay.rect))
+            .collect()
     }
 
     /// The overlays, in the order they are drawn.
@@ -619,7 +704,7 @@ impl Live {
         &self.overlays
     }
 
-    /// What `overlay` shows, drawn by its client; nothing when the client
+    /// What `overlay` (or a popup in its place) shows, drawn by its client; nothing when the client
     /// is gone or failed.
     pub fn overlay_content(&mut self, overlay: Overlay, theme: &Theme) -> Element {
         let Some(slot) = self.clients.get_mut(&overlay.client) else {
@@ -715,6 +800,11 @@ impl Live {
     /// the press: a client whose windows it missed closes their menus.
     pub fn pointer_pressed(&mut self) {
         self.tell_clients("following a press", |c| c.pointer_pressed());
+    }
+
+    /// `button` was let go, wherever it was pressed.
+    pub fn pointer_released(&mut self, button: MouseButton) {
+        self.tell_clients("following a release", |c| c.pointer_released(button));
     }
 
     /// Tell every working client something about the pointer; one that

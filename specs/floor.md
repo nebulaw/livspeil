@@ -300,7 +300,7 @@ draws, not seen here yet):
 | Feature | State | What breaks | Apps |
 | --- | --- | --- | --- |
 | Subsurface pictures (`wl_subsurface`) | Partial: Floor/Live surface frames exist with headless lifecycle tests; GPU-root, retained-buffer and composition defects remain (board R01–R12) | Foot, Alacritty and vkcube startup/cleanup probes pass; they do not establish correct browser pixels, video or frame rate | Firefox, video players' hardware paths, GTK 4 graphics offload |
-| Popups (`xdg_popup`) | Configured, tracked under the parent toplevel, emitted in surface frames, and given serial/client-validated compositor grabs; output-aware flip/slide/resize placement is applied from the client's constraint adjustment; a press belongs to the window under the pointer also while another client's menu holds the grab, so the press that closes that menu can open the next one (N209); pointer hit-testing rebases popup offsets against nonzero root `set_window_geometry`; local N95–N105 coverage exercises SHM/GPU, mixed-tree, shadowed and callback-delayed menus | The geometry and composition paths are implemented and locally covered. Firefox context-menu visibility/activation, nested toolkit menus, clipping at output edges, and physical-seat browser acceptance remain open (A15, A22, V06) | GTK/Qt/browser menus, nested menus, grabs, keyboard dismissal and edge constraints. X11 menus use override-redirect overlays |
+| Popups (`xdg_popup`) | Each is a window of the Floor's own, without a frame ([Popups](#popups-xdg_popup)): configured, given serial- and client-validated grabs, kept on the output as its client's constraint adjustment allows, drawn and hit-tested by Live wherever it is, also past its window's edge (A15); a press belongs to the window under the pointer also while another client's menu holds the grab, so the press that closes that menu can open the next one (N209) | Seat check of A15; menus opened by a key or touch (A98) | GTK/Qt/browser menus, nested menus, grabs, keyboard dismissal and edge constraints. X11 menus use override-redirect overlays |
 | Layer-shell (`zwlr_layer_shell_v1`) | Opt-in path: checked output arrangement, exclusive-zone work area, configure/ack/commit mapping, detached Floor/Live ownership, ordered rendering, keyboard focus, layer-parented XDG popups, and pause-aware lease draining; default hosts do not advertise it | Physical VT/session and toolkit acceptance remain open | Panels, wallpapers, docks, notifications and desktop shells |
 | Input methods (`zwp_text_input_v3` + `zwp_input_method_v2`) | Opt-in paired bridge behind `ServerOptions::text_input`: Smithay focus/serial state, checked caret placement, detached topmost IME popup content and idempotent teardown; protocol fixtures cover paired focus and pause/resume lifecycle, duplicate-pause isolation, stale-serial discard and IME replacement; default hosts do not advertise either global | Physical/real-IME fixture and toolkit acceptance remain open | GTK, Qt, Firefox |
 | Drag and drop between apps | Smithay owns negotiation and transfer; Floor emits client drag icons through a detached, topmost pointer-transparent surface using pointer-plus-`wl_surface.offset` placement; N86–N88 cover drop, source destruction and pause teardown | Dropping files or text from one app on another still needs real toolkit and physical-seat acceptance | All |
@@ -478,8 +478,8 @@ state-only geometry, viewport or buffer-scale commit now refreshes normalized
 part origins and explicit source/destination layout metadata without changing
 content ownership (R12). Retained DMA-BUF snapshots keep the full imported
 source so a later crop-only `Keep` frame does not re-import or release the
-client buffer. Popup support has since been partially implemented and shares
-this composition path; its remaining gaps are S05.
+client buffer. Popups are not part
+of this tree: each is a window of its own ([Popups](#popups-xdg_popup)).
 
 This is the design for rendering a mapped Wayland toplevel and its
 `wl_subsurface` tree in Live. It covers the boundary between the Floor's
@@ -522,6 +522,38 @@ metadata without taking a second ownership lease.
 The existing single-picture message is the compatibility form of a frame
 with one root part. It remains valid for clients that do not use
 subsurfaces.
+
+### Popups (`xdg_popup`)
+
+A menu, tooltip or dropdown is a window of the Floor's (`Shell::Popup`,
+`server/state/popups.rs`), shown without a frame, as X11 menus, input-method
+popups and drag icons are: its frames, callbacks, buffers, budget and
+releases are a window's, and nothing of it is in its window's frames.
+
+- It names its parent (a window, a layer surface or a popup) once, when it is
+  made. The parent exists by then, so a parent always comes before its popups
+  in the list: no chain is cyclic or missing a link.
+- It is told to Live by `FromFloor::Popup`: the window it belongs to, however
+  many menus lead to it, and its place there, which is told again only when it
+  changes. Live draws it where it draws that window, in its workspace's stack
+  and above every window of it, whole; the pointer over it is the popup's own
+  (`ToFloor::PointerMotion` names the popup).
+- Its place is kept on the output, not in its window, as its client's
+  constraint adjustment allows; it is placed again when its window or the
+  output moves.
+- It closes, or shows nothing, with its parent, the deepest first, and its
+  client is told (`popup_done`).
+- While a menu has the grab, a place Live says in its window or a menu of it is
+  the topmost of them there (`place_in_menus`): Live names what was pressed
+  until the button is let go, and a menu opened by that press is to hear the
+  drag into it and the release.
+- A client has at most 256 popups, 32 deep: past that a new one is dismissed.
+- One that has no buffer yet may wait for a frame callback to draw (Firefox):
+  the next refresh of its window answers it.
+- Its picture is its window geometry, as a window's: a shadow the client draws
+  outside that is not shown.
+- Something drawn above a fullscreen app ends its direct scanout until it is
+  gone; a menu is no exception.
 
 ### Commit and synchronization rules
 

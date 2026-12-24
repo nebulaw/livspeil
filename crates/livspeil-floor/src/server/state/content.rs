@@ -15,7 +15,7 @@ impl ServerState {
         if !self.windows[index].mapped {
             return;
         }
-        if !self.windows[index].child_content.is_empty() || !self.windows[index].popups.is_empty() {
+        if !self.windows[index].child_content.is_empty() {
             // A tree frame kept a part Live does not hold: send every part
             // whose content the Floor can still lend again. A GPU commit
             // Live already gave back is the client's, so that part heals
@@ -182,7 +182,6 @@ impl ServerState {
             Some(BufferAssignment::NewBuffer(buffer))
                 if self.admitted_dmabuf(&buffer).is_some() =>
             {
-                self.set_popup_mapped(surface, true);
                 self.keep_child_gpu(index, part, surface, buffer, release);
             }
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
@@ -190,11 +189,9 @@ impl ServerState {
                 buffer.release();
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
-                self.set_popup_mapped(surface, true);
                 self.show_shared(index, PartOf::Child(part), surface, buffer, damage);
             }
             Some(BufferAssignment::Removed) => {
-                self.set_popup_mapped(surface, false);
                 let unsent = self.windows[index]
                     .child_content
                     .get_mut(&part)

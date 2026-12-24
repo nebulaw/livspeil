@@ -365,6 +365,28 @@ pub enum FromFloor {
         /// Its size.
         size: (u32, u32),
     },
+    /// A menu, tooltip or dropdown of a Wayland client (`xdg_popup`) to show
+    /// without a frame above every window, whole, also past the edge of the
+    /// window it belongs to; it is kept on the output as its client allows.
+    /// Told when its first picture is sent and whenever its place or size
+    /// changes; its pictures come as a window's do, and it goes with
+    /// [`FromFloor::Closed`]. The pointer over it goes to it
+    /// ([`ToFloor::PointerMotion`]); the Floor gives it the keyboard.
+    Popup {
+        /// The popup.
+        window: WindowId,
+        /// Its client.
+        client: ClientKey,
+        /// The window or layer surface it belongs to, however many menus
+        /// lead to it.
+        over: WindowId,
+        /// Its left edge in the visible rectangle of `over`.
+        x: i32,
+        /// Its top edge there.
+        y: i32,
+        /// Its size, logical pixels.
+        size: (u32, u32),
+    },
     /// A mapped `zwlr_layer_surface_v1`, placed by Floor's output
     /// arrangement and rendered by Live without a desktop frame. The
     /// surface's content uses the same generation and release ledger as a
