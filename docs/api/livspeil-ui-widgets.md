@@ -820,6 +820,15 @@ impl Picker {
     pub fn is_open(self, app: &App) -> bool;
 }
 
+/// What stands before a [`PickerItem`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickerIcon {
+    /// An icon of the embedded set, by name, in the text's color.
+    Glyph(SharedString),
+    /// A picture in its own colors, such as an app's logo.
+    Image(ImageData),
+}
+
 /// One thing a [`Picker`] offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerItem {
@@ -827,14 +836,16 @@ pub struct PickerItem {
     pub label: SharedString,
     /// What it is, shown under the label and searched too.
     pub detail: SharedString,
-    /// The icon before it (a Boxicons name), if it has one.
-    pub icon: Option<SharedString>,
+    /// What stands before it, if anything.
+    pub icon: Option<PickerIcon>,
 }
 impl PickerItem {
     /// An item called `label`, described by `detail`.
     pub fn new(label: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self;
     /// Show the icon `name` (a Boxicons name) before the label.
     pub fn icon(mut self, name: impl Into<SharedString>) -> Self;
+    /// Show the picture `data` before the label.
+    pub fn image(mut self, data: ImageData) -> Self;
 }
 
 /// The indices of the `items` that `query` finds, best first.

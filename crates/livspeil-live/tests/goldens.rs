@@ -5,16 +5,18 @@
 //! compared with `goldens/<name>.png` (plan sections J, J50, and K, K10).
 //! `UPDATE_GOLDEN=1` accepts new pictures; look at them.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use livspeil_desk::{Command, Launch, Layout, Rect, Request, Rules, Size, SurfaceId};
-use livspeil_live::apps::parse;
+use livspeil_live::app_icon::load;
+use livspeil_live::apps::{AppEntry, parse};
 use livspeil_live::launcher::Recents;
 use livspeil_live::{
     Blank, Client, ClientEvent, HostMode, Live, MOD, Mounted, Outbox, mount_for_mode,
 };
-use livspeil_ui_core::{App, Element, TestHost, div};
+use livspeil_ui_core::{App, Element, ImageData, TestHost, div};
 use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
 use livspeil_ui_render::{AtlasStore, Color, DisplayList, FrameOptions, encode, render_cpu_with};
@@ -303,50 +305,45 @@ fn launcher(recent: &[&str], hooked: bool) -> Fx {
     let entries = [
         (
             "alacritty",
-            "Name=Alacritty\nGenericName=Terminal\nExec=alacritty\nCategories=System;TerminalEmulator;\n",
+            "Name=Alacritty\nGenericName=Terminal\nExec=alacritty\n",
         ),
         (
             "firefox",
-            "Name=Firefox\nGenericName=Web Browser\nExec=firefox %u\nCategories=Network;WebBrowser;\n",
+            "Name=Firefox\nGenericName=Web Browser\nExec=firefox %u\n",
         ),
-        (
-            "foot",
-            "Name=Foot\nGenericName=Terminal\nExec=foot\nCategories=System;TerminalEmulator;\n",
-        ),
+        ("foot", "Name=Foot\nGenericName=Terminal\nExec=foot\n"),
         (
             "htop",
-            "Name=htop\nGenericName=Process Viewer\nExec=htop\nTerminal=true\nCategories=System;Monitor;\n",
+            "Name=htop\nGenericName=Process Viewer\nExec=htop\nTerminal=true\n",
         ),
         (
             "nautilus",
-            "Name=Files\nGenericName=File Manager\nExec=nautilus\nCategories=GNOME;Utility;Core;FileManager;\n",
+            "Name=Files\nGenericName=File Manager\nExec=nautilus\n",
         ),
         (
             "gimp",
-            "Name=GNU Image Manipulation Program\nGenericName=Image Editor\nExec=gimp\nCategories=Graphics;2DGraphics;\n",
+            "Name=GNU Image Manipulation Program\nGenericName=Image Editor\nExec=gimp\n",
         ),
         (
             "thunderbird",
-            "Name=Thunderbird\nGenericName=Mail Client\nExec=thunderbird\nCategories=Network;Email;\n",
+            "Name=Thunderbird\nGenericName=Mail Client\nExec=thunderbird\n",
         ),
         (
             "code",
-            "Name=Visual Studio Code\nGenericName=Text Editor\nExec=code\nCategories=TextEditor;Development;IDE;\n",
+            "Name=Visual Studio Code\nGenericName=Text Editor\nExec=code\n",
         ),
-        (
-            "mpv",
-            "Name=mpv Media Player\nExec=mpv\nCategories=AudioVideo;Audio;Video;Player;\n",
-        ),
+        ("mpv", "Name=mpv Media Player\nExec=mpv\n"),
         ("vkcube", "Name=Vulkan Cube\nExec=vkcube --wsi wayland\n"),
     ];
-    let apps = entries
+    let apps: Vec<_> = entries
         .iter()
         .map(|(id, body)| {
-            let text = format!("[Desktop Entry]\nType=Application\n{body}");
+            let text = format!("[Desktop Entry]\nType=Application\nIcon={id}\n{body}");
             parse(&format!("{id}.desktop"), &text).unwrap()
         })
         .collect();
     let launcher = f.m.launcher;
+    launcher.set_icons(&f.h.app, logos(&apps));
     launcher.set_apps(&f.h.app, apps);
     let recent = recent.iter().map(|s| (*s).to_owned()).collect();
     launcher.set_recents(&f.h.app, Recents::new(recent));
@@ -357,6 +354,39 @@ fn launcher(recent: &[&str], hooked: bool) -> Fx {
     f.h.run_until_idle(2000);
     assert!(launcher.is_open(&f.h.app));
     f
+}
+
+/// A logo for each of `apps`, installed as apps install theirs: a drawing,
+/// each in a color and shape of its own. Vulkan Cube and mpv have none.
+fn logos(apps: &[AppEntry]) -> HashMap<String, ImageData> {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("icons/hicolor/scalable/apps");
+    std::fs::create_dir_all(&folder).unwrap();
+    let drawn = [
+        ("alacritty", "#f0a030", "M32 4 60 60H46L32 30 18 60H4z"),
+        (
+            "firefox",
+            "#ff6a2b",
+            "M32 4a28 28 0 1 0 .1 0zM32 20a12 12 0 1 1-.1 0z",
+        ),
+        ("foot", "#5a8dee", "M8 8h48v48H8z"),
+        (
+            "htop",
+            "#4caf50",
+            "M6 40h12v18H6zM26 22h12v36H26zM46 6h12v52H46z",
+        ),
+        ("nautilus", "#4a90d9", "M4 12h22l6 8h28v34H4z"),
+        ("gimp", "#a08060", "M32 6 58 32 32 58 6 32z"),
+        ("thunderbird", "#2a6fdb", "M4 14h56v36H4z"),
+        ("code", "#23a9f2", "M44 4 60 12v40l-16 8L4 32z"),
+    ];
+    for (name, color, shape) in drawn {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill="{color}" d="{shape}"/></svg>"#
+        );
+        std::fs::write(folder.join(format!("{name}.svg")), svg).unwrap();
+    }
+    load(apps, &[data.path().to_owned()])
 }
 
 #[test]

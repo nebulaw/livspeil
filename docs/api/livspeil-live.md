@@ -82,6 +82,13 @@ pub fn load_rules(live: &mut Live, path: &std::path::Path);
 pub fn rules_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent);
 ```
 
+## `app_icon`
+
+```rust
+/// The icons of `apps` by app id, from the data folders `dirs` (those that hold `applications` and `icons`, first first).
+pub fn load(apps: &[AppEntry], dirs: &[PathBuf]) -> HashMap<String, ImageData>;
+```
+
 ## `apps`
 
 ```rust
@@ -99,8 +106,8 @@ pub struct AppEntry {
     pub generic_name: String,
     /// `Keywords`.
     pub keywords: Vec<String>,
-    /// `Categories`, of the freedesktop menu specification.
-    pub categories: Vec<String>,
+    /// `Icon`: the name of its icon in the icon folders, or a path.
+    pub icon: Option<String>,
     /// `Exec` as a program and its arguments, field codes removed.
     pub exec: Vec<String>,
     /// `Terminal`: it runs in a terminal.
@@ -323,6 +330,8 @@ pub struct Launcher { /* private fields */ }
 impl Launcher {
     /// Offer `apps` (see [`crate::apps::installed`]).
     pub fn set_apps(self, app: &App, apps: Vec<AppEntry>);
+    /// Show the apps with `icons`, by app id (see [`crate::app_icon::load`]).
+    pub fn set_icons(self, app: &App, icons: HashMap<String, ImageData>);
     /// Offer the apps `installed` finds now, and read them again whenever the launcher opens after an app was installed or removed.
     pub fn watch_installed(self, app: &App, mut installed: crate::apps::Installed);
     /// Put the apps launched last first, and remember launches there.

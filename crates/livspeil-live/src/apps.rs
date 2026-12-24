@@ -46,8 +46,8 @@ pub struct AppEntry {
     pub generic_name: String,
     /// `Keywords`.
     pub keywords: Vec<String>,
-    /// `Categories`, of the freedesktop menu specification.
-    pub categories: Vec<String>,
+    /// `Icon`: the name of its icon in the icon folders, or a path.
+    pub icon: Option<String>,
     /// `Exec` as a program and its arguments, field codes removed.
     pub exec: Vec<String>,
     /// `Terminal`: it runs in a terminal.
@@ -137,7 +137,10 @@ pub fn parse(id: &str, text: &str) -> Result<AppEntry, Skip> {
             .trim()
             .to_owned(),
         keywords: names("Keywords").unwrap_or_default(),
-        categories: names("Categories").unwrap_or_default(),
+        icon: get("Icon")
+            .map(unescape)
+            .map(|i| i.trim().to_owned())
+            .filter(|i| !i.is_empty()),
         exec,
         terminal: boolean("Terminal"),
         try_exec: get("TryExec")
@@ -412,6 +415,14 @@ impl Installed {
             path,
             stamp: Vec::new(),
         }
+    }
+
+    /// The data folders the apps are in, which hold their icons too.
+    pub(crate) fn data_dirs(&self) -> Vec<PathBuf> {
+        self.dirs
+            .iter()
+            .filter_map(|dir| dir.parent().map(Path::to_owned))
+            .collect()
     }
 
     /// Read the apps now, and remember the folders' times.

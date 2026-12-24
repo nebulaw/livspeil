@@ -452,9 +452,9 @@ are written when it starts, the same way as the Foundation's.
   layers spec, D79 to D85, D95): floating and tiling, frames, workspaces,
   the launcher, modes (A27); the menubar and the dock are F14. The
   launcher's look is redone (2026-12-24): the Picker floats as the
-  spotlight — search mark, large query, a glyph per app category, animated result list, a Frost
+  spotlight — search mark, large query, each app's own logo, animated result list, a Frost
   panel that follows the tier, neutral grey scale (D84), its twin `prototype-spotlight.html` — pending the owner's seat check.
-  Open: the apps' own icons in the launcher (F1.6), localised names, desktop actions,
+  Open: localised names, desktop actions,
   and apps installed while Live runs; workspace wrap, and the
   desk spec's L5 and L6; a snapshot for closing windows.
 - **L3 Dream Mode**: built DM1 to DM4 (node editor and inspector on the

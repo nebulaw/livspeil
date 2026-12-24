@@ -198,6 +198,10 @@ only the names listed in `livspeil-ui-icons`' registry are embedded, so to use
 another icon add its name there. `livspeil_ui_icons::IconId::all` lists the
 embedded names, and the `icons-*` screenshot scenes show them.
 
+Pictures in their own colors (an app's logo) are `livspeil_ui_core::image(data)`:
+`ImageData::new(width, height, rgba)` holds decoded, premultiplied pixels and
+can be made on any thread; `Element::size` and `rounded` shape it.
+
 A name outside the set is not an error: it draws an outlined, rounded box of
 the icon's size in the icon's color, so the mistake is visible. Icons are
 decorative and absent from the accessibility tree; whatever shows one needs
@@ -290,7 +294,10 @@ whole picker. `float_at_top(app, top)` floats it near the top of the
 window, as Live's launcher does: no title, the window's corner radii, a
 dimmed scrim, a Frost panel, and the panel fades and scales in. A search
 mark (`basic/bx-search`) stands before the query, in the column of the
-rows' icons (`PickerItem::icon(name)`, optional); the query is drawn at the
+rows' icons (optional: `PickerItem::icon(name)` for a glyph of the set,
+`PickerItem::image(data)` for a picture in its own colors). The panel has
+no padding: the rows and the separator reach its edges, cut by its corners.
+The query is drawn at the
 type scale's largest size and the list's height animates as the results
 change, so the panel grows and shrinks with what matches.
 

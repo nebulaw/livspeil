@@ -203,6 +203,16 @@ impl Dialog {
         self
     }
 
+    /// Space between the panel's edge and what it holds. A floating panel
+    /// has none: its content reaches the edges, cut by the corners.
+    fn padding(&self, theme: &Theme) -> f32 {
+        if self.floating.is_some() {
+            0.0
+        } else {
+            theme.tokens.spacing.step(4)
+        }
+    }
+
     /// [`Dialog::floating`] for a dialog already made.
     pub fn set_floating(&mut self, top: f32) {
         self.floating = Some(top);
@@ -289,7 +299,7 @@ impl Dialog {
     /// Panel height for the theme (measured text plus fixed parts).
     fn panel_height(&self, theme: &Theme, width: f32) -> f32 {
         let m = metrics(theme);
-        let pad = theme.tokens.spacing.step(4);
+        let pad = self.padding(theme);
         let inner = width - 2.0 * pad;
         let (tsize, _) = title_size(theme);
         let titled = self.floating.is_none();
@@ -443,7 +453,7 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
     let vp = app.viewport();
     let hidden = look != Look::Shown;
     let leaving = look == Look::Leaving;
-    let pad = theme.tokens.spacing.step(4);
+    let pad = d.padding(theme);
     let w = d.panel_width(vp.width);
     let h = d
         .panel_height(theme, w)
@@ -536,7 +546,7 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
         })
     } else if d.floating.is_some() {
         // Floating panels (the spotlight) take the window radius.
-        panel.rounded(theme.tokens.radii.window)
+        panel.rounded(theme.tokens.radii.window).clip()
     } else {
         panel.rounded(theme.tokens.radii.lg)
     };

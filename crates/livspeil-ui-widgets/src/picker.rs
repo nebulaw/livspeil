@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use livspeil_ui_core::{
-    Animated, App, Element, Key, Model, NamedKey, Phase, Render, SharedString, View, ViewContext,
-    div, icon, text,
+    Animated, App, Element, ImageData, Key, Model, NamedKey, Phase, Render, SharedString, View,
+    ViewContext, div, icon, image, text,
 };
 use livspeil_ui_layout::style::length;
 use livspeil_ui_layout::{Rect, Vec2};
@@ -29,15 +29,26 @@ const ROWS: usize = 9;
 const ROW: f32 = 40.0;
 /// Space between the query and the list.
 const GAP: f32 = 8.0;
-/// Space between the ends of the highlight bar and what a row holds; the
-/// query and the note keep to the same line.
-const INSET: f32 = 8.0;
+/// Space between the ends of the highlight bar and what a row holds, on
+/// every side; the query keeps to the same line.
+const INSET: f32 = 6.0;
+/// Side of the column of icons: a row's height less the inset.
+const ICON: f32 = ROW - 2.0 * INSET;
 /// Height of the hairline between the query and the results.
 const SEPARATOR: f32 = 1.0;
 /// How long the results block takes to resize to its rows.
 const HEIGHT_TIME: Duration = Duration::from_millis(180);
 /// The picker's motion scope: `[overrides.picker]` in motion.toml.
 const SCOPE: &str = "picker";
+
+/// What stands before a [`PickerItem`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickerIcon {
+    /// An icon of the embedded set, by name, in the text's color.
+    Glyph(SharedString),
+    /// A picture in its own colors, such as an app's logo.
+    Image(ImageData),
+}
 
 /// One thing a [`Picker`] offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,8 +57,8 @@ pub struct PickerItem {
     pub label: SharedString,
     /// What it is, shown under the label and searched too.
     pub detail: SharedString,
-    /// The icon before it (a Boxicons name), if it has one.
-    pub icon: Option<SharedString>,
+    /// What stands before it, if anything.
+    pub icon: Option<PickerIcon>,
 }
 
 impl PickerItem {
@@ -64,7 +75,14 @@ impl PickerItem {
     /// Show the icon `name` (a Boxicons name) before the label.
     #[must_use]
     pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
-        self.icon = Some(name.into());
+        self.icon = Some(PickerIcon::Glyph(name.into()));
+        self
+    }
+
+    /// Show the picture `data` before the label.
+    #[must_use]
+    pub fn image(mut self, data: ImageData) -> Self {
+        self.icon = Some(PickerIcon::Image(data));
         self
     }
 }
@@ -396,7 +414,7 @@ impl Parts {
         let note = if s.note.is_empty() {
             0.0
         } else {
-            GAP + note_height(metrics(app.theme()).font)
+            GAP + note_height(metrics(app.theme()).font) + GAP
         };
         field_height(self.query_font) + SEPARATOR + s.height.value() + note
     }
@@ -477,13 +495,23 @@ impl Parts {
 
 /// An icon of the column before the query and the labels: decorative, the
 /// words beside it say what it stands for.
-fn mark(name: impl Into<SharedString>, theme: &Theme) -> Element {
-    let side = theme.tokens.icons.0[2];
-    icon(name)
+fn mark(shown: PickerIcon, theme: &Theme) -> Element {
+    let glyph = theme.tokens.icons.0[2];
+    let shown = match shown {
+        PickerIcon::Glyph(name) => icon(name)
+            .size(glyph, glyph)
+            .text_color(theme.colors().text_secondary),
+        PickerIcon::Image(data) => image(data).size(ICON, ICON),
+    };
+    div()
         .key("mark")
-        .size(side, side)
-        .text_color(theme.colors().text_secondary)
+        .size(ICON, ICON)
+        .style(|s| s.flex_shrink = 0.0)
+        .flex_row()
+        .items_center()
+        .justify_center()
         .hit_test(false)
+        .child(shown.key("icon").hit_test(false))
 }
 
 impl Render for Body {
@@ -525,7 +553,7 @@ impl Render for Body {
                     .items_center()
                     .px(INSET)
                     .gap(theme.tokens.spacing.step(3))
-                    .child(mark("basic/bx-search", &theme))
+                    .child(mark(PickerIcon::Glyph("basic/bx-search".into()), &theme))
                     .child(Element::view(&picker.field).key("query")),
             )
             .child(
@@ -545,6 +573,7 @@ impl Render for Body {
             );
         if !note.is_empty() {
             let font = metrics(&theme).font - 1.0;
+            let gap = theme.tokens.spacing.step(3);
             body = body.child(
                 text(note)
                     .key("note")
@@ -554,7 +583,8 @@ impl Render for Body {
                     .text_color(theme.colors().text_secondary)
                     .style(move |s| {
                         s.margin.top = length(GAP);
-                        s.margin.left = length(INSET);
+                        // Under the labels.
+                        s.margin.left = length(INSET + ICON + gap);
                     })
                     .hit_test(false),
             );
@@ -627,7 +657,7 @@ impl Render for Rows {
                 .items_center()
                 .px(INSET)
                 .gap(theme.tokens.spacing.step(3))
-                .children(item.icon.clone().map(|name| mark(name, &theme)))
+                .children(item.icon.clone().map(|icon| mark(icon, &theme)))
                 .child(words)
                 .hover(|r| r.bg(colors.surface[1]))
                 .on_click(move |_, cx| picker.parts.choose(cx, at));

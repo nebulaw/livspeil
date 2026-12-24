@@ -18,13 +18,14 @@
 //! launches nothing (a real app would open on the desktop Live runs in).
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use livspeil_ui_core::{App, Model};
+use livspeil_ui_core::{App, ImageData, Model};
 use livspeil_ui_widgets::{Env, Picker, PickerItem};
 
-use crate::app_glyph::app_glyph;
+use crate::app_icon::AppIcons;
 use crate::apps::AppEntry;
 use crate::keys;
 use crate::live::{Live, Notice, Topic};
@@ -333,21 +334,29 @@ struct Catalog {
     apps: Vec<AppEntry>,
     /// Where the apps come from, read again when it changes.
     installed: Option<crate::apps::Installed>,
+    icons: AppIcons,
     recents: Recents,
     hook: Option<LaunchHook>,
     /// The apps last offered, as indices into `apps`, in order.
     shown: Vec<usize>,
 }
 
-/// The row of `app`: its glyph, its name, and its generic name (or its
+/// Shown for an app that installs no icon of its own, or none yet read.
+const NO_ICON: &str = "filled/bx-window";
+
+/// The row of `app`: its own icon, its name, and its generic name (or its
 /// program).
-fn item(app: &AppEntry) -> PickerItem {
+fn item(app: &AppEntry, icons: &AppIcons) -> PickerItem {
     let detail = if app.generic_name.is_empty() {
         app.exec.first().cloned().unwrap_or_default()
     } else {
         app.generic_name.clone()
     };
-    PickerItem::new(app.name.clone(), detail).icon(app_glyph(app))
+    let item = PickerItem::new(app.name.clone(), detail);
+    match icons.get(&app.id) {
+        Some(icon) => item.image(icon.clone()),
+        None => item.icon(NO_ICON),
+    }
 }
 
 /// The launcher's state, held in a model so [`Launcher`] stays a handle.
@@ -375,8 +384,12 @@ impl Launcher {
             let catalog = catalog.clone();
             move |query: &str| {
                 let c = &mut *catalog.borrow_mut();
+                c.icons.poll();
                 c.shown = rank(&c.apps, query, c.recents.ids());
-                c.shown.iter().map(|&i| item(&c.apps[i])).collect()
+                c.shown
+                    .iter()
+                    .map(|&i| item(&c.apps[i], &c.icons))
+                    .collect()
             }
         };
         let on_pick = {
@@ -388,7 +401,7 @@ impl Launcher {
                     let c = catalog.borrow();
                     c.shown
                         .iter()
-                        .find(|&&i| item(&c.apps[i]) == *picked)
+                        .find(|&&i| item(&c.apps[i], &c.icons) == *picked)
                         .map(|&i| c.apps[i].clone())
                 };
                 if let Some(entry) = found {
@@ -411,11 +424,17 @@ impl Launcher {
         c.shown.clear();
     }
 
+    /// Show the apps with `icons`, by app id (see [`crate::app_icon::load`]).
+    pub fn set_icons(self, app: &App, icons: HashMap<String, ImageData>) {
+        self.state.read(app).catalog.borrow_mut().icons.set(icons);
+    }
+
     /// Offer the apps `installed` finds now, and read them again whenever
     /// the launcher opens after an app was installed or removed.
     pub fn watch_installed(self, app: &App, mut installed: crate::apps::Installed) {
         let apps = installed.scan();
         let mut c = self.state.read(app).catalog.borrow_mut();
+        c.icons.reload(apps.clone(), installed.data_dirs());
         c.apps = apps;
         c.shown.clear();
         c.installed = Some(installed);
@@ -441,12 +460,11 @@ impl Launcher {
     /// Open it with an empty query and the keyboard in it.
     pub fn open(self, app: &mut App) {
         {
-            let mut c = self.state.read(app).catalog.borrow_mut();
-            if let Some(apps) = c
-                .installed
-                .as_mut()
-                .and_then(crate::apps::Installed::changed)
+            let c = &mut *self.state.read(app).catalog.borrow_mut();
+            if let Some(installed) = &mut c.installed
+                && let Some(apps) = installed.changed()
             {
+                c.icons.reload(apps.clone(), installed.data_dirs());
                 c.apps = apps;
                 c.shown.clear();
             }
@@ -524,7 +542,7 @@ mod tests {
             name: name.to_owned(),
             generic_name: generic.to_owned(),
             keywords: keywords.iter().map(|k| (*k).to_owned()).collect(),
-            categories: Vec::new(),
+            icon: None,
             exec: vec![name.to_lowercase()],
             terminal: false,
             try_exec: None,
