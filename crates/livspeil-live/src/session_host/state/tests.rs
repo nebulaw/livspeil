@@ -10,9 +10,11 @@ mod unshown;
 use super::*;
 use livspeil_floor::session::{Frame, FromSession};
 use livspeil_ui_compositor::{NodeId, PresentDecision, PresenterInput};
+use livspeil_ui_core::App;
 
 use crate::Live;
-use crate::nested::server::{PresentedWindow, WindowId};
+use crate::nested::server::{PresentationDiscardReason, PresentedWindow, WindowId};
+use crate::session::SessionScreen;
 use crate::session_host::presentations::draft;
 
 fn window(id: u64, generation: u64) -> PresentedWindow {
@@ -21,6 +23,14 @@ fn window(id: u64, generation: u64) -> PresentedWindow {
         generation,
         zero_copy: false,
     }
+}
+
+/// What the output's thread and the input's will own can go to them (stage 3).
+#[test]
+fn the_output_and_the_input_can_move_to_threads_of_their_own() {
+    fn assert_send<T: Send>() {}
+    assert_send::<OutputState>();
+    assert_send::<SeatInput>();
 }
 
 fn state_alone() -> (State, impl Sized) {
@@ -36,7 +46,7 @@ fn state_alone() -> (State, impl Sized) {
 }
 
 fn decide_compose(state: &mut State, at: Duration) -> PresentDecision {
-    state.presenter.decide(PresenterInput {
+    state.output.presenter.decide(PresenterInput {
         now: at,
         screen_ready: true,
         needs_frame: true,
@@ -51,11 +61,11 @@ fn decide_compose(state: &mut State, at: Duration) -> PresentDecision {
 fn a_kept_turn_rests_only_when_nothing_is_in_flight() {
     let (mut state, _floor) = state_alone();
     in_flight_on(&mut state, Frame::Buffer(0), 1);
-    state.presenter.kept(Duration::from_millis(2));
-    assert!(state.presenter.in_flight());
+    state.output.presenter.kept(Duration::from_millis(2));
+    assert!(state.output.presenter.in_flight());
     // Idle: the refresh rests.
-    state.presenter.reset();
-    state.presenter.kept(Duration::from_millis(3));
+    state.output.presenter.reset();
+    state.output.presenter.kept(Duration::from_millis(3));
     let waiting = decide_compose(&mut state, Duration::from_millis(4));
     assert!(waiting.route().is_none(), "{waiting:?}");
 }
@@ -73,8 +83,10 @@ fn shown(frame: Frame) -> ScreenEvent {
 fn in_flight_on(state: &mut State, frame: Frame, at: u64) {
     let at = Duration::from_millis(at);
     assert!(decide_compose(state, at).route().is_some());
-    state.frame_submitted(draft(&[window(1, 1)]), frame, at);
-    assert!(state.presenter.in_flight());
+    state
+        .output
+        .frame_submitted(draft(&[window(1, 1)]), frame, at);
+    assert!(state.output.presenter.in_flight());
 }
 
 #[test]
@@ -86,7 +98,7 @@ fn a_late_answer_about_an_earlier_frame_does_not_acknowledge_the_next() {
     let (mut state, _floor) = state_alone();
     let at = Duration::from_millis(5);
     in_flight_on(&mut state, Frame::Client(5), 1);
-    state.presenter.reset();
+    state.output.presenter.reset();
     in_flight_on(&mut state, Frame::Buffer(0), 2);
 
     for late in [
@@ -97,13 +109,13 @@ fn a_late_answer_about_an_earlier_frame_does_not_acknowledge_the_next() {
             unshown: false,
         },
     ] {
-        state.apply_screen_event(late, at);
-        assert!(state.presenter.in_flight(), "{late:?} acked B early");
+        state.output.apply_screen_event(late, at);
+        assert!(state.output.presenter.in_flight(), "{late:?} acked B early");
     }
-    state.apply_screen_event(shown(Frame::Buffer(0)), at);
-    assert!(!state.presenter.in_flight());
+    state.output.apply_screen_event(shown(Frame::Buffer(0)), at);
+    assert!(!state.output.presenter.in_flight());
     // A duplicate of the answer that did match changes nothing either.
-    state.apply_screen_event(shown(Frame::Buffer(0)), at);
+    state.output.apply_screen_event(shown(Frame::Buffer(0)), at);
 }
 
 #[test]
@@ -117,8 +129,10 @@ fn a_refusal_or_release_ends_the_flight() {
     ] {
         let (mut state, _floor) = state_alone();
         in_flight_on(&mut state, Frame::Client(9), 1);
-        state.apply_screen_event(event, Duration::from_millis(2));
-        assert!(!state.presenter.in_flight(), "{event:?}");
+        state
+            .output
+            .apply_screen_event(event, Duration::from_millis(2));
+        assert!(!state.output.presenter.in_flight(), "{event:?}");
     }
 }
 
@@ -155,7 +169,7 @@ fn messages_without_a_current_screen_do_not_acknowledge_the_output() {
                 (live, None),
             )
             .unwrap();
-        assert!(state.presenter.in_flight());
+        assert!(state.output.presenter.in_flight());
     }
 }
 
@@ -172,12 +186,12 @@ fn resume_rearms_only_a_real_hardware_cursor() {
     // must not send CursorAt messages, while hardware cursors must send
     // one fresh position after the kernel plane was reset.
     assert_eq!(
-        State::cursor_state_after_resume(true),
+        SeatInput::cursor_after_resume(true),
         Some(None),
         "hardware cursor must be sent again after resume"
     );
     assert_eq!(
-        State::cursor_state_after_resume(false),
+        SeatInput::cursor_after_resume(false),
         None,
         "software cursor must remain host-rendered"
     );

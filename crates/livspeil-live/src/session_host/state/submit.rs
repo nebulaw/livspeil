@@ -10,8 +10,10 @@ use livspeil_floor::session::Frame;
 
 use super::super::end::GpuFailure;
 use super::super::presentations::draft;
-use super::State;
+use super::OutputState;
 use crate::nested::server::{PresentationDiscardReason, PresentedWindow};
+use crate::session::SessionScreen;
+use crate::session_gpu::SessionGpu;
 
 /// A frame about to be put on the output.
 pub(in crate::session_host) struct Outgoing<'a> {
@@ -22,7 +24,16 @@ pub(in crate::session_host) struct Outgoing<'a> {
     pub(in crate::session_host) or_composed: bool,
 }
 
-impl State {
+/// What a frame is put on the output with: the screen's buffers, and nothing of
+/// what is kept about frames.
+pub(in crate::session_host) struct Buffers<'a> {
+    pub(in crate::session_host) gpu: Option<&'a SessionGpu>,
+    pub(in crate::session_host) screen: Option<&'a mut SessionScreen>,
+    /// The frame each buffer last got ([`OutputState::drawn_at`]).
+    pub(in crate::session_host) drawn_at: &'a mut [Option<u64>],
+}
+
+impl OutputState {
     /// Give the output the frame `put_on_output` produces. That answers the
     /// frame it put on the screen, `None` when the screen did not take it, or
     /// the GPU's failure, which goes on to end the session (D107). `clock` tells
@@ -31,10 +42,14 @@ impl State {
         &mut self,
         outgoing: Outgoing<'_>,
         clock: impl FnOnce() -> Duration,
-        put_on_output: impl FnOnce(&mut Self) -> Result<Option<Frame>, GpuFailure>,
+        put_on_output: impl FnOnce(Buffers<'_>) -> Result<Option<Frame>, GpuFailure>,
     ) -> Result<bool, GpuFailure> {
         let draft = draft(outgoing.visible);
-        let put = put_on_output(self);
+        let put = put_on_output(Buffers {
+            gpu: self.gpu.as_ref(),
+            screen: self.screen.as_mut(),
+            drawn_at: &mut self.drawn_at,
+        });
         if let Ok(Some(frame)) = put {
             self.frame_submitted(draft, frame, clock());
             return Ok(true);

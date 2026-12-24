@@ -32,12 +32,12 @@ impl Inspect for Timing<'_> {
         } else {
             1.0 / interval.as_secs_f64()
         };
-        out.row("frames drawn", st.frames)
+        out.row("frames drawn", st.output.frames)
             .row("refresh", format!("{} ({hz:.1} Hz)", ms(interval)))
-            .row("direct scanout", st.direct)
-            .row("variable refresh", st.vrr)
+            .row("direct scanout", st.output.direct)
+            .row("variable refresh", st.output.vrr)
             .row("frame in flight", self.presenter.in_flight());
-        let v = &st.vblank;
+        let v = &st.diagnostics.vblank;
         out.section("vblanks", "", None, |out| {
             out.row("shown", v.shown)
                 .row("missed", v.missed)
@@ -53,7 +53,7 @@ impl Inspect for Timing<'_> {
                 .row("never reached it", f.abandoned)
                 .row("answer overdue", f.overdue);
         });
-        let latency = &st.input_latency;
+        let latency = &st.diagnostics.input_latency;
         out.section(
             "input to present",
             latency.total,
@@ -100,11 +100,13 @@ mod tests {
             crate::seat::SeatOptions::default(),
             1,
         );
-        st.frames = 42;
-        st.vblank.shown = 40;
-        st.vblank.missed = 2;
-        st.input_latency.record(Duration::from_millis(8));
-        st.input_latency.total = 1;
+        st.output.frames = 42;
+        st.diagnostics.vblank.shown = 40;
+        st.diagnostics.vblank.missed = 2;
+        st.diagnostics
+            .input_latency
+            .record(Duration::from_millis(8));
+        st.diagnostics.input_latency.total = 1;
         let shown = Inspection::of(&Timing {
             st: &st,
             presenter: &OutputController::standard(),

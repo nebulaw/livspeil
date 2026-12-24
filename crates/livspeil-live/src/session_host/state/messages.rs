@@ -6,17 +6,13 @@
 
 use std::time::Duration;
 
-use livspeil_floor::session::{Frame, FromSession, PointerInput, ToSession};
-use livspeil_ui_compositor::Terminal;
+use livspeil_floor::session::{FromSession, PointerInput, ToSession};
 use livspeil_ui_core::{App, EntityId, Model};
 
 use super::super::end::SessionEnd;
-use super::super::presentations::{target, windows};
 use super::super::settings;
-use super::super::stats::MAX_PENDING_INPUTS;
-use super::State;
+use super::{SeatInput, State};
 use crate::Live;
-use crate::nested::server::{PresentationDiscardReason, ToFloor};
 use crate::pointer;
 use crate::session::{SessionScreen, targets};
 use crate::session_gpu::SessionGpu;
@@ -48,8 +44,8 @@ fn shown_time(message: &FromSession) -> Option<Duration> {
 
 impl State {
     /// Take in one of the session's messages at host time `now`. What the
-    /// screen says about a frame goes to the books and the output controller
-    /// first ([`Self::apply_screen_event`]), then the message's own effect.
+    /// screen says about a frame goes to the output first
+    /// ([`super::OutputState::apply_screen_event`]), then the message's own effect.
     pub(in crate::session_host) fn handle(
         &mut self,
         message: FromSession,
@@ -62,10 +58,10 @@ impl State {
             screen, sequence, ..
         } = &message
         {
-            self.vblank.record(*screen, *sequence);
+            self.diagnostics.vblank.record(*screen, *sequence);
         }
-        if let Some(event) = self.screen_event(&message)
-            && self.apply_screen_event(event, now)
+        if let Some(event) = self.output.screen_event(&message)
+            && self.output.apply_screen_event(event, now)
         {
             app.request_frame();
         }
@@ -92,122 +88,6 @@ impl State {
         Ok(())
     }
 
-    /// What `message` says about a frame of the current screen, if anything.
-    /// The screen filters it: a message of another screen, a buffer it does
-    /// not hold, or a `Shown` it did not expect is no event.
-    fn screen_event(&mut self, message: &FromSession) -> Option<ScreenEvent> {
-        let screen = self.screen.as_mut()?;
-        let unshown = screen.gives_back_unshown(message);
-        let shown = screen.message(message);
-        let refresh_mhz = screen.refresh_mhz();
-        let current = Some(screen.serial());
-        match message {
-            FromSession::Shown { .. } => shown.map(|shown| ScreenEvent::Shown {
-                frame: shown.frame,
-                time: shown.time,
-                sequence: shown.sequence,
-                refresh_mhz,
-            }),
-            FromSession::Free { screen, frame } if screen_event_is_current(current, *screen) => {
-                Some(ScreenEvent::Released {
-                    frame: *frame,
-                    unshown,
-                })
-            }
-            FromSession::Refused { screen, id } if screen_event_is_current(current, *screen) => {
-                Some(ScreenEvent::Refused { id: *id })
-            }
-            _ => None,
-        }
-    }
-
-    /// The one path from a screen's answer about a frame to the output
-    /// controller, and from what that ended to the Floor. True when the frame
-    /// never reached the screen and nothing newer is on its way: it must be
-    /// drawn again.
-    pub(super) fn apply_screen_event(&mut self, event: ScreenEvent, now: Duration) -> bool {
-        match event {
-            ScreenEvent::Shown {
-                frame,
-                time,
-                sequence,
-                refresh_mhz,
-            } => {
-                self.shown(frame, time, sequence, refresh_mhz);
-                self.compose_next = false;
-                false
-            }
-            ScreenEvent::Released { frame, unshown } => {
-                // Nothing may be awaited any more (the frame was overdue); the
-                // buffer then still says that it was never shown.
-                let unshown = self.not_shown(frame, Terminal::Released) || unshown;
-                let lost = unshown && !self.presenter.in_flight();
-                if lost {
-                    self.frame_lost(frame, now);
-                }
-                lost
-            }
-            ScreenEvent::Refused { id } => {
-                self.not_shown(Frame::Client(id), Terminal::Refused);
-                self.compose_next = true;
-                self.forget_drawn();
-                !self.presenter.in_flight()
-            }
-        }
-    }
-
-    /// `frame` left the output without being shown and nothing newer is on
-    /// its way: the next one is drawn whole, so that it cannot be taken for a
-    /// picture the screen has already, after one refresh, so that an output
-    /// that frees every frame costs one draw a refresh.
-    fn frame_lost(&mut self, frame: Frame, now: Duration) {
-        match frame {
-            Frame::Buffer(buffer) => {
-                if let Some(drawn) = self.drawn_at.get_mut(buffer) {
-                    *drawn = None;
-                }
-            }
-            Frame::Client(_) => {
-                self.forget_drawn();
-                self.compose_next = true;
-            }
-        }
-        self.presenter.kept(now);
-    }
-
-    /// `frame` left the output without being shown (`how`): true when it was the
-    /// frame awaited. A late answer about an earlier frame changes nothing of
-    /// the newer one.
-    fn not_shown(&mut self, frame: Frame, how: Terminal) -> bool {
-        let Some(answered) = self.presenter.answered(target(frame), how) else {
-            return false;
-        };
-        self.identities
-            .note(self.session_id, frame, &answered.content, "not shown");
-        self.discard_presentations(&answered.content, PresentationDiscardReason::OutputEnded);
-        answered.awaited
-    }
-
-    /// `frame` was shown: tell the Floor which windows were presented. Nothing
-    /// is reported for a frame nobody asks about any more.
-    fn shown(&mut self, frame: Frame, time: Option<Duration>, sequence: u32, refresh_mhz: u32) {
-        let answered = self.presenter.answered(target(frame), Terminal::Shown);
-        let content = answered
-            .map(|answered| answered.content)
-            .unwrap_or_default();
-        self.identities
-            .note(self.session_id, frame, &content, "shown");
-        let windows = windows(&content);
-        if !windows.is_empty() {
-            self.floor.send(ToFloor::Presented {
-                windows,
-                time,
-                sequence: u64::from(sequence),
-                refresh_mhz,
-            });
-        }
-    }
-
     /// The session offered its render node: the host draws with it, once,
     /// and tells the session what it can import.
     fn gpu_offered(
@@ -215,7 +95,7 @@ impl State {
         render_node: u64,
         sender: &livspeil_floor::session::SessionSender,
     ) -> Result<(), SessionEnd> {
-        if self.gpu.is_some() {
+        if self.output.gpu.is_some() {
             return Ok(());
         }
         let selected = SessionGpu::for_render_node(render_node).map_err(SessionEnd::NoGpu)?;
@@ -223,7 +103,7 @@ impl State {
             SessionEnd::NoGpu("the selected GPU cannot import session DMA-BUF targets".into())
         })?;
         sender.send(message);
-        self.gpu = Some(selected);
+        self.output.gpu = Some(selected);
         Ok(())
     }
 
@@ -231,7 +111,10 @@ impl State {
     /// rule for taking a screen in, shared by the buffers it lets go of and
     /// its connection.
     pub(in crate::session_host) fn accepts_screen(&self, serial: u64) -> bool {
-        newer_screen(self.screen.as_ref().map(SessionScreen::serial), serial)
+        newer_screen(
+            self.output.screen.as_ref().map(SessionScreen::serial),
+            serial,
+        )
     }
 
     /// A screen (newer than the one shown) was connected: its buffers are
@@ -249,12 +132,13 @@ impl State {
             tracing::debug!(
                 session_id,
                 screen = screen_info.serial,
-                current = self.screen.as_ref().map(SessionScreen::serial),
+                current = self.output.screen.as_ref().map(SessionScreen::serial),
                 "ignoring stale session screen"
             );
             return Ok(());
         }
         let selected = self
+            .output
             .gpu
             .as_ref()
             .ok_or_else(|| SessionEnd::Screen("Floor sent a screen before its GPU".into()))?;
@@ -296,19 +180,19 @@ impl State {
     /// awaited, no buffer of the new one holds a frame, and the pace is the
     /// new one's.
     pub(super) fn take_screen(&mut self, screen: SessionScreen) {
-        self.restart_output();
-        self.drawn_at = vec![None; screen.buffer_count()];
+        self.output.restart();
+        self.output.drawn_at = vec![None; screen.buffer_count()];
         // Input timestamps belong to the output that was active when they
         // were received: a hotplug or modeset must not attribute them to the
         // first vblank of a new screen.
-        self.pending_inputs.clear();
+        self.input.waiting.clear();
         if screen.refresh_mhz() > 0 {
             let micros = 1_000_000_000 / u64::from(screen.refresh_mhz());
             let interval = Duration::from_micros(micros);
             self.scheduler.set_interval(interval);
-            self.presenter.set_refresh_interval(interval);
+            self.output.presenter.set_refresh_interval(interval);
         }
-        self.screen = Some(screen);
+        self.output.screen = Some(screen);
     }
 
     /// The screen's cursor plane went or came back. The pointer changes place
@@ -325,7 +209,7 @@ impl State {
             monitor.cursor_plane = plane;
         }
         self.arm_cursor_plane(plane, sender, app, view);
-        self.forget_drawn();
+        self.output.forget_drawn();
         app.request_frame();
     }
 
@@ -353,7 +237,7 @@ impl State {
                 hotspot,
             });
         }
-        self.cursor = hardware.then_some(None);
+        self.input.cursor = hardware.then_some(None);
         live.update(app, |l, _| l.set_hardware_pointer(hardware));
         if let Some(view) = pointer_view {
             app.notify(view);
@@ -365,15 +249,12 @@ impl State {
     /// app under the pointer.
     fn input(&mut self, message: &FromSession, app: &mut App, now: Duration) {
         if let Some(at) = input_time(message) {
-            if self.pending_inputs.len() == MAX_PENDING_INPUTS {
-                self.pending_inputs.pop_front();
-            }
-            self.pending_inputs.push_back(at);
+            self.input.heard_at(at);
         }
         // A game may have taken or let go of the pointer since.
-        self.input.set_grab(app.pointer_grab());
-        let relative = self.input.relative(message);
-        let events = self.input.event(message, now);
+        self.input.devices.set_grab(app.pointer_grab());
+        let relative = self.input.devices.relative(message);
+        let events = self.input.devices.event(message, now);
         self.mouse.dispatch(&self.floor, relative, || {
             for event in events {
                 app.dispatch(event);
@@ -388,15 +269,15 @@ impl State {
     fn paused(&mut self, app: &mut App, now: Duration, live: &Model<Live>) {
         // Refresh the adapter from App first: a grab request can be made
         // by a frame without a following input event.
-        self.input.set_grab(app.pointer_grab());
+        self.input.devices.set_grab(app.pointer_grab());
         live.update(app, |l, _| l.pointer_left());
-        for event in self.input.focus_lost(now) {
+        for event in self.input.devices.focus_lost(now) {
             app.dispatch(event);
         }
-        self.restart_output();
+        self.output.restart();
         tracing::info!(session_id = self.session_id, "session host paused");
-        self.pending_inputs.clear();
-        self.cursor = None;
+        self.input.waiting.clear();
+        self.input.cursor = None;
     }
 
     /// The other messages of the session's screen: the seat back from another
@@ -408,45 +289,25 @@ impl State {
         now: Duration,
         live: &Model<Live>,
     ) {
-        self.input.event(message, now);
+        self.input.devices.event(message, now);
         if matches!(message, FromSession::Resumed { .. }) {
             tracing::info!(session_id = self.session_id, "session host resumed");
-            self.restart_output();
+            self.output.restart();
             // Floor reset the kernel cursor plane while the seat was
             // inactive. Re-arm the host-side state so the pointer is
             // sent again before the first resumed frame.
-            self.cursor = Self::cursor_state_after_resume(live.read(app).hardware_pointer());
+            self.input.cursor = SeatInput::cursor_after_resume(live.read(app).hardware_pointer());
             // Back from another console: draw every buffer whole.
-            self.history.clear();
-            self.forget_drawn();
+            self.output.history.clear();
+            self.output.forget_drawn();
             app.request_frame();
         }
         if let Some(presented_at) = shown_time(message) {
-            self.input_latency
-                .record_until(&mut self.pending_inputs, presented_at);
+            self.diagnostics
+                .input_latency
+                .record_until(&mut self.input.waiting, presented_at);
         }
     }
-}
-
-/// What a session message says about a frame of the current screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ScreenEvent {
-    /// The screen showed `frame`.
-    Shown {
-        frame: Frame,
-        time: Option<Duration>,
-        sequence: u32,
-        refresh_mhz: u32,
-    },
-    /// The screen let go of `frame`: it no longer scans it out, or, when
-    /// `unshown`, never did.
-    Released { frame: Frame, unshown: bool },
-    /// The screen refused the client buffer `id` given to it.
-    Refused { id: u64 },
-}
-
-fn screen_event_is_current(current_screen: Option<u64>, event_screen: u64) -> bool {
-    current_screen == Some(event_screen)
 }
 
 #[cfg(test)]

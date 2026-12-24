@@ -54,7 +54,7 @@ fn submit(
     direct: bool,
     put: Result<Option<Frame>, GpuFailure>,
 ) -> Result<bool, GpuFailure> {
-    state.submit_frame(
+    state.output.submit_frame(
         Outgoing {
             visible: stack,
             or_composed: direct,
@@ -70,8 +70,8 @@ fn render_failure() -> GpuFailure {
 
 /// Nothing awaits the screen, and every frame has its answer.
 fn assert_nothing_in_flight(state: &State) {
-    assert!(!state.presenter.in_flight());
-    assert_eq!(state.presenter.unanswered(), 0);
+    assert!(!state.output.presenter.in_flight());
+    assert_eq!(state.output.presenter.unanswered(), 0);
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn a_render_failure_is_returned_and_leaves_nothing_in_flight() {
 fn a_transfer_the_screen_did_not_take_composes_in_the_same_turn() {
     let (mut state, floor) = state_and_floor();
     let stack = [window(3, 8)];
-    let direct = state.presenter.decide(PresenterInput {
+    let direct = state.output.presenter.decide(PresenterInput {
         now: ms(1),
         screen_ready: true,
         needs_frame: true,
@@ -124,11 +124,13 @@ fn a_transfer_the_screen_did_not_take_composes_in_the_same_turn() {
     // The same turn composes the same content, under the same decision.
     let put = Ok(Some(Frame::Buffer(0)));
     assert_eq!(submit(&mut state, &stack, 1, false, put), Ok(true));
-    assert!(state.presenter.in_flight());
-    assert_eq!(state.presenter.unanswered(), 1);
+    assert!(state.output.presenter.in_flight());
+    assert_eq!(state.output.presenter.unanswered(), 1);
 
     // One frame of it: presented, and never said to be lost (A64, finding c).
-    state.apply_screen_event(shown(Frame::Buffer(0)), ms(2));
+    state
+        .output
+        .apply_screen_event(shown(Frame::Buffer(0)), ms(2));
     assert_eq!(told(&floor), (vec![8], vec![]));
 }
 
@@ -146,10 +148,14 @@ fn a_late_shown_after_the_watchdog_reports_its_windows_and_keeps_the_new_flight(
     submit(&mut state, &[window(1, 5)], 2_000, false, put).unwrap();
 
     // The first frame was shown after all.
-    state.apply_screen_event(shown(Frame::Buffer(0)), ms(2_001));
+    state
+        .output
+        .apply_screen_event(shown(Frame::Buffer(0)), ms(2_001));
     assert_eq!(told(&floor), (vec![4], vec![]));
-    assert!(state.presenter.in_flight());
-    state.apply_screen_event(shown(Frame::Buffer(1)), ms(2_010));
+    assert!(state.output.presenter.in_flight());
+    state
+        .output
+        .apply_screen_event(shown(Frame::Buffer(1)), ms(2_010));
     assert_eq!(told(&floor), (vec![5], vec![]));
     assert_nothing_in_flight(&state);
 }
@@ -166,14 +172,16 @@ fn n229_one_reset_ends_every_flight_and_the_floor_hears_of_each_content_once() {
         let put = Ok(Some(Frame::Buffer(buffer)));
         submit(&mut state, &[both, own], at, false, put).unwrap();
     }
-    assert_eq!(state.presenter.unanswered(), 2);
-    state.restart_output();
+    assert_eq!(state.output.presenter.unanswered(), 2);
+    state.output.restart();
     assert_nothing_in_flight(&state);
     let reset = PresentationDiscardReason::Reset;
     let told_once = vec![(4, reset), (5, reset), (7, reset)];
     assert_eq!(told(&floor), (vec![], told_once));
     for buffer in [0, 1] {
-        state.apply_screen_event(shown(Frame::Buffer(buffer)), ms(2_001));
+        state
+            .output
+            .apply_screen_event(shown(Frame::Buffer(buffer)), ms(2_001));
     }
     assert_eq!(told(&floor), (vec![], vec![]));
 }

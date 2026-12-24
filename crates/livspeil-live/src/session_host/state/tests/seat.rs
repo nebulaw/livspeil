@@ -71,7 +71,8 @@ impl Seat {
             unaccelerated: (dx, 0.0),
             time,
         }));
-        self.state.move_cursor(&self.app, &self.sender);
+        let (grab, scale) = (self.app.pointer_grab(), self.state.scale);
+        self.state.input.move_cursor(grab, scale, &self.sender);
     }
 
     /// Whether the desktop draws no pointer, as the cursor plane has it.
@@ -99,8 +100,8 @@ impl Seat {
         let at = self.tick();
         let decision = decide_compose(&mut self.state, at);
         assert!(decision.route().is_some(), "{decision:?}");
-        let pointer = pointer_in(self.state.cursor);
-        let screen = self.state.screen.as_mut().expect("a screen");
+        let pointer = pointer_in(self.state.input.cursor);
+        let screen = self.state.output.screen.as_mut().expect("a screen");
         let frame = match client {
             Some(id) => {
                 let plane = livspeil_floor::session::DmabufPlane {
@@ -115,13 +116,14 @@ impl Seat {
             }
             None => {
                 let buffer = screen.submit_a_frame(pointer).expect("a free buffer");
-                if let Some(drawn) = self.state.drawn_at.get_mut(buffer) {
-                    *drawn = Some(self.state.frames);
+                if let Some(drawn) = self.state.output.drawn_at.get_mut(buffer) {
+                    *drawn = Some(self.state.output.frames);
                 }
                 Frame::Buffer(buffer)
             }
         };
         self.state
+            .output
             .frame_submitted(draft(&[window(1, 1)]), frame, at);
         assert!(self.in_flight());
         frame
@@ -156,6 +158,6 @@ impl Seat {
     }
 
     pub(super) fn in_flight(&self) -> bool {
-        self.state.presenter.in_flight()
+        self.state.output.presenter.in_flight()
     }
 }

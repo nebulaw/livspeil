@@ -31,7 +31,10 @@ fn a_frame_released_unshown_is_drawn_again_after_one_refresh() {
     seat.host_reads();
     assert!(!seat.in_flight());
     assert!(seat.app.needs_frame(), "nothing else would draw it");
-    assert_eq!(seat.state.drawn_at[buffer], None, "its age is forgotten");
+    assert_eq!(
+        seat.state.output.drawn_at[buffer], None,
+        "its age is forgotten"
+    );
 
     let now = seat.tick();
     let resting = decide_compose(&mut seat.state, now);
@@ -142,10 +145,12 @@ fn an_apps_buffer_that_did_not_reach_the_screen_is_composed_until_a_frame_shows(
         for message in answers {
             seat.host_takes(message);
         }
-        assert!(seat.state.compose_next, "{fault:?}");
+        assert!(seat.state.output.compose_next, "{fault:?}");
         assert!(seat.app.needs_frame(), "{fault:?}");
         let now = seat.tick();
-        seat.state.apply_screen_event(shown(Frame::Buffer(0)), now);
-        assert!(!seat.state.compose_next, "{fault:?}");
+        seat.state
+            .output
+            .apply_screen_event(shown(Frame::Buffer(0)), now);
+        assert!(!seat.state.output.compose_next, "{fault:?}");
     }
 }

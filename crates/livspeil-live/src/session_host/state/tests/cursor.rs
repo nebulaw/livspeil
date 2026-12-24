@@ -43,7 +43,7 @@ fn the_pointer_moves_to_the_frame_and_back_and_is_seen_once_at_every_refresh() {
         assert!(seen.plane != seen.frame, "step {step}: {seen:?}");
         assert_eq!(
             seat.pointer_left_to_the_plane(),
-            pointer_in(seat.state.cursor) == PointerIn::Plane
+            pointer_in(seat.state.input.cursor) == PointerIn::Plane
         );
         drawn += usize::from(seen.frame);
     }
@@ -67,13 +67,17 @@ fn a_locked_pointer_stays_hidden_when_the_plane_comes_back() {
     seat.pointer_moves(1.0);
     turn(&mut seat);
     turn(&mut seat);
-    assert_eq!(pointer_in(seat.state.cursor), PointerIn::Frame, "aside");
+    assert_eq!(
+        pointer_in(seat.state.input.cursor),
+        PointerIn::Frame,
+        "aside"
+    );
     seat.app.grab_pointer(livspeil_ui_core::PointerGrab::Locked);
     for _ in 0..200 {
         seat.pointer_moves(1.0);
         turn(&mut seat);
     }
-    assert_eq!(seat.state.cursor, Some(None), "back, and hidden");
+    assert_eq!(seat.state.input.cursor, Some(None), "back, and hidden");
     assert!(!seat.floor.pointer().plane, "{:?}", seat.floor.pointer());
 }
 
@@ -88,7 +92,7 @@ fn a_new_scale_does_not_take_back_a_plane_that_is_aside() {
     seat.host_takes(FromSession::CursorDisabled);
     let monitor = seat.state.monitor.expect("a monitor");
     assert_eq!(monitor.cursor_plane, None);
-    assert_eq!(pointer_in(seat.state.cursor), PointerIn::Frame);
+    assert_eq!(pointer_in(seat.state.input.cursor), PointerIn::Frame);
     seat.host_takes(FromSession::CursorRestored { size: (64, 64) });
-    assert_eq!(pointer_in(seat.state.cursor), PointerIn::Plane);
+    assert_eq!(pointer_in(seat.state.input.cursor), PointerIn::Plane);
 }

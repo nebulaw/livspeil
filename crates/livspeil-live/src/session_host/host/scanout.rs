@@ -49,7 +49,7 @@ impl<R: SceneRenderer> Host<R> {
         viewport: Size,
         now: Duration,
     ) -> Result<ScanOut, GpuFailure> {
-        let Some(screen_size) = self.st.screen.as_ref().map(SessionScreen::size) else {
+        let Some(screen_size) = self.st.output.screen.as_ref().map(SessionScreen::size) else {
             return Ok(ScanOut::Presented);
         };
         let candidate = self.scanout_candidate(scene, viewport, screen_size);
@@ -58,7 +58,7 @@ impl<R: SceneRenderer> Host<R> {
         if matches!(decision, PresentDecision::Scanout { .. }) && direct.is_none() {
             tracing::debug!(
                 session_id = self.st.session_id,
-                frame_id = self.st.frames,
+                frame_id = self.st.output.frames,
                 "scanout candidate unavailable at transfer; composing"
             );
         }
@@ -116,7 +116,7 @@ impl<R: SceneRenderer> Host<R> {
         let no_scanout = self.st.switches.is_on(crate::mode::Switch::NoScanout);
         let allowed = surface.is_some_and(|surface| {
             !no_scanout
-                && !self.st.compose_next
+                && !self.st.output.compose_next
                 && self.st.seat.scanout.allows(self.pictures.content(surface))
                 && self.pictures.scanout_eligible(surface, screen_size)
         });
@@ -147,16 +147,16 @@ impl<R: SceneRenderer> Host<R> {
         }
     }
 
-    /// Record whether the screen shows an app's buffer as it is (`st.direct`)
+    /// Record whether the screen shows an app's buffer as it is (`st.output.direct`)
     /// and log when that changes.
     fn note_direct(&mut self, direct: bool) {
-        if direct == self.st.direct {
+        if direct == self.st.output.direct {
             return;
         }
-        self.st.direct = direct;
+        self.st.output.direct = direct;
         tracing::info!(
             session_id = self.st.session_id,
-            frame_id = self.st.frames,
+            frame_id = self.st.output.frames,
             direct,
             "direct scanout state changed"
         );
@@ -173,16 +173,15 @@ impl<R: SceneRenderer> Host<R> {
     ) -> Result<bool, GpuFailure> {
         let visible = self.pictures.visible(scene, Some(window));
         let start = self.start;
-        self.st.submit_frame(
+        self.st.output.submit_frame(
             Outgoing {
                 visible: &visible,
                 or_composed: true,
             },
             || start.elapsed(),
-            |st| {
-                let accepted = st
+            |buffers| {
+                let accepted = buffers
                     .screen
-                    .as_mut()
                     .is_some_and(|screen| screen.scanout(id, plane, size));
                 Ok(accepted.then_some(Frame::Client(id)))
             },

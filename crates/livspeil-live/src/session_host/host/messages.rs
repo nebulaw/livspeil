@@ -25,7 +25,7 @@ impl<R: SceneRenderer> Host<R> {
         let paused = matches!(&message, FromSession::Paused);
         let resumed = matches!(&message, FromSession::Resumed { .. });
         let accepted_screen = matches!(&message, FromSession::Screen(_));
-        let prior_screen = self.st.screen.as_ref().map(SessionScreen::serial);
+        let prior_screen = self.st.output.screen.as_ref().map(SessionScreen::serial);
         // Apps' buffers the screen showed as they are.
         match &message {
             FromSession::Free {
@@ -50,7 +50,7 @@ impl<R: SceneRenderer> Host<R> {
             }
             _ => {}
         }
-        let attach = matches!(message, FromSession::Gpu { .. }) && self.st.gpu.is_none();
+        let attach = matches!(message, FromSession::Gpu { .. }) && self.st.output.gpu.is_none();
         self.st.handle(
             message,
             &self.sender,
@@ -58,8 +58,8 @@ impl<R: SceneRenderer> Host<R> {
             self.start.elapsed(),
             (self.live, self.pointer_view),
         )?;
-        let new_screen =
-            accepted_screen && self.st.screen.as_ref().map(SessionScreen::serial) != prior_screen;
+        let new_screen = accepted_screen
+            && self.st.output.screen.as_ref().map(SessionScreen::serial) != prior_screen;
         if paused || resumed || new_screen {
             self.ask_vrr(false);
         }
@@ -81,7 +81,7 @@ impl<R: SceneRenderer> Host<R> {
             self.session_environment = Some(SessionEnvironment::start(&self.socket));
             crate::releases::record_session_start();
         }
-        if attach && let Some(gpu) = &self.st.gpu {
+        if attach && let Some(gpu) = &self.st.output.gpu {
             // Apps draw on this GPU: the Floor offers what it imports, then
             // the programs asked for start.
             if self.gpu_poller.is_none() {

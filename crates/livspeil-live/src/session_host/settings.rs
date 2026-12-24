@@ -139,6 +139,7 @@ impl<R: SceneRenderer> Host<R> {
         }
         if old.vrr != seat.vrr {
             self.st
+                .output
                 .presenter
                 .set_refresh_mode(super::state::refresh_mode(seat.vrr));
             self.app.request_frame();
@@ -177,10 +178,10 @@ impl State {
         #[allow(clippy::cast_precision_loss)]
         let size = Size::new(monitor.size.0 as f32 / scale, monitor.size.1 as f32 / scale);
         app.set_viewport(size);
-        self.input.set_viewport(size);
+        self.input.devices.set_viewport(size);
         self.damage.reset();
-        self.history.clear();
-        self.forget_drawn();
+        self.output.history.clear();
+        self.output.forget_drawn();
         self.arm_cursor_plane(monitor.cursor_plane, sender, app, (live, pointer_view));
         app.request_frame();
     }

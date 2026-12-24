@@ -22,6 +22,7 @@ impl<R: SceneRenderer> Host<R> {
     pub(in crate::session_host) fn draw(&mut self) -> Result<(), GpuFailure> {
         let buffer_free = self
             .st
+            .output
             .screen
             .as_ref()
             .is_some_and(|screen| screen.free_buffer().is_some());
@@ -30,25 +31,25 @@ impl<R: SceneRenderer> Host<R> {
             self.start.elapsed(),
             needs,
             buffer_free,
-            self.st.presenter.covering(),
+            self.st.output.presenter.covering(),
             false,
         );
-        if self.st.gpu.is_none() || decision.route().is_none() {
+        if self.st.output.gpu.is_none() || decision.route().is_none() {
             return Ok(());
         }
         let drawn = self.draw_now();
-        self.st.presenter.kept(self.start.elapsed());
+        self.st.output.presenter.kept(self.start.elapsed());
         drawn
     }
 
     /// Draw the due frame: see [`Self::draw`].
     fn draw_now(&mut self) -> Result<(), GpuFailure> {
-        if self.st.timing.wanted() {
+        if self.st.diagnostics.timing.wanted() {
             let answer = livspeil_inspect::Inspection::of(&timing::Timing {
                 st: &self.st,
-                presenter: &self.st.presenter,
+                presenter: &self.st.output.presenter,
             });
-            self.st.timing.answer(answer);
+            self.st.diagnostics.timing.answer(answer);
         }
         let began = Instant::now();
         let dt = self.st.scheduler.begin(self.start.elapsed());
@@ -66,13 +67,14 @@ impl<R: SceneRenderer> Host<R> {
             .damage
             .damage(&frame.scene, viewport, |s| pictures.changed(s));
         let show = self.st.switches.is_on(crate::mode::Switch::ShowDamage);
-        let (changed, tint) = overlay::damage_with_tint(changed, &self.st.tint, show, viewport);
+        let (changed, tint) =
+            overlay::damage_with_tint(changed, &self.st.diagnostics.tint, show, viewport);
         let damaged = crate::mode::damaged_share(&changed, viewport);
-        self.st.tint = tint;
-        self.st.history.push(changed);
-        let now = self.st.frames;
-        self.st.frames += 1;
-        if let Some(screen) = self.st.screen.as_mut() {
+        self.st.diagnostics.tint = tint;
+        self.st.output.history.push(changed);
+        let now = self.st.output.frames;
+        self.st.output.frames += 1;
+        if let Some(screen) = self.st.output.screen.as_mut() {
             for id in self.pictures.take_gone_scanouts() {
                 screen.forget(id);
             }
@@ -91,7 +93,7 @@ impl<R: SceneRenderer> Host<R> {
         frame
             .scene
             .commands
-            .extend(overlay::tint_commands(&self.st.tint));
+            .extend(overlay::tint_commands(&self.st.diagnostics.tint));
         let drawn = self.draw_damage(&frame.scene, viewport, now, decision);
         frame.scene.commands.truncate(own);
         let drawn = drawn?;
@@ -123,12 +125,17 @@ impl<R: SceneRenderer> Host<R> {
     /// The Debug mode's timeline: this frame, begun at `began` `dt` seconds
     /// after the last, while the mode records.
     fn mark(&mut self, began: Instant, composing: Instant, dt: f32, drawn: Drawn, damaged: f32) {
-        let timeline = &self.st.timeline;
+        let timeline = &self.st.diagnostics.timeline;
         if !timeline.recording() {
             return;
         }
-        let missed = self.st.vblank.missed.saturating_sub(self.st.missed_marked);
-        self.st.missed_marked = self.st.vblank.missed;
+        let missed = self
+            .st
+            .diagnostics
+            .vblank
+            .missed
+            .saturating_sub(self.st.diagnostics.missed_marked);
+        self.st.diagnostics.missed_marked = self.st.diagnostics.vblank.missed;
         timeline.set_budget(self.st.scheduler.interval());
         timeline.push(FrameMark {
             interval: Duration::from_secs_f32(dt.max(0.0)),

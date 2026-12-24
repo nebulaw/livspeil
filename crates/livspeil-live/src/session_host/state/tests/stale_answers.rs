@@ -17,7 +17,7 @@ fn a_pause_and_a_resume_each_end_the_flight() {
         let case = format!("{message:?}");
         seat.host_takes(message);
         assert!(!seat.in_flight(), "{case}");
-        assert_eq!(seat.state.presenter.unanswered(), 0, "{case}");
+        assert_eq!(seat.state.output.presenter.unanswered(), 0, "{case}");
     }
 }
 

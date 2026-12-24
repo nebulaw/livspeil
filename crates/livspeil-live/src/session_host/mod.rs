@@ -223,10 +223,10 @@ pub fn run<R: SceneRenderer>(
         seat,
         session_id,
     );
-    modes.add("Timing", std::rc::Rc::new(st.timing.clone()));
+    modes.add("Timing", std::rc::Rc::new(st.diagnostics.timing.clone()));
     st.switches = modes.switches();
-    st.timeline = modes.timeline();
-    st.timeline.claim();
+    st.diagnostics.timeline = modes.timeline();
+    st.diagnostics.timeline.claim();
     st.switches.offer(crate::mode::Switch::NoScanout);
     st.switches.offer(crate::mode::Switch::ShowDamage);
     let settings = settings::Watch::new(settings, &app);

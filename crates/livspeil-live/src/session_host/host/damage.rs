@@ -4,14 +4,14 @@
 //! Composing the damaged part of a frame into a free screen buffer and
 //! submitting it.
 
-use livspeil_floor::session::{DamageRect, Frame};
+use livspeil_floor::session::{DamageRect, Frame, PointerIn};
 use livspeil_ui_compositor::PresentDecision;
 use livspeil_ui_core::{App, Damage, Scene};
 use livspeil_ui_host_winit::{SceneRenderer, SurfaceSource};
 use livspeil_ui_layout::Size;
 
 use super::super::end::GpuFailure;
-use super::super::state::{Outgoing, State, pointer_in};
+use super::super::state::{Buffers, Outgoing, pointer_in};
 use super::Host;
 use crate::nested::Pictures;
 use crate::session::SessionScreen;
@@ -32,21 +32,23 @@ impl<R: SceneRenderer> Host<R> {
         }
         let Some(buffer) = self
             .st
+            .output
             .screen
             .as_ref()
-            .filter(|_| self.st.gpu.is_some())
+            .filter(|_| self.st.output.gpu.is_some())
             .and_then(SessionScreen::free_buffer)
         else {
             return Ok(false);
         };
         let age = self
             .st
+            .output
             .drawn_at
             .get(buffer)
             .copied()
             .flatten()
             .map(|at| usize::try_from(now - at).unwrap_or(usize::MAX));
-        let damage = self.st.history.since(age, viewport);
+        let damage = self.st.output.history.since(age, viewport);
         if damage.is_empty() {
             // Nothing visible changed: the screen keeps what it shows.
             return Ok(false);
@@ -57,14 +59,16 @@ impl<R: SceneRenderer> Host<R> {
             pictures: &mut self.pictures,
             app: &mut self.app,
             renderer: &mut self.renderer,
+            scale: self.st.scale,
+            pointer: pointer_in(self.st.input.cursor),
         };
-        let submitted = self.st.submit_frame(
+        let submitted = self.st.output.submit_frame(
             Outgoing {
                 visible: &visible,
                 or_composed: false,
             },
             || start.elapsed(),
-            |st| painter.render_damage(st, scene, &damage, now),
+            |buffers| painter.render_damage(buffers, scene, &damage, now),
         )?;
         // "Present" and buffer releases go out from completion callbacks.
         // The dedicated poller waits for them without blocking input.
@@ -80,6 +84,9 @@ struct Painter<'a, R> {
     pictures: &'a mut Pictures,
     app: &'a mut App,
     renderer: &'a mut R,
+    scale: f32,
+    /// Who shows the pointer with this frame.
+    pointer: PointerIn,
 }
 
 impl<R: SceneRenderer> Painter<'_, R> {
@@ -88,25 +95,26 @@ impl<R: SceneRenderer> Painter<'_, R> {
     /// buffer is free.
     fn render_damage(
         &mut self,
-        st: &mut State,
+        buffers: Buffers<'_>,
         scene: &Scene,
         damage: &Damage,
         now: u64,
     ) -> Result<Option<Frame>, GpuFailure> {
-        let (Some(gpu), Some(screen)) = (st.gpu.as_ref(), st.screen.as_mut()) else {
+        let (Some(gpu), Some(screen)) = (buffers.gpu, buffers.screen) else {
             return Ok(None);
         };
-        let output_damage = physical_damage(damage, st.scale, screen.size());
-        let pointer = pointer_in(st.cursor);
+        let output_damage = physical_damage(damage, self.scale, screen.size());
+        let (scale, pointer) = (self.scale, self.pointer);
         let Painter {
             pictures,
             app,
             renderer,
+            ..
         } = self;
         pictures.begin_frame();
         let drawn_result = screen.render_damaged(
             &gpu.context.queue,
-            st.scale,
+            scale,
             output_damage,
             pointer,
             |target| {
@@ -122,7 +130,7 @@ impl<R: SceneRenderer> Painter<'_, R> {
             Ok(None) => return Ok(None),
             Err(error) => return Err(GpuFailure::Frame(error)),
         };
-        if let Some(slot) = st.drawn_at.get_mut(buffer) {
+        if let Some(slot) = buffers.drawn_at.get_mut(buffer) {
             *slot = Some(now);
         }
         Ok(Some(Frame::Buffer(buffer)))

@@ -17,6 +17,7 @@ impl<R: SceneRenderer> Host<R> {
     pub(in crate::session_host) fn reconcile_presenter(&mut self) {
         let buffer_free = self
             .st
+            .output
             .screen
             .as_ref()
             .is_some_and(|screen| screen.free_buffer().is_some());
@@ -24,7 +25,7 @@ impl<R: SceneRenderer> Host<R> {
             self.start.elapsed(),
             self.st.scheduler.should_draw(&self.app),
             buffer_free,
-            self.st.presenter.covering(),
+            self.st.output.presenter.covering(),
             false,
         );
     }
@@ -39,9 +40,9 @@ impl<R: SceneRenderer> Host<R> {
         covering: Option<Covering>,
         scanout_allowed: bool,
     ) -> PresentDecision {
-        let decision = self.st.presenter.decide(PresenterInput {
+        let decision = self.st.output.presenter.decide(PresenterInput {
             now,
-            screen_ready: self.st.screen.is_some(),
+            screen_ready: self.st.output.screen.is_some(),
             needs_frame,
             buffer_available,
             covering,
@@ -54,8 +55,8 @@ impl<R: SceneRenderer> Host<R> {
 
     /// Ask the Floor for variable refresh `on`, when that changes.
     pub(super) fn ask_vrr(&mut self, on: bool) {
-        if on != self.st.vrr {
-            self.st.vrr = on;
+        if on != self.st.output.vrr {
+            self.st.output.vrr = on;
             self.sender.send(ToSession::Vrr(on));
         }
     }

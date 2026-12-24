@@ -80,12 +80,13 @@ impl<R: SceneRenderer> Host<R> {
     pub(in crate::session_host) fn wait(&mut self) -> Duration {
         let buffer_free = self
             .st
+            .output
             .screen
             .as_ref()
             .is_some_and(|s| s.free_buffer().is_some());
         let needs = self.st.scheduler.should_draw(&self.app);
         let now = self.start.elapsed();
-        let covering = self.st.presenter.covering();
+        let covering = self.st.output.presenter.covering();
         let decision = self.presenter_decision(now, needs, buffer_free, covering, false);
         if decision.route().is_some() {
             return Duration::ZERO;
@@ -93,6 +94,7 @@ impl<R: SceneRenderer> Host<R> {
         let repeat = self
             .st
             .input
+            .devices
             .next_repeat()
             .map_or(IDLE, |at| at.saturating_sub(now).min(IDLE));
         let retry = match decision {
@@ -119,10 +121,12 @@ impl<R: SceneRenderer> Host<R> {
     /// Key repeats, the pointer, the apps' messages and the pictures'
     /// upkeep; whether the desktop asked to quit.
     pub(in crate::session_host) fn pump(&mut self) -> Result<Pumped, SessionEnd> {
-        for event in self.st.input.repeats(self.start.elapsed()) {
+        for event in self.st.input.devices.repeats(self.start.elapsed()) {
             self.app.dispatch(event);
         }
-        self.st.move_cursor(&self.app, &self.sender);
+        self.st
+            .input
+            .move_cursor(self.app.pointer_grab(), self.st.scale, &self.sender);
         self.nested.pump(&mut self.app);
         if let Some(session_environment) = &mut self.session_environment {
             session_environment.set_xwayland_display(self.nested.xdisplay().get());
