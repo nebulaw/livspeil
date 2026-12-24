@@ -231,4 +231,54 @@ mod tests {
         assert!(restart.get(), "the program is told to start the release");
         assert!(mounted.live.read(&app).quit_requested(), "the session ends");
     }
+
+    /// A39: a save that cannot apply is told, however the file was before.
+    #[test]
+    fn a_refused_save_is_told_while_the_session_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("theme.toml");
+        let good = "[components.picker.search]\nicon_size = 28\n";
+        std::fs::write(&file, good).unwrap();
+        let mut app = App::new();
+        let env = Env::new(&mut app, FontSystem::test());
+        let live = Live::new(Rect::new(0.0, 0.0, 800.0, 600.0));
+        let mounted = crate::mount_for_mode(&mut app, &env, live, 0.0, crate::HostMode::Session);
+        let mut host = livspeil_ui_core::TestHost::new(app, Size::new(800.0, 600.0));
+        let settings = Settings {
+            files: ConfigFiles {
+                ui: Some(dir.path().to_owned()),
+                ..ConfigFiles::default()
+            },
+            ..Settings::default()
+        };
+        let mut watch = Watch::new(settings, &host.app);
+        let keymap = host.app.keymap().clone();
+        let mut look = |host: &mut livspeil_ui_core::TestHost, force| {
+            for event in watch.poll(&mut host.app, force) {
+                settings_changed(&mut host.app, mounted.live, &event);
+                let _ = apply_config_event(&mut host.app, &keymap, event);
+            }
+            host.run_until_idle(300);
+        };
+        let size = |host: &livspeil_ui_core::TestHost| {
+            host.app.theme().tokens.components.picker.search.icon_size
+        };
+        look(&mut host, true);
+        assert!((size(&host) - 28.0).abs() < 0.1);
+        std::fs::write(&file, format!("{good}icon_size = 30\n")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        look(&mut host, false);
+        assert!((size(&host) - 28.0).abs() < 0.1, "the last good one stays");
+        assert_eq!(mounted.toasts.read(&host.app).active().len(), 1, "told");
+        let said = host.app.dump_scene(host.scene().expect("a frame"));
+        assert!(said.contains("Settings not applied"), "{said}");
+        let why = "theme.toml:3:1: `icon_size` is set twice";
+        assert!(said.contains(why), "{said}");
+        // Put right, it applies at once and the notice goes.
+        std::fs::write(&file, good.replace("28", "30")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        look(&mut host, false);
+        assert!((size(&host) - 30.0).abs() < 0.1);
+        assert!(mounted.toasts.read(&host.app).active().is_empty());
+    }
 }

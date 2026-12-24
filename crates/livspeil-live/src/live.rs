@@ -148,10 +148,11 @@ impl Topic {
         }
     }
 
-    /// Neutral, but for an app that did not start.
+    /// Neutral, but a warning when something the person did had no effect:
+    /// an app that did not start, a file that was refused.
     pub(crate) fn tone(self) -> ToastTone {
         match self {
-            Topic::Launcher => ToastTone::Warning,
+            Topic::Launcher | Topic::Rules | Topic::Settings(_) => ToastTone::Warning,
             _ => ToastTone::Info,
         }
     }
@@ -994,7 +995,7 @@ mod tests {
     use super::*;
 
     /// A87: every notice has an icon that is in the set, by its topic or its
-    /// tone; only an app that did not start is a warning.
+    /// tone; an app that did not start and a refused file are warnings.
     #[test]
     fn a_topic_says_what_it_is_about_with_an_icon_of_the_set() {
         let topics = [
@@ -1014,7 +1015,8 @@ mod tests {
                 );
             }
             let warns = topic.tone() == ToastTone::Warning;
-            assert_eq!(warns, topic == Topic::Launcher);
+            let refused = matches!(topic, Topic::Launcher | Topic::Rules | Topic::Settings(_));
+            assert_eq!(warns, refused);
         }
     }
 }

@@ -186,7 +186,11 @@ fn the_configuration_page_names_every_key_the_parsers_accept() {
 /// The page's row for a component setting is the code's own words.
 #[test]
 fn the_page_gives_every_component_setting_as_the_code_has_it() {
-    let page = include_str!("../../../docs/configuration.md");
+    // Its columns may be aligned with spaces.
+    let page: Vec<String> = include_str!("../../../docs/configuration.md")
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
     let missing: Vec<String> = livspeil_ui_theme::Components::settings()
         .iter()
         .map(|s| {
@@ -196,7 +200,7 @@ fn the_page_gives_every_component_setting_as_the_code_has_it() {
                 s.table, s.name, s.min, s.max, s.about
             )
         })
-        .filter(|row| !page.contains(row))
+        .filter(|row| !page.iter().any(|line| line == row))
         .collect();
     assert!(
         missing.is_empty(),

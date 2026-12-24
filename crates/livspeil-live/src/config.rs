@@ -93,15 +93,22 @@ pub fn settings_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent) {
                 tracing::warn!(file = KEYMAP_FILE, error = %error, "keymap could not be applied");
                 Some(settings_notice(KEYMAP_FILE, &error.to_string()))
             }
-            _ => Some(Notice::Clear(Topic::Settings(KEYMAP_FILE))),
+            _ => Some(applied(KEYMAP_FILE)),
         },
-        ConfigEvent::Motion(_) => Some(Notice::Clear(Topic::Settings("motion.toml"))),
-        ConfigEvent::Theme(_) => Some(Notice::Clear(Topic::Settings("theme.toml"))),
+        ConfigEvent::Motion(_) => Some(applied("motion.toml")),
+        ConfigEvent::Theme(_) => Some(applied("theme.toml")),
         ConfigEvent::Raw { .. } => None,
     };
     if let Some(notice) = notice {
         notify(app, live, notice);
     }
+}
+
+/// `file` reads: said in the log, so that a save that changed nothing can
+/// be told from one that was not seen, and its mistake is cleared.
+fn applied(file: &'static str) -> Notice {
+    tracing::info!(file, "settings read");
+    Notice::Clear(Topic::Settings(file))
 }
 
 /// Show `notice` on the desktop.
@@ -113,12 +120,17 @@ pub(crate) fn notify(app: &mut App, live: Model<Live>, notice: Notice) {
 }
 
 /// The notice for `file` that could not be applied: the last good
-/// settings stay.
+/// settings stay. Names the file once, whether `error` does or not.
 pub(crate) fn settings_notice(file: &'static str, error: &str) -> Notice {
+    let text = if error.starts_with(file) {
+        error.to_owned()
+    } else {
+        format!("{file}: {error}")
+    };
     Notice::Show {
         topic: Topic::Settings(file),
         title: Some("Settings not applied"),
-        text: format!("{file}: {error}"),
+        text,
         sticky: true,
     }
 }
@@ -169,5 +181,9 @@ mod tests {
         assert_eq!(topic, Topic::Settings(SEAT_FILE));
         assert!(text.starts_with("seat.toml: vrr"));
         assert!(sticky);
+        let Notice::Show { text, .. } = settings_notice("theme.toml", "theme.toml:3:1: no") else {
+            panic!("a notice to show");
+        };
+        assert_eq!(text, "theme.toml:3:1: no", "the file named once");
     }
 }

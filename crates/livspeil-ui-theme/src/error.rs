@@ -37,10 +37,19 @@ impl ConfigError {
         }
     }
 
-    /// Wrap a TOML syntax or schema error.
+    /// Wrap a TOML syntax or schema error. A key set twice is named: the
+    /// parser says only that there is one.
     #[must_use]
     pub fn from_toml(file: &str, source: &str, err: &toml::de::Error) -> Self {
-        Self::at(file, source, err.span(), err.message().trim().to_owned())
+        let message = err.message().trim();
+        let key = err.span().and_then(|s| source.get(s)).map(str::trim);
+        let message = match key {
+            Some(key) if message == "duplicate key" && !key.is_empty() => {
+                format!("`{key}` is set twice; remove one of them")
+            }
+            _ => message.to_owned(),
+        };
+        Self::at(file, source, err.span(), message)
     }
 }
 
@@ -81,5 +90,15 @@ mod tests {
         assert_eq!(line_col(src, 0), (1, 1));
         assert_eq!(line_col(src, 6), (2, 1));
         assert_eq!(line_col(src, 11), (2, 6));
+    }
+
+    #[test]
+    fn a_key_set_twice_is_named() {
+        let src = "[a]\nsize = 28\ngap = 1\nsize = 30\n";
+        let err = toml::from_str::<toml::Table>(src).unwrap_err();
+        assert_eq!(
+            ConfigError::from_toml("theme.toml", src, &err).to_string(),
+            "theme.toml:4:1: `size` is set twice; remove one of them"
+        );
     }
 }

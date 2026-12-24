@@ -638,3 +638,38 @@ fn t90_a_monitor_with_another_mode_gets_a_screen_of_its_own() {
     let end = between(&vblanks, 8 * SECOND, RUN_FOR);
     assert!(end.iter().all(|v| v.screen == 2), "the new screen stays");
 }
+
+/// Settings saved while the session is at rest: one that cannot apply
+/// is told on the screen, with nothing else to draw.
+#[test]
+#[ignore = "a probe: needs a GPU"]
+fn t98_a_refused_save_shows_on_the_screen_at_rest() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let theme = dir.path().join("theme.toml");
+    let good = "[components.picker.search]\nicon_size = 28\n";
+    std::fs::write(&theme, good).expect("theme.toml");
+    let mut settings = seat_file(dir.path(), "");
+    settings.files.ui = Some(dir.path().to_owned());
+    let saves = std::thread::spawn(move || {
+        std::thread::sleep(4 * SECOND);
+        std::fs::write(&theme, format!("{good}icon_size = 30\n")).expect("save");
+    });
+    let ran = session_on(Display::default(), NO_APP, a_pointer(), settings);
+    saves.join().expect("the saves");
+    let Some((ended, vblanks)) = ran else { return };
+    went_on(&ended);
+    let drawn = |from, to| {
+        between(&vblanks, from, to)
+            .iter()
+            .filter(|v| matches!(v.flipped, Some(Frame::Buffer(_))))
+            .count()
+    };
+    // Around the save, whose time is the host's and not the screen's.
+    let (before, after) = (
+        drawn(3 * SECOND, 4 * SECOND - SECOND / 4),
+        drawn(4 * SECOND, 6 * SECOND),
+    );
+    eprintln!("{before} frames at rest, {after} after the save");
+    assert_eq!(before, 0, "the desktop is at rest");
+    assert!(after > 5, "the notice comes in: {after}");
+}
