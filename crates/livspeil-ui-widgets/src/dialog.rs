@@ -28,8 +28,6 @@ pub const SHEET_WIDTH: f32 = 420.0;
 const SLIDE: f32 = 8.0;
 /// Margin kept between a dialog and the window edges.
 const MARGIN: f32 = 16.0;
-/// A floating dialog grows from this scale as it fades in.
-const FLOAT_SCALE: f32 = 0.94;
 /// How long a floating dialog takes to appear, and to go (owner, 2026-12-24).
 const FLOAT_OPEN: Duration = Duration::from_millis(124);
 const FLOAT_CLOSE: Duration = Duration::from_millis(111);
@@ -39,6 +37,7 @@ pub(crate) const CURVE: Easing = Easing::CubicBezier(0.25, 0.1, 0.25, 1.0);
 
 type PressFn = Rc<dyn Fn(&mut App)>;
 type ContentFn = Rc<dyn Fn(&App) -> Element>;
+type HeightFn = Rc<dyn Fn(&App) -> f32>;
 
 /// A button of a [`Dialog`].
 #[derive(Clone)]
@@ -144,15 +143,12 @@ pub struct Dialog {
     env: Env,
     title: SharedString,
     message: Option<SharedString>,
-    content: Option<(f32, ContentFn)>,
+    content: Option<(HeightFn, ContentFn)>,
     buttons: Vec<DialogButton>,
     sheet: bool,
     width: Option<f32>,
     dismiss_on_scrim: bool,
-    /// Distance from the window's top edge, for a floating dialog.
-    floating: Option<f32>,
-    /// Corner radius of a floating dialog; the window's unless set.
-    floating_radius: Option<f32>,
+    floating: bool,
     open: bool,
     restore: Option<ElementId>,
 }
@@ -180,8 +176,7 @@ impl Dialog {
             sheet: false,
             width: None,
             dismiss_on_scrim: false,
-            floating: None,
-            floating_radius: None,
+            floating: false,
             open: false,
             restore: None,
         }
@@ -194,22 +189,24 @@ impl Dialog {
         self
     }
 
-    /// Float `top` px below the window's top edge, as a search panel does
-    /// (a launcher): the title is not drawn (it still names the dialog for
+    /// Float near the window's top edge, as a search panel does (a
+    /// launcher): the title is not drawn (it still names the dialog for
     /// assistive technology), the scrim takes presses, and the panel
-    /// fades in growing from 94% in 124 ms and goes the same way in 111 ms,
-    /// easing out, never overshooting. Under Reduce Motion only
-    /// the fades stay. Kept inside the window.
+    /// fades in growing in 124 ms and goes the same way in 111 ms, easing
+    /// out, never overshooting. Under Reduce Motion only the fades stay.
+    /// Where it stands and how large it is are the theme's
+    /// ([`SpotlightStyle`](livspeil_ui_theme::SpotlightStyle)); it is kept
+    /// inside the window.
     #[must_use]
-    pub fn floating(mut self, top: f32) -> Self {
-        self.set_floating(top);
+    pub fn floating(mut self) -> Self {
+        self.set_floating();
         self
     }
 
     /// Space between the panel's edge and what it holds. A floating panel
     /// has none: its content reaches the edges, cut by the corners.
     fn padding(&self, theme: &Theme) -> f32 {
-        if self.floating.is_some() {
+        if self.floating {
             0.0
         } else {
             theme.tokens.spacing.step(4)
@@ -217,25 +214,13 @@ impl Dialog {
     }
 
     /// [`Dialog::floating`] for a dialog already made.
-    pub fn set_floating(&mut self, top: f32) {
-        self.floating = Some(top);
-    }
-
-    /// The corner radius while it floats.
-    pub(crate) fn set_floating_radius(&mut self, radius: f32) {
-        self.floating_radius = Some(radius);
+    pub fn set_floating(&mut self) {
+        self.floating = true;
     }
 
     /// Whether it floats ([`Dialog::floating`]).
     pub(crate) fn is_floating(&self) -> bool {
-        self.floating.is_some()
-    }
-
-    /// Change the height of the custom content, if there is any.
-    pub(crate) fn set_content_height(&mut self, height: f32) {
-        if let Some((h, _)) = &mut self.content {
-            *h = height;
-        }
+        self.floating
     }
 
     /// Explanatory text under the title (wraps).
@@ -248,14 +233,18 @@ impl Dialog {
     /// Custom content of `height` px between the message and the buttons.
     #[must_use]
     pub fn content(mut self, height: f32, f: impl Fn(&App) -> Element + 'static) -> Self {
-        self.content = Some((height, Rc::new(f)));
+        self.content = Some((Rc::new(move |_| height), Rc::new(f)));
         self
     }
 
     /// [`Dialog::content`] for a dialog already made, when the content
-    /// needs the dialog's handle.
-    pub fn set_content(&mut self, height: f32, f: impl Fn(&App) -> Element + 'static) {
-        self.content = Some((height, Rc::new(f)));
+    /// needs the dialog's handle; `height` is asked at every render.
+    pub fn set_content(
+        &mut self,
+        height: impl Fn(&App) -> f32 + 'static,
+        f: impl Fn(&App) -> Element + 'static,
+    ) {
+        self.content = Some((Rc::new(height), Rc::new(f)));
     }
 
     /// Add a button (shown left to right, so the default goes last).
@@ -298,24 +287,28 @@ impl Dialog {
         Semantics::new(Role::Dialog).label(&*self.title)
     }
 
-    fn panel_width(&self, vp_w: f32) -> f32 {
-        self.width
-            .unwrap_or(if self.sheet {
-                SHEET_WIDTH
-            } else {
-                DIALOG_WIDTH
-            })
-            .min(vp_w - 2.0 * MARGIN)
-            .max(160.0)
+    fn panel_width(&self, theme: &Theme, vp_w: f32) -> f32 {
+        let fixed = if self.sheet {
+            SHEET_WIDTH
+        } else {
+            DIALOG_WIDTH
+        };
+        let wanted = if self.floating {
+            theme.tokens.components.spotlight.width
+        } else {
+            self.width.unwrap_or(fixed)
+        };
+        wanted.min(vp_w - 2.0 * MARGIN).max(160.0)
     }
 
     /// Panel height for the theme (measured text plus fixed parts).
-    fn panel_height(&self, theme: &Theme, width: f32) -> f32 {
+    fn panel_height(&self, app: &App, width: f32) -> f32 {
+        let theme = app.theme();
         let m = metrics(theme);
         let pad = self.padding(theme);
         let inner = width - 2.0 * pad;
         let (tsize, _) = title_size(theme);
-        let titled = self.floating.is_none();
+        let titled = !self.floating;
         let mut h = 2.0 * pad;
         if titled {
             h += title_height(&self.env, &self.title, tsize, inner);
@@ -323,8 +316,8 @@ impl Dialog {
         if let Some(msg) = &self.message {
             h += 6.0 + style::measure_wrapped(&self.env, msg, m.font, 400.0, inner);
         }
-        if let Some((ch, _)) = &self.content {
-            h += if titled { 12.0 } else { 0.0 } + ch;
+        if let Some((height, _)) = &self.content {
+            h += if titled { 12.0 } else { 0.0 } + height(app);
         }
         if !self.buttons.is_empty() {
             h += pad + m.height;
@@ -467,22 +460,26 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
     let hidden = look != Look::Shown;
     let leaving = look == Look::Leaving;
     let pad = d.padding(theme);
-    let w = d.panel_width(vp.width);
+    let spotlight = theme.tokens.components.spotlight;
+    let w = d.panel_width(theme, vp.width);
     let h = d
-        .panel_height(theme, w)
+        .panel_height(app, w)
         .min(vp.height - 2.0 * MARGIN)
         .max(40.0);
     let x = ((vp.width - w) / 2.0).max(0.0);
-    let y = match d.floating {
-        Some(top) => top.min(vp.height - h - MARGIN).max(MARGIN),
-        None if d.sheet => 0.0,
-        None => ((vp.height - h) / 2.0).max(MARGIN),
+    let y = if d.floating {
+        let top = (vp.height * spotlight.top).round();
+        top.min(vp.height - h - MARGIN).max(MARGIN)
+    } else if d.sheet {
+        0.0
+    } else {
+        ((vp.height - h) / 2.0).max(MARGIN)
     };
     let inner = w - 2.0 * pad;
     let (tsize, _) = title_size(theme);
 
     let mut body = div().key("body").flex_col().gap(6.0);
-    if d.floating.is_none() {
+    if !d.floating {
         let title_h = title_height(&d.env, &d.title, tsize, inner);
         body = body.child(
             text(d.title.clone())
@@ -521,14 +518,14 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
         .opacity(if hidden { 0.0 } else { 1.0 })
         .key_context("Dialog")
         .child(body);
-    panel = if d.floating.is_some() {
+    panel = if d.floating {
         // The macOS panel curve: a fast start, a long glide.
         let time = if leaving { FLOAT_CLOSE } else { FLOAT_OPEN };
         panel
             // The panel's surface follows the theme's tier (T0 opaque, T1
             // half blur, T2 full), like every Frost material.
             .material(Material::Frost)
-            .scale(if hidden { FLOAT_SCALE } else { 1.0 })
+            .scale(if hidden { spotlight.open_scale } else { 1.0 })
             .transition_with(Some(Transition::Tween(time, CURVE)))
     } else {
         panel
@@ -557,18 +554,17 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
             bottom_right: theme.tokens.radii.lg,
             bottom_left: theme.tokens.radii.lg,
         })
-    } else if d.floating.is_some() {
-        let radius = d.floating_radius.unwrap_or(theme.tokens.radii.window);
-        panel.rounded(radius).clip()
+    } else if d.floating {
+        panel.rounded(spotlight.radius).clip()
     } else {
         panel.rounded(theme.tokens.radii.lg)
     };
-    if let Some((ch, f)) = &d.content {
-        let gap = if d.floating.is_some() { 0.0 } else { 12.0 };
+    if let Some((height, f)) = &d.content {
+        let gap = if d.floating { 0.0 } else { 12.0 };
         panel = panel.child(
             div()
                 .key("content")
-                .h(*ch)
+                .h(height(app))
                 .style(move |s| s.margin.top = length(gap))
                 .child(f(app)),
         );

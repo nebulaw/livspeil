@@ -60,6 +60,14 @@ fn fixture() -> Fx {
 }
 
 impl Fx {
+    /// Float, starting at `top` of the window's height.
+    fn float_at(&mut self, top: f32) {
+        let mut theme = self.h.app.theme().clone();
+        theme.tokens.components.spotlight.top = top;
+        self.h.app.set_theme(theme);
+        self.picker.float(&mut self.h.app);
+    }
+
     fn open(&mut self) {
         self.picker.open(&mut self.h.app);
         self.h.run_until_idle(300);
@@ -169,7 +177,7 @@ fn it_looks_like_this() {
 #[test]
 fn the_floating_spotlight_looks_like_this() {
     let mut f = fixture();
-    f.picker.float_at_top(&mut f.h.app, 60.0);
+    f.float_at(0.1);
     f.picker.set_rows(&mut f.h.app, 9);
     f.open();
     f.type_text("item1");
@@ -218,7 +226,7 @@ fn the_source_is_asked_at_every_query_and_every_opening() {
 #[test]
 fn a_floating_picker_shows_its_rows_and_note_and_closes_on_its_action() {
     let mut f = fixture();
-    f.picker.float_at_top(&mut f.h.app, 60.0);
+    f.float_at(0.1);
     f.picker.set_rows(&mut f.h.app, 4);
     f.picker.set_note(&mut f.h.app, "A note under the list");
     f.picker.close_on(&mut f.h.app, "test.toggle");

@@ -4,6 +4,7 @@
 //! Design tokens (UI spec section 7) and materials (section 8).
 
 use crate::color::Color;
+use crate::components::Components;
 
 /// Light or dark color scheme. Dark is the default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -341,6 +342,8 @@ pub struct Tokens {
     pub dark: ColorRoles,
     /// Light scheme colors.
     pub light: ColorRoles,
+    /// Sizes that belong to one widget.
+    pub components: Components,
 }
 
 impl Default for Tokens {
@@ -409,6 +412,7 @@ impl Default for Tokens {
             ],
             dark: ColorRoles::dark(),
             light: ColorRoles::light(),
+            components: Components::default(),
         }
     }
 }

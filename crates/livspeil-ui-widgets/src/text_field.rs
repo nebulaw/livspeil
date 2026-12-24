@@ -10,7 +10,7 @@ use livspeil_ui_core::{
     actions as core, div,
 };
 use livspeil_ui_layout::Point;
-use livspeil_ui_theme::MotionClass;
+use livspeil_ui_theme::{MotionClass, Theme};
 
 use crate::env::Env;
 use crate::keymap::actions;
@@ -48,11 +48,25 @@ pub(crate) const TEXT_ACTIONS: &[&str] = &[
     actions::TEXT_KEY,
 ];
 
-/// The height a field set at the font size `font` renders at: twice the
-/// font size, so the largest size keeps a comfortable line.
-pub(crate) fn field_height(font: f32) -> f32 {
-    font * 2.0
+/// How large a field is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FieldSize {
+    pub(crate) font: f32,
+    pub(crate) height: f32,
 }
+
+impl FieldSize {
+    /// Text of `font` px in a field twice as high, so the largest size
+    /// keeps a comfortable line.
+    pub(crate) fn of_font(font: f32) -> Self {
+        FieldSize {
+            font,
+            height: font * 2.0,
+        }
+    }
+}
+
+type SizeFn = Rc<dyn Fn(&Theme) -> FieldSize>;
 
 /// A single-line text input.
 ///
@@ -80,8 +94,8 @@ pub struct TextField {
     label: Option<SharedString>,
     /// `None`: as wide as what it is in.
     width: Option<f32>,
-    /// `None`: the theme's body size.
-    font_size: Option<f32>,
+    /// Asked at every render, so the field follows the theme.
+    size: SizeFn,
     disabled: bool,
     bare: bool,
     on_change: Option<TextFn>,
@@ -108,7 +122,13 @@ impl TextField {
             placeholder: None,
             label: None,
             width: Some(200.0),
-            font_size: None,
+            size: Rc::new(|theme| {
+                let m = metrics(theme);
+                FieldSize {
+                    font: m.font,
+                    height: m.height,
+                }
+            }),
             disabled: false,
             bare: false,
             on_change: None,
@@ -148,8 +168,13 @@ impl TextField {
     /// Font size in px (the theme's body size unless set); the field grows
     /// to twice it, so a large query keeps its proportions.
     #[must_use]
-    pub fn font_size(mut self, size: f32) -> Self {
-        self.font_size = Some(size);
+    pub fn font_size(self, size: f32) -> Self {
+        self.sized_by(move |_| FieldSize::of_font(size))
+    }
+
+    /// As large as `size` says for the theme.
+    pub(crate) fn sized_by(mut self, size: impl Fn(&Theme) -> FieldSize + 'static) -> Self {
+        self.size = Rc::new(size);
         self
     }
 
@@ -202,13 +227,6 @@ impl TextField {
     #[must_use]
     pub fn text(&self) -> &str {
         self.tb.editor.text()
-    }
-
-    /// The height the field renders at: the theme's field height, or
-    /// [`field_height`] when the size is overridden.
-    fn height(&self, theme: &livspeil_ui_theme::Theme) -> f32 {
-        self.font_size
-            .map_or_else(|| metrics(theme).height, field_height)
     }
 
     /// The editor (selection, preedit, undo state).
@@ -266,7 +284,7 @@ impl TextField {
 
 /// Run `f` on the field, then fire `on_change` if the text changed.
 fn edit(view: View<TextField>, cx: &mut App, f: impl FnOnce(&mut TextField, f32) -> Outcome) {
-    let size = view.read(cx).font_size.unwrap_or(metrics(cx.theme()).font);
+    let size = (view.read(cx).size)(cx.theme()).font;
     let changed = view.update(cx, |tf, vcx| {
         let out = f(tf, size);
         if out != Outcome::Ignored {
@@ -305,8 +323,9 @@ impl Render for TextField {
         if !focused {
             self.tb.editor.break_undo_group();
         }
-        let (height, pad) = (self.height(&theme), if self.bare { 0.0 } else { m.pad_x });
-        self.tb.refresh(&self.env, self.font_size.unwrap_or(m.font));
+        let FieldSize { font, height } = (self.size)(&theme);
+        let pad = if self.bare { 0.0 } else { m.pad_x };
+        self.tb.refresh(&self.env, font);
         // A field that fills knows its width once it has been laid out.
         let width = self.width.or_else(|| {
             let laid_out = cx.bounds(cx.find(&name)?)?;

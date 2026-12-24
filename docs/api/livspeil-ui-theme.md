@@ -13,6 +13,11 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 
 ## Crate root
 
+Also re-exported here, not expanded (from another crate, or made by a macro):
+
+- `components::PickerStyle`
+- `components::SpotlightStyle`
+
 ```rust
 /// A color in OKLab with straight (non-premultiplied) alpha.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -86,6 +91,36 @@ pub enum ColorParseError {
     OutOfRange,
 }
 // impl Display, Error
+
+/// The style of every component that has one.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Components {
+    /// The rows of every picker.
+    pub picker: PickerStyle,
+    /// The spotlight's panel.
+    pub spotlight: SpotlightStyle,
+}
+impl Components {
+    /// Every component setting, table by table.
+    pub fn settings() -> Vec<StyleSetting>;
+}
+
+/// One component setting, described.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StyleSetting {
+    /// The table it is in, such as `components.picker`.
+    pub table: &'static str,
+    /// Its name in that table.
+    pub name: &'static str,
+    /// What it sets.
+    pub about: &'static str,
+    /// Its value unless changed; `None` when it follows something else.
+    pub default: Option<f32>,
+    /// The smallest value allowed.
+    pub min: f32,
+    /// The largest value allowed.
+    pub max: f32,
+}
 
 /// An error in a config file, located at a 1-based line and column.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -699,6 +734,8 @@ pub struct Tokens {
     pub dark: ColorRoles,
     /// Light scheme colors.
     pub light: ColorRoles,
+    /// Sizes that belong to one widget.
+    pub components: Components,
 }
 // impl Default
 

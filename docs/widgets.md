@@ -269,8 +269,8 @@ one), Escape presses the cancel button (or just closes). Any button closes
 and then runs its callback; focus returns to the opener. Dialogs fade in and
 slide 8 px; sheets slide down from above the window with the Large class;
 neither scales; both fade out. A floating dialog (the spotlight,
-`Picker::float_at_top`) is the exception: it fades and scales in from 94%
-(124 ms in, 111 ms out), with the window's corner radii, a dimmed scrim and
+`Picker::float`) is the exception: it fades and scales in from 94%
+(124 ms in, 111 ms out), with corner radii of its own, a dimmed scrim and
 the Frost material, so its surface follows the theme's tier (opaque at T0,
 half the blur at T1, the full blur at T2). Height is measured from the wrapped title and
 message plus `content(height, ..)`; `set_content` gives it to a dialog
@@ -290,13 +290,15 @@ rank before details (`search_items`). Enter or a click closes the picker,
 returns focus and calls `on_pick` with the item. `set_hints` sets what the
 empty field and the empty list say. The query field is named
 `<name>-query`, rows `<name>:<label>`. Releasing its dialog releases the
-whole picker. `float_at_top(app, top)` floats it near the top of the
+whole picker. `float(app)` floats it near the top of the
 window, as Live's launcher does: no title, the window's corner radii, a
 dimmed scrim, a Frost panel, and the panel fades and scales in. A search
 mark (`basic/bx-search`) stands before the query, in the column of the
 rows' icons (optional: `PickerItem::icon(name)` for a glyph of the set,
 `PickerItem::image(data)` for a picture in its own colors). The
-rounded rows and the separator stand clear of the panel's edges. The sizes are the constants at the top of `picker.rs`.
+rounded rows and the separator stand clear of the panel's edges. The sizes are the
+theme's component styles, `[components.picker]` for the rows and
+`[components.spotlight]` for the floating panel (`docs/configuration.md`).
 The query is drawn at the
 type scale's largest size and the list's height animates as the results
 change, so the panel grows and shrinks with what matches.

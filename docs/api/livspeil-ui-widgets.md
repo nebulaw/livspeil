@@ -106,10 +106,10 @@ impl Dialog {
     pub fn new(env: &Env, title: impl Into<SharedString>) -> Self;
     /// Attach to the window's top edge instead of floating in the center.
     pub fn sheet(mut self) -> Self;
-    /// Float `top` px below the window's top edge, as a search panel does (a launcher): the title is not drawn (it still names the dialog for assistive technology), the scrim takes presses, and the panel fades in growing from 94% in 124 ms and goe...
-    pub fn floating(mut self, top: f32) -> Self;
+    /// Float near the window's top edge, as a search panel does (a launcher): the title is not drawn (it still names the dialog for assistive technology), the scrim takes presses, and the panel fades in growing in 124 ms and goes the same way in 1...
+    pub fn floating(mut self) -> Self;
     /// [`Dialog::floating`] for a dialog already made.
-    pub fn set_floating(&mut self, top: f32);
+    pub fn set_floating(&mut self);
     /// Explanatory text under the title (wraps).
     pub fn message(mut self, m: impl Into<SharedString>) -> Self;
     /// Custom content of `height` px between the message and the buttons.
@@ -118,8 +118,12 @@ impl Dialog {
         height: f32,
         f: impl Fn(&App) -> Element + 'static,
     ) -> Self;
-    /// [`Dialog::content`] for a dialog already made, when the content needs the dialog's handle.
-    pub fn set_content(&mut self, height: f32, f: impl Fn(&App) -> Element + 'static);
+    /// [`Dialog::content`] for a dialog already made, when the content needs the dialog's handle; `height` is asked at every render.
+    pub fn set_content(
+        &mut self,
+        height: impl Fn(&App) -> f32 + 'static,
+        f: impl Fn(&App) -> Element + 'static,
+    );
     /// Add a button (shown left to right, so the default goes last).
     pub fn button(mut self, b: DialogButton) -> Self;
     /// Panel width (default 340 for dialogs, 420 for sheets).
@@ -804,9 +808,9 @@ impl Picker {
         placeholder: impl Into<SharedString>,
         nothing: impl Into<SharedString>,
     );
-    /// Float near the top of the window, `top` px below its edge, as a launcher does ([`Dialog::floating`]): no title drawn, a dimmed scrim (a press on it closes the picker), a short fade and scale.
-    pub fn float_at_top(self, app: &mut App, top: f32);
-    /// Show `rows` rows at once (at least one; 9 unless set); more scroll.
+    /// Float near the top of the window, as a launcher does ([`Dialog::floating`]): no title drawn, a dimmed scrim (a press on it closes the picker), a short fade and scale.
+    pub fn float(self, app: &mut App);
+    /// Show `rows` rows at once (at least one; unless set, 9 in a dialog and the theme's when it floats); more scroll.
     pub fn set_rows(self, app: &mut App, rows: usize);
     /// A line of secondary text under the list (`""`: none).
     pub fn set_note(self, app: &mut App, note: impl Into<SharedString>);
@@ -1299,7 +1303,7 @@ impl TextField {
     /// Be as wide as what the field is in, instead of a fixed width.
     pub fn fill(mut self) -> Self;
     /// Font size in px (the theme's body size unless set); the field grows to twice it, so a large query keeps its proportions.
-    pub fn font_size(mut self, size: f32) -> Self;
+    pub fn font_size(self, size: f32) -> Self;
     /// Extra letter spacing in em, negative to tighten (macOS queries run slightly tight at display sizes).
     pub fn tracking(mut self, em: f32) -> Self;
     /// No frame of its own: transparent, no border, no hover, no inner padding.

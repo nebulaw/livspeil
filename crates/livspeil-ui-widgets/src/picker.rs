@@ -12,40 +12,20 @@ use livspeil_ui_core::{
 };
 use livspeil_ui_layout::style::length;
 use livspeil_ui_layout::{Rect, Vec2};
-use livspeil_ui_theme::{MotionSpec, PropertyKind, Theme};
+use livspeil_ui_theme::{MotionSpec, PickerStyle, PropertyKind, Theme};
 
 use crate::dialog::{CURVE, Dialog};
 use crate::env::Env;
 use crate::scroll::ScrollView;
 use crate::semantics::{Role, Semantics};
 use crate::style::{self, metrics};
-use crate::text_field::{TextField, field_height};
+use crate::text_field::{FieldSize, TextField};
 
-/// Width of the picker's panel.
+/// Width of a picker in a dialog; one that floats has the spotlight's.
 const WIDTH: f32 = 680.0;
-/// Rows shown at once, unless [`Picker::set_rows`] says otherwise.
+/// Rows a picker in a dialog shows at once, unless [`Picker::set_rows`]
+/// says otherwise.
 const ROWS: usize = 9;
-/// Height of a row.
-const ROW: f32 = 44.0;
-/// Corner radius of a floating picker's panel (the spotlight).
-const PANEL_RADIUS: f32 = 18.0;
-/// Corner radius of a row's highlight and hover.
-const ROW_RADIUS: f32 = 13.0;
-/// Space between two rows.
-const ROW_GAP: f32 = 4.0;
-/// Space left and right of the rows in a floating picker (a dialog has its
-/// own padding); the query and the separator move in
-/// with them.
-const PAD_X: f32 = 15.0;
-/// Space above and below the rows in a floating picker.
-const PAD_Y: f32 = 11.0;
-/// Space above and below the note.
-const GAP: f32 = 8.0;
-/// Space between the ends of the highlight bar and what a row holds, on
-/// every side; the query keeps to the same line.
-const INSET: f32 = 10.0;
-/// Side of the column of icons: a row's height less the inset.
-const ICON: f32 = ROW - 2.0 * INSET;
 /// Height of the hairline between the query and the results.
 const SEPARATOR: f32 = 1.0;
 /// How long the results block takes to resize to its rows.
@@ -156,14 +136,15 @@ struct State {
     highlight: usize,
     /// Shown when there is no match.
     nothing: SharedString,
-    /// Rows shown at once.
-    rows: usize,
+    /// Rows shown at once; the style's unless set.
+    rows: Option<usize>,
     /// A line under the list (none when empty).
     note: SharedString,
     /// An action that closes the picker too (the key that opened it).
     close_on: Option<&'static str>,
-    /// The results block's height, tweened towards what the matches want.
-    height: Animated<f32>,
+    /// How many rows the results block has room for, tweened towards what
+    /// the matches want; it counts only while it moves.
+    room: Animated<f32>,
 }
 
 impl State {
@@ -172,18 +153,28 @@ impl State {
         self.highlight = 0;
     }
 
-    /// The height the results block wants: room for every match, up to the
-    /// row cap; never less than one row, the empty state's.
-    fn want_height(&self) -> f32 {
-        let shown = self.matches.len().min(self.rows).max(1);
-        row_top(shown) - ROW_GAP
+    /// The rows the results block wants room for: every match, up to
+    /// `most`; never less than one, the empty state's.
+    #[allow(clippy::cast_precision_loss)]
+    fn want_room(&self, most: usize) -> f32 {
+        self.matches.len().clamp(1, most.max(1)) as f32
     }
 }
 
-/// Where row `at` starts in the list.
-#[allow(clippy::cast_precision_loss)]
-fn row_top(at: usize) -> f32 {
-    at as f32 * (ROW + ROW_GAP)
+/// How the pickers of `theme` look.
+fn look(theme: &Theme) -> &PickerStyle {
+    &theme.tokens.components.picker
+}
+
+/// The distance from the start of one row to the start of the next.
+fn pitch(look: &PickerStyle) -> f32 {
+    look.row_height + look.row_gap
+}
+
+/// The query's size: the panel's top, not a box inside it, so the display
+/// size.
+fn query_size(theme: &Theme) -> FieldSize {
+    FieldSize::of_font(theme.tokens.type_scale.sizes[6])
 }
 
 /// The height of the note's line for the font size `font`.
@@ -204,7 +195,7 @@ fn note_height(font: f32) -> f32 {
 /// - The source is asked again at every change of the query and every time
 ///   the picker opens, in the order the items are shown. [`searching`] is
 ///   the source of a fixed list.
-/// - [`Picker::float_at_top`] makes it a search panel near the top (a
+/// - [`Picker::float`] makes it a search panel near the top (a
 ///   launcher); [`Picker::set_rows`], [`Picker::set_note`] and
 ///   [`Picker::close_on`] change how many rows show, add a line under
 ///   them, and let the key that opened it close it.
@@ -219,13 +210,12 @@ pub struct Picker {
 }
 
 /// What the query field's callbacks use: the state, the dialog and the list
-/// it grows, and the query's font size (the field's height follows it).
+/// it grows.
 #[derive(Debug, Clone, Copy)]
 struct Parts {
     state: Model<State>,
     dialog: View<Dialog>,
     list: View<ScrollView>,
-    query_font: f32,
 }
 
 impl std::fmt::Debug for State {
@@ -258,19 +248,16 @@ impl Picker {
         source: impl Fn(&str) -> Vec<PickerItem> + 'static,
         on_pick: impl Fn(&PickerItem, &mut App) + 'static,
     ) -> Picker {
-        // The query is the panel's top, not a box inside it: the display
-        // size, tight tracking, no frame of its own.
-        let query_font = app.theme().tokens.type_scale.sizes[6];
         let state = app.new_model(State {
             source: Rc::new(source),
             on_pick: Rc::new(on_pick),
             matches: Vec::new(),
             highlight: 0,
             nothing: "Nothing matches".into(),
-            rows: ROWS,
+            rows: None,
             note: SharedString::default(),
             close_on: None,
-            height: Animated::new(ROW),
+            room: Animated::new(1.0),
         });
         let list = app.new_view(
             ScrollView::new(env, |_, _| div())
@@ -283,11 +270,10 @@ impl Picker {
             state,
             dialog,
             list,
-            query_font,
         };
         let field = app.new_view(
             TextField::new(env, "")
-                .font_size(query_font)
+                .sized_by(query_size)
                 .tracking(-0.015)
                 .bare()
                 .fill()
@@ -313,8 +299,8 @@ impl Picker {
             s.set_content(move |_, _| Element::view(&rows));
         });
         let body = app.new_view(Body { picker });
-        let height = parts.content_height(app);
         dialog.update(app, |d, _| {
+            let height = move |app: &App| parts.content_height(app);
             d.set_content(height, move |_| Element::view(&body).key("body"));
         });
         // Releasing the dialog releases the whole picker.
@@ -344,21 +330,22 @@ impl Picker {
         });
     }
 
-    /// Float near the top of the window, `top` px below its edge, as a
-    /// launcher does ([`Dialog::floating`]): no title drawn, a dimmed scrim
-    /// (a press on it closes the picker), a short fade and scale.
-    pub fn float_at_top(self, app: &mut App, top: f32) {
+    /// Float near the top of the window, as a launcher does
+    /// ([`Dialog::floating`]): no title drawn, a dimmed scrim (a press on it
+    /// closes the picker), a short fade and scale. Its look is the theme's
+    /// `[components.spotlight]`.
+    pub fn float(self, app: &mut App) {
         self.parts.dialog.update(app, |d, cx| {
-            d.set_floating(top);
-            d.set_floating_radius(PANEL_RADIUS);
+            d.set_floating();
             cx.notify();
         });
     }
 
-    /// Show `rows` rows at once (at least one; 9 unless set); more scroll.
+    /// Show `rows` rows at once (at least one; unless set, 9 in a dialog and
+    /// the theme's when it floats); more scroll.
     pub fn set_rows(self, app: &mut App, rows: usize) {
         self.parts.state.update(app, |s, cx| {
-            s.rows = rows.max(1);
+            s.rows = Some(rows.max(1));
             cx.notify();
         });
         self.parts.grow(app);
@@ -374,7 +361,6 @@ impl Picker {
             s.note = note;
             cx.notify();
         });
-        self.parts.fit(app);
     }
 
     /// The action `action` closes the picker too while it has the
@@ -398,15 +384,15 @@ impl Picker {
             list,
             ..
         } = self.parts;
+        let most = self.parts.most_rows(app);
         state.update(app, |s, cx| {
             s.filter("");
             // The panel opens at its full height: the height tween is for
             // changes while open, never for the opening itself.
-            let target = s.want_height();
-            s.height.animate_to(target, MotionSpec::Instant);
+            let target = s.want_room(most);
+            s.room.animate_to(target, MotionSpec::Instant);
             cx.notify();
         });
-        self.parts.fit(app);
         ScrollView::jump_to(list, app, Vec2::ZERO);
         Dialog::open(dialog, app, None);
         Dialog::focus_content(dialog, app, TextField::element_name(&self.field, app));
@@ -425,64 +411,74 @@ impl Picker {
 }
 
 impl Parts {
-    /// The space around the rows: [`PAD_X`] and [`PAD_Y`] when floating.
+    /// The space around the rows: the spotlight's when floating (a dialog
+    /// has its own).
     fn padding(self, app: &App) -> Vec2 {
         if self.dialog.read(app).is_floating() {
-            Vec2::new(PAD_X, PAD_Y)
+            let spotlight = app.theme().tokens.components.spotlight;
+            Vec2::new(spotlight.pad_x, spotlight.pad_y)
         } else {
             Vec2::ZERO
         }
     }
 
+    /// The most rows shown at once.
+    fn most_rows(self, app: &App) -> usize {
+        self.state.read(app).rows.unwrap_or_else(|| {
+            if self.dialog.read(app).is_floating() {
+                app.theme().tokens.components.spotlight.rows
+            } else {
+                ROWS
+            }
+        })
+    }
+
+    /// The height of the rows shown, as it stands this frame. It comes from
+    /// the theme every time, so a new row height reaches an open picker.
+    fn rows_height(self, app: &App) -> f32 {
+        let s = self.state.read(app);
+        let room = if s.room.is_animating() {
+            s.room.value()
+        } else {
+            s.want_room(self.most_rows(app))
+        };
+        let look = look(app.theme());
+        room * pitch(look) - look.row_gap
+    }
+
     /// The dialog's content height: the query field, the separator, the
     /// results block as it stands this frame, and the note.
     fn content_height(self, app: &App) -> f32 {
-        let s = self.state.read(app);
-        let note = if s.note.is_empty() {
+        let theme = app.theme();
+        let note = if self.state.read(app).note.is_empty() {
             0.0
         } else {
-            GAP + note_height(metrics(app.theme()).font) + GAP
+            2.0 * look(theme).note_gap + note_height(metrics(theme).font)
         };
-        let results = s.height.value() + 2.0 * self.padding(app).y;
-        field_height(self.query_font) + SEPARATOR + results + note
-    }
-
-    /// Size the dialog's content to what the picker stands at.
-    fn fit(self, app: &mut App) {
-        let height = self.content_height(app);
-        self.dialog.update(app, |d, cx| {
-            d.set_content_height(height);
-            cx.notify();
-        });
+        let results = self.rows_height(app) + 2.0 * self.padding(app).y;
+        query_size(theme).height + SEPARATOR + results + note
     }
 
     /// Resize the results block to its matches, tweening the height. The
-    /// dialog's content height follows every frame of the tween.
+    /// dialog asks for the height at every frame of the tween.
     fn grow(self, app: &mut App) {
-        let target = self.state.read(app).want_height();
+        let most = self.most_rows(app);
         let spec = app
             .motion()
             .tween(Some(SCOPE), HEIGHT_TIME, CURVE, PropertyKind::Movement);
         let moving = self.state.update(app, |s, cx| {
-            let moving = s.height.animate_to(target, spec);
+            let target = s.want_room(most);
             cx.notify();
-            moving
+            s.room.animate_to(target, spec)
         });
         if !moving {
-            self.fit(app);
             return;
         }
-        app.animate(self.state.id(), "picker-height", {
-            let parts = self;
-            move |app, dt| {
-                let moving = parts.state.update(app, |s, cx| {
-                    let moving = s.height.step(dt);
-                    cx.notify();
-                    moving
-                });
-                parts.fit(app);
-                moving
-            }
+        app.animate(self.state.id(), "picker-height", move |app, dt| {
+            self.state.update(app, |s, cx| {
+                cx.notify();
+                s.room.step(dt)
+            })
         });
     }
 
@@ -514,8 +510,10 @@ impl Parts {
 
     /// Scroll the highlighted row into view.
     fn reveal(self, app: &mut App) {
-        let top = row_top(self.state.read(app).highlight);
-        let row = Rect::new(0.0, top, 1.0, ROW);
+        let look = look(app.theme());
+        #[allow(clippy::cast_precision_loss)]
+        let top = self.state.read(app).highlight as f32 * pitch(look);
+        let row = Rect::new(0.0, top, 1.0, look.row_height);
         ScrollView::jump_into_view(self.list, app, row);
     }
 }
@@ -523,16 +521,18 @@ impl Parts {
 /// An icon of the column before the query and the labels: decorative, the
 /// words beside it say what it stands for.
 fn mark(shown: PickerIcon, theme: &Theme) -> Element {
-    let glyph = theme.tokens.icons.0[2];
+    let look = look(theme);
+    let side = look.icon_size.min(look.row_height);
+    let glyph = theme.tokens.icons.0[2].min(side);
     let shown = match shown {
         PickerIcon::Glyph(name) => icon(name)
             .size(glyph, glyph)
             .text_color(theme.colors().text_secondary),
-        PickerIcon::Image(data) => image(data).size(ICON, ICON),
+        PickerIcon::Image(data) => image(data).size(side, side),
     };
     div()
         .key("mark")
-        .size(ICON, ICON)
+        .size(side, side)
         .style(|s| s.flex_shrink = 0.0)
         .flex_row()
         .items_center()
@@ -545,10 +545,13 @@ impl Render for Body {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let picker = self.picker;
         let theme = cx.theme().clone();
-        let (rows, note, close_on, height) = {
+        let look = *look(&theme);
+        let (note, close_on) = {
             let s = picker.parts.state.read(cx);
-            (s.rows, s.note.clone(), s.close_on, s.height.value())
+            (s.note.clone(), s.close_on)
         };
+        let rows = picker.parts.most_rows(cx);
+        let height = picker.parts.rows_height(cx);
         let pad = picker.parts.padding(cx);
         let mut body = div()
             .key("picker")
@@ -579,8 +582,8 @@ impl Render for Body {
                     .w_full()
                     .flex_row()
                     .items_center()
-                    .px(pad.x + INSET)
-                    .gap(theme.tokens.spacing.step(3))
+                    .px(pad.x + look.row_inset)
+                    .gap(look.icon_gap)
                     .child(mark(PickerIcon::Glyph("basic/bx-search".into()), &theme))
                     .child(Element::view(&picker.field).key("query")),
             )
@@ -610,7 +613,7 @@ impl Render for Body {
             );
         if !note.is_empty() {
             let font = metrics(&theme).font - 1.0;
-            let gap = theme.tokens.spacing.step(3);
+            let icon = look.icon_size.min(look.row_height);
             body = body.child(
                 text(note)
                     .key("note")
@@ -619,9 +622,9 @@ impl Render for Body {
                     .font_size(font)
                     .text_color(theme.colors().text_secondary)
                     .style(move |s| {
-                        s.margin.top = length(GAP);
+                        s.margin.top = length(look.note_gap);
                         // Under the labels.
-                        s.margin.left = length(pad.x + INSET + ICON + gap);
+                        s.margin.left = length(pad.x + look.row_inset + icon + look.icon_gap);
                     })
                     .hit_test(false),
             );
@@ -637,19 +640,24 @@ impl Render for Rows {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let theme = cx.theme().clone();
         let colors = theme.colors();
+        let look = *look(&theme);
         let font = metrics(&theme).font;
         let picker = self.picker;
         let state = picker.parts.state.read(cx);
-        let mut rows = div().key("rows").flex_col().gap(ROW_GAP).w_full();
+        let mut rows = div().key("rows").flex_col().gap(look.row_gap).w_full();
         if state.matches.is_empty() {
             // A quiet line, centred: never an empty panel.
-            return rows.h(ROW).items_center().justify_center().child(
-                text(state.nothing.clone())
-                    .key("none")
-                    .name(format!("{}-none", picker.name))
-                    .font_size(font)
-                    .text_color(colors.text_secondary),
-            );
+            return rows
+                .h(look.row_height)
+                .items_center()
+                .justify_center()
+                .child(
+                    text(state.nothing.clone())
+                        .key("none")
+                        .name(format!("{}-none", picker.name))
+                        .font_size(font)
+                        .text_color(colors.text_secondary),
+                );
         }
         for (at, item) in state.matches.iter().enumerate() {
             let lit = at == state.highlight;
@@ -664,7 +672,7 @@ impl Render for Rows {
                 .key("words")
                 .grow()
                 .style(|s| s.min_size.width = length(0.0))
-                .h(ROW)
+                .h(look.row_height)
                 .flex_col()
                 .justify_center()
                 .hit_test(false)
@@ -689,12 +697,12 @@ impl Render for Rows {
                 .key(format!("item-{at}"))
                 .name(format!("{}:{}", picker.name, item.label))
                 .w_full()
-                .h(ROW)
-                .rounded(ROW_RADIUS)
+                .h(look.row_height)
+                .rounded(look.row_radius)
                 .flex_row()
                 .items_center()
-                .px(INSET)
-                .gap(theme.tokens.spacing.step(3))
+                .px(look.row_inset)
+                .gap(look.icon_gap)
                 .children(item.icon.clone().map(|icon| mark(icon, &theme)))
                 .child(words)
                 .hover(|r| r.bg(style::row_highlight(&theme).with_alpha(0.05)))

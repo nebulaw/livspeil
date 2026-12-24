@@ -9,7 +9,7 @@
 //! last come first ([`Recents`]). Up and Down move the selection, Enter
 //! launches it, Escape, mod+Space or a press outside close it, and the
 //! keyboard goes back to where it was. It is the widget [`Picker`] made
-//! to float ([`Picker::float_at_top`]).
+//! to float ([`Picker::float`]).
 //!
 //! Live does not start programs itself: whoever runs it sets a hook
 //! ([`Launcher::set_hook`]) that is given the command. Nested Live starts
@@ -33,9 +33,6 @@ use crate::live::{Live, Notice, Topic};
 /// The terminal a `Terminal=true` app runs in, with its argument before
 /// the app's command.
 pub const TERMINAL: [&str; 2] = ["alacritty", "-e"];
-
-/// Rows shown at once; more scroll.
-const ROWS: usize = 8;
 
 /// How many recent apps are remembered.
 const KEEP: usize = 32;
@@ -411,7 +408,7 @@ impl Launcher {
         };
         let picker = Picker::new(app, env, "launcher", "Apps", source, on_pick);
         picker.set_hints(app, "Search apps", "No app matches");
-        picker.set_rows(app, ROWS);
+        picker.float(app);
         picker.close_on(app, keys::LAUNCHER);
         let state = app.new_model(State { catalog });
         Launcher { picker, state }
@@ -472,10 +469,6 @@ impl Launcher {
         let hooked = self.state.read(app).catalog.borrow().hook.is_some();
         self.picker
             .set_note(app, if hooked { "" } else { NOT_HERE });
-        // Near the top, as a search panel: 24% of the way down, as the
-        // Spotlight prototype places it.
-        let top = (app.viewport().height * 0.24).round().max(24.0);
-        self.picker.float_at_top(app, top);
         self.picker.open(app);
     }
 
