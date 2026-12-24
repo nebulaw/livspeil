@@ -442,9 +442,9 @@ the session.
   - each plane of a DMA-BUF (`dmabuf_planes.rs`), from the request that
     hands it over, before any buffer is made of it, until nothing has the
     buffer: a commit may keep it after the client destroyed it;
-  - a timeline of explicit sync, and each point set, waited on or still to be
-    signalled, as a point keeps its timeline's file after the client destroyed
-    the timeline (so a file may count more than once, never less).
+  - a timeline of explicit sync, until the client destroyed it and no point of
+    it is set, waited on or still to be signalled; and each wait for an
+    acquire point (an eventfd).
 
   A client (all connections of a process together) holds at most 2048,
   Xwayland 8192 (it is one client for every
@@ -767,18 +767,27 @@ commit holds the buffer: none Live has, and none the Floor has still to
 send or keeps waiting for room.
 
 A release point is one value (`Release`, `server/state/explicit_sync.rs`)
-from its commit until it is dropped, which signals it. It is part of the
-surface's double-buffered state, so it goes with its commit through every
-wait (its acquire point, its parent's commit, a FIFO barrier) and is
-signalled when the commit is replaced or its surface goes. Smithay signals
-only the pending and the applied one of a destroyed surface.
+from its commit until it is dropped, which signals it. It is kept with its
+surface under the number of its commit, and that number is part of the
+surface's double-buffered state. So it goes with its commit through every
+wait (its acquire point, its parent's commit, a FIFO barrier), and is
+signalled when a later commit with a buffer is applied, or the surface is
+destroyed, whatever still has a handle of the surface (Smithay keeps
+activation tokens, which name one). Smithay signals only the pending and the
+applied one of a destroyed surface.
 
 Smithay 0.7 never frees the handle of a timeline it imported, so the render
 node is opened again when a client that imported one leaves or after 32
-imports, at most once a second. A `Release` owns the opening it was made
-under, and an opening closes with the last that owns it; nothing counts who
-still needs one. At most 32 are open at once: past that the next waits until
-one closes.
+imports, at most once a second, and Smithay moves the timelines whose objects
+are alive to the new opening. Each point, set, waited on or to be signalled,
+owns its `Timeline`: the timeline's file, and the opening it is on now. An
+opening so closes with the last timeline on it; nothing counts who still
+needs one. At most 32 are open at once: past that the next waits until one
+closes.
+
+Smithay notes only the first explicit sync object of a surface, so the Floor
+notes a later one itself, with its first point; its checks and Smithay's then
+hold for it too.
 
 ### The memory budgets (A77, A93, D114)
 
@@ -848,7 +857,8 @@ unmapped, and is forgotten when the client destroys it, so a client cannot
 make the Floor keep memory it gave up. A shared-memory buffer waits the same
 way, unread, and is read whole once its picture fits; the picture the
 surface had counts as room for its next one, and goes only when that one is
-made. A client may destroy such a buffer once it is committed, so it waits on
+made. After a refusal the next picture is read whole, as its damage is not to
+the one kept. A client may destroy such a buffer once it is committed, so it waits on
 (its pool's file is counted among the client's). Before A93 a picture there
 was no room for was a protocol error, which on XWayland's connection ended
 every X11 app. An open window's app is still told when to draw, with a frame

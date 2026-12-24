@@ -40,7 +40,6 @@ pub(super) use self::process::xwayland_pid;
 pub(super) use self::reader::App;
 use super::super::picture::Area;
 use super::super::xwayland::XwaylandExit;
-use super::explicit_sync::take_release;
 use super::{
     ClientKey, Data, FromFloor, Release, ServerState, Shell, Window, WindowId, clamp_size,
     take_commit,
@@ -328,7 +327,7 @@ impl ServerState {
         if !ours || get_role(root) != Some(XWAYLAND_SHELL_ROLE) {
             return false;
         }
-        let release = take_release(root);
+        let release = self.take_release(root);
         match take_commit(root).0 {
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 let older = self

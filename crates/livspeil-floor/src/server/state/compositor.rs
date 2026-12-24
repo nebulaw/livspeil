@@ -3,7 +3,7 @@
 
 //! The compositor protocol: commits and surface destruction.
 
-use super::explicit_sync::{synced_object, take_release};
+use super::explicit_sync::synced_object;
 use super::*;
 
 impl CompositorHandler for ServerState {
@@ -76,6 +76,11 @@ impl CompositorHandler for ServerState {
             let id = surface.id();
             state.settle_popup_grab();
             state.drop_waits(|w| w.surface == id);
+            state.forget_releases(surface);
+            // Smithay keeps every token, and with it the surface it names.
+            state
+                .activation
+                .retain_tokens(|_, token| token.surface.as_ref() != Some(surface));
             if let Some(kept) = state.unpaired.remove(&id) {
                 kept.drop_now();
             }
@@ -213,12 +218,12 @@ impl ServerState {
     /// back, except an X11 window's surface not paired yet, which keeps its
     /// buffer for when it is.
     fn commit_without_window(&mut self, surface: &WlSurface, root: &WlSurface) {
-        Self::release_children(root);
+        self.release_children(root);
         if surface == root && self.keep_unpaired(root) {
             return;
         }
         // A popup or a surface with no role: its picture is not shown.
-        drop(take_release(root));
+        drop(self.take_release(root));
         if let (Some(BufferAssignment::NewBuffer(buffer)), _) = take_commit(root) {
             buffer.release();
         }
@@ -324,7 +329,7 @@ impl ServerState {
         }
         // Kept with a GPU buffer Live was sent; any other is signalled
         // at once (the buffer is read or let go now).
-        let release = take_release(root);
+        let release = self.take_release(root);
         self.apply(index, root, assignment, damage, release);
         if self.windows[index].mapped && matches!(self.windows[index].shell, Shell::DndIcon(_)) {
             self.tell_dnd_icon(index, (1, 1));
@@ -402,6 +407,9 @@ impl ServerState {
                     self.update_keyboard_focus();
                 }
             }
+            // What waits brings its own view when it shows; the picture shown
+            // has the one it had.
+            None if self.windows[index].content.waiting.is_some() => {}
             None => {
                 let offset = geometry_offset(root);
                 let previous = self.windows[index].content.view;
@@ -457,7 +465,9 @@ impl ServerState {
         let replaced = self.windows[index]
             .content
             .set_gpu(buffer.clone(), commit, release);
-        self.drop_unsent(replaced, Some(&buffer));
+        for replaced in replaced {
+            self.drop_unsent(Some(replaced), Some(&buffer));
+        }
         if self.root_waits_for_tree(index) {
             return;
         }

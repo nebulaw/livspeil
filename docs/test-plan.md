@@ -32,7 +32,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/goldens.rs`    | J50, K10 (pictures)      |
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196 (the Floor; N56 to N62, N64, N189, N191, N195 and N196 skipped without render node 226:128 or syncobj eventfd) |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151, N153 to N155 (what clients are charged for shared-memory pictures) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
@@ -499,6 +499,12 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N200 | The shared-memory share holds one picture and an app draws its window larger, then with one that fits; a child surface has no room; the waiting buffer is destroyed (A93, `state/room/tests.rs`) | The client is not ended: the window keeps its picture, Live is told, frame callbacks go on, and the newest buffer shows once there is room and goes back |
 | N201 | On the test's own Xwayland an X11 app at its share of the shared memory maps another window (A93, `state/x11_budget_tests.rs`; skipped without Xwayland) | The window waits, every other X11 window stays open, and it opens once the limits are raised |
 | N202 | One process opens two windows over two X11 connections and two over two Wayland connections (A94, `state/x11_budget_tests.rs`; skipped without Xwayland) | One payer is charged for all four: the process |
+| N203 | Live holds a commit while the render node is opened again; the client destroys the timeline; the node is opened once more (A95, A96, `tests/server.rs`; skipped as N56) | The release point is signalled when Live gives the buffer back |
+| N204 | On a synchronized subsurface a commit with points, then one without; the parent commits (A95, `tests/server.rs`; skipped as N56) | The first one's release point is signalled then, though the second's buffer is shown on |
+| N205 | A surface is given a second explicit sync object and commits five buffers, each with a timeline destroyed at once, before its parent commits (A94, `state/explicit_sync/tests.rs`) | The timelines' files are counted while the commits are kept, and all but the last are signalled once the parent commits |
+| N206 | Such a surface is destroyed while something keeps a handle of it (A95, `state/explicit_sync/tests.rs`) | No release point is kept, and one opening stays |
+| N207 | A GPU buffer is refused, then a shared-memory one of the size shown before comes with a pixel of damage (A93, `state/room/tests.rs`) | The picture is read whole: no old pixels |
+| N208 | One shared-memory buffer waits for room on a child and shows on its window (A93, `state/room/tests.rs`) | It goes back once, after both |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

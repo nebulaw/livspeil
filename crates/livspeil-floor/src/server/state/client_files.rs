@@ -122,6 +122,12 @@ impl ClientFiles {
         Ok(HeldFile { _held: holder })
     }
 
+    /// The files every client holds.
+    #[cfg(test)]
+    pub(super) fn all_held(&self) -> usize {
+        self.by_client.values().map(Weak::strong_count).sum()
+    }
+
     /// The files `client` holds.
     #[cfg(test)]
     fn held(&self, client: Payer) -> usize {

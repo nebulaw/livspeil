@@ -4565,6 +4565,78 @@ fn n196_a_commit_waiting_for_its_parent_gives_its_release_point_back_with_its_su
     assert!(!fx.broken);
 }
 
+/// N203 (A95, A96): a commit Live holds while the render node is opened
+/// again, which moves its timeline; then the client destroys the timeline, and
+/// the node is opened once more.
+#[test]
+fn n203_a_release_point_survives_its_timeline_moving_and_then_going() {
+    let Some(gpu) = gpu("n203") else {
+        return;
+    };
+    let (mut fx, handle, timeline) = fx_synced(&gpu);
+    let window = fx.log.iter().find_map(|m| match m {
+        FromFloor::Opened { window, .. } => Some(*window),
+        _ => None,
+    });
+    let window = window.expect("open");
+    gpu.syncobj_timeline_signal(&[handle], &[1])
+        .expect("signal");
+    let plane = file(480 * 300 * 4);
+    let buffer = commit_synced(&mut fx, &timeline, &plane);
+    let frame = frame_with_buffer(&mut fx, window);
+    reopen_render_node(&mut fx, &gpu);
+    timeline.destroy();
+    reopen_render_node(&mut fx, &gpu);
+    assert_eq!(gpu.reached(handle), 1, "Live has it");
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    let buffer = wayland_client::Proxy::id(&buffer);
+    fx.until(|c| c.released.contains(&buffer));
+    assert!(gpu.reached(handle) >= 2, "the release point is signalled");
+}
+
+/// N204 (A95): a commit without points replaces one that has them before its
+/// parent commits: the replaced one's release point is signalled then, not
+/// when the newer buffer goes back.
+#[test]
+fn n204_a_replaced_commits_release_point_is_signalled_when_it_is_replaced() {
+    let Some(gpu) = gpu("n204") else {
+        return;
+    };
+    let (mut fx, handle, timeline) = fx_synced(&gpu);
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_synchronized_subsurface(&qh, (0, 0))
+        .expect("subsurface");
+    let manager = fx.client.syncobj.clone().expect("explicit sync");
+    let synced = manager.get_surface(&child, &qh, ());
+    gpu.syncobj_timeline_signal(&[handle], &[1])
+        .expect("signal");
+    let plane = file(480 * 300 * 4);
+    let buffers = [0, 1].map(|_| {
+        fx.client
+            .dmabuf_buffer(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+            .expect("dmabuf buffer")
+    });
+    synced.set_acquire_point(&timeline, 0, 1);
+    synced.set_release_point(&timeline, 0, 2);
+    fx.client.attach_to(&child, &buffers[0], 480, 300);
+    synced.destroy();
+    fx.client.attach_to(&child, &buffers[1], 480, 300);
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(gpu.reached(handle), 1, "the parent did not commit");
+    fx.client.commit_surface_state();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while gpu.reached(handle) < 2 {
+        assert!(Instant::now() < deadline, "the release point never came");
+        fx.step();
+    }
+    let newer = wayland_client::Proxy::id(&buffers[1]);
+    assert!(!fx.client.released.contains(&newer), "the newer one shows");
+}
+
 /// N191 (A77): as N64, for a commit that waits for room in the DMA-BUF
 /// budget and shows after the reopening.
 #[test]

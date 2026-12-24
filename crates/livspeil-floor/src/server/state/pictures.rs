@@ -149,16 +149,11 @@ impl ServerState {
             return;
         };
         if content.lent.is_some() {
-            let damage = match content.held.take() {
-                Some((older, before)) => {
-                    older.release();
-                    before.union(damage)
-                }
-                None => damage,
-            };
-            content.held = Some((buffer, damage));
-            let unsent = content.clear_gpu();
-            self.drop_unsent(unsent, None);
+            let before = content.held.as_ref().map(|&(_, before)| before);
+            let damage = before.map_or(damage, |before| before.union(damage));
+            let older = content.take_held();
+            content.held = Some((buffer.clone(), damage));
+            self.drop_unsent(older, Some(&buffer));
             return;
         }
         match part {
@@ -186,7 +181,11 @@ impl ServerState {
                     .part_state_mut(index, part)
                     .and_then(PartState::clear_gpu);
                 self.drop_unsent(unsent, None);
-                buffer.release();
+                let read = Unsent {
+                    buffer,
+                    release: None,
+                };
+                self.drop_unsent(Some(read), None);
                 Some(stored)
             }
             Err(NotRead::NoRoom(why)) => {
@@ -232,8 +231,6 @@ impl ServerState {
                 Err(why) => {
                     if let Some(content) = self.part_state_mut(index, part) {
                         content.picture = kept;
-                        // What waits is not what the picture is of.
-                        content.whole = true;
                     }
                     return Err(NotRead::NoRoom(why));
                 }

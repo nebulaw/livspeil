@@ -369,20 +369,15 @@ struct Unsent {
 
 impl PartState {
     /// Store a new DMA-BUF commit in place of all the part showed or kept
-    /// waiting, handing back the commit it replaces if Live never received
-    /// that one. A picture Live still has is older than this commit: the next
+    /// waiting, handing back the commits it replaces that Live never received. A picture Live still has is older than this commit: the next
     /// one is read whole, not into it.
-    #[must_use]
     fn set_gpu(
         &mut self,
         buffer: WlBuffer,
         commit: u64,
         release: Option<Release>,
-    ) -> Option<Unsent> {
-        let replaced = self.take_unsent_gpu();
-        if let Some((older, _)) = self.held.take() {
-            older.release();
-        }
+    ) -> impl Iterator<Item = Unsent> + use<> {
+        let replaced = self.take_unsent_gpu().into_iter().chain(self.take_held());
         self.picture = None;
         self.whole = true;
         self.gpu = Some((buffer, commit));
@@ -390,6 +385,16 @@ impl PartState {
         self.gpu_unsent = true;
         self.dirty = true;
         replaced
+    }
+
+    /// Take the buffer kept until Live gives the picture before it back.
+    #[must_use]
+    fn take_held(&mut self) -> Option<Unsent> {
+        let (buffer, _) = self.held.take()?;
+        Some(Unsent {
+            buffer,
+            release: None,
+        })
     }
 
     /// The current DMA-BUF commit was put in Live's hold ledger.
@@ -438,23 +443,28 @@ impl PartState {
     }
 
     /// Whether it keeps a commit of `buffer` that Live has not received:
-    /// to be sent, or waiting for room.
+    /// to be sent, waiting for room or for the picture before it.
     fn has_unsent(&self, buffer: &WlBuffer) -> bool {
         let to_send = self.gpu.as_ref().filter(|_| self.gpu_unsent);
         to_send.is_some_and(|(unsent, _)| unsent.id() == buffer.id())
             || self.waiting.as_ref().is_some_and(|w| w.is_of(buffer))
+            || self
+                .held
+                .as_ref()
+                .is_some_and(|(held, _)| held.id() == buffer.id())
     }
 
     /// Drop content that cannot remain visible after unmapping, handing back
-    /// the DMA-BUF commits Live never received.
+    /// the commits Live never received.
     fn unmap(&mut self) -> impl Iterator<Item = Unsent> + use<> {
         let waiting = self.waiting.take().map(Waiting::into_unsent);
-        let unsent = self.clear_gpu().into_iter().chain(waiting);
+        let unsent = self
+            .clear_gpu()
+            .into_iter()
+            .chain(waiting)
+            .chain(self.take_held());
         self.offset = (0, 0);
         self.view = None;
-        if let Some((buffer, _)) = self.held.take() {
-            buffer.release();
-        }
         self.picture = None;
         self.lent = None;
         self.generation = 0;

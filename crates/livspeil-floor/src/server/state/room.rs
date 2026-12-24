@@ -206,8 +206,11 @@ impl ServerState {
             self.drop_unsent(Some(waiting.into_unsent()), None);
             return;
         };
-        let older = content.waiting.replace(waiting);
-        self.give_back_unsent(older.map(Waiting::into_unsent));
+        // The next picture is read whole: its damage is not to the one kept.
+        content.whole = true;
+        let older = content.waiting.replace(waiting).map(Waiting::into_unsent);
+        let older = older.into_iter().chain(content.take_held());
+        self.give_back_unsent(older);
         // An open window's app is still told when to draw, with a frame that
         // keeps what it shows: its next buffer may be one that fits.
         let window = &self.windows[index];

@@ -3,7 +3,6 @@
 
 //! Window and child content: showing, resending and views.
 
-use super::explicit_sync::take_release;
 use super::*;
 
 impl ServerState {
@@ -166,7 +165,7 @@ impl ServerState {
         self.pending_surface_frames.insert(self.windows[index].id);
         let part = self.ensure_child_part(index, surface);
         let (assignment, damage) = take_commit(surface);
-        let release = take_release(surface);
+        let release = self.take_release(surface);
         if let Some(assignment) = &assignment {
             self.supersede_waiting(index, PartOf::Child(part), assignment);
         }
@@ -194,7 +193,9 @@ impl ServerState {
                 self.give_back_unsent(unsent.into_iter().flatten());
             }
             None => {
-                if let Some(content) = self.windows[index].child_content.get_mut(&part) {
+                let content = self.windows[index].child_content.get_mut(&part);
+                // What waits brings its own view when it shows.
+                if let Some(content) = content.filter(|content| content.waiting.is_none()) {
                     let previous = content.view;
                     let refreshed =
                         previous.and_then(|view| view_at(surface, view.buffer_size, view.opaque));
@@ -242,7 +243,9 @@ impl ServerState {
         let replaced = content.set_gpu(buffer.clone(), commit, release);
         content.offset = offset;
         content.view = view;
-        self.drop_unsent(replaced, Some(&buffer));
+        for replaced in replaced {
+            self.drop_unsent(Some(replaced), Some(&buffer));
+        }
     }
 
     /// Read one child surface's SHM buffer into its persistent part ledger.
@@ -276,7 +279,7 @@ impl ServerState {
 
     /// Release every buffer a subsurface or popup of this tree attached:
     /// their pictures are not shown yet.
-    pub(super) fn release_children(root: &WlSurface) {
+    pub(super) fn release_children(&mut self, root: &WlSurface) {
         if !walk_surface_tree_bounded(root, |surface| {
             if surface != root {
                 with_states(surface, |states| {
@@ -284,7 +287,7 @@ impl ServerState {
                         buffer.release();
                     }
                 });
-                drop(take_release(surface));
+                drop(self.take_release(surface));
             }
         }) {
             tracing::warn!(

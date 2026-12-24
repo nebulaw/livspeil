@@ -261,15 +261,25 @@ fn live(floor: &Floor) -> (Vec<(u32, u32)>, Vec<AppMemory>) {
     (sizes, refused)
 }
 
+/// A shared-memory buffer of `app`, every byte `grey`.
+fn shared_buffer(app: &App, size: (u32, u32), grey: u8) -> WlBuffer {
+    use std::io::Write as _;
+    let file = memfd_create("pool", MemfdFlags::CLOEXEC).expect("a file");
+    let mut file = std::fs::File::from(file);
+    file.write_all(&vec![grey; picture_bytes(size)])
+        .expect("drawn");
+    let (w, h) = (size.0.cast_signed(), size.1.cast_signed());
+    let (client, queue) = app;
+    client.raw_buffer(&queue.handle(), &file, w * h * 4, w, h, w * 4)
+}
+
 /// `app` draws its window at `size`, in shared memory, and destroys the
 /// buffer if it is not to `keep` it, as a client may once it is committed.
 fn paint(app: &mut App, size: (u32, u32), keep: bool) -> WlBuffer {
+    let buffer = shared_buffer(app, size, 90);
     let (client, queue) = app;
     let qh = queue.handle();
-    let file = memfd_create("pool", MemfdFlags::CLOEXEC).expect("a file");
-    ftruncate(&file, picture_bytes(size) as u64).expect("its size");
     let (w, h) = (size.0.cast_signed(), size.1.cast_signed());
-    let buffer = client.raw_buffer(&qh, &file.into(), w * h * 4, w, h, w * 4);
     let surface = client.window_surface();
     surface.frame(&qh, surface.clone());
     client.attach(&buffer, w, h);
@@ -404,4 +414,55 @@ fn n200_a_childs_picture_without_room_waits_too() {
     floor.ask(move |state| state.shm.set_limits(2 * room, 2 * room));
     go_on_until(&floor, &mut app, |_, sizes| sizes.contains(&(20, 20)));
     assert_eq!(waiting(&floor), 0);
+}
+
+/// N207 (A93): a GPU buffer is refused, then the app draws in shared memory,
+/// with damage to what it drew last: the picture is read whole, as the one kept
+/// is older than that.
+#[test]
+fn n207_a_picture_after_a_refused_gpu_buffer_is_read_whole() {
+    let floor = floor_with_little_memory();
+    let mut app = open_app(&floor, "app");
+    let size = (SIDE.unsigned_abs(), SIDE.unsigned_abs());
+    paint(&mut app, size, true);
+    go_on_until(&floor, &mut app, |_, sizes| sizes.contains(&size));
+    floor.ask(|state| state.gpu_budget.set_limits(0, 0));
+    commit(&mut app);
+    go_on_until(&floor, &mut app, |_, _| waiting(&floor) == 1);
+
+    let buffer = shared_buffer(&app, size, 7);
+    let surface = app.0.window_surface();
+    surface.attach(Some(&buffer), 0, 0);
+    surface.damage_buffer(0, 0, 1, 1);
+    surface.commit();
+    go_on_until(&floor, &mut app, |app, _| has_back(app, &buffer));
+    let lent = |floor: &Floor| floor.ask(|state| state.lendings.len());
+    go_on_until(&floor, &mut app, |_, _| lent(&floor) == 0);
+    let grey = floor.ask(|state| {
+        let picture = state.windows[0].content.picture.as_ref();
+        picture.map(|kept| kept.picture.pixels.iter().all(|&byte| byte == 7))
+    });
+    assert_eq!(grey, Some(true), "old pixels are left");
+}
+
+/// N208 (A93): one buffer committed on two surfaces, read for one while it
+/// waits for room on the other, goes back once: after both.
+#[test]
+fn n208_a_buffer_waiting_on_one_surface_does_not_go_back_after_another() {
+    let (floor, mut app) = small_window();
+    let qh = app.1.handle();
+    let child = app.0.create_subsurface(&qh, (0, 0)).expect("subsurface");
+    let buffer = shared_buffer(&app, SMALL, 90);
+    let size = (SMALL.0.cast_signed(), SMALL.1.cast_signed());
+    app.0.attach_to(&child, &buffer, size.0, size.1);
+    go_on_until(&floor, &mut app, |_, _| waiting(&floor) == 1);
+    app.0.attach(&buffer, size.0, size.1);
+    go_on_until(&floor, &mut app, |_, sizes| sizes.contains(&SMALL));
+    assert!(!has_back(&app, &buffer), "the child is still to show it");
+    let room = picture_bytes(SMALL);
+    floor.ask(move |state| state.shm.set_limits(4 * room, 4 * room));
+    go_on_until(&floor, &mut app, |app, _| has_back(app, &buffer));
+    let id = wayland_client::Proxy::id(&buffer);
+    let times = app.0.released.iter().filter(|&back| *back == id).count();
+    assert_eq!((times, waiting(&floor)), (1, 0));
 }
