@@ -1,0 +1,478 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 Livspeil contributors
+SPDX-License-Identifier: CC-BY-4.0
+
+Prototype: Spotlight-style search, built from the Apple HIG extraction of
+2026-12-24 (foundations: color, dark-mode, typography, materials, motion,
+layout, searching, search-fields, feedback, modality).
+
+How the HIG philosophy maps onto this file:
+
+  1. Content first          — the panel is a material over the desktop, not
+                              an opaque window: backdrop blur keeps the
+                              wallpaper (context) alive behind it.
+  2. Color is meaning       — D84, decided by the owner (2026-12-24): no
+                              tinted color anywhere. macOS's blue accent is
+                              out; the selected row uses the row_highlight
+                              role (white 0.10), the caret the accent role
+                              (oklch(0.90 0 0), chroma 0). Every value
+                              below is the design system's own gray scale.
+  3. Depth is luminance     — the panel surface is brighter than the dimmed
+                              desktop behind it (elevated), the hint pill
+                              recedes (base). No shadow-as-depth theatre.
+  4. Motion is purposeful   — one appear choreography (scale+fade, ~180ms),
+                              one dismiss (faster reverse), height animates
+                              only when the result count changes, selection
+                              moves instantly (frequent interaction = no
+                              motion), everything cancelable, Reduce Motion
+                              keeps fades and drops movement.
+  5. Hierarchy              — weight+size+color together: query 28px label,
+                              row title 13px label, row detail 11px
+                              secondary-label. No extra typefaces.
+  6. Instant refinement      — filtering happens on every keystroke, ranked
+                              (label prefix > label contains > detail),
+                              recents shown before typing begins.
+  7. Feedback matches        — selection, empty state, dismissal; nothing
+     significance                interrupts casually.
+  8. Adapt gracefully        — prefers-reduced-motion honored; semantic CSS
+                              custom properties stand in for Apple's dynamic
+                              system colors (HIG: never hard-code literals —
+                              the roles below are the literals, named).
+
+HIG-silent territory (marked "observed macOS" in comments): panel position
+(~upper third), width (~680px), corner radius (10–12px), blur radius, the
+150–250ms appear duration, no-results presentation. These follow observed
+macOS behavior, not documented rules.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spotlight prototype</title>
+<style>
+  /* Semantic roles, the web equivalent of the theme's ColorRoles. The
+     values ARE the design system's own (D84, chroma 0 — no tinted color):
+     text_primary 0.92, text_secondary 0.62, text_tertiary 0.42, the
+     hairline 0.06, the accent oklch(0.90 0 0), row_highlight 0.10 and
+     the scrim 0.45. Apple's blue accent and cool tiers are not used. */
+  :root {
+    --label: rgba(255, 255, 255, 0.92);          /* text_primary */
+    --secondary-label: rgba(255, 255, 255, 0.62); /* text_secondary */
+    --tertiary-label: rgba(255, 255, 255, 0.42); /* text_tertiary */
+    --separator: rgba(255, 255, 255, 0.06);      /* hairline (dark) */
+    --hover: rgba(255, 255, 255, 0.055);         /* a step up, as surface[1] */
+    --accent: oklch(0.90 0 0);    /* the theme's accent: chroma 0, for the
+                                      caret only — never a row background */
+    --panel: oklch(0.10 0 0 / 0.66); /* surface[0] over the blur */
+    --dim: rgba(0, 0, 0, 0.45);   /* the scrim role (dark) */
+    --query-size: 28px;
+    --row-height: 40px;
+    --panel-width: 680px;         /* observed Spotlight width */
+    --radius: 12px;              /* observed macOS window radius (10–12) */
+    --motion-appear: 180ms;      /* HIG silent; observed ~150–250ms */
+    --motion-dismiss: 120ms;     /* dismissal is quicker than appearance */
+    --motion-height: 180ms;
+    --curve: cubic-bezier(0.25, 0.1, 0.25, 1); /* bounded timed curve;
+                                     Livspeil's own motion uses no springs */
+  }
+
+  * { box-sizing: border-box; margin: 0; }
+
+  html, body { height: 100%; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text",
+      "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  /* The desktop: content the search recedes over. Wallpaper is content, so
+     its hue is the owner's business, not the interface's (HIG: desktop
+     tinting harmonizes translucent components with it). */
+  .desktop {
+    position: fixed;
+    inset: 0;
+    background:
+      radial-gradient(140% 100% at 82% -10%, rgba(64, 84, 122, 0.38), transparent 60%),
+      radial-gradient(120% 130% at 10% 110%, rgba(88, 62, 110, 0.28), transparent 55%),
+      linear-gradient(160deg, #101318 0%, #0a0c10 55%, #07080c 100%);
+    display: grid;
+    place-items: end center;
+    padding-bottom: 48px;
+  }
+
+  /* The one affordance to open the search. Recedes until touched. */
+  .hint {
+    border: 1px solid var(--separator);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--secondary-label);
+    font-size: 13px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    cursor: pointer;
+    user-select: none;
+    transition: background 120ms var(--curve), color 120ms var(--curve);
+  }
+  .hint:hover { background: rgba(255, 255, 255, 0.1); color: var(--label); }
+  .hint kbd {
+    font: inherit;
+    color: var(--label);
+  }
+
+  /* Dimming layer: HIG's rule is a dark dimming layer behind translucent
+     components when the content is bright; the desktop is dark, so this is
+     a whisper. It fades with the panel; it never blocks dismissal. */
+  .dim {
+    position: fixed;
+    inset: 0;
+    background: var(--dim);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-appear) var(--curve);
+  }
+  body.open .dim { opacity: 1; }
+
+  /* The panel: a material, not a window. backdrop-filter is the
+     behind-window vibrancy case (HIG materials); the surface sits brighter
+     than what it dims (depth is luminance). Position and width are
+     observed macOS, not documented. */
+  .panel {
+    position: fixed;
+    left: 50%;
+    top: 21vh;                 /* observed: upper third, above center */
+    width: min(var(--panel-width), calc(100vw - 32px));
+    transform: translateX(-50%) scale(0.94);
+    transform-origin: 50% 50%;
+    background: var(--panel);
+    -webkit-backdrop-filter: blur(44px) saturate(1.6);
+    backdrop-filter: blur(44px) saturate(1.6);
+    border-radius: var(--radius);
+    box-shadow:
+      0 0 0 0.5px rgba(255, 255, 255, 0.10),
+      0 24px 64px rgba(0, 0, 0, 0.55);
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity var(--motion-appear) var(--curve),
+      transform var(--motion-appear) var(--curve);
+    will-change: transform, opacity;
+  }
+  body.open .panel {
+    transform: translateX(-50%) scale(1);
+    opacity: 1;
+    pointer-events: auto;
+  }
+  /* Dismissal is a quicker reverse of the same move, never a new one. */
+  body.closing .panel { transition-duration: var(--motion-dismiss); }
+
+  /* Query row: the field is the panel's top, not a box inside it. Large
+     display-weight query with tight tracking (HIG typography: variable
+     optical sizing; static mockups adjust tracking by hand). The field is
+     focused the moment the panel opens (HIG search-fields). */
+  .query-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 13px 18px 11px;
+  }
+  .query-row svg { flex: none; opacity: 0.5; }
+  .query {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: 0;
+    outline: 0;
+    font: inherit;
+    font-size: var(--query-size);
+    font-weight: 400;
+    letter-spacing: -0.015em;
+    color: var(--label);
+    caret-color: var(--accent);
+  }
+  .query::placeholder { color: var(--tertiary-label); }
+
+  /* Hairline between query and results: separatorColor lets the material
+     show through, so it is a line, not a slab. */
+  .results {
+    border-top: 1px solid var(--separator);
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    transition: height var(--motion-height) var(--curve);
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  }
+
+  .row {
+    display: grid;
+    grid-template-columns: 26px 1fr;
+    align-items: center;
+    gap: 12px;
+    height: var(--row-height);
+    padding: 0 16px;
+    cursor: default;
+  }
+  /* Selection moves instantly on arrow keys: HIG motion — no motion on
+     frequent interactions. No transition here, by design. */
+  .row:hover { background: var(--hover); }
+  .row.selected { background: rgba(255, 255, 255, 0.10); /* row_highlight */ }
+  .row .icon { font-size: 22px; line-height: 1; text-align: center; }
+  .row .title {
+    font-size: 13px;               /* Body */
+    font-weight: 400;
+    color: var(--label);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .row .detail {
+    font-size: 11px;               /* Subheadline */
+    color: var(--secondary-label);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* The selected row keeps its text colors: depth comes from the
+     row_highlight behind it, not from restyled marks (D84). */
+
+  /* No results: a quiet line, never an empty panel (HIG feedback is
+     proportional; this is passive status). */
+  .empty {
+    height: var(--row-height);
+    display: grid;
+    place-items: center;
+    font-size: 13px;
+    color: var(--secondary-label);
+  }
+
+  /* Reduce Motion (HIG: motion is optional; Livspeil DESIGN.md: movement
+     stops, fades stay). Height snaps, scale goes, opacity remains. */
+  @media (prefers-reduced-motion: reduce) {
+    .panel { transition: opacity var(--motion-dismiss) linear; transform: translateX(-50%) scale(1); }
+    body.open .panel { transform: translateX(-50%) scale(1); }
+    .results { transition: none; }
+    .hint, .dim { transition: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="desktop" id="desktop">
+  <div class="hint" id="hint" role="button" tabindex="0">
+    Search — press <kbd>⌘Space</kbd> or <kbd>Ctrl+Space</kbd>
+  </div>
+</div>
+
+<div class="dim" id="dim"></div>
+
+<div class="panel" id="panel" role="dialog" aria-modal="true" aria-label="Search">
+  <div class="query-row">
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <circle cx="8.5" cy="8.5" r="5.5" stroke="currentColor" stroke-width="1.6"
+              style="color: var(--secondary-label)"/>
+      <path d="M13 13 L17 17" stroke="currentColor" stroke-width="1.6"
+            stroke-linecap="round" style="color: var(--secondary-label)"/>
+    </svg>
+    <input class="query" id="query" type="text" placeholder="Search apps"
+           autocomplete="off" spellcheck="false" aria-label="Search apps">
+  </div>
+  <div class="results" id="results" role="listbox" aria-label="Results"></div>
+</div>
+
+<script>
+"use strict";
+
+/* The data the search runs over. In the real system this is the app
+   registry (livspeil-live/src/apps.rs) behind Picker's source function. */
+const APPS = [
+  { icon: "🧭", name: "Safari",       detail: "Internet" },
+  { icon: "✉️", name: "Mail",          detail: "Internet" },
+  { icon: "💬", name: "Messages",     detail: "Internet" },
+  { icon: "📹", name: "FaceTime",     detail: "Internet" },
+  { icon: "🗺", name: "Maps",          detail: "Utilities" },
+  { icon: "🖼", name: "Photos",        detail: "Personal" },
+  { icon: "🎵", name: "Music",         detail: "Personal" },
+  { icon: "📅", name: "Calendar",      detail: "Personal" },
+  { icon: "👤", name: "Contacts",      detail: "Personal" },
+  { icon: "📝", name: "Notes",         detail: "Productivity" },
+  { icon: "✅", name: "Reminders",     detail: "Productivity" },
+  { icon: "🧮", name: "Calculator",    detail: "Utilities" },
+  { icon: "🖥", name: "Terminal",      detail: "Developer" },
+  { icon: "⚙️", name: "System Settings", detail: "System" },
+  { icon: "🛍", name: "App Store",     detail: "System" },
+  { icon: "🦊", name: "Firefox",       detail: "Internet" },
+  { icon: "🎮", name: "Steam",         detail: "Games" },
+  { icon: "📊", name: "Numbers",       detail: "Productivity" },
+];
+
+const MAX_ROWS = 8;          /* rows shown at once; more scroll */
+const ROW_HEIGHT = 40;
+
+const panel = document.getElementById("panel");
+const results = document.getElementById("results");
+const query = document.getElementById("query");
+const desktop = document.getElementById("desktop");
+
+let isOpen = false;
+let matches = [];
+let highlight = 0;
+
+/* Ranking, the Picker's rule: label prefix before label contains before
+   detail contains (crates/livspeil-ui-widgets/src/picker.rs tests). */
+function rank(q) {
+  if (!q) return APPS.slice(0, MAX_ROWS);      /* recents before typing */
+  const needle = q.toLowerCase();
+  const score = (app) => {
+    const name = app.name.toLowerCase();
+    if (name.startsWith(needle)) return 0;
+    const words = name.split(/\s+/);
+    if (words.some((w) => w.startsWith(needle))) return 1;
+    if (name.includes(needle)) return 2;
+    if (app.detail.toLowerCase().includes(needle)) return 3;
+    return 4;
+  };
+  return APPS
+    .map((app, i) => ({ app, i, s: score(app) }))
+    .filter((x) => x.s < 4)
+    .sort((a, b) => a.s - b.s || a.i - b.i)
+    .map((x) => x.app);
+}
+
+function render() {
+  results.textContent = "";
+  if (matches.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = query.value
+      ? `No results for “${query.value}”`
+      : "No results";
+    results.appendChild(empty);
+  }
+  matches.forEach((app, at) => {
+    const row = document.createElement("div");
+    row.className = "row" + (at === highlight ? " selected" : "");
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(at === highlight));
+
+    const icon = document.createElement("div");
+    icon.className = "icon";
+    icon.textContent = app.icon;
+    icon.setAttribute("aria-hidden", "true");
+
+    const text = document.createElement("div");
+    const title = document.createElement("div");
+    title.className = "title";
+    title.textContent = app.name;
+    const detail = document.createElement("div");
+    detail.className = "detail";
+    detail.textContent = app.detail;
+    text.append(title, detail);
+
+    row.append(icon, text);
+    row.addEventListener("click", () => commit(at));
+    results.appendChild(row);
+  });
+
+  /* The signature move: the panel's height follows the result count,
+     animating so the list never feels replaced (HIG popovers). */
+  const height = matches.length
+    ? Math.min(matches.length, MAX_ROWS) * ROW_HEIGHT
+    : ROW_HEIGHT;
+  results.style.height = height + "px";
+  revealSelected();
+}
+
+/* Selection is keyboard-only, as in macOS Spotlight: arrow keys move it
+   instantly; hovering only previews with the neutral hover tone. */
+function revealSelected() {
+  const selected = results.querySelector(".row.selected");
+  if (selected) selected.scrollIntoView({ block: "nearest" });
+}
+
+function move(by) {
+  if (matches.length === 0) return;
+  highlight = Math.max(0, Math.min(matches.length - 1, highlight + by));
+  results.querySelectorAll(".row").forEach((row, at) => {
+    row.classList.toggle("selected", at === highlight);
+    row.setAttribute("aria-selected", String(at === highlight));
+  });
+  revealSelected();
+}
+
+function commit(at) {
+  highlight = at;
+  close();
+  /* In the real system this launches the app and returns focus to whatever
+     had it (Picker::close). The prototype stops at dismissal. */
+}
+
+function open() {
+  if (isOpen) return;
+  isOpen = true;
+  document.body.classList.add("open");
+  document.body.classList.remove("closing");
+  query.value = "";
+  highlight = 0;
+  matches = rank("");
+  render();
+  /* The field is focused the moment the panel opens (HIG search-fields:
+     a dedicated search area focuses the field immediately). */
+  requestAnimationFrame(() => query.focus());
+}
+
+function close() {
+  if (!isOpen) return;
+  isOpen = false;
+  document.body.classList.add("closing");
+  document.body.classList.remove("open");
+  /* The dismiss transition is shorter; nothing waits for it (HIG motion:
+     people are never made to wait for an animation to finish). */
+}
+
+/* Input drives filtering instantly — "continuously refined as the text
+   becomes more specific" (HIG searching). Typing never waits for motion. */
+query.addEventListener("input", () => {
+  highlight = 0;
+  matches = rank(query.value);
+  render();
+});
+
+document.addEventListener("keydown", (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.code === "Space") {
+    ev.preventDefault();
+    isOpen ? close() : open();
+    return;
+  }
+  if (!isOpen) return;
+  switch (ev.key) {
+    case "Escape":
+      close();
+      break;
+    case "ArrowDown":
+      ev.preventDefault();
+      move(1);
+      break;
+    case "ArrowUp":
+      ev.preventDefault();
+      move(-1);
+      break;
+    case "Enter":
+      ev.preventDefault();
+      commit(highlight);
+      break;
+  }
+});
+
+/* Dismissal paths follow platform convention: Escape, click-outside, or
+   choosing a result (HIG modality: an obvious dismissal path). */
+desktop.addEventListener("click", open);
+document.getElementById("hint").addEventListener("click", (ev) => {
+  ev.stopPropagation();
+  open();
+});
+panel.addEventListener("click", (ev) => ev.stopPropagation());
+</script>
+</body>
+</html>
