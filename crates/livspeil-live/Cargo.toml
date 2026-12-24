@@ -46,8 +46,9 @@ livspeil-ui-compositor = { path = "../livspeil-ui-compositor" }
 livspeil-gpu-interop = { path = "../livspeil-gpu-interop" }
 livspeil-ui-render = { path = "../livspeil-ui-render" }
 pollster = "1"
-# The session's stderr goes to its log file (`session_log`), safely.
-rustix = { version = "1.1", features = ["stdio"] }
+# The session's stderr goes to its log file (`session_log`), and its programs
+# are asked to stop (`nested.rs`), safely.
+rustix = { version = "1.1", features = ["process", "stdio"] }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan"] }
 
 [dev-dependencies]

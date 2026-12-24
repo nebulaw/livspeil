@@ -67,8 +67,8 @@ pub use crate::pictures::{
 };
 pub use livspeil_floor::server;
 
-/// Programs started for the nested desktop; stopped when the last handle
-/// to them goes (clones share them).
+/// Programs started for the nested desktop (clones share them). They end with
+/// it, asked first ([`Nested`]'s drop).
 #[derive(Clone, Debug, Default)]
 pub struct Children(Rc<RefCell<Running>>);
 
@@ -187,7 +187,12 @@ impl LaunchGate {
     }
 }
 
-/// The processes started, stopped when the last [`Children`] goes.
+/// How long the programs still running when the desktop ends have to stop
+/// after they are asked: long enough to save what they hold, short enough that
+/// one that hangs does not keep the person from leaving.
+const STOP_WAIT: Duration = Duration::from_secs(5);
+
+/// The processes started, each at the head of a process group of its own.
 #[derive(Debug, Default)]
 struct Running(Vec<std::process::Child>);
 
@@ -197,6 +202,57 @@ impl Running {
     fn reap_finished(&mut self) {
         self.0
             .retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
+    }
+
+    /// Start `command` in a process group of its own, so that what it starts
+    /// is asked to stop with it. It reads nothing: a group in the background
+    /// that reads the console is stopped by the kernel.
+    fn start(&mut self, mut command: std::process::Command) -> std::io::Result<()> {
+        use std::os::unix::process::CommandExt as _;
+        let child = command
+            .stdin(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()?;
+        self.reap_finished();
+        self.0.push(child);
+        Ok(())
+    }
+
+    /// Send `signal` to every program still running and what it started.
+    fn signal(&self, signal: rustix::process::Signal) {
+        for child in &self.0 {
+            let group = rustix::process::Pid::from_child(child);
+            if let Err(error) = rustix::process::kill_process_group(group, signal) {
+                tracing::debug!(pid = child.id(), %error, "cannot signal a program");
+            }
+        }
+    }
+
+    /// Ask every program to stop, and kill what still runs after `wait`.
+    fn end(&mut self, wait: Duration) {
+        self.reap_finished();
+        if self.0.is_empty() {
+            return;
+        }
+        let (asked, start) = (self.0.len(), Instant::now());
+        self.signal(rustix::process::Signal::TERM);
+        while !self.0.is_empty() && start.elapsed() < wait {
+            std::thread::sleep(Duration::from_millis(5));
+            self.reap_finished();
+        }
+        let killed = self.0.len();
+        self.signal(rustix::process::Signal::KILL);
+        for mut child in self.0.drain(..) {
+            let _ = child.wait();
+        }
+        tracing::info!(asked, killed, waited = ?start.elapsed(), "the desktop's programs ended");
+    }
+}
+
+/// For programs of no desktop: nothing is left running.
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.end(STOP_WAIT);
     }
 }
 
@@ -224,11 +280,7 @@ impl Children {
     ) -> std::io::Result<()> {
         let mut command = shell_command(cmd);
         configure_client_environment(&mut command, socket, display);
-        let child = command.spawn()?;
-        let mut running = self.0.borrow_mut();
-        running.reap_finished();
-        running.0.push(child);
-        Ok(())
+        self.0.borrow_mut().start(command)
     }
 
     /// Start the program `argv[0]` with the arguments after it, never read
@@ -256,22 +308,9 @@ impl Children {
             ));
         };
         let mut command = program_command(program)?;
-        command.args(args).stdin(std::process::Stdio::null());
+        command.args(args);
         configure_client_environment(&mut command, socket, display);
-        let child = command.spawn()?;
-        let mut running = self.0.borrow_mut();
-        running.reap_finished();
-        running.0.push(child);
-        Ok(())
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        for child in &mut self.0 {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        self.0.borrow_mut().start(command)
     }
 }
 
@@ -290,6 +329,8 @@ struct Route {
 
 /// Live's side of the Floor: reads its messages and routes them.
 pub struct Nested {
+    /// The programs started for it.
+    children: Children,
     server: Server,
     rx: Receiver<FromFloor>,
     live: Model<Live>,
@@ -339,7 +380,7 @@ pub fn serve(
     options: ServerOptions,
     spawn: &[String],
     wake: impl Fn() + Send + Sync + 'static,
-) -> Result<(Nested, Children), String> {
+) -> Result<Nested, String> {
     let mut nested = Nested::start(app, mounted.live, options, wake)
         .map_err(|e| format!("cannot start the Wayland server: {e}"))?;
     let socket = nested
@@ -347,9 +388,9 @@ pub fn serve(
         .ok_or("the Wayland server has no socket")?
         .to_owned();
     println!("WAYLAND_DISPLAY={socket}");
-    let children = Children::default();
+    let children = nested.children.clone();
     nested.start_when_ready(spawn.to_vec(), children.clone());
-    let gate = LaunchGate::new(socket, children.clone());
+    let gate = LaunchGate::new(socket, children);
     nested.set_launch_gate(gate.clone());
     mounted
         .launcher
@@ -364,7 +405,16 @@ pub fn serve(
         mounted.modes.on_debug(move |open| ring.set_detail(open));
     }
     mounted.modes.add("Floor", Rc::new(nested.floor_report()));
-    Ok((nested, children))
+    Ok(nested)
+}
+
+/// The programs end before anything of the desktop does, however it ends: asked
+/// while their display still answers, they can save and close in order. A program
+/// whose display goes first is cut off instead.
+impl Drop for Nested {
+    fn drop(&mut self) {
+        self.children.0.borrow_mut().end(STOP_WAIT);
+    }
 }
 
 impl Nested {
@@ -384,6 +434,7 @@ impl Nested {
         let area = live.read(app).desktop().output();
         let floor = server.sender();
         let mut nested = Nested {
+            children: Children::default(),
             server,
             rx,
             live,
@@ -1476,7 +1527,7 @@ mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    use super::{Children, LAUNCH_WAIT, LaunchGate, MouseMove, Nested, PointerState};
+    use super::{Children, LAUNCH_WAIT, LaunchGate, MouseMove, Nested, PointerState, STOP_WAIT};
     use crate::Live;
     use livspeil_floor::common::configure_client_environment;
     use livspeil_floor::server::{FloorSender, RelativeMove, ServerOptions, ToFloor, WindowId};
@@ -1485,13 +1536,22 @@ mod tests {
 
     /// Live's side of a Floor with no socket.
     fn nested(app: &mut App) -> Nested {
+        started(app, false)
+    }
+
+    /// As [`nested`], with a socket for programs.
+    fn listening(app: &mut App) -> Nested {
+        started(app, true)
+    }
+
+    fn started(app: &mut App, listen: bool) -> Nested {
         let live = app.new_model(Live::new(livspeil_desk::Rect::new(0.0, 0.0, 800.0, 600.0)));
         let options = ServerOptions {
-            listen: false,
+            listen,
             xwayland: false,
             ..ServerOptions::default()
         };
-        Nested::start(app, live, options, || {}).expect("a Floor without a socket")
+        Nested::start(app, live, options, || {}).expect("a Floor")
     }
 
     /// What a sender from [`FloorSender::detached`] sent about the pointer:
@@ -1725,6 +1785,60 @@ mod tests {
         gate.unresolve();
         gate.launch(&["true".to_owned()]).expect("queued");
         assert_eq!(gate.0.borrow().pending.len(), 1);
+    }
+
+    /// N228 (A100): a desktop that ends asks its programs to stop while their
+    /// display still answers, and waits for one that saves; what a program
+    /// started is asked too.
+    #[test]
+    fn n228_programs_are_asked_to_stop_before_their_display_goes() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (ready, saved) = (dir.path().join("ready"), dir.path().join("saved"));
+        let mut app = App::new();
+        let nested = listening(&mut app);
+        let socket = nested.socket_name().expect("listening").to_owned();
+        // In a shell below the one started, as an app behind a wrapper is.
+        let save = format!(
+            "test -S \"$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY\" && sleep 0.2 && echo yes > {}; exit",
+            saved.display()
+        );
+        let app_script = dir.path().join("app.sh");
+        let script = format!(
+            "trap '{save}' TERM; echo > {}; while :; do sleep 0.02; done",
+            ready.display()
+        );
+        std::fs::write(&app_script, script).expect("written");
+        let started = format!("sh {} & wait; wait", app_script.display());
+        let mut children = nested.children.clone();
+        children.spawn(&started, &socket).expect("started");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ready.exists() {
+            assert!(Instant::now() < deadline, "never started");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let start = Instant::now();
+        drop(nested);
+        let took = start.elapsed();
+        while !saved.exists() && start.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(saved.exists(), "it did not get to save");
+        assert!(took < STOP_WAIT, "{took:?}");
+    }
+
+    /// N228: one that does not stop is killed after the wait.
+    #[test]
+    fn n228_a_program_that_will_not_stop_is_killed() {
+        let mut children = Children::default();
+        let stubborn = "trap '' TERM; while :; do sleep 0.02; done";
+        children.spawn(stubborn, "wayland-42").expect("started");
+        std::thread::sleep(Duration::from_millis(100));
+        let wait = Duration::from_millis(300);
+        let start = Instant::now();
+        children.0.borrow_mut().end(wait);
+        assert!(start.elapsed() >= wait, "it had its time");
+        assert!(start.elapsed() < wait * 5, "it was waited for");
+        assert!(children.0.borrow().0.is_empty());
     }
 
     #[test]

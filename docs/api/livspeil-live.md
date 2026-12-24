@@ -940,7 +940,7 @@ pub struct WithheldCounts {
     pub import: u64,
 }
 
-/// Programs started for the nested desktop; stopped when the last handle to them goes (clones share them).
+/// Programs started for the nested desktop (clones share them).
 #[derive(Clone, Debug, Default)]
 pub struct Children(_);
 // (and private fields)
@@ -999,7 +999,7 @@ impl Nested {
     /// Read every message the Floor sent and carry it out.
     pub fn pump(&mut self, app: &mut App);
 }
-// impl Debug
+// impl Debug, Drop
 
 /// Serve real apps for `mounted`: start the Floor's Wayland server with `options` (`wake` is called after each of its messages), start `spawn` as its clients once the host's GPU is known ([`Nested::start_when_ready`]), and give the launcher a ...
 pub fn serve(
@@ -1008,7 +1008,7 @@ pub fn serve(
     options: ServerOptions,
     spawn: &[String],
     wake: impl Fn() + Send + Sync + 'static,
-) -> Result<(Nested, Children), String>;
+) -> Result<Nested, String>;
 ```
 
 ## `pointer`

@@ -193,7 +193,7 @@ pub fn run<R: SceneRenderer>(
     };
     let app_wake = wake_tx.clone();
     let modes = mounted.modes.clone();
-    let (nested, _children) = serve(&app, mounted, server, spawn, move || {
+    let nested = serve(&app, mounted, server, spawn, move || {
         let _ = app_wake.send(());
     })
     .map_err(SessionEnd::Start)?;

@@ -522,6 +522,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N225 | Through Live: a press opens a menu that takes the grab; the pointer is dragged into it and let go (A15, `nested/menus.rs`) | The menu hears the pointer and the release |
 | N226 | A menu is closed by its client while it is pressed (A15, `nested/menus.rs`, `nested.rs`) | The Floor hears the release once; the window has the pointer at once and the next click |
 | N227 | A menu asks for the grab with the press of a key; another client asks with the same press; then a click, a key and the click's menu (A98, `tests/server.rs`) | The first and the last take the grab and stay; the other client's is dismissed |
+| N228 | A desktop ends while a program runs behind a shell and saves when asked to stop; another ignores the ask (A100, `nested.rs`) | The first saves while its display's socket is still there; the second is killed after the wait |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

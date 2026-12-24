@@ -630,6 +630,8 @@ pub struct TestClient {
     pub buttons: Vec<(u32, bool)>,
     /// The serial of the last pointer button event.
     pub pointer_serial: u32,
+    /// The serial of the last key pressed.
+    pub key_serial: u32,
     /// The depressed modifier mask each button event came with.
     pub button_mods: Vec<u32>,
     pub scrolled: f64,

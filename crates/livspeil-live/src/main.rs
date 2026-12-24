@@ -275,14 +275,14 @@ fn main() -> ExitCode {
     #[cfg(target_os = "linux")]
     if args.nested {
         return match nested(&app, mounted, &args.spawn, options) {
-            Ok((options, children)) => finish(run(app, renderer, options), children),
+            Ok(options) => finish(run(app, renderer, options)),
             Err(e) => {
                 tracing::error!(error = %e, "nested mode ended with an error");
                 ExitCode::FAILURE
             }
         };
     }
-    finish(run(app, renderer, options), ())
+    finish(run(app, renderer, options))
 }
 
 /// Restart Live into the current release with the same arguments: the
@@ -316,17 +316,15 @@ fn restart_into_current() {
     tracing::warn!(path = %live.display(), "restart into release by hand");
 }
 
-/// The exit code for how the host ended; `children` are stopped after it.
-fn finish<C>(result: Result<(), livspeil_ui_host_winit::HostError>, children: C) -> ExitCode {
-    let code = match result {
+/// The exit code for how the host ended.
+fn finish(result: Result<(), livspeil_ui_host_winit::HostError>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = %e, "Live host ended with an error");
             ExitCode::FAILURE
         }
-    };
-    drop(children);
-    code
+    }
 }
 
 /// The session log's filter when `RUST_LOG` says none. Smithay says every
@@ -406,7 +404,7 @@ fn nested(
     mounted: livspeil_live::Mounted,
     spawn: &[String],
     options: HostOptions,
-) -> Result<(HostOptions, livspeil_live::nested::Children), String> {
+) -> Result<HostOptions, String> {
     use livspeil_live::nested::server::ServerOptions;
     use livspeil_ui_host_winit::Waker;
 
@@ -423,12 +421,12 @@ fn nested(
         text_input: false,
         ..ServerOptions::default()
     };
-    let (mut nested, children) =
+    let mut nested =
         livspeil_live::nested::serve(app, mounted, server, spawn, move || wake.wake())?;
     let options = options
         .surfaces(nested.pictures())
         .on_wake(&waker, move |app| nested.pump(app));
-    Ok((options, children))
+    Ok(options)
 }
 
 #[cfg(test)]
