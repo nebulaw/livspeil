@@ -156,6 +156,12 @@ impl PrimarySelectionHandler for ServerState {
     }
 }
 
+impl DataControlHandler for ServerState {
+    fn data_control_state(&self) -> &DataControlState {
+        &self.data_control
+    }
+}
+
 impl OutputHandler for ServerState {}
 
 impl FractionalScaleHandler for ServerState {

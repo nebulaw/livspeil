@@ -260,6 +260,7 @@ only with a render node (not in the headless test); `xwayland`: only to
 Live's own Xwayland.
 
 ```globals
+ext_data_control_manager_v1 1
 wl_compositor 5
 wl_data_device_manager 3
 wl_output 4

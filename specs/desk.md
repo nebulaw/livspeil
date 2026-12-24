@@ -583,7 +583,13 @@ One piece of work each, on `main` when the checks pass.
     (`set_data_device_focus`, `set_primary_focus`), and only that client
     may set them (Smithay drops the request of any other). Bytes go from
     client to client through the pipe the reader gives; the Floor never
-    reads them. Not done: drag and drop between clients, and a clipboard
+    reads them. Clipboard tools (`wl-copy`, `wl-paste`, clipboard
+    managers) have no window and so never the keyboard: the Floor serves
+    them `ext_data_control_manager_v1`, which reads and sets both from any
+    client of the socket. Without it they open a window for a moment to
+    get the keyboard, and the desktop tiled it (A85). An app could always
+    read the clipboard that way, so this gives it nothing new; an app that
+    is ever run sandboxed must not be served it. Not done: drag and drop between clients, and a clipboard
     shared with the desktop Live runs inside (nested Live keeps its own).
   - *Pointer lock and relative motion.* The Floor serves
     `zwp_pointer_constraints_v1` and `zwp_relative_pointer_manager_v1`. A

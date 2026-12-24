@@ -37,6 +37,11 @@ impl ServerState {
             dh.disable_global::<ServerState>(layer_shell.shell_global());
         }
         output.create_global::<ServerState>(dh);
+        let primary_selection = PrimarySelectionState::new::<ServerState>(dh);
+        // Every client of the socket: none of them is sandboxed, and one
+        // that is not given this can still open a window for the keyboard.
+        let data_control =
+            DataControlState::new::<ServerState, _>(dh, Some(&primary_selection), |_client| true);
         let mut state = ServerState {
             dh: dh.clone(),
             start: Instant::now(),
@@ -46,7 +51,8 @@ impl ServerState {
             _decoration: XdgDecorationState::new::<ServerState>(dh),
             activation: XdgActivationState::new::<ServerState>(dh),
             data_device: DataDeviceState::new::<ServerState>(dh),
-            primary_selection: PrimarySelectionState::new::<ServerState>(dh),
+            primary_selection,
+            data_control,
             seat_state,
             seat,
             output,

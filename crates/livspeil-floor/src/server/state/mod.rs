@@ -148,6 +148,7 @@ use smithay::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
                 set_data_device_focus,
             },
+            ext_data_control::{DataControlHandler, DataControlState},
             primary_selection::{
                 PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
             },
@@ -755,6 +756,7 @@ pub(crate) struct ServerState {
     activation: XdgActivationState,
     data_device: DataDeviceState,
     primary_selection: PrimarySelectionState,
+    data_control: DataControlState,
     seat_state: SeatState<ServerState>,
     seat: Seat<ServerState>,
     output: Output,
@@ -1119,6 +1121,8 @@ delegate_text_input_manager!(ServerState);
 delegate_data_device!(ServerState);
 
 delegate_primary_selection!(ServerState);
+
+smithay::delegate_ext_data_control!(ServerState);
 
 delegate_output!(ServerState);
 

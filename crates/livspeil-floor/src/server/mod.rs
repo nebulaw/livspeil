@@ -72,7 +72,8 @@
 //! (`wl_data_device_manager`) and the primary selection
 //! (`zwp_primary_selection_device_manager_v1`) follow the keyboard: only
 //! the client with the keyboard focus is offered them, and only it may
-//! set them. Pointer constraints (`zwp_pointer_constraints_v1`) and
+//! set them. Clipboard tools have no window, so no keyboard: they read and
+//! set both through `ext_data_control_manager_v1`. Pointer constraints (`zwp_pointer_constraints_v1`) and
 //! relative motion (`zwp_relative_pointer_manager_v1`): a lock or a
 //! confinement is made active while its window has both the pointer and
 //! the keyboard and its region holds the pointer, and ends when either
