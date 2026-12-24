@@ -307,12 +307,14 @@ is `row_radius` plus the space around the rows.
 | `components.picker.row_inset` | 0 to 100 | 10 | Space between a row's sides and what it holds. |
 | `components.picker.icon_size` | 8 to 128 | 24 | Side of a row's icon, never more than the row's height. |
 | `components.picker.icon_gap` | 0 to 100 | 12 | Space between a row's icon and its label. |
+| `components.picker.list_gap` | 0 to 100 | 8 | Space between the separator and the rows in a dialog; the launcher has `pad_y`. |
 | `components.picker.note_gap` | 0 to 100 | 8 | Space above and below the note under the rows. |
 | `components.picker.search.height` | 16 to 200 | 56 | Height of the search row, never less than its text needs. |
 | `components.picker.search.text_size` | 8 to 100 | 28 | Size of the query's text. |
 | `components.picker.search.icon_size` | 8 to 128 | 28 | Size of the search icon, never more than the row's height. |
 | `components.picker.search.pad_x` | 0 to 200 | 0 | Space before the search icon, inside the panel's `pad_x`. |
 | `components.picker.search.gap` | 0 to 100 | 12 | Space between the search icon and the query. |
+| `components.picker.search.caret_width` | 1 to 10 | 2 | Width of the query's caret. |
 | `components.launcher.width` | 160 to 4000 | 680 | Width of the panel, kept inside the screen. |
 | `components.launcher.radius` | 0 to 100 | 18 | Corner radius of the panel. |
 | `components.launcher.pad_x` | 0 to 200 | 15 | Space between the panel's sides and what it holds. |

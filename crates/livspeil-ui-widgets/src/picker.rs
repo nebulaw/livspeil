@@ -176,6 +176,7 @@ fn query_size(theme: &Theme) -> FieldSize {
     FieldSize {
         font: search.text_size,
         height: search.height.max((search.text_size * 1.35).ceil()),
+        caret: search.caret_width,
     }
 }
 
@@ -412,15 +413,31 @@ impl Picker {
     }
 }
 
+/// The space around the rows of a picker.
+#[derive(Debug, Clone, Copy)]
+struct Padding {
+    x: f32,
+    top: f32,
+    bottom: f32,
+}
+
 impl Parts {
-    /// The space around the rows: the launcher's when floating (a dialog
-    /// has its own).
-    fn padding(self, app: &App) -> Vec2 {
+    /// The space around the rows. A dialog has its own on the sides and
+    /// below, so there only the separator is kept away.
+    fn padding(self, app: &App) -> Padding {
+        let styles = app.theme().tokens.components;
         if self.dialog.read(app).is_floating() {
-            let launcher = app.theme().tokens.components.launcher;
-            Vec2::new(launcher.pad_x, launcher.pad_y)
+            Padding {
+                x: styles.launcher.pad_x,
+                top: styles.launcher.pad_y,
+                bottom: styles.launcher.pad_y,
+            }
         } else {
-            Vec2::ZERO
+            Padding {
+                x: 0.0,
+                top: styles.picker.list_gap,
+                bottom: 0.0,
+            }
         }
     }
 
@@ -457,7 +474,8 @@ impl Parts {
         } else {
             2.0 * look(theme).note_gap + note_height(metrics(theme).font)
         };
-        let results = self.rows_height(app) + 2.0 * self.padding(app).y;
+        let pad = self.padding(app);
+        let results = self.rows_height(app) + pad.top + pad.bottom;
         query_size(theme).height + SEPARATOR + results + note
     }
 
@@ -620,9 +638,12 @@ impl Render for Body {
                 div()
                     .key("results")
                     .w_full()
-                    .h(height + 2.0 * pad.y)
+                    .h(height + pad.top + pad.bottom)
                     .px(pad.x)
-                    .py(pad.y)
+                    .style(move |s| {
+                        s.padding.top = length(pad.top);
+                        s.padding.bottom = length(pad.bottom);
+                    })
                     .child(Element::view(&picker.parts.list)),
             );
         if !note.is_empty() {

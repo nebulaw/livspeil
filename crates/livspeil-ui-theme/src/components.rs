@@ -188,6 +188,8 @@ component_styles! {
         icon_size: f32 = 24.0, 8.0 to 128.0;
         /// Space between a row's icon and its label.
         icon_gap: f32 = 12.0, 0.0 to 100.0;
+        /// Space between the separator and the rows in a dialog; the launcher has `pad_y`.
+        list_gap: f32 = 8.0, 0.0 to 100.0;
         /// Space above and below the note under the rows.
         note_gap: f32 = 8.0, 0.0 to 100.0;
         + search: PickerSearchStyle, RawPickerSearch = "The search row above the rows.";
@@ -205,6 +207,8 @@ component_styles! {
         pad_x: f32 = 0.0, 0.0 to 200.0;
         /// Space between the search icon and the query.
         gap: f32 = 12.0, 0.0 to 100.0;
+        /// Width of the query's caret.
+        caret_width: f32 = 2.0, 1.0 to 10.0;
     }
 
     /// The launcher: the panel of a picker that floats near the top.

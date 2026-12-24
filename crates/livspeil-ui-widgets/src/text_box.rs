@@ -46,6 +46,8 @@ struct Cache {
 /// Editing state of a single-line text box.
 pub(crate) struct TextBox {
     pub(crate) editor: Editor,
+    /// Width of the caret: [`CARET_WIDTH`] unless the field sets its own.
+    pub(crate) caret_width: f32,
     /// Horizontal scroll (px) keeping the caret visible.
     pub(crate) scroll: f32,
     tnum: bool,
@@ -99,6 +101,7 @@ impl TextBox {
         TextBox {
             editor: Editor::new(text),
             scroll: 0.0,
+            caret_width: CARET_WIDTH,
             tnum,
             tracking: 0.0,
             cache: Cache {
@@ -145,7 +148,7 @@ impl TextBox {
         self.editor.display_caret().map(|c| {
             self.cache
                 .layout
-                .cursor_rect(TextCursor::new(c), CARET_WIDTH)
+                .cursor_rect(TextCursor::new(c), self.caret_width)
                 .x
         })
     }
@@ -153,10 +156,10 @@ impl TextBox {
     /// Scroll so the caret is inside `inner_width`.
     pub(crate) fn keep_caret_visible(&mut self, inner_width: f32) {
         let content = self.cache.layout.width();
-        let max = (content + CARET_WIDTH - inner_width).max(0.0);
+        let max = (content + self.caret_width - inner_width).max(0.0);
         if let Some(x) = self.caret_x() {
-            if x - self.scroll > inner_width - CARET_WIDTH {
-                self.scroll = x - inner_width + CARET_WIDTH;
+            if x - self.scroll > inner_width - self.caret_width {
+                self.scroll = x - inner_width + self.caret_width;
             }
             if x < self.scroll {
                 self.scroll = x;
@@ -373,14 +376,14 @@ impl TextBox {
             && sel.is_empty()
             && let Some(c) = self.editor.display_caret()
         {
-            let r = layout.cursor_rect(TextCursor::new(c), CARET_WIDTH);
+            let r = layout.cursor_rect(TextCursor::new(c), self.caret_width);
             out.push(
                 div()
                     .key("caret")
                     .absolute(Rect::new(
                         x0 + r.x,
                         y + r.y,
-                        CARET_WIDTH,
+                        self.caret_width,
                         r.height.max(size),
                     ))
                     .bg(theme.accent())

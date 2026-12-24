@@ -16,7 +16,7 @@ use crate::env::Env;
 use crate::keymap::actions;
 use crate::semantics::{Role, SemanticAction, Semantics};
 use crate::style::{self, metrics};
-use crate::text_box::{Outcome, TextBox};
+use crate::text_box::{CARET_WIDTH, Outcome, TextBox};
 
 /// Called with the new text after an edit, or the text on submit.
 pub type TextFn = Rc<dyn Fn(&str, &mut App)>;
@@ -53,6 +53,7 @@ pub(crate) const TEXT_ACTIONS: &[&str] = &[
 pub(crate) struct FieldSize {
     pub(crate) font: f32,
     pub(crate) height: f32,
+    pub(crate) caret: f32,
 }
 
 type SizeFn = Rc<dyn Fn(&Theme) -> FieldSize>;
@@ -116,6 +117,7 @@ impl TextField {
                 FieldSize {
                     font: m.font,
                     height: m.height,
+                    caret: CARET_WIDTH,
                 }
             }),
             disabled: false,
@@ -161,6 +163,7 @@ impl TextField {
         self.sized_by(move |_| FieldSize {
             font: size,
             height: size * 2.0,
+            caret: CARET_WIDTH,
         })
     }
 
@@ -315,7 +318,12 @@ impl Render for TextField {
         if !focused {
             self.tb.editor.break_undo_group();
         }
-        let FieldSize { font, height } = (self.size)(&theme);
+        let FieldSize {
+            font,
+            height,
+            caret,
+        } = (self.size)(&theme);
+        self.tb.caret_width = caret;
         let pad = if self.bare { 0.0 } else { m.pad_x };
         self.tb.refresh(&self.env, font);
         // A field that fills knows its width once it has been laid out.
