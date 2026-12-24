@@ -4,8 +4,6 @@
 //! Composing the damaged part of a frame into a free screen buffer and
 //! submitting it.
 
-use std::time::Duration;
-
 use livspeil_floor::session::{DamageRect, Frame};
 use livspeil_ui_compositor::PresentDecision;
 use livspeil_ui_core::{App, Damage, Scene};
@@ -26,7 +24,6 @@ impl<R: SceneRenderer> Host<R> {
         scene: &Scene,
         viewport: Size,
         now: u64,
-        trace_at: Duration,
         decision: PresentDecision,
     ) -> Result<bool, GpuFailure> {
         if decision.route().is_none() {
@@ -64,9 +61,7 @@ impl<R: SceneRenderer> Host<R> {
         let submitted = self.st.submit_frame(
             Outgoing {
                 visible: &visible,
-                begun: trace_at,
-                context: "composed output submission",
-                decision,
+                or_composed: false,
             },
             || start.elapsed(),
             |st| painter.render_damage(st, scene, &damage, now),

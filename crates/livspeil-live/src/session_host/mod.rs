@@ -65,7 +65,7 @@ mod end;
 mod gpu_poller;
 mod host;
 mod overlay;
-mod presentation_ledger;
+mod presentations;
 mod retained_frame;
 mod settings;
 mod state;

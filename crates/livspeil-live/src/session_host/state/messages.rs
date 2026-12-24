@@ -7,11 +7,11 @@
 use std::time::Duration;
 
 use livspeil_floor::session::{Frame, FromSession, PointerInput, ToSession};
-use livspeil_ui_compositor::{ReleaseReason, Settled, Terminal};
+use livspeil_ui_compositor::Terminal;
 use livspeil_ui_core::{App, EntityId, Model};
 
 use super::super::end::SessionEnd;
-use super::super::presentation_ledger::PresentationLedger;
+use super::super::presentations::{target, windows};
 use super::super::settings;
 use super::super::stats::MAX_PENDING_INPUTS;
 use super::State;
@@ -72,7 +72,7 @@ impl State {
         match message {
             FromSession::Gpu { render_node } => self.gpu_offered(render_node, sender)?,
             FromSession::Screen(info) => {
-                self.screen_connected(info, sender, app, (live, pointer_view), now)?;
+                self.screen_connected(info, sender, app, (live, pointer_view))?;
             }
             FromSession::CursorDisabled => {
                 self.cursor_plane_is(None, sender, app, (live, pointer_view));
@@ -121,12 +121,10 @@ impl State {
         }
     }
 
-    /// The one path from a screen's answer about a frame to the books (what
-    /// Floor is told was presented or discarded) and to the output controller
-    /// (the flight ends). The controller is told whatever the books say: that
-    /// is a fact about the screen event, not about the books. True when the
-    /// frame never reached the screen and nothing newer is on its way: it must
-    /// be drawn again.
+    /// The one path from a screen's answer about a frame to the output
+    /// controller, and from what that ended to the Floor. True when the frame
+    /// never reached the screen and nothing newer is on its way: it must be
+    /// drawn again.
     pub(super) fn apply_screen_event(&mut self, event: ScreenEvent, now: Duration) -> bool {
         match event {
             ScreenEvent::Shown {
@@ -135,16 +133,14 @@ impl State {
                 sequence,
                 refresh_mhz,
             } => {
-                self.shown_presentation(frame, time, sequence, refresh_mhz, now);
-                self.settle(frame, Terminal::Shown);
+                self.shown(frame, time, sequence, refresh_mhz);
                 self.compose_next = false;
                 false
             }
             ScreenEvent::Released { frame, unshown } => {
-                self.removed_presentation(frame, ReleaseReason::OutputReleased, "released", now);
-                // The watchdog may have ended the flight before this answer;
-                // the buffer then still says that it was never shown.
-                let unshown = self.settle(frame, Terminal::Released) || unshown;
+                // Nothing may be awaited any more (the frame was overdue); the
+                // buffer then still says that it was never shown.
+                let unshown = self.not_shown(frame, Terminal::Released) || unshown;
                 let lost = unshown && !self.presenter.in_flight();
                 if lost {
                     self.frame_lost(frame, now);
@@ -152,9 +148,7 @@ impl State {
                 lost
             }
             ScreenEvent::Refused { id } => {
-                let frame = Frame::Client(id);
-                self.removed_presentation(frame, ReleaseReason::OutputRefused, "refused", now);
-                self.settle(frame, Terminal::Refused);
+                self.not_shown(Frame::Client(id), Terminal::Refused);
                 self.compose_next = true;
                 self.forget_drawn();
                 !self.presenter.in_flight()
@@ -181,52 +175,29 @@ impl State {
         self.presenter.kept(now);
     }
 
-    /// Only the frame in flight ends: a late answer about an earlier frame
-    /// (queued in the output while a degrade reset the controller and another
-    /// frame was submitted) is counted and changes nothing. True when it ended.
-    fn settle(&mut self, frame: Frame, how: Terminal) -> bool {
-        let target = PresentationLedger::target(frame);
-        self.presenter.settle(target, how) == Settled::Applied
-    }
-
-    /// A frame left the output without being shown: close its books.
-    fn removed_presentation(
-        &mut self,
-        frame: Frame,
-        reason: ReleaseReason,
-        what: &str,
-        now: Duration,
-    ) {
-        match self.pending_presentations.remove(frame, now, reason) {
-            Ok(discarded) => {
-                self.discard_presentations(discarded, PresentationDiscardReason::OutputEnded);
-            }
-            Err(error) => {
-                self.degrade_presentations(&format!("{what} presentation trace"), &error, now);
-            }
-        }
-    }
-
-    /// A screen buffer was shown: tell Floor which windows were presented.
-    /// When the books fail or know no such frame, nothing is reported.
-    fn shown_presentation(
-        &mut self,
-        frame: Frame,
-        time: Option<Duration>,
-        sequence: u32,
-        refresh_mhz: u32,
-        now: Duration,
-    ) {
-        let taken = self
-            .pending_presentations
-            .take(frame, time, Some(u64::from(sequence)), now);
-        let windows = match taken {
-            Ok(windows) => windows.unwrap_or_default(),
-            Err(error) => {
-                self.degrade_presentations("shown presentation trace", &error, now);
-                Vec::new()
-            }
+    /// `frame` left the output without being shown (`how`): true when it was the
+    /// frame awaited. A late answer about an earlier frame changes nothing of
+    /// the newer one.
+    fn not_shown(&mut self, frame: Frame, how: Terminal) -> bool {
+        let Some(answered) = self.presenter.answered(target(frame), how) else {
+            return false;
         };
+        self.identities
+            .note(self.session_id, frame, &answered.content, "not shown");
+        self.discard_presentations(&answered.content, PresentationDiscardReason::OutputEnded);
+        answered.awaited
+    }
+
+    /// `frame` was shown: tell the Floor which windows were presented. Nothing
+    /// is reported for a frame nobody asks about any more.
+    fn shown(&mut self, frame: Frame, time: Option<Duration>, sequence: u32, refresh_mhz: u32) {
+        let answered = self.presenter.answered(target(frame), Terminal::Shown);
+        let content = answered
+            .map(|answered| answered.content)
+            .unwrap_or_default();
+        self.identities
+            .note(self.session_id, frame, &content, "shown");
+        let windows = windows(&content);
         if !windows.is_empty() {
             self.floor.send(ToFloor::Presented {
                 windows,
@@ -272,7 +243,6 @@ impl State {
         sender: &livspeil_floor::session::SessionSender,
         app: &mut App,
         (live, pointer_view): (Model<Live>, Option<EntityId>),
-        now: Duration,
     ) -> Result<(), SessionEnd> {
         let session_id = self.session_id;
         if !self.accepts_screen(screen_info.serial) {
@@ -307,7 +277,7 @@ impl State {
             size_mm,
             cursor_plane,
         });
-        self.take_screen(imported, now);
+        self.take_screen(imported);
         self.apply_scale(sender, app, (live, pointer_view));
         tracing::info!(
             session_id,
@@ -325,8 +295,8 @@ impl State {
     /// `screen` takes the place of the one before: nothing of the old one is
     /// awaited, no buffer of the new one holds a frame, and the pace is the
     /// new one's.
-    pub(super) fn take_screen(&mut self, screen: SessionScreen, now: Duration) {
-        self.restart_output(now);
+    pub(super) fn take_screen(&mut self, screen: SessionScreen) {
+        self.restart_output();
         self.drawn_at = vec![None; screen.buffer_count()];
         // Input timestamps belong to the output that was active when they
         // were received: a hotplug or modeset must not attribute them to the
@@ -423,7 +393,7 @@ impl State {
         for event in self.input.focus_lost(now) {
             app.dispatch(event);
         }
-        self.restart_output(now);
+        self.restart_output();
         tracing::info!(session_id = self.session_id, "session host paused");
         self.pending_inputs.clear();
         self.cursor = None;
@@ -441,7 +411,7 @@ impl State {
         self.input.event(message, now);
         if matches!(message, FromSession::Resumed { .. }) {
             tracing::info!(session_id = self.session_id, "session host resumed");
-            self.restart_output(now);
+            self.restart_output();
             // Floor reset the kernel cursor plane while the seat was
             // inactive. Re-arm the host-side state so the pointer is
             // sent again before the first resumed frame.
@@ -475,10 +445,7 @@ pub(super) enum ScreenEvent {
     Refused { id: u64 },
 }
 
-pub(in crate::session_host) fn screen_event_is_current(
-    current_screen: Option<u64>,
-    event_screen: u64,
-) -> bool {
+fn screen_event_is_current(current_screen: Option<u64>, event_screen: u64) -> bool {
     current_screen == Some(event_screen)
 }
 

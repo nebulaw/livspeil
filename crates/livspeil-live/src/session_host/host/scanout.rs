@@ -47,14 +47,13 @@ impl<R: SceneRenderer> Host<R> {
         &mut self,
         scene: &livspeil_ui_core::Scene,
         viewport: Size,
-        trace_at: Duration,
+        now: Duration,
     ) -> Result<ScanOut, GpuFailure> {
         let Some(screen_size) = self.st.screen.as_ref().map(SessionScreen::size) else {
             return Ok(ScanOut::Presented);
         };
         let candidate = self.scanout_candidate(scene, viewport, screen_size);
-        let decision =
-            self.presenter_decision(trace_at, true, true, candidate.facts, candidate.allowed);
+        let decision = self.presenter_decision(now, true, true, candidate.facts, candidate.allowed);
         let direct = self.take_direct(decision, &candidate, screen_size);
         if matches!(decision, PresentDecision::Scanout { .. }) && direct.is_none() {
             tracing::debug!(
@@ -71,7 +70,7 @@ impl<R: SceneRenderer> Host<R> {
                 true
             }
             Some((window, Direct::Present { id, plane, size })) => {
-                if self.present_direct(scene, window, (id, plane, size), trace_at, decision)? {
+                if self.present_direct(scene, window, (id, plane, size))? {
                     true
                 } else {
                     self.pictures.off_screen(id, false);
@@ -171,17 +170,13 @@ impl<R: SceneRenderer> Host<R> {
         scene: &livspeil_ui_core::Scene,
         window: WindowId,
         (id, plane, size): (u64, DmabufPlane, (u32, u32)),
-        trace_at: Duration,
-        decision: PresentDecision,
     ) -> Result<bool, GpuFailure> {
         let visible = self.pictures.visible(scene, Some(window));
         let start = self.start;
         self.st.submit_frame(
             Outgoing {
                 visible: &visible,
-                begun: trace_at,
-                context: "direct output submission",
-                decision,
+                or_composed: true,
             },
             || start.elapsed(),
             |st| {

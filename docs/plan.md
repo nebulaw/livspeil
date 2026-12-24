@@ -681,24 +681,15 @@ frames. Focused tests cover in-flight frames, no-op rests, scanout fallback,
 declared and steady content, covering-surface changes, fullscreen idle
 behavior, clamped time and refresh, and invalid configuration.
 
-The same headless stage now includes `ContentLedger` and `FrameTrace`:
-`ContentLedger` binds canonical surface generations to typed composed/direct
-output targets, while `FrameTrace` records commit, ready, submission, shown,
-release and drop transitions with exact ledger identity and route. Both are
-bounded and reject hostile or out-of-order input without mutation. The
-`OutputController` is the output boundary that owns the presenter: a plain
-`Send` value with one owner and no lock (A64), a decision that cannot fail, and exact submit/shown/kept acknowledgements.
-It has no mailbox yet: Stage 3 adds one when an output worker exists. The current session
-host uses the controller at the existing output boundary without changing
-route or rendering behavior; composition, pointer movement and GPU resources
-remain on the host thread because `Pictures`/`Store` are not `Send`. Compositor tests cover the tree, presenter, output boundary, ledger and trace.
-The
-session host now delegates exact composed/direct target ownership and frame
-lifecycle identity to a thin Floor-facing adapter. The adapter carries one
-trace ID from host readiness through ledger submission, output `Shown`,
-replacement, release/refusal and screen-epoch reset; stale screen events are
-ignored and unsent frames are dropped with bounded evidence. Its remaining
-responsibility is protocol translation and sampled logs. Presenter now owns
+The `OutputController` is the output boundary: a plain `Send` value with one
+owner and no lock (A64), which owns the presenter and `Flights`, the one record
+of the frames the screen has not answered about (it replaced `ContentLedger`,
+`FrameTrace` and the host's adapter between them). A decision and the
+bookkeeping cannot fail. It has no mailbox yet: Stage 3 adds one when an output
+worker exists. The session host uses it at the existing output boundary;
+composition, pointer movement and GPU resources remain on the host thread because
+`Pictures`/`Store` are not `Send`. The host only translates words between it and
+the Floor (`session_host/presentations.rs`) and keeps sampled logs. Presenter now owns
 runtime policy, but `wp_presentation`/`commit-timing-v1` remain unadvertised,
 so no protocol-level presentation claim is made yet. Live now sends a
 bounded `PresentationDiscarded` message for each exact Floor-originated

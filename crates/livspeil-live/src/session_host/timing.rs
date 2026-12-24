@@ -43,24 +43,15 @@ impl Inspect for Timing<'_> {
                 .row("missed", v.missed)
                 .row("without a sequence", v.without_sequence);
         });
-        let p = st.pending_presentations.stats();
-        out.section("presentations", "", None, |out| {
-            out.row("submitted", p.submitted)
-                .row("shown", p.shown)
-                .row("released", p.released)
-                .row("replaced", p.replaced)
-                .row("pending", st.pending_presentations.pending_len())
-                .row("errors absorbed", st.degraded);
-        });
-        let trace = st.pending_presentations.trace_stats();
-        out.section("frame trace", "", None, |out| {
-            out.row("started", trace.started)
-                .row("shown", trace.shown)
-                .row("released", trace.released)
-                .row("dropped", trace.dropped)
-                .row("evicted", trace.evicted)
-                .row("open", st.pending_presentations.trace.open_len())
-                .row("completed", st.pending_presentations.trace.completed_len());
+        let f = self.presenter.stats().flights;
+        out.section("frames on the screen's way", f.submitted, None, |out| {
+            out.row("shown", f.shown)
+                .row("without an answer", self.presenter.unanswered())
+                .row("let go of unshown", f.released)
+                .row("refused", f.refused)
+                .row("replaced", f.replaced)
+                .row("never reached it", f.abandoned)
+                .row("answer overdue", f.overdue);
         });
         let latency = &st.input_latency;
         out.section(

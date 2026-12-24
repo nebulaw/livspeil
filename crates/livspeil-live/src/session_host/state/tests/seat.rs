@@ -84,8 +84,8 @@ impl Seat {
         let screen = SessionScreen::without_a_gpu(serial, 3, move |message| {
             sender.send(message);
         });
-        let now = self.tick();
-        self.state.take_screen(screen, now);
+        self.tick();
+        self.state.take_screen(screen);
     }
 
     pub(super) fn tick(&mut self) -> Duration {
@@ -121,7 +121,8 @@ impl Seat {
                 Frame::Buffer(buffer)
             }
         };
-        self.state.submitted_to("test", decision, frame);
+        self.state
+            .frame_submitted(draft(&[window(1, 1)]), frame, at);
         assert!(self.in_flight());
         frame
     }

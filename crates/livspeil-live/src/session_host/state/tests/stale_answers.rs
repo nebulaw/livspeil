@@ -10,17 +10,14 @@ use super::seat::Seat;
 use super::*;
 
 #[test]
-fn a_pause_and_a_resume_each_end_the_flight_and_its_books() {
+fn a_pause_and_a_resume_each_end_the_flight() {
     for message in [FromSession::Paused, FromSession::Resumed { epoch: 2 }] {
         let mut seat = Seat::new();
-        let frame = seat.host_submits(None);
-        let at = seat.tick();
-        let trace = seat.state.begin_presentation(&[window(1, 1)], at);
-        seat.state.submit_presentation(frame, trace, at);
+        seat.host_submits(None);
         let case = format!("{message:?}");
         seat.host_takes(message);
         assert!(!seat.in_flight(), "{case}");
-        assert_eq!(seat.state.pending_presentations.pending_len(), 0, "{case}");
+        assert_eq!(seat.state.presenter.unanswered(), 0, "{case}");
     }
 }
 

@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What the session host keeps between frames: the screen, its GPU, the
-//! input, the damage history, the presentation books and the output
-//! controller, and how each of the Floor's messages changes them.
+//! input, the damage history and the output controller, and how each of the
+//! Floor's messages changes them.
 //!
 //! One owner per file: this one holds the data and its startup and teardown;
-//! `messages` takes in the Floor's messages; `output` keeps the presentation
-//! books and drives the output controller, under the one rule that a
-//! bookkeeping error never ends the session (D97); `submit` is the one
-//! sequence by which a frame, composed or direct, reaches the output.
+//! `messages` takes in the Floor's messages; `output` drives the output
+//! controller and tells the Floor which frames ended unshown; `submit` is the
+//! one sequence by which a frame, composed or direct, reaches the output.
 
 mod messages;
 mod output;
@@ -19,8 +18,6 @@ mod tests;
 
 #[cfg(test)]
 use messages::ScreenEvent;
-#[cfg(test)]
-pub(super) use messages::screen_event_is_current;
 pub(super) use submit::Outgoing;
 
 use std::collections::VecDeque;
@@ -30,7 +27,7 @@ use livspeil_ui_compositor::{OutputController, RefreshMode};
 use livspeil_ui_core::{App, DamageHistory, DamageTracker, FrameScheduler, PointerGrab};
 use livspeil_ui_layout::Size;
 
-use super::presentation_ledger::PresentationLedger;
+use super::presentations::IdentityLog;
 use super::settings;
 use super::stats::{InputLatency, VblankStats};
 use crate::nested::MouseMove;
@@ -92,12 +89,12 @@ pub(super) struct State {
     /// An app's buffer did not reach the screen: Live composes until a frame
     /// is shown, whatever the app commits meanwhile.
     pub(super) compose_next: bool,
-    /// Content identities attached to submitted output frames, awaiting the
-    /// driver's `Shown` event. A report is emitted only for that exact frame.
-    pub(super) pending_presentations: PresentationLedger,
+    /// The sampled log of the windows in frames.
+    identities: IdentityLog,
     /// VRR was asked for.
     pub(super) vrr: bool,
-    /// Sole timing, route, and variable-refresh policy owner.
+    /// Sole owner of timing, route and variable refresh, and of which frames the
+    /// screen has not answered about.
     pub(super) presenter: OutputController,
     /// Input timestamps waiting for the first subsequent vblank.
     pub(super) pending_inputs: VecDeque<Duration>,
@@ -118,8 +115,6 @@ pub(super) struct State {
     /// last mark.
     pub(super) timeline: crate::mode::Timeline,
     pub(super) missed_marked: u64,
-    /// Bookkeeping and presenter errors absorbed by [`State::degrade_presentations`].
-    pub(super) degraded: u64,
     /// Discards the Floor did not take, which only a stopped Floor does.
     floor_refusals: u64,
 }
@@ -127,40 +122,46 @@ pub(super) struct State {
 impl Drop for State {
     fn drop(&mut self) {
         self.input_latency.log(self.session_id);
-        if self.degraded > 0 {
-            tracing::warn!(
+        self.vblank.log(self.session_id);
+        let ended = self.presenter.reset();
+        self.discard_presentations(&ended, PresentationDiscardReason::Teardown);
+        let stats = self.presenter.stats();
+        let flights = stats.flights;
+        if flights.submitted > 0 {
+            let (windows, not_logged) = self.identities.totals();
+            tracing::info!(
                 session_id = self.session_id,
-                degraded = self.degraded,
-                "presentation errors absorbed this session"
+                submitted = flights.submitted,
+                shown = flights.shown,
+                released = flights.released,
+                replaced = flights.replaced,
+                abandoned = flights.abandoned,
+                reset = flights.reset,
+                windows,
+                not_logged,
+                "session frames"
             );
         }
-        let stats = self.presenter.stats();
-        if stats.watchdog_expirations > 0
-            || stats.ignored_events > 0
-            || stats.refused > 0
-            || stats.clamped > 0
-        {
+        let odd = [
+            flights.overdue,
+            flights.overlapped,
+            flights.unmatched,
+            flights.refused,
+            flights.lost,
+            stats.clamped,
+        ];
+        if odd.iter().any(|&count| count > 0) {
             tracing::warn!(
                 session_id = self.session_id,
-                watchdog_expirations = stats.watchdog_expirations,
-                ignored_events = stats.ignored_events,
-                refused = stats.refused,
-                released = stats.released,
+                overdue = flights.overdue,
+                overlapped = flights.overlapped,
+                unmatched = flights.unmatched,
+                refused = flights.refused,
+                lost = flights.lost,
                 clamped = stats.clamped,
                 "output boundary counters"
             );
         }
-        self.vblank.log(self.session_id);
-        let terminal_time = self.pending_presentations.terminal_time();
-        match self.pending_presentations.clear(terminal_time) {
-            Ok(discarded) => {
-                self.discard_presentations(discarded, PresentationDiscardReason::Teardown);
-            }
-            Err(error) => {
-                tracing::warn!(%error, "could not clear presentation ledger during teardown")
-            }
-        }
-        self.pending_presentations.log();
     }
 }
 
@@ -196,7 +197,7 @@ impl State {
             vrr: false,
             presenter,
             pending_inputs: VecDeque::new(),
-            pending_presentations: PresentationLedger::new(session_id),
+            identities: IdentityLog::default(),
             input_latency: InputLatency::default(),
             vblank: VblankStats::default(),
             session_id,
@@ -205,7 +206,6 @@ impl State {
             tint: Vec::new(),
             timeline: crate::mode::Timeline::default(),
             missed_marked: 0,
-            degraded: 0,
             floor_refusals: 0,
         }
     }

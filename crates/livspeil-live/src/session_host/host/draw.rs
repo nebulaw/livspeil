@@ -79,9 +79,8 @@ impl<R: SceneRenderer> Host<R> {
         }
         // From here on the frame goes to the screen.
         let composing = Instant::now();
-        let trace_at = self.start.elapsed();
         let ScanOut::Compose(decision) =
-            self.scan_out_directly(&frame.scene, viewport, trace_at)?
+            self.scan_out_directly(&frame.scene, viewport, self.start.elapsed())?
         else {
             self.retained_frame.replace(frame);
             self.mark(began, composing, dt, Drawn::Scanout, damaged);
@@ -93,7 +92,7 @@ impl<R: SceneRenderer> Host<R> {
             .scene
             .commands
             .extend(overlay::tint_commands(&self.st.tint));
-        let drawn = self.draw_damage(&frame.scene, viewport, now, trace_at, decision);
+        let drawn = self.draw_damage(&frame.scene, viewport, now, decision);
         frame.scene.commands.truncate(own);
         let drawn = drawn?;
         if !drawn {

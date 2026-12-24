@@ -5,81 +5,34 @@
 //!
 //! [`OutputController`] is a plain value with one owner, which drives one
 //! output with it: [`OutputController::decide`] answers one snapshot of facts
-//! with one decision, the owner acknowledges the frame it put on the output
-//! for it in the same turn, and every answer of the output goes through
-//! [`OutputController::settle`], which matches it by its target. It holds no
-//! lock and no queue; it is `Send`, so the thread that owns the output can
-//! own it (stage 3).
+//! with one decision, the owner says which frame it put on the output, and every
+//! answer of the output goes through [`OutputController::answered`], which
+//! matches it by its target. It holds no lock and no queue; it is `Send`, so the
+//! thread that owns the output can own it (stage 3).
 
 use std::time::Duration;
 
 use super::{
-    OutputTarget, PresentDecision, Presenter, PresenterConfig, PresenterError, PresenterInput,
+    Answered, Draft, FlightStats, Flights, OutputTarget, PresentDecision, PresentedContent,
+    Presenter, PresenterConfig, PresenterError, PresenterInput, Terminal,
 };
-
-/// How the output ended the flight of a frame it had accepted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Terminal {
-    /// The output showed the frame.
-    Shown,
-    /// The output refused the frame (a direct-scanout candidate it could not use).
-    Refused,
-    /// The output let go of the frame's target without showing it.
-    Released,
-}
-
-/// What a terminal event did to the controller.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Settled {
-    /// The event ended the flight of the frame in flight.
-    Applied,
-    /// No frame on that target was in flight (a late, duplicate or already
-    /// reset event); nothing changed.
-    NotInFlight,
-}
-
-/// Why a submission could not be acknowledged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OutputError {
-    /// The decision submits no frame.
-    NoRoute,
-    /// A frame is in flight already.
-    InFlight,
-}
-
-impl std::fmt::Display for OutputError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-
-impl std::error::Error for OutputError {}
 
 /// Bounded counters of the output boundary, for logs and the Debug mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OutputStats {
-    /// Frames in flight that outlived their deadline and were given up.
-    pub watchdog_expirations: u64,
-    /// Shown or refused answers that matched no frame in flight (late,
-    /// duplicate or from before a reset).
-    pub ignored_events: u64,
-    /// Frames the output refused.
-    pub refused: u64,
-    /// Frames the output released without showing.
-    pub released: u64,
+    /// What became of the frames.
+    pub flights: FlightStats,
     /// Times that went backwards and refresh intervals no screen has, which
     /// the presenter replaced.
     pub clamped: u64,
 }
 
 /// The single owner of one output's policy: what to do at each refresh, and
-/// which frame the output still owes an answer about.
+/// which frames the output still owes an answer about.
 #[derive(Debug)]
 pub struct OutputController {
     presenter: Presenter,
-    ignored_events: u64,
-    refused: u64,
-    released: u64,
+    flights: Flights,
 }
 
 impl OutputController {
@@ -96,10 +49,8 @@ impl OutputController {
 
     fn with(presenter: Presenter) -> Self {
         Self {
+            flights: Flights::new(presenter.in_flight_timeout()),
             presenter,
-            ignored_events: 0,
-            refused: 0,
-            released: 0,
         }
     }
 
@@ -116,61 +67,46 @@ impl OutputController {
 
     /// Decide one snapshot.
     pub fn decide(&mut self, input: PresenterInput) -> PresentDecision {
-        self.presenter.decide(input)
+        self.flights.expire(input.now);
+        self.presenter.decide(input, self.flights.awaited_until())
     }
 
-    /// Acknowledge that the frame `decision` allowed was submitted on
-    /// `target`. The decision must have a route, and nothing may be in
-    /// flight. The frame may have taken another route than the decided one: a
-    /// scanout the output did not take is composed under the same decision.
+    /// The frame `draft` was put on `target` at `now`: it is awaited. It may
+    /// have taken another route than the decided one: a scanout the output did
+    /// not take is composed under the same decision. Returns the content of
+    /// frames that ended by it and is not on its way any more.
     pub fn submitted(
         &mut self,
-        decision: PresentDecision,
+        draft: Draft,
         target: OutputTarget,
-    ) -> Result<(), OutputError> {
-        if decision.route().is_none() {
-            return Err(OutputError::NoRoute);
-        }
-        if self.presenter.in_flight() {
-            return Err(OutputError::InFlight);
-        }
-        self.presenter.submitted(target);
-        Ok(())
+        now: Duration,
+    ) -> Vec<PresentedContent> {
+        self.presenter.moved_on();
+        self.flights.submit(draft, target, now)
     }
 
-    /// The output ended the flight of the frame on `target`. Only the frame
-    /// in flight is affected: an event for an earlier frame (after a reset
-    /// that left it queued in the output) is ignored, so it cannot
-    /// acknowledge the frame submitted since on another target.
-    ///
-    /// Every terminal answer ends the flight the same way; `how` is kept
-    /// only in the counters, so refusals and losses stay visible.
-    pub fn settle(&mut self, target: OutputTarget, how: Terminal) -> Settled {
-        if self.presenter.settle(target) {
-            match how {
-                Terminal::Shown => {}
-                Terminal::Refused => self.refused = self.refused.saturating_add(1),
-                Terminal::Released => self.released = self.released.saturating_add(1),
-            }
-            Settled::Applied
-        } else {
-            // A buffer's ordinary `Free` after its `Shown` is a `Released`
-            // that matches nothing; that is not an anomaly worth counting.
-            if how != Terminal::Released {
-                self.ignored_events = self.ignored_events.saturating_add(1);
-            }
-            Settled::NotInFlight
+    /// The frame `draft` never reached the output: its content that is not on
+    /// its way with another.
+    pub fn abandoned(&mut self, draft: &Draft) -> Vec<PresentedContent> {
+        self.flights.abandon(draft)
+    }
+
+    /// The output says what became of the frame on `target`. Only that frame
+    /// ends: a late answer says nothing about a newer frame. `None` for no frame
+    /// there.
+    pub fn answered(&mut self, target: OutputTarget, how: Terminal) -> Option<Answered> {
+        let answered = self.flights.answer(target, how)?;
+        if answered.awaited {
+            self.presenter.moved_on();
         }
+        Some(answered)
     }
 
     /// The output boundary's counters.
     #[must_use]
     pub const fn stats(&self) -> OutputStats {
         OutputStats {
-            watchdog_expirations: self.presenter.watchdog_expirations(),
-            ignored_events: self.ignored_events,
-            refused: self.refused,
-            released: self.released,
+            flights: self.flights.stats(),
             clamped: self.presenter.clamped(),
         }
     }
@@ -178,13 +114,16 @@ impl OutputController {
     /// A turn at `now` is over: rest until the next refresh if it put no
     /// frame in flight.
     pub fn kept(&mut self, now: Duration) {
-        self.presenter.kept(now);
+        if !self.in_flight() {
+            self.presenter.kept(now);
+        }
     }
 
-    /// Start afresh (a pause, a resume, a new screen): whatever was in flight
-    /// is no longer awaited.
-    pub fn reset(&mut self) {
+    /// Start afresh (a pause, a resume, a new screen): nothing on its way is
+    /// asked about any more. Returns its content.
+    pub fn reset(&mut self) -> Vec<PresentedContent> {
         self.presenter.reset();
+        self.flights.reset()
     }
 
     /// The current covering fact used to fill a later snapshot.
@@ -193,10 +132,16 @@ impl OutputController {
         self.presenter.covering()
     }
 
-    /// Whether a frame is waiting for the output boundary.
+    /// Whether a frame is awaited.
     #[must_use]
-    pub const fn in_flight(&self) -> bool {
-        self.presenter.in_flight()
+    pub fn in_flight(&self) -> bool {
+        self.flights.awaited_until().is_some()
+    }
+
+    /// How many frames have no answer, those no longer awaited included.
+    #[must_use]
+    pub fn unanswered(&self) -> usize {
+        self.flights.len()
     }
 
     /// The current variable-refresh request.
@@ -209,7 +154,7 @@ impl OutputController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ContentId, ContentKind, NodeId, PresenterInput, Route, WaitReason};
+    use crate::{ContentKind, NodeId, PresenterInput, Route, WaitReason};
 
     const BUFFER: OutputTarget = OutputTarget::Buffer(0);
 
@@ -223,40 +168,24 @@ mod tests {
         }
     }
 
-    fn submitted(output: &mut OutputController, now: u64, target: OutputTarget) -> PresentDecision {
-        let plan = output.decide(input(now));
-        output.submitted(plan, target).unwrap();
-        plan
+    /// A frame decided and put on `target` at `now`.
+    fn submitted(output: &mut OutputController, now: u64, target: OutputTarget) {
+        assert!(output.decide(input(now)).route().is_some());
+        let _ = output.submitted(Draft::default(), target, Duration::from_millis(now));
     }
 
     #[test]
-    fn the_decision_a_route_came_from_is_acknowledged_whatever_was_decided_since() {
-        // The host decides several times a turn; a later wait must not
-        // invalidate the earlier plan whose route is being submitted.
-        let mut output = OutputController::standard();
-        let routed = output.decide(input(1));
-        let waiting = output.decide(PresenterInput {
-            needs_frame: false,
-            ..input(2)
-        });
-        assert!(waiting.route().is_none());
-        assert_eq!(output.submitted(waiting, BUFFER), Err(OutputError::NoRoute));
-        output.submitted(routed, BUFFER).unwrap();
-        assert!(output.in_flight());
-        assert_eq!(output.settle(BUFFER, Terminal::Shown), Settled::Applied);
-        assert!(!output.in_flight());
-    }
-
-    #[test]
-    fn a_second_submission_while_one_is_in_flight_is_refused() {
-        let mut output = OutputController::standard();
-        let second = output.decide(input(1));
-        submitted(&mut output, 2, BUFFER);
-        assert_eq!(
-            output.submitted(second, OutputTarget::Buffer(1)),
-            Err(OutputError::InFlight)
-        );
-        assert_eq!(output.settle(BUFFER, Terminal::Shown), Settled::Applied);
+    fn a_frame_put_on_the_output_holds_the_next_back_until_its_answer() {
+        for how in [Terminal::Shown, Terminal::Refused, Terminal::Released] {
+            let mut output = OutputController::standard();
+            submitted(&mut output, 1, BUFFER);
+            assert!(output.in_flight());
+            assert!(output.decide(input(2)).route().is_none());
+            assert!(output.answered(BUFFER, how).is_some_and(|a| a.awaited));
+            assert!(!output.in_flight(), "{how:?}");
+            assert!(output.decide(input(2)).route().is_some());
+            assert_eq!(output.answered(BUFFER, how), None);
+        }
     }
 
     #[test]
@@ -272,53 +201,26 @@ mod tests {
             ..input(1)
         });
         assert_eq!(direct.route(), Some(Route::Scanout));
-        output.submitted(direct, BUFFER).unwrap();
-        assert!(output.in_flight());
+        let _ = output.submitted(Draft::default(), BUFFER, Duration::from_millis(1));
+        assert!(output.answered(BUFFER, Terminal::Shown).is_some());
     }
 
     #[test]
-    fn a_reset_awaits_nothing() {
+    fn a_reset_awaits_nothing_and_a_kept_turn_rests() {
         let mut output = OutputController::standard();
         submitted(&mut output, 1, BUFFER);
-        output.reset();
+        // Kept turns say nothing while a frame is awaited.
+        output.kept(Duration::from_millis(2));
+        let _ = output.reset();
         assert!(!output.in_flight());
-        assert_eq!(output.settle(BUFFER, Terminal::Shown), Settled::NotInFlight);
+        assert_eq!(output.answered(BUFFER, Terminal::Shown), None);
+        assert!(output.decide(input(3)).route().is_some());
+        output.kept(Duration::from_millis(3));
+        assert!(output.decide(input(4)).route().is_none());
     }
 
     #[test]
-    fn a_late_event_for_an_earlier_frame_does_not_acknowledge_the_next() {
-        // A (direct scanout) is in flight; a degrade resets the controller;
-        // composed frame B is submitted; A's late Shown arrives.
-        let mut output = OutputController::standard();
-        let direct = OutputTarget::Client(ContentId(5));
-        submitted(&mut output, 1, direct);
-        output.reset();
-        submitted(&mut output, 2, BUFFER);
-
-        for how in [Terminal::Shown, Terminal::Refused] {
-            assert_eq!(output.settle(direct, how), Settled::NotInFlight);
-        }
-        assert!(output.in_flight(), "B is still in flight");
-        assert_eq!(output.settle(BUFFER, Terminal::Shown), Settled::Applied);
-        assert_eq!(output.settle(BUFFER, Terminal::Shown), Settled::NotInFlight);
-        assert!(!output.in_flight());
-    }
-
-    #[test]
-    fn a_shown_with_nothing_in_flight_is_ignored_and_counted() {
-        let mut output = OutputController::standard();
-        for how in [Terminal::Shown, Terminal::Released] {
-            assert_eq!(output.settle(BUFFER, how), Settled::NotInFlight);
-        }
-        assert_eq!(
-            output.stats().ignored_events,
-            1,
-            "an ordinary Free is not counted"
-        );
-    }
-
-    #[test]
-    fn a_lost_answer_is_given_up_at_the_deadline_and_counted() {
+    fn a_lost_answer_is_given_up_at_the_deadline_and_still_heard() {
         let mut output = OutputController::standard();
         submitted(&mut output, 1, BUFFER);
         let waiting = output.decide(input(100));
@@ -331,22 +233,12 @@ mod tests {
             panic!("expected a bounded in-flight wait, got {waiting:?}");
         };
         let at = u64::try_from(deadline.as_millis()).unwrap();
-        let planned = output.decide(input(at));
-        assert_eq!(planned.route(), Some(Route::Composed));
-        assert_eq!(output.stats().watchdog_expirations, 1);
-        // The answer that finally arrives matches nothing.
-        assert_eq!(output.settle(BUFFER, Terminal::Shown), Settled::NotInFlight);
-        assert_eq!(output.stats().ignored_events, 1);
-    }
-
-    #[test]
-    fn a_refused_or_released_target_ends_its_flight() {
-        for how in [Terminal::Refused, Terminal::Released] {
-            let mut output = OutputController::standard();
-            submitted(&mut output, 1, BUFFER);
-            assert_eq!(output.settle(BUFFER, how), Settled::Applied);
-            assert!(!output.in_flight(), "{how:?}");
-        }
+        assert_eq!(output.decide(input(at)).route(), Some(Route::Composed));
+        assert_eq!(output.stats().flights.overdue, 1);
+        // The answer that finally arrives ends it, and no wait.
+        let late = output.answered(BUFFER, Terminal::Shown);
+        assert!(late.is_some_and(|late| !late.awaited));
+        assert_eq!(output.unanswered(), 0);
     }
 
     #[test]

@@ -45,20 +45,19 @@ fn told(floor: &Floor) -> (Vec<u64>, Vec<(u64, PresentationDiscardReason)>) {
     (presented, discarded)
 }
 
-/// Put a frame of `stack` through the sequence at `at`, under `decision`.
+/// Put a frame of `stack` through the sequence at `at`; one the screen does
+/// not take is composed instead for a `direct` one.
 fn submit(
     state: &mut State,
     stack: &[PresentedWindow],
     at: u64,
-    decision: PresentDecision,
+    direct: bool,
     put: Result<Option<Frame>, GpuFailure>,
 ) -> Result<bool, GpuFailure> {
     state.submit_frame(
         Outgoing {
             visible: stack,
-            begun: ms(at),
-            context: "test",
-            decision,
+            or_composed: direct,
         },
         || ms(at),
         |_| put,
@@ -69,20 +68,18 @@ fn render_failure() -> GpuFailure {
     GpuFailure::Frame(RenderError::Draw("out of memory".into()))
 }
 
-/// Nothing awaits the screen, the books are empty, and no error was absorbed.
+/// Nothing awaits the screen, and every frame has its answer.
 fn assert_nothing_in_flight(state: &State) {
     assert!(!state.presenter.in_flight());
-    assert_eq!(state.pending_presentations.pending_len(), 0);
-    assert_eq!(state.pending_presentations.trace.open_len(), 0);
-    assert_eq!(state.degraded, 0);
+    assert_eq!(state.presenter.unanswered(), 0);
 }
 
 #[test]
 fn no_buffer_leaves_nothing_in_flight_and_the_next_frame_is_planned() {
     let (mut state, floor) = state_and_floor();
-    let decision = decide_compose(&mut state, ms(1));
+    decide_compose(&mut state, ms(1));
     assert_eq!(
-        submit(&mut state, &[window(1, 4)], 1, decision, Ok(None)),
+        submit(&mut state, &[window(1, 4)], 1, false, Ok(None)),
         Ok(false)
     );
     assert_nothing_in_flight(&state);
@@ -94,14 +91,8 @@ fn no_buffer_leaves_nothing_in_flight_and_the_next_frame_is_planned() {
 #[test]
 fn a_render_failure_is_returned_and_leaves_nothing_in_flight() {
     let (mut state, floor) = state_and_floor();
-    let decision = decide_compose(&mut state, ms(1));
-    let failed = submit(
-        &mut state,
-        &[window(1, 4)],
-        1,
-        decision,
-        Err(render_failure()),
-    );
+    decide_compose(&mut state, ms(1));
+    let failed = submit(&mut state, &[window(1, 4)], 1, false, Err(render_failure()));
     assert_eq!(failed, Err(render_failure()));
     assert_nothing_in_flight(&state);
     let dropped = PresentationDiscardReason::Dropped;
@@ -127,35 +118,32 @@ fn a_transfer_the_screen_did_not_take_composes_in_the_same_turn() {
     });
     assert!(matches!(direct, PresentDecision::Scanout { .. }));
     // The screen does not take the app's buffer.
-    assert_eq!(submit(&mut state, &stack, 1, direct, Ok(None)), Ok(false));
+    assert_eq!(submit(&mut state, &stack, 1, true, Ok(None)), Ok(false));
     assert_nothing_in_flight(&state);
 
     // The same turn composes the same content, under the same decision.
     let put = Ok(Some(Frame::Buffer(0)));
-    assert_eq!(submit(&mut state, &stack, 1, direct, put), Ok(true));
+    assert_eq!(submit(&mut state, &stack, 1, false, put), Ok(true));
     assert!(state.presenter.in_flight());
-    assert_eq!(state.pending_presentations.pending_len(), 1);
-    assert_eq!(state.degraded, 0);
+    assert_eq!(state.presenter.unanswered(), 1);
 
-    // Known gap, pinned as it is ("A64 decision", finding c): the generation
-    // was reported discarded by the transfer, then is presented.
+    // One frame of it: presented, and never said to be lost (A64, finding c).
     state.apply_screen_event(shown(Frame::Buffer(0)), ms(2));
-    let dropped = PresentationDiscardReason::Dropped;
-    assert_eq!(told(&floor), (vec![8], vec![(8, dropped)]));
+    assert_eq!(told(&floor), (vec![8], vec![]));
 }
 
 #[test]
 fn a_late_shown_after_the_watchdog_reports_its_windows_and_keeps_the_new_flight() {
     let (mut state, floor) = state_and_floor();
-    let first = decide_compose(&mut state, ms(1));
+    decide_compose(&mut state, ms(1));
     let put = Ok(Some(Frame::Buffer(0)));
-    submit(&mut state, &[window(1, 4)], 1, first, put).unwrap();
+    submit(&mut state, &[window(1, 4)], 1, false, put).unwrap();
 
     // No answer for longer than a frame may take: the output goes on.
     let second = decide_compose(&mut state, ms(2_000));
     assert!(second.route().is_some());
     let put = Ok(Some(Frame::Buffer(1)));
-    submit(&mut state, &[window(1, 5)], 2_000, second, put).unwrap();
+    submit(&mut state, &[window(1, 5)], 2_000, false, put).unwrap();
 
     // The first frame was shown after all.
     state.apply_screen_event(shown(Frame::Buffer(0)), ms(2_001));
@@ -166,18 +154,36 @@ fn a_late_shown_after_the_watchdog_reports_its_windows_and_keeps_the_new_flight(
     assert_nothing_in_flight(&state);
 }
 
+/// N229 (A64): two frames without an answer, the older overdue, as the output
+/// starts afresh: the Floor hears of each window's content once, what both
+/// carried too, and the answers that come later say nothing to it.
+#[test]
+fn n229_one_reset_ends_every_flight_and_the_floor_hears_of_each_content_once() {
+    let (mut state, floor) = state_and_floor();
+    let both = window(2, 7);
+    for (buffer, own, at) in [(0, window(1, 4), 1), (1, window(1, 5), 2_000)] {
+        assert!(decide_compose(&mut state, ms(at)).route().is_some());
+        let put = Ok(Some(Frame::Buffer(buffer)));
+        submit(&mut state, &[both, own], at, false, put).unwrap();
+    }
+    assert_eq!(state.presenter.unanswered(), 2);
+    state.restart_output();
+    assert_nothing_in_flight(&state);
+    let reset = PresentationDiscardReason::Reset;
+    let told_once = vec![(4, reset), (5, reset), (7, reset)];
+    assert_eq!(told(&floor), (vec![], told_once));
+    for buffer in [0, 1] {
+        state.apply_screen_event(shown(Frame::Buffer(buffer)), ms(2_001));
+    }
+    assert_eq!(told(&floor), (vec![], vec![]));
+}
+
 #[test]
 fn a_dead_floor_does_not_hide_a_render_failure() {
     let (mut state, floor) = state_and_floor();
     drop(floor);
-    let decision = decide_compose(&mut state, ms(1));
-    let failed = submit(
-        &mut state,
-        &[window(1, 4)],
-        1,
-        decision,
-        Err(render_failure()),
-    );
+    decide_compose(&mut state, ms(1));
+    let failed = submit(&mut state, &[window(1, 4)], 1, false, Err(render_failure()));
     assert_eq!(failed, Err(render_failure()));
     assert_nothing_in_flight(&state);
 }

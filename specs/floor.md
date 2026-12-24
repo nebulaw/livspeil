@@ -110,8 +110,8 @@ The Floor currently serves or uses these Wayland protocols:
   and output submission to the session driver's `Shown` event. Advertisement
   remains gated until the delayed-submission, failure, pause/resume,
   direct-scanout and real-client acceptance matrix is complete. Session logs
-  retain a bounded, sampled identity trace and exact ledger totals for
-  queued, submitted, shown, discarded and replaced output records.
+  retain a bounded, sampled log of each window's content in frames and exact
+  totals of what became of the frames (`session frames`).
 
 The Floor validates client-owned buffers, reads shared-memory damage safely,
 and sends windows, pictures, input and lifecycle events to Live through the
@@ -1616,25 +1616,24 @@ one place.
 5. **An app's frame does not wait for the UI.** When only app content
    changed, the presenter plans without running the UI frame: direct, or
    composed from the last scene.
-6. **Every frame carries its identity** (window, generation, submission,
-   vblank) through each step, so the frame trace (F12.1) is a ring of
-   these records rather than added logging.
-   A frame's identity is its windows ordered by surface, built once by
-   `begin` into a shared slice that the trace record, the content ledger's
-   submission and the shown or released report all read (the visible list
-   is in stacking order). Each submission carries its trace id, and
-   `FrameTrace::close_released` and `close_shown` are the only way a
-   ledger end closes a record, so the host keeps no map of its own. When
-   open records reach their bound the oldest one that never reached an
-   output is dropped (`Evicted`, counted) and its identities reported;
-   completed records are bounded by count and by total entries. An error
-   in this bookkeeping or in the output controller
-   never ends the session: the host logs it (sampled, with the count),
-   counts it, resets the books and the presenter as a pause does and keeps
-   drawing. A screen `Shown`, `Refused` or `Free` of the frame in flight
-   ends its flight whatever the books say, so a degraded frame cannot leave
-   the presenter in flight (A61); an answer about any other target (late,
-   duplicate, from before a reset) is ignored and counted (A54).
+6. **A frame the screen has not answered about is one record** (A64): a
+   `Flight` in `Flights` (`livspeil-ui-compositor/src/flight.rs`), which the
+   output controller owns: what carries it (a screen buffer or an app's), the
+   content it shows (windows and generations, by surface) and until when it is
+   awaited. "In flight" is read from it and kept nowhere else.
+   - At most one flight is awaited. One whose answer does not come within a
+     second, or that another overtook, is overdue: it holds nothing up, and
+     still ends by its own late answer, which says nothing about a newer one.
+   - An answer (`Shown`, `Refused`, `Free`) ends the flight on its target and
+     no other; a pause, a resume and a new screen end all. Ending removes it,
+     so it ends once; an answer that finds none is counted.
+   - A generation may be in several flights (a window that did not change). The
+     Floor is told that it was not presented only when none carries it any more.
+   - Booking cannot fail: a frame's content is put in order as it is made
+     (`Draft`), and past 64 flights the oldest is given up. So nothing in it
+     can end a session (D97, A61).
+   - A window's buffer the screen does not take is composed in the same turn:
+     one frame, not one lost and one shown.
 
 **Owners.** The Floor owns callbacks, barriers and buffers, and answers
 them from one message Live sends per refresh (`Presented`: the vblank and,
@@ -1719,8 +1718,7 @@ routes a discard through `Presented`. Session and nested hosts keep
 Deterministic real Wayland socket acceptance now covers valid
 timing/sequence/refresh with Vsync and ZeroCopy flags, exact-generation
 discard, future-generation plus duplicate/unknown ordering, and missing timing
-for this opt-in feedback path. The `FrameTrace` remains internal evidence
-rather than a separate wire protocol; physical output/driver and real-client/
+for this opt-in feedback path. Physical output/driver and real-client/
 seat acceptance remain open, and `commit-timing-v1` remains out of scope.
 Tests: `n02b_p`, `n02b_q`, `n02b_r`, `n02b_s` (Floor), n36
 (nested), T78 (a callback-only client is answered 59.7 times a second on

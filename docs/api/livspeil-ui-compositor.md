@@ -18,90 +18,91 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 - `change::ChangeKind`
 
 ```rust
-/// Exact output-to-content ownership for pending frames.
+/// What an answer of the output ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answered {
+    /// Whether it was the frame awaited, and not an overdue one.
+    pub awaited: bool,
+    /// Shown: everything the frame showed.
+    pub content: Vec<PresentedContent>,
+}
+
+/// What a frame about to be put on an output shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Draft(_);
+// (and private fields)
+impl Draft {
+    /// A frame showing `content`, in any order: kept by surface, each surface once (its first), and no more than [`MAX_CONTENT_PER_FRAME`].
+    pub fn new(content: impl IntoIterator<Item = PresentedContent>) -> Self;
+    /// What it shows, by surface.
+    pub fn content(&self) -> &[PresentedContent];
+}
+
+/// Counters of the flights, for logs and the Debug mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlightStats {
+    /// Frames put on the output.
+    pub submitted: u64,
+    /// Frames it showed.
+    pub shown: u64,
+    /// Frames it refused.
+    pub refused: u64,
+    /// Frames it let go of without showing.
+    pub released: u64,
+    /// Frames replaced on their target before an answer.
+    pub replaced: u64,
+    /// Frames no longer asked about: a pause, a new screen, or the end.
+    pub reset: u64,
+    /// Frames given up because too many had no answer.
+    pub lost: u64,
+    /// Frames that never reached the output.
+    pub abandoned: u64,
+    /// Frames whose answer did not come in time.
+    pub overdue: u64,
+    /// Frames put on the output while another was awaited.
+    pub overlapped: u64,
+    /// Shown or refused answers that matched no flight (duplicates, or from before a reset).
+    pub unmatched: u64,
+}
+
+/// The frames an output has not answered about, oldest first.
 #[derive(Clone, Debug)]
-pub struct ContentLedger { /* private fields */ }
-impl ContentLedger {
-    /// Construct an empty ledger.
-    pub fn new() -> Self;
-    /// Current bounded counters.
-    pub const fn stats(&self) -> LedgerStats;
-    /// Number of output targets currently waiting for a terminal boundary.
-    pub fn pending_len(&self) -> usize;
-    /// Whether an output target currently has a pending submission.
-    pub fn contains(&self, target: OutputTarget) -> bool;
-    /// Read the exact pending submission for one output target.
-    pub fn pending(&self, target: OutputTarget) -> Option<&Submission>;
-    /// Iterate over all pending submissions in deterministic target order.
-    pub fn pending_submissions(&self) -> impl Iterator<Item = &Submission>;
-    /// Capture one exact output submission.
+pub struct Flights { /* private fields */ }
+impl Flights {
+    /// No frame yet; one is awaited for `timeout`.
+    pub fn new(timeout: Duration) -> Self;
+    /// The counters.
+    pub const fn stats(&self) -> FlightStats;
+    /// How many frames have no answer, the overdue ones included.
+    pub fn len(&self) -> usize;
+    /// Whether every frame was answered.
+    pub fn is_empty(&self) -> bool;
+    /// Until when a frame is awaited, if one is.
+    pub fn awaited_until(&self) -> Option<Duration>;
+    /// `draft` was put on `target` at `now` and is awaited.
     pub fn submit(
         &mut self,
+        draft: Draft,
         target: OutputTarget,
-        route: Route,
-        content: SharedContent,
-        trace: Option<TraceFrameId>,
-    ) -> Result<SubmitResult, LedgerError>;
-    /// Complete the exact target at the output's shown boundary.
-    pub fn shown(
-        &mut self,
-        target: OutputTarget,
-        presented_at: Option<std::time::Duration>,
-        sequence: Option<u64>,
-    ) -> Option<ShownSubmission>;
-    /// Release one exact target without treating it as shown.
-    pub fn released(&mut self, target: OutputTarget) -> Option<ReleasedSubmission>;
-    /// Release one exact target with an adapter-supplied forensic reason.
-    pub fn released_as(
-        &mut self,
-        target: OutputTarget,
-        reason: ReleaseReason,
-    ) -> Option<ReleasedSubmission>;
-    /// Release every pending target at a pause or output-epoch reset.
-    pub fn reset(&mut self) -> Vec<ReleasedSubmission>;
-}
-// impl Default
-
-/// Why a ledger operation was rejected without changing ledger state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LedgerError {
-    /// The ledger has reached its bounded pending-target limit.
-    TooManyPending,
-    /// A submission has more than the bounded number of content identities.
-    TooManyContent,
-    /// A surface identity cannot be the retained-scene root.
-    InvalidSurface(NodeId),
-    /// A generation of zero cannot identify committed content.
-    InvalidGeneration,
-    /// The same surface was attached twice to one output frame.
-    DuplicateSurface(NodeId),
-    /// Content is not in strictly ascending surface order.
-    UnorderedContent,
-    /// Submission identifiers are exhausted.
-    IdExhausted,
-}
-// impl Display, Error
-
-/// Bounded counters exposed to diagnostics without exposing mutable ledger state.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LedgerStats {
-    /// Number of accepted submissions.
-    pub submitted: u64,
-    /// Number of submissions that reached the shown boundary.
-    pub shown: u64,
-    /// Number of submissions released before being shown.
-    pub released: u64,
-    /// Number of submissions replaced by a newer target occupant.
-    pub replaced: u64,
+        now: Duration,
+    ) -> Vec<PresentedContent>;
+    /// `draft` never reached the output: its content that no flight carries.
+    pub fn abandon(&mut self, draft: &Draft) -> Vec<PresentedContent>;
+    /// Stop waiting for a frame whose answer has not come by `now`: the output may have lost it, and nothing else would end the wait.
+    pub fn expire(&mut self, now: Duration);
+    /// The output says what became of the frame on `target`.
+    pub fn answer(&mut self, target: OutputTarget, how: Terminal) -> Option<Answered>;
+    /// Nothing is asked about any more.
+    pub fn reset(&mut self) -> Vec<PresentedContent>;
 }
 
-/// Maximum number of visible content identities attached to one submission.
-pub const MAX_CONTENT_PER_SUBMISSION: usize = 4096;
+/// The most content identities one frame carries.
+pub const MAX_CONTENT_PER_FRAME: usize = 4096;
 
-/// Maximum number of output targets that may be pending at once.
-pub const MAX_PENDING_SUBMISSIONS: usize = 64;
+/// The most frames without an answer that are kept.
+pub const MAX_FLIGHTS: usize = 64;
 
-/// An output target whose identity cannot collide between composed and direct paths.
+/// What of an output carries a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum OutputTarget {
     /// A compositor-owned output buffer.
@@ -110,7 +111,7 @@ pub enum OutputTarget {
     Client(ContentId),
 }
 
-/// One retained-scene surface contribution in an output submission.
+/// One surface's contribution to a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PresentedContent {
     /// Scene surface identity.
@@ -121,76 +122,18 @@ pub struct PresentedContent {
     pub zero_copy: bool,
 }
 
-/// Why a pending submission was released.
+/// How the output ended the flight of a frame it had accepted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReleaseReason {
-    /// A newer submission replaced it on the same target.
-    Replaced,
-    /// The output released the target without showing it.
-    OutputReleased,
-    /// The output rejected a direct-scanout submission.
-    OutputRefused,
-    /// The output epoch was reset or paused.
-    Reset,
+pub enum Terminal {
+    /// The output showed the frame.
+    Shown,
+    /// The output refused the frame (a direct-scanout candidate it could not use).
+    Refused,
+    /// The output let go of the frame's target without showing it.
+    Released,
 }
 
-/// A submission removed before it reached a shown boundary.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReleasedSubmission {
-    /// The removed submission.
-    pub submission: Submission,
-    /// Why the output stopped carrying it.
-    pub reason: ReleaseReason,
-}
-
-/// The content of one frame, validated and shared: the trace record, the submission and the shown or released report all hold the same slice, so a frame's identity is built once and never copied per stage.
-pub type SharedContent = Arc<[PresentedContent]>;
-
-/// A submission removed by the exact output `Shown` boundary.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShownSubmission {
-    /// The content identities that were actually shown.
-    pub submission: Submission,
-    /// Monotonic output timestamp, supplied by the adapter.
-    pub presented_at: Option<std::time::Duration>,
-    /// Output sequence, when the backend supplied one.
-    pub sequence: Option<u64>,
-}
-
-/// The content and route captured when a target was submitted.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Submission {
-    /// Ledger identity of this submission.
-    pub id: SubmissionId,
-    /// Output target that carries it.
-    pub target: OutputTarget,
-    /// Composed or direct route.
-    pub route: Route,
-    /// Exact surfaces and generations visible in the output frame.
-    pub content: SharedContent,
-    /// The frame-trace record of the frame this submission carries, which ends together with it (see `FrameTrace::close_released`).
-    pub trace: Option<TraceFrameId>,
-}
-
-/// Stable identity assigned to one output submission.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SubmissionId(pub u64);
-
-/// Result of submitting a target.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SubmitResult {
-    /// The newly assigned submission.
-    pub submission: Submission,
-    /// The prior target occupant, if this target was already pending.
-    pub replaced: Option<ReleasedSubmission>,
-}
-
-/// Validate `content` and share it: sorted by surface, at most [`MAX_CONTENT_PER_SUBMISSION`] entries, no root surface, no zero generation and no surface twice.
-pub fn shared_content(
-    mut content: Vec<PresentedContent>,
-) -> Result<SharedContent, LedgerError>;
-
-/// The single owner of one output's policy: what to do at each refresh, and which frame the output still owes an answer about.
+/// The single owner of one output's policy: what to do at each refresh, and which frames the output still owes an answer about.
 #[derive(Debug)]
 pub struct OutputController { /* private fields */ }
 impl OutputController {
@@ -204,71 +147,40 @@ impl OutputController {
     pub fn set_refresh_interval(&mut self, interval: Duration);
     /// Decide one snapshot.
     pub fn decide(&mut self, input: PresenterInput) -> PresentDecision;
-    /// Acknowledge that the frame `decision` allowed was submitted on `target`.
+    /// The frame `draft` was put on `target` at `now`: it is awaited.
     pub fn submitted(
         &mut self,
-        decision: PresentDecision,
+        draft: Draft,
         target: OutputTarget,
-    ) -> Result<(), OutputError>;
-    /// The output ended the flight of the frame on `target`.
-    pub fn settle(&mut self, target: OutputTarget, how: Terminal) -> Settled;
+        now: Duration,
+    ) -> Vec<PresentedContent>;
+    /// The frame `draft` never reached the output: its content that is not on its way with another.
+    pub fn abandoned(&mut self, draft: &Draft) -> Vec<PresentedContent>;
+    /// The output says what became of the frame on `target`.
+    pub fn answered(&mut self, target: OutputTarget, how: Terminal) -> Option<Answered>;
     /// The output boundary's counters.
     pub const fn stats(&self) -> OutputStats;
     /// A turn at `now` is over: rest until the next refresh if it put no frame in flight.
     pub fn kept(&mut self, now: Duration);
-    /// Start afresh (a pause, a resume, a new screen): whatever was in flight is no longer awaited.
-    pub fn reset(&mut self);
+    /// Start afresh (a pause, a resume, a new screen): nothing on its way is asked about any more.
+    pub fn reset(&mut self) -> Vec<PresentedContent>;
     /// The current covering fact used to fill a later snapshot.
     pub fn covering(&self) -> Option<super::Covering>;
-    /// Whether a frame is waiting for the output boundary.
-    pub const fn in_flight(&self) -> bool;
+    /// Whether a frame is awaited.
+    pub fn in_flight(&self) -> bool;
+    /// How many frames have no answer, those no longer awaited included.
+    pub fn unanswered(&self) -> usize;
     /// The current variable-refresh request.
     pub const fn variable_refresh(&self) -> bool;
 }
 
-/// Why a submission could not be acknowledged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OutputError {
-    /// The decision submits no frame.
-    NoRoute,
-    /// A frame is in flight already.
-    InFlight,
-}
-// impl Display, Error
-
 /// Bounded counters of the output boundary, for logs and the Debug mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OutputStats {
-    /// Frames in flight that outlived their deadline and were given up.
-    pub watchdog_expirations: u64,
-    /// Shown or refused answers that matched no frame in flight (late, duplicate or from before a reset).
-    pub ignored_events: u64,
-    /// Frames the output refused.
-    pub refused: u64,
-    /// Frames the output released without showing.
-    pub released: u64,
+    /// What became of the frames.
+    pub flights: FlightStats,
     /// Times that went backwards and refresh intervals no screen has, which the presenter replaced.
     pub clamped: u64,
-}
-
-/// What a terminal event did to the controller.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Settled {
-    /// The event ended the flight of the frame in flight.
-    Applied,
-    /// No frame on that target was in flight (a late, duplicate or already reset event); nothing changed.
-    NotInFlight,
-}
-
-/// How the output ended the flight of a frame it had accepted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Terminal {
-    /// The output showed the frame.
-    Shown,
-    /// The output refused the frame (a direct-scanout candidate it could not use).
-    Refused,
-    /// The output let go of the frame's target without showing it.
-    Released,
 }
 
 /// The content class used by the variable-refresh policy.
@@ -337,28 +249,26 @@ impl Presenter {
     pub fn standard() -> Self;
     /// The currently requested variable-refresh state.
     pub const fn variable_refresh(&self) -> bool;
-    /// Whether a submitted frame is waiting for the output boundary.
-    pub const fn in_flight(&self) -> bool;
-    /// How many times a frame in flight outlived its deadline and was given up.
-    pub const fn watchdog_expirations(&self) -> u64;
+    /// How long a frame put on the output is awaited.
+    pub const fn in_flight_timeout(&self) -> Duration;
     /// How many times and refresh intervals outside what the policy takes were replaced by ones it does.
     pub const fn clamped(&self) -> u64;
-    /// The target of the frame waiting for the output boundary, if any.
-    pub fn in_flight_target(&self) -> Option<OutputTarget>;
     /// The last known covering surface, for a decision without a new scene.
     pub fn covering(&self) -> Option<Covering>;
     /// Apply the user's refresh policy from `seat.toml`.
     pub fn set_refresh_mode(&mut self, mode: RefreshMode);
     /// Follow the active output's measured refresh interval for no-op rests.
     pub fn set_refresh_interval(&mut self, interval: Duration);
-    /// Decide exactly one output action from the supplied refresh facts.
-    pub fn decide(&mut self, input: PresenterInput) -> PresentDecision;
-    /// Record that a composed or direct frame was submitted to `target`.
-    pub fn submitted(&mut self, target: OutputTarget);
-    /// Record that no visible frame was submitted at `now`: rest until the next refresh.
+    /// Decide exactly one output action from the supplied refresh facts, a frame being awaited until `awaited_until` if one is.
+    pub fn decide(
+        &mut self,
+        input: PresenterInput,
+        awaited_until: Option<Duration>,
+    ) -> PresentDecision;
+    /// Record that no visible frame was submitted at `now`, and none is awaited, whose answer would be the next refresh: rest until that.
     pub fn kept(&mut self, now: Duration);
-    /// Record that the output showed, refused or released `target`.
-    pub fn settle(&mut self, target: OutputTarget) -> bool;
+    /// Record that a frame was put on the output, or answered: a rest is over.
+    pub fn moved_on(&mut self);
     /// Reset the output boundary and covering facts after a pause or new screen epoch.
     pub fn reset(&mut self);
 }
@@ -441,227 +351,6 @@ pub enum WaitReason {
     Rest,
     /// The output has no writable buffer.
     NoBuffer,
-}
-
-/// The result of [`FrameTrace::begin`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Begun {
-    /// The new record.
-    pub id: TraceFrameId,
-    /// The record dropped to make room, if the open bound was reached.
-    pub evicted: Option<FrameRecord>,
-}
-
-/// Why an open lifecycle was dropped before submission or presentation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DropReason {
-    /// The scene or content was replaced before output could use it.
-    Superseded,
-    /// A screen epoch or pause invalidated it.
-    Reset,
-    /// No output buffer became available before the caller abandoned it.
-    NoBuffer,
-    /// The renderer rejected the content.
-    RenderFailure,
-    /// The open-record bound was reached and this was the oldest record that had not reached the output.
-    Evicted,
-}
-
-/// One complete or in-flight frame record.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FrameRecord {
-    /// Trace identity.
-    pub id: TraceFrameId,
-    /// Content generations captured at commit time.
-    pub content: SharedContent,
-    /// Time at which the app commit entered the trace.
-    pub committed_at: Duration,
-    /// Time at which content became ready for the presenter.
-    pub ready_at: Option<Duration>,
-    /// Time at which the output target accepted the frame.
-    pub submitted_at: Option<Duration>,
-    /// Exact output target, once submitted.
-    pub target: Option<OutputTarget>,
-    /// Composed or direct route, once submitted.
-    pub route: Option<Route>,
-    /// Ledger submission identity, once submitted.
-    pub submission: Option<SubmissionId>,
-    /// Current lifecycle stage.
-    pub state: FrameState,
-    /// Terminal output evidence, if complete.
-    pub outcome: Option<TraceOutcome>,
-}
-// (and private fields)
-
-/// Lifecycle stage of a trace record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FrameState {
-    /// The app committed content; no output submission exists yet.
-    Open,
-    /// The exact content was submitted to an output target.
-    Submitted,
-    /// The output boundary confirmed this frame was shown.
-    Shown,
-    /// The output released the frame without showing it.
-    Released,
-    /// The compositor discarded the frame before a shown boundary.
-    Dropped,
-}
-
-/// A bounded frame lifecycle trace.
-#[derive(Clone, Debug)]
-pub struct FrameTrace { /* private fields */ }
-impl FrameTrace {
-    /// Construct an empty trace.
-    pub fn new() -> Self;
-    /// Start a trace at the app commit boundary.
-    pub fn begin(
-        &mut self,
-        committed_at: Duration,
-        content: Vec<super::PresentedContent>,
-    ) -> Result<Begun, TraceError>;
-    /// The content of an open record, shared (no copy).
-    pub fn content_of(&self, id: TraceFrameId) -> Option<SharedContent>;
-    /// Mark content ready for the presenter.
-    pub fn ready(&mut self, id: TraceFrameId, at: Duration) -> Result<(), TraceError>;
-    /// Attach the exact ledger submission and output route.
-    pub fn submitted(
-        &mut self,
-        id: TraceFrameId,
-        submission: SubmissionId,
-        target: OutputTarget,
-        route: Route,
-        at: Duration,
-    ) -> Result<(), TraceError>;
-    /// Complete a submitted frame at the exact output shown boundary.
-    pub fn shown(
-        &mut self,
-        id: TraceFrameId,
-        at: Duration,
-        presented_at: Option<Duration>,
-        sequence: Option<u64>,
-    ) -> Result<(), TraceError>;
-    /// Complete a submitted frame released without being shown.
-    pub fn released(
-        &mut self,
-        id: TraceFrameId,
-        at: Duration,
-        reason: ReleaseReason,
-    ) -> Result<(), TraceError>;
-    /// Complete an open or submitted frame without an output boundary.
-    pub fn dropped(
-        &mut self,
-        id: TraceFrameId,
-        at: Duration,
-        reason: DropReason,
-    ) -> Result<(), TraceError>;
-    /// End the record of a submission the ledger released, with the ledger's own reason.
-    pub fn close_released(
-        &mut self,
-        released: &ReleasedSubmission,
-        at: Duration,
-    ) -> Result<(), TraceError>;
-    /// End the record of a submission the ledger showed.
-    pub fn close_shown(
-        &mut self,
-        shown: &ShownSubmission,
-        at: Duration,
-    ) -> Result<(), TraceError>;
-    /// In-flight records, ordered by trace identity.
-    pub fn open(&self) -> impl Iterator<Item = &FrameRecord>;
-    /// Completed records, oldest first.
-    pub fn completed(&self) -> impl Iterator<Item = &FrameRecord>;
-    /// Number of in-flight records.
-    pub fn open_len(&self) -> usize;
-    /// Number of retained completed records.
-    pub fn completed_len(&self) -> usize;
-    /// Bounded counters.
-    pub const fn stats(&self) -> TraceStats;
-}
-// impl Default
-
-/// Maximum number of content entries held by all completed records together.
-pub const MAX_COMPLETED_ENTRIES: usize = 65_536;
-
-/// Maximum number of completed records retained for forensic inspection.
-pub const MAX_COMPLETED_FRAMES: usize = 2048;
-
-/// Maximum number of frame lifecycles that may be open simultaneously.
-pub const MAX_OPEN_FRAMES: usize = 256;
-
-/// Why a trace operation was rejected without changing a record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TraceError {
-    /// Trace identities are exhausted.
-    IdExhausted,
-    /// The open-record bound was reached and every open record has been submitted, so none can be evicted.
-    TooManyOpen,
-    /// Content identity failed the ledger's validation rules.
-    InvalidContent(LedgerError),
-    /// An operation referred to a frame already terminal or never opened.
-    UnknownFrame(TraceFrameId),
-    /// The operation is not legal from the current lifecycle stage.
-    InvalidTransition {
-        /// The frame being advanced.
-        frame: TraceFrameId,
-        /// Current stage.
-        state: FrameState,
-        /// Requested operation.
-        operation: &'static str,
-    },
-    /// A ledger end named a submission this record does not carry.
-    SubmissionMismatch(TraceFrameId),
-    /// An event arrived before the previous event for the same frame.
-    TimeWentBackwards {
-        /// Previous accepted time.
-        previous: Duration,
-        /// Rejected event time.
-        attempted: Duration,
-    },
-}
-// impl Display, Error
-
-/// Stable identity assigned by the trace when an app commit enters it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TraceFrameId(pub u64);
-
-/// The terminal evidence attached to a completed frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TraceOutcome {
-    /// The output showed the frame at this time and sequence.
-    Shown {
-        /// Output time, if the backend supplied one.
-        presented_at: Option<Duration>,
-        /// Output sequence, if the backend supplied one.
-        sequence: Option<u64>,
-    },
-    /// The output released it without showing it.
-    Released {
-        /// Release classification from the output boundary.
-        reason: ReleaseReason,
-    },
-    /// The compositor abandoned it before an output boundary.
-    Dropped {
-        /// Why no output boundary was reached.
-        reason: DropReason,
-    },
-}
-
-/// Bounded counters exposed to the Debug mode and logs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TraceStats {
-    /// Frames that entered the trace.
-    pub started: u64,
-    /// Frames reaching a shown boundary.
-    pub shown: u64,
-    /// Frames released before being shown.
-    pub released: u64,
-    /// Frames dropped before being shown.
-    pub dropped: u64,
-    /// Completed records evicted from the ring.
-    pub evicted: u64,
-    /// Open records dropped to make room for a newer one.
-    pub evicted_open: u64,
 }
 
 /// The root node is reserved and cannot be created or removed by a caller.
