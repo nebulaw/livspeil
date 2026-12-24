@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use livspeil_ui_core::{App, ImageData, Model};
+use livspeil_ui_theme::Theme;
 use livspeil_ui_widgets::{Env, Picker, PickerItem};
 
 use crate::app_icon::AppIcons;
@@ -338,6 +339,13 @@ struct Catalog {
     shown: Vec<usize>,
 }
 
+/// The side apps' icons are read at, in pixels: twice the side they are
+/// shown at, so they are sharp at a scale of 2 and halve evenly at 1.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn icon_px(theme: &Theme) -> u32 {
+    (theme.tokens.components.picker.icon_size * 2.0).round() as u32
+}
+
 /// Shown for an app that installs no icon of its own, or none yet read.
 const NO_ICON: &str = "filled/bx-window";
 
@@ -431,7 +439,8 @@ impl Launcher {
     pub fn watch_installed(self, app: &App, mut installed: crate::apps::Installed) {
         let apps = installed.scan();
         let mut c = self.state.read(app).catalog.borrow_mut();
-        c.icons.reload(apps.clone(), installed.data_dirs());
+        c.icons
+            .reload(apps.clone(), installed.data_dirs(), icon_px(app.theme()));
         c.apps = apps;
         c.shown.clear();
         c.installed = Some(installed);
@@ -458,12 +467,15 @@ impl Launcher {
     pub fn open(self, app: &mut App) {
         {
             let c = &mut *self.state.read(app).catalog.borrow_mut();
-            if let Some(installed) = &mut c.installed
-                && let Some(apps) = installed.changed()
-            {
-                c.icons.reload(apps.clone(), installed.data_dirs());
-                c.apps = apps;
-                c.shown.clear();
+            if let Some(installed) = &mut c.installed {
+                let changed = installed.changed();
+                let px = icon_px(app.theme());
+                if changed.is_some() || px != c.icons.px() {
+                    let apps = changed.unwrap_or_else(|| c.apps.clone());
+                    c.icons.reload(apps.clone(), installed.data_dirs(), px);
+                    c.apps = apps;
+                    c.shown.clear();
+                }
             }
         }
         let hooked = self.state.read(app).catalog.borrow().hook.is_some();

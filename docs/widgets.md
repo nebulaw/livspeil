@@ -261,7 +261,7 @@ know when they are leaving, so closing animates and removal happens after
 
 `Dialog::new(&env, title).message(..).button(DialogButton::new("Delete")
 .destructive().default_button().on_press(..))`, `.sheet()` for a sheet
-attached to the window's top edge. A scrim (black at 45% dark, 25% light)
+attached to the window's top edge. A scrim (the `scrim` color role: black at 45% dark, 25% light)
 takes every press (`dismiss_on_scrim` makes it cancel). Focus goes to the
 default button and Tab cycles inside the scrim and panel (a focus scope);
 Enter presses the default button unless a button has focus (then that
@@ -291,11 +291,11 @@ returns focus and calls `on_pick` with the item. `set_hints` sets what the
 empty field and the empty list say. The query field is named
 `<name>-query`, rows `<name>:<label>`. Releasing its dialog releases the
 whole picker. `float(app)` floats it near the top of the
-window, as Live's launcher does: no title, the window's corner radii, a
+window, as Live's launcher does: no title, corner radii of its own, a
 dimmed scrim, a Frost panel, and the panel fades and scales in. A search
-mark (`basic/bx-search`) stands before the query, in the column of the
-rows' icons (optional: `PickerItem::icon(name)` for a glyph of the set,
-`PickerItem::image(data)` for a picture in its own colors). The
+mark (`basic/bx-search`) stands before the query, at the panel's padding. A
+row's icon is optional: `PickerItem::icon(name)` for a glyph of the set,
+`PickerItem::image(data)` for a picture in its own colors. The
 rounded rows and the separator stand clear of the panel's edges. The sizes are the
 theme's component styles, `[components.picker]` for the rows and
 `[components.spotlight]` for the floating panel (`docs/configuration.md`).

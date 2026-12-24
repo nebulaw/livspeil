@@ -121,10 +121,12 @@ pub struct ColorRoles {
     pub edge_focused: Color,
     /// The edge of an unfocused window.
     pub edge_unfocused: Color,
+    /// What dims the screen behind a dialog.
+    pub scrim: Color,
 }
 
 /// Role names as used in `theme.toml`.
-pub const COLOR_ROLE_NAMES: [&str; 16] = [
+pub const COLOR_ROLE_NAMES: [&str; 17] = [
     "surface.0",
     "surface.1",
     "surface.2",
@@ -141,6 +143,7 @@ pub const COLOR_ROLE_NAMES: [&str; 16] = [
     "highlight.top",
     "edge.focused",
     "edge.unfocused",
+    "scrim",
 ];
 
 impl ColorRoles {
@@ -163,6 +166,7 @@ impl ColorRoles {
             "highlight.top" => &mut self.top_highlight,
             "edge.focused" => &mut self.edge_focused,
             "edge.unfocused" => &mut self.edge_unfocused,
+            "scrim" => &mut self.scrim,
             _ => return None,
         })
     }
@@ -188,6 +192,7 @@ impl ColorRoles {
             top_highlight: Color::WHITE.with_alpha(0.08),
             edge_focused: Color::WHITE.with_alpha(0.14),
             edge_unfocused: Color::WHITE.with_alpha(0.06),
+            scrim: Color::BLACK.with_alpha(0.45),
         }
     }
 
@@ -216,6 +221,7 @@ impl ColorRoles {
             top_highlight: Color::WHITE.with_alpha(0.60),
             edge_focused: Color::BLACK.with_alpha(0.16),
             edge_unfocused: Color::BLACK.with_alpha(0.08),
+            scrim: Color::BLACK.with_alpha(0.25),
         }
     }
 }

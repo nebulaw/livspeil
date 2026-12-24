@@ -15,6 +15,7 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 
 Also re-exported here, not expanded (from another crate, or made by a macro):
 
+- `components::PickerSearchStyle`
 - `components::PickerStyle`
 - `components::SpotlightStyle`
 
@@ -491,7 +492,7 @@ impl Style {
 pub const THEME_FILE: &str = "theme.toml";
 
 /// Role names as used in `theme.toml`.
-pub const COLOR_ROLE_NAMES: [&str; 16] = _;
+pub const COLOR_ROLE_NAMES: [&str; 17] = _;
 
 /// Semantic color roles.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -522,6 +523,8 @@ pub struct ColorRoles {
     pub edge_focused: Color,
     /// The edge of an unfocused window.
     pub edge_unfocused: Color,
+    /// What dims the screen behind a dialog.
+    pub scrim: Color,
 }
 impl ColorRoles {
     /// The role called `name` (see [`COLOR_ROLE_NAMES`]).

@@ -55,17 +55,6 @@ pub(crate) struct FieldSize {
     pub(crate) height: f32,
 }
 
-impl FieldSize {
-    /// Text of `font` px in a field twice as high, so the largest size
-    /// keeps a comfortable line.
-    pub(crate) fn of_font(font: f32) -> Self {
-        FieldSize {
-            font,
-            height: font * 2.0,
-        }
-    }
-}
-
 type SizeFn = Rc<dyn Fn(&Theme) -> FieldSize>;
 
 /// A single-line text input.
@@ -169,7 +158,10 @@ impl TextField {
     /// to twice it, so a large query keeps its proportions.
     #[must_use]
     pub fn font_size(self, size: f32) -> Self {
-        self.sized_by(move |_| FieldSize::of_font(size))
+        self.sized_by(move |_| FieldSize {
+            font: size,
+            height: size * 2.0,
+        })
     }
 
     /// As large as `size` says for the theme.

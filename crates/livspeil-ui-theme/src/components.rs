@@ -57,6 +57,16 @@ impl Value for f32 {
     }
 }
 
+impl Value for Option<f32> {
+    fn from_number(x: f64) -> Option<Self> {
+        f32::from_number(x).map(Some)
+    }
+
+    fn number(self) -> Option<f32> {
+        self
+    }
+}
+
 impl Value for usize {
     const KIND: &'static str = "a whole number ";
 
@@ -99,6 +109,9 @@ macro_rules! component_styles {
                 #[doc = $about:literal]
                 $field:ident: $ty:ty = $default:expr, $min:literal to $max:literal;
             )*
+            $(
+                + $part:ident: $part_style:ident, $part_raw:ident = $part_about:literal;
+            )*
         }
     )*) => {$(
         $(#[$meta])*
@@ -108,11 +121,18 @@ macro_rules! component_styles {
                 #[doc = $about]
                 pub $field: $ty,
             )*
+            $(
+                #[doc = $part_about]
+                pub $part: $part_style,
+            )*
         }
 
         impl Default for $style {
             fn default() -> Self {
-                $style { $($field: $default,)* }
+                $style {
+                    $($field: $default,)*
+                    $($part: $part_style::default(),)*
+                }
             }
         }
 
@@ -121,12 +141,16 @@ macro_rules! component_styles {
         #[serde(deny_unknown_fields)]
         struct $raw {
             $($field: Option<Spanned<f64>>,)*
+            $($part: Option<$part_raw>,)*
         }
 
         impl $raw {
             fn apply(self, style: &mut $style, err: &ErrFn<'_>) -> Result<(), ConfigError> {
                 $(if let Some(value) = &self.$field {
                     style.$field = read(stringify!($field), value, ($min, $max), err)?;
+                })*
+                $(if let Some(raw) = self.$part {
+                    raw.apply(&mut style.$part, err)?;
                 })*
                 Ok(())
             }
@@ -135,14 +159,15 @@ macro_rules! component_styles {
         impl $style {
             fn settings() -> Vec<StyleSetting> {
                 let style = $style::default();
-                vec![$(StyleSetting {
+                let own = vec![$(StyleSetting {
                     table: $table,
                     name: stringify!($field),
                     about: $about.trim_ascii(),
                     default: style.$field.number(),
                     min: $min,
                     max: $max,
-                },)*]
+                },)*];
+                [own, $($part_style::settings(),)*].concat()
             }
         }
     )*};
@@ -165,6 +190,21 @@ component_styles! {
         icon_gap: f32 = 12.0, 0.0 to 100.0;
         /// Space above and below the note under the rows.
         note_gap: f32 = 8.0, 0.0 to 100.0;
+        + search: PickerSearchStyle, RawPickerSearch = "The search row above the rows.";
+    }
+
+    /// The search row of every picker: its icon and the query.
+    PickerSearchStyle, RawPickerSearch, "components.picker.search" {
+        /// Height of the search row, never less than its text needs.
+        height: f32 = 56.0, 16.0 to 200.0;
+        /// Size of the query's text.
+        text_size: f32 = 28.0, 8.0 to 100.0;
+        /// Size of the search icon, never more than the row's height.
+        icon_size: f32 = 28.0, 8.0 to 128.0;
+        /// Space before the search icon, inside the panel's `pad_x`.
+        pad_x: f32 = 0.0, 0.0 to 200.0;
+        /// Space between the search icon and the query.
+        gap: f32 = 12.0, 0.0 to 100.0;
     }
 
     /// The spotlight: the panel of a picker that floats near the top.
@@ -183,6 +223,8 @@ component_styles! {
         rows: usize = 8, 1.0 to 50.0;
         /// The scale it opens from and closes to; 1 only fades.
         open_scale: f32 = 0.94, 0.5 to 1.0;
+        /// How dark the screen behind gets: 0 not at all, 1 black; unset, as `scrim`.
+        dim: Option<f32> = None, 0.0 to 1.0;
     }
 }
 

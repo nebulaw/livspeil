@@ -201,6 +201,7 @@ Scopes in use:
 |---|---|
 | `windows` | Live Mode's windows: moving, resizing, opening, closing, sending to another workspace. |
 | `workspaces` | Live Mode's workspace switch: the slide (a crossfade under Reduce Motion). `[overrides.workspaces] speed = 0` turns it off without touching window motion. |
+| `picker` | The spotlight's opening and closing (124 and 111 ms at speed 1), its dimming, and every picker's height as the results change. |
 
 A scope without an override uses the global values; `[overrides.windows]`
 does not change the workspace switch. Live Mode uses the `large` class in
@@ -273,7 +274,9 @@ The color roles are `surface.0`, `surface.1`, `surface.2`, `surface.3`, `text.pr
 `text.secondary`, `text.tertiary`, `accent`, `danger`, `warning`, `success`,
 `focus-ring`, `highlight.row` (the highlighted row of menus and lists),
 `highlight.top` (a faint top inner highlight on raised surfaces),
-`edge.focused` and `edge.unfocused` (window edges). The last four default
+`edge.focused` and `edge.unfocused` (window edges), and `scrim` (what dims
+the screen behind a dialog; black at 0.45 in dark, 0.25 in light). The
+highlights and edges default
 to white overlays in dark (0.10, 0.08, 0.14, 0.06) and to neutral overlays
 in light.
 
@@ -292,7 +295,8 @@ against `surface.1` (a lightness difference of at least 0.30).
 Sizes that belong to one widget, applied as the file is saved, also to one
 that is open. `[components.picker]` is the rows of every picker (the
 spotlight's, and Dream's lists in a dialog); `[components.spotlight]` is the
-panel of the spotlight (mod+Space). For corners that run parallel, `radius`
+panel of the spotlight (mod+Space). `components.spotlight.dim` replaces how dark
+`scrim` is, for the spotlight only. For corners that run parallel, `radius`
 is `row_radius` plus the space around the rows.
 
 | Key | Range | Default | Meaning |
@@ -304,6 +308,11 @@ is `row_radius` plus the space around the rows.
 | `components.picker.icon_size` | 8 to 128 | 24 | Side of a row's icon, never more than the row's height. |
 | `components.picker.icon_gap` | 0 to 100 | 12 | Space between a row's icon and its label. |
 | `components.picker.note_gap` | 0 to 100 | 8 | Space above and below the note under the rows. |
+| `components.picker.search.height` | 16 to 200 | 56 | Height of the search row, never less than its text needs. |
+| `components.picker.search.text_size` | 8 to 100 | 28 | Size of the query's text. |
+| `components.picker.search.icon_size` | 8 to 128 | 28 | Size of the search icon, never more than the row's height. |
+| `components.picker.search.pad_x` | 0 to 200 | 0 | Space before the search icon, inside the panel's `pad_x`. |
+| `components.picker.search.gap` | 0 to 100 | 12 | Space between the search icon and the query. |
 | `components.spotlight.width` | 160 to 4000 | 680 | Width of the panel, kept inside the screen. |
 | `components.spotlight.radius` | 0 to 100 | 18 | Corner radius of the panel. |
 | `components.spotlight.pad_x` | 0 to 200 | 15 | Space between the panel's sides and what it holds. |
@@ -311,6 +320,7 @@ is `row_radius` plus the space around the rows.
 | `components.spotlight.top` | 0 to 1 | 0.24 | Where the panel starts, as a part of the screen's height. |
 | `components.spotlight.rows` | 1 to 50 | 8 | Rows shown at once; more scroll. |
 | `components.spotlight.open_scale` | 0.5 to 1 | 0.94 | The scale it opens from and closes to; 1 only fades. |
+| `components.spotlight.dim` | 0 to 1 | unset | How dark the screen behind gets: 0 not at all, 1 black; unset, as `scrim`. |
 
 Material tiers work as follows: T2 uses the full recipe. T1 halves the blur
 and drops the saturation boost. T0, and `reduce_transparency = true`, use an

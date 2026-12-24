@@ -85,8 +85,8 @@ pub fn rules_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent);
 ## `app_icon`
 
 ```rust
-/// The icons of `apps` by app id, from the data folders `dirs` (those that hold `applications` and `icons`, first first).
-pub fn load(apps: &[AppEntry], dirs: &[PathBuf]) -> HashMap<String, ImageData>;
+/// The icons of `apps` by app id, from the data folders `dirs` (those that hold `applications` and `icons`, first first), each `px` pixels a side.
+pub fn load(apps: &[AppEntry], dirs: &[PathBuf], px: u32) -> HashMap<String, ImageData>;
 ```
 
 ## `apps`

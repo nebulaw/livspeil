@@ -14,7 +14,7 @@ use livspeil_ui_layout::style::length;
 use livspeil_ui_layout::{Rect, Vec2};
 use livspeil_ui_theme::{MotionSpec, PickerStyle, PropertyKind, Theme};
 
-use crate::dialog::{CURVE, Dialog};
+use crate::dialog::{CURVE, Dialog, FLOAT_SCOPE};
 use crate::env::Env;
 use crate::scroll::ScrollView;
 use crate::semantics::{Role, Semantics};
@@ -30,8 +30,6 @@ const ROWS: usize = 9;
 const SEPARATOR: f32 = 1.0;
 /// How long the results block takes to resize to its rows.
 const HEIGHT_TIME: Duration = Duration::from_millis(180);
-/// The picker's motion scope: `[overrides.picker]` in motion.toml.
-const SCOPE: &str = "picker";
 
 /// What stands before a [`PickerItem`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,10 +169,14 @@ fn pitch(look: &PickerStyle) -> f32 {
     look.row_height + look.row_gap
 }
 
-/// The query's size: the panel's top, not a box inside it, so the display
-/// size.
+/// The query's size, as high as the search row: never less than a line of
+/// its text.
 fn query_size(theme: &Theme) -> FieldSize {
-    FieldSize::of_font(theme.tokens.type_scale.sizes[6])
+    let search = look(theme).search;
+    FieldSize {
+        font: search.text_size,
+        height: search.height.max((search.text_size * 1.35).ceil()),
+    }
 }
 
 /// The height of the note's line for the font size `font`.
@@ -463,9 +465,12 @@ impl Parts {
     /// dialog asks for the height at every frame of the tween.
     fn grow(self, app: &mut App) {
         let most = self.most_rows(app);
-        let spec = app
-            .motion()
-            .tween(Some(SCOPE), HEIGHT_TIME, CURVE, PropertyKind::Movement);
+        let spec = app.motion().tween(
+            Some(FLOAT_SCOPE),
+            HEIGHT_TIME,
+            CURVE,
+            PropertyKind::Movement,
+        );
         let moving = self.state.update(app, |s, cx| {
             let target = s.want_room(most);
             cx.notify();
@@ -518,8 +523,19 @@ impl Parts {
     }
 }
 
-/// An icon of the column before the query and the labels: decorative, the
-/// words beside it say what it stands for.
+/// The search icon before the query: decorative, the field has a label.
+fn search_mark(theme: &Theme) -> Element {
+    let side = look(theme).search.icon_size.min(query_size(theme).height);
+    icon("basic/bx-search")
+        .key("mark")
+        .size(side, side)
+        .style(|s| s.flex_shrink = 0.0)
+        .text_color(theme.colors().text_secondary)
+        .hit_test(false)
+}
+
+/// An icon of the column before the labels: decorative, the words beside
+/// it say what it stands for.
 fn mark(shown: PickerIcon, theme: &Theme) -> Element {
     let look = look(theme);
     let side = look.icon_size.min(look.row_height);
@@ -574,17 +590,15 @@ impl Render for Body {
                 picker.parts.step(cx, by);
                 cx.stop_propagation();
             })
-            // The search mark stands in the column of the rows' icons, so
-            // the query and the labels start on one line.
             .child(
                 div()
                     .key("query-row")
                     .w_full()
                     .flex_row()
                     .items_center()
-                    .px(pad.x + look.row_inset)
-                    .gap(look.icon_gap)
-                    .child(mark(PickerIcon::Glyph("basic/bx-search".into()), &theme))
+                    .px(pad.x + look.search.pad_x)
+                    .gap(look.search.gap)
+                    .child(search_mark(&theme))
                     .child(Element::view(&picker.field).key("query")),
             )
             .child(

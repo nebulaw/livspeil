@@ -13,7 +13,7 @@ use livspeil_ui_core::{
 };
 use livspeil_ui_layout::style::{JustifyContent, length};
 use livspeil_ui_layout::{Corners, Rect, Vec2};
-use livspeil_ui_theme::{Color, Elevation, Material, MotionClass, Scheme, Theme};
+use livspeil_ui_theme::{Color, Elevation, Material, MotionClass, Theme};
 
 use crate::button::Button;
 use crate::env::{Env, LayerBuilder, Look, OverlayKey, OverlayKind};
@@ -34,6 +34,10 @@ const FLOAT_CLOSE: Duration = Duration::from_millis(111);
 /// The curve a floating dialog moves on: a fast start, a long glide —
 /// the macOS panel curve.
 pub(crate) const CURVE: Easing = Easing::CubicBezier(0.25, 0.1, 0.25, 1.0);
+
+/// The motion scope of a floating dialog and of a picker's height:
+/// `[overrides.picker]` in motion.toml.
+pub(crate) const FLOAT_SCOPE: &str = "picker";
 
 type PressFn = Rc<dyn Fn(&mut App)>;
 type ContentFn = Rc<dyn Fn(&App) -> Element>;
@@ -442,11 +446,13 @@ fn button_key(i: usize) -> String {
     format!("button-{i}")
 }
 
-/// The scrim color: the neutral dark ramp's black, stronger in dark.
-fn scrim(theme: &Theme) -> Color {
-    match theme.scheme {
-        Scheme::Dark => Color::BLACK.with_alpha(0.45),
-        Scheme::Light => Color::BLACK.with_alpha(0.25),
+/// The scrim's color: the theme's, as dark as the spotlight's style says
+/// behind a floating dialog.
+fn scrim(theme: &Theme, floating: bool) -> Color {
+    let color = theme.colors().scrim;
+    match theme.tokens.components.spotlight.dim {
+        Some(dim) if floating => color.with_alpha(dim),
+        _ => color,
     }
 }
 
@@ -526,6 +532,7 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
             // half blur, T2 full), like every Frost material.
             .material(Material::Frost)
             .scale(if hidden { spotlight.open_scale } else { 1.0 })
+            .motion_scope(FLOAT_SCOPE)
             .transition_with(Some(Transition::Tween(time, CURVE)))
     } else {
         panel
@@ -617,11 +624,14 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
         .name("dialog-scrim")
         .absolute(Rect::new(0.0, 0.0, vp.width, vp.height))
         .bg(if hidden {
-            scrim(theme).with_alpha(0.0)
+            scrim(theme, d.floating).with_alpha(0.0)
         } else {
-            scrim(theme)
+            scrim(theme, d.floating)
         })
         .transition(MotionClass::Standard);
+    if d.floating {
+        scrim_el = scrim_el.motion_scope(FLOAT_SCOPE);
+    }
     scrim_el = if leaving {
         scrim_el.hit_test(false)
     } else {

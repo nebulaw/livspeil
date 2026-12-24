@@ -16,21 +16,17 @@ use livspeil_ui_core::ImageData;
 
 use crate::apps::AppEntry;
 
-/// The side of a decoded icon in pixels: twice the side the launcher shows
-/// it at, so it is sharp at a scale of 2 and halves evenly at 1.
-pub(crate) const ICON_PX: u32 = 56;
-
 /// The icons of `apps` by app id, from the data folders `dirs` (those that
-/// hold `applications` and `icons`, first first). An app whose icon is
-/// missing or broken is left out.
+/// hold `applications` and `icons`, first first), each `px` pixels a side.
+/// An app whose icon is missing or broken is left out.
 #[must_use]
-pub fn load(apps: &[AppEntry], dirs: &[PathBuf]) -> HashMap<String, ImageData> {
+pub fn load(apps: &[AppEntry], dirs: &[PathBuf], px: u32) -> HashMap<String, ImageData> {
     let folders = find::Folders::read(dirs);
     let icon = |app: &AppEntry| {
         folders
-            .candidates(app.icon.as_deref()?, ICON_PX)
+            .candidates(app.icon.as_deref()?, px)
             .iter()
-            .find_map(|path| decode::decode(path, ICON_PX))
+            .find_map(|path| decode::decode(path, px))
     };
     apps.iter()
         .filter_map(|app| Some((app.id.clone(), icon(app)?)))
@@ -41,18 +37,27 @@ pub fn load(apps: &[AppEntry], dirs: &[PathBuf]) -> HashMap<String, ImageData> {
 #[derive(Debug, Default)]
 pub(crate) struct AppIcons {
     ready: HashMap<String, ImageData>,
+    /// The side in pixels they were last asked for.
+    px: u32,
     loading: Option<Receiver<HashMap<String, ImageData>>>,
 }
 
 impl AppIcons {
-    /// Read the icons of `apps` on a thread; the old ones stay until then.
-    pub(crate) fn reload(&mut self, apps: Vec<AppEntry>, dirs: Vec<PathBuf>) {
+    /// The side in pixels the icons were last read for.
+    pub(crate) fn px(&self) -> u32 {
+        self.px
+    }
+
+    /// Read the icons of `apps` for a side of `px` pixels on a thread; the
+    /// old ones stay until then.
+    pub(crate) fn reload(&mut self, apps: Vec<AppEntry>, dirs: Vec<PathBuf>, px: u32) {
+        self.px = px;
         let (tx, rx) = channel();
         let worker = std::thread::Builder::new()
             .name("app-icons".into())
             .spawn(move || {
                 // No receiver: a newer reading replaced this one.
-                let _ = tx.send(load(&apps, &dirs));
+                let _ = tx.send(load(&apps, &dirs, px));
             });
         match worker {
             Ok(_) => self.loading = Some(rx),

@@ -386,7 +386,7 @@ fn logos(apps: &[AppEntry]) -> HashMap<String, ImageData> {
         );
         std::fs::write(folder.join(format!("{name}.svg")), svg).unwrap();
     }
-    load(apps, &[data.path().to_owned()])
+    load(apps, &[data.path().to_owned()], 48)
 }
 
 #[test]

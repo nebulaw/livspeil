@@ -12,6 +12,7 @@ use common::{click, find, golden_dir, host_sized, scene};
 use livspeil_testkit::assert_golden;
 use livspeil_ui_core::{TestHost, div};
 use livspeil_ui_layout::Size;
+use livspeil_ui_theme::{Color, Components};
 use livspeil_ui_widgets::{Picker, PickerItem, searching};
 
 struct Fx {
@@ -60,11 +61,17 @@ fn fixture() -> Fx {
 }
 
 impl Fx {
+    /// Change the component styles, as saving theme.toml does.
+    fn style(&mut self, change: impl FnOnce(&mut Components)) {
+        let mut theme = self.h.app.theme().clone();
+        change(&mut theme.tokens.components);
+        self.h.app.set_theme(theme);
+        self.h.run_until_idle(300);
+    }
+
     /// Float, starting at `top` of the window's height.
     fn float_at(&mut self, top: f32) {
-        let mut theme = self.h.app.theme().clone();
-        theme.tokens.components.spotlight.top = top;
-        self.h.app.set_theme(theme);
+        self.style(|c| c.spotlight.top = top);
         self.picker.float(&mut self.h.app);
     }
 
@@ -256,4 +263,76 @@ fn a_floating_picker_shows_its_rows_and_note_and_closes_on_its_action() {
     f.picker.set_note(&mut f.h.app, "");
     f.open();
     assert!(!scene(&f.h).contains("A note under the list"));
+}
+
+#[test]
+fn a_changed_style_reaches_an_open_picker() {
+    fn change(c: &mut Components) {
+        c.picker.row_height = 60.0;
+        c.picker.row_gap = 9.0;
+        c.picker.icon_size = 32.0;
+        c.picker.search.height = 80.0;
+        c.picker.search.text_size = 20.0;
+        c.picker.search.icon_size = 40.0;
+        c.spotlight.width = 500.0;
+        c.spotlight.radius = 30.0;
+        c.spotlight.pad_x = 20.0;
+        c.spotlight.rows = 3;
+        c.spotlight.top = 0.05;
+        c.spotlight.dim = Some(0.8);
+    }
+    let shown = |before: bool| {
+        let mut f = fixture();
+        f.float_at(0.1);
+        if before {
+            f.style(change);
+        }
+        f.open();
+        if !before {
+            f.style(change);
+        }
+        f.type_text("item1");
+        scene(&f.h)
+    };
+    assert_eq!(shown(false), shown(true));
+}
+
+#[test]
+fn the_search_icon_starts_at_the_panels_padding() {
+    let mut f = fixture();
+    f.float_at(0.1);
+    f.open();
+    let bounds = |f: &Fx, name: &str| f.h.app.visual_bounds(find(&f.h, name)).unwrap();
+    let query = |f: &Fx| bounds(f, "pick-query").x - bounds(f, "dialog").x;
+    // The panel's padding, the icon and the gap, with nothing between them
+    // (and the panel's border, at most).
+    assert!((query(&f) - (15.0 + 28.0 + 12.0)).abs() <= 1.0);
+    f.style(|c| c.picker.search.pad_x = 10.0);
+    assert!((query(&f) - (15.0 + 10.0 + 28.0 + 12.0)).abs() <= 1.0);
+}
+
+#[test]
+fn dim_sets_how_dark_the_screen_behind_gets() {
+    let mut f = fixture();
+    f.float_at(0.1);
+    f.open();
+    let scrim = |f: &Fx| {
+        let scene = scene(&f.h);
+        let line = scene.lines().find(|l| l.contains("dialog-scrim"));
+        line.map(str::to_owned)
+    };
+    let fill = |a: f32| {
+        let mut theme = livspeil_ui_theme::Theme::default();
+        theme.tokens.dark.scrim = Color::BLACK.with_alpha(a);
+        theme
+    };
+    // Unset, it is the theme's scrim.
+    let usual = scrim(&f).unwrap();
+    f.style(|c| c.spotlight.dim = Some(0.2));
+    let dimmed = scrim(&f).unwrap();
+    assert_ne!(usual, dimmed);
+    f.h.app.set_theme(fill(0.2));
+    f.h.run_until_idle(300);
+    let same = scrim(&f).unwrap();
+    assert_eq!(dimmed, same, "the role and the setting mean the same");
 }

@@ -58,7 +58,7 @@ mod tokens;
 mod watch;
 
 pub use color::{Color, ColorParseError};
-pub use components::{Components, PickerStyle, SpotlightStyle, StyleSetting};
+pub use components::{Components, PickerSearchStyle, PickerStyle, SpotlightStyle, StyleSetting};
 pub use error::{ConfigError, line_col};
 pub use motion::config::{
     MOTION_FILE, MotionClass, MotionConfig, MotionProfile, PropertyKind, ScopeOverride,
