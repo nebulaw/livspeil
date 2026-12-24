@@ -13,6 +13,7 @@ use livspeil_ui_layout::style::{Dimension, LengthPercentageAuto};
 use livspeil_ui_layout::{Corners, Rect, Vec2};
 use livspeil_ui_theme::{Color, Elevation, MotionClass, PropertyKind, Theme};
 
+use crate::button::press_look;
 use crate::env::Env;
 use crate::keymap::actions;
 use crate::semantics::{Role, SemanticAction, Semantics};
@@ -465,34 +466,35 @@ impl Render for Tabs {
                         .hit_test(false),
                 );
             if self.has_close(i) {
-                let mut close = div()
+                let cross = text("×")
+                    .key("x")
+                    .font_size(m.font + 1.0)
+                    .text_color(c.text_tertiary)
+                    .hit_test(false);
+                let fill = c.text_primary.with_alpha(0.12);
+                let close = div()
                     .key("close")
                     .name(format!("close:{}", item.title))
                     .size(CLOSE_SIZE, CLOSE_SIZE)
                     .style(|s| s.flex_shrink = 0.0)
                     .items_center()
                     .justify_center()
-                    .rounded(CLOSE_SIZE / 2.0)
-                    .transition(MotionClass::Micro)
-                    .child(
-                        text("×")
-                            .key("x")
-                            .font_size(m.font + 1.0)
-                            .text_color(c.text_tertiary)
-                            .hit_test(false),
-                    );
+                    .rounded(CLOSE_SIZE / 2.0);
+                let mut close = if disabled {
+                    close.child(cross)
+                } else {
+                    press_look(&theme, close, fill, cross)
+                };
                 if !disabled {
                     let on_close = self.on_close.clone();
-                    close = close
-                        .hover(|r| r.bg(c.text_primary.with_alpha(0.12)))
-                        .on_click(move |_, cx| {
-                            if close_tab(view, cx, i)
-                                && let Some(f) = &on_close
-                            {
-                                f(i, cx);
-                            }
-                            cx.stop_propagation();
-                        });
+                    close = close.hover(|r| r.bg(fill)).on_click(move |_, cx| {
+                        if close_tab(view, cx, i)
+                            && let Some(f) = &on_close
+                        {
+                            f(i, cx);
+                        }
+                        cx.stop_propagation();
+                    });
                 }
                 tab = tab.child(close);
             }
@@ -651,20 +653,21 @@ fn fade(
         ))
         .flex_row()
         .items_center()
-        .justify_center()
-        .child(
-            text(if right { "\u{203a}" } else { "\u{2039}" })
-                .key("glyph")
-                .font_size(m.font + 3.0)
-                .text_color(theme.colors().text_secondary)
-                .hit_test(false),
-        );
+        .justify_center();
+    let glyph = text(if right { "\u{203a}" } else { "\u{2039}" })
+        .key("glyph")
+        .font_size(m.font + 3.0)
+        .text_color(theme.colors().text_secondary)
+        .hit_test(false);
     if !disabled {
         let dx = if right { 1.0 } else { -1.0 } * avail * CHEVRON_PAGE;
-        chevron = chevron.on_click(move |_, cx| {
+        let clear = theme.colors().text_primary.with_alpha(0.0);
+        chevron = press_look(theme, chevron, clear, glyph).on_click(move |_, cx| {
             scroll_by(view, cx, dx, true);
             cx.stop_propagation();
         });
+    } else {
+        chevron = chevron.child(glyph);
     }
     div()
         .key(if right { "fade-right" } else { "fade-left" })

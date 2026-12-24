@@ -303,9 +303,7 @@ impl Checkbox {
                     .hit_test(false),
             );
         if !self.disabled {
-            b = b
-                .hover(|r| r.bg(style::emphasize(theme, bg, 0.04)))
-                .active(|r| r.scale(0.92));
+            b = b.hover(|r| r.bg(style::emphasize(theme, bg, 0.04)));
         }
         let mut row = labeled_row(theme, b, self.label.as_ref(), self.disabled).name("checkbox");
         if let (false, Some(f)) = (self.disabled, self.on_change) {
@@ -345,9 +343,7 @@ fn radio_indicator(theme: &Theme, selected: bool, disabled: bool) -> Element {
                 .hit_test(false),
         );
     if !disabled {
-        ind = ind
-            .hover(|r| r.bg(style::emphasize(theme, bg, 0.04)))
-            .active(|r| r.scale(0.92));
+        ind = ind.hover(|r| r.bg(style::emphasize(theme, bg, 0.04)));
     }
     ind
 }

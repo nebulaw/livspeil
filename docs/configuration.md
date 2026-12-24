@@ -292,14 +292,18 @@ against `surface.1` (a lightness difference of at least 0.30).
 ### Component styles
 
 Sizes that belong to one widget, applied as the file is saved, also to one
-that is open. `[components.picker]` is the rows of every picker (the
-launcher's, and Dream's lists in a dialog); `[components.launcher]` is the
-panel of the launcher (mod+Space); `[components.toast]` is the notifications.
-`components.launcher.dim` is how dark `scrim` gets behind the launcher. For corners that run parallel, `radius`
+that is open. `[components.button]` is every button: how much a press shrinks
+it, and whether all of it or only its icon and words. `[components.picker]` is
+the rows of every picker (the launcher's, and Dream's lists in a dialog);
+`[components.launcher]` is the panel of the launcher (mod+Space);
+`[components.toast]` is the notifications. `components.launcher.dim` is how
+dark `scrim` gets behind the launcher. For corners that run parallel, `radius`
 is `row_radius` plus the space around the rows.
 
 | Key                                    | Range         | Default | Meaning                                                                         |
 | -------------------------------------- | ------------- | ------- | ------------------------------------------------------------------------------- |
+| `components.button.press_scale`        | 0.5 to 1      | 0.95    | How small a button gets while pressed; 1 does not change it.                    |
+| `components.button.press_content`      | true or false | false   | Whether a press shrinks only the icon and the words in a button, not all of it. |
 | `components.picker.row_height`         | 16 to 200     | 44      | Height of a row.                                                                |
 | `components.picker.row_radius`         | 0 to 100      | 13      | Corner radius of a row's highlight.                                             |
 | `components.picker.row_gap`            | 0 to 100      | 4       | Space between two rows.                                                         |
@@ -335,8 +339,7 @@ is `row_radius` plus the space around the rows.
 | `components.toast.description_size`    | 8 to 40       | unset   | Size of the description; unset, the density's text size.                        |
 | `components.toast.description_weight`  | 100 to 900    | 400     | Weight of the description.                                                      |
 | `components.toast.actions_gap`         | 0 to 40       | 6       | Space above a row of buttons under the words.                                   |
-| `components.toast.close_size`          | 8 to 40       | 16      | Size of the close button's cross.                                               |
-| `components.toast.close_press_scale`   | 0.5 to 1      | 0.85    | How small the close button gets while pressed; 1 does not change it.            |
+| `components.toast.close_size`          | 8 to 40       | 16      | Size of the close button's icon.                                                |
 | `components.toast.gap`                 | 0 to 100      | 8       | Space between two toasts.                                                       |
 | `components.toast.margin`              | 0 to 200      | 16      | Space between the toasts and the screen's right and bottom edges.               |
 

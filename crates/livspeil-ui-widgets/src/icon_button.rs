@@ -5,8 +5,8 @@
 
 use std::rc::Rc;
 
-use livspeil_ui_core::{ClickEvent, Element, EventCx, SharedString, icon, text};
-use livspeil_ui_theme::{MotionClass, Scheme, Theme};
+use livspeil_ui_core::{ClickEvent, Element, EventCx, SharedString, icon};
+use livspeil_ui_theme::{Scheme, Theme};
 
 use crate::button::{ButtonVariant, chrome, palette};
 use crate::env::Env;
@@ -45,8 +45,14 @@ impl IconSize {
     /// The button's edge length: the icon plus 5 px on every side.
     #[must_use]
     pub fn button(self) -> f32 {
-        self.px() + 10.0
+        button_side(self.px())
     }
+}
+
+/// The edge length of a button whose icon is `icon` px: 5 px more on every
+/// side.
+fn button_side(icon: f32) -> f32 {
+    icon + 10.0
 }
 
 /// How an icon button looks and behaves.
@@ -55,28 +61,14 @@ pub enum IconButtonStyle {
     /// No surface until hovered (default).
     #[default]
     Plain,
+    /// No surface at all, not even while hovered: the press is all it shows.
+    Quiet,
     /// Filled with the accent (or the [`ButtonVariant`] color).
     Filled,
     /// Plain, but holds an on/off state: while on it sits on a raised pill
     /// like the selected segment of a [`crate::SegmentedControl`], and is
     /// exposed to assistive technology as a toggle button.
     Toggle,
-}
-
-/// How a close button's cross looks.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Cross {
-    /// Its size.
-    pub(crate) size: f32,
-    /// How small the button gets while pressed.
-    pub(crate) press_scale: f32,
-}
-
-impl Cross {
-    /// The button's edge length: 4 px more on every side.
-    fn button(self) -> f32 {
-        self.size + 8.0
-    }
 }
 
 /// A square button showing an icon.
@@ -98,12 +90,11 @@ pub struct IconButton {
     icon: SharedString,
     /// The icon while toggled on, if it differs.
     toggled_icon: Option<SharedString>,
-    /// A cross drawn as text in place of the icon.
-    cross: Option<Cross>,
     label: SharedString,
     variant: ButtonVariant,
     style: IconButtonStyle,
-    size: Option<IconSize>,
+    /// The icon's edge length, unless the density's.
+    size: Option<f32>,
     toggled: bool,
     disabled: bool,
     tooltip: Option<Env>,
@@ -130,7 +121,6 @@ impl IconButton {
         IconButton {
             icon: name.into(),
             toggled_icon: None,
-            cross: None,
             label: label.into(),
             variant: ButtonVariant::Ghost,
             style: IconButtonStyle::Plain,
@@ -139,17 +129,6 @@ impl IconButton {
             disabled: false,
             tooltip: None,
             on_click: None,
-        }
-    }
-
-    /// A close button. The icon set has no cross, so it is the "×"
-    /// character, as on tabs. The pointer over it changes nothing; it
-    /// shrinks while pressed.
-    #[must_use]
-    pub(crate) fn close(label: impl Into<SharedString>, cross: Cross) -> Self {
-        IconButton {
-            cross: Some(cross),
-            ..IconButton::new("close", label)
         }
     }
 
@@ -194,7 +173,21 @@ impl IconButton {
     /// the button size follow the theme density.
     #[must_use]
     pub fn size(mut self, size: IconSize) -> Self {
-        self.size = Some(size);
+        self.size = Some(size.px());
+        self
+    }
+
+    /// An icon size of the theme's own, in place of [`IconButton::size`].
+    #[must_use]
+    pub(crate) fn icon_px(mut self, px: f32) -> Self {
+        self.size = Some(px);
+        self
+    }
+
+    /// No surface, not even under the pointer ([`IconButtonStyle::Quiet`]).
+    #[must_use]
+    pub fn quiet(mut self) -> Self {
+        self.style = IconButtonStyle::Quiet;
         self
     }
 
@@ -252,20 +245,30 @@ impl IconButton {
             }
             _ => self.variant,
         };
-        let (rest, .., mut fg) = palette(theme, variant);
-        let (side, glyph) = match (self.cross, self.size) {
-            (Some(cross), _) => (cross.button(), cross.size),
-            (None, Some(s)) => (s.button(), s.px()),
-            (None, None) => (m.height, m.icon),
-        };
-        let mut el = chrome(theme, variant, self.disabled, self.on_click);
-        if let Some(cross) = self.cross
-            && !self.disabled
-        {
-            el = el
-                .hover(|r| r.bg(rest))
-                .active(|r| r.bg(rest).scale(cross.press_scale));
+        let mut fills = palette(theme, variant);
+        if self.style == IconButtonStyle::Quiet {
+            fills = (fills.0, fills.0, fills.0, fills.3);
         }
+        let mut fg = fills.3;
+        let sized = self.size.is_some();
+        let (side, glyph) = match self.size {
+            Some(px) => (button_side(px), px),
+            None => (m.height, m.icon),
+        };
+        let toggled = self.style == IconButtonStyle::Toggle && self.toggled;
+        if toggled && !self.disabled {
+            fg = theme.accent();
+        }
+        let shown = match self.toggled_icon {
+            Some(on) if toggled => on,
+            _ => self.icon,
+        };
+        let content = icon(shown.clone())
+            .size(glyph, glyph)
+            .name(format!("icon:{shown}"))
+            .text_color(fg)
+            .hit_test(false);
+        let mut el = chrome(theme, variant, fills, self.disabled, self.on_click, content);
         if self.style == IconButtonStyle::Toggle && !self.disabled {
             // The segmented control's pill: lighter in dark, bright on a
             // darker surface in light.
@@ -278,32 +281,16 @@ impl IconButton {
                     .bg(pill)
                     .border(1.0, style::hairline(theme))
                     .hover(|r| r.bg(hover));
-                fg = theme.accent();
             }
         }
-        let shown = match self.toggled_icon {
-            Some(on) if self.style == IconButtonStyle::Toggle && self.toggled => on,
-            _ => self.icon,
-        };
-        let content = match self.cross {
-            Some(_) => text("\u{d7}").font_size(glyph),
-            None => icon(shown.clone()).size(glyph, glyph),
-        };
         el = el
             .name(format!("icon-button:{}", self.label))
             .size(side, side)
-            .rounded(if self.size.is_some() || self.cross.is_some() {
+            .rounded(if sized {
                 m.radius.min(side / 3.0)
             } else {
                 m.radius
-            })
-            .transition(MotionClass::Micro)
-            .child(
-                content
-                    .name(format!("icon:{shown}"))
-                    .text_color(fg)
-                    .hit_test(false),
-            );
+            });
         let el = sem.apply(el);
         match self.tooltip {
             Some(env) => Tooltip::new(self.label).attach(&env, el),

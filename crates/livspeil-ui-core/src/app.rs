@@ -1420,8 +1420,23 @@ impl App {
 
     // ---- input ---------------------------------------------------------
 
+    /// The children of `ids` that show a press on their parent.
+    fn pressed_with(&self, ids: &[ElementId]) -> Vec<ElementId> {
+        let nodes = &self.tree.nodes;
+        ids.iter()
+            .filter_map(|id| nodes.get(id))
+            .flat_map(|n| n.children.iter().copied())
+            .filter(|c| nodes.get(c).is_some_and(|n| n.visual.press_with_parent))
+            .collect()
+    }
+
     fn set_flag(&mut self, ids: &[ElementId], on: bool, hover: bool) {
-        for id in ids {
+        let with = if hover {
+            Vec::new()
+        } else {
+            self.pressed_with(ids)
+        };
+        for id in ids.iter().chain(&with) {
             if let Some(n) = self.tree.nodes.get_mut(id) {
                 let refinement = if hover {
                     n.hovered = on;

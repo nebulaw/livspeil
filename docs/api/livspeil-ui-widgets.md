@@ -96,6 +96,14 @@ pub enum ButtonVariant {
     Destructive,
 }
 
+/// `button` holding `content`, with the pressed look of every button: the fill `pressed`, and all of it a little smaller, or only the content, as the theme's `[components.button]` says.
+pub fn press_look(
+    theme: &Theme,
+    button: Element,
+    pressed: Color,
+    content: Element,
+) -> Element;
+
 /// Default width of a dialog.
 pub const DIALOG_WIDTH: f32 = 340.0;
 
@@ -331,6 +339,8 @@ impl IconButton {
     pub fn toggled_icon(mut self, name: impl Into<SharedString>) -> Self;
     /// Icon size (the button grows with it).
     pub fn size(mut self, size: IconSize) -> Self;
+    /// No surface, not even under the pointer ([`IconButtonStyle::Quiet`]).
+    pub fn quiet(mut self) -> Self;
     /// Show the label as a [`Tooltip`] (needs [`Env::root`]).
     pub fn tooltip(mut self, env: &Env) -> Self;
     /// Disable.
@@ -352,6 +362,8 @@ impl IconButton {
 pub enum IconButtonStyle {
     /// No surface until hovered (default).
     Plain,
+    /// No surface at all, not even while hovered: the press is all it shows.
+    Quiet,
     /// Filled with the accent (or the [`ButtonVariant`] color).
     Filled,
     /// Plain, but holds an on/off state: while on it sits on a raised pill like the selected segment of a [`crate::SegmentedControl`], and is exposed to assistive technology as a toggle button.

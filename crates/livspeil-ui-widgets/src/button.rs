@@ -25,8 +25,11 @@ pub enum ButtonVariant {
     Destructive,
 }
 
+/// The fill at rest, hovered and pressed, and the color on it.
+pub(crate) type Fills = (Color, Color, Color, Color);
+
 /// Fill colors of a variant: (rest, hover, pressed, text).
-pub(crate) fn palette(theme: &Theme, variant: ButtonVariant) -> (Color, Color, Color, Color) {
+pub(crate) fn palette(theme: &Theme, variant: ButtonVariant) -> Fills {
     let c = theme.colors();
     match variant {
         ButtonVariant::Primary => {
@@ -57,15 +60,39 @@ pub(crate) fn palette(theme: &Theme, variant: ButtonVariant) -> (Color, Color, C
     }
 }
 
+/// `button` holding `content`, with the pressed look of every button: the
+/// fill `pressed`, and all of it a little smaller, or only the content, as
+/// the theme's `[components.button]` says. A button drawn by hand uses this
+/// too, so that none feels different.
+#[must_use]
+pub fn press_look(theme: &Theme, button: Element, pressed: Color, content: Element) -> Element {
+    let look = theme.tokens.components.button;
+    let (button_scale, content_scale) = if look.press_content {
+        (1.0, look.press_scale)
+    } else {
+        (look.press_scale, 1.0)
+    };
+    button
+        .transition(MotionClass::Micro)
+        .active(|r| r.bg(pressed).scale(button_scale))
+        .child(
+            content
+                .transition(MotionClass::Micro)
+                .active(|r| r.scale(content_scale))
+                .press_with_parent(),
+        )
+}
+
 /// Shared chrome of buttons: fill, hover/press/focus refinements animated
 /// with the micro spring, focusability and the click handler.
 pub(crate) fn chrome(
     theme: &Theme,
     variant: ButtonVariant,
+    (rest, hover, pressed, _): Fills,
     disabled: bool,
     on_click: Option<ClickFn>,
+    content: Element,
 ) -> Element {
-    let (rest, hover, pressed, _) = palette(theme, variant);
     let m = metrics(theme);
     let mut el = div()
         .h(m.height)
@@ -80,11 +107,10 @@ pub(crate) fn chrome(
         el = el.border(1.0, theme.colors().focus_ring.with_alpha(0.0));
     }
     if disabled {
-        return style::disabled(el, true);
+        return style::disabled(el.child(content), true);
     }
-    el = el
+    el = press_look(theme, el, pressed, content)
         .hover(|r| r.bg(hover))
-        .active(|r| r.bg(pressed).scale(0.97))
         .focus_visual(|r| r.border_color(theme.colors().focus_ring))
         .focusable();
     if let Some(f) = on_click {
@@ -95,7 +121,7 @@ pub(crate) fn chrome(
 
 /// A push button with a text label.
 ///
-/// Hover, press (scale 0.97) and keyboard focus animate with the micro
+/// Hover, press ([`press_look`]) and keyboard focus animate with the micro
 /// spring; Space/Enter activate it when focused (`ui.activate`). Disabled
 /// buttons are faded, not focusable and ignore input.
 #[derive(Clone)]
@@ -182,18 +208,23 @@ impl Button {
     #[must_use]
     pub fn render(self, theme: &Theme) -> Element {
         let m = metrics(theme);
-        let (.., fg) = palette(theme, self.variant);
+        let fills = palette(theme, self.variant);
         let sem = self.semantics();
-        let el = chrome(theme, self.variant, self.disabled, self.on_click)
-            .name(format!("button:{}", self.label))
-            .px(m.pad_x)
-            .child(
-                text(self.label)
-                    .name("label")
-                    .font_size(m.font)
-                    .text_color(fg)
-                    .hit_test(false),
-            );
+        let label = text(self.label.clone())
+            .name("label")
+            .font_size(m.font)
+            .text_color(fills.3)
+            .hit_test(false);
+        let el = chrome(
+            theme,
+            self.variant,
+            fills,
+            self.disabled,
+            self.on_click,
+            label,
+        )
+        .name(format!("button:{}", self.label))
+        .px(m.pad_x);
         sem.apply(el)
     }
 }

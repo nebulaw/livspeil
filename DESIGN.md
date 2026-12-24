@@ -118,14 +118,15 @@ components.
   Why (inferred): Reduce Motion softens feedback, it does not remove it.
   <!-- 2026-12-03: "B6. Yup fix that" -->
 
-- **Every button gets a little smaller while it is pressed, by default, so
-  a press feels like touching something. Under Reduce Motion it does not.**
-  Rows of a list, menu items and text are not buttons.
-  Status (2026-12-24): true of `Button`, `IconButton`, `Select`, the check
-  box, the radio button, a window's buttons and a toast's close button,
-  each with a scale of its own (0.85 to 0.98); one shared setting, and the
-  buttons without it, are board A92.
+- **Every button gets a little smaller while it is pressed, by the same
+  amount (95%), so a press feels like touching something. All of the button
+  shrinks, unless the theme says only its icon and words do. Only buttons:
+  a check box, a radio button and a select do not.**
+  It is one look, `press_look`, with its settings in `[components.button]`;
+  a button drawn by hand uses it too, and no widget has an amount of its own.
+  Under Reduce Motion the change is at once, not animated.
   <!-- 2026-12-24: "in the future we need to have the click scale down on the buttons by default as of our design system" -->
+  <!-- 2026-12-24: "normalize those scaling down i'd start from 95% ... either we scale down the whole button or we scale down only the inside content ... these only applies on buttons, no checkbox, radio or select ... the default behavior is the button scaling down" -->
 
 ## Copy
 

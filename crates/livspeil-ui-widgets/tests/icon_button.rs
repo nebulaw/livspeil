@@ -11,7 +11,7 @@ use livspeil_testkit::assert_golden;
 use livspeil_ui_core::{IconRun, Model, PaintCmd, Role, TestHost, Toggled, div};
 use livspeil_ui_theme::{Scheme, Theme};
 use livspeil_ui_widgets::{
-    ButtonVariant, IconButton, IconButtonStyle, IconSize, Semantics, TOOLTIP_DELAY,
+    Button, ButtonVariant, IconButton, IconButtonStyle, IconSize, Semantics, TOOLTIP_DELAY,
 };
 
 #[test]
@@ -262,4 +262,59 @@ fn the_icon_is_painted_in_the_foreground_color() {
     // Centered in the button.
     let button = h.app.bounds(find(&h, "icon-button:Plain")).unwrap();
     assert_eq!(drawn[0].rect.center(), button.center());
+}
+
+/// A press shrinks every kind of button by the theme's amount: all of it,
+/// or only what it holds. Let go, it is as it was.
+#[test]
+fn a_press_shrinks_the_button_or_only_its_content() {
+    let (mut h, _) = host(|_, _| {
+        Box::new(|cx| {
+            let theme = cx.theme().clone();
+            div()
+                .flex_row()
+                .p(8.0)
+                .gap(8.0)
+                .child(Button::new("Save").render(&theme))
+                .child(Button::new("Undo").ghost().render(&theme))
+                .child(IconButton::new("basic/bx-lock", "Lock").render(&theme))
+                .child(
+                    IconButton::new("basic/bx-x", "Close")
+                        .quiet()
+                        .render(&theme),
+                )
+        })
+    });
+    let buttons = [
+        "button:Save",
+        "button:Undo",
+        "icon-button:Lock",
+        "icon-button:Close",
+    ];
+    for (content, scale) in [(false, 0.95), (true, 0.95), (true, 0.8)] {
+        let mut theme = h.app.theme().clone();
+        theme.tokens.components.button.press_content = content;
+        theme.tokens.components.button.press_scale = scale;
+        h.app.set_theme(theme);
+        h.run_until_idle(200);
+        for name in buttons {
+            let button = find(&h, name);
+            let inside = h.app.children_of(button)[0];
+            let scales = |h: &TestHost| {
+                (
+                    h.app.scale_of(button).unwrap(),
+                    h.app.scale_of(inside).unwrap(),
+                )
+            };
+            let at = center(&h, name);
+            h.pointer_move(at.x, at.y);
+            h.pointer_down(at.x, at.y);
+            h.run_until_idle(200);
+            let wanted = if content { (1.0, scale) } else { (scale, 1.0) };
+            assert_eq!(scales(&h), wanted, "{name}");
+            h.pointer_up(at.x, at.y);
+            h.run_until_idle(200);
+            assert_eq!(scales(&h), (1.0, 1.0), "{name}");
+        }
+    }
 }

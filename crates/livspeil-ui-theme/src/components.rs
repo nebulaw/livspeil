@@ -226,6 +226,14 @@ macro_rules! component_styles {
 }
 
 component_styles! {
+    /// Every button: with words, with an icon, and a window's.
+    ButtonStyle, RawButton, "components.button" {
+        /// How small a button gets while pressed; 1 does not change it.
+        press_scale: f32 = 0.95, 0.5 to 1.0;
+        /// Whether a press shrinks only the icon and the words in a button, not all of it.
+        press_content: bool = false;
+    }
+
     /// The rows of every picker: the launcher's and those in a dialog.
     PickerStyle, RawPicker, "components.picker" {
         /// Height of a row.
@@ -311,10 +319,8 @@ component_styles! {
         description_weight: f32 = 400.0, 100.0 to 900.0;
         /// Space above a row of buttons under the words.
         actions_gap: f32 = 6.0, 0.0 to 40.0;
-        /// Size of the close button's cross.
+        /// Size of the close button's icon.
         close_size: f32 = 16.0, 8.0 to 40.0;
-        /// How small the close button gets while pressed; 1 does not change it.
-        close_press_scale: f32 = 0.85, 0.5 to 1.0;
         /// Space between two toasts.
         gap: f32 = 8.0, 0.0 to 100.0;
         /// Space between the toasts and the screen's right and bottom edges.
@@ -325,6 +331,8 @@ component_styles! {
 /// The style of every component that has one.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Components {
+    /// Every button.
+    pub button: ButtonStyle,
     /// The rows of every picker.
     pub picker: PickerStyle,
     /// The launcher's panel.
@@ -337,6 +345,7 @@ pub struct Components {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawComponents {
+    button: Option<RawButton>,
     picker: Option<RawPicker>,
     launcher: Option<RawLauncher>,
     toast: Option<RawToast>,
@@ -344,6 +353,9 @@ pub(crate) struct RawComponents {
 
 impl RawComponents {
     pub(crate) fn apply(self, styles: &mut Components, err: &ErrFn<'_>) -> Result<(), ConfigError> {
+        if let Some(raw) = self.button {
+            raw.apply(&mut styles.button, err)?;
+        }
         if let Some(raw) = self.picker {
             raw.apply(&mut styles.picker, err)?;
         }
@@ -362,6 +374,7 @@ impl Components {
     #[must_use]
     pub fn settings() -> Vec<StyleSetting> {
         [
+            ButtonStyle::settings(),
             PickerStyle::settings(),
             LauncherStyle::settings(),
             ToastStyle::settings(),

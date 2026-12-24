@@ -15,6 +15,7 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 
 Also re-exported here, not expanded (from another crate, or made by a macro):
 
+- `components::ButtonStyle`
 - `components::LauncherStyle`
 - `components::PickerSearchStyle`
 - `components::PickerStyle`
@@ -97,6 +98,8 @@ pub enum ColorParseError {
 /// The style of every component that has one.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Components {
+    /// Every button.
+    pub button: ButtonStyle,
     /// The rows of every picker.
     pub picker: PickerStyle,
     /// The launcher's panel.

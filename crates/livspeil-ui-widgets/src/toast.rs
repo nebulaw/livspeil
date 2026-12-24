@@ -16,7 +16,7 @@ use livspeil_ui_theme::{Color, MotionClass, MotionSpec, PropertyKind, Theme, Toa
 
 use crate::button::Button;
 use crate::env::{Env, LEAVE_TIME, LayerBuilder, OverlayKey, OverlayKind};
-use crate::icon_button::{Cross, IconButton};
+use crate::icon_button::IconButton;
 use crate::semantics::{Role, Semantics};
 use crate::style::{self, metrics};
 
@@ -29,6 +29,8 @@ pub const TOAST_DURATION: Duration = Duration::from_secs(4);
 pub const MAX_TOASTS: usize = 4;
 /// How far a toast slides in from the right (px).
 const SLIDE: f32 = 24.0;
+/// The cross of the close button.
+const CLOSE_ICON: &str = "basic/bx-x";
 /// Key of the stack's root element in the overlay layer.
 const STACK_KEY: &str = "toasts";
 
@@ -674,11 +676,9 @@ impl Render for Toasts {
                     el = el.child(b);
                 }
             }
-            let cross = Cross {
-                size: look.close_size,
-                press_scale: look.close_press_scale,
-            };
-            let close = IconButton::close("Dismiss", cross)
+            let close = IconButton::new(CLOSE_ICON, "Dismiss")
+                .quiet()
+                .icon_px(look.close_size)
                 .disabled(leaving)
                 .on_click(move |_, cx| Toasts::dismiss(view, cx, id))
                 .render(&theme)
@@ -714,14 +714,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_tone_has_an_icon_of_the_set() {
-        for tone in [
-            ToastTone::Info,
-            ToastTone::Success,
-            ToastTone::Warning,
-            ToastTone::Danger,
+    fn the_icons_of_a_toast_are_in_the_set() {
+        for name in [
+            ToastTone::Info.icon(),
+            ToastTone::Success.icon(),
+            ToastTone::Warning.icon(),
+            ToastTone::Danger.icon(),
+            CLOSE_ICON,
         ] {
-            let name = tone.icon();
             assert!(
                 livspeil_ui_icons::IconId::from_name(name).is_some(),
                 "{name}"

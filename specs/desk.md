@@ -372,7 +372,7 @@ another's frame and every window looks alike.
   with a Micro transition. Frames are neutral (D84): dark elevation
   shadows and the `edge.focused` and `edge.unfocused` hairlines, one
   colour all round (a lighter top line was tried and dropped). The buttons light a step more and give to
-  95% when pressed.
+  a little when pressed, as every button does (`[components.button]`).
 - A window that asks for attention has a neutral bell (`bx-bell-ring`, 14 px) before its
   title, fading in, gone as soon as it takes the focus. A hidden
   workspace holding one has a bell in the place of its dot in the top strip.

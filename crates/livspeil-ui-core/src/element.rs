@@ -152,6 +152,8 @@ pub struct Visual {
     pub(crate) clip: bool,
     pub(crate) hover: Option<Refinement>,
     pub(crate) active: Option<Refinement>,
+    /// Pressed with its parent ([`Element::press_with_parent`]).
+    pub(crate) press_with_parent: bool,
     pub(crate) focused: Option<Refinement>,
     pub(crate) transition: Option<Transition>,
     pub(crate) motion_scope: Option<SharedString>,
@@ -173,6 +175,7 @@ impl Default for Visual {
             clip: false,
             hover: None,
             active: None,
+            press_with_parent: false,
             focused: None,
             transition: None,
             motion_scope: None,
@@ -673,6 +676,14 @@ impl Element {
     #[must_use]
     pub fn active(mut self, f: impl FnOnce(Refinement) -> Refinement) -> Self {
         self.visual.active = Some(f(Refinement::default()));
+        self
+    }
+
+    /// Show the pressed look ([`Element::active`]) while the parent is
+    /// pressed too: what a button holds, which takes no input itself.
+    #[must_use]
+    pub fn press_with_parent(mut self) -> Self {
+        self.visual.press_with_parent = true;
         self
     }
 

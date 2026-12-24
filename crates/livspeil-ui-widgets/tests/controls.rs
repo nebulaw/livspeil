@@ -56,7 +56,7 @@ fn button_click_keyboard_and_press_animation() {
     h.pointer_down(p.x, p.y);
     h.step();
     let s = h.app.scale_of(b).unwrap();
-    assert!(s < 1.0 && s > 0.97, "press scale springs: {s}");
+    assert!(s < 1.0 && s > 0.95, "press scale springs: {s}");
     h.pointer_up(p.x, p.y);
     h.run_until_idle(200);
     assert_eq!(*count.read(&h.app), 1);

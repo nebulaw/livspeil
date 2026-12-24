@@ -525,6 +525,8 @@ impl Element {
     pub fn hover(mut self, f: impl FnOnce(Refinement) -> Refinement) -> Self;
     /// Visual changes while pressed.
     pub fn active(mut self, f: impl FnOnce(Refinement) -> Refinement) -> Self;
+    /// Show the pressed look ([`Element::active`]) while the parent is pressed too: what a button holds, which takes no input itself.
+    pub fn press_with_parent(mut self) -> Self;
     /// Visual changes while focused from the keyboard.
     pub fn focus_visual(mut self, f: impl FnOnce(Refinement) -> Refinement) -> Self;
     /// Animate visual changes with the settled motion policy.

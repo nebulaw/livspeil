@@ -172,7 +172,8 @@ editing or popup state and write to their model.
 
 ### Button and IconButton
 
-Rest, hover (+lightness), pressed (scale 0.97) and keyboard focus (focus-ring
+Rest, hover (+lightness), pressed (`press_look`: 95%, or only
+its content, as `[components.button]` says) and keyboard focus (focus-ring
 border) animate with the micro spring. Primary uses the accent, destructive
 the danger color, secondary a raised surface with a hairline, ghost has no
 surface until hovered.
@@ -311,9 +312,8 @@ change, so the panel grows and shrinks with what matches.
 Toast::new("Saved").title(..).tone(..).action("Undo", f).duration(..)
 .icon(..).sticky())`. An icon says what a toast is about: its tone's (info,
 check, triangle, octagon), or one given with `icon(name)`, in the tone's
-color. The icon and the close button stand beside the first line;
-the close button does not react to the pointer over it and shrinks while
-pressed. Sizes are
+color. The icon and the close button stand beside the first line; the close
+button is a quiet `IconButton`: no surface under the pointer. Sizes are
 `[components.toast]`. Toasts stack at the bottom right (newest lowest, at most
 four); older ones move up with the Standard spring. They slide in from the
 right while fading (the slide is instant under Reduce Motion) and fade out

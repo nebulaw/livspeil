@@ -31,6 +31,7 @@ icons![
         "basic/bx-search",
         "basic/bx-tag",
         "basic/bx-window",
+        "basic/bx-x",
         "filled/bx-alert-octagon",
         "filled/bx-alert-triangle",
         "filled/bx-arrow-up-circle",

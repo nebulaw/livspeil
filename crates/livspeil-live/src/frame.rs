@@ -15,7 +15,9 @@ use livspeil_ui_core::{
 };
 use livspeil_ui_layout::{Corners, Transform2D, Vec2};
 use livspeil_ui_theme::{Color, Elevation, MotionClass, Scheme, Theme};
-use livspeil_ui_widgets::{Env, Menu, MenuAnchor, MenuItem, Tooltip, open_menu, shortcut_for_as};
+use livspeil_ui_widgets::{
+    Env, Menu, MenuAnchor, MenuItem, Tooltip, open_menu, press_look, shortcut_for_as,
+};
 
 use crate::keys;
 use crate::live::Live;
@@ -981,15 +983,13 @@ fn button(
         .justify_center()
         .style(|s| s.flex_shrink = 0.0)
         .role(Role::Button)
-        .semantics(|s: Semantics| s.label(label))
-        .child(glyph.hit_test(false));
+        .semantics(|s: Semantics| s.label(label));
+    let glyph = glyph.hit_test(false);
     match on_click {
-        Some(f) => el
+        Some(f) => press_look(theme, el, pressed, glyph)
             .hover(|r| r.bg(hover))
-            .active(|r| r.bg(pressed).scale(0.95))
-            .transition(MotionClass::Micro)
             .on_click(move |_, cx| f(cx)),
-        None => el,
+        None => el.child(glyph),
     }
 }
 

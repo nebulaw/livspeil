@@ -310,7 +310,7 @@ fn the_close_button_only_reacts_to_a_press() {
     assert_eq!(scene(&f.h), before, "no hover look");
     f.h.pointer_down(at.x, at.y);
     f.h.run_until_idle(300);
-    assert!((scale(&f) - 0.85).abs() < 0.01, "{}", scale(&f));
+    assert!((scale(&f) - 0.95).abs() < 0.01, "{}", scale(&f));
     f.h.pointer_up(at.x, at.y);
     f.h.run_until_idle(300);
     assert!(f.active().is_empty(), "and it still dismisses");

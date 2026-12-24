@@ -555,3 +555,52 @@ fn titlebar_chrome_is_a_drag_region() {
     let (h2, _) = host(Page::Buttons);
     assert!(h2.app.find("titlebar").is_none());
 }
+
+/// Every button of every page shrinks while pressed, by the same amount
+/// (DESIGN.md, "Motion"): one made without `press_look` fails here.
+#[test]
+fn every_button_shrinks_while_pressed() {
+    use livspeil_ui_core::Role;
+    let mut pressed = 0;
+    for page in Page::ALL {
+        let (mut h, _) = host(page);
+        let mut stack = vec![h.app.find("widget-root").expect("the root")];
+        let mut buttons = Vec::new();
+        while let Some(id) = stack.pop() {
+            let is_button = h.app.semantic_node(id).is_some_and(|n| {
+                n.role() == Some(Role::Button)
+                    && !n
+                        .semantics
+                        .is_some_and(livspeil_ui_core::Semantics::is_disabled)
+            });
+            if is_button {
+                buttons.push(id);
+            }
+            stack.extend(h.app.children_of(id));
+        }
+        for id in buttons {
+            let Some(b) = h.app.visual_bounds(id) else {
+                continue;
+            };
+            let at = b.center();
+            h.pointer_move(at.x, at.y);
+            h.pointer_down(at.x, at.y);
+            h.run_until_idle(100);
+            // Out of the window, or under something else: not pressed.
+            if h.app.is_pressed(id) {
+                let scale = h.app.scale_of(id).unwrap();
+                assert!(
+                    (scale - 0.95).abs() < 0.001,
+                    "{page:?}: {:?} {scale}",
+                    h.app.label(id)
+                );
+                pressed += 1;
+            }
+            // Let go elsewhere, so that nothing is clicked.
+            h.pointer_move(1.0, 1.0);
+            h.pointer_up(1.0, 1.0);
+            h.run_until_idle(100);
+        }
+    }
+    assert!(pressed > 20, "only {pressed} buttons were pressed");
+}

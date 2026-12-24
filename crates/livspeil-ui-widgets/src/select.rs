@@ -393,7 +393,6 @@ impl Render for Select {
             .key_context("Select")
             .focusable()
             .hover(|r| r.bg(c.surface[3]))
-            .active(|r| r.scale(0.98))
             .focus_visual(|r| r.border_color(c.focus_ring))
             .on_click(move |_, cx| {
                 if view.read(cx).open {
