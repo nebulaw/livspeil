@@ -263,6 +263,189 @@ fn ffplay_args() -> Vec<String> {
     ]
 }
 
+/// Firefox's context menu, opened by a right click through Live while another
+/// app's window is focused: with no menu there, then with one that holds the
+/// grab (A79). It opens with the first click and stays.
+#[test]
+#[ignore = "runs a real browser; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn firefox_menu_from_another_window() {
+    use livspeil_floor::testclient::{ClientConfig, TestClient};
+    use livspeil_live::nested::server::ToFloor;
+    use livspeil_ui_core::{InputEvent, Modifiers, MouseButton, PointerEvent, PointerKind};
+
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(path) = find("firefox") else {
+        eprintln!("SKIPPING: firefox is not installed");
+        return;
+    };
+    let Some(mut fx) = Fx::new_with_scale(false, 1.0) else {
+        eprintln!("SKIPPING: no GPU that imports DMA-BUFs");
+        return;
+    };
+    let profile = tempfile::tempdir().expect("profile");
+    let page = firefox_probe_page(profile.path());
+    let mut args = firefox_args(profile.path(), &page);
+    // Smaller than the desktop, so that each window has a place of its own.
+    let size = ["--width", "620", "--height", "420"];
+    args.splice(0..0, size.map(str::to_owned));
+    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+    let socket = fx.nested.socket_name().expect("listening").to_owned();
+    let log = profile.path().join("wire.log");
+    let extra = [("MOZ_ENABLE_WAYLAND", "1")];
+    let limit = Duration::from_secs(20);
+    let _app = Spawned::start(&path, &argv, &socket, &extra, None, &log, limit).expect("firefox");
+    let mut run = Run::default();
+    let place = |fx: &Fx, title: &str| {
+        let desktop = fx.m.live.read(&fx.h.app).desktop();
+        let found = desktop.stack().find(|s| s.title().contains(title));
+        found.map(|s| s.rect())
+    };
+    let frames = |fx: &mut Fx, run: &mut Run, n: u32| {
+        for _ in 0..n {
+            fx.frame(run);
+            std::thread::sleep(FRAME);
+        }
+    };
+    let start = Instant::now();
+    while place(&fx, "browser probe").is_none() {
+        assert!(start.elapsed() < Duration::from_secs(10), "no window");
+        frames(&mut fx, &mut run, 5);
+    }
+    frames(&mut fx, &mut run, 60);
+
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("pair");
+    fx.nested.sender().send(ToFloor::AddClient(ours));
+    let conn = wayland_client::Connection::from_socket(theirs).expect("connection");
+    let config = ClientConfig {
+        title: "other".to_owned(),
+        ..ClientConfig::default()
+    };
+    let (mut other, mut queue) = TestClient::new(&conn, config).expect("client");
+    while place(&fx, "other").is_none() || !other.keyboard_focus {
+        assert!(start.elapsed() < Duration::from_secs(12), "no other window");
+        frames(&mut fx, &mut run, 1);
+        queue.roundtrip(&mut other).expect("other");
+    }
+    // Side by side.
+    for (title, x, y) in [("browser probe", 560.0, 300.0), ("other", 20.0, 40.0)] {
+        let (at, live) = (place(&fx, title).unwrap(), fx.m.live);
+        live.update(&mut fx.h.app, |l, cx| {
+            cx.notify();
+            let surface = l.desktop().stack().find(|s| s.title().contains(title));
+            let surface = surface.map(livspeil_desk::Surface::id).expect("open");
+            let rect = Rect::new(x, y, at.width, at.height);
+            l.command(livspeil_desk::Command::Place { surface, rect })
+        })
+        .expect("placed");
+    }
+    frames(&mut fx, &mut run, 40);
+    fx.h.advance(Duration::from_secs(2));
+    frames(&mut fx, &mut run, 5);
+    let (browser, over) = (
+        place(&fx, "browser probe").unwrap(),
+        place(&fx, "other").unwrap(),
+    );
+    println!("firefox at {browser:?}, the other at {over:?}");
+    let button = |fx: &mut Fx, (x, y): (f32, f32), button: MouseButton, down: bool| {
+        let kind = if down {
+            PointerKind::Down(button)
+        } else {
+            PointerKind::Up(button)
+        };
+        for kind in [PointerKind::Move, kind] {
+            fx.h.app.dispatch(InputEvent::Pointer(PointerEvent {
+                kind,
+                position: livspeil_ui_layout::Point::new(x, y),
+                modifiers: Modifiers::NONE,
+                time: Duration::ZERO,
+            }));
+        }
+        fx.step();
+    };
+    // A place well inside `a`'s content and well outside `b`.
+    let only_in = |a: Rect, b: Rect| {
+        let (across, down) = ((1..40), (1..40));
+        let places = across.flat_map(|i| down.clone().map(move |j| (i, j)));
+        places
+            .map(|(i, j)| {
+                let (w, h) = (a.width - 40.0, a.height - 140.0);
+                (
+                    a.x + 20.0 + w * i as f32 / 40.0,
+                    a.y + 120.0 + h * j as f32 / 40.0,
+                )
+            })
+            .find(|&(x, y)| {
+                x < b.x - 12.0
+                    || x > b.x + b.width + 12.0
+                    || y < b.y - 12.0
+                    || y > b.y + b.height + 12.0
+            })
+            .expect("a place of its own")
+    };
+    let (on_browser, on_other) = (only_in(browser, over), only_in(over, browser));
+    println!("clicks at {on_browser:?} and {on_other:?}");
+    let read = |from: usize| {
+        let wire = std::fs::read_to_string(&log).unwrap_or_default();
+        let lines: Vec<String> = wire.lines().skip(from).map(str::to_owned).collect();
+        lines
+    };
+    // Firefox's menus: opened, closed by Live, closed by Firefox.
+    let menus = |from: usize| {
+        let lines = read(from);
+        let count = |what: &str| lines.iter().filter(|line| line.contains(what)).count();
+        let closed = lines
+            .iter()
+            .filter(|line| line.contains("xdg_popup#") && line.contains(".destroy()"));
+        (count(".get_popup("), count(".popup_done("), closed.count())
+    };
+    let right_click = |fx: &mut Fx, run: &mut Run, at: (f32, f32)| {
+        button(fx, at, MouseButton::Right, true);
+        frames(fx, run, 5);
+        button(fx, at, MouseButton::Right, false);
+        frames(fx, run, 45);
+    };
+    let from = read(0).len();
+    right_click(&mut fx, &mut run, on_browser);
+    let opened = menus(from);
+    println!("from another window: (opened, closed by Live, by Firefox) {opened:?}");
+
+    // Its menu open, a second right click in Firefox.
+    let from = read(0).len();
+    let further = (on_browser.0 + 300.0, on_browser.1 + 20.0);
+    right_click(&mut fx, &mut run, further);
+    println!("again in Firefox: {:?}", menus(from));
+    let pressed = read(from)
+        .iter()
+        .any(|line| line.contains(".button(") && line.contains(", 273, 1)"));
+    println!("Firefox heard that press: {pressed}");
+
+    // The other's menu, holding the grab, then a right click in Firefox.
+    button(&mut fx, on_other, MouseButton::Right, true);
+    queue.roundtrip(&mut other).expect("other");
+    let (qh, serial) = (queue.handle(), other.pointer_serial);
+    other
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), serial)
+        .expect("popup");
+    for _ in 0..10 {
+        queue.roundtrip(&mut other).expect("other");
+        frames(&mut fx, &mut run, 1);
+    }
+    button(&mut fx, on_other, MouseButton::Right, false);
+    queue.roundtrip(&mut other).expect("other");
+    assert!(
+        other.popup_configured && !other.popup_done,
+        "the other's menu"
+    );
+    let from = read(0).len();
+    right_click(&mut fx, &mut run, on_browser);
+    queue.roundtrip(&mut other).expect("other");
+    let opened_over = menus(from);
+    println!("with the other's menu open: {opened_over:?}");
+    assert!(other.popup_done, "the other's menu stayed");
+    assert_eq!(opened, (1, 0, 0), "from another window");
+    assert_eq!(opened_over, (1, 0, 0), "with the other's menu open");
+}
+
 /// Live headless with the Floor listening, and a GPU device given to its
 /// picture source.
 struct Fx {
@@ -452,6 +635,7 @@ impl Spawned {
         extra: &[(&str, &str)],
         display: Option<u32>,
         log: &Path,
+        limit: Duration,
     ) -> std::io::Result<Spawned> {
         let stderr = std::fs::File::create(log)?;
         let stdout = stderr.try_clone()?;
@@ -484,7 +668,7 @@ impl Spawned {
         let done = Arc::new(Mutex::new(false));
         let watched = done.clone();
         std::thread::spawn(move || {
-            let deadline = Instant::now() + LIMIT;
+            let deadline = Instant::now() + limit;
             while Instant::now() < deadline {
                 if *watched.lock().unwrap_or_else(|e| e.into_inner()) {
                     return;
@@ -493,7 +677,7 @@ impl Spawned {
             }
             let done = watched.lock().unwrap_or_else(|e| e.into_inner());
             if !*done {
-                eprintln!("WATCHDOG: the app ran {LIMIT:?}; killed");
+                eprintln!("WATCHDOG: the app ran {limit:?}; killed");
                 kill_tree(pid);
             }
         });
@@ -747,7 +931,7 @@ fn probe_owned_with_checks(
     let log = std::env::temp_dir().join(format!("livspeil-real-{name}-{}.log", std::process::id()));
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut app =
-        Spawned::start(&path, &argv, &socket, extra, display, &log).expect("start the app");
+        Spawned::start(&path, &argv, &socket, extra, display, &log, LIMIT).expect("start the app");
     let mut run = Run::default();
     let start = Instant::now();
     let mut next = start;
