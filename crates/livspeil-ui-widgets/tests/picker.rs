@@ -136,18 +136,21 @@ fn escape_and_an_empty_result_choose_nothing() {
 fn the_list_follows_the_highlight_and_takes_clicks() {
     let mut f = fixture();
     f.open();
-    let top = |f: &Fx, name: &str| f.h.app.visual_bounds(find(&f.h, name)).unwrap().y;
-    let list_top = top(&f, "pick-list");
+    let bounds = |f: &Fx, name: &str| f.h.app.visual_bounds(find(&f.h, name)).unwrap();
+    let list = bounds(&f, "pick-list");
     f.key("pagedown");
     f.key("pagedown");
     f.key("down");
     // item19 is highlighted and inside the list.
-    let y = top(&f, "pick:item19");
-    assert!(y >= list_top && y < list_top + 360.0, "{y} {list_top}");
+    let row = bounds(&f, "pick:item19");
+    assert!(
+        row.y >= list.y - 1.0 && row.bottom() <= list.bottom() + 1.0,
+        "{row:?} {list:?}"
+    );
     f.key("pageup");
     f.key("pageup");
     f.key("pageup");
-    assert!((top(&f, "pick:item0") - list_top).abs() < 1.0);
+    assert!((bounds(&f, "pick:item0").y - list.y).abs() < 1.0);
     click(&mut f.h, "pick:item3");
     f.h.run_until_idle(300);
     assert_eq!(*f.picked.borrow(), [3]);
@@ -226,8 +229,12 @@ fn a_floating_picker_shows_its_rows_and_note_and_closes_on_its_action() {
     assert!((panel.y - 60.0).abs() < 1.0, "{panel:?}");
     assert!(scene(&f.h).contains("A note under the list"));
     // Four rows show; page down moves four.
-    let list = f.h.app.visual_bounds(find(&f.h, "pick-list")).unwrap();
-    assert!((list.height - 160.0).abs() < 1.0, "{list:?}");
+    let bounds = |name: &str| f.h.app.visual_bounds(find(&f.h, name)).unwrap();
+    let (list, last) = (bounds("pick-list"), bounds("pick:item3"));
+    assert!((list.bottom() - last.bottom()).abs() < 1.0, "{list:?}");
+    // The rows keep clear of the panel's edges, alike on both sides.
+    let (left, right) = (last.x - panel.x, panel.right() - last.right());
+    assert!(left > 0.0 && (left - right).abs() < 1.0, "{left} {right}");
     f.key("pagedown");
     f.key("enter");
     assert_eq!(*f.picked.borrow(), [4]);

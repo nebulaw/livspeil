@@ -151,6 +151,8 @@ pub struct Dialog {
     dismiss_on_scrim: bool,
     /// Distance from the window's top edge, for a floating dialog.
     floating: Option<f32>,
+    /// Corner radius of a floating dialog; the window's unless set.
+    floating_radius: Option<f32>,
     open: bool,
     restore: Option<ElementId>,
 }
@@ -179,6 +181,7 @@ impl Dialog {
             width: None,
             dismiss_on_scrim: false,
             floating: None,
+            floating_radius: None,
             open: false,
             restore: None,
         }
@@ -216,6 +219,16 @@ impl Dialog {
     /// [`Dialog::floating`] for a dialog already made.
     pub fn set_floating(&mut self, top: f32) {
         self.floating = Some(top);
+    }
+
+    /// The corner radius while it floats.
+    pub(crate) fn set_floating_radius(&mut self, radius: f32) {
+        self.floating_radius = Some(radius);
+    }
+
+    /// Whether it floats ([`Dialog::floating`]).
+    pub(crate) fn is_floating(&self) -> bool {
+        self.floating.is_some()
     }
 
     /// Change the height of the custom content, if there is any.
@@ -545,8 +558,8 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
             bottom_left: theme.tokens.radii.lg,
         })
     } else if d.floating.is_some() {
-        // Floating panels (the spotlight) take the window radius.
-        panel.rounded(theme.tokens.radii.window).clip()
+        let radius = d.floating_radius.unwrap_or(theme.tokens.radii.window);
+        panel.rounded(radius).clip()
     } else {
         panel.rounded(theme.tokens.radii.lg)
     };

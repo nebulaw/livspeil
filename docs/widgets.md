@@ -295,8 +295,8 @@ window, as Live's launcher does: no title, the window's corner radii, a
 dimmed scrim, a Frost panel, and the panel fades and scales in. A search
 mark (`basic/bx-search`) stands before the query, in the column of the
 rows' icons (optional: `PickerItem::icon(name)` for a glyph of the set,
-`PickerItem::image(data)` for a picture in its own colors). The panel has
-no padding: the rows and the separator reach its edges, cut by its corners.
+`PickerItem::image(data)` for a picture in its own colors). The
+rounded rows and the separator stand clear of the panel's edges. The sizes are the constants at the top of `picker.rs`.
 The query is drawn at the
 type scale's largest size and the list's height animates as the results
 change, so the panel grows and shrinks with what matches.

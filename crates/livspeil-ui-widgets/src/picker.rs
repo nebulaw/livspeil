@@ -26,12 +26,24 @@ const WIDTH: f32 = 680.0;
 /// Rows shown at once, unless [`Picker::set_rows`] says otherwise.
 const ROWS: usize = 9;
 /// Height of a row.
-const ROW: f32 = 40.0;
-/// Space between the query and the list.
+const ROW: f32 = 44.0;
+/// Corner radius of a floating picker's panel (the spotlight).
+const PANEL_RADIUS: f32 = 18.0;
+/// Corner radius of a row's highlight and hover.
+const ROW_RADIUS: f32 = 13.0;
+/// Space between two rows.
+const ROW_GAP: f32 = 4.0;
+/// Space left and right of the rows in a floating picker (a dialog has its
+/// own padding); the query and the separator move in
+/// with them.
+const PAD_X: f32 = 15.0;
+/// Space above and below the rows in a floating picker.
+const PAD_Y: f32 = 11.0;
+/// Space above and below the note.
 const GAP: f32 = 8.0;
 /// Space between the ends of the highlight bar and what a row holds, on
 /// every side; the query keeps to the same line.
-const INSET: f32 = 6.0;
+const INSET: f32 = 10.0;
 /// Side of the column of icons: a row's height less the inset.
 const ICON: f32 = ROW - 2.0 * INSET;
 /// Height of the hairline between the query and the results.
@@ -162,11 +174,16 @@ impl State {
 
     /// The height the results block wants: room for every match, up to the
     /// row cap; never less than one row, the empty state's.
-    #[allow(clippy::cast_precision_loss)]
     fn want_height(&self) -> f32 {
         let shown = self.matches.len().min(self.rows).max(1);
-        shown as f32 * ROW
+        row_top(shown) - ROW_GAP
     }
+}
+
+/// Where row `at` starts in the list.
+#[allow(clippy::cast_precision_loss)]
+fn row_top(at: usize) -> f32 {
+    at as f32 * (ROW + ROW_GAP)
 }
 
 /// The height of the note's line for the font size `font`.
@@ -333,6 +350,7 @@ impl Picker {
     pub fn float_at_top(self, app: &mut App, top: f32) {
         self.parts.dialog.update(app, |d, cx| {
             d.set_floating(top);
+            d.set_floating_radius(PANEL_RADIUS);
             cx.notify();
         });
     }
@@ -407,6 +425,15 @@ impl Picker {
 }
 
 impl Parts {
+    /// The space around the rows: [`PAD_X`] and [`PAD_Y`] when floating.
+    fn padding(self, app: &App) -> Vec2 {
+        if self.dialog.read(app).is_floating() {
+            Vec2::new(PAD_X, PAD_Y)
+        } else {
+            Vec2::ZERO
+        }
+    }
+
     /// The dialog's content height: the query field, the separator, the
     /// results block as it stands this frame, and the note.
     fn content_height(self, app: &App) -> f32 {
@@ -416,7 +443,8 @@ impl Parts {
         } else {
             GAP + note_height(metrics(app.theme()).font) + GAP
         };
-        field_height(self.query_font) + SEPARATOR + s.height.value() + note
+        let results = s.height.value() + 2.0 * self.padding(app).y;
+        field_height(self.query_font) + SEPARATOR + results + note
     }
 
     /// Size the dialog's content to what the picker stands at.
@@ -486,8 +514,7 @@ impl Parts {
 
     /// Scroll the highlighted row into view.
     fn reveal(self, app: &mut App) {
-        #[allow(clippy::cast_precision_loss)]
-        let top = self.state.read(app).highlight as f32 * ROW;
+        let top = row_top(self.state.read(app).highlight);
         let row = Rect::new(0.0, top, 1.0, ROW);
         ScrollView::jump_into_view(self.list, app, row);
     }
@@ -522,6 +549,7 @@ impl Render for Body {
             let s = picker.parts.state.read(cx);
             (s.rows, s.note.clone(), s.close_on, s.height.value())
         };
+        let pad = picker.parts.padding(cx);
         let mut body = div()
             .key("picker")
             .w_full()
@@ -551,24 +579,33 @@ impl Render for Body {
                     .w_full()
                     .flex_row()
                     .items_center()
-                    .px(INSET)
+                    .px(pad.x + INSET)
                     .gap(theme.tokens.spacing.step(3))
                     .child(mark(PickerIcon::Glyph("basic/bx-search".into()), &theme))
                     .child(Element::view(&picker.field).key("query")),
             )
             .child(
                 div()
-                    .key("separator")
+                    .key("separator-row")
                     .w_full()
-                    .h(SEPARATOR)
-                    .bg(style::hairline(&theme))
-                    .hit_test(false),
+                    .px(pad.x)
+                    .hit_test(false)
+                    .child(
+                        div()
+                            .key("separator")
+                            .w_full()
+                            .h(SEPARATOR)
+                            .bg(style::hairline(&theme))
+                            .hit_test(false),
+                    ),
             )
             .child(
                 div()
                     .key("results")
                     .w_full()
-                    .h(height)
+                    .h(height + 2.0 * pad.y)
+                    .px(pad.x)
+                    .py(pad.y)
                     .child(Element::view(&picker.parts.list)),
             );
         if !note.is_empty() {
@@ -584,7 +621,7 @@ impl Render for Body {
                     .style(move |s| {
                         s.margin.top = length(GAP);
                         // Under the labels.
-                        s.margin.left = length(INSET + ICON + gap);
+                        s.margin.left = length(pad.x + INSET + ICON + gap);
                     })
                     .hit_test(false),
             );
@@ -603,7 +640,7 @@ impl Render for Rows {
         let font = metrics(&theme).font;
         let picker = self.picker;
         let state = picker.parts.state.read(cx);
-        let mut rows = div().key("rows").flex_col().w_full();
+        let mut rows = div().key("rows").flex_col().gap(ROW_GAP).w_full();
         if state.matches.is_empty() {
             // A quiet line, centred: never an empty panel.
             return rows.h(ROW).items_center().justify_center().child(
@@ -653,13 +690,14 @@ impl Render for Rows {
                 .name(format!("{}:{}", picker.name, item.label))
                 .w_full()
                 .h(ROW)
+                .rounded(ROW_RADIUS)
                 .flex_row()
                 .items_center()
                 .px(INSET)
                 .gap(theme.tokens.spacing.step(3))
                 .children(item.icon.clone().map(|icon| mark(icon, &theme)))
                 .child(words)
-                .hover(|r| r.bg(colors.surface[1]))
+                .hover(|r| r.bg(style::row_highlight(&theme).with_alpha(0.05)))
                 .on_click(move |_, cx| picker.parts.choose(cx, at));
             if lit {
                 row = row.bg(style::row_highlight(&theme));
