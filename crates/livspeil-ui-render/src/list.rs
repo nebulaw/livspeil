@@ -7,6 +7,7 @@
 
 use crate::color::Color;
 use crate::geom::{Affine, Rect};
+use crate::image::ImagePixels;
 
 /// Corner radii in logical pixels, clockwise from the top left.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -448,19 +449,43 @@ impl From<Surface> for Primitive {
     }
 }
 
-/// An image or icon from a texture atlas. Placeholder: draws nothing yet.
+/// An image the UI holds the pixels of (an app's logo), filling a rounded
+/// rectangle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Image {
-    /// Atlas texture id.
-    pub atlas: u32,
-    /// Destination rectangle in local coordinates.
+    /// What it shows.
+    pub pixels: ImagePixels,
+    /// Shape, in local coordinates; the pixels cover it.
     pub rect: Rect,
-    /// Source rectangle in atlas texels.
-    pub source: Rect,
-    /// Tint (icons are alpha masks tinted at draw time).
-    pub tint: Option<Color>,
+    /// Corner radii.
+    pub radii: Radii,
+    /// Corner style.
+    pub corners: CornerStyle,
+    /// Clip rectangle in logical screen coordinates.
+    pub clip: Option<Rect>,
+    /// Corner radii of the clip (continuous corners, as a quad's); zero:
+    /// a plain rectangle.
+    pub clip_radii: Radii,
+    /// Multiplies the image's alpha.
+    pub opacity: f32,
     /// Local-to-screen transform.
     pub transform: Affine,
+}
+
+impl Image {
+    /// An unrounded image with no clip, full opacity and no transform.
+    pub fn new(pixels: ImagePixels, rect: Rect) -> Image {
+        Image {
+            pixels,
+            rect,
+            radii: Radii::default(),
+            corners: CornerStyle::default(),
+            clip: None,
+            clip_radii: Radii::default(),
+            opacity: 1.0,
+            transform: Affine::IDENTITY,
+        }
+    }
 }
 
 /// One display list item.
@@ -476,7 +501,7 @@ pub enum Primitive {
     Curve(Curve),
     /// An external picture.
     Surface(Surface),
-    /// An image (draws nothing yet).
+    /// An image.
     Image(Image),
 }
 

@@ -239,6 +239,7 @@ pub(crate) struct Node {
     pub(crate) key: Option<SharedString>,
     pub(crate) text: Option<TextSpec>,
     pub(crate) icon: Option<IconSpec>,
+    pub(crate) image: Option<crate::image::ImageData>,
     pub(crate) view: Option<EntityId>,
     pub(crate) owner: EntityId,
     pub(crate) layout: LayoutNode,
@@ -440,6 +441,7 @@ pub(crate) fn reconcile(
         surface,
     } = el;
     let mut icon = None;
+    let mut image = None;
     let text = match kind {
         ElementKind::View(any) => {
             let vid = any.id;
@@ -464,6 +466,10 @@ pub(crate) fn reconcile(
             icon = Some(i);
             None
         }
+        ElementKind::Image(i) => {
+            image = Some(i);
+            None
+        }
         ElementKind::Div => None,
     };
     let label: SharedString = name.or_else(|| key.clone()).unwrap_or_else(|| {
@@ -471,6 +477,8 @@ pub(crate) fn reconcile(
             "text".into()
         } else if icon.is_some() {
             "icon".into()
+        } else if image.is_some() {
+            "image".into()
         } else {
             "div".into()
         }
@@ -498,6 +506,7 @@ pub(crate) fn reconcile(
         node.key = key;
         node.text = text;
         node.icon = icon;
+        node.image = image;
         node.view = None;
         node.owner = owner;
         node.visual = visual;
@@ -530,6 +539,7 @@ pub(crate) fn reconcile(
                 key,
                 text,
                 icon,
+                image,
                 view: None,
                 owner,
                 layout,

@@ -17,6 +17,7 @@ use livspeil_ui_theme::{Color, Easing, Elevation, Material, MotionClass};
 
 use crate::app::EventCx;
 use crate::entity::{AnyView, Render, View};
+use crate::image::ImageData;
 use crate::input::{ClickEvent, DragEvent, ImeEvent, KeyEvent, PointerEvent};
 use crate::layer::Layer;
 use crate::text_measure::{Face, FontFeature, FontSpec};
@@ -278,6 +279,7 @@ pub(crate) enum ElementKind {
     Div,
     Text(TextSpec),
     Icon(IconSpec),
+    Image(ImageData),
     View(AnyView),
 }
 
@@ -341,6 +343,18 @@ pub fn icon(name: impl Into<SharedString>) -> Element {
     }));
     el.style.flex_shrink = 0.0;
     el.size(ICON_SIZE, ICON_SIZE)
+}
+
+/// An image element: `data` stretched over the element, cut by its corner
+/// radii. It is as large as the image has pixels and does not shrink; set
+/// another size with [`Element::size`].
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
+pub fn image(data: ImageData) -> Element {
+    let (w, h) = (data.width() as f32, data.height() as f32);
+    let mut el = Element::new(ElementKind::Image(data));
+    el.style.flex_shrink = 0.0;
+    el.size(w, h)
 }
 
 impl<V: Render> From<View<V>> for Element {
@@ -761,7 +775,7 @@ impl Element {
         match &mut self.kind {
             ElementKind::Text(t) => t.color = Some(c),
             ElementKind::Icon(i) => i.color = Some(c),
-            ElementKind::Div | ElementKind::View(_) => {}
+            ElementKind::Div | ElementKind::Image(_) | ElementKind::View(_) => {}
         }
         self
     }

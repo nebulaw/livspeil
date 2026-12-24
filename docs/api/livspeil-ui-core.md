@@ -725,6 +725,9 @@ pub fn div() -> Element;
 /// An icon element: the renderer's icon `name` (a Boxicons name such as `filled/bx-copy`), tinted with [`Element::text_color`].
 pub fn icon(name: impl Into<SharedString>) -> Element;
 
+/// An image element: `data` stretched over the element, cut by its corner radii.
+pub fn image(data: ImageData) -> Element;
+
 /// A text element, sized by the installed [`TextMeasurer`](crate::TextMeasurer).
 pub fn text(text: impl Into<SharedString>) -> Element;
 
@@ -916,6 +919,27 @@ impl TestHost {
     /// An IME event.
     pub fn ime(&mut self, event: ImeEvent);
 }
+
+/// Decoded pixels: 8-bit RGBA, gamma-encoded sRGB, premultiplied alpha.
+#[derive(Clone)]
+pub struct ImageData { /* private fields */ }
+impl ImageData {
+    /// An image of `width * height` pixels, rows top to bottom; `None` when it is empty or `rgba` does not hold four bytes for each.
+    pub fn new(
+        width: u32,
+        height: u32,
+        rgba: impl Into<Arc<[u8]>>,
+    ) -> Option<ImageData>;
+    /// Names the pixels: the same for clones, never for another image.
+    pub fn id(&self) -> u64;
+    /// Width in pixels.
+    pub fn width(&self) -> u32;
+    /// Height in pixels.
+    pub fn height(&self) -> u32;
+    /// The pixels, four bytes each.
+    pub fn rgba(&self) -> &Arc<[u8]>;
+}
+// impl PartialEq, Eq, Debug
 
 /// A click (pointer down and up on the same element without dragging, or keyboard activation).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1250,6 +1274,19 @@ pub struct IconRun {
     pub color: Color,
 }
 
+/// An image filling an element ([`image`](crate::image())).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageRun {
+    /// The element that painted it.
+    pub element: ElementId,
+    /// Bounds; the image fills them.
+    pub rect: Rect,
+    /// Corner radii that cut it.
+    pub radii: Corners,
+    /// Its pixels.
+    pub data: ImageData,
+}
+
 /// One paint command.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PaintCmd {
@@ -1276,6 +1313,8 @@ pub enum PaintCmd {
     Text(TextRun),
     /// Draw an icon.
     Icon(IconRun),
+    /// Draw an image.
+    Image(ImageRun),
     /// Show an external picture.
     Surface(SurfaceRun),
     /// Stroke a wire (cubic Bézier).

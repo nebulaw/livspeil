@@ -22,9 +22,10 @@ use crate::RenderError;
 use crate::color::Color;
 use crate::curve;
 use crate::geom::{Affine, Rect};
+use crate::image::ImagePixels;
 use crate::list::{
     Backdrop, BorderWidth, CornerStyle, Curve, DisplayList, Fill, Glyphs, GradientStop,
-    HighlightKind, MAX_GRADIENT_STOPS, Primitive, Quad, Radii, Shadow, Surface,
+    HighlightKind, Image, MAX_GRADIENT_STOPS, Primitive, Quad, Radii, Shadow, Surface,
 };
 use crate::record::{
     BackdropRecord, ClipShape, CurveRecord, Family, GradientRecord, InstanceRef, MAX_SLOT,
@@ -107,6 +108,14 @@ pub enum Op {
         /// What is shown, and how large.
         request: SurfaceRequest,
     },
+    /// Draw instance `instance` with the surface pipeline and the pixels of
+    /// [`Frame::images`] at `image`.
+    Image {
+        /// The image's instance (a surface record).
+        instance: u32,
+        /// Index into [`Frame::images`].
+        image: usize,
+    },
     /// Blur the target under a backdrop (if `blur` is set), then composite
     /// instance `instance` with the backdrop pipeline.
     Backdrop {
@@ -130,6 +139,8 @@ pub struct Frame {
     pub records: Vec<Slot>,
     /// Transform, clip and opacity entries the records refer to.
     pub properties: Vec<[Slot; Property::SLOTS]>,
+    /// The images the frame shows, each once.
+    pub images: Vec<ImagePixels>,
     /// Operations in order.
     pub ops: Vec<Op>,
 }
@@ -144,6 +155,7 @@ impl Frame {
             instances: Vec::new(),
             records: Vec::new(),
             properties: Vec::new(),
+            images: Vec::new(),
             ops: Vec::new(),
         }
     }
@@ -152,6 +164,7 @@ impl Frame {
         self.instances.clear();
         self.records.clear();
         self.properties.clear();
+        self.images.clear();
         self.ops.clear();
     }
 
@@ -416,8 +429,7 @@ impl Encoder<'_> {
                 Primitive::Glyphs(g) => self.glyphs(index, g)?,
                 Primitive::Curve(c) => self.curve(index, c)?,
                 Primitive::Surface(s) => self.surface(index, s)?,
-                // Typed hook: images draw nothing yet.
-                Primitive::Image(_) => {}
+                Primitive::Image(i) => self.image(index, i)?,
             }
             if self.frame.records.len() > MAX_SLOT {
                 return Err(invalid(index, "the frame has too many records"));
@@ -736,21 +748,10 @@ impl Encoder<'_> {
             return Ok(());
         };
         let shape = Shape::new(s.rect, s.radii, s.corners);
-        let record = SurfaceRecord {
-            rect: shape.rect,
-            ext: shape.ext,
-            exps: shape.exps,
-            fill: self.colors.srgb_premul(s.placeholder),
-            prop: prop.index,
-            pad: [0; 3],
-        };
-        if !self.visible(
-            shade::shape_bounds(record.rect, &prop.data),
-            s.transform,
-            &prop,
-        ) {
+        let fill = self.colors.srgb_premul(s.placeholder);
+        let Some(instance) = self.textured(&shape, fill, s.transform, &prop) else {
             return Ok(());
-        }
+        };
         let side =
             |units: f32| ((units * prop.data.ppu).round().max(1.0) as u32).min(MAX_SURFACE_SIZE);
         let request = SurfaceRequest {
@@ -758,13 +759,62 @@ impl Encoder<'_> {
             width: side(s.rect.w),
             height: side(s.rect.h),
         };
-        // An op of its own: it binds its own texture.
+        self.frame.ops.push(Op::Surface { instance, request });
+        Ok(())
+    }
+
+    fn image(&mut self, index: usize, i: &Image) -> Result<(), RenderError> {
+        valid_rect(index, i.rect)?;
+        i.pixels.validate().map_err(|why| invalid(index, why))?;
+        let Some(prop) = self.property(index, i.transform, i.clip, i.clip_radii, i.opacity)? else {
+            return Ok(());
+        };
+        let shape = Shape::new(i.rect, i.radii, i.corners);
+        let Some(instance) = self.textured(&shape, [0.0; 4], i.transform, &prop) else {
+            return Ok(());
+        };
+        let images = &mut self.frame.images;
+        let image = images
+            .iter()
+            .position(|known| *known == i.pixels)
+            .unwrap_or_else(|| {
+                images.push(i.pixels.clone());
+                images.len() - 1
+            });
+        self.frame.ops.push(Op::Image { instance, image });
+        Ok(())
+    }
+
+    /// Appends the instance of a shape a texture of its own covers, ending
+    /// the draw before it: the caller pushes the op that binds the texture.
+    /// `None` when it would not be seen.
+    fn textured(
+        &mut self,
+        shape: &Shape,
+        fill: [f32; 4],
+        transform: Affine,
+        prop: &Prop,
+    ) -> Option<u32> {
+        let record = SurfaceRecord {
+            rect: shape.rect,
+            ext: shape.ext,
+            exps: shape.exps,
+            fill,
+            prop: prop.index,
+            pad: [0; 3],
+        };
+        if !self.visible(
+            shade::shape_bounds(record.rect, &prop.data),
+            transform,
+            prop,
+        ) {
+            return None;
+        }
         self.flush();
         let instance = self.frame.instances.len() as u32;
         self.push(Family::Surface, record.to_slots());
-        self.frame.ops.push(Op::Surface { instance, request });
         self.pending_start = self.frame.instances.len() as u32;
-        Ok(())
+        Some(instance)
     }
 
     fn curve(&mut self, index: usize, c: &Curve) -> Result<(), RenderError> {
@@ -1137,7 +1187,9 @@ mod tests {
                     atlas,
                     vertices,
                 } => (start, end, atlas, vertices),
-                Op::Backdrop { .. } | Op::Surface { .. } => panic!("draws only here"),
+                Op::Backdrop { .. } | Op::Surface { .. } | Op::Image { .. } => {
+                    panic!("draws only here")
+                }
             })
             .collect();
         let segments = (0..2)

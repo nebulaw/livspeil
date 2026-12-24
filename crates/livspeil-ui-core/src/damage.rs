@@ -379,6 +379,7 @@ fn items(scene: &Scene) -> Vec<Item> {
             ),
             PaintCmd::Icon(i) => (i.element, 2, i.rect, None),
             PaintCmd::Surface(s) => (s.element, 3, s.rect, None),
+            PaintCmd::Image(i) => (i.element, 5, i.rect, None),
             PaintCmd::Wire(w) => {
                 let (x0, x1) = [w.from.x, w.c1.x, w.c2.x, w.to.x]
                     .iter()

@@ -7,8 +7,9 @@
 use livspeil_ui_render::{
     Affine, AtlasStore, AtlasUpdate, Backdrop, Border, Color, CornerStyle, Curve, DisplayList,
     Fill, FrameOptions, GlyphSprite, Glyphs, GpuContext, GradientStop, Highlight, HighlightKind,
-    Op, Quad, Radii, Rect, RenderError, Renderer, RgbaImage, Shadow, Surface, SurfaceRequest,
-    SurfaceTexture, TARGET_FORMAT, encode, render_cpu, render_cpu_with,
+    Image, ImagePixels, MAX_IMAGE_SIZE, Op, Quad, Radii, Rect, RenderError, Renderer, RgbaImage,
+    Shadow, Surface, SurfaceRequest, SurfaceTexture, TARGET_FORMAT, encode, render_cpu,
+    render_cpu_with,
 };
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -342,7 +343,7 @@ fn glyphs_gpu_matches_cpu() {
             .iter()
             .map(|op| match op {
                 Op::Draw { atlas, .. } => *atlas,
-                Op::Backdrop { .. } | Op::Surface { .. } => None,
+                Op::Backdrop { .. } | Op::Surface { .. } | Op::Image { .. } => None,
             })
             .collect();
         assert_eq!(draws, vec![Some(0), Some(7)]);
@@ -896,5 +897,82 @@ fn rounded_clips_gpu_matches_cpu() {
             (over as f64) <= limit * f64::from(w * h),
             "scale {scale}: {over} pixels differ"
         );
+    }
+}
+
+/// `side * side` pixels, each its own color, the left half see-through.
+fn pixels(id: u64, side: u32) -> ImagePixels {
+    let data: Vec<u8> = (0..side * side)
+        .flat_map(|i| {
+            let (x, y) = ((i % side) as u8, (i / side) as u8);
+            let alpha = if u32::from(x) < side / 2 { 128 } else { 255 };
+            [
+                x.wrapping_mul(9).min(alpha),
+                y.wrapping_mul(9).min(alpha),
+                60,
+                alpha,
+            ]
+        })
+        .collect();
+    ImagePixels {
+        id,
+        width: side,
+        height: side,
+        data: data.into(),
+    }
+}
+
+#[test]
+fn an_image_draws_alike_scaled_rounded_clipped_and_faded() {
+    let mut list = DisplayList::new();
+    let icon = pixels(1, 24);
+    // One to one, halved, enlarged; then all that a clip and a fade do.
+    for (x, side) in [(4.0, 24.0), (32.0, 12.0), (48.0, 40.0)] {
+        list.add(Image::new(icon.clone(), Rect::new(x, 4.0, side, side)));
+    }
+    list.add(Image {
+        radii: Radii::all(8.0),
+        clip: Some(Rect::new(8.0, 52.0, 20.0, 40.0)),
+        clip_radii: Radii::all(5.0),
+        opacity: 0.6,
+        transform: Affine::translate(2.0, 1.0),
+        ..Image::new(pixels(2, 24), Rect::new(4.0, 50.0, 32.0, 32.0))
+    });
+    let frame = encode(&list, opts(96, 96, 1.0)).unwrap();
+    assert_eq!(frame.images.len(), 2, "shown thrice, uploaded once");
+    let cpu = render_cpu(&frame);
+    // One to one, its own pixels.
+    assert_eq!(cpu.pixel(4 + 20, 4 + 10), Some([180, 90, 60, 255]));
+
+    let Some((_gpu, ctx, mut renderer)) = gpu() else {
+        return;
+    };
+    let shown = ctx.render_to_image(&mut renderer, &frame).unwrap();
+    let (max, over) = diff(&cpu, &shown);
+    assert_eq!(over, 0, "max {max}");
+    // Gone for a frame and back, it still draws.
+    let empty = encode(&DisplayList::new(), opts(96, 96, 1.0)).unwrap();
+    ctx.render_to_image(&mut renderer, &empty).unwrap();
+    assert_eq!(ctx.render_to_image(&mut renderer, &frame).unwrap(), shown);
+}
+
+#[test]
+fn an_image_whose_data_does_not_fit_is_refused() {
+    let at = Rect::new(0.0, 0.0, 8.0, 8.0);
+    let good = pixels(1, 4);
+    for (width, height) in [(0, 4), (4, 0), (4, 5), (MAX_IMAGE_SIZE + 1, 1)] {
+        let mut list = DisplayList::new();
+        list.add(Image::new(
+            ImagePixels {
+                width,
+                height,
+                ..good.clone()
+            },
+            at,
+        ));
+        assert!(matches!(
+            encode(&list, opts(8, 8, 1.0)),
+            Err(RenderError::InvalidPrimitive { index: 0, .. })
+        ));
     }
 }

@@ -20,7 +20,7 @@ use crate::RenderError;
 use crate::atlas::AtlasUpdate;
 use crate::cpu::{PassParams, blur_passes};
 use crate::encode::{Frame, MAX_BLUR_LEVELS, Op, level_size};
-use crate::image::RgbaImage;
+use crate::image::{ImagePixels, RgbaImage};
 use crate::record::{PROPERTY_BYTES, SLOT_BYTES};
 use crate::support::{BlurPath, BlurSupport, choose_blur_path};
 
@@ -212,6 +212,8 @@ pub struct Renderer {
     surface_opaque_pipeline: wgpu::RenderPipeline,
     /// The textures of the surfaces, by id.
     surfaces: HashMap<u64, GpuSurface>,
+    /// The images of the last frame, uploaded, by id.
+    images: HashMap<u64, wgpu::BindGroup>,
     down_pipeline: wgpu::RenderPipeline,
     up_pipeline: wgpu::RenderPipeline,
     globals_layout: wgpu::BindGroupLayout,
@@ -771,6 +773,7 @@ impl Renderer {
             surface_pipeline,
             surface_opaque_pipeline,
             surfaces: HashMap::new(),
+            images: HashMap::new(),
             down_pipeline,
             up_pipeline,
             globals_layout,
@@ -871,6 +874,53 @@ impl Renderer {
             let surface = GpuSurface { opaque, ..surface };
             self.surfaces.insert(id, surface);
         }
+    }
+
+    /// Uploads the images `frame` shows that the last one did not, and lets
+    /// go of those it no longer shows.
+    fn update_images(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame) {
+        let mut before = std::mem::take(&mut self.images);
+        for image in &frame.images {
+            let bound = before
+                .remove(&image.id)
+                .unwrap_or_else(|| self.upload_image(device, queue, image));
+            self.images.insert(image.id, bound);
+        }
+    }
+
+    fn upload_image(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: &ImagePixels,
+    ) -> wgpu::BindGroup {
+        let size = wgpu::Extent3d {
+            width: image.width,
+            height: image.height,
+            depth_or_array_layers: 1,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("image"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            texture.as_image_copy(),
+            &image.data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(image.width * 4),
+                rows_per_image: Some(image.height),
+            },
+            size,
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.texture_bind_group(device, "image", &view)
     }
 
     /// Applies several atlas updates in order.
@@ -1229,6 +1279,8 @@ impl Renderer {
             self.ensure_levels(device, w, h);
         }
 
+        self.update_images(device, queue, frame);
+
         let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let level_views: Vec<wgpu::TextureView> = self
             .levels
@@ -1325,6 +1377,22 @@ impl Renderer {
                     for &c in &clips {
                         clip(&mut pass, c);
                         pass.draw(0..6, *instance..*instance + 1);
+                    }
+                    i += 1;
+                }
+                Op::Image { instance, image } => {
+                    let bound = frame.images.get(*image);
+                    if let Some(bound) = bound.and_then(|i| self.images.get(&i.id)) {
+                        let mut pass = target_pass(&mut enc, &target_view, load, "image");
+                        load = wgpu::LoadOp::Load;
+                        pass.set_pipeline(&self.surface_pipeline);
+                        pass.set_bind_group(0, &globals_bg, &[]);
+                        pass.set_bind_group(1, bound, &[]);
+                        pass.set_vertex_buffer(0, instances.slice(..));
+                        for &c in &clips {
+                            clip(&mut pass, c);
+                            pass.draw(0..6, *instance..*instance + 1);
+                        }
                     }
                     i += 1;
                 }

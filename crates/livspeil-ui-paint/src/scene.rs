@@ -3,13 +3,15 @@
 
 //! `Scene` (core paint commands) to `DisplayList` (render primitives).
 
-use livspeil_ui_core::{Border, Fill, IconRun, PaintCmd, Quad, Scene, SurfaceRun, TextRun, Wire};
+use livspeil_ui_core::{
+    Border, Fill, IconRun, ImageRun, PaintCmd, Quad, Scene, SurfaceRun, TextRun, Wire,
+};
 use livspeil_ui_icons::{IconId, MAX_ICON_PX};
 use livspeil_ui_layout::{Corners, Point, Rect as LRect, Transform2D};
 use livspeil_ui_render::{
     Affine, Backdrop, BorderWidth, Color, CornerStyle, Curve as RCurve, DisplayList, Fill as RFill,
-    GlyphSprite, GradientStop, Highlight, HighlightKind, Primitive, Quad as RQuad, Radii, Rect,
-    Shadow as RShadow, Surface as RSurface,
+    GlyphSprite, GradientStop, Highlight, HighlightKind, Image as RImage, ImagePixels, Primitive,
+    Quad as RQuad, Radii, Rect, Shadow as RShadow, Surface as RSurface,
 };
 use livspeil_ui_text::{TextError, TextStyle};
 use livspeil_ui_theme::{MaterialRecipe, Shadow, ShadowLayer};
@@ -253,6 +255,7 @@ pub(crate) fn convert(
             PaintCmd::Text(t) => text_run(t, &st, text, scale, layer, list)?,
             PaintCmd::Wire(w) => wire(w, &st, layer, list),
             PaintCmd::Surface(s) => surface(s, &st, layer, list),
+            PaintCmd::Image(i) => image(i, &st, layer, list),
             PaintCmd::Icon(i) => icon_run(i, &st, text, scale, layer, list)?,
         }
     }
@@ -279,6 +282,27 @@ fn surface(s: &SurfaceRun, st: &State, layer: i32, list: &mut DisplayList) {
             radii: radii(s.radii),
             corners: CornerStyle::Continuous,
             placeholder: color(s.placeholder),
+            clip: st.clip,
+            clip_radii: st.clip_radii,
+            opacity: st.opacity,
+            transform: st.transform,
+        }),
+    );
+}
+
+fn image(i: &ImageRun, st: &State, layer: i32, list: &mut DisplayList) {
+    list.push(
+        layer,
+        Primitive::Image(RImage {
+            pixels: ImagePixels {
+                id: i.data.id(),
+                width: i.data.width(),
+                height: i.data.height(),
+                data: i.data.rgba().clone(),
+            },
+            rect: rect(i.rect),
+            radii: radii(i.radii),
+            corners: CornerStyle::Continuous,
             clip: st.clip,
             clip_radii: st.clip_radii,
             opacity: st.opacity,

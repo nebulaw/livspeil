@@ -42,7 +42,7 @@ License: **MPL-2.0** (D33, "choose the loose option, relicense later if needed")
 - **Display list** of primitives produced from the view tree each dirty frame:
   - `Quad`: rect with continuous-corner (superellipse) radii, fill (solid or gradient), inner hairline border, shadow stack, clip, opacity, transform.
   - `Glyphs`: text runs from the glyph atlas.
-  - `Image` / `Icon`: atlas-backed.
+  - `Icon`: atlas-backed, tinted. `Image`: pixels the UI holds, in their own colors; drawn as a `Surface` is, from a texture kept while frames show it.
   - `Backdrop`: a region that samples and blurs what is behind it.
   - `Surface`: an external texture (the 3D viewport, a world preview).
   - `Curve`: a stroked cubic Bézier (node canvas wires), one instance each; there is no general path primitive. Data formats: `ui-frame-pipeline.md`, section 4.5.
@@ -169,7 +169,7 @@ The original M1.1–M1.6 plan was re-cut into smaller PRs:
 | M1.12–M1.14 | round 14 polish | Boxicons icon atlas (`livspeil-ui-icons`); tab overflow affordance, wrapped-text height, narrow gallery layouts; text moves with its box |
 | M1.15 (frame pipeline) | #49–#51, #53 | measurement and budgets; compact instances and a curve primitive; layers and layout boundaries; NodeCanvas changes per node (`ui-frame-pipeline.md`) |
 
-Not built yet: Tree, Table, ColorPicker, CurveEditor, Viewport, auto-generated inspector; `Image` drawing (icons do not use it); layout animations; adaptive accent from the scene (the accent is only contrast-clamped); drag and drop between elements; Bevy and layer-shell hosts; damage tracking and blur caching; high contrast and text scale; NodeCanvas node delete, unlink-by-drag and keyboard navigation.
+Not built yet: Tree, Table, ColorPicker, CurveEditor, Viewport, auto-generated inspector; layout animations; adaptive accent from the scene (the accent is only contrast-clamped); drag and drop between elements; Bevy and layer-shell hosts; damage tracking and blur caching; high contrast and text scale; NodeCanvas node delete, unlink-by-drag and keyboard navigation.
 
 Icons (M1.12): the Boxicons icons named in its registry, from the whole core set vendored in `assets/icons/boxicons-core/` (MIT; until the A29 slice 7 commits, 49 icons of the website's 3.0.8 set under CC BY 4.0), are embedded in `livspeil-ui-icons`, parsed by a strict SVG-subset parser and rasterized with zeno. `PaintCmd::Icon` becomes one sprite in the glyph atlas, so the CPU and wgpu renderers draw it with the glyph pipeline (including its coverage gamma), snapped to physical pixels under translation and uniform scale (sizes in quarter-pixel steps). `IconButton` and `MenuItem` use them.
 

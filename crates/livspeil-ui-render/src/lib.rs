@@ -83,7 +83,7 @@ pub use encode::{
 pub use geom::{Affine, Rect};
 pub use gpu::{GpuContext, Renderer, SurfaceTexture, TARGET_FORMAT};
 pub use gpu_timer::{FEATURES as GPU_TIMER_FEATURES, GpuTimer};
-pub use image::RgbaImage;
+pub use image::{ImagePixels, MAX_IMAGE_SIZE, RgbaImage};
 pub use list::{
     Backdrop, Border, BorderWidth, CornerStyle, Curve, DisplayList, Fill, GlyphSprite, Glyphs,
     GradientStop, Highlight, HighlightKind, Image, Item, MAX_GRADIENT_STOPS, Primitive, Quad,

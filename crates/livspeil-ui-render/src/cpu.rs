@@ -13,7 +13,7 @@
 use crate::atlas::{AtlasStore, R8Texture};
 use crate::curve::{self, MAX_CURVE_SEGMENTS};
 use crate::encode::{BlurPlan, Frame, Op, level_size};
-use crate::image::RgbaImage;
+use crate::image::{ImagePixels, RgbaImage};
 use crate::record::{
     BackdropRecord, ClipShape, CurveRecord, Family, GradientRecord, NO_CLIP_SHAPE, Property,
     QuadRecord, ShadowRecord, SpriteRecord, SurfaceRecord, fill_kind,
@@ -92,6 +92,11 @@ pub fn render_cpu_with(frame: &Frame, atlases: &AtlasStore) -> RgbaImage {
             // No textures here: the placeholder, as on a GPU without one.
             Op::Surface { instance, .. } => {
                 draw(&mut img, frame, *instance as usize, None);
+            }
+            Op::Image { instance, image } => {
+                if let Some(pixels) = frame.images.get(*image) {
+                    draw_image(&mut img, frame, *instance as usize, pixels);
+                }
             }
             Op::Backdrop { instance, blur } => {
                 let Some((record, prop)) = frame
@@ -219,6 +224,36 @@ fn draw(img: &mut RgbaImage, frame: &Frame, i: usize, tex: Option<&R8Texture>) {
         }
         Family::Backdrop => {}
     }
+}
+
+/// Draws instance `i`, a surface record, covered by `pixels`.
+fn draw_image(img: &mut RgbaImage, frame: &Frame, i: usize, pixels: &ImagePixels) {
+    let Some(record) = frame
+        .instance(i)
+        .and_then(|r| SurfaceRecord::read(&frame.records, r.slot as usize))
+    else {
+        return;
+    };
+    let Some(prop) = property(frame, record.prop) else {
+        return;
+    };
+    let scale = frame.options.scale;
+    let [x, y, w, h] = record.rect;
+    let bounds = shade::shape_bounds(record.rect, &prop);
+    raster(img, &prop, bounds, scale, |px| {
+        let p = shade::local_pos(&prop, px, scale);
+        let uv = [(p[0] - x) / w.max(1e-6), (p[1] - y) / h.max(1e-6)];
+        let quad = QuadRecord {
+            rect: record.rect,
+            ext: record.ext,
+            exps: record.exps,
+            fill: pixels.sample(uv.map(|v| v.clamp(0.0, 1.0))),
+            prop: record.prop,
+            flags: fill_kind::SOLID,
+            ..QuadRecord::default()
+        };
+        shade::shade_quad(&quad, None, &prop, px, scale)
+    });
 }
 
 fn quantize(v: f32) -> u8 {

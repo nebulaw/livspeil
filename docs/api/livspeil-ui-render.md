@@ -149,6 +149,8 @@ pub struct Frame {
     pub records: Vec<Slot>,
     /// Transform, clip and opacity entries the records refer to.
     pub properties: Vec<[Slot; Property::SLOTS]>,
+    /// The images the frame shows, each once.
+    pub images: Vec<ImagePixels>,
     /// Operations in order.
     pub ops: Vec<Op>,
 }
@@ -204,6 +206,13 @@ pub enum Op {
         instance: u32,
         /// What is shown, and how large.
         request: SurfaceRequest,
+    },
+    /// Draw instance `instance` with the surface pipeline and the pixels of [`Frame::images`] at `image`.
+    Image {
+        /// The image's instance (a surface record).
+        instance: u32,
+        /// Index into [`Frame::images`].
+        image: usize,
     },
     /// Blur the target under a backdrop (if `blur` is set), then composite instance `instance` with the backdrop pipeline.
     Backdrop {
@@ -435,6 +444,23 @@ impl GpuTimer {
     pub fn latest(&self) -> Option<Duration>;
 }
 
+/// The pixels of an [`Image`](crate::Image), shared, not copied: `width * height` RGBA texels as [`RgbaImage`] holds them.
+#[derive(Clone)]
+pub struct ImagePixels {
+    /// Names the pixels.
+    pub id: u64,
+    /// Width in texels.
+    pub width: u32,
+    /// Height in texels.
+    pub height: u32,
+    /// `width * height * 4` bytes, premultiplied, rows top to bottom.
+    pub data: Arc<[u8]>,
+}
+// impl PartialEq, Debug
+
+/// The most texels an [`ImagePixels`] has along one side: what every device the UI runs on can hold in one texture.
+pub const MAX_IMAGE_SIZE: u32 = 2048;
+
 /// An 8-bit RGBA image, gamma-encoded sRGB, premultiplied alpha (identical to straight alpha wherever the image is opaque), rows top to bottom.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RgbaImage {
@@ -654,19 +680,29 @@ pub enum HighlightKind {
     TopRim,
 }
 
-/// An image or icon from a texture atlas.
+/// An image the UI holds the pixels of (an app's logo), filling a rounded rectangle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Image {
-    /// Atlas texture id.
-    pub atlas: u32,
-    /// Destination rectangle in local coordinates.
+    /// What it shows.
+    pub pixels: ImagePixels,
+    /// Shape, in local coordinates; the pixels cover it.
     pub rect: Rect,
-    /// Source rectangle in atlas texels.
-    pub source: Rect,
-    /// Tint (icons are alpha masks tinted at draw time).
-    pub tint: Option<Color>,
+    /// Corner radii.
+    pub radii: Radii,
+    /// Corner style.
+    pub corners: CornerStyle,
+    /// Clip rectangle in logical screen coordinates.
+    pub clip: Option<Rect>,
+    /// Corner radii of the clip (continuous corners, as a quad's); zero: a plain rectangle.
+    pub clip_radii: Radii,
+    /// Multiplies the image's alpha.
+    pub opacity: f32,
     /// Local-to-screen transform.
     pub transform: Affine,
+}
+impl Image {
+    /// An unrounded image with no clip, full opacity and no transform.
+    pub fn new(pixels: ImagePixels, rect: Rect) -> Image;
 }
 
 /// An item with its layer.
@@ -694,7 +730,7 @@ pub enum Primitive {
     Curve(Curve),
     /// An external picture.
     Surface(Surface),
-    /// An image (draws nothing yet).
+    /// An image.
     Image(Image),
 }
 // impl From

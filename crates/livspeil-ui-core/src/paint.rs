@@ -14,6 +14,7 @@ use livspeil_ui_layout::{Corners, Rect, Transform2D, Vec2};
 use livspeil_ui_theme::{Color, Elevation, Material, MaterialRecipe, Shadow, Theme};
 
 use crate::element::{ElementId, SharedString};
+use crate::image::ImageData;
 use crate::layer::Layers;
 use crate::text_measure::FontSpec;
 use crate::tree::Tree;
@@ -96,6 +97,19 @@ pub struct IconRun {
     pub color: Color,
 }
 
+/// An image filling an element ([`image`](crate::image())).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageRun {
+    /// The element that painted it.
+    pub element: ElementId,
+    /// Bounds; the image fills them.
+    pub rect: Rect,
+    /// Corner radii that cut it.
+    pub radii: Corners,
+    /// Its pixels.
+    pub data: ImageData,
+}
+
 /// Names a picture an element shows that something else draws (a 3D view, a
 /// video). The app chooses the number; the host asks for the picture of
 /// each id it paints.
@@ -144,6 +158,8 @@ pub enum PaintCmd {
     Text(TextRun),
     /// Draw an icon.
     Icon(IconRun),
+    /// Draw an image.
+    Image(ImageRun),
     /// Show an external picture.
     Surface(SurfaceRun),
     /// Stroke a wire (cubic Bézier).
@@ -271,6 +287,20 @@ impl Scene {
                         i.name,
                         color(i.color)
                     );
+                }
+                PaintCmd::Image(i) => {
+                    // Not its id, which differs from run to run.
+                    let _ = write!(
+                        out,
+                        "image {} {} {}x{}",
+                        name(i.element),
+                        i.rect,
+                        i.data.width(),
+                        i.data.height()
+                    );
+                    if !i.radii.is_zero() {
+                        let _ = write!(out, " r={}", num(i.radii.top_left));
+                    }
                 }
                 PaintCmd::Surface(s) => {
                     let _ = write!(
@@ -435,6 +465,14 @@ fn paint_node(
             rect: node.bounds,
             name: i.name.clone(),
             color: i.color.unwrap_or(input.theme.colors().text_primary),
+        }));
+    }
+    if let Some(data) = &node.image {
+        cmds.push(PaintCmd::Image(ImageRun {
+            element: id,
+            rect: node.bounds,
+            radii: v.radii,
+            data: data.clone(),
         }));
     }
     let o = node.bounds.origin();

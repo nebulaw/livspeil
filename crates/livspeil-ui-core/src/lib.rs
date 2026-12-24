@@ -56,6 +56,7 @@ mod element;
 mod entity;
 mod grab;
 mod host;
+mod image;
 mod input;
 mod keymap;
 mod layer;
@@ -74,11 +75,13 @@ pub use app::{
 };
 pub use damage::{Damage, DamageHistory, DamageTracker, MAX_DAMAGE_RECTS, covering_surface};
 pub use element::{
-    Element, ElementId, Phase, PointerFilter, Refinement, SharedString, Transition, div, icon, text,
+    Element, ElementId, Phase, PointerFilter, Refinement, SharedString, Transition, div, icon,
+    image, text,
 };
 pub use entity::{AnyView, EntityId, Model, ModelContext, Render, View, ViewContext};
 pub use grab::{GrabEvent, PointerGrab, RawMotion};
 pub use host::{FrameScheduler, TestHost};
+pub use image::ImageData;
 pub use input::{
     ClickEvent, DragEvent, DragPhase, ImeEvent, Key, KeyEvent, KeyLabels, Keystroke, Modifiers,
     MouseButton, NamedKey, PointerEvent, PointerKind, ScrollDelta, VelocityTracker,
@@ -87,8 +90,8 @@ pub use keymap::{Binding, KEYMAP_FILE, Keymap, actions};
 pub use layer::Layer;
 pub use livspeil_ui_theme::Easing;
 pub use paint::{
-    Border, Fill, IconRun, PaintCmd, PaintStats, Painter, Quad, RecordingPainter, Scene, SurfaceId,
-    SurfaceRun, TextRun,
+    Border, Fill, IconRun, ImageRun, PaintCmd, PaintStats, Painter, Quad, RecordingPainter, Scene,
+    SurfaceId, SurfaceRun, TextRun,
 };
 pub use platform::{CursorShape, TextInputState};
 pub use semantics::{
