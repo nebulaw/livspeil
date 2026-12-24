@@ -20,6 +20,7 @@ components.
   white.
   Why: defaults are black or near black, not tinted.
   <!-- 2026-12-03: "colors by default should be black or near black colors, not tinted colors at all"; "accent color should move to that neutral colors" -->
+  <!-- 2026-12-24, on whether the owner's own purple accent becomes the default: "lets keep my accent my one, default one for them is okay" -->
 
 - **A highlighted row in a menu, select, picker or list uses the
   `row_highlight` colour role (`highlight.row` in `theme.toml`), never the
@@ -116,6 +117,15 @@ components.
   `PropertyKind::Appearance` separately from `PropertyKind::Movement`.**
   Why (inferred): Reduce Motion softens feedback, it does not remove it.
   <!-- 2026-12-03: "B6. Yup fix that" -->
+
+- **Every button gets a little smaller while it is pressed, by default, so
+  a press feels like touching something. Under Reduce Motion it does not.**
+  Rows of a list, menu items and text are not buttons.
+  Status (2026-12-24): true of `Button`, `IconButton`, `Select`, the check
+  box, the radio button, a window's buttons and a toast's close button,
+  each with a scale of its own (0.85 to 0.98); one shared setting, and the
+  buttons without it, are board A92.
+  <!-- 2026-12-24: "in the future we need to have the click scale down on the buttons by default as of our design system" -->
 
 ## Copy
 
