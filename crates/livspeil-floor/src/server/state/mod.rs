@@ -177,7 +177,7 @@ use crate::{DmabufLayout, listener::Listener};
 use x11::{Focus, Keeper, Unpaired, opened_x11};
 
 use super::layer_geometry::LayerArrangement;
-use super::picture::{Area, Crop, Picture, crop_of};
+use super::picture::{Area, Picture, crop_of};
 use super::shm::{self, ReadError};
 use super::{
     AppMemory, ClientKey, Constraint, ContentKind, DmabufLimits, DmabufPlane, Edges, FromFloor,
@@ -342,6 +342,9 @@ struct PartState {
     /// The last committed buffer/view dimensions. This lets a state-only
     /// commit recompute viewport metadata without taking buffer ownership.
     view: Option<View>,
+    /// `view` as the content Live has was sent: what stays if a newer commit
+    /// turns out not to be sendable.
+    sent_view: Option<View>,
     /// Release point belonging to the current GPU commit until it is put in
     /// a complete frame's global hold ledger.
     gpu_release: Option<Release>,
@@ -369,8 +372,9 @@ struct Unsent {
 
 impl PartState {
     /// Store a new DMA-BUF commit in place of all the part showed or kept
-    /// waiting, handing back the commits it replaces that Live never received. A picture Live still has is older than this commit: the next
-    /// one is read whole, not into it.
+    /// waiting, handing back the commits it replaces that Live never received.
+    /// A picture Live still has is older than this commit: the next one is read
+    /// whole, not into it.
     fn set_gpu(
         &mut self,
         buffer: WlBuffer,
@@ -399,6 +403,7 @@ impl PartState {
 
     /// The current DMA-BUF commit was put in Live's hold ledger.
     fn gpu_sent(&mut self) {
+        self.sent_view = self.view;
         self.gpu_unsent = false;
         self.dirty = false;
         self.presented = true;
@@ -465,6 +470,7 @@ impl PartState {
             .chain(self.take_held());
         self.offset = (0, 0);
         self.view = None;
+        self.sent_view = None;
         self.picture = None;
         self.lent = None;
         self.generation = 0;
@@ -1087,7 +1093,7 @@ fn checked_point_sub(a: (i32, i32), b: (i32, i32)) -> Option<(i32, i32)> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct View {
     /// The part of the buffer that is the window, in buffer pixels.
-    crop: Crop,
+    crop: Area,
     /// Its size in logical pixels.
     logical: (u32, u32),
     /// Where the window starts in the surface, logical pixels.

@@ -6,8 +6,8 @@
 use super::*;
 
 impl Pictures {
-    /// The texture to draw `window`'s next picture into: its own when it
-    /// has this size and format, else a new one; also whether it is new. A
+    /// The texture to draw `window`'s next picture into: its own (not a part's,
+    /// shown as it is) when it has this size and format, else a new one; also whether it is new. A
     /// new texture enters `textures` only once the caller has drawn into it
     /// (`textures.insert`), so a refusal on the way leaves the window's
     /// texture as it was. `None` when the size is out of the device's
@@ -28,7 +28,7 @@ impl Pictures {
         if let Some(texture) = self
             .textures
             .get(&window)
-            .filter(|t| t.size == size && t.texture.format() == format)
+            .filter(|t| !t.is_part && t.size == size && t.texture.format() == format)
         {
             return Some((texture.clone(), false));
         }
@@ -42,77 +42,50 @@ impl Pictures {
         Some((texture, true))
     }
 
-    /// Upload `picture` into `window`'s texture: whether the texture shows
-    /// it now. When the GPU refuses, the window's texture shows what it
-    /// showed, and its next picture is uploaded whole.
-    pub(super) fn upload(&mut self, window: WindowId, picture: &Picture) -> bool {
-        let Some((device, queue)) = self.gpu.clone() else {
-            return false;
-        };
-        let (w, h) = (picture.width, picture.height);
-        let Some((mut texture, new)) =
-            self.window_texture(window, (w, h), wgpu::TextureFormat::Bgra8Unorm)
-        else {
-            return false;
-        };
-        let area = if new || texture.whole_next {
-            picture.whole()
-        } else {
-            picture.changed
-        };
-        if let Some(copy) = Upload::of(area, (w, h)) {
-            let written = self.client_gpu(&device, window, || {
-                copy.write(&queue, &texture.texture, &picture.pixels, w);
-                Ok(())
-            });
-            if written.is_err() {
-                if let Some(kept) = self.textures.get_mut(&window).filter(|_| !new) {
-                    kept.whole_next = true;
-                }
-                return false;
-            }
-            self.add_shm_upload_bytes(rgba_bytes((copy.width, copy.height)));
+    /// The texture that keeps `part`, `size` pixels of `format`: the one it has,
+    /// or a new one, and whether it is new. The caller keeps it
+    /// ([`Pictures::parts`]) once written, so a refusal on the way
+    /// leaves nothing half made. `None` when the size is out of range or the GPU
+    /// made none (D109).
+    fn part_texture(
+        &mut self,
+        (window, part): (WindowId, SurfacePartId),
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+    ) -> Option<(Texture, bool)> {
+        let (device, _) = self.gpu.clone()?;
+        let max = device.limits().max_texture_dimension_2d;
+        if size.0 == 0 || size.1 == 0 || size.0 > max || size.1 > max {
+            return None;
         }
-        texture.whole_next = false;
-        texture.opaque = picture.opaque;
-        self.textures.insert(window, texture);
-        true
+        let kept = self.parts.get(&(window, part)).map(|kept| &kept.texture);
+        let fits = |kept: &&Texture| kept.size == size && kept.texture.format() == format;
+        if let Some(kept) = kept.filter(fits) {
+            return Some((kept.clone(), false));
+        }
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let descriptor = content_texture("surface part", size, format, usage);
+        let texture = self
+            .client_texture(&device, window, &descriptor, false)
+            .ok()?;
+        Some((texture, true))
     }
 
-    /// Upload `picture` into `part`'s texture: its view, or `None` when the
-    /// size is out of range or the GPU refused (the caller then drops the
-    /// window's retained parts). A new texture is kept only once written.
-    pub(super) fn upload_part(
+    /// Upload what changed of `picture` into `part`'s texture, or all of it into
+    /// a new one: the texture, or `None` when the size is out of range or the GPU
+    /// refused (the caller then drops the window's retained parts).
+    fn upload_part(
         &mut self,
         window: WindowId,
         part: SurfacePartId,
         picture: &Picture,
-    ) -> Option<wgpu::TextureView> {
+    ) -> Option<Texture> {
         let (device, queue) = self.gpu.clone()?;
         let size = (picture.width, picture.height);
-        let key = (window, part);
-        let max = device.limits().max_texture_dimension_2d;
-        if size.0 == 0 || size.1 == 0 || size.0 > max || size.1 > max {
-            self.part_textures.remove(&key);
-            return None;
-        }
-        let kept = self
-            .part_textures
-            .get(&key)
-            .filter(|texture| texture.size == size)
-            .cloned();
-        let (texture, new) = match kept {
-            Some(texture) => (texture, false),
-            None => {
-                let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
-                let descriptor =
-                    content_texture("surface part", size, wgpu::TextureFormat::Bgra8Unorm, usage);
-                let texture = self
-                    .client_texture(&device, window, &descriptor, picture.opaque)
-                    .ok()?;
-                (texture, true)
-            }
-        };
+        let (texture, new) =
+            self.part_texture((window, part), size, wgpu::TextureFormat::Bgra8Unorm)?;
         let area = if new {
             picture.whole()
         } else {
@@ -126,83 +99,29 @@ impl Pictures {
             .ok()?;
             self.add_shm_upload_bytes(rgba_bytes((copy.width, copy.height)));
         }
-        let view = texture.view.clone();
-        self.part_textures.insert(key, texture);
-        Some(view)
+        Some(texture)
     }
 
-    /// Copy a DMA-BUF part into storage owned by the compositor.
+    /// Copy imported GPU buffer `id`, whole, into `part`'s texture: the texture.
     ///
     /// The copy is submitted before the frame composition submission. Queue
     /// ordering therefore guarantees that the snapshot is complete before it
     /// is sampled, while the frame's GPU completion callback still covers
     /// both operations before the Floor releases the client buffer.
-    pub(super) fn snapshot_part(&mut self, request: SnapshotRequest) -> Option<CachedPart> {
-        let SnapshotRequest {
-            window,
-            part,
-            id,
-            source,
-            source_layer,
-            format,
-            source_size,
-            crop,
-            logical,
-            opaque,
-        } = request;
+    fn snapshot_part(&mut self, window: WindowId, part: SurfacePartId, id: u64) -> Option<Texture> {
         let (device, queue) = self.gpu.clone()?;
-        if source_size.0 == 0
-            || source_size.1 == 0
-            || crop.width == 0
-            || crop.height == 0
-            || crop
-                .x
-                .checked_add(crop.width)
-                .is_none_or(|right| right > source_size.0)
-            || crop
-                .y
-                .checked_add(crop.height)
-                .is_none_or(|bottom| bottom > source_size.1)
-        {
-            return None;
-        }
-        let key = (window, part);
-        let size = source_size;
-        let max = device.limits().max_texture_dimension_2d;
-        if size.0 > max || size.1 > max {
-            self.part_textures.remove(&key);
-            return None;
-        }
-        let snapshot_format = if matches!(source_layer, LayerSource::Nv12 { .. }) {
-            wgpu::TextureFormat::Bgra8Unorm
-        } else {
-            format
+        let imported = self.imported.get(&id)?;
+        let (source, opaque) = (imported.texture.clone(), imported.opaque);
+        let layer = imported.layer_source()?;
+        let size = (source.width(), source.height());
+        let (format, usage) = match layer {
+            LayerSource::Nv12 { .. } => (
+                wgpu::TextureFormat::Bgra8Unorm,
+                ExternalSampledUse::Fragment,
+            ),
+            LayerSource::Rgb(_) => (source.format(), ExternalSampledUse::Transfer),
         };
-        let kept = self
-            .part_textures
-            .get(&key)
-            .filter(|texture| texture.size == size && texture.texture.format() == snapshot_format)
-            .cloned();
-        // A new texture is kept only once the copy into it is submitted.
-        let mut snapshot = match kept {
-            Some(texture) => texture,
-            None => {
-                let usage = wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_DST
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT;
-                let descriptor =
-                    content_texture("surface DMA-BUF snapshot", size, snapshot_format, usage);
-                self.client_texture(&device, window, &descriptor, opaque)
-                    .ok()?
-            }
-        };
-        snapshot.opaque = opaque;
-        let destination = &snapshot.texture.clone();
-        let usage = if matches!(source_layer, LayerSource::Nv12 { .. }) {
-            ExternalSampledUse::Fragment
-        } else {
-            ExternalSampledUse::Transfer
-        };
+        let (mut snapshot, _) = self.part_texture((window, part), size, format)?;
         let acquire = match acquire_sampled(&device, &source, usage) {
             Ok(command) => command,
             Err(error) => {
@@ -212,38 +131,24 @@ impl Pictures {
             }
         };
         queue.submit([acquire]);
-        if matches!(&source_layer, LayerSource::Nv12 { .. }) {
-            let layer = GpuLayer {
-                source: source_layer,
-                rect: [0.0, 0.0, 1.0, 1.0],
-                uv: [
-                    crop.x as f32 / source_size.0 as f32,
-                    crop.y as f32 / source_size.1 as f32,
-                    crop.width as f32 / source_size.0 as f32,
-                    crop.height as f32 / source_size.1 as f32,
-                ],
+        if matches!(layer, LayerSource::Nv12 { .. }) {
+            let whole = GpuLayer {
+                source: layer,
+                rect: WHOLE,
+                uv: WHOLE,
                 opaque: true,
             };
             if let Some(composer) = &mut self.composer {
-                composer.render(&device, &queue, destination, &[layer]);
+                composer.render(&device, &queue, &snapshot.texture, &[whole]);
             }
         } else {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("surface DMA-BUF snapshot"),
             });
             encoder.copy_texture_to_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &source,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                destination.as_image_copy(),
-                wgpu::Extent3d {
-                    width: source_size.0,
-                    height: source_size.1,
-                    depth_or_array_layers: 1,
-                },
+                source.as_image_copy(),
+                snapshot.texture.as_image_copy(),
+                source.size(),
             );
             queue.submit([encoder.finish()]);
         }
@@ -256,163 +161,122 @@ impl Pictures {
             }
         };
         queue.submit([release]);
-        self.part_textures.insert(key, snapshot);
-        self.add_gpu_snapshot_bytes(rgba_bytes(source_size));
-        Some(CachedPart::Snapshot {
-            source_size,
-            crop,
-            logical,
-            opaque,
-        })
+        self.add_gpu_snapshot_bytes(rgba_bytes(size));
+        snapshot.opaque = opaque;
+        Some(snapshot)
     }
 
-    #[allow(clippy::cast_precision_loss)]
-    pub(super) fn compose_gpu_frame(
-        &mut self,
-        window: WindowId,
-        frame: &SurfaceFrame,
-    ) -> Result<(), CompositionError> {
-        let (device, queue) = self.gpu.clone().ok_or(CompositionError::MissingGpu)?;
-        if frame.parts.len() > composer::MAX_LAYERS {
-            return Err(CompositionError::InvalidFrame);
-        }
-        let root = frame
-            .parts
-            .iter()
-            .find(|part| part.id == frame.root)
-            .ok_or(CompositionError::InvalidFrame)?;
-        // Retained parts are read from `cached_parts`, which nothing below
-        // changes until the frame is complete.
-        let mut next = HashMap::with_capacity(frame.parts.len());
-        let root_cached = match &root.content {
-            SurfaceContent::Picture(picture) => CachedPart::Shm {
-                size: (picture.width, picture.height),
-                logical: picture.logical,
-                opaque: picture.opaque,
-            },
+    /// Take `part`'s content into its texture, if it brings any, and note how it
+    /// is shown now. The one place a crop meets content, of either kind.
+    fn take_part(&mut self, window: WindowId, part: &SurfacePart) -> Result<(), CompositionError> {
+        let key = (window, part.id);
+        let texture = match &part.content {
+            SurfaceContent::Picture(picture) => {
+                let texture = self.upload_part(window, part.id, picture);
+                let mut texture = texture.ok_or(CompositionError::UploadUnavailable)?;
+                texture.opaque = part.layout.opaque;
+                texture
+            }
             SurfaceContent::Buffer(buffer) => {
                 let id = self
                     .ensure_imported(window, buffer)
                     .ok_or(CompositionError::ImportUnavailable)?;
-                CachedPart::Dmabuf {
-                    id,
-                    crop: buffer.crop,
-                    size: buffer.size,
-                    logical: buffer.logical,
-                    opaque: buffer.opaque,
-                }
-            }
-            SurfaceContent::Keep => apply_layout(
-                *self
-                    .cached_parts
-                    .get(&(window, root.id))
-                    .ok_or(CompositionError::MissingPart)?,
-                root.layout,
-            ),
-        };
-        let (target_size, logical, root_opaque) = cached_part_geometry(root_cached);
-        if target_size.0 == 0 || target_size.1 == 0 || logical.0 == 0 || logical.1 == 0 {
-            return Err(CompositionError::InvalidDimensions);
-        }
-        let mut layers = Vec::with_capacity(frame.parts.len());
-        let mut sampled = HashSet::new();
-        for part in &frame.parts {
-            let cached = match &part.content {
-                SurfaceContent::Picture(picture) => {
-                    let _ = self
-                        .upload_part(window, part.id, picture)
-                        .ok_or(CompositionError::UploadUnavailable)?;
-                    CachedPart::Shm {
-                        size: (picture.width, picture.height),
-                        logical: picture.logical,
-                        opaque: picture.opaque,
-                    }
-                }
-                SurfaceContent::Buffer(buffer) => {
-                    let id = self
-                        .ensure_imported(window, buffer)
-                        .ok_or(CompositionError::ImportUnavailable)?;
-                    let (source, source_layer, format, opaque) = {
-                        let imported = self
-                            .imported
-                            .get(&id)
-                            .ok_or(CompositionError::ImportUnavailable)?;
-                        (
-                            imported.texture.clone(),
-                            imported
-                                .layer_source()
-                                .ok_or(CompositionError::MissingPart)?,
-                            imported.texture.format(),
-                            imported.opaque,
-                        )
-                    };
-                    self.snapshot_part(SnapshotRequest {
-                        window,
-                        part: part.id,
-                        id,
-                        source,
-                        source_layer,
-                        format,
-                        source_size: buffer.size,
-                        crop: buffer.crop,
-                        logical: buffer.logical,
-                        opaque,
-                    })
+                self.snapshot_part(window, part.id, id)
                     .ok_or(CompositionError::SnapshotUnavailable)?
-                }
-                SurfaceContent::Keep => apply_layout(
-                    *self
-                        .cached_parts
-                        .get(&(window, part.id))
-                        .ok_or(CompositionError::MissingPart)?,
-                    part.layout,
-                ),
-            };
-            let (source, _, uv) = cached_part_source(self, window, part.id, cached)
-                .ok_or(CompositionError::MissingPart)?;
-            if let CachedPart::Dmabuf { id, .. } = cached {
-                sampled.insert(id);
             }
-            next.insert((window, part.id), cached);
+            SurfaceContent::Keep => {
+                let kept = self.parts.get_mut(&key);
+                let kept = kept.ok_or(CompositionError::MissingPart)?;
+                kept.shown = kept.shown.with(kept.texture.size, part.layout);
+                return Ok(());
+            }
+        };
+        let shown = Shown::new(texture.size, part.layout);
+        self.parts.insert(key, KeptPart { texture, shown });
+        Ok(())
+    }
+
+    /// Make `window`'s texture what `frame` shows, from its parts' textures:
+    /// whether that took a composition. A window that is one surface shown whole
+    /// needs none: its part's texture is shown as it is.
+    ///
+    /// Every part's content is taken, also when another part fails: the Floor
+    /// has the frame back then, and does not send what changed again.
+    pub(super) fn compose_gpu_frame(
+        &mut self,
+        window: WindowId,
+        frame: &SurfaceFrame,
+    ) -> Result<bool, CompositionError> {
+        if self.gpu.is_none() {
+            return Err(CompositionError::MissingGpu);
+        }
+        if frame.parts.len() > composer::MAX_LAYERS {
+            return Err(CompositionError::InvalidFrame);
+        }
+        let mut taken = Ok(());
+        for part in &frame.parts {
+            taken = taken.and(self.take_part(window, part));
+        }
+        taken?;
+        let root = self.parts.get(&(window, frame.root));
+        let root = root.ok_or(CompositionError::InvalidFrame)?.clone();
+        let composed = !(frame.is_root_only() && root.is_whole());
+        if composed {
+            self.compose_layers(window, frame, &root)?;
+        } else {
+            let shown = Texture {
+                is_part: true,
+                ..root.texture
+            };
+            self.textures.insert(window, shown);
+        }
+        self.parts.retain(|(kept_window, id), _| {
+            *kept_window != window || frame.parts.iter().any(|part| part.id == *id)
+        });
+        self.prune_forgotten_imports();
+        Ok(composed)
+    }
+
+    /// Draw `frame`'s parts over each other into `window`'s own texture, at the
+    /// resolution of its `root`.
+    fn compose_layers(
+        &mut self,
+        window: WindowId,
+        frame: &SurfaceFrame,
+        root: &KeptPart,
+    ) -> Result<(), CompositionError> {
+        let (device, queue) = self.gpu.clone().ok_or(CompositionError::MissingGpu)?;
+        let Shown { crop, logical } = root.shown;
+        let target_size = (crop.width, crop.height);
+        let mut layers = Vec::with_capacity(frame.parts.len());
+        for part in &frame.parts {
+            let kept = self.parts.get(&(window, part.id));
+            let KeptPart { texture, shown } = kept.ok_or(CompositionError::MissingPart)?;
             let x = f64::from(part.offset.0) * f64::from(target_size.0) / f64::from(logical.0);
             let y = f64::from(part.offset.1) * f64::from(target_size.1) / f64::from(logical.1);
-            let part_logical = cached_part_geometry(cached).1;
-            let (width, height) = composed_size(part_logical, target_size, logical);
+            let (width, height) = composed_size(shown.logical, target_size, logical);
             layers.push(GpuLayer {
-                source,
+                source: LayerSource::Rgb(texture.view.clone()),
                 rect: [
                     x as f32 / target_size.0 as f32,
                     y as f32 / target_size.1 as f32,
                     width as f32 / target_size.0 as f32,
                     height as f32 / target_size.1 as f32,
                 ],
-                uv,
-                opaque: cached_part_geometry(cached).2,
+                uv: uv_of(shown.crop, texture.size),
+                opaque: texture.opaque,
             });
-        }
-        for id in sampled {
-            if !self.prepare_sampled(id) {
-                return Err(CompositionError::ExternalSync);
-            }
         }
         let (mut target, _) = self
             .window_texture(window, target_size, wgpu::TextureFormat::Bgra8Unorm)
             .ok_or(CompositionError::TargetUnavailable)?;
-        target.opaque = root_opaque;
-        target.whole_next = false;
+        target.opaque = root.texture.opaque;
         let composer = self
             .composer
             .as_mut()
             .ok_or(CompositionError::ComposerUnavailable)?;
         let gpu_time = composer.render(&device, &queue, &target.texture, &layers);
         self.textures.insert(window, target);
-        self.cached_parts
-            .retain(|(cached_window, _), _| *cached_window != window);
-        self.cached_parts.extend(next);
-        self.part_textures.retain(|(cached_window, part), _| {
-            *cached_window != window || self.cached_parts.contains_key(&(*cached_window, *part))
-        });
-        self.prune_forgotten_imports();
         if let Some(gpu_time) = gpu_time {
             let mut store = self.store.borrow_mut();
             store.counts.gpu_composition_gpu_ns = store
@@ -421,34 +285,6 @@ impl Pictures {
                 .saturating_add(duration_nanos(gpu_time));
         }
         Ok(())
-    }
-
-    /// Whether a complete frame needs the GPU compositor, including parts
-    /// carried forward with `Keep`. A frame can contain no new DMA-BUF while
-    /// still depending on one imported by an earlier frame.
-    pub(super) fn frame_requires_gpu(&self, window: WindowId, frame: &SurfaceFrame) -> bool {
-        frame.parts.iter().any(|part| match &part.content {
-            SurfaceContent::Buffer(_) => true,
-            SurfaceContent::Keep => matches!(
-                self.cached_parts.get(&(window, part.id)),
-                Some(CachedPart::Dmabuf { .. } | CachedPart::Snapshot { .. })
-            ),
-            SurfaceContent::Picture(_) => false,
-        })
-    }
-
-    /// Whether the composed tree's root was cropped by Live (a DMA-BUF or a
-    /// snapshot of one) rather than by the Floor (a shared-memory picture).
-    pub(super) fn root_is_gpu_backed(&self, window: WindowId, root: SurfacePartId) -> bool {
-        self.cached_parts
-            .get(&(window, root))
-            .is_some_and(|part| !matches!(part, CachedPart::Shm { .. }))
-    }
-
-    pub(super) fn cached_gpu_part(&self, id: u64) -> bool {
-        self.cached_parts.values().any(
-            |part| matches!(part, CachedPart::Dmabuf { id: cached_id, .. } if *cached_id == id),
-        )
     }
 
     pub(super) fn prune_forgotten_imports(&mut self) {
@@ -463,11 +299,7 @@ impl Pictures {
         let forgotten: Vec<_> = self.forgotten.drain().collect();
         for id in forgotten {
             let waiting = self.store.borrow().names_buffer(id);
-            if !showing.contains(&id)
-                && !held.contains(&id)
-                && !self.cached_gpu_part(id)
-                && !waiting
-            {
+            if !showing.contains(&id) && !held.contains(&id) && !waiting {
                 self.imported.remove(&id);
             } else {
                 self.forgotten.insert(id);
@@ -492,7 +324,8 @@ impl Pictures {
         let bytes = self
             .textures
             .values()
-            .chain(self.part_textures.values())
+            .filter(|texture| !texture.is_part)
+            .chain(self.parts.values().map(|kept| &kept.texture))
             .map(|texture| rgba_bytes(texture.size))
             .fold(0, u64::saturating_add);
         let mut store = self.store.borrow_mut();
@@ -508,90 +341,45 @@ pub(super) fn rgba_bytes((width, height): (u32, u32)) -> u64 {
         .saturating_mul(4)
 }
 
-pub(super) fn cached_part_geometry(part: CachedPart) -> ((u32, u32), (u32, u32), bool) {
-    match part {
-        CachedPart::Shm {
-            size,
-            logical,
-            opaque,
-        } => (size, logical, opaque),
-        CachedPart::Dmabuf {
-            crop,
-            logical,
-            opaque,
-            ..
-        } => ((crop.width, crop.height), logical, opaque),
-        CachedPart::Snapshot {
-            crop,
-            logical,
-            opaque,
-            ..
-        } => ((crop.width, crop.height), logical, opaque),
-    }
+/// All of a texture or target, as a layer's rectangles say it.
+const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+/// `crop` of a `size` texture in texture coordinates.
+pub(super) fn uv_of(crop: Area, size: (u32, u32)) -> [f32; 4] {
+    [
+        crop.x as f32 / size.0 as f32,
+        crop.y as f32 / size.1 as f32,
+        crop.width as f32 / size.0 as f32,
+        crop.height as f32 / size.1 as f32,
+    ]
 }
 
-pub(super) fn cached_part_source(
-    pictures: &Pictures,
-    window: WindowId,
-    part: SurfacePartId,
-    cached: CachedPart,
-) -> Option<(LayerSource, (u32, u32), [f32; 4])> {
-    match cached {
-        CachedPart::Shm { size, .. } => Some((
-            LayerSource::Rgb(pictures.part_textures.get(&(window, part))?.view.clone()),
-            size,
-            [0.0, 0.0, 1.0, 1.0],
-        )),
-        CachedPart::Dmabuf { id, crop, size, .. } => {
-            if size.0 == 0 || size.1 == 0 {
-                return None;
-            }
-            Some((
-                pictures.imported.get(&id)?.layer_source()?,
-                (crop.width, crop.height),
-                [
-                    crop.x as f32 / size.0 as f32,
-                    crop.y as f32 / size.1 as f32,
-                    crop.width as f32 / size.0 as f32,
-                    crop.height as f32 / size.1 as f32,
-                ],
-            ))
+impl Shown {
+    /// New content of `size` pixels, shown as `layout` says.
+    pub(super) fn new(size: (u32, u32), layout: SurfaceLayout) -> Self {
+        let whole = Self {
+            crop: Area::whole(size.0, size.1),
+            logical: size,
+        };
+        whole.with(size, layout)
+    }
+
+    /// The same content shown as `layout` says; as it was when that is nothing
+    /// of it.
+    pub(super) fn with(self, size: (u32, u32), layout: SurfaceLayout) -> Self {
+        let SurfaceLayout { crop, logical, .. } = layout;
+        if crop_is_within(crop, size) && logical.0 != 0 && logical.1 != 0 {
+            Self { crop, logical }
+        } else {
+            self
         }
-        CachedPart::Snapshot {
-            source_size, crop, ..
-        } => Some((
-            LayerSource::Rgb(pictures.part_textures.get(&(window, part))?.view.clone()),
-            (crop.width, crop.height),
-            [
-                crop.x as f32 / source_size.0 as f32,
-                crop.y as f32 / source_size.1 as f32,
-                crop.width as f32 / source_size.0 as f32,
-                crop.height as f32 / source_size.1 as f32,
-            ],
-        )),
     }
 }
 
-pub(super) fn apply_layout(cached: CachedPart, layout: SurfaceLayout) -> CachedPart {
-    match cached {
-        CachedPart::Shm { size, .. } => CachedPart::Shm {
-            size,
-            logical: layout.logical,
-            opaque: layout.opaque,
-        },
-        CachedPart::Dmabuf { id, size, .. } => CachedPart::Dmabuf {
-            id,
-            crop: layout.crop,
-            size,
-            logical: layout.logical,
-            opaque: layout.opaque,
-        },
-        CachedPart::Snapshot { source_size, .. } => CachedPart::Snapshot {
-            source_size,
-            crop: layout.crop,
-            logical: layout.logical,
-            opaque: layout.opaque,
-        },
+impl KeptPart {
+    /// Whether all of its content is shown.
+    fn is_whole(&self) -> bool {
+        self.shown.crop == Area::whole(self.texture.size.0, self.texture.size.1)
     }
 }
 

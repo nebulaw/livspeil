@@ -341,9 +341,9 @@ struct Texture {
     size: (u32, u32),
     opaque: bool,
     texture: wgpu::Texture,
-    /// An upload into it was refused: it still shows the picture before,
-    /// so the next one is uploaded whole, not only what changed.
-    whole_next: bool,
+    /// It is a part's own texture ([`KeptPart`]), shown as it is: nothing
+    /// may be drawn into it as the window's.
+    is_part: bool,
 }
 
 /// A GPU buffer made a texture.
@@ -369,50 +369,23 @@ impl Imported {
     }
 }
 
-/// The source and presentation metadata needed to retain one DMA-BUF part.
-/// Keeping this as a value object makes the snapshot boundary explicit and
-/// prevents format/ownership parameters from being reordered at call sites.
-struct SnapshotRequest {
-    window: WindowId,
-    part: SurfacePartId,
-    id: u64,
-    source: wgpu::Texture,
-    source_layer: LayerSource,
-    format: wgpu::TextureFormat,
-    source_size: (u32, u32),
-    crop: Area,
-    logical: (u32, u32),
-    opaque: bool,
+/// A surface part Live keeps, for frames that keep its content
+/// ([`SurfaceContent::Keep`]). One record: what is in its texture and how that
+/// is shown change together, or not at all.
+#[derive(Clone)]
+struct KeptPart {
+    /// A picture uploaded or a copy of a GPU buffer, always whole.
+    texture: Texture,
+    shown: Shown,
 }
 
-/// Metadata retained for a surface part whose content may be selected by a
-/// later frame with [`SurfaceContent::Keep`]. The texture itself lives in
-/// `part_textures` for SHM or `imported` for DMA-BUF content.
-#[derive(Clone, Copy, Debug)]
-enum CachedPart {
-    Shm {
-        size: (u32, u32),
-        logical: (u32, u32),
-        opaque: bool,
-    },
-    Dmabuf {
-        id: u64,
-        crop: Area,
-        size: (u32, u32),
-        logical: (u32, u32),
-        opaque: bool,
-    },
-    /// A DMA-BUF part copied into compositor-owned texture storage.
-    ///
-    /// The imported texture remains available for the current submission and
-    /// direct scanout, but a later `Keep` frame samples this snapshot after
-    /// the client is allowed to reuse its original buffer.
-    Snapshot {
-        source_size: (u32, u32),
-        crop: Area,
-        logical: (u32, u32),
-        opaque: bool,
-    },
+/// How a part's content is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shown {
+    /// The part of the content, pixels.
+    crop: Area,
+    /// How large it is on the desktop.
+    logical: (u32, u32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -425,8 +398,6 @@ enum CompositionError {
     UploadUnavailable,
     TargetUnavailable,
     ComposerUnavailable,
-    InvalidDimensions,
-    ExternalSync,
 }
 
 /// The host's hook that polls Live's device ([`Pictures::poll_completions_with`]).
@@ -514,9 +485,8 @@ pub struct Pictures {
     gpu: Option<(wgpu::Device, wgpu::Queue)>,
     composer: Option<FrameComposer>,
     textures: HashMap<WindowId, Texture>,
-    part_textures: HashMap<(WindowId, SurfacePartId), Texture>,
-    /// The last successfully composed source for each stable surface part.
-    cached_parts: HashMap<(WindowId, SurfacePartId), CachedPart>,
+    /// The parts Live keeps of each window.
+    parts: HashMap<(WindowId, SurfacePartId), KeptPart>,
     /// GPU buffers imported, by number.
     imported: HashMap<u64, Imported>,
     /// GPU buffers destroyed by their clients but still shown.
@@ -660,8 +630,7 @@ impl Pictures {
             gpu: None,
             composer: None,
             textures: HashMap::new(),
-            part_textures: HashMap::new(),
-            cached_parts: HashMap::new(),
+            parts: HashMap::new(),
             imported: HashMap::new(),
             forgotten: HashSet::new(),
             sync_blocked: HashSet::new(),
@@ -706,6 +675,8 @@ impl Pictures {
                     && scanout_geometry_eligible(candidate, size)
             }
             None if store.frames.contains_key(&window) => false,
+            // Shown cut by its window, it has a texture beside the buffer.
+            None if self.textures.contains_key(&window) => false,
             None => store.shows_gpu(window).is_some_and(|id| {
                 if self.screen.holds(id) {
                     return true;
@@ -759,7 +730,7 @@ impl Pictures {
                     // output tick. Reconcile the renderer's retained part
                     // cache here as well, so stale child textures cannot
                     // block direct scanout for one extra frame.
-                    if self.has_cached_parts(window) {
+                    if self.keeps_parts(window) {
                         drop(store);
                         self.clear_surface_cache(window);
                         store = self.store.borrow_mut();
@@ -792,7 +763,7 @@ impl Pictures {
             }
             self.store.borrow().shown_frame(window, frame);
         }
-        let id = self.store.borrow().shows_gpu(window)?;
+        let id = self.shows_as_it_is(window)?;
         if self.screen.holds(id) {
             return Some(Direct::Showing);
         }
@@ -870,8 +841,7 @@ impl Pictures {
         };
         for w in gone {
             self.textures.remove(&w);
-            self.part_textures.retain(|(window, _), _| *window != w);
-            self.cached_parts.retain(|(window, _), _| *window != w);
+            self.parts.retain(|(window, _), _| *window != w);
             self.rendered_sizes.remove(&w);
             self.rendered_layouts.remove(&w);
             self.composition_warning_counts.remove(&w);
@@ -890,9 +860,8 @@ impl Pictures {
                 self.screen.refused.remove(&id);
             }
             let shown = self.store.borrow().showing.values().any(|&(s, _)| s == id);
-            let cached = self.cached_gpu_part(id);
             let waiting = self.store.borrow().names_buffer(id);
-            if shown || cached || waiting {
+            if shown || waiting {
                 self.forgotten.insert(id);
             } else {
                 self.imported.remove(&id);
@@ -900,6 +869,13 @@ impl Pictures {
         }
         self.store.borrow_mut().prune_forgotten_planes();
         self.refresh_resident_storage();
+    }
+
+    /// The GPU buffer `window` shows as it is: all of it, with no texture of
+    /// Live's between.
+    fn shows_as_it_is(&self, window: WindowId) -> Option<u64> {
+        let shown = self.store.borrow().shows_gpu(window);
+        shown.filter(|_| !self.textures.contains_key(&window))
     }
 
     /// Give the host no picture for `window` this frame, counting why. The
@@ -925,7 +901,6 @@ impl Pictures {
         &mut self,
         window: WindowId,
         generation: u64,
-        path: &'static str,
         error: CompositionError,
     ) {
         let count = self.composition_warning_counts.entry(window).or_default();
@@ -934,7 +909,6 @@ impl Pictures {
             tracing::warn!(
                 window = window.0,
                 generation,
-                path,
                 failures = *count,
                 error = ?error,
                 "surface frame composition failed"
@@ -957,10 +931,9 @@ struct Upload {
 
 #[cfg(test)]
 mod tests {
-    use super::compose::{apply_layout, cached_part_geometry};
     use super::store::superseded_content;
     use super::{
-        CachedPart, ScreenHolds, Upload, changed_surface_parts, crop_is_within,
+        ScreenHolds, Shown, Upload, changed_surface_parts, crop_is_within,
         preserve_frame_dependencies, rendered_content_is_current, rendered_layout_is_current,
         scanout_geometry_eligible, should_log_composition_failure,
     };
@@ -969,35 +942,36 @@ mod tests {
         SurfacePartId,
     };
 
+    /// A part is shown as its newest layout says, unless that is nothing of its
+    /// content: a layout that came with other content leaves it as it was.
     #[test]
-    fn retained_gpu_layout_updates_without_changing_its_lease() {
-        let layout = SurfaceLayout {
-            crop: Area {
-                x: 12,
-                y: 8,
-                width: 320,
-                height: 180,
-            },
-            logical: (640, 360),
-            opaque: true,
+    fn a_kept_part_takes_only_a_layout_that_fits_it() {
+        let size = (320, 180);
+        let layout = |crop, logical| SurfaceLayout {
+            crop,
+            logical,
+            opaque: false,
         };
-        let cached = apply_layout(
-            CachedPart::Snapshot {
-                source_size: (1920, 1080),
-                crop: Area::whole(1920, 1080),
-                logical: (1920, 1080),
-                opaque: false,
-            },
-            layout,
-        );
-        assert_eq!(cached_part_geometry(cached), ((320, 180), (640, 360), true));
-        assert!(matches!(
-            cached,
-            CachedPart::Snapshot {
-                source_size: (1920, 1080),
-                ..
-            }
-        ));
+        let inside = Area {
+            x: 12,
+            y: 8,
+            width: 300,
+            height: 160,
+        };
+        let new = Shown::new(size, layout(inside, (600, 320)));
+        assert_eq!((new.crop, new.logical), (inside, (600, 320)));
+        let past = Area { x: 30, ..inside };
+        for unfit in [
+            layout(past, (10, 10)),
+            layout(Area::EMPTY, (1, 1)),
+            layout(inside, (0, 160)),
+        ] {
+            assert_eq!(new.with(size, unfit), new);
+        }
+        let whole = Area::whole(320, 180);
+        assert_eq!(new.with(size, layout(whole, (320, 180))).crop, whole);
+        // New content is shown, whatever came with it.
+        assert_eq!(Shown::new(size, layout(past, (0, 0))).crop, whole);
     }
 
     #[test]
@@ -1117,8 +1091,7 @@ mod tests {
         assert!(rendered_layout_is_current(None, None));
         assert!(rendered_layout_is_current(Some(old), Some(old)));
         assert!(!rendered_layout_is_current(Some(moved), Some(old)));
-        // No crop applied in Live (a picture the Floor cropped): only the
-        // logical size decides, so a control frame never blanks it.
+        // Nothing shown yet: only the logical size decides.
         assert!(rendered_layout_is_current(Some(moved), None));
     }
 

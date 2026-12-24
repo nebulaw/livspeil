@@ -26,9 +26,9 @@ pub struct SurfacePartId(pub u64);
 /// so a state-only commit may change how an already-owned buffer is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SurfaceLayout {
-    /// The source rectangle in the client's buffer, in buffer pixels.
-    /// Shared-memory pictures are already cropped by Floor; Live uses this
-    /// field for retained DMA-BUF imports and ignores it for pictures.
+    /// The part of the content that is shown, in buffer pixels. The content,
+    /// of either kind, is the client's whole buffer, and this is the one place
+    /// that says what of it to show (A02).
     pub crop: Area,
     /// The visible size on the desktop, in logical pixels.
     pub logical: (u32, u32),
@@ -175,8 +175,9 @@ fn valid_part(part: &SurfacePart) -> bool {
             };
             bytes == picture.pixels.len()
                 && valid_area(picture.changed, (picture.width, picture.height))
-                && picture.logical.0 != 0
-                && picture.logical.1 != 0
+                && valid_area(part.layout.crop, (picture.width, picture.height))
+                && part.layout.logical.0 != 0
+                && part.layout.logical.1 != 0
         }
         SurfaceContent::Buffer(buffer) => {
             buffer.id != 0
@@ -390,14 +391,15 @@ mod tests {
             width: 4,
             height: 4,
         };
-        assert!(
-            SurfaceFrame {
-                generation: 1,
-                root: SurfacePartId(1),
-                parts: vec![malformed],
-            }
-            .validate()
-            .is_ok()
+        let frame = SurfaceFrame {
+            generation: 1,
+            root: SurfacePartId(1),
+            parts: vec![malformed],
+        };
+        assert_eq!(
+            frame.validate(),
+            Err(InvalidSurfaceFrame::InvalidPartContent),
+            "a crop outside the picture"
         );
 
         let mut malformed = part(1, (0, 0));

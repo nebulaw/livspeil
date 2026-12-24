@@ -407,20 +407,13 @@ impl ServerState {
                     self.update_keyboard_focus();
                 }
             }
-            // What waits brings its own view when it shows; the picture shown
-            // has the one it had.
-            None if self.windows[index].content.waiting.is_some() => {}
             None => {
-                let offset = geometry_offset(root);
-                let previous = self.windows[index].content.view;
-                let refreshed =
-                    previous.and_then(|view| view_at(root, view.buffer_size, view.opaque));
-                let changed = refreshed.map(View::layout) != previous.map(View::layout);
-                self.windows[index].offset = offset;
-                self.windows[index].content.offset = offset;
-                self.windows[index].content.view = refreshed;
-                if changed {
-                    self.pending_surface_frames.insert(self.windows[index].id);
+                let window = &mut self.windows[index];
+                let before = window.content.view.map(View::layout);
+                window.content.refresh_view(root);
+                window.offset = window.content.offset;
+                if window.content.view.map(View::layout) != before {
+                    self.pending_surface_frames.insert(window.id);
                 }
             }
         }
@@ -448,11 +441,7 @@ impl ServerState {
                 return;
             }
         };
-        let view = self
-            .admitted_dmabuf(&buffer)
-            .map(|d| d.size())
-            .and_then(|size| view_at(root, (size.w, size.h), false));
-        let Some(view) = view else {
+        let Some(view) = view_of(root, &buffer) else {
             self.drop_unsent(Some(Unsent { buffer, release }), None);
             return;
         };

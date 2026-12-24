@@ -18,7 +18,7 @@ use super::*;
 const ROOT: (u32, u32) = (480, 300);
 
 /// Refuse window 1's content from now until `fail_memory` is called again.
-fn no_memory_for_window_one() -> Vec<MemoryFault> {
+pub(super) fn no_memory_for_window_one() -> Vec<MemoryFault> {
     vec![MemoryFault {
         window: WindowId(1),
         from: Duration::ZERO,

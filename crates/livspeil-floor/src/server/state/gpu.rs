@@ -146,8 +146,7 @@ impl ServerState {
         let dmabuf = self.admitted_dmabuf(buffer)?;
         let size = dmabuf.size();
         let format = dmabuf.format();
-        let opaque = matches!(format.code, Fourcc::Xrgb8888 | Fourcc::Xbgr8888);
-        let view = view_at(surface, (size.w, size.h), opaque)?;
+        let view = view_of(surface, buffer)?;
         let planes = if self.gpu_sent.contains(&id) {
             None
         } else {
@@ -177,21 +176,15 @@ impl ServerState {
             self.gpu_sent.insert(id);
             Some(planes)
         };
-        let crop = view.crop;
         Some((
             GpuBuffer {
                 id,
                 commit,
                 planes,
                 size: (size.w.max(0).unsigned_abs(), size.h.max(0).unsigned_abs()),
-                crop: Area {
-                    x: crop.x,
-                    y: crop.y,
-                    width: crop.width,
-                    height: crop.height,
-                },
+                crop: view.crop,
                 logical: view.logical,
-                opaque,
+                opaque: view.opaque,
             },
             view.offset,
         ))

@@ -329,19 +329,7 @@ impl ServerState {
     ) -> Option<SurfacePart> {
         let part = self.surface_part_id(surface);
         let child = self.windows[index].child_content.get(&part);
-        let content_offset = child.map_or((0, 0), |content| content.offset);
-        let layout = child.map_or_else(fallback_layout, layout_of);
         let keep = child.is_some_and(|content| content.keeps(false, false));
-        let offset = (
-            surface_offset
-                .0
-                .saturating_add(content_offset.0)
-                .saturating_sub(root_offset.0),
-            surface_offset
-                .1
-                .saturating_add(content_offset.1)
-                .saturating_sub(root_offset.1),
-        );
         let content = if keep {
             SurfaceContent::Keep
         } else {
@@ -352,6 +340,20 @@ impl ServerState {
                 Lent::Unsendable { presented: false } | Lent::Empty => return None,
             }
         };
+        // Read now: content that could not be sent left the ones before.
+        let child = self.windows[index].child_content.get(&part);
+        let content_offset = child.map_or((0, 0), |content| content.offset);
+        let layout = child.map_or_else(fallback_layout, layout_of);
+        let offset = (
+            surface_offset
+                .0
+                .saturating_add(content_offset.0)
+                .saturating_sub(root_offset.0),
+            surface_offset
+                .1
+                .saturating_add(content_offset.1)
+                .saturating_sub(root_offset.1),
+        );
         Some(SurfacePart {
             id: part,
             offset,
@@ -392,7 +394,7 @@ impl ServerState {
                 // The commit cannot be described to Live (its buffer is gone
                 // or its view is invalid): give it back once.
                 let unsent = state.clear_gpu();
-                state.dirty = false;
+                state.keep_sent(surface);
                 let presented = state.presented;
                 self.drop_unsent(unsent, None);
                 return Lent::Unsendable { presented };
@@ -411,6 +413,7 @@ impl ServerState {
         let picture = self.lendings.lend(window, surface.id(), stored);
         if let Some(state) = self.part_state_mut(index, of) {
             state.lent = Some(picture.lend);
+            state.sent_view = state.view;
             state.dirty = false;
             state.presented = true;
         }

@@ -647,10 +647,10 @@ resident-storage and end-to-end frame-timing measurements.
    part changed (damage).
 2. The Floor (its own thread) reads only the damaged rows with `pread`, in
    one read when they lie together, straight into the window's picture: one
-   whole picture per window, B, G, R, A as the app wrote it. Nothing is
-   converted.
+   picture per surface, the app's whole buffer, B, G, R, A as the app wrote
+   it. Nothing is converted, and nothing is cut off.
 3. The picture is lent to Live (in a root-only `FromFloor::Frame`, with the `changed`
-   area). Live uploads only `changed` into the window's `Bgra8Unorm`
+   area). Live uploads only `changed` into the surface's `Bgra8Unorm`
    texture and gives the frame back, picture included, with
    `ToFloor::SurfaceFrameDone` when a frame showed the window. The return
    answers nothing: the frame callbacks are answered by the refresh that
@@ -663,6 +663,27 @@ resident-storage and end-to-end frame-timing measurements.
    are released) and the damage adds up. A window on a hidden workspace is
    never drawn; its callbacks are answered once a second, so its app
    draws slowly instead of stopping.
+
+**One crop rule** (A02): content of either kind, a picture or a GPU buffer,
+is the client's whole buffer, and `SurfacePart::layout` is the one place that
+says which part of it is shown (window geometry, viewport), how large, and
+whether it is opaque. The Floor makes it with one function (`view_of`) and Live
+applies it in one (`Pictures::take_part`). So a commit that changes only the
+layout is a `Keep` with a new one, and shows any part of what Live has without
+a new buffer or upload; one that would show nothing of the buffer leaves what is
+shown, and so does a commit that cannot be sent (`PartState::sent_view`). Live
+keeps every part as one record (`KeptPart`): a texture of the part's own with
+its whole content (a GPU buffer's is a copy), and how it is shown. Every part of
+a frame is taken even if another fails, as the Floor does not send again what
+it has back. A window that is one surface shown whole is that
+texture; any other is composed from its parts into the window's own texture. A
+window in shared memory with a shadow outside its geometry so has two textures
+and one GPU pass for each picture; a crop in the surface the UI renderer draws
+would save both, for GPU buffers too (not built). A window that is one GPU
+buffer is not kept so: it is shown as it is while it is whole, held from its
+client; cut, only the part shown is copied and the buffer goes back, so another
+crop needs the client's next buffer (A97). The app pays for its whole
+buffer, however little of it shows, on each surface that shows it.
 
 XRGB pictures are drawn by an opaque surface pipeline (their fourth byte
 means nothing). A picture is shown at its own size from the top left,
@@ -911,8 +932,8 @@ so apps cannot stack notices.
 ### Video memory (D109, A76)
 
 Every texture and upload for a window's content goes through one path,
-`Pictures::client_gpu` (`pictures/memory.rs`): the window's picture
-texture and its uploads, a surface part's texture and uploads, a GPU
+`Pictures::client_gpu` (`pictures/memory.rs`): the window's own
+texture, a surface part's texture and uploads, a GPU
 buffer's snapshot, the copy of its cropped part, and its import with its
 views. The path runs the work inside wgpu error scopes (out of memory,
 validation, internal), so the GPU's refusal becomes a typed `Refused`
@@ -935,11 +956,10 @@ row A82 is the work to remove that gap.
 
 When the GPU refuses, the window keeps what it had. A new texture enters
 Live's books only once it has been drawn into, so a refusal on the way
-leaves the window's texture as it was; a refused upload leaves the texture
-showing the picture before, so the next picture is uploaded whole. A
-refused surface part drops the window's retained parts, so no part is ever
+leaves the window's texture as it was. A refused surface part (its texture
+or an upload into it) drops the window's retained parts, so no part is ever
 drawn from an older texture than the Floor gave, and the window shows its
-last composed picture until all its parts come again. A refused GPU buffer
+last picture until all its parts come again, whole. A refused GPU buffer
 goes back to its client and the window keeps the buffer it showed; none if
 it had none yet. Nothing is latched: while one of a window's pictures was
 refused, Live asks the Floor for its content again (`ToFloor::Resend`)

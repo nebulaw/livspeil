@@ -16,7 +16,7 @@ use std::rc::Rc;
 use livspeil_floor::server::{SurfaceContent, SurfaceFrame, SurfaceLayout};
 use livspeil_inspect::{Inspect, Inspector, Subject};
 
-use super::{CachedPart, ComposedPart, Pictures, Store, WindowId};
+use super::{ComposedPart, Pictures, Store, WindowId};
 
 /// The Debug mode's handle on the pictures: asking it requests a new
 /// answer from the renderer and shows the latest one.
@@ -162,11 +162,10 @@ fn composed_parts(
     out.section("composed parts", composed.len(), None, |out| {
         for part in composed {
             let source = renderer
-                .and_then(|r| r.cached_parts.get(&(window, part.id)))
-                .map_or("no source kept", |cached| match cached {
-                    CachedPart::Shm { .. } => "shared-memory texture",
-                    CachedPart::Dmabuf { .. } => "GPU buffer",
-                    CachedPart::Snapshot { .. } => "GPU snapshot",
+                .and_then(|r| r.parts.get(&(window, part.id)))
+                .map_or("no source kept".to_owned(), |kept| {
+                    let (width, height) = kept.texture.size;
+                    format!("texture {width}x{height}")
                 });
             out.row_about(
                 &format!("part {}", part.id.0),

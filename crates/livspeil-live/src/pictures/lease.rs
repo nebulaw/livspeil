@@ -77,20 +77,15 @@ impl Pictures {
         }
     }
 
-    /// Drop retained per-part textures: new root content shown alone
-    /// replaced them.
+    /// Drop the parts kept of `window`: new root content shown alone replaced
+    /// them, or they may be older than what the Floor gave.
     pub(super) fn clear_surface_cache(&mut self, window: WindowId) {
-        self.cached_parts
-            .retain(|(cached_window, _), _| *cached_window != window);
-        self.part_textures
-            .retain(|(cached_window, _), _| *cached_window != window);
+        self.parts.retain(|(kept, _), _| *kept != window);
         self.prune_forgotten_imports();
     }
 
-    pub(super) fn has_cached_parts(&self, window: WindowId) -> bool {
-        self.cached_parts
-            .keys()
-            .any(|(cached_window, _)| *cached_window == window)
+    pub(super) fn keeps_parts(&self, window: WindowId) -> bool {
+        self.parts.keys().any(|(kept, _)| *kept == window)
     }
 
     /// Give commit `upto` of GPU buffer `id` back: nothing read it.
@@ -111,10 +106,7 @@ impl Pictures {
             return;
         }
         self.store.borrow().release(id, upto);
-        if self.forgotten.contains(&id)
-            && !self.cached_gpu_part(id)
-            && !self.store.borrow().names_buffer(id)
-        {
+        if self.forgotten.contains(&id) && !self.store.borrow().names_buffer(id) {
             self.forgotten.remove(&id);
             self.imported.remove(&id);
         }
@@ -406,7 +398,6 @@ impl Pictures {
             return Ok(false);
         };
         target.opaque = opaque;
-        target.whole_next = false;
         let target_texture = target.texture.clone();
         match source {
             LayerSource::Rgb(_) => {
@@ -444,12 +435,7 @@ impl Pictures {
                 let layer = GpuLayer {
                     source,
                     rect: [0.0, 0.0, 1.0, 1.0],
-                    uv: [
-                        crop.x as f32 / crop_size.0 as f32,
-                        crop.y as f32 / crop_size.1 as f32,
-                        crop.width as f32 / crop_size.0 as f32,
-                        crop.height as f32 / crop_size.1 as f32,
-                    ],
+                    uv: compose::uv_of(crop, crop_size),
                     opaque: true,
                 };
                 if let Some(composer) = &mut self.composer {

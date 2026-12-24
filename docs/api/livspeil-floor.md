@@ -1094,17 +1094,13 @@ impl Area {
 /// The longest side of a buffer the server accepts, in pixels.
 pub const MAX_SIDE: i32 = 8192;
 
-/// A window's picture, whole: `width` by `height` pixels, rows packed, each pixel B, G, R, A (gamma-encoded sRGB, premultiplied alpha), or B, G, R and a byte that means nothing when `opaque`.
+/// What a client drew, whole: the `width` by `height` pixels of its buffer, rows packed, each pixel B, G, R, A (gamma-encoded sRGB, premultiplied alpha), or B, G, R and a byte that means nothing when the part's [`SurfaceLayout`] says it is opa...
 #[derive(Clone, PartialEq, Eq)]
 pub struct Picture {
     /// Width in pixels.
     pub width: u32,
     /// Height in pixels.
     pub height: u32,
-    /// Its size on the desktop, in logical pixels: the pixels over the scale the client drew at.
-    pub logical: (u32, u32),
-    /// Its alpha means nothing (an XRGB buffer): draw it opaque.
-    pub opaque: bool,
     /// `width * height * 4` bytes.
     pub pixels: Vec<u8>,
     /// What changed since Live last had it.
@@ -1174,7 +1170,7 @@ impl SurfaceFrame {
 /// The source and destination metadata for one surface part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SurfaceLayout {
-    /// The source rectangle in the client's buffer, in buffer pixels.
+    /// The part of the content that is shown, in buffer pixels.
     pub crop: Area,
     /// The visible size on the desktop, in logical pixels.
     pub logical: (u32, u32),

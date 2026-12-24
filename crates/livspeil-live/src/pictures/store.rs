@@ -278,9 +278,9 @@ impl Store {
         }
         let logical = match frame.parts.iter().find(|part| part.id == frame.root) {
             Some(part) => match &part.content {
-                SurfaceContent::Picture(picture) => {
+                SurfaceContent::Picture(_) => {
                     self.counts.pictures += u64::from(frame.is_root_only());
-                    Some(picture.logical)
+                    Some(part.layout.logical)
                 }
                 SurfaceContent::Buffer(buffer) => {
                     self.counts.gpu_buffers += u64::from(frame.is_root_only());
@@ -291,9 +291,6 @@ impl Store {
             None => None,
         };
         self.stash_frame_planes(&mut frame);
-        let keeps_root = frame
-            .alone()
-            .is_some_and(|root| matches!(root.content, SurfaceContent::Keep));
         if let Some(mut previous) = self.frames.remove(&window) {
             carry_root_damage(&previous, &mut frame);
             preserve_frame_dependencies(&mut previous, &mut frame);
@@ -305,11 +302,6 @@ impl Store {
                 });
             }
             self.give_back(window, previous);
-        }
-        if keeps_root && let Some(part) = frame.alone_mut() {
-            // A root-only frame that kept content from the one it replaced
-            // shows it with its own, newer layout.
-            apply_layout(part);
         }
         self.frames.insert(window, frame);
         logical.is_some_and(|logical| self.sizes.insert(window, logical) != Some(logical))
@@ -544,24 +536,6 @@ fn carry_root_damage(previous: &SurfaceFrame, next: &mut SurfaceFrame) {
     }
 }
 
-/// Show a root part's content with the part's layout (a `Keep` frame's
-/// newer layout applied to the content it kept).
-fn apply_layout(part: &mut SurfacePart) {
-    let layout = part.layout;
-    match &mut part.content {
-        SurfaceContent::Picture(picture) => {
-            picture.logical = layout.logical;
-            picture.opaque = layout.opaque;
-        }
-        SurfaceContent::Buffer(buffer) => {
-            buffer.crop = layout.crop;
-            buffer.logical = layout.logical;
-            buffer.opaque = layout.opaque;
-        }
-        SurfaceContent::Keep => {}
-    }
-}
-
 /// Move content owned by an older pending frame into a newer frame that says
 /// `Keep` for the same part.
 ///
@@ -587,6 +561,12 @@ pub(super) fn preserve_frame_dependencies(previous: &mut SurfaceFrame, next: &mu
             continue;
         }
         next_part.content = std::mem::replace(&mut previous_part.content, SurfaceContent::Keep);
+        // It is shown as the newer frame says.
+        let layout = next_part.layout;
+        if let SurfaceContent::Buffer(buffer) = &mut next_part.content {
+            buffer.crop = layout.crop;
+            buffer.logical = layout.logical;
+        }
     }
 }
 

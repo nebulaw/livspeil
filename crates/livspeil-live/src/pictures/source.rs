@@ -22,8 +22,7 @@ impl SurfaceSource for Pictures {
         self.textures.clear();
         // A retained part is only as good as its texture: on a new device
         // the parts come again through `resend_all`.
-        self.part_textures.clear();
-        self.cached_parts.clear();
+        self.parts.clear();
         self.resend_pending.clear();
         self.rendered_sizes.clear();
         self.rendered_layouts.clear();
@@ -116,18 +115,21 @@ impl SurfaceSource for Pictures {
         };
         let composed_layout = facts.root_layout.filter(|_| consumed.composed_frame);
         if consumed.composed_frame {
-            // Only a tree that composed replaces the source shown so far: a
+            // Only a frame that was made replaces the source shown so far: a
             // failed one keeps the last good picture on screen.
             self.retire_standalone(window);
             self.resend_pending.remove(&window);
             self.memory.settled(window);
         }
-        // A root shown alone was laid out by its own content (an upload, or
-        // the GPU buffer's crop), not by a composition's layout.
-        let root_layout = facts.root_layout.filter(|_| consumed.alone.is_none());
+        // What the window shows must be laid out as the frame says only if the
+        // frame was made, or keeps the GPU buffer shown: one that failed leaves
+        // the last picture (D109).
+        let keeps_buffer = consumed.control.is_some() && facts.shows_buffer;
+        let root_layout = composed_layout.or(facts.root_layout.filter(|_| keeps_buffer));
         self.show_root_content(window, consumed);
         if let Some(layout) = composed_layout {
-            self.note_rendered(window, facts.root, layout);
+            self.rendered_sizes.insert(window, layout.logical);
+            self.rendered_layouts.insert(window, layout);
         }
         self.refresh_resident_storage();
         self.current_texture(window, root_layout)
@@ -158,20 +160,21 @@ struct FrameFacts {
     /// A kept root Live retains as a tree part: composed from that part,
     /// so parts that left the window (a closed popup) leave the picture.
     compose_kept: bool,
-    /// The frame's root part and its layout.
-    root: Option<SurfacePartId>,
+    /// The window shows a GPU buffer alone.
+    shows_buffer: bool,
+    /// How the frame shows its root.
     root_layout: Option<SurfaceLayout>,
 }
 
 /// What consuming a frame produced.
 #[derive(Debug, Default)]
 struct Consumed {
-    /// The tree composed.
+    /// The window's texture was made from its parts.
     composed_frame: bool,
     /// A keep-only frame, returned after the root content is settled.
     control: Option<SurfaceFrame>,
-    /// A root-only frame with new content, shown alone (uploaded, or the
-    /// GPU buffer shown as it is) and then given back.
+    /// A root-only frame with a new GPU buffer, shown as it is and then given
+    /// back.
     alone: Option<SurfaceFrame>,
 }
 
@@ -199,8 +202,8 @@ impl Pictures {
             keep_only,
             compose_kept: keep_only
                 && self.gpu.is_some()
-                && self.cached_parts.contains_key(&(window, frame.root)),
-            root: Some(frame.root),
+                && self.parts.contains_key(&(window, frame.root)),
+            shows_buffer: self.store.borrow().shows_gpu(window).is_some(),
             root_layout: frame
                 .parts
                 .iter()
@@ -234,7 +237,7 @@ impl Pictures {
         }
         if frame
             .alone()
-            .is_some_and(|root| !matches!(root.content, SurfaceContent::Keep))
+            .is_some_and(|root| matches!(root.content, SurfaceContent::Buffer(_)))
         {
             return Consumed {
                 alone: Some(frame),
@@ -248,16 +251,19 @@ impl Pictures {
         }
     }
 
-    /// Compose a tree on the GPU: shared-memory parts are uploaded where they
-    /// changed into retained per-part textures, nothing is blended on the CPU.
-    /// Returns whether it composed.
+    /// Show a window made of parts (a tree, or one surface in shared memory):
+    /// pictures are uploaded where they changed into textures kept for each
+    /// part, and what they show is composed on the GPU, unless it is one of them
+    /// whole. Returns whether the window shows the frame.
     fn compose_frame(&mut self, window: WindowId, frame: SurfaceFrame) -> bool {
         self.trace_pictures(window, &frame);
-        let samples_client_buffers = self.frame_requires_gpu(window, &frame);
+        let is_buffer = |part: &SurfacePart| matches!(part.content, SurfaceContent::Buffer(_));
+        let samples_client_buffers = frame.parts.iter().any(is_buffer);
         let started = Instant::now();
         let refusals = self.store.borrow().counts.memory_refusals;
         let composed = match self.compose_gpu_frame(window, &frame) {
-            Ok(()) => {
+            Ok(false) => true,
+            Ok(true) => {
                 let mut store = self.store.borrow_mut();
                 store.counts.gpu_compositions += 1;
                 store.counts.gpu_composition_cpu_ns = store
@@ -268,7 +274,7 @@ impl Pictures {
             }
             Err(error) => {
                 self.store.borrow_mut().counts.composition_failures += 1;
-                self.log_composition_failure(window, frame.generation, "gpu", error);
+                self.log_composition_failure(window, frame.generation, error);
                 if matches!(error, CompositionError::MissingPart) {
                     self.request_resend(window);
                 }
@@ -330,8 +336,8 @@ impl Pictures {
         }
     }
 
-    /// Show what consuming `window`'s frame produced: a root shown alone
-    /// (its picture uploaded, or its GPU buffer shown as it is), and give back what this host frame is done
+    /// Show the GPU buffer of a root shown alone, if `window`'s frame has one,
+    /// and give back what this host frame is done
     /// with. Callbacks are the refresh's to answer, not this.
     fn show_root_content(&mut self, window: WindowId, consumed: Consumed) {
         if let Some(mut frame) = consumed.alone {
@@ -339,56 +345,16 @@ impl Pictures {
             // Floor sends the root again with the next tree frame.
             self.clear_surface_cache(window);
             if let Some(part) = frame.parts.first_mut() {
-                match std::mem::replace(&mut part.content, SurfaceContent::Keep) {
-                    SurfaceContent::Buffer(buffer) => {
-                        // The showing holds the buffer; the frame goes
-                        // back without it.
-                        self.show_gpu(window, &buffer);
-                    }
-                    SurfaceContent::Picture(picture) => {
-                        self.show_picture(window, &picture);
-                        part.content = SurfaceContent::Picture(picture);
-                    }
-                    SurfaceContent::Keep => {}
+                // The showing holds the buffer; the frame goes back without it.
+                let content = std::mem::replace(&mut part.content, SurfaceContent::Keep);
+                if let SurfaceContent::Buffer(buffer) = content {
+                    self.show_gpu(window, &buffer);
                 }
             }
             self.store.borrow().shown_frame(window, frame);
         }
         if let Some(frame) = consumed.control {
             self.store.borrow().shown_frame(window, frame);
-        }
-    }
-
-    /// Upload `picture` as `window`'s texture; a GPU buffer it showed
-    /// before goes back. When the GPU takes no upload the window keeps
-    /// what it showed, that buffer too (D109).
-    fn show_picture(&mut self, window: WindowId, picture: &Picture) {
-        if !self.upload(window, picture) {
-            return;
-        }
-        self.memory.settled(window);
-        self.rendered_sizes.insert(window, picture.logical);
-        // The Floor cropped this picture; Live applied no crop.
-        self.rendered_layouts.remove(&window);
-        let shown = self.store.borrow_mut().showing.remove(&window);
-        if let Some((id, commit)) = shown {
-            self.release_after_gpu(id, commit);
-        }
-    }
-
-    /// A tree composed: its root's size and, for a GPU root, the crop Live
-    /// applied are what the window's texture now shows.
-    fn note_rendered(
-        &mut self,
-        window: WindowId,
-        root: Option<SurfacePartId>,
-        layout: SurfaceLayout,
-    ) {
-        self.rendered_sizes.insert(window, layout.logical);
-        if root.is_some_and(|root| self.root_is_gpu_backed(window, root)) {
-            self.rendered_layouts.insert(window, layout);
-        } else {
-            self.rendered_layouts.remove(&window);
         }
     }
 
@@ -420,8 +386,7 @@ impl Pictures {
             );
             return self.withhold(window, Withheld::Size);
         }
-        let shown = self.store.borrow().shows_gpu(window);
-        if let Some(id) = shown {
+        if let Some(id) = self.shows_as_it_is(window) {
             if !self.prepare_sampled(id) {
                 return self.withhold(window, Withheld::Import);
             }

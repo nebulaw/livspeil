@@ -22,7 +22,7 @@ use smithay::reexports::wayland_server::{
     },
 };
 
-use super::picture::{Area, BadBuffer, Crop, Format, Layout, Picture};
+use super::picture::{Area, BadBuffer, Format, Layout, Picture};
 use super::state::{HeldFile, ServerState};
 
 /// A client's pool: its file, the size it declared, and its place among
@@ -53,13 +53,12 @@ pub(crate) enum ReadError {
 /// Scratch space kept between reads; let go when it grew past this.
 const SCRATCH_KEPT: usize = 32 << 20;
 
-/// Read `area` (in `crop`'s pixels) of `buffer` from its client's file
-/// into `picture` (`crop`'s size). Rows that lie one after the other in
+/// Read `area` of `buffer` from its client's file into `picture` (the
+/// buffer's size). Rows that lie one after the other in
 /// the file go straight into the picture in one read; others go through
 /// `scratch`.
 pub(crate) fn read_into(
     buffer: &WlBuffer,
-    crop: Crop,
     area: Area,
     picture: &mut Picture,
     scratch: &mut Vec<u8>,
@@ -69,9 +68,9 @@ pub(crate) fn read_into(
         return Ok(());
     }
     let layout = data.layout;
-    let (start, len) = layout.span(crop, area);
+    let (start, len) = layout.span(area);
     let io = |e: std::io::Error| ReadError::Io(e.to_string());
-    if layout.packed(crop, area) {
+    if layout.packed(area) {
         let at = area.y as usize * picture.width as usize * 4;
         let into = picture
             .pixels

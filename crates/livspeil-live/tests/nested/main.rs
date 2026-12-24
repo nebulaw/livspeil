@@ -1365,7 +1365,7 @@ fn n89_with_a_gpu_a_shared_memory_tree_is_composed_on_the_gpu() {
 
 /// A window whose child surface goes and comes back (a popup or tooltip
 /// closing on focus loss, then opening again) keeps its picture: Live
-/// composes the root alone from what it retained, and the regrown tree
+/// shows the root alone from what it retained, and the regrown tree
 /// keeping that root composes too. No frame fails, none shows nothing.
 #[test]
 fn n91_a_tree_that_shrinks_and_grows_again_keeps_its_picture() {
@@ -1421,12 +1421,18 @@ fn n91_a_tree_that_shrinks_and_grows_again_keeps_its_picture() {
     assert_eq!(pixel(&tree, centre), [220, 220, 220, 255]);
 
     fx.clients[i].client.unmap_subsurface(&child);
-    let alone = compose(&mut fx, &mut rig, "root alone");
-    assert_eq!(
-        pixel(&alone, centre),
-        root_centre,
-        "the child that left the window is still drawn"
-    );
+    // One surface shown whole is its own texture: nothing is composed.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = rig.frame(&mut fx).expect("root alone: nothing shown");
+        if pixel(&shown, centre) == root_centre {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the child that left the window is still drawn"
+        );
+    }
 
     fx.clients[i]
         .client
@@ -2570,6 +2576,7 @@ fn n110_the_floor_reports_its_windows_over_the_message_boundary() {
     }
 }
 
+mod crop;
 mod floor_report;
 mod fullscreen;
 mod gpu_tree;

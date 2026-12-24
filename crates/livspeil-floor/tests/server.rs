@@ -454,6 +454,12 @@ impl Fx {
         picture
     }
 
+    /// How the root of the newest frame with a picture of it is shown.
+    fn newest_layout(&self) -> SurfaceLayout {
+        let mut layouts = self.log.iter().rev().filter_map(root_layout);
+        layouts.next().expect("a picture")
+    }
+
     /// A refresh of the output that shows `window` at `generation`, as a
     /// host sends once per frame it shows: the only thing that answers
     /// frame callbacks (`specs/floor.md`, part 6, invariant 1).
@@ -1833,6 +1839,50 @@ fn n02b_o_state_only_geometry_commit_rebases_child_offsets() {
     assert_eq!(frame.parts[0].layout.logical, (440, 276));
     assert_eq!(frame.parts[1].offset, (4, 6));
     fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+/// N214 (A02): a shared-memory picture is the client's whole buffer, and the
+/// layout says what of it is shown, as for a GPU buffer. A commit without a
+/// buffer changes the layout alone; one whose geometry shows nothing of the
+/// buffer leaves what is shown.
+#[test]
+fn n214_a_picture_is_lent_whole_with_its_crop_beside_it() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    fx.show(window, 1);
+    let qh = fx.queue.handle();
+    fx.client.set_geometry(20, 12, 440, 276);
+    let mark = |x: i32, y: i32| if (x, y) == (470, 290) { 9 } else { 70 };
+    fx.client.paint(&qh, (0, 0, 480, 300), mark);
+    let picture = fx.show(window, 2);
+    assert_eq!((picture.width, picture.height), (480, 300));
+    assert_eq!(grey(&picture, 470, 290), 9, "outside the geometry");
+    let shown = Area {
+        x: 20,
+        y: 12,
+        width: 440,
+        height: 276,
+    };
+    let layout = fx.newest_layout();
+    assert_eq!((layout.crop, layout.logical), (shown, (440, 276)));
+
+    for (geometry, crop) in [
+        ((0, 0, 480, 300), Area::whole(480, 300)),
+        // Past the buffer: nothing of it.
+        ((600, 400, 50, 50), Area::whole(480, 300)),
+    ] {
+        let (x, y, width, height) = geometry;
+        fx.client.set_geometry(x, y, width, height);
+        let qh = fx.queue.handle();
+        let surface = fx.client.window_surface();
+        surface.frame(&qh, surface.clone());
+        fx.client.commit_surface_state();
+        let frame = fx.take_frame(window);
+        assert!(matches!(frame.parts[0].content, SurfaceContent::Keep));
+        assert_eq!(frame.parts[0].layout.crop, crop, "{geometry:?}");
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    }
 }
 
 #[test]
@@ -3394,12 +3444,10 @@ fn n42_an_xrgb_picture_is_opaque() {
         error: None,
         shown: std::collections::HashSet::new(),
     };
-    let picture = fx.expect(|m| root_picture(m).map(|(_, picture)| picture.clone()));
-    assert!(picture.opaque);
+    assert!(fx.expect(root_layout).opaque);
     // ARGB is not (the fixture's default).
     let mut argb = fx_default();
-    let picture = argb.expect(|m| root_picture(m).map(|(_, picture)| picture.clone()));
-    assert!(!picture.opaque);
+    assert!(!argb.expect(root_layout).opaque);
 }
 
 fn fx_default() -> Fx {
@@ -3474,7 +3522,7 @@ fn n45_at_scale_2_clients_are_told_it_and_pictures_are_half_as_large_logically()
     fx.client.draw_scaled(&qh, (960, 600), 2, None);
     let picture = fx.show(window, 2);
     assert_eq!((picture.width, picture.height), (960, 600));
-    assert_eq!(picture.logical, (480, 300));
+    assert_eq!(fx.newest_layout().logical, (480, 300));
 }
 
 #[test]
@@ -3493,7 +3541,7 @@ fn n46_a_viewport_gives_the_logical_size_at_a_fractional_scale() {
     fx.client.draw_scaled(&qh, (720, 450), 1, Some((480, 300)));
     let picture = fx.show(window, 2);
     assert_eq!((picture.width, picture.height), (720, 450));
-    assert_eq!(picture.logical, (480, 300));
+    assert_eq!(fx.newest_layout().logical, (480, 300));
 }
 
 #[test]
@@ -3627,6 +3675,18 @@ fn fx_offering(layouts: Vec<(u32, u64)>) -> Fx {
 /// The GPU buffers sent so far, without their planes: (window, id, has
 /// planes, size, crop, logical).
 type Sent = (WindowId, u64, bool, (u32, u32), Area, (u32, u32));
+
+/// How the root is shown in a frame with a picture of it.
+fn root_layout(message: &FromFloor) -> Option<SurfaceLayout> {
+    root_picture(message)?;
+    match message {
+        FromFloor::Frame { frame, .. } => {
+            let root = frame.parts.iter().find(|part| part.id == frame.root)?;
+            Some(root.layout)
+        }
+        _ => None,
+    }
+}
 
 fn gpu_sent(fx: &Fx) -> Vec<Sent> {
     fx.log

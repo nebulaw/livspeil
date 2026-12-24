@@ -326,8 +326,8 @@ the right place.
   no longer than a timeout (D104). Check: a two-window resize with one
   slow client never shows a mixed state.
 - Today: menus accepted. Open: A15 (menus past their window, D95), S05,
-  A02 and R12 (a crop change without a new buffer); the owner's question on
-  size animations (open questions).
+  and the seat checks of A02 and R12 (a crop change without a new buffer); the
+  owner's question on size animations (open questions).
 
 **F7 Session and resilience.**
 

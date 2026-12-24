@@ -163,19 +163,17 @@ impl ServerState {
     }
 
     /// The picture of `buffer`, committed on `surface` (`part` of window
-    /// `index`) with `damage` and shown as `view`, to show in place of all the
-    /// surface had; the buffer goes back to its client. Without room for the
+    /// `index`) with `damage`, to show in place of all the surface had; the buffer goes back to its client. Without room for the
     /// picture, the surface keeps what it had and the buffer waits (A93).
     pub(super) fn take_picture(
         &mut self,
         index: usize,
         part: PartOf,
         surface: &WlSurface,
-        view: View,
         buffer: WlBuffer,
         damage: Area,
     ) -> Option<StoredPicture> {
-        match self.read_picture(index, part, view, &buffer, damage) {
+        match self.read_picture(index, part, &buffer, damage) {
             Ok(stored) => {
                 let unsent = self
                     .part_state_mut(index, part)
@@ -203,15 +201,15 @@ impl ServerState {
         }
     }
 
-    /// Read what changed of `buffer` (`damage`, buffer pixels), shown as
-    /// `view`, into the picture kept of `part` of window `index` or, without
-    /// one that fits, all of it into a new picture. A buffer that cannot be
+    /// Read what changed of `buffer` (`damage`, buffer pixels) into the picture
+    /// kept of `part` of window `index` or, without one of its size, all of it
+    /// into a new picture. The whole buffer, whatever of it is shown: a later
+    /// commit may show another part without a buffer (A02). A buffer that cannot be
     /// read ends its client; nothing comes of one that is not shared memory.
     fn read_picture(
         &mut self,
         index: usize,
         part: PartOf,
-        view: View,
         buffer: &WlBuffer,
         damage: Area,
     ) -> Result<StoredPicture, NotRead> {
@@ -219,10 +217,10 @@ impl ServerState {
         let content = self
             .part_state_mut(index, part)
             .ok_or(NotRead::Unreadable)?;
-        let size = (view.crop.width, view.crop.height);
+        let size = shm::layout(buffer).ok_or(NotRead::Unreadable)?.size();
         let mut kept = content.picture.take();
         let (mut stored, area) = match kept.take_if(|kept| !content.whole && kept.size() == size) {
-            Some(stored) => (stored, view.crop.damage(damage)),
+            Some(stored) => (stored, damage.within(size)),
             None => match StoredPicture::replace(&self.shm, payer, size, &mut kept) {
                 Ok(stored) => {
                     let all = stored.picture.whole();
@@ -237,7 +235,7 @@ impl ServerState {
             },
         };
         let picture = &mut stored.picture;
-        match shm::read_into(buffer, view.crop, area, picture, &mut self.scratch) {
+        match shm::read_into(buffer, area, picture, &mut self.scratch) {
             Ok(()) => {}
             Err(ReadError::Foreign) => return Err(NotRead::Unreadable),
             Err(ReadError::Io(e)) => {
@@ -246,8 +244,6 @@ impl ServerState {
                 return Err(NotRead::Unreadable);
             }
         }
-        picture.opaque = view.opaque;
-        picture.logical = view.logical;
         picture.changed = picture.changed.union(area);
         if let Some(content) = self.part_state_mut(index, part) {
             content.whole = false;
@@ -255,9 +251,9 @@ impl ServerState {
         Ok(stored)
     }
 
-    /// Whether there is room for the picture of shared-memory `buffer` on
-    /// `surface`, in place of the one kept of `part` of window `index`. One
-    /// that shows nothing needs none.
+    /// Whether there is room for the picture of shared-memory `buffer`, in place
+    /// of the one kept of `part` of window `index`. A buffer that shows nothing
+    /// on `surface` needs none.
     pub(super) fn has_room_for_picture(
         &self,
         index: usize,
@@ -265,7 +261,7 @@ impl ServerState {
         surface: &WlSurface,
         buffer: &WlBuffer,
     ) -> bool {
-        let Some(view) = view_of(surface, buffer) else {
+        let (Some(_), Some(layout)) = (view_of(surface, buffer), shm::layout(buffer)) else {
             return true;
         };
         let window = &self.windows[index];
@@ -274,7 +270,7 @@ impl ServerState {
             PartOf::Child(part) => window.child_content.get(&part),
         };
         let kept = content.and_then(|content| content.picture.as_ref());
-        let bytes = StoredPicture::bytes((view.crop.width, view.crop.height));
+        let bytes = StoredPicture::bytes(layout.size());
         self.shm
             .fits(self.payer(index), bytes, kept.map(|kept| &kept.charge))
             .is_ok()

@@ -32,7 +32,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/goldens.rs`    | J50, K10 (pictures)      |
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204, N209, N210 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204, N209, N210, N214 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151, N153 to N155 (what clients are charged for shared-memory pictures) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
@@ -507,6 +507,13 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N208 | One shared-memory buffer waits for room on a child and shows on its window (A93, `state/room/tests.rs`) | It goes back once, after both |
 | N209 | A menu holds the grab; a right click in another client's window closes it and that client opens its menu with that press; then the same back in the first window (A79) | Each menu opened by the press that closed the other takes the grab and stays |
 | N210 | As N209, the window pressed having a menu of its own without a grab (A79) | That menu stays: only the other client's closes |
+| N212 | On this machine's GPU: a shared-memory window commits a new window geometry without a buffer (its right half), then all of it again; alone and with a child surface (A02, `nested/crop.rs`) | The right part's pixels each time, nothing uploaded, no failed composition |
+| N213 | As N212: a window with a shadow outside its geometry changes 4 by 4 pixels (A02) | They show in their place, and only they are uploaded |
+| N214 | A shared-memory window sets a geometry inside its buffer, then commits others without a buffer, one past it (A02, `tests/server.rs`) | The picture is lent whole with the crop in its layout; then only the layout changes; the last leaves what is shown |
+| N215 | On this machine's GPU: a child's larger GPU buffer is destroyed before the Floor sent it, and the window draws on (A02, `nested/crop.rs`) | The window shows what is drawn; the child stays as it was |
+| N216 | As N170: a lone window's next picture, of the same logical size at another scale, is refused (A02, A76) | Every host frame shows the picture before, none the placeholder |
+| N217 | A lone window shows a GPU buffer, sets its geometry to the right half without a new one, then to all of it (A02) | The right part each time; scanout only while it is whole |
+| N218 | A child whose buffer cannot be imported comes in the frame that changes its window; the child's next buffer is good (A02) | The change is shown |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

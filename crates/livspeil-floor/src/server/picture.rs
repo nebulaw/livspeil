@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Window pictures: a buffer's layout checked, the part of it to show, and
-//! the rows a commit changed copied into the window's picture as they are
+//! Window pictures: a buffer's layout checked, the part of it that is shown,
+//! and the rows a commit changed copied into the window's picture as they are
 //! (B, G, R, A in memory, as `wl_shm` holds them: the GPU reads that order
 //! itself, nothing is converted).
 
@@ -69,6 +69,14 @@ impl Area {
         }
     }
 
+    /// The part of it inside a `size` picture.
+    #[must_use]
+    pub(crate) fn within(self, (width, height): (u32, u32)) -> Area {
+        let (x, y) = (i64::from(self.x), i64::from(self.y));
+        let (w, h) = (i64::from(self.width), i64::from(self.height));
+        Area::clipped(x, y, w, h, width, height)
+    }
+
     /// The part of `(x, y, w, h)` (which may stick out on any side) inside
     /// a `width` by `height` picture.
     #[must_use]
@@ -91,15 +99,19 @@ impl Area {
     }
 }
 
-/// A window's picture, whole: `width` by `height` pixels, rows packed, each
-/// pixel B, G, R, A (gamma-encoded sRGB, premultiplied alpha), or B, G, R
-/// and a byte that means nothing when `opaque`.
+/// What a client drew, whole: the `width` by `height` pixels of its buffer,
+/// rows packed, each pixel B, G, R, A (gamma-encoded sRGB, premultiplied
+/// alpha), or B, G, R and a byte that means nothing when the part's
+/// [`SurfaceLayout`] says it is opaque. That layout also says which part of it
+/// is shown, and how large; a later one may show another part of the same
+/// picture.
 ///
 /// One picture per window goes back and forth: the server reads what a
 /// commit changed into it and lends it to Live ([`FromFloor::Frame`]);
 /// Live uploads the `changed` part and gives it back with
 /// the frame it came in ([`ToFloor::SurfaceFrameDone`]).
 ///
+/// [`SurfaceLayout`]: super::SurfaceLayout
 /// [`FromFloor::Frame`]: super::FromFloor::Frame
 /// [`ToFloor::SurfaceFrameDone`]: super::ToFloor::SurfaceFrameDone
 #[derive(Clone, PartialEq, Eq)]
@@ -108,11 +120,6 @@ pub struct Picture {
     pub width: u32,
     /// Height in pixels.
     pub height: u32,
-    /// Its size on the desktop, in logical pixels: the pixels over the
-    /// scale the client drew at.
-    pub logical: (u32, u32),
-    /// Its alpha means nothing (an XRGB buffer): draw it opaque.
-    pub opaque: bool,
     /// `width * height * 4` bytes.
     pub pixels: Vec<u8>,
     /// What changed since Live last had it.
@@ -140,8 +147,6 @@ impl Picture {
         Ok(Picture {
             width,
             height,
-            logical: (width, height),
-            opaque: false,
             pixels,
             changed: Area::whole(width, height),
             lend: 0,
@@ -160,8 +165,6 @@ impl std::fmt::Debug for Picture {
         f.debug_struct("Picture")
             .field("width", &self.width)
             .field("height", &self.height)
-            .field("logical", &self.logical)
-            .field("opaque", &self.opaque)
             .field("changed", &self.changed)
             .finish_non_exhaustive()
     }
@@ -233,28 +236,31 @@ impl Layout {
         self.format == Format::Xrgb8888
     }
 
-    /// Where the rows of `area` of `crop` are in the pool: the first byte
-    /// and the length to read (from `area`'s first pixel to its last).
-    /// `area` must be inside `crop`, and not empty.
-    pub(crate) fn span(&self, crop: Crop, area: Area) -> (u64, usize) {
+    /// Its size, pixels.
+    pub(crate) fn size(&self) -> (u32, u32) {
+        (self.width.unsigned_abs(), self.height.unsigned_abs())
+    }
+
+    /// Where the rows of `area` are in the pool: the first byte and the
+    /// length to read (from `area`'s first pixel to its last). `area` must be
+    /// inside the buffer, and not empty.
+    pub(crate) fn span(&self, area: Area) -> (u64, usize) {
         let stride = self.stride.unsigned_abs() as usize;
-        let (x, y) = (crop.x + area.x, crop.y + area.y);
-        let start = self.offset + u64::from(y) * stride as u64 + u64::from(x) * 4;
+        let start = self.offset + u64::from(area.y) * stride as u64 + u64::from(area.x) * 4;
         let len = (area.height as usize - 1) * stride + area.width as usize * 4;
         (start, len)
     }
 
     /// Whether `area`'s rows lie one after the other in the buffer, as
     /// they do in the picture: whole rows with no padding between.
-    pub(crate) fn packed(&self, crop: Crop, area: Area) -> bool {
-        crop.x == 0
-            && area.x == 0
-            && area.width == crop.width
-            && i64::from(self.stride) == i64::from(crop.width) * 4
+    pub(crate) fn packed(&self, area: Area) -> bool {
+        area.x == 0
+            && area.width == self.size().0
+            && i64::from(self.stride) == i64::from(self.width) * 4
     }
 
     /// Copy `area` from `bytes` (read at [`Layout::span`]) into `picture`
-    /// (which is `crop`'s size). `None` when `bytes` is too short.
+    /// (which is the buffer's size). `None` when `bytes` is too short.
     pub(crate) fn copy(&self, area: Area, bytes: &[u8], picture: &mut Picture) -> Option<()> {
         let stride = self.stride.unsigned_abs() as usize;
         let row = area.width as usize * 4;
@@ -270,7 +276,7 @@ impl Layout {
 
 /// The part of a `size` buffer to show, in buffer pixels: `wanted` inside
 /// it, or all of it. `None` when they do not meet.
-pub(crate) fn crop_of(size: (i32, i32), wanted: Option<(i32, i32, i32, i32)>) -> Option<Crop> {
+pub(crate) fn crop_of(size: (i32, i32), wanted: Option<(i32, i32, i32, i32)>) -> Option<Area> {
     let (x, y, w, h) = wanted.unwrap_or((0, 0, size.0, size.1));
     let a = Area::clipped(
         x.into(),
@@ -280,35 +286,7 @@ pub(crate) fn crop_of(size: (i32, i32), wanted: Option<(i32, i32, i32, i32)>) ->
         size.0.max(0).unsigned_abs(),
         size.1.max(0).unsigned_abs(),
     );
-    (!a.is_empty()).then_some(Crop {
-        x: a.x,
-        y: a.y,
-        width: a.width,
-        height: a.height,
-    })
-}
-
-/// A rectangle inside a buffer, in pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Crop {
-    pub(crate) x: u32,
-    pub(crate) y: u32,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-}
-
-impl Crop {
-    /// `damage` (buffer pixels) in this crop's pixels, clipped to it.
-    pub(crate) fn damage(&self, damage: Area) -> Area {
-        Area::clipped(
-            i64::from(damage.x) - i64::from(self.x),
-            i64::from(damage.y) - i64::from(self.y),
-            damage.width.into(),
-            damage.height.into(),
-            self.width,
-            self.height,
-        )
-    }
+    (!a.is_empty()).then_some(a)
 }
 
 #[cfg(test)]
@@ -361,36 +339,19 @@ mod tests {
         for (i, b) in bytes.iter_mut().enumerate() {
             *b = u8::try_from(i).expect("small");
         }
-        let crop = crop_of((3, 2), Some((1, 0, 5, 5))).expect("meets");
-        assert_eq!(
-            crop,
-            Crop {
-                x: 1,
-                y: 0,
-                width: 2,
-                height: 2
-            }
-        );
-        // Only the second row changed.
-        let area = crop.damage(Area {
-            x: 0,
+        let shown = crop_of((3, 2), Some((1, 0, 5, 5))).expect("meets");
+        assert_eq!((shown.x, shown.width, shown.height), (1, 2, 2));
+        // Only the end of the second row changed.
+        let area = Area {
+            x: 1,
             y: 1,
-            width: 9,
+            width: 2,
             height: 1,
-        });
-        assert_eq!(
-            area,
-            Area {
-                x: 0,
-                y: 1,
-                width: 2,
-                height: 1
-            }
-        );
-        assert!(!layout.packed(crop, area));
-        let (start, len) = layout.span(crop, area);
+        };
+        assert!(!layout.packed(area));
+        let (start, len) = layout.span(area);
         assert_eq!((start, len), (20, 8));
-        let mut picture = Picture::new(2, 2);
+        let mut picture = Picture::new(3, 2);
         layout
             .copy(
                 area,
@@ -398,10 +359,10 @@ mod tests {
                 &mut picture,
             )
             .expect("enough bytes");
-        // Pixel (1, 1) is bytes 20..24, kept in their order; row 0 is
-        // untouched.
-        assert_eq!(&picture.pixels[..8], &[0; 8]);
-        assert_eq!(&picture.pixels[8..], &[20, 21, 22, 23, 24, 25, 26, 27]);
+        // Pixel (1, 1) is bytes 20..24, kept in their order; what is before
+        // is untouched.
+        assert_eq!(&picture.pixels[..16], &[0; 16]);
+        assert_eq!(&picture.pixels[16..], &[20, 21, 22, 23, 24, 25, 26, 27]);
         assert!(layout.copy(area, &bytes[..4], &mut picture).is_none());
         assert!(crop_of((3, 2), Some((5, 5, 2, 2))).is_none());
     }
@@ -409,17 +370,17 @@ mod tests {
     #[test]
     fn a_packed_buffer_is_read_in_one_piece() {
         let layout = Layout::check(64, 0, 4, 4, 16, Format::Argb8888).expect("valid");
-        let crop = crop_of((4, 4), None).expect("whole");
+        assert_eq!(crop_of((4, 4), None), Some(Area::whole(4, 4)));
         let rows = Area {
             x: 0,
             y: 1,
             width: 4,
             height: 2,
         };
-        assert!(layout.packed(crop, rows));
-        assert_eq!(layout.span(crop, rows), (16, 32));
+        assert!(layout.packed(rows));
+        assert_eq!(layout.span(rows), (16, 32));
         // Part of a row is not.
-        assert!(!layout.packed(crop, Area { width: 2, ..rows }));
+        assert!(!layout.packed(Area { width: 2, ..rows }));
     }
 
     #[test]

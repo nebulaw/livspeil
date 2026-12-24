@@ -38,13 +38,21 @@ impl ServerState {
                 .filter(|(_, content)| resendable(content))
                 .map(|(part, _)| *part)
                 .collect();
+            // Whole, whatever Live has of it: it asked as it lost some.
+            let all_changed = |content: &mut PartState| {
+                if let Some(kept) = &mut content.picture {
+                    kept.picture.changed = kept.picture.whole();
+                }
+            };
             let w = &mut self.windows[index];
             if root {
                 w.content.tree_presented = false;
+                all_changed(&mut w.content);
             }
             for part in children {
                 if let Some(content) = w.child_content.get_mut(&part) {
                     content.presented = false;
+                    all_changed(content);
                 }
             }
             self.pending_surface_frames.insert(window);
@@ -96,6 +104,7 @@ impl ServerState {
         let picture = self.lendings.lend(window, surface.id(), stored);
         let content = &mut self.windows[index].content;
         content.lent = Some(picture.lend);
+        content.sent_view = content.view;
         let layout = layout_of(content);
         let part = self.surface_part_id(surface);
         self.send_root_frame(
@@ -120,7 +129,7 @@ impl ServerState {
             buffer.release();
             return;
         };
-        let taken = self.take_picture(index, PartOf::Root, &surface, view, buffer, damage);
+        let taken = self.take_picture(index, PartOf::Root, &surface, buffer, damage);
         let Some(stored) = taken else {
             return;
         };
@@ -193,14 +202,8 @@ impl ServerState {
                 self.give_back_unsent(unsent.into_iter().flatten());
             }
             None => {
-                let content = self.windows[index].child_content.get_mut(&part);
-                // What waits brings its own view when it shows.
-                if let Some(content) = content.filter(|content| content.waiting.is_none()) {
-                    let previous = content.view;
-                    let refreshed =
-                        previous.and_then(|view| view_at(surface, view.buffer_size, view.opaque));
-                    content.view = refreshed;
-                    content.offset = geometry_offset(surface);
+                if let Some(content) = self.windows[index].child_content.get_mut(&part) {
+                    content.refresh_view(surface);
                 }
             }
         }
@@ -228,10 +231,11 @@ impl ServerState {
                 return;
             }
         };
-        let view = self
-            .admitted_dmabuf(&buffer)
-            .and_then(|dmabuf| view_at(surface, (dmabuf.size().w, dmabuf.size().h), false));
-        let offset = view.map_or((0, 0), |view| view.offset);
+        let Some(view) = view_of(surface, &buffer) else {
+            // It shows nothing: the part stays as it is.
+            self.drop_unsent(Some(Unsent { buffer, release }), None);
+            return;
+        };
         let Some(content) = self.windows[index].child_content.get_mut(&part) else {
             tracing::error!(
                 ?part,
@@ -241,8 +245,8 @@ impl ServerState {
             return;
         };
         let replaced = content.set_gpu(buffer.clone(), commit, release);
-        content.offset = offset;
-        content.view = view;
+        content.offset = view.offset;
+        content.view = Some(view);
         for replaced in replaced {
             self.drop_unsent(Some(replaced), Some(&buffer));
         }
@@ -264,7 +268,7 @@ impl ServerState {
             return;
         };
         let of = PartOf::Child(part);
-        let Some(stored) = self.take_picture(index, of, surface, view, buffer, damage) else {
+        let Some(stored) = self.take_picture(index, of, surface, buffer, damage) else {
             return;
         };
         let Some(content) = self.windows[index].child_content.get_mut(&part) else {
@@ -298,15 +302,33 @@ impl ServerState {
     }
 }
 
+impl PartState {
+    /// A commit of `surface` without a buffer changed how the one shown is
+    /// shown. State that shows nothing of it leaves the view it had. While a
+    /// newer buffer is still to be shown the state is that buffer's, and it
+    /// brings its own view.
+    pub(super) fn refresh_view(&mut self, surface: &WlSurface) {
+        if self.waiting.is_some() || self.held.is_some() {
+            return;
+        }
+        self.offset = geometry_offset(surface);
+        let refreshed = |view: View| view_at(surface, view.buffer_size, view.opaque);
+        self.view = self.view.and_then(refreshed).or(self.view);
+    }
+
+    /// The newest commit of `surface` cannot be sent: Live goes on showing what
+    /// it was sent before, laid out as that is.
+    pub(super) fn keep_sent(&mut self, surface: &WlSurface) {
+        self.dirty = false;
+        self.view = self.sent_view;
+        self.refresh_view(surface);
+    }
+}
+
 impl View {
     pub(super) fn layout(self) -> SurfaceLayout {
         SurfaceLayout {
-            crop: Area {
-                x: self.crop.x,
-                y: self.crop.y,
-                width: self.crop.width,
-                height: self.crop.height,
-            },
+            crop: self.crop,
             logical: self.logical,
             opaque: self.opaque,
         }
@@ -325,13 +347,17 @@ pub(super) fn layout_of(content: &PartState) -> SurfaceLayout {
     content.view.map_or_else(fallback_layout, View::layout)
 }
 
-/// How `buffer`, committed on `surface`, is shown: its buffer scale and
+/// How `buffer`, of either kind, committed on `surface`, is shown: its buffer scale and
 /// viewport (`wp_viewporter`: a source rectangle, a destination size) make
 /// the surface's logical size; the window geometry, in logical pixels,
 /// is the part shown.
 pub(super) fn view_of(surface: &WlSurface, buffer: &WlBuffer) -> Option<View> {
-    let layout = shm::layout(buffer)?;
-    view_at(surface, (layout.width, layout.height), layout.opaque())
+    if let Some(layout) = shm::layout(buffer) {
+        return view_at(surface, (layout.width, layout.height), layout.opaque());
+    }
+    let dmabuf = get_dmabuf(buffer).ok()?;
+    let opaque = matches!(dmabuf.format().code, Fourcc::Xrgb8888 | Fourcc::Xbgr8888);
+    view_at(surface, (dmabuf.size().w, dmabuf.size().h), opaque)
 }
 
 /// How a `size` buffer committed on `surface` is shown (see [`view_of`]).
