@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! DMA-BUF admission, the GPU hold ledger and explicit sync.
+//! DMA-BUF admission and the GPU hold ledger.
 
 use super::*;
 
@@ -193,21 +193,6 @@ impl ServerState {
         ))
     }
 
-    /// The render node opening now (0 without explicit sync).
-    pub(super) fn generation(&self) -> u64 {
-        self.syncobj.as_ref().map_or(0, |s| s.generation)
-    }
-
-    /// Take the release point of the commit `surface` last applied (see
-    /// [`release_of`]), made under the render node opening of now, or of
-    /// when the commit began to wait.
-    pub(super) fn take_release(&self, surface: &WlSurface) -> Option<Release> {
-        let now = self.generation();
-        let generation = self.applying.map_or(now, |g| g.min(now));
-        let point = with_states(surface, release_of)?;
-        Some(Release { point, generation })
-    }
-
     /// Hold GPU buffer `id` for commit `commit` of `window`, sent to
     /// Live, with its `release` point, until Live gives it back.
     pub(super) fn hold(
@@ -218,13 +203,12 @@ impl ServerState {
         release: Option<Release>,
     ) {
         let Some(g) = self.gpu.get_mut(&id) else {
-            signal(release);
             return;
         };
         g.held.push(Held {
             commit,
             window,
-            release,
+            _release: release,
         });
         if g.held.len() > MAX_HELD {
             tracing::error!(
@@ -245,7 +229,7 @@ impl ServerState {
         let Some(UnsentGpu { buffer, release }) = unsent else {
             return;
         };
-        signal(release);
+        drop(release);
         if kept.is_some_and(|kept| kept.id() == buffer.id()) || self.has_unsent(&buffer) {
             return;
         }
@@ -281,9 +265,6 @@ impl ServerState {
     pub(super) fn forget_gpu(&mut self, id: u64) {
         if let Some(gpu) = self.gpu.remove(&id) {
             self.gpu_ids.remove(&gpu.buffer.id());
-            for held in gpu.held {
-                signal(held.release);
-            }
         }
         self.gpu_sent.remove(&id);
         self.out.send(FromFloor::Forget(id));
@@ -312,13 +293,8 @@ impl ServerState {
         else {
             return;
         };
-        let (done, held): (Vec<Held>, Vec<Held>) = std::mem::take(&mut g.held)
-            .into_iter()
-            .partition(|h| h.window == target_window && h.commit <= upto);
-        g.held = held;
-        for h in done {
-            signal(h.release);
-        }
+        g.held
+            .retain(|h| h.window != target_window || h.commit > upto);
         if g.held.is_empty() && !g.released {
             self.release_unless_used(id);
         }
@@ -373,201 +349,6 @@ impl ServerState {
         self.gpu
             .get(&id)
             .is_some_and(|gpu| gpu.held.len().saturating_add(additional) <= MAX_HELD)
-    }
-
-    /// Drop the waits `which` picks: their sources go and their release
-    /// points are signalled (the commits will never be applied).
-    pub(super) fn drop_waits(&mut self, which: impl Fn(&Wait) -> bool) {
-        let numbers: Vec<u64> = self
-            .waits
-            .iter()
-            .filter(|(_, w)| which(w))
-            .map(|(&n, _)| n)
-            .collect();
-        for n in numbers {
-            if let Some(wait) = self.waits.remove(&n) {
-                self.handle.remove(wait.token);
-                signal(wait.release);
-            }
-        }
-    }
-
-    /// Open the render node again if it is due (see [`Syncobj`]), or set
-    /// a timer when the last opening was too recent.
-    pub(super) fn reopen_if_due(&mut self) {
-        let Some(syncobj) = self.syncobj.as_mut() else {
-            return;
-        };
-        if !syncobj.due {
-            return;
-        }
-        let since = syncobj.opened.elapsed();
-        if since < REOPEN_GAP {
-            if !syncobj.timer {
-                syncobj.timer = true;
-                let timer = Timer::from_duration(REOPEN_GAP - since);
-                let set = self.handle.insert_source(timer, |_, (), data| {
-                    if let Some(syncobj) = data.state.syncobj.as_mut() {
-                        syncobj.timer = false;
-                    }
-                    data.state.reopen_if_due();
-                    TimeoutAction::Drop
-                });
-                if set.is_err()
-                    && let Some(syncobj) = self.syncobj.as_mut()
-                {
-                    syncobj.timer = false;
-                }
-            }
-            return;
-        }
-        syncobj.due = false;
-        syncobj.imports = 0;
-        syncobj.opened = Instant::now();
-        let file = match open_device(syncobj.dev) {
-            Ok(file) => file,
-            Err(e) => {
-                tracing::debug!("floor server: render node not opened again: {e}");
-                return;
-            }
-        };
-        let device = DrmDeviceFd::new(DeviceFd::from(OwnedFd::from(file)));
-        syncobj.state.update_device(device.clone());
-        let old = std::mem::replace(&mut syncobj.device, device);
-        syncobj.old.push((syncobj.generation, old));
-        syncobj.generation += 1;
-        self.prune_devices();
-    }
-
-    /// Every release point the Floor keeps to signal later, of commits that
-    /// are applied. One not applied yet is counted by its [`Wait`], but only
-    /// until its acquire point fires: a commit that waits for more than
-    /// that (a synchronized subsurface, a FIFO barrier) is not (board row
-    /// A95).
-    fn releases(&self) -> impl Iterator<Item = &Release> {
-        let held = self.gpu.values().flat_map(|gpu| &gpu.held);
-        let parts = self.windows.iter().flat_map(Window::parts);
-        held.filter_map(|held| held.release.as_ref())
-            .chain(parts.flat_map(PartState::releases))
-            .chain(self.unpaired.values().filter_map(Unpaired::release))
-    }
-
-    /// Close the earlier openings of the render node no waiting commit was
-    /// made under and no release point needs.
-    pub(super) fn prune_devices(&mut self) {
-        if self.syncobj.as_ref().is_none_or(|s| s.old.is_empty()) {
-            return;
-        }
-        let waits = self.waits.values().map(|wait| wait.generation);
-        let releases = self.releases().map(|release| release.generation);
-        let oldest = waits.chain(releases).min();
-        if let Some(syncobj) = self.syncobj.as_mut() {
-            syncobj
-                .old
-                .retain(|(generation, _)| oldest.is_some_and(|o| o <= *generation));
-        }
-    }
-
-    /// Offer `linux-drm-syncobj-v1` on render node `dev` (a `dev_t`), if
-    /// its device can wait on a point with an eventfd; otherwise clients
-    /// keep implicit sync.
-    pub(super) fn offer_syncobj(&mut self, dev: u64) {
-        if std::mem::replace(&mut self.syncobj_tried, true) {
-            return;
-        }
-        let file = match open_device(dev) {
-            Ok(file) => file,
-            Err(e) => {
-                tracing::info!("floor server: no explicit sync (render node: {e})");
-                return;
-            }
-        };
-        let device = DrmDeviceFd::new(DeviceFd::from(OwnedFd::from(file)));
-        if !supports_syncobj_eventfd(&device) {
-            tracing::info!("floor server: no explicit sync (no syncobj eventfd)");
-            return;
-        }
-        let state = DrmSyncobjState::new::<ServerState>(&self.dh, device.clone());
-        self.syncobj = Some(Syncobj {
-            state,
-            device,
-            dev,
-            generation: 0,
-            old: Vec::new(),
-            imports: 0,
-            any: false,
-            users: HashSet::new(),
-            due: false,
-            opened: Instant::now(),
-            timer: false,
-        });
-    }
-
-    /// Block the commit pending on `surface` until `point` is signalled;
-    /// `release` is signalled if the commit is dropped. False when it
-    /// cannot wait on it. A client with [`MAX_WAITS`] commits waiting
-    /// already is cut off instead.
-    pub(super) fn wait_for_point(
-        &mut self,
-        surface: &WlSurface,
-        point: &DrmSyncPoint,
-        release: Option<DrmSyncPoint>,
-    ) -> bool {
-        let generation = self.generation();
-        let release = release.map(|point| Release { point, generation });
-        let (Some(client), Some(key)) = (surface.client(), self.client_key(surface)) else {
-            return false;
-        };
-        if self.waits.values().filter(|w| w.client == key).count() >= MAX_WAITS {
-            tracing::info!("floor server: too many commits waiting: client cut off");
-            client.kill(
-                &self.dh,
-                ProtocolError {
-                    code: 2,
-                    object_id: 1,
-                    object_interface: "wl_display".to_owned(),
-                    message: format!("more than {MAX_WAITS} commits wait on acquire points"),
-                },
-            );
-            signal(release);
-            return true;
-        }
-        let (blocker, source) = match point.generate_blocker() {
-            Ok(made) => made,
-            Err(e) => {
-                tracing::debug!("floor server: cannot wait on an acquire point: {e}");
-                return false;
-            }
-        };
-        self.next_wait += 1;
-        let n = self.next_wait;
-        let inserted = self.handle.insert_source(source, move |(), _, data| {
-            let wait = data.state.waits.remove(&n);
-            data.state.applying = wait.map(|w| w.generation);
-            let dh = data.state.dh.clone();
-            data.state
-                .client_compositor_state(&client)
-                .blocker_cleared(&mut data.state, &dh);
-            data.state.applying = None;
-            Ok(())
-        });
-        match inserted {
-            Ok(token) => {
-                self.waits.insert(
-                    n,
-                    Wait {
-                        client: key,
-                        surface: surface.id(),
-                        token,
-                        release,
-                        generation,
-                    },
-                );
-                add_blocker(surface, blocker);
-                true
-            }
-            Err(_) => false,
-        }
     }
 
     /// Follow the GPU's `memory` (A77): the DMA-BUF budget's limits from
@@ -684,57 +465,6 @@ pub(super) fn commit_of(states: &SurfaceData) -> (Option<BufferAssignment>, Area
         };
         (current.buffer.take(), area)
     }
-}
-
-/// The release point of the commit a surface's states last applied,
-/// taken so it is handled once (and so Smithay does not signal it when
-/// the next commit with points is applied, or the surface is destroyed).
-pub(super) fn release_of(states: &SurfaceData) -> Option<DrmSyncPoint> {
-    let mut cached = states.cached_state.get::<DrmSyncobjCachedState>();
-    let current = cached.current();
-    current.acquire_point = None;
-    current.release_point.take()
-}
-
-/// Signal a commit's `release` point: the client may use its buffer again.
-pub(super) fn signal(release: Option<Release>) {
-    signal_point(release.map(|release| release.point));
-}
-
-/// As [`signal`], for a point never kept.
-pub(super) fn signal_point(point: Option<DrmSyncPoint>) {
-    if let Some(point) = point
-        && let Err(e) = point.signal()
-    {
-        tracing::debug!("floor server: cannot signal a release point: {e}");
-    }
-}
-
-/// Open the device file of `dev` (a `dev_t`) in `/dev/dri` to read and
-/// write.
-pub(super) fn open_device(dev: u64) -> std::io::Result<File> {
-    for entry in std::fs::read_dir("/dev/dri")? {
-        let Ok(entry) = entry else {
-            continue;
-        };
-        let path = entry.path();
-        let Ok(meta) = std::fs::metadata(&path) else {
-            continue;
-        };
-        if !meta.file_type().is_char_device() || meta.rdev() != dev {
-            continue;
-        }
-        let file = OpenOptions::new().read(true).write(true).open(&path)?;
-        // The same device still (not replaced since it was looked at).
-        let meta = file.metadata()?;
-        if meta.file_type().is_char_device() && meta.rdev() == dev {
-            return Ok(file);
-        }
-    }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::NotFound,
-        "no device in /dev/dri has that number",
-    ))
 }
 
 /// Apply the capability and resource part of the DMA-BUF admission policy

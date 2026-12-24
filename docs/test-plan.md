@@ -32,7 +32,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/goldens.rs`    | J50, K10 (pictures)      |
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 (the Floor; N56 to N62, N64, N189 and N191 skipped without render node 226:128 or syncobj eventfd) |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196 (the Floor; N56 to N62, N64, N189, N191, N195 and N196 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151, N153 to N155 (what clients are charged for shared-memory pictures) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
@@ -491,6 +491,9 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N192 | On the test's own Xwayland an X11 app's window has one GPU buffer charged and one waiting for room (made by the test, as XWayland's driver would); Xwayland is killed (A77, `state/x11_budget_tests.rs`) | Nothing stays charged, waits or is known of either |
 | N193 | The total is full and an app waits for it, told; an open window of another is refused, then a third app's window cannot open. And an app whose window cannot open, its own share being full, is refused right after another app's message (A77, `state/room/tests.rs`; the time between messages is made to pass) | Live is told of each closed window once, at the refresh tick, when 10 s have passed since the last message and not before; not of the open one |
 | N194 | A buffer is held by Live 16 times and committed once more, which is not sent; Live gives all 16 back (A77, `tests/server.rs`) | The last commit shows, and the client gets `wl_buffer.release` only once Live gave that one back, once |
+| N195 | As N64, for a commit of a synchronized subsurface whose acquire point has come and whose parent commits only after the render node was opened again (A95, `tests/server.rs`) | Its buffer shows, and its release point is signalled when Live gives it back |
+| N196 | As N61, for such a commit whose surface is destroyed before its parent commits (A95, `tests/server.rs`) | Its release point is signalled |
+| N197 | One old opening of the render node is kept over five reopenings; then 64 are kept, one of each (A96, `state/explicit_sync/tests.rs`) | Two are open, then one; never more than 32, and the next comes once they close |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

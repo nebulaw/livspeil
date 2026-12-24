@@ -8,6 +8,7 @@ mod clients;
 mod compositor;
 mod content;
 mod content_kind;
+mod explicit_sync;
 mod frames;
 mod gpu;
 mod handlers;
@@ -33,6 +34,7 @@ mod xwayland_tests;
 
 use budget::{Budget, Charge, NoRoom, Payer};
 use content::*;
+use explicit_sync::{Release, Syncobj, Wait};
 use frames::*;
 use gpu::*;
 use pictures::{Lendings, StoredPicture};
@@ -84,12 +86,8 @@ use smithay::{
             timer::{TimeoutAction, Timer},
         },
         wayland_protocols::{
-            wp::linux_drm_syncobj::v1::server::{
-                wp_linux_drm_syncobj_manager_v1::{self, WpLinuxDrmSyncobjManagerV1},
-                wp_linux_drm_syncobj_surface_v1::{
-                    Error as SyncobjError, WpLinuxDrmSyncobjSurfaceV1,
-                },
-                wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
+            wp::linux_drm_syncobj::v1::server::wp_linux_drm_syncobj_surface_v1::{
+                Error as SyncobjError, WpLinuxDrmSyncobjSurfaceV1,
             },
             xdg::{
                 decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
@@ -123,11 +121,7 @@ use smithay::{
             DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
             get_dmabuf,
         },
-        drm_syncobj::{
-            DrmSyncPoint, DrmSyncobjCachedState, DrmSyncobjGlobalData, DrmSyncobjHandler,
-            DrmSyncobjState, DrmSyncobjSurfaceData, DrmSyncobjTimelineData,
-            supports_syncobj_eventfd,
-        },
+        drm_syncobj::DrmSyncobjCachedState,
         fifo::{FifoBarrierCachedState, FifoManagerState},
         fractional_scale::{
             FractionalScaleHandler, FractionalScaleManagerState, with_fractional_scale,
@@ -243,67 +237,6 @@ fn bounded_dnd_mime(mime: &str) -> String {
     format!("{}…", &mime[..end])
 }
 
-/// Commits of one client waiting on an acquire point. Each costs an
-/// eventfd and a source in the loop, so a client that sets points it
-/// never signals is cut off past this many.
-const MAX_WAITS: usize = 64;
-
-/// Timelines imported since the render node was last opened again that
-/// make it opened again (see [`Syncobj`]), and the least time between
-/// two openings.
-const REOPEN_IMPORTS: u64 = 32;
-const REOPEN_GAP: Duration = Duration::from_secs(1);
-
-/// Explicit sync: the `linux-drm-syncobj-v1` global and Live's render
-/// node, through which Smithay imports timelines and waits on them.
-///
-/// Smithay 0.7 never frees the handle of a timeline it imported (only
-/// closing the device file does), and GPU clients import timelines as
-/// they go (a swapchain made again on each resize). So the render node
-/// is opened again when a client disconnects (once any timeline was
-/// imported),
-/// or after [`REOPEN_IMPORTS`] imports, at most once per [`REOPEN_GAP`]:
-/// Smithay imports the timelines still alive on the new file
-/// (`update_device`), and the old file, with every handle on it, is
-/// closed once no commit made with it waits or has its release point to
-/// come.
-#[derive(Debug)]
-struct Syncobj {
-    state: DrmSyncobjState,
-    /// The render node opened now, and its number (`dev_t`).
-    device: DrmDeviceFd,
-    dev: u64,
-    /// Which opening it is, from 0.
-    generation: u64,
-    /// Earlier openings, by generation, kept while a commit of theirs
-    /// waits or its release point is kept (a timeline whose object the
-    /// client destroyed keeps the device it was imported on).
-    old: Vec<(u64, DrmDeviceFd)>,
-    /// Timelines imported since the last opening, and since the start.
-    imports: u64,
-    any: bool,
-    /// The clients that imported a timeline, logged once each; the dead
-    /// ones go when any client does.
-    users: HashSet<ClientId>,
-    /// It is to be opened again.
-    due: bool,
-    /// When it was last opened.
-    opened: Instant,
-    /// A timer will open it again.
-    timer: bool,
-}
-
-/// A commit's release point (explicit sync), from its commit until it is
-/// signalled. Whatever keeps one is counted in
-/// [`ServerState::prune_devices`], or the opening it needs may be closed
-/// and the point never signalled.
-#[derive(Debug)]
-struct Release {
-    point: DrmSyncPoint,
-    /// The render node opening the commit was made under.
-    generation: u64,
-}
-
 /// A commit of a GPU buffer sent to Live and not given back yet.
 #[derive(Debug)]
 struct Held {
@@ -311,8 +244,8 @@ struct Held {
     commit: u64,
     /// The window it was committed to.
     window: WindowId,
-    /// Its release point (explicit sync).
-    release: Option<Release>,
+    /// Its release point (explicit sync), signalled when this is dropped.
+    _release: Option<Release>,
 }
 
 /// A GPU buffer, by number, while it lives.
@@ -329,19 +262,6 @@ struct GpuState {
     /// Live gave back every commit and the client was told
     /// (`wl_buffer.release`); cleared by its next commit.
     released: bool,
-}
-
-/// A commit waiting on an acquire point.
-#[derive(Debug)]
-struct Wait {
-    client: ClientKey,
-    surface: ObjectId,
-    /// The source that wakes it.
-    token: RegistrationToken,
-    /// Its release point, signalled if the commit is dropped.
-    release: Option<Release>,
-    /// The render node opening it was made under.
-    generation: u64,
 }
 
 /// Serials of input and focus events.
@@ -475,16 +395,10 @@ impl PartState {
     fn take_unsent_gpu(&mut self) -> Option<UnsentGpu> {
         let release = self.gpu_release.take();
         if !std::mem::take(&mut self.gpu_unsent) {
-            signal(release);
             return None;
         }
-        match self.gpu.take() {
-            Some((buffer, _)) => Some(UnsentGpu { buffer, release }),
-            None => {
-                signal(release);
-                None
-            }
-        }
+        let (buffer, _) = self.gpu.take()?;
+        Some(UnsentGpu { buffer, release })
     }
 
     /// Forget the DMA-BUF content (the surface now shows shared memory or
@@ -519,12 +433,6 @@ impl PartState {
         let to_send = self.gpu.as_ref().filter(|_| self.gpu_unsent);
         to_send.is_some_and(|(unsent, _)| unsent.id() == buffer.id())
             || self.waiting.as_ref().is_some_and(|w| w.is_of(buffer))
-    }
-
-    /// The release points it keeps.
-    fn releases(&self) -> impl Iterator<Item = &Release> {
-        let waiting = self.waiting.iter().filter_map(Waiting::release);
-        self.gpu_release.iter().chain(waiting)
     }
 
     /// Drop content that cannot remain visible after unmapping, handing back
@@ -894,8 +802,6 @@ pub(crate) struct ServerState {
     /// are woken, or their surface or client goes.
     waits: HashMap<u64, Wait>,
     next_wait: u64,
-    /// The render node opening of the wait being applied now.
-    applying: Option<u64>,
     /// XWayland's life: whether it runs, its process and window manager
     /// while it does, and when a dead one starts again.
     xwayland: Keeper,
@@ -975,7 +881,6 @@ impl Data {
         // A client may have destroyed its constraint.
         self.state.update_constraint();
         self.state.reopen_if_due();
-        self.state.prune_devices();
     }
 }
 
@@ -1189,18 +1094,6 @@ delegate_xdg_shell!(ServerState);
 delegate_fractional_scale!(ServerState);
 
 delegate_dmabuf!(ServerState);
-
-// Smithay's `delegate_drm_syncobj!`, but the manager's requests pass
-// here first, to count the timelines imported (see `Syncobj`).
-smithay::reexports::wayland_server::delegate_global_dispatch!(ServerState: [
-    WpLinuxDrmSyncobjManagerV1: DrmSyncobjGlobalData
-] => DrmSyncobjState);
-smithay::reexports::wayland_server::delegate_dispatch!(ServerState: [
-    WpLinuxDrmSyncobjSurfaceV1: DrmSyncobjSurfaceData
-] => DrmSyncobjState);
-smithay::reexports::wayland_server::delegate_dispatch!(ServerState: [
-    WpLinuxDrmSyncobjTimelineV1: DrmSyncobjTimelineData
-] => DrmSyncobjState);
 
 delegate_viewporter!(ServerState);
 delegate_content_type!(ServerState);

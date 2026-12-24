@@ -757,6 +757,20 @@ in two windows, is not let go early; `wl_buffer.release` follows once no
 commit holds the buffer: none Live has, and none the Floor has still to
 send or keeps waiting for room.
 
+A release point is one value (`Release`, `server/state/explicit_sync.rs`)
+from its commit until it is dropped, which signals it. It is part of the
+surface's double-buffered state, so it goes with its commit through every
+wait (its acquire point, its parent's commit, a FIFO barrier) and is
+signalled when the commit is replaced or its surface goes. Smithay signals
+only the pending and the applied one of a destroyed surface.
+
+Smithay 0.7 never frees the handle of a timeline it imported, so the render
+node is opened again when a client that imported one leaves or after 32
+imports, at most once a second. A `Release` owns the opening it was made
+under, and an opening closes with the last that owns it; nothing counts who
+still needs one. At most 32 are open at once: past that the next waits until
+one closes.
+
 ### The GPU buffer budget (A77, D114)
 
 Each GPU buffer a client commits is charged to its app, by a

@@ -4493,6 +4493,78 @@ fn n189_the_release_point_of_a_commit_not_sent_yet_survives_a_reopening() {
     assert!(gpu.reached(handle) >= 2, "the release point is signalled");
 }
 
+/// A synchronized subsurface of the window with explicit sync, and a commit
+/// of it: a DMA-BUF whose acquire point (1 of `handle`'s timeline) has come
+/// and whose release point is 2. Nothing is shown before the window commits.
+fn commit_synced_child(
+    fx: &mut Fx,
+    gpu: &Gpu,
+    handle: drm::control::syncobj::Handle,
+    timeline: &Timeline,
+) -> (WlSurface, WlBuffer) {
+    let qh = fx.queue.handle();
+    let child = fx
+        .client
+        .create_synchronized_subsurface(&qh, (0, 0))
+        .expect("subsurface");
+    let manager = fx.client.syncobj.clone().expect("explicit sync");
+    let synced = manager.get_surface(&child, &qh, ());
+    gpu.syncobj_timeline_signal(&[handle], &[1])
+        .expect("signal");
+    let plane = file(480 * 300 * 4);
+    let buffer = fx
+        .client
+        .dmabuf_buffer(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    synced.set_acquire_point(timeline, 0, 1);
+    synced.set_release_point(timeline, 0, 2);
+    fx.client.attach_to(&child, &buffer, 480, 300);
+    for _ in 0..5 {
+        fx.step();
+    }
+    assert_eq!(gpu.reached(handle), 1, "the commit waits for its parent");
+    (child, buffer)
+}
+
+/// N195 (A95): as N64, for a commit whose acquire point has come but which
+/// still waits for its parent's commit when the render node is opened again.
+#[test]
+fn n195_the_release_point_of_a_commit_waiting_for_its_parent_survives_a_reopening() {
+    let Some(gpu) = gpu("n195") else {
+        return;
+    };
+    let (mut fx, handle, timeline) = fx_synced(&gpu);
+    let window = fx.opened();
+    let (_child, buffer) = commit_synced_child(&mut fx, &gpu, handle, &timeline);
+    timeline.destroy();
+    reopen_render_node(&mut fx, &gpu);
+    fx.client.commit_surface_state();
+    let frame = frame_with_buffer(&mut fx, window);
+    assert_eq!(gpu.reached(handle), 1, "Live has it");
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    let buffer = wayland_client::Proxy::id(&buffer);
+    fx.until(|c| c.released.contains(&buffer));
+    assert!(gpu.reached(handle) >= 2, "the release point is signalled");
+}
+
+/// N196 (A95): as N61, for a commit that waits for its parent, not for its
+/// acquire point: nothing shows it once its surface is gone.
+#[test]
+fn n196_a_commit_waiting_for_its_parent_gives_its_release_point_back_with_its_surface() {
+    let Some(gpu) = gpu("n196") else {
+        return;
+    };
+    let (mut fx, handle, timeline) = fx_synced(&gpu);
+    let (child, _buffer) = commit_synced_child(&mut fx, &gpu, handle, &timeline);
+    fx.client.destroy_subsurface(&child);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while gpu.reached(handle) < 2 {
+        assert!(Instant::now() < deadline, "the release point never came");
+        fx.step();
+    }
+    assert!(!fx.broken);
+}
+
 /// N191 (A77): as N64, for a commit that waits for room in the DMA-BUF
 /// budget and shows after the reopening.
 #[test]

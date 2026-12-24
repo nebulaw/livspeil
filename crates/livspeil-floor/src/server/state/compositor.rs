@@ -3,6 +3,7 @@
 
 //! The compositor protocol: commits and surface destruction.
 
+use super::explicit_sync::take_release;
 use super::*;
 
 impl CompositorHandler for ServerState {
@@ -33,7 +34,7 @@ impl CompositorHandler for ServerState {
         // acquire point says when (it is signalled); without, its file
         // polls readable then (implicit sync).
         // A commit waiting on a point never comes once its surface is
-        // gone: its source goes, and its release point is signalled.
+        // gone: its source goes, and its release point with the commit.
         add_destruction_hook::<Self, _>(surface, |state, surface| {
             let object = surface.id();
             state.surfaces.remove(&object);
@@ -80,7 +81,7 @@ impl CompositorHandler for ServerState {
             }
         });
         add_pre_commit_hook::<Self, _>(surface, |state, _dh, surface| {
-            let (dmabuf, acquire, release, unsynced) = with_states(surface, |states| {
+            let (dmabuf, acquires, unsynced) = with_states(surface, |states| {
                 let mut attributes = states.cached_state.get::<SurfaceAttributes>();
                 let buffer = match attributes.pending().buffer.as_ref() {
                     Some(BufferAssignment::NewBuffer(buffer)) => Some(buffer.clone()),
@@ -89,9 +90,8 @@ impl CompositorHandler for ServerState {
                 let dmabuf = buffer.as_ref().and_then(|b| get_dmabuf(b).cloned().ok());
                 let mut points = states.cached_state.get::<DrmSyncobjCachedState>();
                 let pending = points.pending();
-                let acquire = pending.acquire_point.clone();
-                let release = pending.release_point.clone();
-                let no_points = acquire.is_none() && release.is_none();
+                let acquires = pending.acquire_point.is_some();
+                let no_points = !acquires && pending.release_point.is_none();
                 // A surface with explicit sync must have both points with
                 // every buffer (Smithay checks the other cases).
                 let unsynced = if buffer.is_some() && no_points {
@@ -102,7 +102,7 @@ impl CompositorHandler for ServerState {
                 } else {
                     None
                 };
-                (dmabuf, acquire, release, unsynced)
+                (dmabuf, acquires, unsynced)
             });
             if let Some(syncobj) = unsynced {
                 syncobj.post_error(
@@ -111,30 +111,9 @@ impl CompositorHandler for ServerState {
                 );
                 return;
             }
-            let Some(dmabuf) = dmabuf else {
-                return;
-            };
-            if let Some(acquire) = acquire
-                && state.wait_for_point(surface, &acquire, release)
-            {
-                return;
-            }
-            let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ) else {
-                // Already done.
-                return;
-            };
-            let Some(client) = surface.client() else {
-                return;
-            };
-            let inserted = state.handle.insert_source(source, move |(), _, data| {
-                let dh = data.state.dh.clone();
-                data.state
-                    .client_compositor_state(&client)
-                    .blocker_cleared(&mut data.state, &dh);
-                Ok(())
-            });
-            if inserted.is_ok() {
-                add_blocker(surface, blocker);
+            // With explicit sync its points say when (`explicit_sync`).
+            if let Some(dmabuf) = dmabuf.filter(|_| !acquires) {
+                state.wait_for_drawing(surface, &dmabuf);
             }
         });
     }
@@ -163,6 +142,28 @@ impl CompositorHandler for ServerState {
 }
 
 impl ServerState {
+    /// Block the commit pending on `surface` until the client's GPU finished
+    /// drawing `dmabuf` (implicit sync): its file polls readable then.
+    pub(super) fn wait_for_drawing(&self, surface: &WlSurface, dmabuf: &Dmabuf) {
+        let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ) else {
+            // Already done.
+            return;
+        };
+        let Some(client) = surface.client() else {
+            return;
+        };
+        let inserted = self.handle.insert_source(source, move |(), _, data| {
+            let dh = data.state.dh.clone();
+            data.state
+                .client_compositor_state(&client)
+                .blocker_cleared(&mut data.state, &dh);
+            Ok(())
+        });
+        if inserted.is_ok() {
+            add_blocker(surface, blocker);
+        }
+    }
+
     /// Whether nothing of this commit is shown: the client was cut off by a
     /// protocol error in it (Smithay applies it all the same), or it asks
     /// for a buffer transform, which is refused with a protocol error.
@@ -220,7 +221,7 @@ impl ServerState {
             return;
         }
         // A popup or a surface with no role: its picture is not shown.
-        signal_point(with_states(root, release_of));
+        drop(take_release(root));
         if let (Some(BufferAssignment::NewBuffer(buffer)), _) = take_commit(root) {
             buffer.release();
         }
@@ -326,7 +327,7 @@ impl ServerState {
         }
         // Kept with a GPU buffer Live was sent; any other is signalled
         // at once (the buffer is read or let go now).
-        let release = self.take_release(root);
+        let release = take_release(root);
         self.apply(index, root, assignment, damage, release);
         if self.windows[index].mapped && matches!(self.windows[index].shell, Shell::DndIcon(_)) {
             self.tell_dnd_icon(index, (1, 1));
@@ -375,11 +376,9 @@ impl ServerState {
                     window = ?self.windows[index].id,
                     "floor: rejected unsupported root DMA-BUF commit"
                 );
-                signal(release);
                 buffer.release();
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
-                signal(release);
                 let unsent = self.windows[index].content.clear_gpu();
                 self.drop_unsent_gpu(unsent, None);
                 let w = &mut self.windows[index];
@@ -400,7 +399,6 @@ impl ServerState {
                 buffer.release();
             }
             Some(BufferAssignment::Removed) => {
-                signal(release);
                 let window = self.windows[index].id;
                 let is_layer = self.windows[index].layer.is_some();
                 let (told, unsent) = self.windows[index].unmap();
@@ -425,7 +423,6 @@ impl ServerState {
                 }
             }
             None => {
-                signal(release);
                 let offset = geometry_offset(root);
                 let previous = self.windows[index].content.view;
                 let refreshed =
@@ -459,7 +456,6 @@ impl ServerState {
                 return self.wait_for_room(index, PartOf::Root, root, unsent, why);
             }
             Err(NotTaken::Unsupported) => {
-                signal(release);
                 buffer.release();
                 return;
             }

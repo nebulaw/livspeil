@@ -3,6 +3,7 @@
 
 //! Window and child content: showing, resending and views.
 
+use super::explicit_sync::take_release;
 use super::*;
 
 impl ServerState {
@@ -166,7 +167,7 @@ impl ServerState {
         self.pending_surface_frames.insert(self.windows[index].id);
         let part = self.ensure_child_part(index, surface);
         let (assignment, damage) = take_commit(surface);
-        let release = self.take_release(surface);
+        let release = take_release(surface);
         if let Some(assignment) = &assignment {
             self.supersede_waiting(index, PartOf::Child(part), assignment);
         }
@@ -179,7 +180,6 @@ impl ServerState {
             }
             Some(BufferAssignment::NewBuffer(buffer)) if get_dmabuf(&buffer).is_ok() => {
                 tracing::warn!(?part, "floor: rejected unsupported child DMA-BUF commit");
-                signal(release);
                 buffer.release();
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
@@ -196,7 +196,6 @@ impl ServerState {
                 if waiting {
                     let Some(content) = self.windows[index].child_content.get_mut(&part) else {
                         tracing::error!(?part, "floor: child SHM ledger disappeared while lent");
-                        signal(release);
                         buffer.release();
                         return;
                     };
@@ -210,11 +209,9 @@ impl ServerState {
                     self.show_child(index, part, surface, &buffer, damage);
                     buffer.release();
                 }
-                signal(release);
             }
             Some(BufferAssignment::Removed) => {
                 self.set_popup_mapped(surface, false);
-                signal(release);
                 let unsent = self.windows[index]
                     .child_content
                     .get_mut(&part)
@@ -222,7 +219,6 @@ impl ServerState {
                 self.give_back_unsent(unsent.into_iter().flatten());
             }
             None => {
-                signal(release);
                 if let Some(content) = self.windows[index].child_content.get_mut(&part) {
                     let previous = content.view;
                     let refreshed =
@@ -252,7 +248,6 @@ impl ServerState {
                 return self.wait_for_room(index, PartOf::Child(part), surface, unsent, why);
             }
             Err(NotTaken::Unsupported) => {
-                signal(release);
                 buffer.release();
                 return;
             }
@@ -314,12 +309,11 @@ impl ServerState {
         if !walk_surface_tree_bounded(root, |surface| {
             if surface != root {
                 with_states(surface, |states| {
-                    let release = release_of(states);
                     if let (Some(BufferAssignment::NewBuffer(buffer)), _) = commit_of(states) {
                         buffer.release();
                     }
-                    signal_point(release);
                 });
+                drop(take_release(surface));
             }
         }) {
             tracing::warn!(

@@ -106,7 +106,6 @@ impl ServerState {
             syncobj_tried: false,
             waits: HashMap::new(),
             next_wait: 0,
-            applying: None,
             xwayland: Keeper::new(options.xwayland_policy),
             xwayland_shell: XWaylandShellState::new::<ServerState>(dh),
             unpaired: HashMap::new(),
@@ -229,16 +228,7 @@ impl ServerState {
             && let Some(syncobj) = self.syncobj.as_mut()
         {
             let handle = self.dh.backend_handle();
-            syncobj
-                .users
-                .retain(|id| handle.get_client_data(id.clone()).is_ok());
-        }
-        if !gone.is_empty()
-            && let Some(syncobj) = self.syncobj.as_mut()
-            && syncobj.any
-        {
-            // Its timelines' handles go with the file they are on.
-            syncobj.due = true;
+            syncobj.clients_gone(|id| handle.get_client_data(id.clone()).is_ok());
         }
         for key in gone {
             // Commits of its that wait on an acquire point never will:

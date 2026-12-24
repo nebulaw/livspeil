@@ -40,8 +40,9 @@ pub(super) use self::process::xwayland_pid;
 pub(super) use self::reader::App;
 use super::super::picture::Area;
 use super::super::xwayland::XwaylandExit;
+use super::explicit_sync::take_release;
 use super::{
-    ClientKey, Data, FromFloor, Release, ServerState, Shell, Window, WindowId, clamp_size, signal,
+    ClientKey, Data, FromFloor, Release, ServerState, Shell, Window, WindowId, clamp_size,
     take_commit,
 };
 use smithay::backend::input::KeyState;
@@ -150,17 +151,11 @@ pub(super) struct Unpaired {
 }
 
 impl Unpaired {
-    /// The buffer's release point, to come.
-    pub(super) fn release(&self) -> Option<&Release> {
-        self.release.as_ref()
-    }
-
     /// Give the buffer back and signal its release point.
     pub(super) fn drop_now(self) {
         if self.buffer.is_alive() {
             self.buffer.release();
         }
-        signal(self.release);
     }
 }
 
@@ -333,7 +328,7 @@ impl ServerState {
         if !ours || get_role(root) != Some(XWAYLAND_SHELL_ROLE) {
             return false;
         }
-        let release = self.take_release(root);
+        let release = take_release(root);
         match take_commit(root).0 {
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 let older = self
@@ -344,12 +339,11 @@ impl ServerState {
                 }
             }
             Some(BufferAssignment::Removed) => {
-                signal(release);
                 if let Some(older) = self.unpaired.remove(&root.id()) {
                     older.drop_now();
                 }
             }
-            None => signal(release),
+            None => {}
         }
         true
     }

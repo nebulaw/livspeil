@@ -73,11 +73,6 @@ pub(super) struct Waiting {
 }
 
 impl Waiting {
-    /// The commit's release point, to come.
-    pub(super) fn release(&self) -> Option<&Release> {
-        self.unsent.release.as_ref()
-    }
-
     /// The commit, to give back ([`ServerState::give_back_unsent`]).
     pub(super) fn into_unsent(self) -> UnsentGpu {
         self.unsent
@@ -231,9 +226,7 @@ impl ServerState {
         }
         for window in &mut self.windows {
             for content in window.parts_mut() {
-                if let Some(gone) = content.waiting.take_if(|waiting| waiting.is_of(buffer)) {
-                    signal(gone.unsent.release);
-                }
+                content.waiting.take_if(|waiting| waiting.is_of(buffer));
             }
         }
     }
