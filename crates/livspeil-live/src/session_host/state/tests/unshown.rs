@@ -106,6 +106,30 @@ fn an_unshown_answer_after_the_watchdog_still_draws_again() {
     assert!(seat.app.needs_frame(), "it never reached the screen");
 }
 
+/// N230 (A64): an app's buffer given to the screen as it is, whose answer comes
+/// late and says that it was never shown: Live composes a frame.
+#[test]
+fn n230_an_apps_buffer_that_comes_back_unshown_and_late_is_composed() {
+    let mut seat = Seat::new();
+    let frame = seat.host_submits(Some(5));
+    at_rest(&mut seat);
+    seat.now += 2_000;
+    let now = seat.tick();
+    decide_compose(&mut seat.state, now);
+    assert!(!seat.in_flight(), "nothing waits for it");
+    let screen = 1;
+    seat.host_takes(FromSession::Free { screen, frame });
+    assert!(seat.app.needs_frame() && seat.state.output.compose_next);
+    // The ordinary end of a frame that was shown draws nothing.
+    let mut seat = Seat::new();
+    let frame = seat.host_submits(Some(5));
+    at_rest(&mut seat);
+    let now = seat.tick();
+    seat.state.output.apply_screen_event(shown(frame), now);
+    seat.host_takes(FromSession::Free { screen, frame });
+    assert!(!seat.app.needs_frame());
+}
+
 #[test]
 fn an_unshown_frame_is_not_drawn_again_when_a_newer_one_is_on_its_way() {
     let mut seat = Seat::new();

@@ -81,8 +81,7 @@ impl OutputState {
                 false
             }
             ScreenEvent::Released { frame, unshown } => {
-                // Nothing may be awaited any more (the frame was overdue); the
-                // buffer then still says that it was never shown.
+                // The buffer knows it too, for a frame from before a pause.
                 let unshown = self.not_shown(frame, Terminal::Released) || unshown;
                 let lost = unshown && !self.presenter.in_flight();
                 if lost {
@@ -118,9 +117,9 @@ impl OutputState {
         self.presenter.kept(now);
     }
 
-    /// `frame` left the output without being shown (`how`): true when it was the
-    /// frame awaited. A late answer about an earlier frame changes nothing of
-    /// the newer one.
+    /// `frame` left the output without being shown (`how`): true when it had no
+    /// answer before, overdue or not. A late one changes nothing of a newer
+    /// frame.
     fn not_shown(&mut self, frame: Frame, how: Terminal) -> bool {
         let Some(answered) = self.presenter.answered(target(frame), how) else {
             return false;
@@ -128,7 +127,7 @@ impl OutputState {
         self.identities
             .note(self.session_id, frame, &answered.content, "not shown");
         self.discard_presentations(&answered.content, PresentationDiscardReason::OutputEnded);
-        answered.awaited
+        true
     }
 
     /// `frame` was shown: tell the Floor which windows were presented. Nothing

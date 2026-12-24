@@ -1502,14 +1502,10 @@ As built at `d2d7d98`:
    callbacks committed without content (`frames.rs:12`).
    (Slice 2 replaced the answers of steps 4 and 5 with the refresh,
    section 6.3, as built.)
-6. **The Floor flips.** `Shown` acknowledges the exact submission to
-   `Presenter` and completes its frame trace; `Free` lets the replaced client
+6. **The Floor flips.** `Shown` ends the exact frame's flight; `Free` lets the replaced client
    buffer go back to its app (`pictures/mod.rs:694`) without releasing the
    presenter's in-flight state. A current-screen `Refused` is the other
    terminal acknowledgement; stale screen events are ignored.
-   A degrade in the submit path discards the identities of a frame that
-   really goes to the screen with reason Reset, so the Floor sends no
-   `Presented` for it.
 
 ### 6.2 What the review found
 
@@ -1663,7 +1659,7 @@ identified by its output target and has a deadline (`in_flight_timeout`)
 after which the presenter gives it up (counted). A decision is made and submitted
 in one turn, and a scanout the screen does not take is composed in the same
 turn under that same decision. A pause, a resume and a new screen end the
-flight and its books together (`State::restart_output`). An answer from
+flights (`OutputState::restart`). An answer from
 before a pause is read before the pause, and one of an old screen is filtered
 by the screen's serial, so neither ends a newer flight. A frame the host
 sent before it read of a pause and the resume after it has an older seat epoch,
