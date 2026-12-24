@@ -18,7 +18,7 @@ use std::{
 use livspeil_floor::{
     DmabufLayout,
     server::{
-        FromFloor, MAX_SHM_BYTES_PER_CLIENT, Server, ServerOptions, SurfaceContent, SurfaceFrame,
+        FromFloor, MAX_SHM_BYTES_PER_APP, Server, ServerOptions, SurfaceContent, SurfaceFrame,
         SurfacePart, SurfacePartId, ToFloor, WindowId, XwaylandPolicy,
     },
     testclient::{ClientConfig, LayerClientConfig, LayerTestClient, TestClient},
@@ -546,7 +546,7 @@ fn n147_menus_opened_and_closed_for_ever_stay_within_the_budget() {
     let mut fx = window_fx();
     let root = fx.frame(1);
     fx.give_back(root);
-    for _ in 0..=MAX_SHM_BYTES_PER_CLIENT / each + 1 {
+    for _ in 0..=MAX_SHM_BYTES_PER_APP / each + 1 {
         let shown = fx.menu((SIDE, SIDE));
         fx.client.destroy_popup();
         fx.until("the window without its menu", |fx| {

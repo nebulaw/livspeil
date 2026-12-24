@@ -15,10 +15,9 @@ use super::*;
 /// Pixels a side of [`gpu_buffer`].
 const SIDE: i32 = 64;
 
-/// N184 (A77): two X11 apps (two X11 connections) each map a window. Each
-/// window's GPU buffers are charged to its own app: one at its share of the
-/// budget leaves the other room for a window. The pictures are XWayland's,
-/// so X11 apps cannot take Wayland apps' shared memory between them.
+/// N184 (A77, A93): two X11 apps (two X11 connections) each map a window.
+/// Each window's GPU buffers and pictures are charged to its own app: one at
+/// its share of a budget leaves the other room for a window.
 #[test]
 fn n184_each_x11_app_pays_for_its_own_windows() {
     let floor = Floor::start();
@@ -32,7 +31,7 @@ fn n184_each_x11_app_pays_for_its_own_windows() {
         state.windows.iter().filter(|w| w.mapped).count() == 2
     });
 
-    let (payers, shm) = floor.ask(|state| {
+    let (mut payers, shm) = floor.ask(|state| {
         let payers: Vec<Payer> = (0..state.windows.len()).map(|i| state.payer(i)).collect();
         let shm: Vec<Payer> = state.shm.by_payer().into_iter().map(|(p, _)| p).collect();
         (payers, shm)
@@ -46,7 +45,8 @@ fn n184_each_x11_app_pays_for_its_own_windows() {
     );
     assert_eq!(one.client(), other.client(), "one XWayland");
     assert_ne!(one, other, "two apps");
-    assert_eq!(shm, [Payer::Client(one.client())], "one client's pictures");
+    payers.sort_unstable();
+    assert_eq!(shm, payers, "each its own pictures");
 
     let other_fits = floor.ask(move |state| {
         let share = state.gpu_budget.limit_per_payer();
@@ -55,6 +55,42 @@ fn n184_each_x11_app_pays_for_its_own_windows() {
         state.gpu_budget.charge(other, share).is_ok()
     });
     assert!(other_fits, "one app at its share stops another");
+}
+
+/// N201 (A93): an X11 app at its share of the shared memory maps another
+/// window. XWayland, one client for every X11 app, goes on: the window does
+/// not open, the app's other one and the other app's stay, and it opens once
+/// there is room.
+#[test]
+fn n201_an_x11_app_past_its_share_ends_no_other() {
+    let floor = Floor::start();
+    let Some(display) = floor.x11_display() else {
+        return;
+    };
+    let (first, second) = (x11_app(display), x11_app(display));
+    x11_window(&first, first.generate_id().expect("id"));
+    x11_window(&second, second.generate_id().expect("id"));
+    let open = |state: &mut ServerState| state.windows.iter().filter(|w| w.mapped).count();
+    floor.until("both X11 windows open", move |state| open(state) == 2);
+    let share = floor.ask(|state| {
+        let largest = state.shm.by_payer().into_iter().map(|(_, bytes)| bytes);
+        let share = largest.max().expect("two pictures");
+        state.shm.set_limits(8 * share, share);
+        share
+    });
+
+    x11_window(&first, first.generate_id().expect("id"));
+    floor.until("the third window waits", |state| state.waiting.get() == 1);
+    assert_eq!(floor.ask(open), 2);
+    let refused = floor.told.try_iter().find_map(|message| match message {
+        FromFloor::NoRoom { memory, of_app, .. } => Some((memory, of_app)),
+        _ => None,
+    });
+    assert_eq!(refused, Some((AppMemory::Shared, true)));
+
+    x11_window(&second, second.generate_id().expect("id"));
+    floor.ask(move |state| state.shm.set_limits(8 * share, 2 * share));
+    floor.until("every window opens", move |state| open(state) == 4);
 }
 
 /// A GPU buffer of `client`, as its driver would make one, of

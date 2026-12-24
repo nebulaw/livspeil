@@ -141,8 +141,8 @@ pub use xwayland::{XwaylandDown, XwaylandExit, XwaylandPolicy};
 /// untrusted client to exhaust the compositor's address space.
 pub const MAX_SHM_BYTES: usize = 1 << 30;
 
-/// Maximum shared-memory picture storage charged to one client.
-pub const MAX_SHM_BYTES_PER_CLIENT: usize = 512 << 20;
+/// Maximum shared-memory picture storage charged to one app.
+pub const MAX_SHM_BYTES_PER_APP: usize = 512 << 20;
 
 /// Maximum time a server worker may take to publish its startup result.
 ///
@@ -223,6 +223,15 @@ pub enum ContentKind {
     Game,
 }
 
+/// What the memory apps make the Floor and Live hold is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AppMemory {
+    /// GPU buffers, in graphics memory.
+    Graphics,
+    /// The pictures of shared-memory buffers, in system memory.
+    Shared,
+}
+
 /// What the server tells Live.
 #[derive(Debug)]
 pub enum FromFloor {
@@ -250,11 +259,14 @@ pub enum FromFloor {
         /// client's first window; always false for a Wayland client's.
         new_app: bool,
     },
-    /// The DMA-BUF budget has no room for a window's new GPU buffer
-    /// ([`DmabufLimits`]): the window keeps the picture it had, or is not
+    /// There is no room for a window's new buffer, in the budget for GPU
+    /// buffers ([`DmabufLimits`]) or for shared-memory pictures
+    /// ([`MAX_SHM_BYTES`]): the window keeps the picture it had, or is not
     /// open yet if it had none, until there is. Said once while an app goes
     /// on being refused, whatever it commits, with the first window refused.
     NoRoom {
+        /// Which memory is full.
+        memory: AppMemory,
         /// The window (Live may not know it yet).
         window: WindowId,
         /// Its title (may be empty).

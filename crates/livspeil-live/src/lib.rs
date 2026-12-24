@@ -65,6 +65,8 @@ mod motion;
 #[cfg(target_os = "linux")]
 pub mod nested;
 #[cfg(target_os = "linux")]
+mod no_room;
+#[cfg(target_os = "linux")]
 mod pictures;
 pub mod pointer;
 pub mod releases;

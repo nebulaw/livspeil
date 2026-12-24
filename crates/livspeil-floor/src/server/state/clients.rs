@@ -86,7 +86,7 @@ impl ServerState {
             tells_every_place: false,
             dnd_source: None,
             scratch: Vec::new(),
-            shm: Budget::new(MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT),
+            shm: Budget::new(MAX_SHM_BYTES, MAX_SHM_BYTES_PER_APP),
             gpu_budget: {
                 let limits = DmabufLimits::for_memory(None);
                 Budget::new(limits.total, limits.per_app)

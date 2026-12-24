@@ -91,9 +91,10 @@ impl ServerState {
 
     /// Whether the budget has room for GPU `buffer` as `payer`'s: one
     /// already charged needs none.
-    pub(super) fn has_room(&self, buffer: &WlBuffer, payer: Payer) -> bool {
+    pub(super) fn has_room_for_gpu(&self, buffer: &WlBuffer, payer: Payer) -> bool {
         self.gpu_ids.contains_key(&buffer.id())
-            || Self::dmabuf_bytes(buffer).is_some_and(|bytes| self.gpu_budget.fits(payer, bytes))
+            || Self::dmabuf_bytes(buffer)
+                .is_some_and(|bytes| self.gpu_budget.fits(payer, bytes, None).is_ok())
     }
 
     /// Send Live commit `commit` of GPU `buffer` (number `id`), committed
@@ -220,13 +221,13 @@ impl ServerState {
         }
     }
 
-    /// Give back a DMA-BUF commit that never reached Live: signal its
+    /// Give back a commit that never reached Live: signal its
     /// release point and release the buffer, unless Live still holds an
     /// earlier commit of it (that hold's return releases it), `kept` is
     /// the same buffer committed again, or another commit of it is unsent
     /// ([`PartState::has_unsent`]).
-    pub(super) fn drop_unsent_gpu(&mut self, unsent: Option<UnsentGpu>, kept: Option<&WlBuffer>) {
-        let Some(UnsentGpu { buffer, release }) = unsent else {
+    pub(super) fn drop_unsent(&mut self, unsent: Option<Unsent>, kept: Option<&WlBuffer>) {
+        let Some(Unsent { buffer, release }) = unsent else {
             return;
         };
         drop(release);
@@ -248,14 +249,14 @@ impl ServerState {
         }
     }
 
-    /// Give back every DMA-BUF commit of `unsent`: what unmapping gave up.
+    /// Give back every commit of `unsent`: what unmapping gave up.
     /// A buffer committed on more than one surface goes back once.
-    pub(super) fn give_back_unsent(&mut self, unsent: impl IntoIterator<Item = UnsentGpu>) {
+    pub(super) fn give_back_unsent(&mut self, unsent: impl IntoIterator<Item = Unsent>) {
         let mut seen = HashSet::new();
         for unsent in unsent {
             let buffer = unsent.buffer.clone();
             let again = !seen.insert(buffer.id());
-            self.drop_unsent_gpu(Some(unsent), again.then_some(&buffer));
+            self.drop_unsent(Some(unsent), again.then_some(&buffer));
         }
     }
 

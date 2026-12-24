@@ -779,7 +779,13 @@ under, and an opening closes with the last that owns it; nothing counts who
 still needs one. At most 32 are open at once: past that the next waits until
 one closes.
 
-### The GPU buffer budget (A77, D114)
+### The memory budgets (A77, A93, D114)
+
+What clients make the Floor and Live hold is bounded twice, by the same
+rules: GPU buffers, in graphics memory, and the pictures the Floor reads
+from shared-memory buffers, in system memory (1 GiB in all, 512 MiB an app:
+`MAX_SHM_BYTES`, `MAX_SHM_BYTES_PER_APP`; a picture is charged from its
+allocation until it is dropped, Live's turn with it included).
 
 Each GPU buffer a client commits is charged to its app, by a
 conservative estimate of its size (every plane's stride times the
@@ -821,20 +827,21 @@ extension) would not change that, as an app can start more processes, and
 costs a question to the X server. Until the Floor's own X11 connection is
 there, XWayland pays for every X11 window.
 
-Shared-memory pictures are charged to the Wayland client instead, so
-XWayland pays for those of every X11 app and stops at 512 MiB. Charging
-each X11 app would let a few of them take the 1 GiB of all clients, and
-would protect none of them: a picture there is no room for is a protocol
-error on XWayland's connection, which ends every X11 app (board row A93).
-
 **No room** (`server/state/room.rs`): the window keeps the picture it had,
 or is not open yet if it had none. The newest refused buffer of each
 surface, a root's or a child's, waits with that surface's content; it is
 charged to nobody and Live does not know it. It goes back to its client
 (buffer and release point) when the surface commits another buffer or is
 unmapped, and is forgotten when the client destroys it, so a client cannot
-make the Floor keep memory it gave up. When room comes free (a buffer
-destroyed, a client gone, new limits), the server's turn ends by showing
+make the Floor keep memory it gave up. A shared-memory buffer waits the same
+way, unread, and is read whole once its picture fits; the picture the
+surface had counts as room for its next one, and goes only when that one is
+made. A client may destroy such a buffer once it is committed, so it waits on
+(its pool's file is counted among the client's). Before A93 a picture there
+was no room for was a protocol error, which on XWayland's connection ended
+every X11 app. An open window's app is still told when to draw, with a frame
+that keeps what Live shows: its next buffer may be one that fits. When room comes free (a buffer
+destroyed, a picture dropped, a client gone, new limits), the server's turn ends by showing
 what waits and fits: the oldest window first, its root before its
 children, one that does not fit passed over. What was committed in that
 same turn was charged before, so a new buffer takes freed room ahead of
@@ -851,7 +858,7 @@ nothing came free.
 
 **Telling the person:** the Floor sends `FromFloor::NoRoom` with the first
 refusal of an episode, and says so once in the log. An episode is of one
-limit: an app's share, or the total, which is one for every app. It goes
+limit of one memory: an app's share, or the total, which is one for every app. It goes
 on while buffers are refused at that limit or one waits for it, and ends 10
 seconds after the last of either, so it is told once whatever an app
 commits. Two messages are at least 10 seconds apart, whoever is refused
@@ -872,7 +879,8 @@ inherits its episode, and is not told: the Floor does not know when an X11
 app's connection closes without asking the X server. A window of it that
 cannot open is told all the same.
 
-Live shows one notice, "Not enough graphics memory", with the app's name
+Live shows one notice, "Not enough graphics memory" or, for shared memory,
+"Not enough memory", with the app's name
 (its title, else its id: one line of at most 40 characters, without
 bidirectional controls and zero-width characters) and what helps: closing
 one of the app's own windows when its share is full, any window when the

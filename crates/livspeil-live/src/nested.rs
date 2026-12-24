@@ -58,7 +58,8 @@ use livspeil_ui_theme::Theme;
 use crate::client::{Client, ClientEvent, Configure, Outbox};
 use crate::frame::TITLE_BAR;
 use crate::launcher::command_for_log;
-use crate::live::{Live, OverlayLayer, no_room_notice};
+use crate::live::{Live, OverlayLayer};
+use crate::no_room::no_room_notice;
 
 use crate::floor_report::{FloorAnswer, FloorReport};
 pub use crate::pictures::{
@@ -598,13 +599,14 @@ impl Nested {
             FromFloor::Inspection(answer) => self.floor_answer.borrow_mut().answered(answer),
             FromFloor::Forget(id) => self.store.borrow_mut().forget(id),
             FromFloor::NoRoom {
+                memory,
                 title,
                 app_id,
                 of_app,
                 ..
             } => self.live.update(app, |l, cx| {
                 cx.notify();
-                l.notify(no_room_notice(&title, &app_id, of_app));
+                l.notify(no_room_notice(memory, &title, &app_id, of_app));
             }),
             FromFloor::Pointer { window, constraint } => {
                 let grab = match constraint {

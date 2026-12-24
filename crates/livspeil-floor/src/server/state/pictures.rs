@@ -7,7 +7,8 @@
 //! shows ([`StoredPicture`]), or lent to Live ([`Lendings`]). Both carry its
 //! charge, so it is charged from its allocation until it is dropped, or given
 //! back with nothing left to show it: once, and whatever happened to its
-//! window, surface or client while Live had it.
+//! window, surface or client while Live had it. A buffer there is no room to
+//! make a picture of waits, as a GPU buffer does (`super::room`).
 
 use super::*;
 
@@ -19,15 +20,33 @@ pub(super) struct StoredPicture {
 }
 
 impl StoredPicture {
-    /// A black `width` by `height` picture charged to `payer`, or nothing
-    /// when its budget or the memory does not allow it.
-    fn allocate(budget: &Budget, payer: Payer, width: u32, height: u32) -> Option<Self> {
-        let bytes = (width as usize)
-            .checked_mul(height as usize)?
-            .checked_mul(4)?;
-        let charge = budget.charge(payer, bytes).ok()?;
-        let picture = Picture::try_new(width, height).ok()?;
-        Some(Self { picture, charge })
+    /// A black `width` by `height` picture charged to `payer` in the place of
+    /// `old`, which goes only if there is room for the new one. Memory the
+    /// system does not have is no room for anyone.
+    fn replace(
+        budget: &Budget,
+        payer: Payer,
+        (width, height): (u32, u32),
+        old: &mut Option<Self>,
+    ) -> Result<Self, NoRoom> {
+        let bytes = Self::bytes((width, height));
+        budget.fits(payer, bytes, old.as_ref().map(|old| &old.charge))?;
+        let picture = Picture::try_new(width, height).map_err(|_| NoRoom::Total)?;
+        *old = None;
+        let charge = budget.charge(payer, bytes)?;
+        Ok(Self { picture, charge })
+    }
+
+    /// Its size, pixels.
+    fn size(&self) -> (u32, u32) {
+        (self.picture.width, self.picture.height)
+    }
+
+    /// What a picture of this size is charged.
+    fn bytes((width, height): (u32, u32)) -> usize {
+        (width as usize)
+            .saturating_mul(height as usize)
+            .saturating_mul(4)
     }
 }
 
@@ -102,52 +121,166 @@ impl Lendings {
     }
 }
 
+/// Why a shared-memory buffer was not read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NotRead {
+    /// There is no room for its picture; the surface has what it had.
+    NoRoom(NoRoom),
+    /// It cannot be, and never will.
+    Unreadable,
+}
+
 impl ServerState {
-    /// Read what changed of `buffer` (`damage`, buffer pixels), shown as
-    /// `view`, into `kept` or, without it, all of it into a new picture. A
-    /// buffer that cannot be read, or does not fit `client`'s budget, ends
-    /// it; nothing comes of a buffer that is not shared memory.
-    pub(super) fn read_picture(
+    /// Show shared-memory `buffer`, committed on `surface` (`part` of window
+    /// `index`) with `damage`, or keep it until Live gives back the picture it
+    /// has of the surface: the one it replaces is let go then, and what both
+    /// changed is read.
+    pub(super) fn show_shared(
         &mut self,
-        client: ClientKey,
-        kept: Option<StoredPicture>,
+        index: usize,
+        part: PartOf,
+        surface: &WlSurface,
+        buffer: WlBuffer,
+        damage: Area,
+    ) {
+        let Some(content) = self.part_state_mut(index, part) else {
+            tracing::error!(?part, "floor: a surface's ledger disappeared before a read");
+            buffer.release();
+            return;
+        };
+        if content.lent.is_some() {
+            let damage = match content.held.take() {
+                Some((older, before)) => {
+                    older.release();
+                    before.union(damage)
+                }
+                None => damage,
+            };
+            content.held = Some((buffer, damage));
+            let unsent = content.clear_gpu();
+            self.drop_unsent(unsent, None);
+            return;
+        }
+        match part {
+            PartOf::Root => self.show(index, buffer, damage),
+            PartOf::Child(part) => self.show_child(index, part, surface, buffer, damage),
+        }
+    }
+
+    /// The picture of `buffer`, committed on `surface` (`part` of window
+    /// `index`) with `damage` and shown as `view`, to show in place of all the
+    /// surface had; the buffer goes back to its client. Without room for the
+    /// picture, the surface keeps what it had and the buffer waits (A93).
+    pub(super) fn take_picture(
+        &mut self,
+        index: usize,
+        part: PartOf,
+        surface: &WlSurface,
+        view: View,
+        buffer: WlBuffer,
+        damage: Area,
+    ) -> Option<StoredPicture> {
+        match self.read_picture(index, part, view, &buffer, damage) {
+            Ok(stored) => {
+                let unsent = self
+                    .part_state_mut(index, part)
+                    .and_then(PartState::clear_gpu);
+                self.drop_unsent(unsent, None);
+                buffer.release();
+                Some(stored)
+            }
+            Err(NotRead::NoRoom(why)) => {
+                let unsent = Unsent {
+                    buffer,
+                    release: None,
+                };
+                self.wait_for_room(index, part, surface, unsent, why);
+                None
+            }
+            Err(NotRead::Unreadable) => {
+                buffer.release();
+                None
+            }
+        }
+    }
+
+    /// Read what changed of `buffer` (`damage`, buffer pixels), shown as
+    /// `view`, into the picture kept of `part` of window `index` or, without
+    /// one that fits, all of it into a new picture. A buffer that cannot be
+    /// read ends its client; nothing comes of one that is not shared memory.
+    fn read_picture(
+        &mut self,
+        index: usize,
+        part: PartOf,
         view: View,
         buffer: &WlBuffer,
         damage: Area,
-    ) -> Option<StoredPicture> {
-        let (width, height) = (view.crop.width, view.crop.height);
-        let (mut stored, area) = match kept {
+    ) -> Result<StoredPicture, NotRead> {
+        let payer = self.payer(index);
+        let content = self
+            .part_state_mut(index, part)
+            .ok_or(NotRead::Unreadable)?;
+        let size = (view.crop.width, view.crop.height);
+        let mut kept = content.picture.take();
+        let (mut stored, area) = match kept.take_if(|kept| !content.whole && kept.size() == size) {
             Some(stored) => (stored, view.crop.damage(damage)),
-            None => {
-                let payer = Payer::Client(client);
-                let Some(stored) = StoredPicture::allocate(&self.shm, payer, width, height) else {
-                    tracing::warn!(
-                        client = client.0,
-                        width,
-                        height,
-                        "floor: shared-memory picture budget exhausted"
-                    );
-                    buffer.post_error(2u32, "shared-memory picture budget exhausted");
-                    return None;
-                };
-                let all = stored.picture.whole();
-                (stored, all)
-            }
+            None => match StoredPicture::replace(&self.shm, payer, size, &mut kept) {
+                Ok(stored) => {
+                    let all = stored.picture.whole();
+                    (stored, all)
+                }
+                Err(why) => {
+                    if let Some(content) = self.part_state_mut(index, part) {
+                        content.picture = kept;
+                        // What waits is not what the picture is of.
+                        content.whole = true;
+                    }
+                    return Err(NotRead::NoRoom(why));
+                }
+            },
         };
         let picture = &mut stored.picture;
         match shm::read_into(buffer, view.crop, area, picture, &mut self.scratch) {
             Ok(()) => {}
-            Err(ReadError::Foreign) => return None,
+            Err(ReadError::Foreign) => return Err(NotRead::Unreadable),
             Err(ReadError::Io(e)) => {
                 tracing::info!("floor server: unreadable buffer ({e}): client disconnected");
                 buffer.post_error(2u32, format!("the buffer cannot be read: {e}"));
-                return None;
+                return Err(NotRead::Unreadable);
             }
         }
         picture.opaque = view.opaque;
         picture.logical = view.logical;
         picture.changed = picture.changed.union(area);
-        Some(stored)
+        if let Some(content) = self.part_state_mut(index, part) {
+            content.whole = false;
+        }
+        Ok(stored)
+    }
+
+    /// Whether there is room for the picture of shared-memory `buffer` on
+    /// `surface`, in place of the one kept of `part` of window `index`. One
+    /// that shows nothing needs none.
+    pub(super) fn has_room_for_picture(
+        &self,
+        index: usize,
+        part: PartOf,
+        surface: &WlSurface,
+        buffer: &WlBuffer,
+    ) -> bool {
+        let Some(view) = view_of(surface, buffer) else {
+            return true;
+        };
+        let window = &self.windows[index];
+        let content = match part {
+            PartOf::Root => Some(&window.content),
+            PartOf::Child(part) => window.child_content.get(&part),
+        };
+        let kept = content.and_then(|content| content.picture.as_ref());
+        let bytes = StoredPicture::bytes((view.crop.width, view.crop.height));
+        self.shm
+            .fits(self.payer(index), bytes, kept.map(|kept| &kept.charge))
+            .is_ok()
     }
 
     /// Live gave `picture` back in a frame of `window`. The surface it was
@@ -185,15 +318,14 @@ impl ServerState {
         let Some((buffer, damage)) = content.held.take() else {
             return;
         };
-        match of {
-            PartOf::Root => self.show(index, &buffer, damage),
-            PartOf::Child(part) => {
-                if let Some(surface) = self.surfaces.get(&surface).cloned() {
-                    self.show_child(index, part, &surface, &buffer, damage);
-                }
-            }
+        let surface = match of {
+            PartOf::Root => self.windows[index].surface.clone(),
+            PartOf::Child(_) => self.surfaces.get(&surface).cloned(),
+        };
+        match surface {
+            Some(surface) => self.show_shared(index, of, &surface, buffer, damage),
+            None => buffer.release(),
         }
-        buffer.release();
     }
 }
 
@@ -207,7 +339,7 @@ mod tests {
     const WINDOW: WindowId = WindowId(1);
 
     fn stored(budget: &Budget, side: u32) -> StoredPicture {
-        StoredPicture::allocate(budget, CLIENT, side, side).expect("fits")
+        StoredPicture::replace(budget, CLIENT, (side, side), &mut None).expect("fits")
     }
 
     /// N150 (A69): a lending's number is never given again, and a number

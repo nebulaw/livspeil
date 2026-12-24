@@ -7,15 +7,27 @@
 use std::os::fd::AsFd;
 
 use smithay::reexports::rustix::fs::{MemfdFlags, ftruncate, memfd_create};
-use wayland_client::EventQueue;
+use wayland_client::{EventQueue, protocol::wl_buffer::WlBuffer};
 
 use super::super::output_tests::{Floor, until};
 use super::*;
 use crate::server::DmabufLayout;
 use crate::testclient::{ClientConfig, TestClient};
 
-const ONE: Full = Full::Share(Payer::Client(ClientKey(1)));
-const OTHER: Full = Full::Share(Payer::Client(ClientKey(2)));
+/// `payer`'s own share of the graphics memory.
+const fn share(payer: Payer) -> Full {
+    Full {
+        memory: AppMemory::Graphics,
+        share_of: Some(payer),
+    }
+}
+
+const TOTAL: Full = Full {
+    memory: AppMemory::Graphics,
+    share_of: None,
+};
+const ONE: Full = share(Payer::Client(ClientKey(1)));
+const OTHER: Full = share(Payer::Client(ClientKey(2)));
 
 /// N187 (A77): a full total is one episode, whichever apps are refused,
 /// however long it goes on.
@@ -26,7 +38,7 @@ fn n187_a_full_total_is_one_episode_for_all_apps() {
     let told: Vec<u32> = (0..60)
         .filter(|&n| {
             let app = Payer::Client(ClientKey(u64::from(n)));
-            let full = Full::of(app, NoRoom::Total);
+            let full = Full::of(AppMemory::Graphics, app, NoRoom::Total);
             episodes.refused(full, start + QUIET / 2 * n, HashSet::new)
         })
         .collect();
@@ -76,16 +88,16 @@ fn n187_new_apps_do_not_make_messages_closer() {
     let second = Duration::from_secs(1);
     let told: Vec<u32> = (0..60)
         .filter(|&n| {
-            let app = Full::Share(Payer::Client(ClientKey(u64::from(n))));
+            let app = share(Payer::Client(ClientKey(u64::from(n))));
             episodes.refused(app, start + second * n, nobody)
         })
         .collect();
     assert_eq!(told, [0, 10, 20, 30, 40, 50]);
 
     let now = start + second * 55;
-    assert!(!episodes.refused(Full::Total, now, nobody), "too soon");
+    assert!(!episodes.refused(TOTAL, now, nobody), "too soon");
     let now = start + second * 61;
-    assert!(episodes.refused(Full::Total, now, nobody), "it goes on");
+    assert!(episodes.refused(TOTAL, now, nobody), "it goes on");
 }
 
 /// Pixels a side of a test buffer, and its bytes: one app's share, and half
@@ -218,4 +230,178 @@ fn n193_a_share_refused_too_soon_after_a_message_is_told_later() {
     assert_eq!(told(&floor), [("second".to_owned(), true)]);
     tick(&floor, true);
     assert_eq!(told(&floor), [], "once");
+}
+
+/// Bytes of the picture of a window of `size`.
+fn picture_bytes(size: (u32, u32)) -> usize {
+    (size.0 * size.1 * 4) as usize
+}
+
+/// Live as it draws each frame at once, shows it and gives it back. Returns the sizes of
+/// the root pictures it got, and the memory of the refusals it was told.
+fn live(floor: &Floor) -> (Vec<(u32, u32)>, Vec<AppMemory>) {
+    let (mut sizes, mut refused) = (Vec::new(), Vec::new());
+    for message in floor.told.try_iter() {
+        match message {
+            FromFloor::Frame { window, frame } => {
+                sizes.extend(frame.parts.iter().filter_map(|part| match &part.content {
+                    SurfaceContent::Picture(picture) => Some((picture.width, picture.height)),
+                    _ => None,
+                }));
+                let back = ToFloor::SurfaceFrameDone { window, frame };
+                floor.messages.send(back).expect("sent");
+                let windows = vec![window];
+                let refreshed = ToFloor::Refreshed { windows };
+                floor.messages.send(refreshed).expect("sent");
+            }
+            FromFloor::NoRoom { memory, .. } => refused.push(memory),
+            _ => {}
+        }
+    }
+    (sizes, refused)
+}
+
+/// `app` draws its window at `size`, in shared memory, and destroys the
+/// buffer if it is not to `keep` it, as a client may once it is committed.
+fn paint(app: &mut App, size: (u32, u32), keep: bool) -> WlBuffer {
+    let (client, queue) = app;
+    let qh = queue.handle();
+    let file = memfd_create("pool", MemfdFlags::CLOEXEC).expect("a file");
+    ftruncate(&file, picture_bytes(size) as u64).expect("its size");
+    let (w, h) = (size.0.cast_signed(), size.1.cast_signed());
+    let buffer = client.raw_buffer(&qh, &file.into(), w * h * 4, w, h, w * 4);
+    let surface = client.window_surface();
+    surface.frame(&qh, surface.clone());
+    client.attach(&buffer, w, h);
+    if !keep {
+        buffer.destroy();
+    }
+    queue.roundtrip(client).expect("the client is not ended");
+    buffer
+}
+
+/// Whether `buffer` went back to `app`.
+fn has_back(app: &App, buffer: &WlBuffer) -> bool {
+    app.0.released.contains(&wayland_client::Proxy::id(buffer))
+}
+
+/// Turns of the server and of `app`, Live giving every frame back, until
+/// `done`; what [`live`] saw.
+fn go_on_until(
+    floor: &Floor,
+    app: &mut App,
+    done: impl Fn(&App, &[(u32, u32)]) -> bool,
+) -> (Vec<(u32, u32)>, Vec<AppMemory>) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let (mut sizes, mut refused) = (Vec::new(), Vec::new());
+    while !done(app, &sizes) {
+        assert!(Instant::now() < deadline, "never came; sent {sizes:?}");
+        let (more, told) = live(floor);
+        sizes.extend(more);
+        refused.extend(told);
+        app.1
+            .roundtrip(&mut app.0)
+            .expect("the client is not ended");
+        floor.ask(|_| ());
+    }
+    (sizes, refused)
+}
+
+const SMALL: (u32, u32) = (200, 100);
+const LARGE: (u32, u32) = (200, 101);
+
+/// A Floor with room for the picture of one [`SMALL`] window an app, and an
+/// app that has it.
+fn small_window() -> (Floor, App) {
+    let floor = Floor::start();
+    let mut app = open_app_of(&floor);
+    go_on_until(&floor, &mut app, |_, sizes| !sizes.is_empty());
+    paint(&mut app, SMALL, true);
+    go_on_until(&floor, &mut app, |_, sizes| sizes.contains(&SMALL));
+    floor.until("Live gave it back", |state| state.lendings.len() == 0);
+    let one = picture_bytes(SMALL);
+    floor.ask(move |state| state.shm.set_limits(2 * one, one));
+    (floor, app)
+}
+
+/// An app that draws in shared memory.
+fn open_app_of(floor: &Floor) -> App {
+    let (mut client, mut queue) = floor.client();
+    until(&mut client, &mut queue, |c| c.frames_drawn > 0);
+    (client, queue)
+}
+
+fn waiting(floor: &Floor) -> usize {
+    floor.ask(|state| state.waiting.get())
+}
+
+/// N200 (A93): a shared-memory buffer whose picture does not fit ends nobody:
+/// the window keeps the picture it had, Live is told, the app is still told
+/// when to draw, and the buffer shows once there is room, then goes back.
+#[test]
+fn n200_a_picture_without_room_waits_and_shows_once_there_is() {
+    let (floor, mut app) = small_window();
+    let done = app.0.frames_done;
+    let buffer = paint(&mut app, LARGE, true);
+    let (sizes, refused) = go_on_until(&floor, &mut app, |app, _| app.0.frames_done > done);
+    assert_eq!((sizes, refused), (vec![], vec![AppMemory::Shared]));
+    assert!(!has_back(&app, &buffer), "it waits");
+    assert_eq!(waiting(&floor), 1);
+    let kept = floor.ask(|state| {
+        let picture = state.windows[0].content.picture.as_ref();
+        picture.map(|kept| (kept.picture.width, kept.picture.height))
+    });
+    assert_eq!(kept, Some(SMALL));
+
+    let room = picture_bytes(LARGE);
+    floor.ask(move |state| state.shm.set_limits(2 * room, room));
+    go_on_until(&floor, &mut app, |app, sizes| {
+        sizes.contains(&LARGE) && has_back(app, &buffer)
+    });
+    assert_eq!(waiting(&floor), 0);
+}
+
+/// N200: the picture a window has makes room for its next one, and a buffer
+/// that fits takes the place of one that waits, which goes back.
+#[test]
+fn n200_a_window_draws_on_in_its_own_room() {
+    let (floor, mut app) = small_window();
+    let turned = (SMALL.1, SMALL.0);
+    paint(&mut app, turned, true);
+    let (_, refused) = go_on_until(&floor, &mut app, |_, sizes| sizes.contains(&turned));
+    assert_eq!(refused, [], "as large as the one it replaces");
+
+    let late = paint(&mut app, LARGE, true);
+    go_on_until(&floor, &mut app, |_, _| waiting(&floor) == 1);
+    let fits = paint(&mut app, SMALL, true);
+    go_on_until(&floor, &mut app, |app, sizes| {
+        sizes.contains(&SMALL) && has_back(app, &late) && has_back(app, &fits)
+    });
+    assert_eq!(waiting(&floor), 0);
+}
+
+/// N200: a buffer destroyed while it waits still shows: a client need not
+/// keep one it committed.
+#[test]
+fn n200_a_buffer_destroyed_while_it_waits_still_shows() {
+    let (floor, mut app) = small_window();
+    paint(&mut app, LARGE, false);
+    go_on_until(&floor, &mut app, |_, _| waiting(&floor) == 1);
+    let room = picture_bytes(LARGE);
+    floor.ask(move |state| state.shm.set_limits(2 * room, room));
+    go_on_until(&floor, &mut app, |_, sizes| sizes.contains(&LARGE));
+}
+
+/// N200: a child surface's picture waits, and shows, as a window's does.
+#[test]
+fn n200_a_childs_picture_without_room_waits_too() {
+    let (floor, mut app) = small_window();
+    let qh = app.1.handle();
+    let child = app.0.create_subsurface(&qh, (0, 0)).expect("subsurface");
+    app.0.draw_subsurface(&child, &qh, (20, 20), 90);
+    go_on_until(&floor, &mut app, |_, _| waiting(&floor) == 1);
+    let room = picture_bytes(LARGE);
+    floor.ask(move |state| state.shm.set_limits(2 * room, 2 * room));
+    go_on_until(&floor, &mut app, |_, sizes| sizes.contains(&(20, 20)));
+    assert_eq!(waiting(&floor), 0);
 }

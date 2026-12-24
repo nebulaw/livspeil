@@ -394,7 +394,7 @@ impl ServerState {
                 let unsent = state.clear_gpu();
                 state.dirty = false;
                 let presented = state.presented;
-                self.drop_unsent_gpu(unsent, None);
+                self.drop_unsent(unsent, None);
                 return Lent::Unsendable { presented };
             };
             let release = state.gpu_release.take();

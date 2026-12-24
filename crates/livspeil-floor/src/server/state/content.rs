@@ -114,16 +114,15 @@ impl ServerState {
     /// `index`'s picture and lend it to Live (telling Live the window is
     /// open the first time). A buffer that cannot be read disconnects its
     /// client.
-    pub(super) fn show(&mut self, index: usize, buffer: &WlBuffer, damage: Area) {
-        let Some(surface) = self.windows[index].surface.clone() else {
+    pub(super) fn show(&mut self, index: usize, buffer: WlBuffer, damage: Area) {
+        let surface = self.windows[index].surface.clone();
+        let shown = surface.and_then(|surface| Some((view_of(&surface, &buffer)?, surface)));
+        let Some((view, surface)) = shown else {
+            buffer.release();
             return;
         };
-        let Some(view) = view_of(&surface, buffer) else {
-            return;
-        };
-        let client = self.windows[index].client;
-        let kept = self.windows[index].content.take_kept(view);
-        let Some(stored) = self.read_picture(client, kept, view, buffer, damage) else {
+        let taken = self.take_picture(index, PartOf::Root, &surface, view, buffer, damage);
+        let Some(stored) = taken else {
             return;
         };
         let w = &mut self.windows[index];
@@ -184,31 +183,7 @@ impl ServerState {
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 self.set_popup_mapped(surface, true);
-                let unsent = self.windows[index]
-                    .child_content
-                    .get_mut(&part)
-                    .and_then(PartState::clear_gpu);
-                self.drop_unsent_gpu(unsent, None);
-                let waiting = self.windows[index]
-                    .child_content
-                    .get(&part)
-                    .is_some_and(|content| content.lent.is_some());
-                if waiting {
-                    let Some(content) = self.windows[index].child_content.get_mut(&part) else {
-                        tracing::error!(?part, "floor: child SHM ledger disappeared while lent");
-                        buffer.release();
-                        return;
-                    };
-                    if let Some((older, previous_damage)) = content.held.take() {
-                        older.release();
-                        content.held = Some((buffer, previous_damage.union(damage)));
-                    } else {
-                        content.held = Some((buffer, damage));
-                    }
-                } else {
-                    self.show_child(index, part, surface, &buffer, damage);
-                    buffer.release();
-                }
+                self.show_shared(index, PartOf::Child(part), surface, buffer, damage);
             }
             Some(BufferAssignment::Removed) => {
                 self.set_popup_mapped(surface, false);
@@ -244,7 +219,7 @@ impl ServerState {
         let commit = match self.next_commit(&buffer, payer) {
             Ok((_id, commit)) => commit,
             Err(NotTaken::NoRoom(why)) => {
-                let unsent = UnsentGpu { buffer, release };
+                let unsent = Unsent { buffer, release };
                 return self.wait_for_room(index, PartOf::Child(part), surface, unsent, why);
             }
             Err(NotTaken::Unsupported) => {
@@ -261,13 +236,13 @@ impl ServerState {
                 ?part,
                 "floor: child DMA-BUF ledger disappeared during commit"
             );
-            self.drop_unsent_gpu(Some(UnsentGpu { buffer, release }), None);
+            self.drop_unsent(Some(Unsent { buffer, release }), None);
             return;
         };
         let replaced = content.set_gpu(buffer.clone(), commit, release);
         content.offset = offset;
         content.view = view;
-        self.drop_unsent_gpu(replaced, Some(&buffer));
+        self.drop_unsent(replaced, Some(&buffer));
     }
 
     /// Read one child surface's SHM buffer into its persistent part ledger.
@@ -278,19 +253,15 @@ impl ServerState {
         index: usize,
         part: SurfacePartId,
         surface: &WlSurface,
-        buffer: &WlBuffer,
+        buffer: WlBuffer,
         damage: Area,
     ) {
-        let Some(view) = view_of(surface, buffer) else {
+        let Some(view) = view_of(surface, &buffer) else {
+            buffer.release();
             return;
         };
-        let client = self.windows[index].client;
-        let Some(content) = self.windows[index].child_content.get_mut(&part) else {
-            tracing::error!(?part, "floor: child SHM ledger disappeared before read");
-            return;
-        };
-        let kept = content.take_kept(view);
-        let Some(stored) = self.read_picture(client, kept, view, buffer, damage) else {
+        let of = PartOf::Child(part);
+        let Some(stored) = self.take_picture(index, of, surface, view, buffer, damage) else {
             return;
         };
         let Some(content) = self.windows[index].child_content.get_mut(&part) else {

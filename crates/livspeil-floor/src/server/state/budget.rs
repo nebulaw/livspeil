@@ -8,9 +8,9 @@
 //! long as the value that carries the charge, whatever becomes of the window,
 //! surface or client it was made for.
 //!
-//! Who is charged is the [`Payer`]: the Wayland client, or for the GPU
-//! buffers of an X11 window its X11 app (A77), as XWayland is one Wayland
-//! client for every X11 app.
+//! Who is charged is the [`Payer`]: the Wayland client, or for an X11 window
+//! its X11 app (A77, A93), as XWayland is one Wayland client for every X11
+//! app.
 
 use std::{
     cell::{Cell, RefCell},
@@ -100,26 +100,44 @@ impl Budget {
         self.0.freed.take()
     }
 
-    /// What all payers and `payer` would be charged with `bytes` more, if
-    /// they fit.
-    fn with(&self, payer: Payer, bytes: usize) -> Result<(usize, usize), NoRoom> {
+    /// What all payers and `payer` would be charged with `bytes` more, and
+    /// without `old`, if they fit.
+    fn with(
+        &self,
+        payer: Payer,
+        bytes: usize,
+        old: Option<&Charge>,
+    ) -> Result<(usize, usize), NoRoom> {
         let charged = self.0.charged.borrow();
-        let before = charged.by_payer.get(&payer).copied().unwrap_or(0);
+        let mut before = charged.by_payer.get(&payer).copied().unwrap_or(0);
+        let mut all = charged.total;
+        if let Some(old) = old {
+            all = all.saturating_sub(old.bytes);
+            if old.payer == payer {
+                before = before.saturating_sub(old.bytes);
+            }
+        }
         let within =
             |before: usize, limit: usize| before.checked_add(bytes).filter(|&after| after <= limit);
         let of_payer = within(before, self.0.limit_per_payer.get()).ok_or(NoRoom::Payer)?;
-        let total = within(charged.total, self.0.limit.get()).ok_or(NoRoom::Total)?;
+        let total = within(all, self.0.limit.get()).ok_or(NoRoom::Total)?;
         Ok((total, of_payer))
     }
 
-    /// Whether a charge of `bytes` to `payer` would fit now.
-    pub(super) fn fits(&self, payer: Payer, bytes: usize) -> bool {
-        self.with(payer, bytes).is_ok()
+    /// Whether a charge of `bytes` to `payer` would fit now, or once `old` is
+    /// given back.
+    pub(super) fn fits(
+        &self,
+        payer: Payer,
+        bytes: usize,
+        old: Option<&Charge>,
+    ) -> Result<(), NoRoom> {
+        self.with(payer, bytes, old).map(drop)
     }
 
     /// Charge `payer` for `bytes`, or say why they do not fit.
     pub(super) fn charge(&self, payer: Payer, bytes: usize) -> Result<Charge, NoRoom> {
-        let (total, of_payer) = self.with(payer, bytes)?;
+        let (total, of_payer) = self.with(payer, bytes, None)?;
         let mut charged = self.0.charged.borrow_mut();
         charged.total = total;
         if bytes != 0 {
@@ -208,7 +226,14 @@ mod tests {
         assert_eq!(budget.charge(FIRST, 1).err(), Some(NoRoom::Payer));
         let _second = budget.charge(SECOND, 45).expect("fits");
         assert_eq!(budget.charge(THIRD, 6).err(), Some(NoRoom::Total));
-        assert!(budget.fits(THIRD, 5) && !budget.fits(THIRD, 6));
+        assert!(budget.fits(THIRD, 5, None).is_ok());
+        assert_eq!(budget.fits(THIRD, 6, None), Err(NoRoom::Total));
+        assert!(
+            budget.fits(THIRD, 50, Some(&first)).is_ok(),
+            "instead of it"
+        );
+        assert!(budget.fits(FIRST, 50, Some(&first)).is_ok());
+        assert_eq!(budget.fits(FIRST, 51, Some(&first)), Err(NoRoom::Payer));
         assert!(!budget.take_freed(), "nothing came free");
         drop(first);
         assert!(budget.take_freed() && !budget.take_freed());

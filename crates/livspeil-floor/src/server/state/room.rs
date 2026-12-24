@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! GPU buffers the budget has no room for (A77, D114).
+//! Buffers there is no room for (A77, A93, D114): a GPU buffer, or a
+//! shared-memory one whose picture does not fit.
 //!
 //! The newest buffer refused on a surface waits with the surface's content
 //! ([`PartState`]), which goes on showing what it had. It is charged to
 //! nobody and Live does not know it; it goes back to its client when the
 //! surface commits another, shows nothing more or goes, and is forgotten
-//! when the client destroys it. When the budget has room again it is shown
+//! when the client destroys it (a GPU buffer; a shared-memory one may be
+//! destroyed once committed). When its budget has room again it is shown
 //! without a new commit: an app that drew once and waits draws no more by
 //! itself.
 //!
@@ -34,20 +36,32 @@ const BETWEEN_MESSAGES: Duration = Duration::from_secs(10);
 
 /// The limit a buffer was refused at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Full {
-    /// The app's own share.
-    Share(Payer),
-    /// The total: the same for every app.
-    Total,
+pub(super) struct Full {
+    memory: AppMemory,
+    /// Whose own share is full; `None`: the total, the same for every app.
+    share_of: Option<Payer>,
 }
 
 impl Full {
-    /// The limit a buffer of `payer` was refused at, by `why`.
-    fn of(payer: Payer, why: NoRoom) -> Self {
-        match why {
-            NoRoom::Payer => Full::Share(payer),
-            NoRoom::Total => Full::Total,
+    /// The limit of `memory` a buffer of `payer` was refused at, by `why`.
+    fn of(memory: AppMemory, payer: Payer, why: NoRoom) -> Self {
+        Self {
+            memory,
+            share_of: match why {
+                NoRoom::Payer => Some(payer),
+                NoRoom::Total => None,
+            },
         }
+    }
+}
+
+/// The memory showing `buffer` takes: its own on the GPU, or that of the
+/// picture read from it.
+fn memory_of(buffer: &WlBuffer) -> AppMemory {
+    if get_dmabuf(buffer).is_ok() {
+        AppMemory::Graphics
+    } else {
+        AppMemory::Shared
     }
 }
 
@@ -61,11 +75,11 @@ impl WaitingCount {
     }
 }
 
-/// A GPU buffer waiting for room, and the surface it was committed on.
+/// A buffer waiting for room, and the surface it was committed on.
 #[derive(Debug)]
 pub(super) struct Waiting {
     surface: WlSurface,
-    unsent: UnsentGpu,
+    unsent: Unsent,
     full: Full,
     since: Instant,
     /// Its share of [`WaitingCount`].
@@ -74,7 +88,7 @@ pub(super) struct Waiting {
 
 impl Waiting {
     /// The commit, to give back ([`ServerState::give_back_unsent`]).
-    pub(super) fn into_unsent(self) -> UnsentGpu {
+    pub(super) fn into_unsent(self) -> Unsent {
         self.unsent
     }
 
@@ -165,11 +179,11 @@ impl ServerState {
         index: usize,
         part: PartOf,
         surface: &WlSurface,
-        unsent: UnsentGpu,
+        unsent: Unsent,
         why: NoRoom,
     ) {
         let payer = self.payer(index);
-        let full = Full::of(payer, why);
+        let full = Full::of(memory_of(&unsent.buffer), payer, why);
         // Asked before the buffer waits, which would make every episode old.
         let mut episodes = std::mem::take(&mut self.refusals);
         let now = Instant::now();
@@ -179,7 +193,7 @@ impl ServerState {
             self.tell_no_room(index, full);
         } else {
             let window = self.windows[index].id.0;
-            tracing::debug!(?payer, window, ?why, "floor: a GPU buffer waits for room");
+            tracing::debug!(?payer, window, ?why, memory = ?full.memory, "floor: a buffer waits for room");
         }
         let waiting = Waiting {
             surface: surface.clone(),
@@ -189,11 +203,17 @@ impl ServerState {
             _counted: self.waiting.0.clone(),
         };
         let Some(content) = self.part_state_mut(index, part) else {
-            self.drop_unsent_gpu(Some(waiting.into_unsent()), None);
+            self.drop_unsent(Some(waiting.into_unsent()), None);
             return;
         };
         let older = content.waiting.replace(waiting);
         self.give_back_unsent(older.map(Waiting::into_unsent));
+        // An open window's app is still told when to draw, with a frame that
+        // keeps what it shows: its next buffer may be one that fits.
+        let window = &self.windows[index];
+        if window.mapped {
+            self.pending_surface_frames.insert(window.id);
+        }
     }
 
     /// Surface `part` of window `index` committed `assignment`: what waited
@@ -215,7 +235,7 @@ impl ServerState {
             BufferAssignment::NewBuffer(buffer) => Some(buffer),
             BufferAssignment::Removed => None,
         };
-        self.drop_unsent_gpu(Some(older.into_unsent()), kept);
+        self.drop_unsent(Some(older.into_unsent()), kept);
     }
 
     /// The client destroyed `buffer`: it waits for room nowhere, so nothing
@@ -235,7 +255,8 @@ impl ServerState {
     /// last call: the oldest window's first, its root before its children,
     /// each that fits. Returns whether one was shown.
     pub(super) fn show_what_fits(&mut self) -> bool {
-        if !self.gpu_budget.take_freed() || self.waiting.get() == 0 {
+        let freed = self.gpu_budget.take_freed() | self.shm.take_freed();
+        if !freed || self.waiting.get() == 0 {
             return false;
         }
         let mut parts: Vec<(WindowId, PartOf)> = Vec::new();
@@ -263,29 +284,41 @@ impl ServerState {
     /// Show the buffer waiting on surface `part` of window `index` if the
     /// budget has room for it. Returns whether it has.
     fn show_if_it_fits(&mut self, index: usize, part: PartOf) -> bool {
-        let payer = self.payer(index);
         let Some(waiting) = self
             .part_state_mut(index, part)
             .and_then(|content| content.waiting.take())
         else {
             return false;
         };
-        if !self.has_room(&waiting.unsent.buffer, payer) {
+        let buffer = &waiting.unsent.buffer;
+        let fits = match waiting.full.memory {
+            AppMemory::Graphics => self.has_room_for_gpu(buffer, self.payer(index)),
+            AppMemory::Shared => self.has_room_for_picture(index, part, &waiting.surface, buffer),
+        };
+        if !fits {
             if let Some(content) = self.part_state_mut(index, part) {
                 content.waiting = Some(waiting);
             }
             return false;
         }
         self.refusals.stopped_waiting(waiting.full, Instant::now());
-        let surface = waiting.surface.clone();
-        let UnsentGpu { buffer, release } = waiting.into_unsent();
-        match part {
-            PartOf::Root => self.show_root_gpu(index, &surface, buffer, release),
-            PartOf::Child(part) => {
-                self.keep_child_gpu(index, part, &surface, buffer, release);
-                let window = self.windows[index].id;
-                self.pending_surface_frames.insert(window);
+        let (surface, memory) = (waiting.surface.clone(), waiting.full.memory);
+        let Unsent { buffer, release } = waiting.into_unsent();
+        match (memory, part) {
+            // Read whole, as nothing was read of it.
+            (AppMemory::Shared, _) => {
+                self.show_shared(index, part, &surface, buffer, Area::EMPTY);
             }
+            (AppMemory::Graphics, PartOf::Root) => {
+                self.show_root_gpu(index, &surface, buffer, release);
+            }
+            (AppMemory::Graphics, PartOf::Child(part)) => {
+                self.keep_child_gpu(index, part, &surface, buffer, release);
+            }
+        }
+        if let PartOf::Child(_) = part {
+            let window = self.windows[index].id;
+            self.pending_surface_frames.insert(window);
         }
         true
     }
@@ -337,19 +370,24 @@ impl ServerState {
             Shell::X11(x) => (x.title(), x.class()),
             Shell::Layer(_) | Shell::InputMethod(_) | Shell::DndIcon(_) => Default::default(),
         };
+        let budget = match full.memory {
+            AppMemory::Graphics => &self.gpu_budget,
+            AppMemory::Shared => &self.shm,
+        };
         tracing::warn!(
             ?payer,
             window = window.id.0,
             ?full,
-            held = self.gpu_budget.total(),
-            share = self.gpu_budget.limit_per_payer(),
-            "floor: no room for an app's GPU buffer; it waits"
+            held = budget.total(),
+            share = budget.limit_per_payer(),
+            "floor: no room for an app's buffer; it waits"
         );
         self.out.send(FromFloor::NoRoom {
+            memory: full.memory,
             window: window.id,
             title,
             app_id,
-            of_app: matches!(full, Full::Share(_)),
+            of_app: full.share_of.is_some(),
         });
     }
 }

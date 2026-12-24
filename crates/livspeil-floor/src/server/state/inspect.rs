@@ -121,7 +121,7 @@ impl ServerState {
             out.row("pictures lent to Live", self.lendings.len())
                 .row("GPU buffers known", self.gpu.len())
                 .row("GPU buffers sent", self.gpu_sent.len())
-                .row("GPU buffers waiting for room", self.waiting.get())
+                .row("buffers waiting for room", self.waiting.get())
                 .row("explicit-sync waits", self.waits.len())
                 .row(
                     "windows with a frame pending",

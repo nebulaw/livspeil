@@ -180,8 +180,8 @@ use super::layer_geometry::LayerArrangement;
 use super::picture::{Area, Crop, Picture, crop_of};
 use super::shm::{self, ReadError};
 use super::{
-    ClientKey, Constraint, ContentKind, DmabufLimits, DmabufPlane, Edges, FromFloor, GpuBuffer,
-    LayerSurfaceKind, MAX_SHM_BYTES, MAX_SHM_BYTES_PER_CLIENT, Mods, Outbox,
+    AppMemory, ClientKey, Constraint, ContentKind, DmabufLimits, DmabufPlane, Edges, FromFloor,
+    GpuBuffer, LayerSurfaceKind, MAX_SHM_BYTES, MAX_SHM_BYTES_PER_APP, Mods, Outbox,
     PresentationDiscardReason, PresentedWindow, RelativeMove, ServerError, ServerOptions,
     SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart, SurfacePartId, ToFloor, WindowId,
 };
@@ -328,8 +328,8 @@ struct PartState {
     /// Release point belonging to the current GPU commit until it is put in
     /// a complete frame's global hold ledger.
     gpu_release: Option<Release>,
-    /// The newest DMA-BUF commit, while the budget has no room for it; the
-    /// part shows what it had.
+    /// The newest commit, while its budget has no room for it; the part shows
+    /// what it had.
     waiting: Option<Waiting>,
     /// A new commit must be transferred instead of retained by `Keep`.
     dirty: bool,
@@ -342,9 +342,10 @@ struct PartState {
     tree_presented: bool,
 }
 
-/// A DMA-BUF commit the Floor accepted but never handed to Live.
+/// A commit the Floor accepted but never handed to Live, to give back: a
+/// DMA-BUF's, or a shared-memory buffer's not read yet.
 #[derive(Debug)]
-struct UnsentGpu {
+struct Unsent {
     buffer: WlBuffer,
     release: Option<Release>,
 }
@@ -360,7 +361,7 @@ impl PartState {
         buffer: WlBuffer,
         commit: u64,
         release: Option<Release>,
-    ) -> Option<UnsentGpu> {
+    ) -> Option<Unsent> {
         let replaced = self.take_unsent_gpu();
         if let Some((older, _)) = self.held.take() {
             older.release();
@@ -374,16 +375,6 @@ impl PartState {
         replaced
     }
 
-    /// Take the picture the next buffer, shown as `view`, may be read into.
-    /// One of another size, or no longer what the surface showed, is dropped
-    /// before another is made.
-    fn take_kept(&mut self, view: View) -> Option<StoredPicture> {
-        let whole = std::mem::take(&mut self.whole);
-        self.picture.take().filter(|StoredPicture { picture, .. }| {
-            !whole && (picture.width, picture.height) == (view.crop.width, view.crop.height)
-        })
-    }
-
     /// The current DMA-BUF commit was put in Live's hold ledger.
     fn gpu_sent(&mut self) {
         self.gpu_unsent = false;
@@ -394,19 +385,19 @@ impl PartState {
     /// Take the current DMA-BUF commit if Live never received it. A commit
     /// Live holds stays: the ledger gives it back.
     #[must_use]
-    fn take_unsent_gpu(&mut self) -> Option<UnsentGpu> {
+    fn take_unsent_gpu(&mut self) -> Option<Unsent> {
         let release = self.gpu_release.take();
         if !std::mem::take(&mut self.gpu_unsent) {
             return None;
         }
         let (buffer, _) = self.gpu.take()?;
-        Some(UnsentGpu { buffer, release })
+        Some(Unsent { buffer, release })
     }
 
     /// Forget the DMA-BUF content (the surface now shows shared memory or
     /// nothing), handing back the commit if Live never received it.
     #[must_use]
-    fn clear_gpu(&mut self) -> Option<UnsentGpu> {
+    fn clear_gpu(&mut self) -> Option<Unsent> {
         let unsent = self.take_unsent_gpu();
         self.gpu = None;
         unsent
@@ -439,7 +430,7 @@ impl PartState {
 
     /// Drop content that cannot remain visible after unmapping, handing back
     /// the DMA-BUF commits Live never received.
-    fn unmap(&mut self) -> impl Iterator<Item = UnsentGpu> + use<> {
+    fn unmap(&mut self) -> impl Iterator<Item = Unsent> + use<> {
         let waiting = self.waiting.take().map(Waiting::into_unsent);
         let unsent = self.clear_gpu().into_iter().chain(waiting);
         self.offset = (0, 0);
@@ -541,7 +532,7 @@ struct Window {
     wants_fullscreen: Option<bool>,
     /// What it says it shows, as Live was last told.
     content_kind: ContentKind,
-    /// Live was told that it has no room for its GPU buffer, since it last
+    /// Live was told that it has no room for its buffer, since it last
     /// closed ([`ServerState::tell_of_closed_windows`]).
     no_room_told: bool,
 }
@@ -653,8 +644,8 @@ impl Window {
     /// is read whole. Returns whether Live was told it is open, and the
     /// DMA-BUF commits to give back ([`ServerState::give_back_unsent`]).
     #[must_use]
-    fn unmap(&mut self) -> (bool, Vec<UnsentGpu>) {
-        let mut unsent: Vec<UnsentGpu> = self.content.unmap().collect();
+    fn unmap(&mut self) -> (bool, Vec<Unsent>) {
+        let mut unsent: Vec<Unsent> = self.content.unmap().collect();
         for (_, mut part) in self.child_content.drain() {
             unsent.extend(part.unmap());
         }
@@ -776,7 +767,7 @@ pub(crate) struct ServerState {
     /// Imported DMA-BUF objects, estimated conservatively, charged to
     /// [`ServerState::payer`].
     gpu_budget: Budget,
-    /// The apps whose GPU buffers are being refused for want of room.
+    /// The apps whose buffers are being refused for want of room.
     refusals: Episodes,
     /// How many buffers wait for room ([`Waiting`]).
     waiting: WaitingCount,

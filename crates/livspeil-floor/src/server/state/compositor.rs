@@ -376,24 +376,7 @@ impl ServerState {
                 buffer.release();
             }
             Some(BufferAssignment::NewBuffer(buffer)) => {
-                let unsent = self.windows[index].content.clear_gpu();
-                self.drop_unsent_gpu(unsent, None);
-                let w = &mut self.windows[index];
-                if w.content.lent.is_some() {
-                    // Live has the picture: this buffer waits, the one it
-                    // replaces is let go, and what both changed is read.
-                    let damage = match w.content.held.take() {
-                        Some((older, before)) => {
-                            older.release();
-                            before.union(damage)
-                        }
-                        None => damage,
-                    };
-                    w.content.held = Some((buffer, damage));
-                    return;
-                }
-                self.show(index, &buffer, damage);
-                buffer.release();
+                self.show_shared(index, PartOf::Root, root, buffer, damage);
             }
             Some(BufferAssignment::Removed) => {
                 let window = self.windows[index].id;
@@ -449,7 +432,7 @@ impl ServerState {
         let (number, commit) = match self.next_commit(&buffer, payer) {
             Ok(taken) => taken,
             Err(NotTaken::NoRoom(why)) => {
-                let unsent = UnsentGpu { buffer, release };
+                let unsent = Unsent { buffer, release };
                 return self.wait_for_room(index, PartOf::Root, root, unsent, why);
             }
             Err(NotTaken::Unsupported) => {
@@ -462,7 +445,7 @@ impl ServerState {
             .map(|d| d.size())
             .and_then(|size| view_at(root, (size.w, size.h), false));
         let Some(view) = view else {
-            self.drop_unsent_gpu(Some(UnsentGpu { buffer, release }), None);
+            self.drop_unsent(Some(Unsent { buffer, release }), None);
             return;
         };
         if !self.windows[index].mapped {
@@ -474,7 +457,7 @@ impl ServerState {
         let replaced = self.windows[index]
             .content
             .set_gpu(buffer.clone(), commit, release);
-        self.drop_unsent_gpu(replaced, Some(&buffer));
+        self.drop_unsent(replaced, Some(&buffer));
         if self.root_waits_for_tree(index) {
             return;
         }
@@ -492,7 +475,7 @@ impl ServerState {
             self.windows[index].content.gpu_sent();
         } else {
             let unsent = self.windows[index].content.clear_gpu();
-            self.drop_unsent_gpu(unsent, None);
+            self.drop_unsent(unsent, None);
         }
     }
 }
