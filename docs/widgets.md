@@ -264,7 +264,9 @@ Enter presses the default button unless a button has focus (then that
 one), Escape presses the cancel button (or just closes). Any button closes
 and then runs its callback; focus returns to the opener. Dialogs fade in and
 slide 8 px; sheets slide down from above the window with the Large class;
-neither scales; both fade out. Height is measured from the wrapped title and
+neither scales; both fade out. A floating dialog (the spotlight,
+`Picker::float_at_top`) is the exception: it fades and scales in from 94%,
+with the window's corner radii and a dimmed scrim. Height is measured from the wrapped title and
 message plus `content(height, ..)`; `set_content` gives it to a dialog
 whose content needs its handle. `Dialog::focus_content(view, app, name)`
 after `open` moves the keyboard to an element of the content once it is on
@@ -282,7 +284,11 @@ rank before details (`search_items`). Enter or a click closes the picker,
 returns focus and calls `on_pick` with the item. `set_hints` sets what the
 empty field and the empty list say. The query field is named
 `<name>-query`, rows `<name>:<label>`. Releasing its dialog releases the
-whole picker.
+whole picker. `float_at_top(app, top)` floats it near the top of the
+window, as Live's launcher does: no title, the window's corner radii, a
+dimmed scrim, and the panel fades and scales in. The query is drawn at the
+type scale's largest size and the list's height animates as the results
+change, so the panel grows and shrinks with what matches.
 
 ### Toasts
 
