@@ -28,6 +28,19 @@ components.
   white bar that does not sit in the scheme.
   <!-- 2026-12-03: "that context menu has also whitish highlighting on hovering item that does not really sits in this dark mode" -->
 
+## Sizes
+
+- **A widget's own look values are settings, not private constants: shared
+  scales (spacing, radii, colours) are theme tokens, and what belongs to one
+  widget is a component style (`livspeil_ui_theme::components`,
+  `[components.<widget>]` in `theme.toml`) with a default, a range and a
+  description.** The widget reads them at every render and keeps no copy.
+  Expose only what someone would tune; facts of the drawing (a hairline is
+  1 px) stay in the code. Older widgets move over when they are next changed.
+  Why: the system is configurable by default, and the owner tunes a look
+  without a rebuild.
+  <!-- 2026-12-24: "organize them in a clean, configurable, scalable way so the system that we are creating are by default configurable" -->
+
 ## Type
 
 - **Cal Sans is Livspeil's sans: Cal Sans UI for interface and body text,
