@@ -273,6 +273,7 @@ pub fn check(
     let restart = restart.clone();
     let toast = Toast::new(text)
         .title("Update ready")
+        .icon("filled/bx-arrow-up-circle")
         .sticky()
         .action("Restart now", move |app| {
             match now.borrow_mut().select(&now_id) {

@@ -373,16 +373,17 @@ another's frame and every window looks alike.
   shadows and the `edge.focused` and `edge.unfocused` hairlines, one
   colour all round (a lighter top line was tried and dropped). The buttons light a step more and give to
   95% when pressed.
-- A window that asks for attention has a 6 px neutral dot before its
+- A window that asks for attention has a neutral bell (`bx-bell-ring`, 14 px) before its
   title, fading in, gone as soon as it takes the focus. A hidden
-  workspace holding one has its dot drawn as a ring in the top strip.
+  workspace holding one has a bell in the place of its dot in the top strip.
 - **The top strip**: the workspace dots are centred on their own, never
   shrink and keep clear of the host window's buttons (the macOS traffic
   lights); the shown workspace's layout ("Tiled", "Floating") sits in a
   slot of its own beside them, so it never moves them. When the dots do
   not fit, the strip says "3 / 32" instead.
-- **Notices**: Live tells the person, with the toast widget in its neutral
-  style at the bottom right, what they must know: no room for another
+- **Notices**: Live tells the person, with the toast widget and an icon of
+  what it is about (`Topic::icon`; grey, a warning's when an app did not
+  start) at the bottom right, what they must know: no room for another
   tile (`TilesFull`, from the person or from a program's request:
   "Maximum number of windows in tiling mode reached"), 32 workspaces
   (`TooManyWorkspaces`), too many apps or windows of one app

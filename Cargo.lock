@@ -2596,6 +2596,7 @@ dependencies = [
  "criterion",
  "livspeil-testkit",
  "livspeil-ui-core",
+ "livspeil-ui-icons",
  "livspeil-ui-layout",
  "livspeil-ui-text",
  "livspeil-ui-theme",

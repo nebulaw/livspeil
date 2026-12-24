@@ -11,7 +11,7 @@ use std::rc::Rc;
 use livspeil_desk::{Arrangement, Command, Point, Rect, Refused, Surface, SurfaceId};
 use livspeil_ui_core::{
     App, CursorShape, DragEvent, DragPhase, Element, ElementId, EventCx, Layer, Model, Role,
-    Semantics, View, div, text,
+    Semantics, View, div, icon, text,
 };
 use livspeil_ui_layout::{Corners, Transform2D, Vec2};
 use livspeil_ui_theme::{Color, Elevation, MotionClass, Scheme, Theme};
@@ -38,8 +38,11 @@ const TITLE_START: f32 = 12.0;
 const TITLE_SIZE: f32 = 13.0;
 /// Weight of the title, focused or not, so it never reflows.
 const TITLE_WEIGHT: f32 = 600.0;
+/// What says that a window asks for attention, before its title and in the
+/// top strip.
+pub(crate) const ATTENTION_ICON: &str = "filled/bx-bell-ring";
 /// Side of the attention marker before the title, and the space after it.
-const MARK: f32 = 6.0;
+const MARK: f32 = 14.0;
 const MARK_GAP: f32 = 6.0;
 /// Thickness of the resizing edges, inside the frame.
 const EDGE: f32 = 6.0;
@@ -237,8 +240,13 @@ pub(crate) fn window(
                 .name("attention")
                 .layer(layers.marker)
                 .size(MARK, MARK)
-                .rounded(MARK / 2.0)
-                .bg(colors.text_secondary)
+                .child(
+                    icon(ATTENTION_ICON)
+                        .key("bell")
+                        .size(MARK, MARK)
+                        .text_color(colors.text_secondary)
+                        .hit_test(false),
+                )
                 .hit_test(false)
                 .style(|s| {
                     s.flex_shrink = 0.0;

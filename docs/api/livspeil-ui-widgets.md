@@ -1376,15 +1376,6 @@ pub const MAX_TOASTS: usize = 4;
 /// How long a toast stays by default.
 pub const TOAST_DURATION: Duration = Duration::from_secs(4);
 
-/// Gap between stacked toasts.
-pub const TOAST_GAP: f32 = 8.0;
-
-/// Distance of the stack from the window's right and bottom edges.
-pub const TOAST_MARGIN: f32 = 16.0;
-
-/// Width of a toast (less in a narrow window).
-pub const TOAST_WIDTH: f32 = 340.0;
-
 /// A notification to show with [`Toasts::show`].
 #[derive(Clone)]
 pub struct Toast { /* private fields */ }
@@ -1395,6 +1386,8 @@ impl Toast {
     pub fn title(mut self, t: impl Into<SharedString>) -> Self;
     /// The tone.
     pub fn tone(mut self, t: ToastTone) -> Self;
+    /// An icon of the set that says what it is about (`filled/bx-layout`), in the tone's color, instead of the tone's own.
+    pub fn icon(mut self, name: impl Into<SharedString>) -> Self;
     /// How long it stays (the countdown pauses while the pointer is over it or focus is on its buttons).
     pub fn duration(mut self, d: Duration) -> Self;
     /// Stay until dismissed.
@@ -1413,10 +1406,10 @@ impl Toast {
 /// Identifies a shown toast.
 pub type ToastId = u64;
 
-/// What a toast is about; sets the color of its dot and how it is announced (danger toasts are alerts, the others polite status messages).
+/// How a toast is meant; sets its icon and the icon's color, unless it has an icon of its own ([`Toast::icon`]), and how it is announced (danger toasts are alerts, the others polite status messages).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum ToastTone {
-    /// Neutral information (accent dot).
+    /// Neutral information; its icon is grey.
     Info,
     /// Something worked.
     Success,

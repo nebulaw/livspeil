@@ -1,19 +1,19 @@
-quad toast 164,295 340x69 r=12 fill=oklch(0.92 0 0 / 0.5) border=1 oklch(1 0 0 / 0.06) shadow=E3 material=Glass blur=16
-quad dot 176,326 8x8 r=4 fill=oklch(0.56 0.21 25 / 1)
-text title 192,296 272x17 "Save failed" size=13 weight=600 color=oklch(0.16 0 0 / 0.9)
-text message 192,313 272x51 "The scene could not be saved because the disk is full. Free some space and try again." size=13 color=oklch(0.16 0 0 / 0.62)
-text icon:close 482,319 8x21 "×" size=16 color=oklch(0.16 0 0 / 0.9)
-transform [1 0 0 1 0 -77]
+quad toast 164,280 340x84 r=12 fill=oklch(0.92 0 0 / 0.5) border=1 oklch(1 0 0 / 0.06) shadow=E3 material=Glass blur=16
+icon icon 176,287 18x18 filled/bx-alert-octagon color=oklch(0.56 0.21 25 / 1)
+text title 202,288 262x17 "Save failed" size=13 weight=600 color=oklch(0.16 0 0 / 0.9)
+text message 202,305 262x51 "The scene could not be saved because the disk is full. Free some space and try again." size=13 color=oklch(0.16 0 0 / 0.62)
+text icon:close 482,312 8x21 "×" size=16 color=oklch(0.16 0 0 / 0.9)
+transform [1 0 0 1 0 -92]
   quad toast 164,308 340x56 r=12 fill=oklch(0.92 0 0 / 0.5) border=1 oklch(1 0 0 / 0.06) shadow=E3 material=Glass blur=16
-  quad dot 176,332 8x8 r=4 fill=oklch(0.58 0.15 150 / 1)
-  text message 192,328 272x17 "Living room saved" size=13 color=oklch(0.16 0 0 / 0.9)
+  icon icon 176,326 18x18 filled/bx-check-circle color=oklch(0.58 0.15 150 / 1)
+  text message 202,328 262x17 "Living room saved" size=13 color=oklch(0.16 0 0 / 0.9)
   text icon:close 482,326 8x21 "×" size=16 color=oklch(0.16 0 0 / 0.9)
 pop
-transform [1 0 0 1 0 -141]
+transform [1 0 0 1 0 -156]
   quad toast 164,308 340x56 r=12 fill=oklch(0.92 0 0 / 0.5) border=1 oklch(1 0 0 / 0.06) shadow=E3 material=Glass blur=16
-  quad dot 176,332 8x8 r=4 fill=oklch(0.22 0 0 / 1)
-  text title 192,319 205x17 "Moved" size=13 weight=600 color=oklch(0.16 0 0 / 0.9)
-  text message 192,336 205x17 "Moved 3 Charms to Kitchen" size=13 color=oklch(0.16 0 0 / 0.62)
+  icon icon 176,318 18x18 filled/bx-info-circle color=oklch(0.16 0 0 / 0.62)
+  text title 202,319 195x17 "Moved" size=13 weight=600 color=oklch(0.16 0 0 / 0.9)
+  text message 202,336 195x17 "Moved 3 Charms to Kitchen" size=13 color=oklch(0.16 0 0 / 0.62)
   text label 425,328 29x17 "Undo" size=13 color=oklch(0.16 0 0 / 0.9)
   text icon:close 478,326 9x21 "×" size=16 color=oklch(0.16 0 0 / 0.9)
 pop

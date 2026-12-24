@@ -13,6 +13,7 @@ use livspeil_desk::{
 };
 use livspeil_ui_core::{Element, GrabEvent, KeyEvent, div, text};
 use livspeil_ui_theme::Theme;
+use livspeil_ui_widgets::ToastTone;
 
 use crate::client::{Client, ClientEvent, Configure, Outbox};
 use crate::frame::TITLE_BAR;
@@ -133,6 +134,27 @@ pub(crate) enum Topic {
     Launcher,
     /// A settings file (named) could not be applied (D100).
     Settings(&'static str),
+}
+
+impl Topic {
+    /// The icon that says what it is about; `None`: its tone's.
+    pub(crate) fn icon(self) -> Option<&'static str> {
+        match self {
+            Topic::TilesFull => Some("filled/bx-layout"),
+            Topic::Workspaces => Some("filled/bx-layers"),
+            Topic::Clients => Some("filled/bx-windows"),
+            Topic::Rules | Topic::Settings(_) => Some("filled/bx-file-cog"),
+            Topic::Launcher => None,
+        }
+    }
+
+    /// Neutral, but for an app that did not start.
+    pub(crate) fn tone(self) -> ToastTone {
+        match self {
+            Topic::Launcher => ToastTone::Warning,
+            _ => ToastTone::Info,
+        }
+    }
 }
 
 /// A system notice for the person, shown by the view.
@@ -964,5 +986,35 @@ mod overlay_tests {
         let id = next.desktop().focus().expect("the window");
         let rect = next.desktop().surface(id).expect("surface").rect();
         assert_eq!(rect.size(), place.size());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A87: every notice has an icon that is in the set, by its topic or its
+    /// tone; only an app that did not start is a warning.
+    #[test]
+    fn a_topic_says_what_it_is_about_with_an_icon_of_the_set() {
+        let topics = [
+            (Topic::TilesFull, Some("filled/bx-layout")),
+            (Topic::Workspaces, Some("filled/bx-layers")),
+            (Topic::Clients, Some("filled/bx-windows")),
+            (Topic::Rules, Some("filled/bx-file-cog")),
+            (Topic::Settings("theme.toml"), Some("filled/bx-file-cog")),
+            (Topic::Launcher, None),
+        ];
+        for (topic, icon) in topics {
+            assert_eq!(topic.icon(), icon);
+            if let Some(name) = icon {
+                assert!(
+                    livspeil_ui_icons::IconId::from_name(name).is_some(),
+                    "{name}"
+                );
+            }
+            let warns = topic.tone() == ToastTone::Warning;
+            assert_eq!(warns, topic == Topic::Launcher);
+        }
     }
 }

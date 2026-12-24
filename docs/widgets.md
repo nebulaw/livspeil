@@ -307,7 +307,9 @@ change, so the panel grows and shrinks with what matches.
 
 `Toasts::new(&env, app)` once per app, then `Toasts::show(view, app,
 Toast::new("Saved").title(..).tone(..).action("Undo", f).duration(..)
-.sticky())`. Toasts stack at the bottom right (newest lowest, at most
+.icon(..).sticky())`. An icon says what a toast is about: its tone's (info,
+check, triangle, octagon), or one given with `icon(name)`, in the tone's
+color. Sizes are `[components.toast]`. Toasts stack at the bottom right (newest lowest, at most
 four); older ones move up with the Standard spring. They slide in from the
 right while fading (the slide is instant under Reduce Motion) and fade out
 after `TOAST_DURATION` (4 s) counted with the frame clock; the countdown

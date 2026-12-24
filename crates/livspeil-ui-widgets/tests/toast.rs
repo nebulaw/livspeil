@@ -15,7 +15,7 @@ use livspeil_ui_core::{Role, TestHost, View, div};
 use livspeil_ui_layout::Size;
 use livspeil_ui_theme::{MotionConfig, Scheme, Theme};
 use livspeil_ui_widgets::{
-    Env, MAX_TOASTS, TOAST_DURATION, TOAST_MARGIN, Toast, ToastTone, Toasts, toast_element,
+    Env, MAX_TOASTS, TOAST_DURATION, Toast, ToastTone, Toasts, toast_element,
 };
 
 struct Fx {
@@ -76,8 +76,8 @@ fn a_toast_slides_and_fades_in_at_the_bottom_right_and_never_scales() {
     assert_eq!(f.h.app.translation(el).unwrap().x, 0.0);
     assert_eq!(f.h.app.scale_of(el), Some(1.0));
     let b = f.h.app.bounds(el).unwrap();
-    assert_eq!(b.right(), 520.0 - TOAST_MARGIN);
-    assert_eq!(b.bottom(), 380.0 - TOAST_MARGIN);
+    assert_eq!(b.right(), 520.0 - 16.0);
+    assert_eq!(b.bottom(), 380.0 - 16.0);
 }
 
 #[test]

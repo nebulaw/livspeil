@@ -18,6 +18,7 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 - `components::LauncherStyle`
 - `components::PickerSearchStyle`
 - `components::PickerStyle`
+- `components::ToastStyle`
 
 ```rust
 /// A color in OKLab with straight (non-premultiplied) alpha.
@@ -100,6 +101,8 @@ pub struct Components {
     pub picker: PickerStyle,
     /// The launcher's panel.
     pub launcher: LauncherStyle,
+    /// Toasts.
+    pub toast: ToastStyle,
 }
 impl Components {
     /// Every component setting, table by table.

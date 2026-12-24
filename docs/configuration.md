@@ -323,6 +323,12 @@ is `row_radius` plus the space around the rows.
 | `components.launcher.rows` | 1 to 50 | 8 | Rows shown at once; more scroll. |
 | `components.launcher.open_scale` | 0.5 to 1 | 0.94 | The scale it opens from and closes to; 1 only fades. |
 | `components.launcher.dim` | 0 to 1 | unset | How dark the screen behind gets: 0 not at all, 1 black; unset, as `scrim`. |
+| `components.toast.width` | 200 to 1000 | 340 | Width of a toast, less in a narrow window. |
+| `components.toast.radius` | 0 to 100 | 12 | Corner radius of a toast. |
+| `components.toast.padding` | 0 to 100 | 12 | Space between a toast's edge and what it holds. |
+| `components.toast.icon_size` | 8 to 64 | 18 | Size of the icon that says what a toast is about. |
+| `components.toast.gap` | 0 to 100 | 8 | Space between two toasts. |
+| `components.toast.margin` | 0 to 200 | 16 | Space between the toasts and the screen's right and bottom edges. |
 
 Material tiers work as follows: T2 uses the full recipe. T1 halves the blur
 and drops the saturation boost. T0, and `reduce_transparency = true`, use an

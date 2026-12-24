@@ -230,6 +230,22 @@ component_styles! {
         /// How dark the screen behind gets: 0 not at all, 1 black; unset, as `scrim`.
         dim: Option<f32> = None, 0.0 to 1.0;
     }
+
+    /// Toasts: the notifications stacked at the bottom right.
+    ToastStyle, RawToast, "components.toast" {
+        /// Width of a toast, less in a narrow window.
+        width: f32 = 340.0, 200.0 to 1000.0;
+        /// Corner radius of a toast.
+        radius: f32 = 12.0, 0.0 to 100.0;
+        /// Space between a toast's edge and what it holds.
+        padding: f32 = 12.0, 0.0 to 100.0;
+        /// Size of the icon that says what a toast is about.
+        icon_size: f32 = 18.0, 8.0 to 64.0;
+        /// Space between two toasts.
+        gap: f32 = 8.0, 0.0 to 100.0;
+        /// Space between the toasts and the screen's right and bottom edges.
+        margin: f32 = 16.0, 0.0 to 200.0;
+    }
 }
 
 /// The style of every component that has one.
@@ -239,6 +255,8 @@ pub struct Components {
     pub picker: PickerStyle,
     /// The launcher's panel.
     pub launcher: LauncherStyle,
+    /// Toasts.
+    pub toast: ToastStyle,
 }
 
 /// `[components]` in `theme.toml`.
@@ -247,6 +265,7 @@ pub struct Components {
 pub(crate) struct RawComponents {
     picker: Option<RawPicker>,
     launcher: Option<RawLauncher>,
+    toast: Option<RawToast>,
 }
 
 impl RawComponents {
@@ -257,6 +276,9 @@ impl RawComponents {
         if let Some(raw) = self.launcher {
             raw.apply(&mut styles.launcher, err)?;
         }
+        if let Some(raw) = self.toast {
+            raw.apply(&mut styles.toast, err)?;
+        }
         Ok(())
     }
 }
@@ -265,6 +287,11 @@ impl Components {
     /// Every component setting, table by table.
     #[must_use]
     pub fn settings() -> Vec<StyleSetting> {
-        [PickerStyle::settings(), LauncherStyle::settings()].concat()
+        [
+            PickerStyle::settings(),
+            LauncherStyle::settings(),
+            ToastStyle::settings(),
+        ]
+        .concat()
     }
 }

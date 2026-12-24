@@ -1604,7 +1604,7 @@ fn j46_a_window_asking_for_attention_is_marked_until_focused() {
     assert_eq!(f.h.app.opacity_of(marker), Some(1.0));
     let m = f.seen(marker);
     let title = f.seen(f.part("Asker 2", &["title-bar", "title"]));
-    assert_eq!((m.width, m.height), (6.0, 6.0));
+    assert_eq!((m.width, m.height), (14.0, 14.0));
     assert!(m.x + m.width <= title.x, "before the title");
     let other = f.part("Asker", &["title-bar", "attention"]);
     assert!(f.h.app.bounds(other).is_none(), "the focused one has none");

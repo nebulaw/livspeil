@@ -21,6 +21,7 @@ livspeil-ui-theme = { path = "../livspeil-ui-theme" }
 [dev-dependencies]
 criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
 livspeil-testkit = { path = "../livspeil-testkit" }
+livspeil-ui-icons = { path = "../livspeil-ui-icons" }
 proptest = "1"
 
 [[bench]]

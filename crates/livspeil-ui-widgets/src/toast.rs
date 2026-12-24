@@ -8,7 +8,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use livspeil_ui_core::{
-    App, Element, ElementId, Render, SharedString, View, ViewContext, actions as core, div, text,
+    App, Element, ElementId, Render, SharedString, View, ViewContext, actions as core, div, icon,
+    text,
 };
 use livspeil_ui_layout::{Rect, Vec2};
 use livspeil_ui_theme::{Color, MotionClass, MotionSpec, PropertyKind, Theme};
@@ -24,29 +25,23 @@ pub const MAX_ACTIONS: usize = 2;
 
 /// How long a toast stays by default.
 pub const TOAST_DURATION: Duration = Duration::from_secs(4);
-/// Width of a toast (less in a narrow window).
-pub const TOAST_WIDTH: f32 = 340.0;
-/// Distance of the stack from the window's right and bottom edges.
-pub const TOAST_MARGIN: f32 = 16.0;
-/// Gap between stacked toasts.
-pub const TOAST_GAP: f32 = 8.0;
 /// Most toasts shown at once; the oldest leaves when another arrives.
 pub const MAX_TOASTS: usize = 4;
 /// How far a toast slides in from the right (px).
 const SLIDE: f32 = 24.0;
-/// Inner padding of a toast.
-const PAD: f32 = 12.0;
+/// Space between the things in a toast's row: icon, text, action, close.
+const GAP: f32 = 8.0;
 /// Width of the dismiss button.
 const CLOSE: f32 = 24.0;
 /// Key of the stack's root element in the overlay layer.
 const STACK_KEY: &str = "toasts";
 
-/// What a toast is about; sets the color of its dot and how it is
-/// announced (danger toasts are alerts, the others polite status
+/// How a toast is meant; sets its icon and the icon's color, unless it has
+/// an icon of its own ([`Toast::icon`]), and how it is announced (danger toasts are alerts, the others polite status
 /// messages).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum ToastTone {
-    /// Neutral information (accent dot).
+    /// Neutral information; its icon is grey.
     #[default]
     Info,
     /// Something worked.
@@ -61,10 +56,19 @@ impl ToastTone {
     fn color(self, theme: &Theme) -> Color {
         let c = theme.colors();
         match self {
-            ToastTone::Info => theme.accent(),
+            ToastTone::Info => c.text_secondary,
             ToastTone::Success => c.success,
             ToastTone::Warning => c.warning,
             ToastTone::Danger => c.danger,
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            ToastTone::Info => "filled/bx-info-circle",
+            ToastTone::Success => "filled/bx-check-circle",
+            ToastTone::Warning => "filled/bx-alert-triangle",
+            ToastTone::Danger => "filled/bx-alert-octagon",
         }
     }
 }
@@ -80,6 +84,8 @@ pub struct Toast {
     title: Option<SharedString>,
     message: SharedString,
     tone: ToastTone,
+    /// The tone's unless set.
+    icon: Option<SharedString>,
     duration: Option<Duration>,
     /// At most [`MAX_ACTIONS`] buttons, in the order given.
     actions: Vec<(SharedString, ActionFn)>,
@@ -104,6 +110,7 @@ impl Toast {
             title: None,
             message: message.into(),
             tone: ToastTone::Info,
+            icon: None,
             duration: Some(TOAST_DURATION),
             actions: Vec::new(),
         }
@@ -120,6 +127,14 @@ impl Toast {
     #[must_use]
     pub fn tone(mut self, t: ToastTone) -> Self {
         self.tone = t;
+        self
+    }
+
+    /// An icon of the set that says what it is about (`filled/bx-layout`),
+    /// in the tone's color, instead of the tone's own.
+    #[must_use]
+    pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.icon = Some(name.into());
         self
     }
 
@@ -304,6 +319,7 @@ impl Toasts {
     /// Size of a toast in `theme` (text measured and wrapped).
     fn measure(&self, theme: &Theme, width: f32, toast: &Toast) -> (f32, f32) {
         let m = metrics(theme);
+        let look = theme.tokens.components.toast;
         // One action sits beside the text; two go in a row under it, so
         // the text keeps the width.
         let action_w: f32 = if stacked(toast) {
@@ -313,11 +329,11 @@ impl Toasts {
                 .actions
                 .iter()
                 .map(|(l, _)| {
-                    style::measure_text(&self.env, l, m.font, 500.0).0 + 2.0 * m.pad_x + TOAST_GAP
+                    style::measure_text(&self.env, l, m.font, 500.0).0 + 2.0 * m.pad_x + GAP
                 })
                 .sum()
         };
-        let text_w = width - 2.0 * PAD - 8.0 - 8.0 - action_w - CLOSE - 4.0;
+        let text_w = width - 2.0 * look.padding - look.icon_size - GAP - action_w - CLOSE - 4.0;
         let mut h = 0.0;
         if let Some(t) = &toast.title {
             h += style::measure_wrapped(&self.env, t, m.font, 600.0, text_w);
@@ -326,7 +342,7 @@ impl Toasts {
         if stacked(toast) {
             h += ACTIONS_GAP + m.height;
         }
-        (text_w, h.max(m.height) + 2.0 * PAD)
+        (text_w, h.max(m.height) + 2.0 * look.padding)
     }
 }
 
@@ -348,6 +364,30 @@ fn action_name(i: usize, id: ToastId) -> String {
     }
 }
 
+/// The icon of `toast`, centred on a line of text `line` px high:
+/// decorative, the words say it too.
+fn mark(toast: &Toast, size: f32, line: f32, theme: &Theme) -> Element {
+    let name = toast
+        .icon
+        .clone()
+        .unwrap_or_else(|| toast.tone.icon().into());
+    div()
+        .key("mark")
+        .size(size, line)
+        .style(|s| s.flex_shrink = 0.0)
+        .flex_row()
+        .items_center()
+        .hit_test(false)
+        .child(
+            icon(name)
+                .key("icon")
+                .size(size, size)
+                .style(|s| s.flex_shrink = 0.0)
+                .text_color(toast.tone.color(theme))
+                .hit_test(false),
+        )
+}
+
 fn dismiss_action(view: View<Toasts>, id: ToastId) -> impl Fn(&mut livspeil_ui_core::EventCx<'_>) {
     move |cx| Toasts::dismiss(view, cx, id)
 }
@@ -367,8 +407,11 @@ impl Render for Toasts {
             MotionSpec::Instant
         );
         let pointer = cx.pointer_position();
-        let width = TOAST_WIDTH.min(vp.width - 2.0 * TOAST_MARGIN).max(200.0);
-        let x = vp.width - TOAST_MARGIN - width;
+        let look = theme.tokens.components.toast;
+        let width = look.width.min(vp.width - 2.0 * look.margin).max(200.0);
+        let x = vp.width - look.margin - width;
+        // The icon stands beside the first line, however many follow.
+        let line = style::measure_text(&self.env, "X", m.font, 400.0).1;
         let sizes: Vec<(f32, f32)> = self
             .items
             .iter()
@@ -380,8 +423,8 @@ impl Render for Toasts {
         let mut lift = 0.0;
         for k in (0..self.items.len()).rev() {
             let h = sizes[k].1;
-            rects[k] = Rect::new(x, vp.height - TOAST_MARGIN - h - lift, width, h);
-            lift += h + TOAST_GAP;
+            rects[k] = Rect::new(x, vp.height - look.margin - h - lift, width, h);
+            lift += h + look.gap;
         }
         // The look of this render (before the phases advance below).
         let looks: Vec<Phase> = self.items.iter().map(|i| i.phase).collect();
@@ -525,26 +568,28 @@ impl Render for Toasts {
             let mut el = div()
                 .key(format!("toast-{id}"))
                 .name("toast")
-                .absolute(Rect::new(x, vp.height - TOAST_MARGIN - h, width, h))
+                .absolute(Rect::new(x, vp.height - look.margin - h, width, h))
                 .flex_row()
                 .items_center()
-                .gap(8.0)
-                .px(PAD)
-                .rounded(theme.tokens.radii.md + 2.0)
+                .gap(GAP)
+                .px(look.padding)
+                .rounded(look.radius)
                 .material(livspeil_ui_theme::Material::Glass)
                 .opacity(if hidden { 0.0 } else { 1.0 })
                 .translate(Vec2::new(if hidden { SLIDE } else { 0.0 }, -lift))
                 .transition(MotionClass::Standard)
                 .child(
                     div()
-                        .key("dot")
-                        .size(8.0, 8.0)
-                        .style(|s| s.flex_shrink = 0.0)
-                        .rounded(4.0)
-                        .bg(t.tone.color(&theme))
-                        .hit_test(false),
-                )
-                .child(col);
+                        .key("about")
+                        .flex_row()
+                        .gap(GAP)
+                        .style(|s| {
+                            s.flex_shrink = 0.0;
+                            s.align_items = livspeil_ui_layout::style::AlignItems::START;
+                        })
+                        .child(mark(t, look.icon_size, line, &theme))
+                        .child(col),
+                );
             el = el.child(div().grow().hit_test(false));
             if let Some(buttons) = beside {
                 for b in buttons {
@@ -570,7 +615,7 @@ impl Render for Toasts {
                 el.on_action(core::CANCEL, dismiss_action(view, id))
             };
             root = root.child(el);
-            lift += h + TOAST_GAP;
+            lift += h + look.gap;
         }
         root
     }
@@ -582,4 +627,25 @@ impl Render for Toasts {
 pub fn toast_element(env: &Env, app: &App, id: ToastId) -> Option<ElementId> {
     env.overlay_child(app, STACK_KEY)
         .map(|s| s.child(&format!("toast-{id}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tone_has_an_icon_of_the_set() {
+        for tone in [
+            ToastTone::Info,
+            ToastTone::Success,
+            ToastTone::Warning,
+            ToastTone::Danger,
+        ] {
+            let name = tone.icon();
+            assert!(
+                livspeil_ui_icons::IconId::from_name(name).is_some(),
+                "{name}"
+            );
+        }
+    }
 }

@@ -36,8 +36,8 @@ components.
   it does, take one from the Boxicons set that says what it is about.**
   Colour alone never carries the meaning. Controls whose shape is a dot (a
   radio button, a port of the node canvas) are not status and stay.
-  Status (2026-12-24): the toasts' tone dot, and the dot of a window that
-  asks for attention, are from before this rule and go (board A87).
+  The workspace dots of the top strip say where you are, not a status, and
+  stay too (owner, 2026-12-24).
   Why: a dot says that there is something and not what; the owner wants
   real icons or none.
   <!-- 2026-12-24: "drop the rule of having a single dot like thing for notifications or indicating status ... instead of creating that kind of minimal 'pseudo' icons, assess if we really need an icon there and then select from the boxicon set" -->

@@ -18,7 +18,7 @@ use std::rc::Rc;
 use livspeil_desk::{Launch, Layout, Rect, Surface, SurfaceId, WindowState, WorkspaceId};
 use livspeil_ui_core::{
     App, Element, EntityId, Model, Phase, PointerFilter, Render, Semantics, View, ViewContext, div,
-    text,
+    icon, text,
 };
 use livspeil_ui_layout::{Transform2D, Vec2};
 use livspeil_ui_theme::{Color, MotionClass};
@@ -181,7 +181,10 @@ impl DesktopView {
                         }
                         Toasts::dismiss(toasts, cx, id);
                     }
-                    let mut toast = Toast::new(text.clone());
+                    let mut toast = Toast::new(text.clone()).tone(topic.tone());
+                    if let Some(icon) = topic.icon() {
+                        toast = toast.icon(icon);
+                    }
                     if let Some(title) = title {
                         toast = toast.title(title);
                     }
@@ -883,6 +886,8 @@ struct Dot {
 /// Side of a workspace dot, and the space between dots.
 const DOT: f32 = 6.0;
 const DOT_GAP: f32 = 6.0;
+/// Side of the bell in the place of a dot.
+const BELL: f32 = 12.0;
 /// The slot of the layout label beside the dots, and the space before it.
 const LABEL: f32 = 64.0;
 const LABEL_GAP: f32 = 10.0;
@@ -902,7 +907,7 @@ fn strip_height(inset: f32) -> f32 {
 }
 
 /// The workspaces, as dots centred at the top (the shown one bright, a
-/// hidden one with a window asking for attention as a ring), or as
+/// hidden one with a window asking for attention as a bell), or as
 /// "3 / 32" when the dots do not fit between the host window's buttons
 /// and the edge. The layout of the shown one sits in a slot of its own to
 /// the right, so its words never move the dots.
@@ -950,8 +955,14 @@ fn indicator(
                 if i == shown {
                     dot.bg(colors.text_primary)
                 } else if w.attention {
-                    dot.name(format!("dot:{}:attention", i + 1))
-                        .border(1.5, colors.text_primary)
+                    // Over the dot's own slot, so no dot moves.
+                    let over = (DOT - BELL) / 2.0;
+                    dot.name(format!("dot:{}:attention", i + 1)).child(
+                        icon(frame::ATTENTION_ICON)
+                            .key("bell")
+                            .absolute(R::new(over, over, BELL, BELL))
+                            .text_color(colors.text_primary),
+                    )
                 } else {
                     dot.bg(colors.text_tertiary)
                 }
