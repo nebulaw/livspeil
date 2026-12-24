@@ -63,6 +63,22 @@ pub enum IconButtonStyle {
     Toggle,
 }
 
+/// How a close button's cross looks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Cross {
+    /// Its size.
+    pub(crate) size: f32,
+    /// How small the button gets while pressed.
+    pub(crate) press_scale: f32,
+}
+
+impl Cross {
+    /// The button's edge length: 4 px more on every side.
+    fn button(self) -> f32 {
+        self.size + 8.0
+    }
+}
+
 /// A square button showing an icon.
 ///
 /// The icon is a Boxicons name from the embedded set (`filled/bx-copy`; the list
@@ -82,8 +98,8 @@ pub struct IconButton {
     icon: SharedString,
     /// The icon while toggled on, if it differs.
     toggled_icon: Option<SharedString>,
-    /// Drawn as text in place of the icon.
-    character: Option<&'static str>,
+    /// A cross drawn as text in place of the icon.
+    cross: Option<Cross>,
     label: SharedString,
     variant: ButtonVariant,
     style: IconButtonStyle,
@@ -114,7 +130,7 @@ impl IconButton {
         IconButton {
             icon: name.into(),
             toggled_icon: None,
-            character: None,
+            cross: None,
             label: label.into(),
             variant: ButtonVariant::Ghost,
             style: IconButtonStyle::Plain,
@@ -127,11 +143,12 @@ impl IconButton {
     }
 
     /// A close button. The icon set has no cross, so it is the "×"
-    /// character, as on tabs.
+    /// character, as on tabs. The pointer over it changes nothing; it
+    /// shrinks while pressed.
     #[must_use]
-    pub(crate) fn close(label: impl Into<SharedString>) -> Self {
+    pub(crate) fn close(label: impl Into<SharedString>, cross: Cross) -> Self {
         IconButton {
-            character: Some("\u{d7}"),
+            cross: Some(cross),
             ..IconButton::new("close", label)
         }
     }
@@ -235,12 +252,20 @@ impl IconButton {
             }
             _ => self.variant,
         };
-        let (.., mut fg) = palette(theme, variant);
-        let (side, glyph) = match self.size {
-            Some(s) => (s.button(), s.px()),
-            None => (m.height, m.icon),
+        let (rest, .., mut fg) = palette(theme, variant);
+        let (side, glyph) = match (self.cross, self.size) {
+            (Some(cross), _) => (cross.button(), cross.size),
+            (None, Some(s)) => (s.button(), s.px()),
+            (None, None) => (m.height, m.icon),
         };
         let mut el = chrome(theme, variant, self.disabled, self.on_click);
+        if let Some(cross) = self.cross
+            && !self.disabled
+        {
+            el = el
+                .hover(|r| r.bg(rest))
+                .active(|r| r.bg(rest).scale(cross.press_scale));
+        }
         if self.style == IconButtonStyle::Toggle && !self.disabled {
             // The segmented control's pill: lighter in dark, bright on a
             // darker surface in light.
@@ -260,14 +285,14 @@ impl IconButton {
             Some(on) if self.style == IconButtonStyle::Toggle && self.toggled => on,
             _ => self.icon,
         };
-        let content = match self.character {
-            Some(c) => text(c).font_size(glyph + 2.0),
+        let content = match self.cross {
+            Some(_) => text("\u{d7}").font_size(glyph),
             None => icon(shown.clone()).size(glyph, glyph),
         };
         el = el
             .name(format!("icon-button:{}", self.label))
             .size(side, side)
-            .rounded(if self.size.is_some() {
+            .rounded(if self.size.is_some() || self.cross.is_some() {
                 m.radius.min(side / 3.0)
             } else {
                 m.radius

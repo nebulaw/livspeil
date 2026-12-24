@@ -262,6 +262,60 @@ fn toasts_are_live_regions() {
     assert_eq!(region.label(), Some("Notifications"));
 }
 
+/// Every size of a toast is the theme's, also of one that is shown.
+#[test]
+fn a_shown_toast_takes_the_theme_s_settings() {
+    let mut f = fixture(Scheme::Dark);
+    f.show(
+        Toast::new("The disk is full.")
+            .title("Save failed")
+            .sticky(),
+    );
+    f.h.run_until_idle(300);
+    let has_icon = |f: &Fx| scene(&f.h).contains("filled/bx-info-circle");
+    let height = |f: &Fx| {
+        let toast = f.h.app.find("toast").unwrap();
+        f.h.app.visual_bounds(toast).unwrap().height
+    };
+    let before = height(&f);
+    assert!(has_icon(&f));
+    let mut theme = f.h.app.theme().clone();
+    let look = &mut theme.tokens.components.toast;
+    look.icon = false;
+    look.title_size = Some(20.0);
+    look.description_size = Some(15.0);
+    look.title_gap = 6.0;
+    look.pad_y = 20.0;
+    f.h.app.set_theme(theme);
+    f.h.run_until_idle(300);
+    assert!(!has_icon(&f));
+    let shown = scene(&f.h);
+    assert!(shown.contains("\"Save failed\" size=20"), "{shown}");
+    assert!(shown.contains("\"The disk is full.\" size=15"), "{shown}");
+    assert!(height(&f) > before + 16.0, "{before} {}", height(&f));
+}
+
+/// The pointer over the close button changes nothing; a press shrinks it.
+#[test]
+fn the_close_button_only_reacts_to_a_press() {
+    let mut f = fixture(Scheme::Dark);
+    let id = f.show(Toast::new("Saved").sticky());
+    f.h.run_until_idle(300);
+    let close = format!("toast-close:{id}");
+    let at = center(&f.h, &close);
+    let scale = |f: &Fx| f.h.app.scale_of(find(&f.h, &close)).unwrap();
+    let before = scene(&f.h);
+    f.h.pointer_move(at.x, at.y);
+    f.h.run_until_idle(300);
+    assert_eq!(scene(&f.h), before, "no hover look");
+    f.h.pointer_down(at.x, at.y);
+    f.h.run_until_idle(300);
+    assert!((scale(&f) - 0.85).abs() < 0.01, "{}", scale(&f));
+    f.h.pointer_up(at.x, at.y);
+    f.h.run_until_idle(300);
+    assert!(f.active().is_empty(), "and it still dismisses");
+}
+
 /// The close button stands beside the first line, however many follow.
 #[test]
 fn the_close_button_stays_at_the_top_of_a_tall_toast() {

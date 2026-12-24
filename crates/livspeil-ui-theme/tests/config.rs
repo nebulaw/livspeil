@@ -14,7 +14,7 @@ use livspeil_testkit::assert_golden;
 use livspeil_ui_theme::{
     ChangeKind, Clock, Color, Components, ConfigEvent, ConfigFs, ConfigKind, ConfigWatcher,
     Density, Easing, Interrupt, MotionClass, MotionConfig, MotionProfile, MotionSpec, PropertyKind,
-    Scheme, SpringSpec, Style, Theme, Tier,
+    Scheme, SettingKind, SpringSpec, Style, Theme, Tier,
 };
 
 fn golden_dir() -> PathBuf {
@@ -275,14 +275,28 @@ fn theme_sets_component_styles_and_keeps_the_rest() {
 }
 
 #[test]
+#[allow(clippy::cast_possible_truncation)]
 fn every_component_setting_takes_its_range_and_nothing_outside() {
     for s in Components::settings() {
-        let set = |x: f32| Theme::parse(&format!("[{}]\n{} = {x}\n", s.table, s.name));
-        for ok in [Some(s.min), Some(s.max), s.default].into_iter().flatten() {
-            assert!(set(ok).is_ok(), "{}.{} = {ok}", s.table, s.name);
+        let takes = |x: &str| Theme::parse(&format!("[{}]\n{} = {x}\n", s.table, s.name)).is_ok();
+        let (good, bad) = match s.kind {
+            SettingKind::Number { default, min, max } => (
+                [min, max, f64::from(default.unwrap_or(min as f32))]
+                    .iter()
+                    .map(f64::to_string)
+                    .collect(),
+                vec![(min - 1.0).to_string(), (max + 1.0).to_string()],
+            ),
+            SettingKind::Switch { .. } => (
+                vec!["true".to_owned(), "false".to_owned()],
+                vec!["1".to_owned()],
+            ),
+        };
+        for x in good {
+            assert!(takes(&x), "{}.{} = {x}", s.table, s.name);
         }
-        for bad in [s.min - 1.0, s.max + 1.0] {
-            assert!(set(bad).is_err(), "{}.{} = {bad}", s.table, s.name);
+        for x in bad {
+            assert!(!takes(&x), "{}.{} = {x}", s.table, s.name);
         }
     }
 }

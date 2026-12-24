@@ -450,9 +450,10 @@ fn button_key(i: usize) -> String {
 /// behind a floating dialog.
 fn scrim(theme: &Theme, floating: bool) -> Color {
     let color = theme.colors().scrim;
-    match theme.tokens.components.launcher.dim {
-        Some(dim) if floating => color.with_alpha(dim),
-        _ => color,
+    if floating {
+        color.with_alpha(theme.tokens.components.launcher.dim)
+    } else {
+        color
     }
 }
 

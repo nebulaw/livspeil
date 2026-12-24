@@ -13,7 +13,7 @@ use common::{click, find, golden_dir, host_sized, scene};
 use livspeil_testkit::assert_golden;
 use livspeil_ui_core::{TestHost, div};
 use livspeil_ui_layout::Size;
-use livspeil_ui_theme::{Color, Components};
+use livspeil_ui_theme::Components;
 use livspeil_ui_widgets::{Picker, PickerItem, searching};
 
 struct Fx {
@@ -318,7 +318,7 @@ fn a_changed_style_reaches_an_open_picker() {
         c.launcher.pad_x = 20.0;
         c.launcher.rows = 3;
         c.launcher.top = 0.05;
-        c.launcher.dim = Some(0.8);
+        c.launcher.dim = 0.8;
     }
     let shown = |before: bool| {
         let mut f = fixture();
@@ -345,9 +345,9 @@ fn the_search_icon_starts_at_the_panels_padding() {
     let query = |f: &Fx| bounds(f, "pick-query").x - bounds(f, "dialog").x;
     // The panel's padding, the icon and the gap, with nothing between them
     // (and the panel's border, at most).
-    assert!((query(&f) - (15.0 + 28.0 + 12.0)).abs() <= 1.0);
+    assert!((query(&f) - (15.0 + 36.0 + 6.0)).abs() <= 1.0);
     f.style(|c| c.picker.search.pad_x = 10.0);
-    assert!((query(&f) - (15.0 + 10.0 + 28.0 + 12.0)).abs() <= 1.0);
+    assert!((query(&f) - (15.0 + 10.0 + 36.0 + 6.0)).abs() <= 1.0);
 }
 
 #[test]
@@ -360,18 +360,9 @@ fn dim_sets_how_dark_the_screen_behind_gets() {
         let line = scene.lines().find(|l| l.contains("dialog-scrim"));
         line.map(str::to_owned)
     };
-    let fill = |a: f32| {
-        let mut theme = livspeil_ui_theme::Theme::default();
-        theme.tokens.dark.scrim = Color::BLACK.with_alpha(a);
-        theme
-    };
-    // Unset, it is the theme's scrim.
-    let usual = scrim(&f).unwrap();
-    f.style(|c| c.launcher.dim = Some(0.2));
+    // By default the screen behind stays as it is: nothing is drawn.
+    assert_eq!(scrim(&f), None);
+    f.style(|c| c.launcher.dim = 0.2);
     let dimmed = scrim(&f).unwrap();
-    assert_ne!(usual, dimmed);
-    f.h.app.set_theme(fill(0.2));
-    f.h.run_until_idle(300);
-    let same = scrim(&f).unwrap();
-    assert_eq!(dimmed, same, "the role and the setting mean the same");
+    assert!(dimmed.contains("/ 0.2)"), "{dimmed}");
 }

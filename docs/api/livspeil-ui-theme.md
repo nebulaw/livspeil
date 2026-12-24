@@ -109,6 +109,25 @@ impl Components {
     pub fn settings() -> Vec<StyleSetting>;
 }
 
+/// What a [`StyleSetting`] holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SettingKind {
+    /// A number.
+    Number {
+        /// Its value unless changed; `None` when it follows something else.
+        default: Option<f32>,
+        /// The smallest value allowed.
+        min: f64,
+        /// The largest value allowed.
+        max: f64,
+    },
+    /// On or off.
+    Switch {
+        /// Its value unless changed.
+        default: bool,
+    },
+}
+
 /// One component setting, described.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StyleSetting {
@@ -118,12 +137,8 @@ pub struct StyleSetting {
     pub name: &'static str,
     /// What it sets.
     pub about: &'static str,
-    /// Its value unless changed; `None` when it follows something else.
-    pub default: Option<f32>,
-    /// The smallest value allowed.
-    pub min: f32,
-    /// The largest value allowed.
-    pub max: f32,
+    /// What it holds, and unless changed.
+    pub kind: SettingKind,
 }
 
 /// An error in a config file, located at a 1-based line and column.

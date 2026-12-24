@@ -26,79 +26,133 @@ pub struct StyleSetting {
     pub name: &'static str,
     /// What it sets.
     pub about: &'static str,
-    /// Its value unless changed; `None` when it follows something else.
-    pub default: Option<f32>,
-    /// The smallest value allowed.
-    pub min: f32,
-    /// The largest value allowed.
-    pub max: f32,
+    /// What it holds, and unless changed.
+    pub kind: SettingKind,
 }
+
+/// What a [`StyleSetting`] holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SettingKind {
+    /// A number.
+    Number {
+        /// Its value unless changed; `None` when it follows something else.
+        default: Option<f32>,
+        /// The smallest value allowed.
+        min: f64,
+        /// The largest value allowed.
+        max: f64,
+    },
+    /// On or off.
+    Switch {
+        /// Its value unless changed.
+        default: bool,
+    },
+}
+
+/// The smallest and the largest value allowed; `None` for a switch.
+type Range = Option<(f64, f64)>;
 
 /// What a setting can hold.
 trait Value: Copy {
+    /// As the file writes it.
+    type Raw: Copy + std::fmt::Display;
     /// What a value must be, for the mistake that names it.
     const KIND: &'static str = "";
 
-    /// From a number of the file, already in range.
-    fn from_number(x: f64) -> Option<Self>;
+    /// From the file's value; `None` when it cannot be.
+    fn from_raw(raw: Self::Raw, range: Range) -> Option<Self>;
 
-    /// As a number; `None` when unset.
-    fn number(self) -> Option<f32>;
+    /// Described, with this value as its default.
+    fn kind(self, range: Range) -> SettingKind;
+}
+
+fn within(x: f64, range: Range) -> bool {
+    range.is_none_or(|(min, max)| (min..=max).contains(&x))
+}
+
+fn number(default: Option<f32>, range: Range) -> SettingKind {
+    let (min, max) = range.unwrap_or((f64::MIN, f64::MAX));
+    SettingKind::Number { default, min, max }
 }
 
 impl Value for f32 {
+    type Raw = f64;
+
     #[allow(clippy::cast_possible_truncation)]
-    fn from_number(x: f64) -> Option<Self> {
-        Some(x as f32)
+    fn from_raw(raw: f64, range: Range) -> Option<Self> {
+        within(raw, range).then_some(raw as f32)
     }
 
-    fn number(self) -> Option<f32> {
-        Some(self)
+    fn kind(self, range: Range) -> SettingKind {
+        number(Some(self), range)
     }
 }
 
 impl Value for Option<f32> {
-    fn from_number(x: f64) -> Option<Self> {
-        f32::from_number(x).map(Some)
+    type Raw = f64;
+
+    fn from_raw(raw: f64, range: Range) -> Option<Self> {
+        f32::from_raw(raw, range).map(Some)
     }
 
-    fn number(self) -> Option<f32> {
-        self
+    fn kind(self, range: Range) -> SettingKind {
+        number(self, range)
     }
 }
 
 impl Value for usize {
+    type Raw = f64;
     const KIND: &'static str = "a whole number ";
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn from_number(x: f64) -> Option<Self> {
-        (x.fract() == 0.0 && x >= 0.0).then_some(x as usize)
+    fn from_raw(raw: f64, range: Range) -> Option<Self> {
+        (within(raw, range) && raw.fract() == 0.0 && raw >= 0.0).then_some(raw as usize)
     }
 
     #[allow(clippy::cast_precision_loss)]
-    fn number(self) -> Option<f32> {
-        Some(self as f32)
+    fn kind(self, range: Range) -> SettingKind {
+        number(Some(self as f32), range)
     }
 }
 
-/// The value of the setting `name`, between `min` and `max`.
+impl Value for bool {
+    type Raw = bool;
+
+    fn from_raw(raw: bool, _: Range) -> Option<Self> {
+        Some(raw)
+    }
+
+    fn kind(self, _: Range) -> SettingKind {
+        SettingKind::Switch { default: self }
+    }
+}
+
+/// The value of the setting `name`, in `range`.
 fn read<V: Value>(
     name: &str,
-    value: &Spanned<f64>,
-    (min, max): (f64, f64),
+    value: &Spanned<V::Raw>,
+    range: Range,
     err: &ErrFn<'_>,
 ) -> Result<V, ConfigError> {
-    let x = *value.get_ref();
-    Some(x)
-        .filter(|x| (min..=max).contains(x))
-        .and_then(V::from_number)
-        .ok_or_else(|| {
-            let kind = V::KIND;
-            err(
-                value.span(),
-                format!("`{name}` must be {kind}between {min} and {max}, got {x}"),
-            )
-        })
+    let raw = *value.get_ref();
+    V::from_raw(raw, range).ok_or_else(|| {
+        let kind = V::KIND;
+        let (min, max) = range.unwrap_or_default();
+        err(
+            value.span(),
+            format!("`{name}` must be {kind}between {min} and {max}, got {raw}"),
+        )
+    })
+}
+
+/// A setting's range as written in the table, if it has one.
+macro_rules! range {
+    () => {
+        None
+    };
+    ($min:literal, $max:literal) => {
+        Some(($min, $max))
+    };
 }
 
 macro_rules! component_styles {
@@ -107,7 +161,7 @@ macro_rules! component_styles {
         $style:ident, $raw:ident, $table:literal {
             $(
                 #[doc = $about:literal]
-                $field:ident: $ty:ty = $default:expr, $min:literal to $max:literal;
+                $field:ident: $ty:ty = $default:expr $(, $min:literal to $max:literal)?;
             )*
             $(
                 + $part:ident: $part_style:ident, $part_raw:ident = $part_about:literal;
@@ -140,14 +194,14 @@ macro_rules! component_styles {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct $raw {
-            $($field: Option<Spanned<f64>>,)*
+            $($field: Option<Spanned<<$ty as Value>::Raw>>,)*
             $($part: Option<$part_raw>,)*
         }
 
         impl $raw {
             fn apply(self, style: &mut $style, err: &ErrFn<'_>) -> Result<(), ConfigError> {
                 $(if let Some(value) = &self.$field {
-                    style.$field = read(stringify!($field), value, ($min, $max), err)?;
+                    style.$field = read(stringify!($field), value, range!($($min, $max)?), err)?;
                 })*
                 $(if let Some(raw) = self.$part {
                     raw.apply(&mut style.$part, err)?;
@@ -163,9 +217,7 @@ macro_rules! component_styles {
                     table: $table,
                     name: stringify!($field),
                     about: $about.trim_ascii(),
-                    default: style.$field.number(),
-                    min: $min,
-                    max: $max,
+                    kind: style.$field.kind(range!($($min, $max)?)),
                 },)*];
                 [own, $($part_style::settings(),)*].concat()
             }
@@ -202,11 +254,11 @@ component_styles! {
         /// Size of the query's text.
         text_size: f32 = 28.0, 8.0 to 100.0;
         /// Size of the search icon, never more than the row's height.
-        icon_size: f32 = 28.0, 8.0 to 128.0;
+        icon_size: f32 = 36.0, 8.0 to 128.0;
         /// Space before the search icon, inside the panel's `pad_x`.
         pad_x: f32 = 0.0, 0.0 to 200.0;
         /// Space between the search icon and the query.
-        gap: f32 = 12.0, 0.0 to 100.0;
+        gap: f32 = 6.0, 0.0 to 100.0;
         /// Width of the query's caret.
         caret_width: f32 = 2.0, 1.0 to 10.0;
     }
@@ -227,8 +279,8 @@ component_styles! {
         rows: usize = 8, 1.0 to 50.0;
         /// The scale it opens from and closes to; 1 only fades.
         open_scale: f32 = 0.94, 0.5 to 1.0;
-        /// How dark the screen behind gets: 0 not at all, 1 black; unset, as `scrim`.
-        dim: Option<f32> = None, 0.0 to 1.0;
+        /// How dark the screen behind gets: 0 not at all, 1 black.
+        dim: f32 = 0.0, 0.0 to 1.0;
     }
 
     /// Toasts: the notifications stacked at the bottom right.
@@ -237,10 +289,32 @@ component_styles! {
         width: f32 = 340.0, 200.0 to 1000.0;
         /// Corner radius of a toast.
         radius: f32 = 12.0, 0.0 to 100.0;
-        /// Space between a toast's edge and what it holds.
-        padding: f32 = 12.0, 0.0 to 100.0;
-        /// Size of the icon that says what a toast is about.
+        /// Space between a toast's sides and what it holds.
+        pad_x: f32 = 12.0, 0.0 to 100.0;
+        /// Space above and below what a toast holds.
+        pad_y: f32 = 12.0, 0.0 to 100.0;
+        /// Space between the icon, the words, a button beside them and the close button.
+        content_gap: f32 = 8.0, 0.0 to 100.0;
+        /// Whether a toast shows the icon that says what it is about.
+        icon: bool = true;
+        /// Size of that icon.
         icon_size: f32 = 20.0, 8.0 to 64.0;
+        /// Size of the title; unset, the density's text size.
+        title_size: Option<f32> = None, 8.0 to 40.0;
+        /// Weight of the title: 400 regular, 600 semibold.
+        title_weight: f32 = 600.0, 100.0 to 900.0;
+        /// Space between the title and the description.
+        title_gap: f32 = 0.0, 0.0 to 40.0;
+        /// Size of the description; unset, the density's text size.
+        description_size: Option<f32> = None, 8.0 to 40.0;
+        /// Weight of the description.
+        description_weight: f32 = 400.0, 100.0 to 900.0;
+        /// Space above a row of buttons under the words.
+        actions_gap: f32 = 6.0, 0.0 to 40.0;
+        /// Size of the close button's cross.
+        close_size: f32 = 16.0, 8.0 to 40.0;
+        /// How small the close button gets while pressed; 1 does not change it.
+        close_press_scale: f32 = 0.85, 0.5 to 1.0;
         /// Space between two toasts.
         gap: f32 = 8.0, 0.0 to 100.0;
         /// Space between the toasts and the screen's right and bottom edges.

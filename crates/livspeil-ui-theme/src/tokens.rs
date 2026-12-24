@@ -361,7 +361,7 @@ impl Default for Tokens {
                 sm: 6.0,
                 md: 10.0,
                 lg: 14.0,
-                window: 12.0,
+                window: 17.0,
             },
             type_scale: TypeScale {
                 sizes: [11.0, 12.0, 13.0, 15.0, 17.0, 22.0, 28.0],

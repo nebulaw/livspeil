@@ -259,7 +259,7 @@ radius = 26
 | `spacing`                                                      | 7 sizes                  | `[2, 4, 8, 12, 16, 24, 32]`       | The spacing scale.                                         |
 | `type_sizes`                                                   | 7 sizes                  | `[11, 12, 13, 15, 17, 22, 28]`    | The type scale.                                            |
 | `icon_sizes`                                                   | 4 sizes                  | `[14, 16, 20, 24]`                | Icon sizes.                                                |
-| `radii.xs`, `radii.sm`, `radii.md`, `radii.lg`, `radii.window` | size                     | 4, 6, 10, 14, 12                  | Corner radii.                                              |
+| `radii.xs`, `radii.sm`, `radii.md`, `radii.lg`, `radii.window` | size                     | 4, 6, 10, 14, 17                  | Corner radii.                                              |
 | `metrics.<density>.body`, `.body_large`, `.row_height`         | size                     | simple 13, 15, 32; pro 12, 13, 24 | Per density (`simple`, `pro`).                             |
 | `elevation.e1` to `elevation.e4` (`e1`, `e2`, `e3`, `e4`)      | one or two shadows       | built-in                          | Shadows of both schemes.                                   |
 | `elevation_dark`, `elevation_light`                            | as `elevation`           | built-in                          | Shadows of one scheme; they win over `elevation`.          |
@@ -294,40 +294,51 @@ against `surface.1` (a lightness difference of at least 0.30).
 Sizes that belong to one widget, applied as the file is saved, also to one
 that is open. `[components.picker]` is the rows of every picker (the
 launcher's, and Dream's lists in a dialog); `[components.launcher]` is the
-panel of the launcher (mod+Space). `components.launcher.dim` replaces how dark
-`scrim` is, for the launcher only. For corners that run parallel, `radius`
+panel of the launcher (mod+Space); `[components.toast]` is the notifications.
+`components.launcher.dim` is how dark `scrim` gets behind the launcher. For corners that run parallel, `radius`
 is `row_radius` plus the space around the rows.
 
-| Key                                    | Range       | Default | Meaning                                                                         |
-| -------------------------------------- | ----------- | ------- | ------------------------------------------------------------------------------- |
-| `components.picker.row_height`         | 16 to 200   | 44      | Height of a row.                                                                |
-| `components.picker.row_radius`         | 0 to 100    | 13      | Corner radius of a row's highlight.                                             |
-| `components.picker.row_gap`            | 0 to 100    | 4       | Space between two rows.                                                         |
-| `components.picker.row_inset`          | 0 to 100    | 10      | Space between a row's sides and what it holds.                                  |
-| `components.picker.icon_size`          | 8 to 128    | 24      | Side of a row's icon, never more than the row's height.                         |
-| `components.picker.icon_gap`           | 0 to 100    | 12      | Space between a row's icon and its label.                                       |
-| `components.picker.list_gap`           | 0 to 100    | 8       | Space between the separator and the rows in a dialog; the launcher has `pad_y`. |
-| `components.picker.note_gap`           | 0 to 100    | 8       | Space above and below the note under the rows.                                  |
-| `components.picker.search.height`      | 16 to 200   | 56      | Height of the search row, never less than its text needs.                       |
-| `components.picker.search.text_size`   | 8 to 100    | 28      | Size of the query's text.                                                       |
-| `components.picker.search.icon_size`   | 8 to 128    | 28      | Size of the search icon, never more than the row's height.                      |
-| `components.picker.search.pad_x`       | 0 to 200    | 0       | Space before the search icon, inside the panel's `pad_x`.                       |
-| `components.picker.search.gap`         | 0 to 100    | 12      | Space between the search icon and the query.                                    |
-| `components.picker.search.caret_width` | 1 to 10     | 2       | Width of the query's caret.                                                     |
-| `components.launcher.width`            | 160 to 4000 | 680     | Width of the panel, kept inside the screen.                                     |
-| `components.launcher.radius`           | 0 to 100    | 22      | Corner radius of the panel.                                                     |
-| `components.launcher.pad_x`            | 0 to 200    | 15      | Space between the panel's sides and what it holds.                              |
-| `components.launcher.pad_y`            | 0 to 200    | 11      | Space above and below the rows.                                                 |
-| `components.launcher.top`              | 0 to 1      | 0.24    | Where the panel starts, as a part of the screen's height.                       |
-| `components.launcher.rows`             | 1 to 50     | 8       | Rows shown at once; more scroll.                                                |
-| `components.launcher.open_scale`       | 0.5 to 1    | 0.94    | The scale it opens from and closes to; 1 only fades.                            |
-| `components.launcher.dim`              | 0 to 1      | unset   | How dark the screen behind gets: 0 not at all, 1 black; unset, as `scrim`.      |
-| `components.toast.width`               | 200 to 1000 | 340     | Width of a toast, less in a narrow window.                                      |
-| `components.toast.radius`              | 0 to 100    | 12      | Corner radius of a toast.                                                       |
-| `components.toast.padding`             | 0 to 100    | 12      | Space between a toast's edge and what it holds.                                 |
-| `components.toast.icon_size`           | 8 to 64     | 20      | Size of the icon that says what a toast is about.                               |
-| `components.toast.gap`                 | 0 to 100    | 8       | Space between two toasts.                                                       |
-| `components.toast.margin`              | 0 to 200    | 16      | Space between the toasts and the screen's right and bottom edges.               |
+| Key                                    | Range         | Default | Meaning                                                                         |
+| -------------------------------------- | ------------- | ------- | ------------------------------------------------------------------------------- |
+| `components.picker.row_height`         | 16 to 200     | 44      | Height of a row.                                                                |
+| `components.picker.row_radius`         | 0 to 100      | 13      | Corner radius of a row's highlight.                                             |
+| `components.picker.row_gap`            | 0 to 100      | 4       | Space between two rows.                                                         |
+| `components.picker.row_inset`          | 0 to 100      | 10      | Space between a row's sides and what it holds.                                  |
+| `components.picker.icon_size`          | 8 to 128      | 24      | Side of a row's icon, never more than the row's height.                         |
+| `components.picker.icon_gap`           | 0 to 100      | 12      | Space between a row's icon and its label.                                       |
+| `components.picker.list_gap`           | 0 to 100      | 8       | Space between the separator and the rows in a dialog; the launcher has `pad_y`. |
+| `components.picker.note_gap`           | 0 to 100      | 8       | Space above and below the note under the rows.                                  |
+| `components.picker.search.height`      | 16 to 200     | 56      | Height of the search row, never less than its text needs.                       |
+| `components.picker.search.text_size`   | 8 to 100      | 28      | Size of the query's text.                                                       |
+| `components.picker.search.icon_size`   | 8 to 128      | 36      | Size of the search icon, never more than the row's height.                      |
+| `components.picker.search.pad_x`       | 0 to 200      | 0       | Space before the search icon, inside the panel's `pad_x`.                       |
+| `components.picker.search.gap`         | 0 to 100      | 6       | Space between the search icon and the query.                                    |
+| `components.picker.search.caret_width` | 1 to 10       | 2       | Width of the query's caret.                                                     |
+| `components.launcher.width`            | 160 to 4000   | 680     | Width of the panel, kept inside the screen.                                     |
+| `components.launcher.radius`           | 0 to 100      | 22      | Corner radius of the panel.                                                     |
+| `components.launcher.pad_x`            | 0 to 200      | 15      | Space between the panel's sides and what it holds.                              |
+| `components.launcher.pad_y`            | 0 to 200      | 11      | Space above and below the rows.                                                 |
+| `components.launcher.top`              | 0 to 1        | 0.24    | Where the panel starts, as a part of the screen's height.                       |
+| `components.launcher.rows`             | 1 to 50       | 8       | Rows shown at once; more scroll.                                                |
+| `components.launcher.open_scale`       | 0.5 to 1      | 0.94    | The scale it opens from and closes to; 1 only fades.                            |
+| `components.launcher.dim`              | 0 to 1        | 0       | How dark the screen behind gets: 0 not at all, 1 black.                         |
+| `components.toast.width`               | 200 to 1000   | 340     | Width of a toast, less in a narrow window.                                      |
+| `components.toast.radius`              | 0 to 100      | 12      | Corner radius of a toast.                                                       |
+| `components.toast.pad_x`               | 0 to 100      | 12      | Space between a toast's sides and what it holds.                                |
+| `components.toast.pad_y`               | 0 to 100      | 12      | Space above and below what a toast holds.                                       |
+| `components.toast.content_gap`         | 0 to 100      | 8       | Space between the icon, the words, a button beside them and the close button.   |
+| `components.toast.icon`                | true or false | true    | Whether a toast shows the icon that says what it is about.                      |
+| `components.toast.icon_size`           | 8 to 64       | 20      | Size of that icon.                                                              |
+| `components.toast.title_size`          | 8 to 40       | unset   | Size of the title; unset, the density's text size.                              |
+| `components.toast.title_weight`        | 100 to 900    | 600     | Weight of the title: 400 regular, 600 semibold.                                 |
+| `components.toast.title_gap`           | 0 to 40       | 0       | Space between the title and the description.                                    |
+| `components.toast.description_size`    | 8 to 40       | unset   | Size of the description; unset, the density's text size.                        |
+| `components.toast.description_weight`  | 100 to 900    | 400     | Weight of the description.                                                      |
+| `components.toast.actions_gap`         | 0 to 40       | 6       | Space above a row of buttons under the words.                                   |
+| `components.toast.close_size`          | 8 to 40       | 16      | Size of the close button's cross.                                               |
+| `components.toast.close_press_scale`   | 0.5 to 1      | 0.85    | How small the close button gets while pressed; 1 does not change it.            |
+| `components.toast.gap`                 | 0 to 100      | 8       | Space between two toasts.                                                       |
+| `components.toast.margin`              | 0 to 200      | 16      | Space between the toasts and the screen's right and bottom edges.               |
 
 Material tiers work as follows: T2 uses the full recipe. T1 halves the blur
 and drops the saturation boost. T0, and `reduce_transparency = true`, use an

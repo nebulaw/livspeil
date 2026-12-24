@@ -12,11 +12,11 @@ use livspeil_ui_core::{
     text,
 };
 use livspeil_ui_layout::{Rect, Vec2};
-use livspeil_ui_theme::{Color, MotionClass, MotionSpec, PropertyKind, Theme};
+use livspeil_ui_theme::{Color, MotionClass, MotionSpec, PropertyKind, Theme, ToastStyle};
 
 use crate::button::Button;
 use crate::env::{Env, LEAVE_TIME, LayerBuilder, OverlayKey, OverlayKind};
-use crate::icon_button::{IconButton, IconSize};
+use crate::icon_button::{Cross, IconButton};
 use crate::semantics::{Role, Semantics};
 use crate::style::{self, metrics};
 
@@ -29,10 +29,6 @@ pub const TOAST_DURATION: Duration = Duration::from_secs(4);
 pub const MAX_TOASTS: usize = 4;
 /// How far a toast slides in from the right (px).
 const SLIDE: f32 = 24.0;
-/// Space between the things in a toast's row: icon, text, action, close.
-const GAP: f32 = 8.0;
-/// Width of the dismiss button.
-const CLOSE: f32 = 24.0;
 /// Key of the stack's root element in the overlay layer.
 const STACK_KEY: &str = "toasts";
 
@@ -329,24 +325,64 @@ impl Toasts {
                 .actions
                 .iter()
                 .map(|(l, _)| {
-                    style::measure_text(&self.env, l, m.font, 500.0).0 + 2.0 * m.pad_x + GAP
+                    style::measure_text(&self.env, l, m.font, 500.0).0
+                        + 2.0 * m.pad_x
+                        + look.content_gap
                 })
                 .sum()
         };
-        let text_w = width - 2.0 * look.padding - look.icon_size - GAP - action_w - CLOSE - 4.0;
+        let icon_w = if look.icon {
+            look.icon_size + look.content_gap
+        } else {
+            0.0
+        };
+        // The row's gaps: before the room that is left over, and after it.
+        let close_w = close_slot(&look) + 2.0 * look.content_gap;
+        let text_w = (width - 2.0 * look.pad_x - icon_w - action_w - close_w).max(0.0);
+        let words = Words::new(&look, m.font);
         let mut h = 0.0;
         if let Some(t) = &toast.title {
-            h += style::measure_wrapped(&self.env, t, m.font, 600.0, text_w);
+            h += style::measure_wrapped(&self.env, t, words.title, look.title_weight, text_w);
+            h += look.title_gap;
         }
-        h += style::measure_wrapped(&self.env, &toast.message, m.font, 400.0, text_w);
+        h += style::measure_wrapped(
+            &self.env,
+            &toast.message,
+            words.description,
+            look.description_weight,
+            text_w,
+        );
         if stacked(toast) {
-            h += ACTIONS_GAP + m.height;
+            h += look.actions_gap + m.height;
         }
         Measured {
             text: (text_w, h),
-            height: h.max(m.height) + 2.0 * look.padding,
+            height: h.max(m.height) + 2.0 * look.pad_y,
         }
     }
+}
+
+/// The sizes of a toast's words.
+#[derive(Clone, Copy)]
+struct Words {
+    title: f32,
+    description: f32,
+}
+
+impl Words {
+    /// As `look` says, else the density's text size, `font`.
+    fn new(look: &ToastStyle, font: f32) -> Self {
+        Words {
+            title: look.title_size.unwrap_or(font),
+            description: look.description_size.unwrap_or(font),
+        }
+    }
+}
+
+/// The room the close button has in a toast's row: a little more than its
+/// cross, so by default it mirrors the icon.
+fn close_slot(look: &ToastStyle) -> f32 {
+    look.close_size + 4.0
 }
 
 /// How large a toast is.
@@ -362,9 +398,6 @@ struct Measured {
 fn stacked(toast: &Toast) -> bool {
     toast.actions.len() > 1
 }
-
-/// Space above a row of actions under the text.
-const ACTIONS_GAP: f32 = 6.0;
 
 /// The name of a toast's action button `i` (from 0): `toast-action:<id>`
 /// for the first, `toast-action-2:<id>` for the second.
@@ -400,8 +433,8 @@ fn mark(toast: &Toast, size: f32, line: f32, theme: &Theme) -> Element {
         )
 }
 
-/// `button` centred on a `slot` as wide as the icon and as high as the
-/// first line, of words `text` px high: it mirrors the icon.
+/// `button` centred on a `slot` (its room, and the first line's height)
+/// beside words `text` px high.
 fn on_first_line(button: Element, slot: (f32, f32), text: f32) -> Element {
     div()
         .key("corner")
@@ -440,8 +473,7 @@ impl Render for Toasts {
         let look = theme.tokens.components.toast;
         let width = look.width.min(vp.width - 2.0 * look.margin).max(200.0);
         let x = vp.width - look.margin - width;
-        // The icon stands beside the first line, however many follow.
-        let line = style::measure_text(&self.env, "X", m.font, 400.0).1;
+        let words = Words::new(&look, m.font);
         let sizes: Vec<Measured> = self
             .items
             .iter()
@@ -533,6 +565,14 @@ impl Render for Toasts {
             let id = item.id;
             let t = &item.toast;
             let sem = t.semantics();
+            // The icon and the close button stand beside the first line,
+            // however many follow.
+            let (first, weight) = if t.title.is_some() {
+                (words.title, look.title_weight)
+            } else {
+                (words.description, look.description_weight)
+            };
+            let line = style::measure_text(&self.env, "X", first, weight).1;
             let mut col = div()
                 .key("text")
                 .flex_col()
@@ -542,8 +582,12 @@ impl Render for Toasts {
                 col = col.child(
                     text(title.clone())
                         .key("title")
-                        .font_size(m.font)
-                        .font_weight(600.0)
+                        .font_size(words.title)
+                        .font_weight(look.title_weight)
+                        .style(|s| {
+                            use livspeil_ui_layout::style::LengthPercentageAuto;
+                            s.margin.bottom = LengthPercentageAuto::length(look.title_gap);
+                        })
                         .text_color(c.text_primary)
                         .hit_test(false),
                 );
@@ -551,7 +595,8 @@ impl Render for Toasts {
             col = col.child(
                 text(t.message.clone())
                     .key("message")
-                    .font_size(m.font)
+                    .font_size(words.description)
+                    .font_weight(look.description_weight)
                     .text_color(if t.title.is_some() {
                         c.text_secondary
                     } else {
@@ -584,7 +629,7 @@ impl Render for Toasts {
             // One action beside the text, two in a row under it (the first
             // button's text lined up with the message).
             let beside = if stacked(t) {
-                let (gap, pad) = (ACTIONS_GAP, m.pad_x);
+                let (gap, pad) = (look.actions_gap, m.pad_x);
                 let mut row = div().key("actions").flex_row().gap(4.0).style(move |s| {
                     use livspeil_ui_layout::style::LengthPercentageAuto;
                     s.margin.top = LengthPercentageAuto::length(gap);
@@ -604,8 +649,8 @@ impl Render for Toasts {
                 .absolute(Rect::new(x, vp.height - look.margin - h, width, h))
                 .flex_row()
                 .items_center()
-                .gap(GAP)
-                .px(look.padding)
+                .gap(look.content_gap)
+                .px(look.pad_x)
                 .rounded(look.radius)
                 .material(livspeil_ui_theme::Material::Glass)
                 .opacity(if hidden { 0.0 } else { 1.0 })
@@ -615,12 +660,12 @@ impl Render for Toasts {
                     div()
                         .key("about")
                         .flex_row()
-                        .gap(GAP)
+                        .gap(look.content_gap)
                         .style(|s| {
                             s.flex_shrink = 0.0;
                             s.align_items = livspeil_ui_layout::style::AlignItems::START;
                         })
-                        .child(mark(t, look.icon_size, line, &theme))
+                        .children(look.icon.then(|| mark(t, look.icon_size, line, &theme)))
                         .child(col),
                 );
             el = el.child(div().grow().hit_test(false));
@@ -629,18 +674,17 @@ impl Render for Toasts {
                     el = el.child(b);
                 }
             }
-            let close = IconButton::close("Dismiss")
-                .size(IconSize::S14)
+            let cross = Cross {
+                size: look.close_size,
+                press_scale: look.close_press_scale,
+            };
+            let close = IconButton::close("Dismiss", cross)
                 .disabled(leaving)
                 .on_click(move |_, cx| Toasts::dismiss(view, cx, id))
                 .render(&theme)
                 .name(format!("toast-close:{id}"))
                 .key("close");
-            el = el.child(on_first_line(
-                close,
-                (look.icon_size.min(CLOSE), line),
-                text_h,
-            ));
+            el = el.child(on_first_line(close, (close_slot(&look), line), text_h));
             el = sem.apply(el);
             if let Some(msg) = t.title.as_ref().map(|_| t.message.clone()) {
                 el = el.semantics(move |s| s.description(msg.clone()));

@@ -13,6 +13,8 @@
 
 use std::collections::BTreeSet;
 
+use livspeil_ui_theme::SettingKind;
+
 /// A parser of one settings file: its mistake as text.
 type Parse = fn(&str) -> Result<(), String>;
 
@@ -194,10 +196,18 @@ fn the_page_gives_every_component_setting_as_the_code_has_it() {
     let missing: Vec<String> = livspeil_ui_theme::Components::settings()
         .iter()
         .map(|s| {
-            let default = s.default.map_or("unset".to_owned(), |d| d.to_string());
+            let (values, default) = match s.kind {
+                SettingKind::Number { default, min, max } => (
+                    format!("{min} to {max}"),
+                    default.map_or("unset".to_owned(), |d| d.to_string()),
+                ),
+                SettingKind::Switch { default } => {
+                    ("true or false".to_owned(), default.to_string())
+                }
+            };
             format!(
-                "| `{}.{}` | {} to {} | {default} | {} |",
-                s.table, s.name, s.min, s.max, s.about
+                "| `{}.{}` | {values} | {default} | {} |",
+                s.table, s.name, s.about
             )
         })
         .filter(|row| !page.iter().any(|line| line == row))

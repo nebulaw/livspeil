@@ -311,7 +311,9 @@ change, so the panel grows and shrinks with what matches.
 Toast::new("Saved").title(..).tone(..).action("Undo", f).duration(..)
 .icon(..).sticky())`. An icon says what a toast is about: its tone's (info,
 check, triangle, octagon), or one given with `icon(name)`, in the tone's
-color. The icon and the close button stand beside the first line. Sizes are
+color. The icon and the close button stand beside the first line;
+the close button does not react to the pointer over it and shrinks while
+pressed. Sizes are
 `[components.toast]`. Toasts stack at the bottom right (newest lowest, at most
 four); older ones move up with the Standard spring. They slide in from the
 right while fading (the slide is instant under Reduce Motion) and fade out
