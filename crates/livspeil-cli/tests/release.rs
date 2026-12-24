@@ -259,6 +259,7 @@ fn r76_the_help_lists_the_developer_commands_apart() {
 }
 
 /// Two candidates of Eden 0.1.2 that were both used, the second current.
+#[cfg(target_os = "linux")]
 fn two_candidates() -> (Home, Repo, Release, Release) {
     let (home, repo, first) = seat();
     let mut manifest = home.candidate("10:00", &eden("0.1.2"), &repo.commit("more"));
