@@ -136,6 +136,16 @@ struct Globals {
 // the external picture, gamma-encoded sRGB, premultiplied.
 @group(1) @binding(0) var surface_tex: texture_2d<f32>;
 @group(1) @binding(1) var surface_sampler: sampler;
+// The part of the picture that is shown, in texture coordinates: its origin and
+// size, and the first and last place to sample, half a texel inside it, so that
+// nothing beside the part bleeds in at its edges.
+struct SurfacePart {
+    origin: vec2<f32>,
+    size: vec2<f32>,
+    first: vec2<f32>,
+    last: vec2<f32>,
+}
+@group(1) @binding(2) var<uniform> surface_part: SurfacePart;
 // R8 coverage atlas for sprites; read with textureLoad.
 @group(2) @binding(0) var glyph_atlas: texture_2d<f32>;
 
@@ -713,13 +723,19 @@ fn fs_backdrop(in: VsOut) -> @location(0) vec4<f32> {
     return c * visibility(prop, px);
 }
 
+// Where in the picture a place in the surface (0 to 1) is.
+fn surface_uv(at: vec2<f32>) -> vec2<f32> {
+    let uv = surface_part.origin + at * surface_part.size;
+    return clamp(uv, surface_part.first, surface_part.last);
+}
+
 @fragment
 fn fs_surface(in: VsOut) -> @location(0) vec4<f32> {
     let s = load_surface(in.instance & OFFSET_MASK);
     let prop = properties[s.prop];
     let px = in.position.xy;
     let p = local_pos(prop, px);
-    let uv = clamp((p - s.rect.xy) / max(s.rect.zw, vec2(1e-6)), vec2(0.0), vec2(1.0));
+    let uv = surface_uv((p - s.rect.xy) / max(s.rect.zw, vec2(1e-6)));
     // Level 0 explicitly: there is one, and no derivatives are needed.
     let c = textureSampleLevel(surface_tex, surface_sampler, uv, 0.0);
     return c * (coverage(sd_shape(p, s.rect, s.ext, s.exps), prop.ppu) * visibility(prop, px));
@@ -732,7 +748,7 @@ fn fs_surface_opaque(in: VsOut) -> @location(0) vec4<f32> {
     let prop = properties[s.prop];
     let px = in.position.xy;
     let p = local_pos(prop, px);
-    let uv = clamp((p - s.rect.xy) / max(s.rect.zw, vec2(1e-6)), vec2(0.0), vec2(1.0));
+    let uv = surface_uv((p - s.rect.xy) / max(s.rect.zw, vec2(1e-6)));
     let c = vec4(textureSampleLevel(surface_tex, surface_sampler, uv, 0.0).rgb, 1.0);
     return c * (coverage(sd_shape(p, s.rect, s.ext, s.exps), prop.ppu) * visibility(prop, px));
 }

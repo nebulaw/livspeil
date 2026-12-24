@@ -419,11 +419,26 @@ pub struct SurfaceTexture {
     pub view: wgpu::TextureView,
     /// Its alpha means nothing (an XRGB picture): it is drawn opaque.
     pub opaque: bool,
+    /// The part of it that is the surface's; all of it when `None`.
+    pub part: Option<TexturePart>,
 }
 // impl From
 
 /// Format of the offscreen targets made by [`GpuContext::render_to_image`].
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// A rectangle of a texture, in its pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TexturePart {
+    /// Left.
+    pub x: u32,
+    /// Top.
+    pub y: u32,
+    /// Width.
+    pub width: u32,
+    /// Height.
+    pub height: u32,
+}
 
 /// Device features the timer needs.
 pub const GPU_TIMER_FEATURES: wgpu::Features = _;

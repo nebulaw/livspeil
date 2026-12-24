@@ -8,8 +8,8 @@ use livspeil_ui_render::{
     Affine, AtlasStore, AtlasUpdate, Backdrop, Border, Color, CornerStyle, Curve, DisplayList,
     Fill, FrameOptions, GlyphSprite, Glyphs, GpuContext, GradientStop, Highlight, HighlightKind,
     Image, ImagePixels, MAX_IMAGE_SIZE, Op, Quad, Radii, Rect, RenderError, Renderer, RgbaImage,
-    Shadow, Surface, SurfaceRequest, SurfaceTexture, TARGET_FORMAT, encode, render_cpu,
-    render_cpu_with,
+    Shadow, Surface, SurfaceRequest, SurfaceTexture, TARGET_FORMAT, TexturePart, encode,
+    render_cpu, render_cpu_with,
 };
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -637,6 +637,7 @@ fn an_opaque_surface_ignores_its_textures_alpha() {
             SurfaceTexture {
                 view: painted_bgra(&ctx, xrgb),
                 opaque: true,
+                part: None,
             },
         )],
     );
@@ -974,5 +975,82 @@ fn an_image_whose_data_does_not_fit_is_refused() {
             encode(&list, opts(8, 8, 1.0)),
             Err(RenderError::InvalidPrimitive { index: 0, .. })
         ));
+    }
+}
+
+/// N233 (A97): a surface that is a part of its texture shows that part and
+/// nothing beside it, at its own size and scaled either way, also at the edges,
+/// where sampling would mix in what is next to it.
+#[test]
+fn n233_a_surface_shows_only_its_part_of_the_texture() {
+    const SIDE: u32 = 16;
+    let Some((_gpu, ctx, mut renderer)) = gpu() else {
+        return;
+    };
+    let size = wgpu::Extent3d {
+        width: SIDE,
+        height: SIDE,
+        depth_or_array_layers: 1,
+    };
+    let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("a window with its shadow"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    // Red all around; the part is green on the left and blue on the right.
+    let pixels: Vec<u8> = (0..SIDE * SIDE)
+        .flat_map(|i| {
+            let (x, y) = (i % SIDE, i / SIDE);
+            let inside = (5..13).contains(&x) && (3..9).contains(&y);
+            match (inside, x < 9) {
+                (false, _) => [255, 0, 0, 255],
+                (true, true) => [0, 255, 0, 255],
+                (true, false) => [0, 0, 255, 255],
+            }
+        })
+        .collect();
+    let layout = wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(SIDE * 4),
+        rows_per_image: Some(SIDE),
+    };
+    ctx.queue
+        .write_texture(texture.as_image_copy(), &pixels, layout, size);
+    let part = TexturePart {
+        x: 5,
+        y: 3,
+        width: 8,
+        height: 6,
+    };
+    for (width, height) in [(8_u16, 6_u16), (40, 30), (4, 3)] {
+        let mut list = DisplayList::new();
+        let rect = Rect::new(0.0, 0.0, f32::from(width), f32::from(height));
+        list.add(Surface::new(7, rect, Color::WHITE));
+        let (width, height) = (u32::from(width), u32::from(height));
+        let options = FrameOptions {
+            width,
+            height,
+            scale: 1.0,
+            clear: Color::BLACK,
+        };
+        let frame = encode(&list, options).unwrap();
+        let shown = SurfaceTexture {
+            view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            opaque: false,
+            part: Some(part),
+        };
+        renderer.set_surfaces(&ctx.device, [(7, shown)]);
+        let image = ctx.render_to_image(&mut renderer, &frame).unwrap();
+        for (x, y) in (0..height).flat_map(|y| (0..width).map(move |x| (x, y))) {
+            let red = image.pixel(x, y).unwrap()[0];
+            assert_eq!(red, 0, "({x}, {y}) of {width}x{height}");
+        }
+        assert_eq!(image.pixel(0, 0), Some([0, 255, 0, 255]));
+        assert_eq!(image.pixel(width - 1, height - 1), Some([0, 0, 255, 255]));
     }
 }

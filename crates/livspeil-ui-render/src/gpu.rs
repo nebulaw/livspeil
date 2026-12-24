@@ -218,6 +218,7 @@ pub struct Renderer {
     up_pipeline: wgpu::RenderPipeline,
     globals_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
+    surface_layout: wgpu::BindGroupLayout,
     pass_layout: wgpu::BindGroupLayout,
     blit_pipeline: wgpu::RenderPipeline,
     blit_layout: wgpu::BindGroupLayout,
@@ -243,7 +244,44 @@ pub struct Renderer {
 struct GpuSurface {
     view: wgpu::TextureView,
     opaque: bool,
+    part: Option<TexturePart>,
     bind_group: wgpu::BindGroup,
+}
+
+/// A rectangle of a texture, in its pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TexturePart {
+    /// Left.
+    pub x: u32,
+    /// Top.
+    pub y: u32,
+    /// Width.
+    pub width: u32,
+    /// Height.
+    pub height: u32,
+}
+
+impl TexturePart {
+    /// What the surface shader reads (`SurfacePart`) for `part` of a texture of
+    /// `size`: all of it when the part is empty or not within.
+    fn uniform(part: Option<Self>, size: (u32, u32)) -> [f32; 8] {
+        let within = |at: u32, length: u32, side: u32| {
+            length != 0 && at.checked_add(length).is_some_and(|end| end <= side)
+        };
+        let part = part.filter(|p| within(p.x, p.width, size.0) && within(p.y, p.height, size.1));
+        let Some(part) = part else {
+            return [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0];
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let axis = |at: u32, length: u32, side: u32| {
+            let (at, length, side) = (at as f32, length as f32, side as f32);
+            let ends = ((at + 0.5) / side, (at + length - 0.5) / side);
+            (at / side, length / side, ends.0, ends.1)
+        };
+        let (x, width, left, right) = axis(part.x, part.width, size.0);
+        let (y, height, top, bottom) = axis(part.y, part.height, size.1);
+        [x, y, width, height, left, top, right, bottom]
+    }
 }
 
 /// The texture a surface is drawn from (see [`Renderer::set_surfaces`]).
@@ -253,6 +291,9 @@ pub struct SurfaceTexture {
     pub view: wgpu::TextureView,
     /// Its alpha means nothing (an XRGB picture): it is drawn opaque.
     pub opaque: bool,
+    /// The part of it that is the surface's; all of it when `None`. Nothing
+    /// beside the part is seen, however the surface is scaled.
+    pub part: Option<TexturePart>,
 }
 
 impl From<wgpu::TextureView> for SurfaceTexture {
@@ -260,6 +301,7 @@ impl From<wgpu::TextureView> for SurfaceTexture {
         SurfaceTexture {
             view,
             opaque: false,
+            part: None,
         }
     }
 }
@@ -485,6 +527,7 @@ fn probe_blur(
 struct Layouts {
     globals_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
+    surface_layout: wgpu::BindGroupLayout,
     pass_layout: wgpu::BindGroupLayout,
     atlas_layout: wgpu::BindGroupLayout,
     blit_layout: wgpu::BindGroupLayout,
@@ -532,28 +575,30 @@ impl Layouts {
             label: Some("backdrop texture"),
             entries: &[tex_entry(0), sampler_entry(1)],
         });
+        let uniform_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let surface_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("surface texture"),
+            entries: &[tex_entry(0), sampler_entry(1), uniform_entry(2)],
+        });
         let pass_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("blur pass"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                tex_entry(1),
-                sampler_entry(2),
-            ],
+            entries: &[uniform_entry(0), tex_entry(1), sampler_entry(2)],
         });
         let atlas_layout = unfiltered_texture_layout(device, "glyph atlas");
         let blit_layout = unfiltered_texture_layout(device, "blit");
         Self {
             globals_layout,
             texture_layout,
+            surface_layout,
             pass_layout,
             atlas_layout,
             blit_layout,
@@ -648,6 +693,7 @@ impl Renderer {
         let Layouts {
             globals_layout,
             texture_layout,
+            surface_layout,
             pass_layout,
             atlas_layout,
             blit_layout,
@@ -690,7 +736,7 @@ impl Renderer {
         );
         let surface_pipeline = pipeline(
             "surface",
-            &[Some(&globals_layout), Some(&texture_layout)],
+            &[Some(&globals_layout), Some(&surface_layout)],
             &primitive_module,
             "vs_main",
             "fs_surface",
@@ -700,7 +746,7 @@ impl Renderer {
         );
         let surface_opaque_pipeline = pipeline(
             "surface opaque",
-            &[Some(&globals_layout), Some(&texture_layout)],
+            &[Some(&globals_layout), Some(&surface_layout)],
             &primitive_module,
             "vs_main",
             "fs_surface_opaque",
@@ -778,6 +824,7 @@ impl Renderer {
             up_pipeline,
             globals_layout,
             texture_layout,
+            surface_layout,
             pass_layout,
             sampler,
             globals,
@@ -863,13 +910,16 @@ impl Renderer {
     ) {
         let mut before = std::mem::take(&mut self.surfaces);
         for (id, texture) in views {
-            let SurfaceTexture { view, opaque } = texture.into();
+            let SurfaceTexture { view, opaque, part } = texture.into();
             // The same picture as last frame keeps its binding.
-            let kept = before.remove(&id).filter(|s| s.view == view);
+            let kept = before
+                .remove(&id)
+                .filter(|s| s.view == view && s.part == part);
             let surface = kept.unwrap_or_else(|| GpuSurface {
-                bind_group: self.texture_bind_group(device, "surface", &view),
+                bind_group: self.surface_bind_group(device, "surface", &view, part),
                 view,
                 opaque,
+                part,
             });
             let surface = GpuSurface { opaque, ..surface };
             self.surfaces.insert(id, surface);
@@ -920,7 +970,7 @@ impl Renderer {
             size,
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.texture_bind_group(device, "image", &view)
+        self.surface_bind_group(device, "image", &view, None)
     }
 
     /// Applies several atlas updates in order.
@@ -1176,6 +1226,42 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        })
+    }
+
+    /// The binding of a surface or an image that shows `part` of `view`.
+    fn surface_bind_group(
+        &self,
+        device: &wgpu::Device,
+        label: &str,
+        view: &wgpu::TextureView,
+        part: Option<TexturePart>,
+    ) -> wgpu::BindGroup {
+        use wgpu::util::DeviceExt as _;
+        let size = view.texture().size();
+        let uniform = TexturePart::uniform(part, (size.width, size.height));
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytemuck::cast_slice(&uniform),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout: &self.surface_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: uniform.as_entire_binding(),
                 },
             ],
         })

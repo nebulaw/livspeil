@@ -81,7 +81,7 @@ pub use encode::{
     TEXT_GAMMA, corner_params, encode, encode_into, kawase_params, level_size,
 };
 pub use geom::{Affine, Rect};
-pub use gpu::{GpuContext, Renderer, SurfaceTexture, TARGET_FORMAT};
+pub use gpu::{GpuContext, Renderer, SurfaceTexture, TARGET_FORMAT, TexturePart};
 pub use gpu_timer::{FEATURES as GPU_TIMER_FEATURES, GpuTimer};
 pub use image::{ImagePixels, MAX_IMAGE_SIZE, RgbaImage};
 pub use list::{
