@@ -945,6 +945,8 @@ pub struct WithheldCounts {
 pub struct Children(_);
 // (and private fields)
 impl Children {
+    /// Ask every program to stop while its display still answers, and wait for them; what still runs after a few seconds is killed.
+    pub fn end(&self);
     /// Start `cmd` through `sh -c` as a client of the socket `socket`: `WAYLAND_DISPLAY` is set to it, and the parent's display (`WAYLAND_SOCKET`, the outer `DISPLAY` for X11) is removed so the program cannot open on the desktop Live runs in.
     pub fn spawn(&mut self, cmd: &str, socket: &str) -> std::io::Result<()>;
     /// Start `cmd` with an optional display owned by this nested compositor.
@@ -971,6 +973,8 @@ pub type XDisplay = Rc<Cell<Option<u32>>>;
 /// Live's side of the Floor: reads its messages and routes them.
 pub struct Nested { /* private fields */ }
 impl Nested {
+    /// The programs started for it.
+    pub fn children(&self) -> Children;
     /// Start the Floor for the desktop `live`; `wake` is called from the Floor's thread whenever it sent something ([`Nested::pump`] reads it).
     pub fn start(
         app: &App,
@@ -1455,4 +1459,17 @@ impl SessionInput {
     /// The repeats due at `now`.
     pub fn repeats(&mut self, now: Duration) -> Vec<InputEvent>;
 }
+```
+
+## `stop`
+
+```rust
+/// What a program stopped by a signal exits with, as shells know it.
+pub const EXIT_CODE: u8 = 130;
+
+/// Listen from now on; `wake` is called from another thread when Live is told.
+pub fn listen(wake: impl Fn() + Send + 'static);
+
+/// Whether Live was told to stop.
+pub fn asked() -> bool;
 ```

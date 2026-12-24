@@ -7,6 +7,7 @@
 //! socket, served by the Floor; the launcher (mod+Space) starts apps there.
 //! Augmented, the launcher lists apps and starts none.
 
+use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
 
@@ -195,6 +196,8 @@ fn main() -> ExitCode {
             scale: args.scale,
             releases,
         };
+        // The loop looks at it at least twice a second.
+        livspeil_live::stop::listen(|| {});
         let ended = livspeil_live::session_host::run(
             app,
             renderer,
@@ -252,8 +255,14 @@ fn main() -> ExitCode {
             ..HudOptions::default()
         });
     options.surface = SurfaceOptions::default().with_env(|k| std::env::var(k).ok());
+    let programs: Rc<EndPrograms> = Rc::default();
     let releases = monitor.map(|m| {
-        let restart: Restart = Rc::new(|_app| restart_into_current());
+        let programs = programs.clone();
+        // This process becomes the new Live: nothing of this one is dropped.
+        let restart: Restart = Rc::new(move |_app| {
+            programs.borrow().iter().for_each(|end| end());
+            restart_into_current();
+        });
         Offers::new(m, mounted.toasts, args.nested, restart)
     });
     if let Some(releases) = &releases {
@@ -274,7 +283,7 @@ fn main() -> ExitCode {
     });
     #[cfg(target_os = "linux")]
     if args.nested {
-        return match nested(&app, mounted, &args.spawn, options) {
+        return match nested(&app, mounted, &args.spawn, options, &programs) {
             Ok(options) => finish(run(app, renderer, options)),
             Err(e) => {
                 tracing::error!(error = %e, "nested mode ended with an error");
@@ -284,6 +293,9 @@ fn main() -> ExitCode {
     }
     finish(run(app, renderer, options))
 }
+
+/// How the programs of a nested desktop are ended, once it has any.
+type EndPrograms = RefCell<Option<Box<dyn Fn()>>>;
 
 /// Restart Live into the current release with the same arguments: the
 /// process becomes the current release's `livspeil-live` (exec). It returns
@@ -404,6 +416,7 @@ fn nested(
     mounted: livspeil_live::Mounted,
     spawn: &[String],
     options: HostOptions,
+    programs: &EndPrograms,
 ) -> Result<HostOptions, String> {
     use livspeil_live::nested::server::ServerOptions;
     use livspeil_ui_host_winit::Waker;
@@ -423,9 +436,19 @@ fn nested(
     };
     let mut nested =
         livspeil_live::nested::serve(app, mounted, server, spawn, move || wake.wake())?;
+    let children = nested.children();
+    *programs.borrow_mut() = Some(Box::new(move || children.end()));
+    let told = waker.clone();
+    livspeil_live::stop::listen(move || told.wake());
     let options = options
         .surfaces(nested.pictures())
-        .on_wake(&waker, move |app| nested.pump(app));
+        .on_wake(&waker, move |app| {
+            if livspeil_live::stop::asked() {
+                nested.children().end();
+                std::process::exit(livspeil_live::stop::EXIT_CODE.into());
+            }
+            nested.pump(app);
+        });
     Ok(options)
 }
 

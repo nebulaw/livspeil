@@ -192,16 +192,43 @@ impl LaunchGate {
 /// one that hangs does not keep the person from leaving.
 const STOP_WAIT: Duration = Duration::from_secs(5);
 
-/// The processes started, each at the head of a process group of its own.
+/// The programs started, each a process group of its own under the process that
+/// was started: a wrapper or a launcher may end long before the app it started.
+/// That process is reaped only once its group has ended, which keeps the group's
+/// number from being given to another.
 #[derive(Debug, Default)]
 struct Running(Vec<std::process::Child>);
 
+/// The process groups with a member that still runs (is not a zombie), as
+/// `/proc` has them; `None` when it cannot be read.
+fn running_groups() -> Option<HashSet<u32>> {
+    let processes = std::fs::read_dir("/proc").ok()?;
+    let group = |process: std::fs::DirEntry| {
+        let name = process.file_name();
+        if !name.to_str()?.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        // "pid (name) state parent group ...", and the name may hold anything.
+        let stat = std::fs::read_to_string(process.path().join("stat")).ok()?;
+        let mut fields = stat.rsplit_once(')')?.1.split_ascii_whitespace();
+        let ended = matches!(fields.next()?, "Z" | "X");
+        let group = fields.nth(1)?.parse().ok()?;
+        (!ended).then_some(group)
+    };
+    Some(processes.flatten().filter_map(group).collect())
+}
+
 impl Running {
-    /// Reap children that have exited so repeated launches cannot accumulate
-    /// zombies until the nested session itself is dropped.
+    /// Let go of the programs that have ended, so that repeated launches do not
+    /// accumulate zombies.
     fn reap_finished(&mut self) {
-        self.0
-            .retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
+        let running = running_groups();
+        self.0.retain_mut(|child| match &running {
+            Some(groups) if groups.contains(&child.id()) => true,
+            // Its group has ended, itself included: this does not wait.
+            Some(_) => child.wait().is_err(),
+            None => !matches!(child.try_wait(), Ok(Some(_))),
+        });
     }
 
     /// Start `command` in a process group of its own, so that what it starts
@@ -236,8 +263,10 @@ impl Running {
         }
         let (asked, start) = (self.0.len(), Instant::now());
         self.signal(rustix::process::Signal::TERM);
+        // One that is stopped (Ctrl+Z) hears it only once it goes on.
+        self.signal(rustix::process::Signal::CONT);
         while !self.0.is_empty() && start.elapsed() < wait {
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(10));
             self.reap_finished();
         }
         let killed = self.0.len();
@@ -257,6 +286,12 @@ impl Drop for Running {
 }
 
 impl Children {
+    /// Ask every program to stop while its display still answers, and wait for
+    /// them; what still runs after a few seconds is killed.
+    pub fn end(&self) {
+        self.0.borrow_mut().end(STOP_WAIT);
+    }
+
     /// Start `cmd` through `sh -c` as a client of the socket `socket`:
     /// `WAYLAND_DISPLAY` is set to it, and the parent's display
     /// (`WAYLAND_SOCKET`, the outer `DISPLAY` for X11) is removed so the
@@ -408,16 +443,22 @@ pub fn serve(
     Ok(nested)
 }
 
-/// The programs end before anything of the desktop does, however it ends: asked
-/// while their display still answers, they can save and close in order. A program
+/// The programs end before the Floor does, however the desktop ends: asked while
+/// their display still answers, they can save and close in order. A program
 /// whose display goes first is cut off instead.
 impl Drop for Nested {
     fn drop(&mut self) {
-        self.children.0.borrow_mut().end(STOP_WAIT);
+        self.children.end();
     }
 }
 
 impl Nested {
+    /// The programs started for it.
+    #[must_use]
+    pub fn children(&self) -> Children {
+        self.children.clone()
+    }
+
     /// Start the Floor for the desktop `live`; `wake` is called from the
     /// Floor's thread whenever it sent something ([`Nested::pump`] reads
     /// it).
@@ -1797,9 +1838,10 @@ mod tests {
         let mut app = App::new();
         let nested = listening(&mut app);
         let socket = nested.socket_name().expect("listening").to_owned();
-        // In a shell below the one started, as an app behind a wrapper is.
+        // In a shell below the one started, which ends at once when asked: an
+        // app behind a wrapper. It saves only if its display outlives that.
         let save = format!(
-            "test -S \"$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY\" && sleep 0.2 && echo yes > {}; exit",
+            "sleep 0.3; test -S \"$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY\" && echo yes > {}; exit",
             saved.display()
         );
         let app_script = dir.path().join("app.sh");
@@ -1808,9 +1850,9 @@ mod tests {
             ready.display()
         );
         std::fs::write(&app_script, script).expect("written");
-        let started = format!("sh {} & wait; wait", app_script.display());
-        let mut children = nested.children.clone();
-        children.spawn(&started, &socket).expect("started");
+        let wrapped = format!("sh {} & wait", app_script.display());
+        let mut children = nested.children();
+        children.spawn(&wrapped, &socket).expect("started");
         let deadline = Instant::now() + Duration::from_secs(5);
         while !ready.exists() {
             assert!(Instant::now() < deadline, "never started");
@@ -1818,12 +1860,43 @@ mod tests {
         }
         let start = Instant::now();
         drop(nested);
-        let took = start.elapsed();
-        while !saved.exists() && start.elapsed() < Duration::from_secs(2) {
-            std::thread::sleep(Duration::from_millis(5));
+        assert!(saved.exists(), "it was not waited for");
+        assert!(start.elapsed() < STOP_WAIT, "{:?}", start.elapsed());
+    }
+
+    /// N228: a launcher that ends once it started its app: the app is still the
+    /// desktop's, after other launches too, and is asked. One that is stopped
+    /// goes on to hear it.
+    #[test]
+    fn n228_an_app_whose_launcher_ended_is_asked_too() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let mut children = Children::default();
+        for (name, first) in [("left", ""), ("stopped", "kill -STOP $$;")] {
+            let app = format!(
+                "trap 'echo > {0}/{name}.saved; exit' TERM; echo > {0}/{name}; {first} \
+                 while :; do sleep 0.02; done",
+                dir.path().display()
+            );
+            let script = dir.path().join(format!("{name}.sh"));
+            std::fs::write(&script, app).expect("written");
+            let launcher = format!("sh {} & exit 0", script.display());
+            children.spawn(&launcher, "wayland-42").expect("started");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !dir.path().join(name).exists() {
+                assert!(Instant::now() < deadline, "{name} never started");
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
-        assert!(saved.exists(), "it did not get to save");
-        assert!(took < STOP_WAIT, "{took:?}");
+        std::thread::sleep(Duration::from_millis(50));
+        children.spawn("true", "wayland-42").expect("started");
+        let start = Instant::now();
+        children.end();
+        assert!(start.elapsed() < STOP_WAIT, "{:?}", start.elapsed());
+        for name in ["left", "stopped"] {
+            let saved = dir.path().join(format!("{name}.saved"));
+            assert!(saved.exists(), "{name} was not asked");
+        }
+        assert!(children.0.borrow().0.is_empty());
     }
 
     /// N228: one that does not stop is killed after the wait.
@@ -1847,9 +1920,10 @@ mod tests {
         children.spawn("exit 0", "wayland-42").unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(1);
-        while !matches!(children.0.borrow_mut().0[0].try_wait(), Ok(Some(_))) {
+        while !children.0.borrow().0.is_empty() {
             assert!(Instant::now() < deadline, "shell child did not exit");
-            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(5));
+            children.0.borrow_mut().reap_finished();
         }
 
         children.spawn("sleep 1", "wayland-42").unwrap();

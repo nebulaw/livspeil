@@ -10,7 +10,7 @@
 //! messages; `draw` runs one due frame; `scanout` hands an app's buffer to
 //! the screen as it is; `damage` composes the damaged part of the scene
 //! into a free buffer. Both put their frame on the output through the one
-//! sequence of `State::submit_frame`.
+//! sequence of `OutputState::submit_frame`.
 
 mod damage;
 mod draw;
@@ -132,7 +132,7 @@ impl<R: SceneRenderer> Host<R> {
             session_environment.set_xwayland_display(self.nested.xdisplay().get());
         }
         self.pictures.maintain();
-        if self.live.read(&self.app).quit_requested() {
+        if self.live.read(&self.app).quit_requested() || crate::stop::asked() {
             return Ok(Pumped::Quit);
         }
         if self.nested.is_stopped() {

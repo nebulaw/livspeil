@@ -83,6 +83,8 @@ pub mod session_host;
 #[cfg(target_os = "linux")]
 pub mod session_input;
 mod state_file;
+#[cfg(target_os = "linux")]
+pub mod stop;
 mod view;
 
 use std::path::PathBuf;

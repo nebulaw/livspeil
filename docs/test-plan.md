@@ -40,6 +40,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-gpu-interop/tests/target.rs` | T01 to T04 (render targets, on this machine's GPU) |
 | `crates/livspeil-floor/src/session/`       | T10 to T18 (the session's choices and flips; T18 reads this machine's GPUs) |
 | `crates/livspeil-live/tests/session.rs`    | T20 to T23 (Live draws into scanout buffers, on this machine's GPU) |
+| `crates/livspeil-live/tests/stop.rs`       | N231 (told to stop by a signal) |
 
 The area in the tests is 1200 by 800, so tiles lie inside
 (8, 8, 1184, 784) with 8 px gaps.
@@ -521,9 +522,11 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N224 | One client opens 300 menus; another opens one (A15) | The first meets its limit; the other's opens |
 | N225 | Through Live: a press opens a menu that takes the grab; the pointer is dragged into it and let go (A15, `nested/menus.rs`) | The menu hears the pointer and the release |
 | N226 | A menu is closed by its client while it is pressed (A15, `nested/menus.rs`, `nested.rs`) | The Floor hears the release once; the window has the pointer at once and the next click |
-| N227 | A menu asks for the grab with the press of a key; another client asks with the same press; then a click, a key and the click's menu (A98, `tests/server.rs`) | The first and the last take the grab and stay; the other client's is dismissed |
-| N228 | A desktop ends while a program runs behind a shell and saves when asked to stop; another ignores the ask (A100, `nested.rs`) | The first saves while its display's socket is still there; the second is killed after the wait |
+| N227 | A menu asks for the grab with the press of a key; another client asks with the same press; then a click, a key and the click's menu; then an old key after the person turned to another app (A98, `tests/server.rs`) | The first and the click's take the grab and stay; the other client's and the old key's are dismissed |
+| N228 | A desktop ends while a program runs behind a shell that ends first; others whose launcher has ended, one of them stopped; another ignores the ask (A100, `nested.rs`) | The first is waited for and saves while its display's socket is still there; the launchers' apps are asked and save; the last is killed after the wait |
 | N229 | Two frames without an answer, one overdue, as the output starts afresh; their answers come later (A64, `session_host/state/tests/submit.rs`; the record alone: `livspeil-ui-compositor/src/flight.rs`) | The Floor hears once of each window's content, also what both carried; the late answers tell it nothing |
+| N230 | An app's buffer given to the screen as it is; its answer comes after the deadline and says that it was never shown (A64, `session_host/state/tests/unshown.rs`) | Live composes a frame; a buffer that was shown draws nothing |
+| N231 | A process that listens is sent `SIGINT`, `SIGTERM` or `SIGHUP`, `SIGHUP` right after it, and the signal again later (A100, `crates/livspeil-live/tests/stop.rs`) | It is told and goes on, both together being one request; the later one ends it at once with code 130 |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
