@@ -36,6 +36,7 @@ Other compositors (Hyprland, niri, Smithay's anvil, KWin) are sources of ideas, 
 - **Keep the pace.** Something new is placed in an area, or named as new scope that changes the plan.
 - **No god files, and no number for it.** Size is a judgement of readability and responsibility, not a limit to count lines against; do not state a line count as the rule anywhere (owner, 2026-12-17).
 - **Spend context like money.** Read what the task needs and no more: `rg` for names and rules, line ranges for code, a short Python script when a read needs joining or counting, never a whole file to find one thing. Before each task decide who does it: the lead, for a change it can hold in a few reads; a subagent with a brief that names the files, lines and invariants, for a change that needs many reads or long runs, so its reading stays out of the lead's context (owner, 2026-12-18).
+- **Test in proportion to the change.** A small change (values, spacing, a widget's look, wording) runs only the tests it touches, not the full gate; see "Before you finish any task" (owner, 2026-12-24).
 - **Learn and adapt.** When the owner says how to work better, record it in this section in the same turn.
 
 ## Keep tool output small (context budget)
@@ -45,7 +46,9 @@ Shell output is the largest cost in a session's context. Pipe commands through `
 Read `docs/api/<crate>.md` and the crate docs (`//!` in `src/lib.rs`) before the source: they say what exists and what it is for. Open the source for how something is done, or when a spec needs exact behaviour; do not reread a crate to recall its names. In briefs for subagents, point at these files rather than at source paths. After changing a public API, run `cargo xtask api`; `cargo xtask check` fails while an index is out of date.
 
 ## Before you finish any task
-Run `cargo xtask check`. It must pass: `cargo fmt`, `cargo clippy -D warnings`, tests, and (if installed) `cargo deny check` and `reuse lint`.
+A small change runs `cargo fmt` and the targeted tests of what it touches (`cargo test -p <crate> --test <name>`, with its goldens looked at), and that is enough to commit it and build a candidate. The full gate is for the rest: a feature or refactor, a public API, a dependency, the kernel, the renderer or the frame path, and once before a push to `main`.
+
+The full gate is `cargo xtask check`. It must pass: `cargo fmt`, `cargo clippy -D warnings`, tests, and (if installed) `cargo deny check` and `reuse lint`.
 
 A change to the frame path (Live's session host, the pictures, the compositor crate, the Floor's session) also runs the presentation probes on the branch before it merges: `LIVSPEIL_REQUIRE_GPU=1 cargo test -p livspeil-live --test presentation -- --ignored --nocapture --test-threads=1 --skip t79 --skip faults:: --skip slideshow::`, then the same with `faults:: slideshow::` in place of the skips (two runs, because the GPU is lost late in a long one, A80), with `DISPLAY` and `WAYLAND_DISPLAY` unset. The gate skips them because they need a GPU. They use a headless screen and open no window. Any `SKIPPING` line in their output counts as not run, not as passed. A probe that passes on `main` and fails on the branch blocks the merge. Skip T79 (it starts VS Code) unless the owner asks.
 
