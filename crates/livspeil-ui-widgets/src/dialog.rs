@@ -29,10 +29,13 @@ const SLIDE: f32 = 8.0;
 /// Margin kept between a dialog and the window edges.
 const MARGIN: f32 = 16.0;
 /// A floating dialog grows from this scale as it fades in.
-const FLOAT_SCALE: f32 = 0.97;
+const FLOAT_SCALE: f32 = 0.94;
 /// How long a floating dialog takes to appear, and to go.
-const FLOAT_OPEN: Duration = Duration::from_millis(150);
-const FLOAT_CLOSE: Duration = Duration::from_millis(100);
+const FLOAT_OPEN: Duration = Duration::from_millis(180);
+const FLOAT_CLOSE: Duration = Duration::from_millis(120);
+/// The curve a floating dialog moves on: a fast start, a long glide —
+/// the macOS panel curve.
+pub(crate) const CURVE: Easing = Easing::CubicBezier(0.25, 0.1, 0.25, 1.0);
 
 type PressFn = Rc<dyn Fn(&mut App)>;
 type ContentFn = Rc<dyn Fn(&App) -> Element>;
@@ -500,11 +503,11 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
         .key_context("Dialog")
         .child(body);
     panel = if d.floating.is_some() {
-        // Tweens that ease out: nothing started by a key overshoots.
+        // The macOS panel curve: a fast start, a long glide.
         let time = if leaving { FLOAT_CLOSE } else { FLOAT_OPEN };
         panel
             .scale(if hidden { FLOAT_SCALE } else { 1.0 })
-            .transition_with(Some(Transition::Tween(time, Easing::EaseOut)))
+            .transition_with(Some(Transition::Tween(time, CURVE)))
     } else {
         panel
             .translate(if !hidden {
@@ -527,6 +530,9 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
             bottom_right: theme.tokens.radii.lg,
             bottom_left: theme.tokens.radii.lg,
         })
+    } else if d.floating.is_some() {
+        // Floating panels (the spotlight) take the window radius.
+        panel.rounded(theme.tokens.radii.window)
     } else {
         panel.rounded(theme.tokens.radii.lg)
     };
@@ -587,7 +593,7 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
         .key("scrim")
         .name("dialog-scrim")
         .absolute(Rect::new(0.0, 0.0, vp.width, vp.height))
-        .bg(if hidden || d.floating.is_some() {
+        .bg(if hidden {
             scrim(theme).with_alpha(0.0)
         } else {
             scrim(theme)
