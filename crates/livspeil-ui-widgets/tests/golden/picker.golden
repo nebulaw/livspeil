@@ -1,55 +1,55 @@
-quad dialog-scrim 0,0 640x520 fill=oklch(0 0 0 / 0.45)
-quad dialog 90,29 460x462 r=14 fill=oklch(0.19 0 0 / 1) border=1 oklch(1 0 0 / 0.06) shadow=E4
-text dialog-title 106,45 428x18 "Choose" size=15 weight=600 color=oklch(0.97 0 0 / 0.92)
-quad pick-query 106,75 428x32 r=6 fill=oklch(0.15 0 0 / 1) border=1 oklch(0.9 0 0 / 1)
-clip 106,75 428x32 r=6
-  text text 118,83 34x16 "item1" size=13 color=oklch(0.97 0 0 / 0.92)
-  quad caret 152,83 1x15 fill=oklch(0.9 0 0 / 1)
+quad dialog-scrim 0,0 800x600 fill=oklch(0 0 0 / 0.45)
+quad dialog 60,61 680x479 r=14 fill=oklch(0.19 0 0 / 1) border=1 oklch(1 0 0 / 0.06) shadow=E4
+text dialog-title 76,77 648x18 "Choose" size=15 weight=600 color=oklch(0.97 0 0 / 0.92)
+clip 76,107 648x56 r=0
+  text text 76,118 72x34 "item1" size=28 color=oklch(0.97 0 0 / 0.92)
+  quad caret 148,118 1x32 fill=oklch(0.9 0 0 / 1)
 pop
-clip 106,115 428x360 r=0
-  text label 114,118 412x17 "item1" size=13 color=oklch(0.97 0 0 / 0.92)
-  clip 114,135 412x15 r=0
-    text detail 114,135 48x15 "number 1" size=11 color=oklch(0.97 0 0 / 0.62)
+quad separator 76,163 648x1 fill=oklch(1 0 0 / 0.06)
+clip 76,164 648x360 r=0
+  text label 76,168 648x17 "item1" size=13 color=oklch(0.97 0 0 / 0.92)
+  clip 76,185 648x15 r=0
+    text detail 76,185 48x15 "number 1" size=11 color=oklch(0.97 0 0 / 0.62)
   pop
-  quad pick:item10 106,155 428x40 r=6 fill=oklch(1 0 0 / 0.1)
-  text label 114,158 412x17 "item10" size=13 color=oklch(0.97 0 0 / 0.92)
-  clip 114,175 412x15 r=0
-    text detail 114,175 54x15 "number 10" size=11 color=oklch(0.97 0 0 / 0.62)
+  quad pick:item10 76,204 648x40 fill=oklch(1 0 0 / 0.1)
+  text label 76,208 648x17 "item10" size=13 color=oklch(0.97 0 0 / 0.92)
+  clip 76,225 648x15 r=0
+    text detail 76,225 54x15 "number 10" size=11 color=oklch(0.97 0 0 / 0.62)
   pop
-  text label 114,198 412x17 "item11" size=13 color=oklch(0.97 0 0 / 0.92)
-  clip 114,215 412x15 r=0
-    text detail 114,215 54x15 "number 11" size=11 color=oklch(0.97 0 0 / 0.62)
+  text label 76,248 648x17 "item11" size=13 color=oklch(0.97 0 0 / 0.92)
+  clip 76,265 648x15 r=0
+    text detail 76,265 54x15 "number 11" size=11 color=oklch(0.97 0 0 / 0.62)
   pop
-  text label 114,238 412x17 "item12" size=13 color=oklch(0.97 0 0 / 0.92)
-  clip 114,255 412x15 r=0
-    text detail 114,255 54x15 "number 12" size=11 color=oklch(0.97 0 0 / 0.62)
+  text label 76,288 648x17 "item12" size=13 color=oklch(0.97 0 0 / 0.92)
+  clip 76,305 648x15 r=0
+    text detail 76,305 54x15 "number 12" size=11 color=oklch(0.97 0 0 / 0.62)
   pop
-  text label 114,278 412x17 "item13" size=13 color=oklch(0.97 0 0 / 0.92)
-  clip 114,295 412x15 r=0
-    text detail 114,295 54x15 "number 13" size=11 color=oklch(0.97 0 0 / 0.62)
+  text label 76,328 648x17 "item13" size=13 color=oklch(0.97 0 0 / 0.92)
+  clip 76,345 648x15 r=0
+    text detail 76,345 54x15 "number 13" size=11 color=oklch(0.97 0 0 / 0.62)
   pop
-  text label 114,318 412x17 "item14" size=13 color=oklch(0.97 0 0 / 0.92)
-  clip 114,335 412x15 r=0
-    text detail 114,335 54x15 "number 14" size=11 color=oklch(0.97 0 0 / 0.62)
+  text label 76,368 648x17 "item14" size=13 color=oklch(0.97 0 0 / 0.92)
+  clip 76,385 648x15 r=0
+    text detail 76,385 54x15 "number 14" size=11 color=oklch(0.97 0 0 / 0.62)
   pop
-  text label 114,358 412x17 "item15" size=13 color=oklch(0.97 0 0 / 0.92)
-  clip 114,375 412x15 r=0
-    text detail 114,375 54x15 "number 15" size=11 color=oklch(0.97 0 0 / 0.62)
+  text label 76,408 648x17 "item15" size=13 color=oklch(0.97 0 0 / 0.92)
+  clip 76,425 648x15 r=0
+    text detail 76,425 54x15 "number 15" size=11 color=oklch(0.97 0 0 / 0.62)
   pop
-  text label 114,398 412x17 "item16" size=13 color=oklch(0.97 0 0 / 0.92)
-  clip 114,415 412x15 r=0
-    text detail 114,415 54x15 "number 16" size=11 color=oklch(0.97 0 0 / 0.62)
+  text label 76,448 648x17 "item16" size=13 color=oklch(0.97 0 0 / 0.92)
+  clip 76,465 648x15 r=0
+    text detail 76,465 54x15 "number 16" size=11 color=oklch(0.97 0 0 / 0.62)
   pop
-  text label 114,438 412x17 "item17" size=13 color=oklch(0.97 0 0 / 0.92)
-  clip 114,455 412x15 r=0
-    text detail 114,455 54x15 "number 17" size=11 color=oklch(0.97 0 0 / 0.62)
+  text label 76,488 648x17 "item17" size=13 color=oklch(0.97 0 0 / 0.92)
+  clip 76,505 648x15 r=0
+    text detail 76,505 54x15 "number 17" size=11 color=oklch(0.97 0 0 / 0.62)
   pop
-  text label 114,478 412x17 "item18" size=13 color=oklch(0.97 0 0 / 0.92)
-  clip 114,495 412x15 r=0
-    text detail 114,495 54x15 "number 18" size=11 color=oklch(0.97 0 0 / 0.62)
+  text label 76,528 648x17 "item18" size=13 color=oklch(0.97 0 0 / 0.92)
+  clip 76,545 648x15 r=0
+    text detail 76,545 54x15 "number 18" size=11 color=oklch(0.97 0 0 / 0.62)
   pop
-  text label 114,518 412x17 "item19" size=13 color=oklch(0.97 0 0 / 0.92)
-  clip 114,535 412x15 r=0
-    text detail 114,535 54x15 "number 19" size=11 color=oklch(0.97 0 0 / 0.62)
+  text label 76,568 648x17 "item19" size=13 color=oklch(0.97 0 0 / 0.92)
+  clip 76,585 648x15 r=0
+    text detail 76,585 54x15 "number 19" size=11 color=oklch(0.97 0 0 / 0.62)
   pop
 pop

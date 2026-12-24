@@ -452,8 +452,9 @@ impl Launcher {
         let hooked = self.state.read(app).catalog.borrow().hook.is_some();
         self.picker
             .set_note(app, if hooked { "" } else { NOT_HERE });
-        // Near the top, as a search panel: a fifth of the way down.
-        let top = (app.viewport().height * 0.2).round().max(24.0);
+        // Near the top, as a search panel: 21% of the way down, as the
+        // Spotlight prototype places it.
+        let top = (app.viewport().height * 0.21).round().max(24.0);
         self.picker.float_at_top(app, top);
         self.picker.open(app);
     }

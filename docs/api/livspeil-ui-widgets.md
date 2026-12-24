@@ -804,7 +804,7 @@ impl Picker {
         placeholder: impl Into<SharedString>,
         nothing: impl Into<SharedString>,
     );
-    /// Float near the top of the window, `top` px below its edge, as a launcher does ([`Dialog::floating`]): no title drawn, a clear scrim (a press on it closes the picker), a short fade and scale.
+    /// Float near the top of the window, `top` px below its edge, as a launcher does ([`Dialog::floating`]): no title drawn, a dimmed scrim (a press on it closes the picker), a short fade and scale.
     pub fn float_at_top(self, app: &mut App, top: f32);
     /// Show `rows` rows at once (at least one; 9 unless set); more scroll.
     pub fn set_rows(self, app: &mut App, rows: usize);
@@ -1283,6 +1283,12 @@ impl TextField {
     pub fn width(mut self, w: f32) -> Self;
     /// Be as wide as what the field is in, instead of a fixed width.
     pub fn fill(mut self) -> Self;
+    /// Font size in px (the theme's body size unless set); the field grows to twice it, so a large query keeps its proportions.
+    pub fn font_size(mut self, size: f32) -> Self;
+    /// Extra letter spacing in em, negative to tighten (macOS queries run slightly tight at display sizes).
+    pub fn tracking(mut self, em: f32) -> Self;
+    /// No frame of its own: transparent, no border, no hover, no inner padding.
+    pub fn bare(mut self) -> Self;
     /// Disable.
     pub fn disabled(mut self, d: bool) -> Self;
     /// Element name (must be unique; default `textfield:<entity>`).

@@ -25,7 +25,7 @@ fn fixture() -> Fx {
     let picked = Rc::new(RefCell::new(Vec::new()));
     let log = picked.clone();
     let mut out = None;
-    let (mut h, env) = host_sized(Size::new(640.0, 520.0), |app, env| {
+    let (mut h, env) = host_sized(Size::new(800.0, 600.0), |app, env| {
         let items = (0..20)
             .map(|i| PickerItem::new(format!("item{i}"), format!("number {i}")))
             .collect::<Vec<_>>();
@@ -159,6 +159,17 @@ fn it_looks_like_this() {
     f.type_text("item1");
     f.key("down");
     assert_golden(&golden_dir(), "picker", &scene(&f.h));
+}
+
+#[test]
+fn the_floating_spotlight_looks_like_this() {
+    let mut f = fixture();
+    f.picker.float_at_top(&mut f.h.app, 60.0);
+    f.picker.set_rows(&mut f.h.app, 9);
+    f.open();
+    f.type_text("item1");
+    f.key("down");
+    assert_golden(&golden_dir(), "picker-floating", &scene(&f.h));
 }
 
 #[test]
