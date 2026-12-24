@@ -248,7 +248,7 @@ accent = "oklch(0.70 0.15 300)"
 "surface.0" = "#101014"
 
 [components.launcher]      # one widget's sizes
-radius = 22
+radius = 26
 ```
 
 | Key | Type | Default | Meaning |
@@ -316,7 +316,7 @@ is `row_radius` plus the space around the rows.
 | `components.picker.search.gap` | 0 to 100 | 12 | Space between the search icon and the query. |
 | `components.picker.search.caret_width` | 1 to 10 | 2 | Width of the query's caret. |
 | `components.launcher.width` | 160 to 4000 | 680 | Width of the panel, kept inside the screen. |
-| `components.launcher.radius` | 0 to 100 | 18 | Corner radius of the panel. |
+| `components.launcher.radius` | 0 to 100 | 22 | Corner radius of the panel. |
 | `components.launcher.pad_x` | 0 to 200 | 15 | Space between the panel's sides and what it holds. |
 | `components.launcher.pad_y` | 0 to 200 | 11 | Space above and below the rows. |
 | `components.launcher.top` | 0 to 1 | 0.24 | Where the panel starts, as a part of the screen's height. |

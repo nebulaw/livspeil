@@ -216,7 +216,7 @@ component_styles! {
         /// Width of the panel, kept inside the screen.
         width: f32 = 680.0, 160.0 to 4000.0;
         /// Corner radius of the panel.
-        radius: f32 = 18.0, 0.0 to 100.0;
+        radius: f32 = 22.0, 0.0 to 100.0;
         /// Space between the panel's sides and what it holds.
         pad_x: f32 = 15.0, 0.0 to 200.0;
         /// Space above and below the rows.
