@@ -527,7 +527,7 @@ One piece of work each, on `main` when the checks pass.
   the installed apps, floating near the top of the desktop above the
   windows (centred, a fifth of the way down, 460 px wide, eight rows of
   40 px; more scroll). It is the widget `Picker` made to float
-  (`Picker::float_at_top`, `Dialog::floating`): no title drawn, a clear
+  (`Picker::float`, `Dialog::floating`): no title drawn, a clear
   scrim that still takes presses, opening in 150 ms (fade, and scale from
   97%), closing in 100 ms (fade), eased tweens that never overshoot;
   under Reduce Motion only the fades stay. Typing filters at once, Up and

@@ -245,6 +245,9 @@ e3 = ["0 14 40 / 0.6", "0 2 6 / 0.5"]
 [colors.dark]               # per-scheme color roles
 accent = "oklch(0.70 0.15 300)"
 "surface.0" = "#101014"
+
+[components.spotlight]      # one widget's sizes
+radius = 22
 ```
 
 | Key | Type | Default | Meaning |
@@ -283,6 +286,31 @@ Text tracking follows the type scale: each size gets Inter's dynamic
 metrics, `-0.0223 + 0.185 * e^(-0.1745 * size)` em; changing `type_sizes`
 recomputes it. It is not configurable in the file yet. The accent is used with its lightness clamped for contrast
 against `surface.1` (a lightness difference of at least 0.30).
+
+### Component styles
+
+Sizes that belong to one widget, applied as the file is saved, also to one
+that is open. `[components.picker]` is the rows of every picker (the
+spotlight's, and Dream's lists in a dialog); `[components.spotlight]` is the
+panel of the spotlight (mod+Space). For corners that run parallel, `radius`
+is `row_radius` plus the space around the rows.
+
+| Key | Range | Default | Meaning |
+|---|---|---|---|
+| `components.picker.row_height` | 16 to 200 | 44 | Height of a row. |
+| `components.picker.row_radius` | 0 to 100 | 13 | Corner radius of a row's highlight. |
+| `components.picker.row_gap` | 0 to 100 | 4 | Space between two rows. |
+| `components.picker.row_inset` | 0 to 100 | 10 | Space between a row's sides and what it holds. |
+| `components.picker.icon_size` | 8 to 128 | 24 | Side of a row's icon, never more than the row's height. |
+| `components.picker.icon_gap` | 0 to 100 | 12 | Space between a row's icon and its label. |
+| `components.picker.note_gap` | 0 to 100 | 8 | Space above and below the note under the rows. |
+| `components.spotlight.width` | 160 to 4000 | 680 | Width of the panel, kept inside the screen. |
+| `components.spotlight.radius` | 0 to 100 | 18 | Corner radius of the panel. |
+| `components.spotlight.pad_x` | 0 to 200 | 15 | Space between the panel's sides and what it holds. |
+| `components.spotlight.pad_y` | 0 to 200 | 11 | Space above and below the rows. |
+| `components.spotlight.top` | 0 to 1 | 0.24 | Where the panel starts, as a part of the screen's height. |
+| `components.spotlight.rows` | 1 to 50 | 8 | Rows shown at once; more scroll. |
+| `components.spotlight.open_scale` | 0.5 to 1 | 0.94 | The scale it opens from and closes to; 1 only fades. |
 
 Material tiers work as follows: T2 uses the full recipe. T1 halves the blur
 and drops the saturation boost. T0, and `reduce_transparency = true`, use an

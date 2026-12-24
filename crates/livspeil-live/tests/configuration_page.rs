@@ -182,3 +182,25 @@ fn the_configuration_page_names_every_key_the_parsers_accept() {
         "docs/configuration.md does not name these keys: {missing:#?}"
     );
 }
+
+/// The page's row for a component setting is the code's own words.
+#[test]
+fn the_page_gives_every_component_setting_as_the_code_has_it() {
+    let page = include_str!("../../../docs/configuration.md");
+    let missing: Vec<String> = livspeil_ui_theme::Components::settings()
+        .iter()
+        .map(|s| {
+            let default = s.default.map_or("unset".to_owned(), |d| d.to_string());
+            format!(
+                "| `{}.{}` | {} to {} | {default} | {} |",
+                s.table, s.name, s.min, s.max, s.about
+            )
+        })
+        .filter(|row| !page.contains(row))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "docs/configuration.md lacks these rows:\n{}",
+        missing.join("\n")
+    );
+}

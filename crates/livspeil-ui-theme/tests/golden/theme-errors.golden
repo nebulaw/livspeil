@@ -1,4 +1,4 @@
-unknown-key: theme.toml:1:1: unknown field `colour`, expected one of `scheme`, `density`, `tier`, `reduce_transparency`, `spacing`, `type_sizes`, `icon_sizes`, `radii`, `elevation`, `elevation_light`, `elevation_dark`, `colors`, `metrics`
+unknown-key: theme.toml:1:1: unknown field `colour`, expected one of `scheme`, `density`, `tier`, `reduce_transparency`, `spacing`, `type_sizes`, `icon_sizes`, `radii`, `elevation`, `elevation_light`, `elevation_dark`, `colors`, `metrics`, `components`
 scheme: theme.toml:1:10: unknown scheme `sepia` (dark, light)
 spacing-length: theme.toml:1:11: expected 7 values, got 3
 negative-radius: theme.toml:2:6: size must be between 0 and 1000, got -2
@@ -7,3 +7,8 @@ color-value: theme.toml:2:10: color component out of range (L and A in 0..1, C >
 shadow: theme.toml:2:7: shadow layer `0 x 4`: expected numbers `x y blur [spread] [/ alpha]`
 elevation-name: theme.toml:2:1: unknown elevation `e9` (known: e1, e2, e3, e4)
 tier: theme.toml:1:8: unknown tier `t3` (t0, t1, t2)
+component: theme.toml:1:13: unknown field `dock`, expected `picker` or `spotlight`
+component-key: theme.toml:2:1: unknown field `height`, expected one of `row_height`, `row_radius`, `row_gap`, `row_inset`, `icon_size`, `icon_gap`, `note_gap`
+component-range: theme.toml:2:14: `row_height` must be between 16 and 200, got 0
+component-nan: theme.toml:2:10: `radius` must be between 0 and 100, got NaN
+component-whole: theme.toml:2:8: `rows` must be a whole number between 1 and 50, got 2.5

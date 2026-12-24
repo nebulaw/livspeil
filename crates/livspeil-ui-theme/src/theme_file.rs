@@ -27,6 +27,9 @@
 //! [colors.dark]
 //! accent = "oklch(0.70 0.15 300)"
 //! "surface.0" = "#101014"
+//!
+//! [components.spotlight]      # one widget's sizes
+//! radius = 22
 //! ```
 
 use std::collections::BTreeMap;
@@ -36,6 +39,7 @@ use serde::Deserialize;
 use toml::Spanned;
 
 use crate::color::Color;
+use crate::components::RawComponents;
 use crate::error::ConfigError;
 use crate::tokens::{
     COLOR_ROLE_NAMES, ColorRoles, Density, DensityMetrics, Scheme, Shadow, ShadowLayer, Theme, Tier,
@@ -165,11 +169,14 @@ impl Theme {
                 apply_colors(&mut tokens.light, map, &err)?;
             }
         }
+        if let Some(c) = raw.components {
+            c.apply(&mut tokens.components, &err)?;
+        }
         Ok(theme)
     }
 }
 
-type ErrFn<'a> = dyn Fn(Range<usize>, String) -> ConfigError + 'a;
+pub(crate) type ErrFn<'a> = dyn Fn(Range<usize>, String) -> ConfigError + 'a;
 
 #[allow(clippy::cast_possible_truncation)]
 fn size(v: &Spanned<f64>, err: &ErrFn<'_>) -> Result<f32, ConfigError> {
@@ -311,6 +318,7 @@ struct RawTheme {
     elevation_dark: Option<RawElevations>,
     colors: Option<RawColors>,
     metrics: Option<RawDensities>,
+    components: Option<RawComponents>,
 }
 
 #[derive(Deserialize)]

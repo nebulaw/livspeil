@@ -5,10 +5,17 @@
 //! scale.
 //!
 //! Each setting is written once, in the `component_styles!` table below:
-//! its name, default, range and description. The style structs widgets read
-//! and the list of settings ([`Components::settings`]) both come from it.
+//! its name, default, range and description. The style structs widgets read,
+//! their tables in `theme.toml` and the list of settings
+//! ([`Components::settings`]) all come from it.
 //! Widgets read their style from the theme at every render and keep no copy,
 //! so a changed theme reaches one that is open.
+
+use serde::Deserialize;
+use toml::Spanned;
+
+use crate::error::ConfigError;
+use crate::theme_file::ErrFn;
 
 /// One component setting, described.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,27 +36,65 @@ pub struct StyleSetting {
 
 /// What a setting can hold.
 trait Value: Copy {
+    /// What a value must be, for the mistake that names it.
+    const KIND: &'static str = "";
+
+    /// From a number of the file, already in range.
+    fn from_number(x: f64) -> Option<Self>;
+
     /// As a number; `None` when unset.
     fn number(self) -> Option<f32>;
 }
 
 impl Value for f32 {
+    #[allow(clippy::cast_possible_truncation)]
+    fn from_number(x: f64) -> Option<Self> {
+        Some(x as f32)
+    }
+
     fn number(self) -> Option<f32> {
         Some(self)
     }
 }
 
 impl Value for usize {
+    const KIND: &'static str = "a whole number ";
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn from_number(x: f64) -> Option<Self> {
+        (x.fract() == 0.0 && x >= 0.0).then_some(x as usize)
+    }
+
     #[allow(clippy::cast_precision_loss)]
     fn number(self) -> Option<f32> {
         Some(self as f32)
     }
 }
 
+/// The value of the setting `name`, between `min` and `max`.
+fn read<V: Value>(
+    name: &str,
+    value: &Spanned<f64>,
+    (min, max): (f64, f64),
+    err: &ErrFn<'_>,
+) -> Result<V, ConfigError> {
+    let x = *value.get_ref();
+    Some(x)
+        .filter(|x| (min..=max).contains(x))
+        .and_then(V::from_number)
+        .ok_or_else(|| {
+            let kind = V::KIND;
+            err(
+                value.span(),
+                format!("`{name}` must be {kind}between {min} and {max}, got {x}"),
+            )
+        })
+}
+
 macro_rules! component_styles {
     ($(
         $(#[$meta:meta])*
-        $style:ident, $table:literal {
+        $style:ident, $raw:ident, $table:literal {
             $(
                 #[doc = $about:literal]
                 $field:ident: $ty:ty = $default:expr, $min:literal to $max:literal;
@@ -71,6 +116,22 @@ macro_rules! component_styles {
             }
         }
 
+        /// The table as written: what is absent keeps its default.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct $raw {
+            $($field: Option<Spanned<f64>>,)*
+        }
+
+        impl $raw {
+            fn apply(self, style: &mut $style, err: &ErrFn<'_>) -> Result<(), ConfigError> {
+                $(if let Some(value) = &self.$field {
+                    style.$field = read(stringify!($field), value, ($min, $max), err)?;
+                })*
+                Ok(())
+            }
+        }
+
         impl $style {
             fn settings() -> Vec<StyleSetting> {
                 let style = $style::default();
@@ -89,7 +150,7 @@ macro_rules! component_styles {
 
 component_styles! {
     /// The rows of every picker: the spotlight's and those in a dialog.
-    PickerStyle, "components.picker" {
+    PickerStyle, RawPicker, "components.picker" {
         /// Height of a row.
         row_height: f32 = 44.0, 16.0 to 200.0;
         /// Corner radius of a row's highlight.
@@ -107,7 +168,7 @@ component_styles! {
     }
 
     /// The spotlight: the panel of a picker that floats near the top.
-    SpotlightStyle, "components.spotlight" {
+    SpotlightStyle, RawSpotlight, "components.spotlight" {
         /// Width of the panel, kept inside the screen.
         width: f32 = 680.0, 160.0 to 4000.0;
         /// Corner radius of the panel.
@@ -132,6 +193,26 @@ pub struct Components {
     pub picker: PickerStyle,
     /// The spotlight's panel.
     pub spotlight: SpotlightStyle,
+}
+
+/// `[components]` in `theme.toml`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RawComponents {
+    picker: Option<RawPicker>,
+    spotlight: Option<RawSpotlight>,
+}
+
+impl RawComponents {
+    pub(crate) fn apply(self, styles: &mut Components, err: &ErrFn<'_>) -> Result<(), ConfigError> {
+        if let Some(raw) = self.picker {
+            raw.apply(&mut styles.picker, err)?;
+        }
+        if let Some(raw) = self.spotlight {
+            raw.apply(&mut styles.spotlight, err)?;
+        }
+        Ok(())
+    }
 }
 
 impl Components {
