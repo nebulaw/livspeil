@@ -62,8 +62,8 @@
 //! buffer let go past 16) and signalled by the Floor when Live gives
 //! that commit back; at once when the commit's buffer is not sent to
 //! Live; when the client destroys the buffer (or disconnects); and when
-//! a commit not applied yet is dropped because its surface or client went. Nothing of a commit that drew a protocol error is
-//! shown. Smithay 0.7 never frees the handle of a timeline it imported,
+//! a commit not applied yet is dropped because its surface or client went.
+//! Nothing of a commit that drew a protocol error is shown. Smithay 0.7 never frees the handle of a timeline it imported,
 //! so the render node is opened again (Smithay moves the live timelines
 //! to the new file) when a client disconnects or after 32 imports, at
 //! most once a second, and the old file closes with the last release point

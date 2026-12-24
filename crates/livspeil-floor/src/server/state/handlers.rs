@@ -200,6 +200,7 @@ impl DmabufHandler for ServerState {
         // into it. Commit paths use the same predicate so a rejected object
         // cannot enter the GPU ownership ledger through a later callback.
         if self.accepts_dmabuf(&dmabuf) {
+            self.planes.accepted(&dmabuf);
             let _ = notifier.successful::<ServerState>();
         } else {
             notifier.failed();

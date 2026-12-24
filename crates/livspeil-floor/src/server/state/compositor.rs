@@ -3,7 +3,7 @@
 
 //! The compositor protocol: commits and surface destruction.
 
-use super::explicit_sync::take_release;
+use super::explicit_sync::{synced_object, take_release};
 use super::*;
 
 impl CompositorHandler for ServerState {
@@ -95,10 +95,7 @@ impl CompositorHandler for ServerState {
                 // A surface with explicit sync must have both points with
                 // every buffer (Smithay checks the other cases).
                 let unsynced = if buffer.is_some() && no_points {
-                    states
-                        .data_map
-                        .get::<RefCell<Option<WpLinuxDrmSyncobjSurfaceV1>>>()
-                        .and_then(|cell| cell.try_borrow().ok().and_then(|s| s.clone()))
+                    synced_object(states)
                 } else {
                     None
                 };

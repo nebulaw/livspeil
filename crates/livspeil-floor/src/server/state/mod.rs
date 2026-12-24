@@ -4,10 +4,12 @@
 //! The server's state, its protocol handlers and its loop.
 
 mod budget;
+mod client_files;
 mod clients;
 mod compositor;
 mod content;
 mod content_kind;
+mod dmabuf_planes;
 mod explicit_sync;
 mod frames;
 mod gpu;
@@ -20,7 +22,6 @@ mod output_tests;
 mod pictures;
 #[cfg(test)]
 mod pointer_tests;
-mod pool_files;
 mod popups;
 #[cfg(test)]
 mod removal_tests;
@@ -33,13 +34,14 @@ mod x11_budget_tests;
 mod xwayland_tests;
 
 use budget::{Budget, Charge, NoRoom, Payer};
+use client_files::ClientFiles;
+pub(crate) use client_files::{FilesFull, HeldFile};
 use content::*;
+use dmabuf_planes::Planes;
 use explicit_sync::{Release, Syncobj, Wait};
 use frames::*;
 use gpu::*;
 use pictures::{Lendings, StoredPicture};
-use pool_files::PoolFiles;
-pub(crate) use pool_files::{PoolFile, PoolsFull};
 use popups::*;
 use room::{Episodes, Waiting, WaitingCount};
 
@@ -58,8 +60,8 @@ use smithay::{
     backend::allocator::{Buffer as _, Format as DrmFormat, Fourcc, Modifier, dmabuf::Dmabuf},
     backend::drm::DrmDeviceFd,
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
-    delegate_compositor, delegate_content_type, delegate_data_device, delegate_dmabuf,
-    delegate_fifo, delegate_fractional_scale, delegate_input_method_manager, delegate_layer_shell,
+    delegate_compositor, delegate_content_type, delegate_data_device, delegate_fifo,
+    delegate_fractional_scale, delegate_input_method_manager, delegate_layer_shell,
     delegate_output, delegate_pointer_constraints, delegate_presentation,
     delegate_primary_selection, delegate_relative_pointer, delegate_seat,
     delegate_text_input_manager, delegate_viewporter, delegate_xdg_activation,
@@ -778,8 +780,10 @@ pub(crate) struct ServerState {
     refusals: Episodes,
     /// How many buffers wait for room ([`Waiting`]).
     waiting: WaitingCount,
-    /// The `wl_shm` pool files each client holds (A75).
-    shm_pools: PoolFiles,
+    /// The files each client makes the Floor hold (A75, A94).
+    files: ClientFiles,
+    /// The places of DMA-BUF planes among them.
+    planes: Planes,
     /// The shared-memory pictures Live has.
     lendings: Lendings,
     dmabuf: DmabufState,
@@ -1092,8 +1096,6 @@ delegate_layer_shell!(ServerState);
 delegate_xdg_shell!(ServerState);
 
 delegate_fractional_scale!(ServerState);
-
-delegate_dmabuf!(ServerState);
 
 delegate_viewporter!(ServerState);
 delegate_content_type!(ServerState);

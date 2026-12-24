@@ -23,15 +23,15 @@ use smithay::reexports::wayland_server::{
 };
 
 use super::picture::{Area, BadBuffer, Crop, Format, Layout, Picture};
-use super::state::{PoolFile, PoolsFull, ServerState};
+use super::state::{HeldFile, ServerState};
 
 /// A client's pool: its file, the size it declared, and its place among
-/// the pool files the client may hold.
+/// the files the client may make the Floor hold.
 #[derive(Debug)]
 pub(crate) struct Pool {
     file: File,
     size: AtomicU64,
-    _place: PoolFile,
+    _place: HeldFile,
 }
 
 /// A buffer: its pool and where it is in it.
@@ -147,14 +147,10 @@ impl Dispatch<WlShm, ()> for ServerState {
             );
             return;
         }
-        let place = match state.take_pool_file(client) {
+        let place = match state.take_file(client) {
             Ok(place) => place,
-            Err(PoolsFull { cap }) => {
-                tracing::warn!(client = ?client.id(), cap, "floor server: too many shm pools");
-                shm.post_error(
-                    wl_shm::Error::InvalidFd,
-                    format!("too many pools: a client may hold {cap}"),
-                );
+            Err(full) => {
+                shm.post_error(wl_shm::Error::InvalidFd, full.to_string());
                 return;
             }
         };

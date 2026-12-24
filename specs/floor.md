@@ -433,27 +433,35 @@ the session.
   and an X server, built on `epoll`, takes it without harm; X11 apps are
   started by Live with the old one. Short helpers that start nothing
   (`systemctl`, `dbus-update-activation-environment`) are not wrapped.
-- **A client's pool files are bounded.** A `wl_shm` pool keeps its
-  client's file open while the pool or one of its buffers lives. The
-  ledger `server/state/pool_files.rs` gives each pool a place (a
-  `PoolFile`, dropped with the pool), apart from the byte budgets: a
-  client holds at most 1024, Xwayland 8192 (without glamor it makes one
-  pool per pixmap, for every X11 app), and neither more than a quarter of
-  the process's soft limit when the server started (256 under an
-  unraised 1024). Toolkits keep one pool for all their buffers (SCTK, Qt)
-  or one per buffer (GTK 4, Firefox and Chromium without GPU), about
-  three per window, menu and cursor, so a client with 50 windows holds
-  some 200. A client past its cap gets `wl_shm.invalid_fd` and is
-  disconnected; its files go back with its objects. Xwayland is one
-  client for every X11 app, so when it reaches its cap every X11 app
-  closes at once. When the limit leaves Xwayland less than 8192 (a hard
-  limit under 32768 that could not be raised further), the server says so
-  once at start, at `error`, with the caps it gives.
-- **Not bounded yet:** the number of clients (each costs its
-  connection; the raised limit and the waiting listener cover it),
-  DMA-BUF planes (the GPU buffer budget of part 3 bounds their bytes, not
-  their number) and descriptors waiting in a
-  connection's buffer before their request is read (`wayland-backend`'s,
+- **The files a client makes the Floor hold are bounded (A94).** One ledger
+  counts them all, `server/state/client_files.rs`, apart from the byte
+  budgets. A place in it is a value (`HeldFile`), owned with whatever keeps
+  the file open and given back when that is dropped, so nothing counts who
+  still holds what:
+  - a `wl_shm` pool, while the pool or one of its buffers lives;
+  - each plane of a DMA-BUF (`dmabuf_planes.rs`), from the request that
+    hands it over, before any buffer is made of it, until nothing has the
+    buffer: a commit may keep it after the client destroyed it;
+  - a timeline of explicit sync, and each point set, waited on or still to be
+    signalled, as a point keeps its timeline's file after the client destroyed
+    the timeline (so a file may count more than once, never less).
+
+  A client holds at most 2048, Xwayland 8192 (it is one client for every
+  X11 app, and without glamor it makes one pool per pixmap), and neither
+  more than a quarter of the process's soft limit when the server started
+  (256 under an unraised 1024). Toolkits keep one pool for all their buffers
+  (SCTK, Qt) or one per buffer (GTK 4, Firefox and Chromium without GPU),
+  about three per window, menu and cursor; on the GPU a window has up to
+  four buffers of one or two planes and a timeline. So a client with 50
+  windows holds some 400. A client past its cap is disconnected, with a
+  protocol error where one fits; its files go back with its objects. When
+  Xwayland reaches its cap every X11 app closes at once. When the limit
+  leaves Xwayland less than 8192 (a hard limit under 32768 that could not be
+  raised further), the server says so once at start, at `error`, with the
+  caps it gives.
+- **Not bounded:** the number of clients (each costs its connection; the
+  raised limit and the waiting listener cover it) and descriptors waiting in
+  a connection's buffer before their request is read (`wayland-backend`'s,
   not counted here).
 
 ## Part 2: Surface trees

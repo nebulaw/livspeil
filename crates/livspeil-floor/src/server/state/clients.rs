@@ -93,7 +93,8 @@ impl ServerState {
             },
             refusals: Episodes::default(),
             waiting: WaitingCount::default(),
-            shm_pools: PoolFiles::new(crate::open_files::current_limit()),
+            planes: Planes::default(),
+            files: ClientFiles::new(crate::open_files::current_limit()),
             lendings: Lendings::default(),
             dmabuf: DmabufState::new(),
             dmabuf_global: None,
@@ -198,10 +199,19 @@ impl ServerState {
         });
     }
 
-    /// One more `wl_shm` pool file for `client`, unless it holds its cap.
-    pub(crate) fn take_pool_file(&mut self, client: &Client) -> Result<PoolFile, PoolsFull> {
+    /// One more file for `client`, unless it holds its cap: the caller then
+    /// cuts it off.
+    pub(crate) fn take_file(&mut self, client: &Client) -> Result<HeldFile, FilesFull> {
         let xwayland = self.xwayland.client_id() == Some(client.id());
-        self.shm_pools.take(client.id(), xwayland)
+        let taken = self.files.take(client.id(), xwayland).or_else(|_| {
+            // Some may be of buffers gone since.
+            self.planes.sweep();
+            self.files.take(client.id(), xwayland)
+        });
+        if let Err(full) = &taken {
+            tracing::warn!(client = ?client.id(), cap = full.cap, "floor server: a client has too many files");
+        }
+        taken
     }
 
     pub(super) fn add_client(&mut self, stream: UnixStream) {

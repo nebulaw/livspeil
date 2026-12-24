@@ -16,9 +16,10 @@
 use smithay::backend::drm::WeakDrmDeviceFd;
 use smithay::reexports::wayland_protocols::wp::linux_drm_syncobj::v1::server::{
     wp_linux_drm_syncobj_manager_v1::{self, WpLinuxDrmSyncobjManagerV1},
-    wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
+    wp_linux_drm_syncobj_surface_v1,
+    wp_linux_drm_syncobj_timeline_v1::{self, WpLinuxDrmSyncobjTimelineV1},
 };
-use smithay::reexports::wayland_server::{delegate_dispatch, delegate_global_dispatch};
+use smithay::reexports::wayland_server::delegate_global_dispatch;
 use smithay::utils::HookId;
 use smithay::wayland::compositor::{Cacheable, remove_pre_commit_hook};
 use smithay::wayland::drm_syncobj::{
@@ -75,6 +76,19 @@ pub(super) struct Syncobj {
     opened: Instant,
     /// A timer will open it again.
     timer: bool,
+    /// The places of the timelines each client imported, one a timeline.
+    timelines: HashMap<ClientId, Vec<HeldFile>>,
+    /// The points set for the next commit, by the object that set them.
+    pending: HashMap<ObjectId, PendingPoints>,
+}
+
+/// The places of the points a client set for the next commit of a surface:
+/// each point keeps its timeline's file open, also once the client destroyed
+/// the timeline.
+#[derive(Debug, Default)]
+struct PendingPoints {
+    acquire: Option<HeldFile>,
+    release: Option<HeldFile>,
 }
 
 impl Syncobj {
@@ -87,7 +101,8 @@ impl Syncobj {
     /// Clients went: forget those of its users that `lives` does not know,
     /// and open the render node again, which closes their timelines.
     pub(super) fn clients_gone(&mut self, lives: impl Fn(&ClientId) -> bool) {
-        self.users.retain(lives);
+        self.users.retain(&lives);
+        self.timelines.retain(|client, _| lives(client));
         self.due |= self.any;
     }
 }
@@ -99,6 +114,8 @@ pub(super) struct Release {
     point: DrmSyncPoint,
     /// The render node opening its timeline may live on.
     _opening: DrmDeviceFd,
+    /// The place of its timeline's file.
+    _file: Option<HeldFile>,
 }
 
 impl Drop for Release {
@@ -144,17 +161,22 @@ pub(super) fn take_release(surface: &WlSurface) -> Option<Release> {
 pub(super) struct Wait {
     pub(super) client: ClientKey,
     pub(super) surface: ObjectId,
-    /// The source that wakes it.
+    /// The source that wakes it, and the place of its eventfd.
     token: RegistrationToken,
+    _file: Option<HeldFile>,
 }
 
 impl ServerState {
     /// Take over the points of the commit pending on `surface`: the commit
     /// keeps its release point, and waits for its acquire point.
     fn take_points(&mut self, surface: &WlSurface) {
-        let Some(opening) = self.syncobj.as_ref().map(|s| s.device.clone()) else {
+        let Some(syncobj) = self.syncobj.as_mut() else {
             return;
         };
+        let opening = syncobj.device.clone();
+        let mut files = with_states(surface, synced_object)
+            .and_then(|object| syncobj.pending.remove(&object.id()))
+            .unwrap_or_default();
         let (acquire, dmabuf) = with_states(surface, |states| {
             let mut points = states.cached_state.get::<DrmSyncobjCachedState>();
             let points = points.pending();
@@ -162,6 +184,7 @@ impl ServerState {
                 states.cached_state.get::<Committed>().pending().0 = Some(Release {
                     point,
                     _opening: opening,
+                    _file: files.release.take(),
                 });
             }
             let mut attributes = states.cached_state.get::<SurfaceAttributes>();
@@ -172,7 +195,7 @@ impl ServerState {
             (points.acquire_point.take(), dmabuf)
         });
         if let Some(acquire) = acquire
-            && !self.wait_for_point(surface, &acquire)
+            && !self.wait_for_point(surface, &acquire, files.acquire)
             && let Some(dmabuf) = dmabuf
         {
             self.wait_for_drawing(surface, &dmabuf);
@@ -182,21 +205,19 @@ impl ServerState {
     /// Block the commit pending on `surface` until `point` is signalled.
     /// False when it cannot wait on it. A client with [`MAX_WAITS`] commits
     /// waiting already is cut off instead.
-    fn wait_for_point(&mut self, surface: &WlSurface, point: &DrmSyncPoint) -> bool {
+    fn wait_for_point(
+        &mut self,
+        surface: &WlSurface,
+        point: &DrmSyncPoint,
+        file: Option<HeldFile>,
+    ) -> bool {
         let (Some(client), Some(key)) = (surface.client(), self.client_key(surface)) else {
             return false;
         };
         if self.waits.values().filter(|w| w.client == key).count() >= MAX_WAITS {
             tracing::info!("floor server: too many commits waiting: client cut off");
-            client.kill(
-                &self.dh,
-                ProtocolError {
-                    code: 2,
-                    object_id: 1,
-                    object_interface: "wl_display".to_owned(),
-                    message: format!("more than {MAX_WAITS} commits wait on acquire points"),
-                },
-            );
+            let why = format!("more than {MAX_WAITS} commits wait on acquire points");
+            cut_off(&client, &self.dh, why);
             return true;
         }
         let (blocker, source) = match point.generate_blocker() {
@@ -225,6 +246,7 @@ impl ServerState {
                 client: key,
                 surface: surface.id(),
                 token,
+                _file: file,
             },
         );
         add_blocker(surface, blocker);
@@ -316,11 +338,13 @@ impl ServerState {
             due: false,
             opened: Instant::now(),
             timer: false,
+            timelines: HashMap::new(),
+            pending: HashMap::new(),
         });
     }
 
-    /// `client` imports a timeline.
-    fn timeline_imported(&mut self, client: &Client, dh: &DisplayHandle) {
+    /// `client` imports a timeline, whose file has `place`.
+    fn timeline_imported(&mut self, client: &Client, dh: &DisplayHandle, place: HeldFile) {
         let Some(syncobj) = self.syncobj.as_mut() else {
             return;
         };
@@ -337,10 +361,36 @@ impl ServerState {
                 "floor server: a client uses explicit sync"
             );
         }
+        syncobj
+            .timelines
+            .entry(client.id())
+            .or_default()
+            .push(place);
         syncobj.imports += 1;
         syncobj.any = true;
         syncobj.due |= syncobj.imports >= REOPEN_IMPORTS;
     }
+}
+
+/// The explicit sync object of a surface, if it has one (Smithay keeps it).
+pub(super) fn synced_object(states: &SurfaceData) -> Option<WpLinuxDrmSyncobjSurfaceV1> {
+    let kept = states
+        .data_map
+        .get::<RefCell<Option<WpLinuxDrmSyncobjSurfaceV1>>>()?;
+    kept.try_borrow().ok()?.clone()
+}
+
+/// Disconnect `client`, for which no protocol error fits.
+fn cut_off(client: &Client, dh: &DisplayHandle, why: String) {
+    client.kill(
+        dh,
+        ProtocolError {
+            code: 2,
+            object_id: 1,
+            object_interface: "wl_display".to_owned(),
+            message: why,
+        },
+    );
 }
 
 /// Run [`ServerState::take_points`] with each commit of `surface`, after
@@ -394,15 +444,10 @@ impl DrmSyncobjHandler for ServerState {
     }
 }
 
-// Smithay's `delegate_drm_syncobj!`, but the manager's requests pass here.
+// Smithay's `delegate_drm_syncobj!`, but the files clients hand over have
+// their places.
 delegate_global_dispatch!(ServerState: [
     WpLinuxDrmSyncobjManagerV1: DrmSyncobjGlobalData
-] => DrmSyncobjState);
-delegate_dispatch!(ServerState: [
-    WpLinuxDrmSyncobjSurfaceV1: DrmSyncobjSurfaceData
-] => DrmSyncobjState);
-delegate_dispatch!(ServerState: [
-    WpLinuxDrmSyncobjTimelineV1: DrmSyncobjTimelineData
 ] => DrmSyncobjState);
 
 impl Dispatch<WpLinuxDrmSyncobjManagerV1, ()> for ServerState {
@@ -415,12 +460,18 @@ impl Dispatch<WpLinuxDrmSyncobjManagerV1, ()> for ServerState {
         dh: &DisplayHandle,
         data_init: &mut DataInit<'_, Self>,
     ) {
-        use wp_linux_drm_syncobj_manager_v1::Request;
+        use wp_linux_drm_syncobj_manager_v1::{Error, Request};
         let synced = match &request {
-            Request::ImportTimeline { .. } => {
-                state.timeline_imported(client, dh);
-                None
-            }
+            Request::ImportTimeline { .. } => match state.take_file(client) {
+                Ok(place) => {
+                    state.timeline_imported(client, dh, place);
+                    None
+                }
+                Err(full) => {
+                    resource.post_error(Error::InvalidTimeline, full.to_string());
+                    return;
+                }
+            },
             Request::GetSurface { surface, .. } => Some(surface.clone()),
             _ => None,
         };
@@ -430,6 +481,89 @@ impl Dispatch<WpLinuxDrmSyncobjManagerV1, ()> for ServerState {
         if let Some(surface) = synced {
             hook_commits(&surface);
         }
+    }
+}
+
+impl Dispatch<WpLinuxDrmSyncobjSurfaceV1, DrmSyncobjSurfaceData> for ServerState {
+    fn request(
+        state: &mut Self,
+        client: &Client,
+        synced: &WpLinuxDrmSyncobjSurfaceV1,
+        request: wp_linux_drm_syncobj_surface_v1::Request,
+        data: &DrmSyncobjSurfaceData,
+        dh: &DisplayHandle,
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        use wp_linux_drm_syncobj_surface_v1::Request;
+        if matches!(
+            request,
+            Request::SetAcquirePoint { .. } | Request::SetReleasePoint { .. }
+        ) {
+            let place = match state.take_file(client) {
+                Ok(place) => Some(place),
+                // No error of this protocol fits.
+                Err(full) => return cut_off(client, dh, full.to_string()),
+            };
+            if let Some(syncobj) = state.syncobj.as_mut() {
+                let pending = syncobj.pending.entry(synced.id()).or_default();
+                match request {
+                    Request::SetAcquirePoint { .. } => pending.acquire = place,
+                    _ => pending.release = place,
+                }
+            }
+        }
+        type Object = WpLinuxDrmSyncobjSurfaceV1;
+        <DrmSyncobjState as Dispatch<Object, DrmSyncobjSurfaceData, Self>>::request(
+            state, client, synced, request, data, dh, data_init,
+        );
+    }
+
+    fn destroyed(
+        state: &mut Self,
+        _client: ClientId,
+        synced: &WpLinuxDrmSyncobjSurfaceV1,
+        _data: &DrmSyncobjSurfaceData,
+    ) {
+        if let Some(syncobj) = state.syncobj.as_mut() {
+            syncobj.pending.remove(&synced.id());
+        }
+    }
+}
+
+impl Dispatch<WpLinuxDrmSyncobjTimelineV1, DrmSyncobjTimelineData> for ServerState {
+    fn request(
+        state: &mut Self,
+        client: &Client,
+        timeline: &WpLinuxDrmSyncobjTimelineV1,
+        request: wp_linux_drm_syncobj_timeline_v1::Request,
+        data: &DrmSyncobjTimelineData,
+        dh: &DisplayHandle,
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        type Object = WpLinuxDrmSyncobjTimelineV1;
+        <DrmSyncobjState as Dispatch<Object, DrmSyncobjTimelineData, Self>>::request(
+            state, client, timeline, request, data, dh, data_init,
+        );
+    }
+
+    fn destroyed(
+        state: &mut Self,
+        client: ClientId,
+        timeline: &WpLinuxDrmSyncobjTimelineV1,
+        data: &DrmSyncobjTimelineData,
+    ) {
+        if let Some(syncobj) = state.syncobj.as_mut()
+            && let Entry::Occupied(mut places) = syncobj.timelines.entry(client.clone())
+        {
+            places.get_mut().pop();
+            if places.get().is_empty() {
+                places.remove();
+            }
+        }
+        type Object = WpLinuxDrmSyncobjTimelineV1;
+        <DrmSyncobjState as Dispatch<Object, DrmSyncobjTimelineData, Self>>::destroyed(
+            state, client, timeline, data,
+        );
     }
 }
 

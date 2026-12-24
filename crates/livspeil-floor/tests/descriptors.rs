@@ -21,10 +21,20 @@ use std::{
 };
 
 use livspeil_floor::{
-    open_files,
+    DmabufLayout, open_files,
     server::{FromFloor, Server, ServerOptions, ToFloor},
 };
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+use smithay_client_toolkit::reexports::protocols::wp::{
+    linux_dmabuf::zv1::client::{
+        zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
+        zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+    },
+    linux_drm_syncobj::v1::client::{
+        wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
+        wp_linux_drm_syncobj_timeline_v1::WpLinuxDrmSyncobjTimelineV1,
+    },
+};
 use wayland_client::{
     Connection, Dispatch, DispatchError, EventQueue, QueueHandle,
     backend::WaylandError,
@@ -69,6 +79,9 @@ fn run_alone(case: &str) {
         out.status.success() && stdout.contains("1 passed"),
         "{case} failed alone:\n{stdout}\n{stderr}"
     );
+    for skipped in stderr.lines().filter(|line| line.starts_with("SKIPPING")) {
+        eprintln!("{skipped}");
+    }
 }
 
 /// The case runs only in the child [`run_alone`] starts.
@@ -266,6 +279,10 @@ impl Dispatch<WlRegistry, GlobalListContents> for ShmUser {
 delegate_noop!(ShmUser: ignore WlShm);
 delegate_noop!(ShmUser: ignore WlShmPool);
 delegate_noop!(ShmUser: ignore WlBuffer);
+delegate_noop!(ShmUser: ignore ZwpLinuxDmabufV1);
+delegate_noop!(ShmUser: ignore ZwpLinuxBufferParamsV1);
+delegate_noop!(ShmUser: ignore WpLinuxDrmSyncobjManagerV1);
+delegate_noop!(ShmUser: ignore WpLinuxDrmSyncobjTimelineV1);
 
 /// A client of `server` with its `wl_shm`.
 fn shm_client(server: &Server) -> (EventQueue<ShmUser>, WlShm) {
@@ -362,5 +379,215 @@ fn n177_alone() {
         "the pools were kept: {} open, {before} before",
         open_descriptors()
     );
+    drop(server);
+}
+
+/// ARGB8888, linear: the one layout the servers here offer.
+const ARGB: u32 = 0x3432_5241;
+const LINEAR: u64 = 0;
+
+/// A server whose clients may hold 64 files each, offering DMA-BUF on render
+/// node 226:128 (which need not be there).
+fn gpu_server() -> Server {
+    set_soft_limit(256);
+    let (server, _rx) = Server::start(
+        ServerOptions {
+            output: (1280, 800),
+            scale: 1.0,
+            listen: false,
+            xwayland: false,
+            xwayland_policy: livspeil_floor::server::XwaylandPolicy::default(),
+            presentation: false,
+            layer_shell: false,
+            text_input: false,
+            unrefreshed_answer: Duration::from_secs(600),
+        },
+        || {},
+    )
+    .expect("server");
+    server.send(ToFloor::Dmabuf {
+        render_node: (226 << 8) | 128,
+        layouts: vec![DmabufLayout {
+            format: ARGB,
+            modifier: LINEAR,
+            plane_count: 1,
+            max_width: 4096,
+            max_height: 4096,
+        }],
+        memory: None,
+    });
+    server
+}
+
+/// A client of `server` with the global `I`, if it is offered.
+fn client_with<I>(server: &Server, version: u32) -> (EventQueue<ShmUser>, Option<I>)
+where
+    I: wayland_client::Proxy + 'static,
+    ShmUser: Dispatch<I, ()>,
+{
+    let (ours, theirs) = UnixStream::pair().expect("socket pair");
+    server.send(ToFloor::AddClient(ours));
+    let conn = Connection::from_socket(theirs).expect("connection");
+    let (globals, queue) = registry_queue_init::<ShmUser>(&conn).expect("globals");
+    let global = globals
+        .bind::<I, _, _>(&queue.handle(), version..=version, ())
+        .ok();
+    (queue, global)
+}
+
+/// A file standing in for a plane of 16 by 16 pixels.
+fn plane_file() -> File {
+    let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").expect("runtime dir"));
+    let path = runtime.join("plane");
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .expect("plane file");
+    file.set_len(16 * 64).expect("plane size");
+    file
+}
+
+/// Parameters of a DMA-BUF with `plane` as their only one.
+fn params_with(
+    queue: &EventQueue<ShmUser>,
+    dmabuf: &ZwpLinuxDmabufV1,
+    plane: &File,
+) -> ZwpLinuxBufferParamsV1 {
+    let params = dmabuf.create_params(&queue.handle(), ());
+    params.add(plane.as_fd(), 0, 0, 64, 0, 0);
+    params
+}
+
+/// The descriptors open come down to `most` within 5 s.
+fn descriptors_fall_to(most: usize) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while open_descriptors() > most && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(open_descriptors() <= most, "{} open", open_descriptors());
+}
+
+/// N198 (A94): the planes of a client's DMA-BUFs are files it makes the Floor
+/// hold, counted from the request that hands them over: buffers destroyed give
+/// theirs back, and a client past its cap is cut off.
+#[test]
+fn n198_a_client_with_too_many_planes_is_cut_off_and_others_go_on() {
+    run_alone("n198_alone");
+}
+
+#[test]
+#[ignore = "run by n198_… in a process of its own"]
+fn n198_alone() {
+    if !alone() {
+        return;
+    }
+    let server = gpu_server();
+    let plane = plane_file();
+    let (mut other, _shm) = shm_client(&server);
+    let (mut hostile, dmabuf) = client_with::<ZwpLinuxDmabufV1>(&server, 3);
+    let dmabuf = dmabuf.expect("linux-dmabuf");
+    let before = open_descriptors();
+
+    // Three times its cap, but never more than its cap at once.
+    for _ in 0..3 {
+        let buffers: Vec<(ZwpLinuxBufferParamsV1, WlBuffer)> = (0..64)
+            .map(|_| {
+                let params = params_with(&hostile, &dmabuf, &plane);
+                let flags = zwp_linux_buffer_params_v1::Flags::empty();
+                let buffer = params.create_immed(16, 16, ARGB, flags, &hostile.handle(), ());
+                (params, buffer)
+            })
+            .collect();
+        hostile
+            .roundtrip(&mut ShmUser)
+            .expect("64 planes are allowed");
+        assert!(open_descriptors() >= before + 64, "the server holds them");
+        for (params, buffer) in buffers {
+            params.destroy();
+            buffer.destroy();
+        }
+        hostile.roundtrip(&mut ShmUser).expect("destroyed");
+    }
+
+    // Planes of buffers never made count too.
+    let _kept: Vec<ZwpLinuxBufferParamsV1> = (0..64)
+        .map(|_| params_with(&hostile, &dmabuf, &plane))
+        .collect();
+    hostile
+        .roundtrip(&mut ShmUser)
+        .expect("64 planes are allowed");
+    let _one_too_many = params_with(&hostile, &dmabuf, &plane);
+    assert!(
+        hostile.roundtrip(&mut ShmUser).is_err(),
+        "the 65th plane was not refused"
+    );
+    descriptors_fall_to(before + 8);
+    other
+        .roundtrip(&mut ShmUser)
+        .expect("the other client goes on");
+    drop(server);
+}
+
+struct RenderNode(File);
+
+impl AsFd for RenderNode {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+}
+impl drm::Device for RenderNode {}
+impl drm::control::Device for RenderNode {}
+
+/// N199 (A94): as N198, for the timelines of explicit sync.
+#[test]
+fn n199_a_client_with_too_many_timelines_is_cut_off_and_others_go_on() {
+    run_alone("n199_alone");
+}
+
+#[test]
+#[ignore = "run by n199_… in a process of its own"]
+fn n199_alone() {
+    use drm::control::Device;
+    if !alone() {
+        return;
+    }
+    let server = gpu_server();
+    let (mut other, _shm) = shm_client(&server);
+    let (mut hostile, manager) = client_with::<WpLinuxDrmSyncobjManagerV1>(&server, 1);
+    let node = File::options()
+        .read(true)
+        .write(true)
+        .open("/dev/dri/renderD128");
+    let (Some(manager), Ok(node)) = (manager, node) else {
+        eprintln!("SKIPPING n199: no explicit sync on render node 226:128");
+        return;
+    };
+    let node = RenderNode(node);
+    let syncobj = node.create_syncobj(false).expect("syncobj");
+    let fd = node.syncobj_to_fd(syncobj, false).expect("syncobj fd");
+    let before = open_descriptors();
+    let import =
+        |hostile: &EventQueue<ShmUser>| manager.import_timeline(fd.as_fd(), &hostile.handle(), ());
+
+    for _ in 0..3 {
+        let timelines: Vec<_> = (0..64).map(|_| import(&hostile)).collect();
+        hostile
+            .roundtrip(&mut ShmUser)
+            .expect("64 timelines are allowed");
+        timelines.iter().for_each(|timeline| timeline.destroy());
+        hostile.roundtrip(&mut ShmUser).expect("destroyed");
+    }
+    let _kept: Vec<_> = (0..65).map(|_| import(&hostile)).collect();
+    assert!(
+        hostile.roundtrip(&mut ShmUser).is_err(),
+        "the 65th timeline was not refused"
+    );
+    descriptors_fall_to(before + 8);
+    other
+        .roundtrip(&mut ShmUser)
+        .expect("the other client goes on");
     drop(server);
 }

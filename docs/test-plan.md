@@ -494,6 +494,8 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N195 | As N64, for a commit of a synchronized subsurface whose acquire point has come and whose parent commits only after the render node was opened again (A95, `tests/server.rs`) | Its buffer shows, and its release point is signalled when Live gives it back |
 | N196 | As N61, for such a commit whose surface is destroyed before its parent commits (A95, `tests/server.rs`) | Its release point is signalled |
 | N197 | One old opening of the render node is kept over five reopenings; then 64 are kept, one of each (A96, `state/explicit_sync/tests.rs`) | Two are open, then one; never more than 32, and the next comes once they close |
+| N198 | A client that may hold 64 files makes and destroys 64 DMA-BUFs three times, then adds 65 planes to parameters no buffer is made of (A94, `tests/descriptors.rs`) | The buffers are fine; at the 65th plane it is cut off and its files go back; another client goes on |
+| N199 | As N198 with timelines of explicit sync (A94, `tests/descriptors.rs`) | The same |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
