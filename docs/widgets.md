@@ -20,7 +20,8 @@ Livspeil UI (UI spec §9). Every widget is headless and tested with the core's
   the accent is the contrast-clamped adaptive accent. The highlighted row of
   a menu, menu bar, select list, picker and the gallery's lists is the
   neutral `highlight.row` role (a light overlay on dark, a dark one on
-  light), and its text keeps its color.
+  light), and its text keeps its color. A floating picker (the launcher)
+  fills it with the accent instead.
 - **Depth.** Shadows come from the scheme's elevations: the dark scheme has
   its own, stronger stack (`Tokens::elevations_dark`), since black on
   near black needs more weight. On black, depth mostly comes from light:
@@ -290,7 +291,8 @@ rank before details (`search_items`). Enter or a click closes the picker,
 returns focus and calls `on_pick` with the item. `set_hints` sets what the
 empty field and the empty list say. The query field is named
 `<name>-query`, rows `<name>:<label>`. Releasing its dialog releases the
-whole picker. `float(app)` floats it near the top of the
+whole picker. In a floating picker a click only highlights a row and a
+double click chooses it, and rows have no hover look. `float(app)` floats it near the top of the
 window, as Live's launcher does: no title, corner radii of its own, a
 dimmed scrim, a Frost panel, and the panel fades and scales in. A search
 mark (`basic/bx-search`) stands before the query, at the panel's padding. A

@@ -13,11 +13,11 @@ clip 60,60 680x507 r=22
     clip 121,151 594x15 r=0
       text detail 121,151 48x15 "number 1" size=11 color=oklch(0.97 0 0 / 0.62)
     pop
-    quad pick:item10 75,176 650x44 r=13 fill=oklch(1 0 0 / 0.1)
-    icon icon 87,188 20x20 filled/bx-window color=oklch(0.97 0 0 / 0.62)
-    text label 121,182 594x17 "item10" size=13 color=oklch(0.97 0 0 / 0.92)
+    quad pick:item10 75,176 650x44 r=13 fill=oklch(0.9 0 0 / 1)
+    icon icon 87,188 20x20 filled/bx-window color=oklch(0.16 0 0 / 0.86)
+    text label 121,182 594x17 "item10" size=13 color=oklch(0.16 0 0 / 0.92)
     clip 121,199 594x15 r=0
-      text detail 121,199 54x15 "number 10" size=11 color=oklch(0.97 0 0 / 0.62)
+      text detail 121,199 54x15 "number 10" size=11 color=oklch(0.16 0 0 / 0.86)
     pop
     icon icon 87,236 20x20 filled/bx-window color=oklch(0.97 0 0 / 0.62)
     text label 121,230 594x17 "item11" size=13 color=oklch(0.97 0 0 / 0.92)

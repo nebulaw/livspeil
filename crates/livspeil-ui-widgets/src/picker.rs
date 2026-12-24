@@ -7,12 +7,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use livspeil_ui_core::{
-    Animated, App, Element, ImageData, Key, Model, NamedKey, Phase, Render, SharedString, View,
-    ViewContext, div, icon, image, text,
+    Animated, App, DOUBLE_PRESS_TIME, Element, ImageData, Key, Model, MouseButton, NamedKey, Phase,
+    PointerKind, Render, SharedString, View, ViewContext, div, icon, image, text,
 };
 use livspeil_ui_layout::style::length;
 use livspeil_ui_layout::{Rect, Vec2};
-use livspeil_ui_theme::{MotionSpec, PickerStyle, PropertyKind, Theme};
+use livspeil_ui_theme::{Color, MotionSpec, PickerStyle, PropertyKind, Theme};
 
 use crate::dialog::{CURVE, Dialog, FLOAT_SCOPE};
 use crate::env::Env;
@@ -132,6 +132,10 @@ struct State {
     matches: Vec<PickerItem>,
     /// Index into `matches`.
     highlight: usize,
+    /// The match pressed last, and when.
+    pressed: Option<(usize, Duration)>,
+    /// Whether that press was the second of a double click.
+    doubled: bool,
     /// Shown when there is no match.
     nothing: SharedString,
     /// Rows shown at once; the style's unless set.
@@ -149,6 +153,18 @@ impl State {
     fn filter(&mut self, query: &str) {
         self.matches = (self.source)(query);
         self.highlight = 0;
+        self.pressed = None;
+        self.doubled = false;
+    }
+
+    /// Highlight the match at `at`, pressed at `time`; a second press on it
+    /// soon after makes a double click.
+    fn press(&mut self, at: usize, time: Duration) {
+        self.doubled = self
+            .pressed
+            .is_some_and(|(was, t)| was == at && time.saturating_sub(t) <= DOUBLE_PRESS_TIME);
+        self.pressed = Some((at, time));
+        self.highlight = at;
     }
 
     /// The rows the results block wants room for: every match, up to
@@ -260,6 +276,8 @@ impl Picker {
             rows: None,
             note: SharedString::default(),
             close_on: None,
+            pressed: None,
+            doubled: false,
             room: Animated::new(1.0),
         });
         let list = app.new_view(
@@ -336,7 +354,9 @@ impl Picker {
     /// Float near the top of the window, as a launcher does
     /// ([`Dialog::floating`]): no title drawn, a dimmed scrim (a press on it
     /// closes the picker), a short fade and scale. Its look is the theme's
-    /// `[components.launcher]`.
+    /// `[components.launcher]`. The highlighted row is filled with the
+    /// accent, the pointer passing over a row changes nothing, a click
+    /// highlights a row and a double click chooses it.
     pub fn float(self, app: &mut App) {
         self.parts.dialog.update(app, |d, cx| {
             d.set_floating();
@@ -410,6 +430,29 @@ impl Picker {
     #[must_use]
     pub fn is_open(self, app: &App) -> bool {
         self.parts.dialog.read(app).is_open()
+    }
+
+    /// `row`, the match at `at`, highlighted by a press and chosen by a
+    /// double click, or at once by assistive technology. The press does not
+    /// scroll the row into view: it would move from under the second one.
+    /// It gives the keyboard back to the query, which it was taken from.
+    fn double_click(self, row: Element, at: usize) -> Element {
+        let state = self.parts.state;
+        row.on_pointer_down(move |ev, cx| {
+            if ev.kind == PointerKind::Down(MouseButton::Left) {
+                state.update(cx, |s, cx| {
+                    s.press(at, ev.time);
+                    cx.notify();
+                });
+                let query = TextField::element_name(&self.field, cx);
+                Dialog::focus_content(self.parts.dialog, cx, query);
+            }
+        })
+        .on_click(move |ev, cx| {
+            if ev.keyboard || state.read(cx).doubled {
+                self.parts.choose(cx, at);
+            }
+        })
     }
 }
 
@@ -541,6 +584,37 @@ impl Parts {
     }
 }
 
+/// The colors of a row.
+struct RowPaint {
+    fill: Option<Color>,
+    label: Color,
+    /// The detail's, and a glyph's.
+    detail: Color,
+}
+
+impl RowPaint {
+    /// A highlighted (`lit`) row has the accent in a launcher and the
+    /// neutral overlay in a dialog.
+    fn new(floating: bool, lit: bool, theme: &Theme) -> Self {
+        let colors = theme.colors();
+        if floating && lit {
+            let fill = theme.accent();
+            let on = style::on_color(fill);
+            return RowPaint {
+                fill: Some(fill),
+                label: on,
+                // Fainter than the label, and still 4.5:1 on the accent.
+                detail: on.with_alpha(0.86),
+            };
+        }
+        RowPaint {
+            fill: lit.then(|| style::row_highlight(theme)),
+            label: colors.text_primary,
+            detail: colors.text_secondary,
+        }
+    }
+}
+
 /// The search icon before the query: decorative, the field has a label.
 fn search_mark(theme: &Theme) -> Element {
     let side = look(theme).search.icon_size.min(query_size(theme).height);
@@ -554,14 +628,12 @@ fn search_mark(theme: &Theme) -> Element {
 
 /// An icon of the column before the labels: decorative, the words beside
 /// it say what it stands for.
-fn mark(shown: PickerIcon, theme: &Theme) -> Element {
+fn mark(shown: PickerIcon, color: Color, theme: &Theme) -> Element {
     let look = look(theme);
     let side = look.icon_size.min(look.row_height);
     let glyph = theme.tokens.icons.0[2].min(side);
     let shown = match shown {
-        PickerIcon::Glyph(name) => icon(name)
-            .size(glyph, glyph)
-            .text_color(theme.colors().text_secondary),
+        PickerIcon::Glyph(name) => icon(name).size(glyph, glyph).text_color(color),
         PickerIcon::Image(data) => image(data).size(side, side),
     };
     div()
@@ -678,6 +750,7 @@ impl Render for Rows {
         let look = *look(&theme);
         let font = metrics(&theme).font;
         let picker = self.picker;
+        let floating = picker.parts.dialog.read(cx).is_floating();
         let state = picker.parts.state.read(cx);
         let mut rows = div().key("rows").flex_col().gap(look.row_gap).w_full();
         if state.matches.is_empty() {
@@ -696,6 +769,7 @@ impl Render for Rows {
         }
         for (at, item) in state.matches.iter().enumerate() {
             let lit = at == state.highlight;
+            let paint = RowPaint::new(floating, lit, &theme);
             let line = |content: SharedString, key: &str, size: f32, color| {
                 text(content)
                     .key(key.to_owned())
@@ -711,7 +785,7 @@ impl Render for Rows {
                 .flex_col()
                 .justify_center()
                 .hit_test(false)
-                .child(line(item.label.clone(), "label", font, colors.text_primary))
+                .child(line(item.label.clone(), "label", font, paint.label))
                 // One line, however long it is: what does not fit is cut off
                 // rather than run into the next row.
                 .child(
@@ -725,7 +799,7 @@ impl Render for Rows {
                             item.detail.clone(),
                             "detail",
                             font - 2.0,
-                            colors.text_secondary,
+                            paint.detail,
                         )),
                 );
             let mut row = div()
@@ -738,12 +812,20 @@ impl Render for Rows {
                 .items_center()
                 .px(look.row_inset)
                 .gap(look.icon_gap)
-                .children(item.icon.clone().map(|icon| mark(icon, &theme)))
-                .child(words)
-                .hover(|r| r.bg(style::row_highlight(&theme).with_alpha(0.05)))
-                .on_click(move |_, cx| picker.parts.choose(cx, at));
-            if lit {
-                row = row.bg(style::row_highlight(&theme));
+                .children(
+                    item.icon
+                        .clone()
+                        .map(|icon| mark(icon, paint.detail, &theme)),
+                )
+                .child(words);
+            row = if floating {
+                picker.double_click(row, at)
+            } else {
+                row.hover(|r| r.bg(style::row_highlight(&theme).with_alpha(0.05)))
+                    .on_click(move |_, cx| picker.parts.choose(cx, at))
+            };
+            if let Some(fill) = paint.fill {
+                row = row.bg(fill);
             }
             let semantics = Semantics::new(Role::ListBoxOption)
                 .label(&*item.label)

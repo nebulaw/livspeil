@@ -532,7 +532,9 @@ One piece of work each, on `main` when the checks pass.
   scrim that still takes presses, opening in 150 ms (fade, and scale from
   97%), closing in 100 ms (fade), eased tweens that never overshoot;
   under Reduce Motion only the fades stay. Typing filters at once, Up and
-  Down (Page Up and Down) move the selection, Enter launches it, Escape,
+  Down (Page Up and Down) move the selection, Enter launches it, a click
+  selects and a double click launches, the pointer passing over a row does
+  nothing, and the selected row has the accent. Escape,
   mod+Space again or a press outside close it (the press reaches nothing
   under it), and the keyboard goes back to where it was; the desktop's
   focus never moves. Keys and typing work from the first frame it is

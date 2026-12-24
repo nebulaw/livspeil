@@ -26,7 +26,11 @@ components.
   accent. The row's text keeps its colour.**
   Why: the accent is near white in dark mode, so an accent row reads as a
   white bar that does not sit in the scheme.
+  The launcher is the exception: its selected row is filled with the accent
+  and its text uses `on_color`. Its rows do not react to the pointer passing
+  over them; a click selects one and a double click opens it.
   <!-- 2026-12-03: "that context menu has also whitish highlighting on hovering item that does not really sits in this dark mode" -->
+  <!-- 2026-12-24: "accent color on the selected item in the launcher / no hover bg change or other events / double click opens, a single click selects" -->
 
 ## Icons
 
