@@ -1855,7 +1855,21 @@ fn n227_a_menu_opened_with_a_key_takes_the_grab() {
     fx.until(|client| client.popup_configured);
     settle(&mut fx);
     assert!(!fx.client.popup_done, "the click's menu was dismissed");
-    let _ = second;
+
+    // The person turns to the other app: a key heard before is no authority.
+    let old_key = fx.client.key_serial;
+    button_at(&fx, second, (10.0, 10.0), 0x110, true);
+    fx.focus(window, false);
+    fx.focus(second, true);
+    fx.until_other(&mut other, |c| c.keyboard_focus && !c.buttons.is_empty());
+    fx.until(|client| client.popup_done);
+    fx.client.destroy_popup();
+    settle(&mut fx);
+    fx.client.popup_done = false;
+    fx.client
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), old_key)
+        .expect("xdg popup");
+    fx.until(|client| client.popup_done);
 }
 
 #[test]

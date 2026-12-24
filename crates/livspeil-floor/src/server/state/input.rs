@@ -27,9 +27,18 @@ pub(super) struct Presses {
 }
 
 impl Presses {
-    /// Whether `client` heard the press `serial`, the last of its kind.
-    pub(super) fn heard(&self, client: ClientKey, serial: Serial) -> bool {
-        [self.pointer, self.key].contains(&Some((serial, client)))
+    /// Whether `client` heard the press `serial`, the last of its kind. A key
+    /// counts while the client still has the keyboard (`typing`): the person has
+    /// since turned to another app otherwise, whose next click would not make an
+    /// old key older.
+    pub(super) fn heard(
+        &self,
+        client: ClientKey,
+        serial: Serial,
+        typing: Option<ClientKey>,
+    ) -> bool {
+        let key = self.key.filter(|&(_, by)| typing == Some(by));
+        [self.pointer, key].contains(&Some((serial, client)))
     }
 }
 

@@ -476,7 +476,9 @@ impl XdgShellHandler for ServerState {
         let popup_surface = surface.wl_surface().clone();
         let tracked = self.index_of(&popup_surface);
         let client = self.client_key(&popup_surface);
-        let valid_serial = client.is_some_and(|client| self.presses.heard(client, serial));
+        let typing = self.seat.get_keyboard().and_then(|k| k.current_focus());
+        let typing = typing.and_then(|focus| self.client_key(focus.wl_surface()?.as_ref()));
+        let valid_serial = client.is_some_and(|client| self.presses.heard(client, serial, typing));
         // xdg-shell takes a grab only before the popup's initial commit;
         // refused here with popup_done, a later one never reaches the popup
         // manager, which would end the client with a protocol error.
