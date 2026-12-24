@@ -317,7 +317,7 @@ impl Toasts {
     }
 
     /// Size of a toast in `theme` (text measured and wrapped).
-    fn measure(&self, theme: &Theme, width: f32, toast: &Toast) -> (f32, f32) {
+    fn measure(&self, theme: &Theme, width: f32, toast: &Toast) -> Measured {
         let m = metrics(theme);
         let look = theme.tokens.components.toast;
         // One action sits beside the text; two go in a row under it, so
@@ -342,8 +342,20 @@ impl Toasts {
         if stacked(toast) {
             h += ACTIONS_GAP + m.height;
         }
-        (text_w, h.max(m.height) + 2.0 * look.padding)
+        Measured {
+            text: (text_w, h),
+            height: h.max(m.height) + 2.0 * look.padding,
+        }
     }
+}
+
+/// How large a toast is.
+#[derive(Clone, Copy)]
+struct Measured {
+    /// Its words, with the row of actions under them.
+    text: (f32, f32),
+    /// All of it, padding included.
+    height: f32,
 }
 
 /// Whether `toast`'s buttons go in a row under its text (it has two).
@@ -388,6 +400,24 @@ fn mark(toast: &Toast, size: f32, line: f32, theme: &Theme) -> Element {
         )
 }
 
+/// `button` centred on a `slot` as wide as the icon and as high as the
+/// first line, of words `text` px high: it mirrors the icon.
+fn on_first_line(button: Element, slot: (f32, f32), text: f32) -> Element {
+    div()
+        .key("corner")
+        .h(text)
+        .style(|s| s.flex_shrink = 0.0)
+        .child(
+            div()
+                .key("line")
+                .size(slot.0, slot.1)
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .child(button.style(|s| s.flex_shrink = 0.0)),
+        )
+}
+
 fn dismiss_action(view: View<Toasts>, id: ToastId) -> impl Fn(&mut livspeil_ui_core::EventCx<'_>) {
     move |cx| Toasts::dismiss(view, cx, id)
 }
@@ -412,7 +442,7 @@ impl Render for Toasts {
         let x = vp.width - look.margin - width;
         // The icon stands beside the first line, however many follow.
         let line = style::measure_text(&self.env, "X", m.font, 400.0).1;
-        let sizes: Vec<(f32, f32)> = self
+        let sizes: Vec<Measured> = self
             .items
             .iter()
             .map(|i| self.measure(&theme, width, &i.toast))
@@ -422,7 +452,7 @@ impl Render for Toasts {
         let mut rects = vec![Rect::ZERO; self.items.len()];
         let mut lift = 0.0;
         for k in (0..self.items.len()).rev() {
-            let h = sizes[k].1;
+            let h = sizes[k].height;
             rects[k] = Rect::new(x, vp.height - look.margin - h - lift, width, h);
             lift += h + look.gap;
         }
@@ -481,7 +511,7 @@ impl Render for Toasts {
             .zip(&keep)
             .filter_map(|(l, k)| k.then_some(l))
             .collect();
-        let sizes: Vec<(f32, f32)> = sizes
+        let sizes: Vec<Measured> = sizes
             .into_iter()
             .zip(&keep)
             .filter_map(|(r, k)| k.then_some(r))
@@ -494,7 +524,10 @@ impl Render for Toasts {
         // The newest toast is lowest; older ones are offset upwards.
         let mut lift = 0.0;
         for (k, item) in self.items.iter().enumerate().rev() {
-            let (text_w, h) = sizes[k];
+            let Measured {
+                text: (text_w, text_h),
+                height: h,
+            } = sizes[k];
             let hidden = !matches!(looks[k], Phase::Shown);
             let leaving = matches!(looks[k], Phase::Leaving(_));
             let id = item.id;
@@ -596,15 +629,18 @@ impl Render for Toasts {
                     el = el.child(b);
                 }
             }
-            el = el.child(
-                IconButton::close("Dismiss")
-                    .size(IconSize::S14)
-                    .disabled(leaving)
-                    .on_click(move |_, cx| Toasts::dismiss(view, cx, id))
-                    .render(&theme)
-                    .name(format!("toast-close:{id}"))
-                    .key("close"),
-            );
+            let close = IconButton::close("Dismiss")
+                .size(IconSize::S14)
+                .disabled(leaving)
+                .on_click(move |_, cx| Toasts::dismiss(view, cx, id))
+                .render(&theme)
+                .name(format!("toast-close:{id}"))
+                .key("close");
+            el = el.child(on_first_line(
+                close,
+                (look.icon_size.min(CLOSE), line),
+                text_h,
+            ));
             el = sem.apply(el);
             if let Some(msg) = t.title.as_ref().map(|_| t.message.clone()) {
                 el = el.semantics(move |s| s.description(msg.clone()));

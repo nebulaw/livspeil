@@ -262,6 +262,31 @@ fn toasts_are_live_regions() {
     assert_eq!(region.label(), Some("Notifications"));
 }
 
+/// The close button stands beside the first line, however many follow.
+#[test]
+fn the_close_button_stays_at_the_top_of_a_tall_toast() {
+    let mut f = fixture(Scheme::Dark);
+    let words = "Free some space and try again. ";
+    let mut below_top = |lines: usize| {
+        let id = f.show(
+            Toast::new(words.repeat(lines))
+                .title("Save failed")
+                .sticky(),
+        );
+        f.h.run_until_idle(300);
+        let toast = toast_element(&f.env, &f.h.app, id).unwrap();
+        let toast = f.h.app.visual_bounds(toast).unwrap();
+        (
+            center(&f.h, &format!("toast-close:{id}")).y - toast.y,
+            toast.height,
+        )
+    };
+    let ((short, small), (long, tall)) = (below_top(1), below_top(5));
+    assert!(tall > small + 20.0, "{small} {tall}");
+    assert!((short - long).abs() <= 1.0, "to a pixel: {short} {long}");
+    assert!(long < 24.0, "on the first line: {long}");
+}
+
 #[test]
 fn toast_scenes_in_both_themes() {
     for (scheme, name) in [(Scheme::Dark, "toast-dark"), (Scheme::Light, "toast-light")] {

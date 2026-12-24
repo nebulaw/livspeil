@@ -240,7 +240,7 @@ component_styles! {
         /// Space between a toast's edge and what it holds.
         padding: f32 = 12.0, 0.0 to 100.0;
         /// Size of the icon that says what a toast is about.
-        icon_size: f32 = 18.0, 8.0 to 64.0;
+        icon_size: f32 = 20.0, 8.0 to 64.0;
         /// Space between two toasts.
         gap: f32 = 8.0, 0.0 to 100.0;
         /// Space between the toasts and the screen's right and bottom edges.

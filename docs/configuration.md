@@ -11,13 +11,13 @@ set). This page lists every file, key, default and range; a test
 (`crates/livspeil-live/tests/configuration_page.rs`) fails when a parser
 accepts a key this page does not name (D100).
 
-| File | Folder | What it sets |
-|---|---|---|
-| `seat.toml` | `desk/` | The screen's scale, variable refresh, mice and touchpads (on the seat) |
-| `rules.toml` | `desk/` | Window rules: where and how apps' windows open |
-| `theme.toml` | `ui/` | Colors, sizes, radii, shadows and material quality |
-| `motion.toml` | `ui/` | How things move |
-| `keymap.toml` | `ui/` | Keys bound to actions, over the built-in keymap |
+| File          | Folder  | What it sets                                                           |
+| ------------- | ------- | ---------------------------------------------------------------------- |
+| `seat.toml`   | `desk/` | The screen's scale, variable refresh, mice and touchpads (on the seat) |
+| `rules.toml`  | `desk/` | Window rules: where and how apps' windows open                         |
+| `theme.toml`  | `ui/`   | Colors, sizes, radii, shadows and material quality                     |
+| `motion.toml` | `ui/`   | How things move                                                        |
+| `keymap.toml` | `ui/`   | Keys bound to actions, over the built-in keymap                        |
 
 Each file is optional. A missing key keeps its built-in default, so an
 empty file is the same as no file.
@@ -48,12 +48,12 @@ each watched file, at most once per interval (default 250 ms). It reads a
 file only when the time changes, and it reports a change only when the
 contents change. Each change becomes a typed event:
 
-| Event | When |
-|---|---|
-| `Motion(MotionConfig)` | `motion.toml` changed; on removal it holds the defaults |
-| `Theme(Theme)` | `theme.toml` changed; on removal it holds the defaults |
+| Event                   | When                                                                                            |
+| ----------------------- | ----------------------------------------------------------------------------------------------- |
+| `Motion(MotionConfig)`  | `motion.toml` changed; on removal it holds the defaults                                         |
+| `Theme(Theme)`          | `theme.toml` changed; on removal it holds the defaults                                          |
 | `Raw { tag, contents }` | another watched file changed (`keymap.toml` uses tag `keymap`); `contents` is `None` on removal |
-| `Error { kind, error }` | the file could not be read or parsed |
+| `Error { kind, error }` | the file could not be read or parsed                                                            |
 
 Every host takes the events through one path, `livspeil_live::config`:
 the desk's files are applied there, the UI kit's by `App::apply_config_event`,
@@ -81,20 +81,20 @@ scroll_speed = 1.0
 tap_to_click = true
 ```
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `scale` | `"auto"` or a number, 0.5 to 4 | `"auto"` | Physical pixels per logical one. Automatic: the monitor's pixels per inch over 110, to the nearest quarter, from 1 to 3 (1 when the monitor says no size). Changing it lays the desktop out again at once. |
-| `vrr` | `"auto"`, `"fullscreen"` or `"off"` | `"auto"` | Variable refresh: `auto` while an app that is the whole screen draws steadily (a game, a video); `fullscreen` whenever an app is the whole screen; `off` never. |
-| `scanout` | `"auto"`, `"on"` or `"off"` | `"auto"` | Direct scanout: an app that is the whole screen goes to the screen as it is, with nothing composed (less latency, less GPU work). `auto` for a game or a video (as the app says, through its content type), `on` for any app, `off` never (D105). |
-| `mouse.natural_scroll` | bool | `false` | Content follows the fingers: scrolling down moves it up. |
-| `mouse.acceleration` | `"adaptive"` or `"flat"` | `"adaptive"` | Faster moves go further, or as far as the hand at any speed. |
-| `mouse.speed` | number, -1 to 1 | `0` | Pointer speed; 0 is the device's own. |
-| `mouse.scroll_speed` | number, 0.1 to 10 | `1` | Scrolls go this many times as far. |
-| `touchpad.natural_scroll` | bool | `false` | As for the mouse. |
-| `touchpad.acceleration` | `"adaptive"` or `"flat"` | `"adaptive"` | As for the mouse. |
-| `touchpad.speed` | number, -1 to 1 | `0` | As for the mouse. |
-| `touchpad.scroll_speed` | number, 0.1 to 10 | `1` | As for the mouse. |
-| `touchpad.tap_to_click` | bool | `true` | A tap clicks. |
+| Key                       | Type                                | Default      | Meaning                                                                                                                                                                                                                                           |
+| ------------------------- | ----------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scale`                   | `"auto"` or a number, 0.5 to 4      | `"auto"`     | Physical pixels per logical one. Automatic: the monitor's pixels per inch over 110, to the nearest quarter, from 1 to 3 (1 when the monitor says no size). Changing it lays the desktop out again at once.                                        |
+| `vrr`                     | `"auto"`, `"fullscreen"` or `"off"` | `"auto"`     | Variable refresh: `auto` while an app that is the whole screen draws steadily (a game, a video); `fullscreen` whenever an app is the whole screen; `off` never.                                                                                   |
+| `scanout`                 | `"auto"`, `"on"` or `"off"`         | `"auto"`     | Direct scanout: an app that is the whole screen goes to the screen as it is, with nothing composed (less latency, less GPU work). `auto` for a game or a video (as the app says, through its content type), `on` for any app, `off` never (D105). |
+| `mouse.natural_scroll`    | bool                                | `false`      | Content follows the fingers: scrolling down moves it up.                                                                                                                                                                                          |
+| `mouse.acceleration`      | `"adaptive"` or `"flat"`            | `"adaptive"` | Faster moves go further, or as far as the hand at any speed.                                                                                                                                                                                      |
+| `mouse.speed`             | number, -1 to 1                     | `0`          | Pointer speed; 0 is the device's own.                                                                                                                                                                                                             |
+| `mouse.scroll_speed`      | number, 0.1 to 10                   | `1`          | Scrolls go this many times as far.                                                                                                                                                                                                                |
+| `touchpad.natural_scroll` | bool                                | `false`      | As for the mouse.                                                                                                                                                                                                                                 |
+| `touchpad.acceleration`   | `"adaptive"` or `"flat"`            | `"adaptive"` | As for the mouse.                                                                                                                                                                                                                                 |
+| `touchpad.speed`          | number, -1 to 1                     | `0`          | As for the mouse.                                                                                                                                                                                                                                 |
+| `touchpad.scroll_speed`   | number, 0.1 to 10                   | `1`          | As for the mouse.                                                                                                                                                                                                                                 |
+| `touchpad.tap_to_click`   | bool                                | `true`       | A tap clicks.                                                                                                                                                                                                                                     |
 
 ## `rules.toml`
 
@@ -117,18 +117,17 @@ size = [480, 270]
 layer = "pinned"
 ```
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `arrange_menu_delay` | seconds | `0.7` | How long the pointer rests on a window's arrange button before its menu opens. |
-| `remember_size` | bool | `true` | A window opens at its app's last floating size. |
-| `open_position` | `"centre"` (or `"center"`) or `"remembered"` | `"centre"` | Where a floating window opens: centred, or where its app's window last floated. |
-| `[[rule]]` | table, at most 256 | none | One rule; every matching rule applies, in file order, a later one winning. |
-| `rule.match` | ``app_id`, `title`` | none | What a window must match: `app_id`, `title` or both, each exact text where `*` is any run of characters and `?` one character. |
-| `rule.state` | `"floating"`, `"tiled"` or `"filled"` | none | How the window opens. |
-| `rule.size` | `[width, height]` | none | Its floating size, frame included. |
-| `rule.workspace` | 1 to 32 | none | The workspace it opens on (made if missing, not shown). |
-| `rule.layer` | a layer's name, as `"pinned"` | none | The window layer it opens in. |
-
+| Key                  | Type                                         | Default    | Meaning                                                                                                                        |
+| -------------------- | -------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `arrange_menu_delay` | seconds                                      | `0.7`      | How long the pointer rests on a window's arrange button before its menu opens.                                                 |
+| `remember_size`      | bool                                         | `true`     | A window opens at its app's last floating size.                                                                                |
+| `open_position`      | `"centre"` (or `"center"`) or `"remembered"` | `"centre"` | Where a floating window opens: centred, or where its app's window last floated.                                                |
+| `[[rule]]`           | table, at most 256                           | none       | One rule; every matching rule applies, in file order, a later one winning.                                                     |
+| `rule.match`         | ``app_id`, `title``                          | none       | What a window must match: `app_id`, `title` or both, each exact text where `*` is any run of characters and `?` one character. |
+| `rule.state`         | `"floating"`, `"tiled"` or `"filled"`        | none       | How the window opens.                                                                                                          |
+| `rule.size`          | `[width, height]`                            | none       | Its floating size, frame included.                                                                                             |
+| `rule.workspace`     | 1 to 32                                      | none       | The workspace it opens on (made if missing, not shown).                                                                        |
+| `rule.layer`         | a layer's name, as `"pinned"`                | none       | The window layer it opens in.                                                                                                  |
 
 ## `motion.toml`
 
@@ -153,15 +152,15 @@ interrupt = "finish"         # one kind: open close send move resize workspace f
 speed = 1.2
 ```
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `profile` | string | `"snappy"` | The active profile. It must name a built-in or defined profile. |
-| `speed` | number, 0 to 100 | `1.0` | The active style's time is divided by `speed`. `0` makes every change instant. |
-| `reduce_motion` | bool | `false` | Movement (position, scale) changes instantly. Appearance (color, opacity) uses the Calm style and never overshoots. |
-| `interrupt` | `"continue"` or `"finish"` | per kind, see below | What a new change does to a motion still running on the same property, for every kind of change that has no setting of its own. |
-| `[changes.<kind>]` | table | none | `interrupt` for one kind of change: `open`, `close`, `send`, `move`, `resize`, `workspace` or `fade`. An unknown kind is an error with its line. |
-| `[profiles.<name>]` | table | built-ins | `micro`, `standard`, `large`, each an explicit spring `{ response, damping }` today. For a built-in name, a missing class keeps the built-in style. A custom profile must define all three. |
-| `[overrides.<scope>]` | table | none | `profile`, `speed` (multiplies the global speed) and `reduce_motion` (replaces the global value) for elements in that motion scope. |
+| Key                   | Type                       | Default             | Meaning                                                                                                                                                                                     |
+| --------------------- | -------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `profile`             | string                     | `"snappy"`          | The active profile. It must name a built-in or defined profile.                                                                                                                             |
+| `speed`               | number, 0 to 100           | `1.0`               | The active style's time is divided by `speed`. `0` makes every change instant.                                                                                                              |
+| `reduce_motion`       | bool                       | `false`             | Movement (position, scale) changes instantly. Appearance (color, opacity) uses the Calm style and never overshoots.                                                                         |
+| `interrupt`           | `"continue"` or `"finish"` | per kind, see below | What a new change does to a motion still running on the same property, for every kind of change that has no setting of its own.                                                             |
+| `[changes.<kind>]`    | table                      | none                | `interrupt` for one kind of change: `open`, `close`, `send`, `move`, `resize`, `workspace` or `fade`. An unknown kind is an error with its line.                                            |
+| `[profiles.<name>]`   | table                      | built-ins           | `micro`, `standard`, `large`, each an explicit spring `{ response, damping }` today. For a built-in name, a missing class keeps the built-in style. A custom profile must define all three. |
+| `[overrides.<scope>]` | table                      | none                | `profile`, `speed` (multiplies the global speed) and `reduce_motion` (replaces the global value) for elements in that motion scope.                                                         |
 
 Interrupting (`interrupt`): `continue` starts the new motion from what is
 seen, at its speed; `finish` lands the running motion at its end at once
@@ -184,12 +183,12 @@ Spring parameters:
 
 The built-in profiles are bounded timed curves:
 
-| Profile | micro | standard | large |
-|---|---|---|---|
-| snappy | 0.10 s | 0.16 s | 0.24 s |
-| fluid | 0.14 s | 0.22 s | 0.34 s |
-| calm | 0.18 s | 0.28 s | 0.42 s |
-| off | instant | instant | instant |
+| Profile | micro   | standard | large   |
+| ------- | ------- | -------- | ------- |
+| snappy  | 0.10 s  | 0.16 s   | 0.24 s  |
+| fluid   | 0.14 s  | 0.22 s   | 0.34 s  |
+| calm    | 0.18 s  | 0.28 s   | 0.42 s  |
+| off     | instant | instant  | instant |
 
 All three use the bounded `cubic-bezier(0.2, 0.8, 0.2, 1)` shape. The
 `response`/`damping` syntax remains for an explicit custom spring style, so a
@@ -197,11 +196,11 @@ person can choose spring motion without changing Livspeil's own defaults.
 
 Scopes in use:
 
-| Scope | What it tunes |
-|---|---|
-| `windows` | Live Mode's windows: moving, resizing, opening, closing, sending to another workspace. |
+| Scope        | What it tunes                                                                                                                                              |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `windows`    | Live Mode's windows: moving, resizing, opening, closing, sending to another workspace.                                                                     |
 | `workspaces` | Live Mode's workspace switch: the slide (a crossfade under Reduce Motion). `[overrides.workspaces] speed = 0` turns it off without touching window motion. |
-| `picker` | The launcher's opening and closing (124 and 111 ms at speed 1), its dimming, and every picker's height as the results change. |
+| `picker`     | The launcher's opening and closing (124 and 111 ms at speed 1), its dimming, and every picker's height as the results change.                              |
 
 A scope without an override uses the global values; `[overrides.windows]`
 does not change the workspace switch. Live Mode uses the `large` class in
@@ -251,20 +250,20 @@ accent = "oklch(0.70 0.15 300)"
 radius = 26
 ```
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `scheme` | `"dark"` or `"light"` | `"dark"` | The color scheme. |
-| `density` | `"simple"` or `"pro"` | `"simple"` | Text and row sizes (`metrics`). |
-| `tier` | `"t0"`, `"t1"` or `"t2"` | `"t2"` | Material quality (below). |
-| `reduce_transparency` | bool | `false` | Opaque material tints. |
-| `spacing` | 7 sizes | `[2, 4, 8, 12, 16, 24, 32]` | The spacing scale. |
-| `type_sizes` | 7 sizes | `[11, 12, 13, 15, 17, 22, 28]` | The type scale. |
-| `icon_sizes` | 4 sizes | `[14, 16, 20, 24]` | Icon sizes. |
-| `radii.xs`, `radii.sm`, `radii.md`, `radii.lg`, `radii.window` | size | 4, 6, 10, 14, 12 | Corner radii. |
-| `metrics.<density>.body`, `.body_large`, `.row_height` | size | simple 13, 15, 32; pro 12, 13, 24 | Per density (`simple`, `pro`). |
-| `elevation.e1` to `elevation.e4` (`e1`, `e2`, `e3`, `e4`) | one or two shadows | built-in | Shadows of both schemes. |
-| `elevation_dark`, `elevation_light` | as `elevation` | built-in | Shadows of one scheme; they win over `elevation`. |
-| `colors.<scheme>.<role>` | color | built-in | A color role of one scheme (`dark`, `light`); roles below. |
+| Key                                                            | Type                     | Default                           | Meaning                                                    |
+| -------------------------------------------------------------- | ------------------------ | --------------------------------- | ---------------------------------------------------------- |
+| `scheme`                                                       | `"dark"` or `"light"`    | `"dark"`                          | The color scheme.                                          |
+| `density`                                                      | `"simple"` or `"pro"`    | `"simple"`                        | Text and row sizes (`metrics`).                            |
+| `tier`                                                         | `"t0"`, `"t1"` or `"t2"` | `"t2"`                            | Material quality (below).                                  |
+| `reduce_transparency`                                          | bool                     | `false`                           | Opaque material tints.                                     |
+| `spacing`                                                      | 7 sizes                  | `[2, 4, 8, 12, 16, 24, 32]`       | The spacing scale.                                         |
+| `type_sizes`                                                   | 7 sizes                  | `[11, 12, 13, 15, 17, 22, 28]`    | The type scale.                                            |
+| `icon_sizes`                                                   | 4 sizes                  | `[14, 16, 20, 24]`                | Icon sizes.                                                |
+| `radii.xs`, `radii.sm`, `radii.md`, `radii.lg`, `radii.window` | size                     | 4, 6, 10, 14, 12                  | Corner radii.                                              |
+| `metrics.<density>.body`, `.body_large`, `.row_height`         | size                     | simple 13, 15, 32; pro 12, 13, 24 | Per density (`simple`, `pro`).                             |
+| `elevation.e1` to `elevation.e4` (`e1`, `e2`, `e3`, `e4`)      | one or two shadows       | built-in                          | Shadows of both schemes.                                   |
+| `elevation_dark`, `elevation_light`                            | as `elevation`           | built-in                          | Shadows of one scheme; they win over `elevation`.          |
+| `colors.<scheme>.<role>`                                       | color                    | built-in                          | A color role of one scheme (`dark`, `light`); roles below. |
 
 Sizes must be between 0 and 1000. Colors are `oklch(L C H)`,
 `oklch(L C H / A)` (where `L` and `A` may be percentages), `#rrggbb` or
@@ -299,36 +298,36 @@ panel of the launcher (mod+Space). `components.launcher.dim` replaces how dark
 `scrim` is, for the launcher only. For corners that run parallel, `radius`
 is `row_radius` plus the space around the rows.
 
-| Key | Range | Default | Meaning |
-|---|---|---|---|
-| `components.picker.row_height` | 16 to 200 | 44 | Height of a row. |
-| `components.picker.row_radius` | 0 to 100 | 13 | Corner radius of a row's highlight. |
-| `components.picker.row_gap` | 0 to 100 | 4 | Space between two rows. |
-| `components.picker.row_inset` | 0 to 100 | 10 | Space between a row's sides and what it holds. |
-| `components.picker.icon_size` | 8 to 128 | 24 | Side of a row's icon, never more than the row's height. |
-| `components.picker.icon_gap` | 0 to 100 | 12 | Space between a row's icon and its label. |
-| `components.picker.list_gap` | 0 to 100 | 8 | Space between the separator and the rows in a dialog; the launcher has `pad_y`. |
-| `components.picker.note_gap` | 0 to 100 | 8 | Space above and below the note under the rows. |
-| `components.picker.search.height` | 16 to 200 | 56 | Height of the search row, never less than its text needs. |
-| `components.picker.search.text_size` | 8 to 100 | 28 | Size of the query's text. |
-| `components.picker.search.icon_size` | 8 to 128 | 28 | Size of the search icon, never more than the row's height. |
-| `components.picker.search.pad_x` | 0 to 200 | 0 | Space before the search icon, inside the panel's `pad_x`. |
-| `components.picker.search.gap` | 0 to 100 | 12 | Space between the search icon and the query. |
-| `components.picker.search.caret_width` | 1 to 10 | 2 | Width of the query's caret. |
-| `components.launcher.width` | 160 to 4000 | 680 | Width of the panel, kept inside the screen. |
-| `components.launcher.radius` | 0 to 100 | 22 | Corner radius of the panel. |
-| `components.launcher.pad_x` | 0 to 200 | 15 | Space between the panel's sides and what it holds. |
-| `components.launcher.pad_y` | 0 to 200 | 11 | Space above and below the rows. |
-| `components.launcher.top` | 0 to 1 | 0.24 | Where the panel starts, as a part of the screen's height. |
-| `components.launcher.rows` | 1 to 50 | 8 | Rows shown at once; more scroll. |
-| `components.launcher.open_scale` | 0.5 to 1 | 0.94 | The scale it opens from and closes to; 1 only fades. |
-| `components.launcher.dim` | 0 to 1 | unset | How dark the screen behind gets: 0 not at all, 1 black; unset, as `scrim`. |
-| `components.toast.width` | 200 to 1000 | 340 | Width of a toast, less in a narrow window. |
-| `components.toast.radius` | 0 to 100 | 12 | Corner radius of a toast. |
-| `components.toast.padding` | 0 to 100 | 12 | Space between a toast's edge and what it holds. |
-| `components.toast.icon_size` | 8 to 64 | 18 | Size of the icon that says what a toast is about. |
-| `components.toast.gap` | 0 to 100 | 8 | Space between two toasts. |
-| `components.toast.margin` | 0 to 200 | 16 | Space between the toasts and the screen's right and bottom edges. |
+| Key                                    | Range       | Default | Meaning                                                                         |
+| -------------------------------------- | ----------- | ------- | ------------------------------------------------------------------------------- |
+| `components.picker.row_height`         | 16 to 200   | 44      | Height of a row.                                                                |
+| `components.picker.row_radius`         | 0 to 100    | 13      | Corner radius of a row's highlight.                                             |
+| `components.picker.row_gap`            | 0 to 100    | 4       | Space between two rows.                                                         |
+| `components.picker.row_inset`          | 0 to 100    | 10      | Space between a row's sides and what it holds.                                  |
+| `components.picker.icon_size`          | 8 to 128    | 24      | Side of a row's icon, never more than the row's height.                         |
+| `components.picker.icon_gap`           | 0 to 100    | 12      | Space between a row's icon and its label.                                       |
+| `components.picker.list_gap`           | 0 to 100    | 8       | Space between the separator and the rows in a dialog; the launcher has `pad_y`. |
+| `components.picker.note_gap`           | 0 to 100    | 8       | Space above and below the note under the rows.                                  |
+| `components.picker.search.height`      | 16 to 200   | 56      | Height of the search row, never less than its text needs.                       |
+| `components.picker.search.text_size`   | 8 to 100    | 28      | Size of the query's text.                                                       |
+| `components.picker.search.icon_size`   | 8 to 128    | 28      | Size of the search icon, never more than the row's height.                      |
+| `components.picker.search.pad_x`       | 0 to 200    | 0       | Space before the search icon, inside the panel's `pad_x`.                       |
+| `components.picker.search.gap`         | 0 to 100    | 12      | Space between the search icon and the query.                                    |
+| `components.picker.search.caret_width` | 1 to 10     | 2       | Width of the query's caret.                                                     |
+| `components.launcher.width`            | 160 to 4000 | 680     | Width of the panel, kept inside the screen.                                     |
+| `components.launcher.radius`           | 0 to 100    | 22      | Corner radius of the panel.                                                     |
+| `components.launcher.pad_x`            | 0 to 200    | 15      | Space between the panel's sides and what it holds.                              |
+| `components.launcher.pad_y`            | 0 to 200    | 11      | Space above and below the rows.                                                 |
+| `components.launcher.top`              | 0 to 1      | 0.24    | Where the panel starts, as a part of the screen's height.                       |
+| `components.launcher.rows`             | 1 to 50     | 8       | Rows shown at once; more scroll.                                                |
+| `components.launcher.open_scale`       | 0.5 to 1    | 0.94    | The scale it opens from and closes to; 1 only fades.                            |
+| `components.launcher.dim`              | 0 to 1      | unset   | How dark the screen behind gets: 0 not at all, 1 black; unset, as `scrim`.      |
+| `components.toast.width`               | 200 to 1000 | 340     | Width of a toast, less in a narrow window.                                      |
+| `components.toast.radius`              | 0 to 100    | 12      | Corner radius of a toast.                                                       |
+| `components.toast.padding`             | 0 to 100    | 12      | Space between a toast's edge and what it holds.                                 |
+| `components.toast.icon_size`           | 8 to 64     | 20      | Size of the icon that says what a toast is about.                               |
+| `components.toast.gap`                 | 0 to 100    | 8       | Space between two toasts.                                                       |
+| `components.toast.margin`              | 0 to 200    | 16      | Space between the toasts and the screen's right and bottom edges.               |
 
 Material tiers work as follows: T2 uses the full recipe. T1 halves the blur
 and drops the saturation boost. T0, and `reduce_transparency = true`, use an
@@ -370,11 +369,11 @@ still ends a drag with `DragPhase::End`.
 
 The built-in actions are:
 
-| Action | Default keys |
-|---|---|
-| `focus.next` / `focus.prev` | `tab` / `shift-tab` |
-| `ui.activate` | `space`, `enter` (clicks the focused element if nothing handles it) |
-| `ui.cancel` | `escape` |
-| `ui.increment` / `ui.decrement` | Slider: `right`/`up` / `left`/`down` |
-| `ui.increment_large` / `ui.decrement_large` | Slider: `shift-` arrows, `pageup` / `pagedown` |
-| `ui.min` / `ui.max` | Slider: `home` / `end` |
+| Action                                      | Default keys                                                        |
+| ------------------------------------------- | ------------------------------------------------------------------- |
+| `focus.next` / `focus.prev`                 | `tab` / `shift-tab`                                                 |
+| `ui.activate`                               | `space`, `enter` (clicks the focused element if nothing handles it) |
+| `ui.cancel`                                 | `escape`                                                            |
+| `ui.increment` / `ui.decrement`             | Slider: `right`/`up` / `left`/`down`                                |
+| `ui.increment_large` / `ui.decrement_large` | Slider: `shift-` arrows, `pageup` / `pagedown`                      |
+| `ui.min` / `ui.max`                         | Slider: `home` / `end`                                              |
