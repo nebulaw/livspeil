@@ -213,6 +213,8 @@ pub enum ReleaseError {
     },
     /// No session has started from the release (its title), so nobody has tried what would be approved.
     NotStarted(String),
+    /// The release (its title) would be tagged without notes, and a tag is not changed later.
+    NoNotes(String),
     /// The release (its title) was built from changes not committed, so no commit is what was tried.
     BuiltDirty(String),
     /// The release (its id) has no version to approve.
@@ -386,6 +388,18 @@ pub fn looks_like_release(word: &str) -> bool;
 /// The id of a release built at `date` (local time, as manifests keep it) from `commit` (its short form is taken, 7 characters): `20261205-2140-6472ce2`, with `-dirty` after it for a tree with changes not committed.
 pub fn release_id(date: &str, commit: &str, dirty: bool) -> Option<String>;
 
+/// The headings, in the order they stand in; each is left out when it has nothing to say.
+pub const HEADINGS: [&str; 6] = _;
+
+/// The longest point, in characters: a sentence or two.
+pub const MAX_POINT: usize = 200;
+
+/// The notes of one version: at least one heading of [`HEADINGS`], in that order, each with at least one point of one line and nothing a terminal acts on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notes(_);
+// (and private fields)
+// impl FromStr, Display
+
 /// The command line program, and the name of the command link.
 pub const COMMAND: &str = "livspeil";
 
@@ -476,11 +490,12 @@ pub const SKIPPED_FILE: &str = "skipped";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Store { /* private fields */ }
 impl Store {
-    /// Approve release `id`: make the annotated tag of its version on the exact commit it was built from, then record it at `date`.
+    /// Approve release `id`: make the annotated tag of its version on the exact commit it was built from, with `notes`, then record it at `date`.
     pub fn approve(
         &self,
         id: &str,
         checkout: &Checkout,
+        notes: Option<&Notes>,
         date: &str,
     ) -> Result<Approval, ReleaseError>;
     /// Reject release `id`: record why at `date`, keep it out of every offer, and if it is current go back to the release before it.

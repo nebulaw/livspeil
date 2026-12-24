@@ -121,6 +121,32 @@ Signed-off-by: Your Name <you@example.com>
 - Never rewrite what is pushed, tagged or released; a fix after that is a new
   commit.
 
+### Release notes
+
+Every version tag carries its notes, in the headings of [Keep a
+Changelog](https://keepachangelog.com/en/1.1.0/) and in plain text (a tag's
+message is not Markdown):
+
+```
+Eden 0.1.11
+
+Added
+- Apps get time to save when you leave the desktop.
+
+Fixed
+- Menus opened with a key stay open.
+```
+
+- The headings, in this order, and only those with something to say: Added,
+  Changed, Deprecated, Removed, Fixed, Security.
+- Written for the people who use Livspeil: what they notice, in one short
+  sentence each (at most 200 characters). Not a list of commits; no ids, crate
+  names or file names.
+- What changed since the last approved version. Work that nobody notices is left
+  out, or is one line under Changed when the version is mostly that.
+- `livspeil release approve --notes` writes the first line, checks the form and
+  makes the tag.
+
 ## 6. Repository layout
 
 ```

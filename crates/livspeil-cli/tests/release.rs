@@ -17,6 +17,9 @@ use common::repo::Repo;
 use common::{Home, NOW, eden};
 use livspeil_release::{Release, Standing};
 
+/// The notes of an approval, as typed.
+const NOTES: &str = "Added\n- A menu.";
+
 /// `livspeil <args>` in `cwd`, on `home`'s store.
 fn livspeil(home: &Home, cwd: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_livspeil"))
@@ -105,7 +108,11 @@ fn r70_bump_commits_in_the_checkout_it_is_run_in() {
 fn r71_approve_finds_the_source_the_release_was_built_from() {
     let (home, repo, release) = seat();
     // Run from a folder that is no repository at all.
-    let out = ok(livspeil(&home, home.path(), &["release", "approve"]));
+    let out = ok(livspeil(
+        &home,
+        home.path(),
+        &["release", "approve", "--notes", NOTES],
+    ));
     assert!(
         out.contains("Eden 0.1.2, candidate 1 is approved."),
         "{out}"
@@ -115,10 +122,36 @@ fn r71_approve_finds_the_source_the_release_was_built_from() {
         repo.git(&["rev-parse", "v0.1.2^{commit}"]),
         release.manifest.commit
     );
+    assert_eq!(
+        repo.git(&["tag", "--list", "--format=%(contents)"]),
+        format!("Eden 0.1.2\n\n{NOTES}")
+    );
     let out = ok(livspeil(&home, home.path(), &["release", "approve"]));
     assert!(out.contains("approved already"), "{out}");
     let out = refused(livspeil(&home, home.path(), &["release", "reject", "feh"]));
     assert!(out.contains("is approved"), "{out}");
+}
+
+/// R82: notes that are missing or not in the format tag nothing.
+#[test]
+fn r82_approve_without_proper_notes_changes_nothing() {
+    let (home, repo, release) = seat();
+    for (args, why) in [
+        (&["release", "approve"][..], "--notes"),
+        (&["release", "approve", "--notes"], "needs the notes"),
+        (
+            &["release", "approve", "--notes", "It is better."],
+            "neither",
+        ),
+        (&["release", "approve", "--note", NOTES], "unexpected"),
+    ] {
+        let out = livspeil(&home, &repo.root, args);
+        assert!(!out.status.success(), "{args:?}");
+        let said = plain(&out.stderr);
+        assert!(said.contains(why), "{args:?}: {said}");
+    }
+    assert_eq!(repo.git(&["tag", "--list"]), "");
+    assert_eq!(home.store.standing(&release), Standing::Candidate);
 }
 
 /// Asking how a command works never runs it: no tag, no new version.
@@ -216,7 +249,11 @@ fn r74_releases_are_shown_by_name_with_their_standing() {
     let out = ok(livspeil(&home, cwd, &["update"]));
     assert!(out.contains("Current: Eden 0.1.2, candidate 2 ("), "{out}");
     home.store.record_start(&second, NOW).unwrap();
-    ok(livspeil(&home, &repo.root, &["release", "approve"]));
+    ok(livspeil(
+        &home,
+        &repo.root,
+        &["release", "approve", "--notes", NOTES],
+    ));
     let one = ok(livspeil(&home, cwd, &["release", second.id()]));
     assert!(
         one.starts_with("Eden 0.1.2, candidate 2 (current, approved)\n"),
@@ -323,7 +360,11 @@ fn r77_without_an_id_a_session_on_another_release_is_not_guessed_about() {
     drop(session);
     // A session on the current release is what the owner sees.
     let _session = Running::start(&second);
-    ok(livspeil(&home, &repo.root, &["release", "approve"]));
+    ok(livspeil(
+        &home,
+        &repo.root,
+        &["release", "approve", "--notes", NOTES],
+    ));
     assert_eq!(home.store.standing(&second), Standing::Approved);
 }
 

@@ -9,7 +9,7 @@
 use crate::store::unreadable;
 use crate::verdict::Verdict;
 use crate::{
-    Checkout, Product, Reason, Release, ReleaseError, SourceError, Standing, Store, Switch,
+    Checkout, Notes, Product, Reason, Release, ReleaseError, SourceError, Standing, Store, Switch,
 };
 
 /// The version's tag, seen from the commit a release was built from.
@@ -107,13 +107,13 @@ pub enum AfterRejection {
 
 impl Store {
     /// Approve release `id`: make the annotated tag of its version on the
-    /// exact commit it was built from, then record it at `date`. Nothing is
+    /// exact commit it was built from, with `notes`, then record it at `date`. Nothing is
     /// built or pushed. What is done already is left as it is, so it can be
-    /// run again.
+    /// run again; a tag that is there keeps its own notes, and needs none.
     ///
     /// # Errors
     ///
-    /// The release is not installed, has no version, was rejected, was built
+    /// The release is not installed, has no version, needs a tag and has no notes, was rejected, was built
     /// from changes not committed or never started a session; another
     /// release of its version is approved; the tag stands on another commit;
     /// or Git or the store fails.
@@ -121,6 +121,7 @@ impl Store {
         &self,
         id: &str,
         checkout: &Checkout,
+        notes: Option<&Notes>,
         date: &str,
     ) -> Result<Approval, ReleaseError> {
         // Held through Git's part, so a rejection cannot come between.
@@ -143,7 +144,8 @@ impl Store {
         let started = self.has_started(&release);
         let steps = steps(&release, &product, standing, started, &tag)?;
         if steps.tag {
-            let (tag, message) = (product.version.tag(), product.to_string());
+            let notes = notes.ok_or_else(|| ReleaseError::NoNotes(release.manifest.title()))?;
+            let (tag, message) = (product.version.tag(), format!("{product}\n\n{notes}"));
             checkout.git(&["tag", "-a", "-m", &message, &tag, &commit])?;
         }
         if steps.record {

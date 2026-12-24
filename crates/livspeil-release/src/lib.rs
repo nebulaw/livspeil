@@ -74,6 +74,7 @@ mod files;
 mod fonts;
 mod git;
 mod manifest;
+mod notes;
 mod store;
 mod text;
 mod verdict;
@@ -90,6 +91,7 @@ pub use git::Git;
 pub use manifest::{
     MAX_CHANGES, MAX_MANIFEST, Manifest, is_valid_id, looks_like_release, release_id,
 };
+pub use notes::{HEADINGS, MAX_POINT, Notes};
 pub use store::{
     COMMAND, CURRENT_LINK, Install, Installed, LIVE, LinkOutcome, LinkState, MANIFEST_FILE,
     NEWEST_FILE, RELEASES_DIR, Release, SKIPPED_FILE, Store, Switch, command_link, data_home,

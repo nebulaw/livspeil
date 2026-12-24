@@ -331,7 +331,7 @@ it. A Git tag, `v0.1.2`, means a version that was tried and approved.
 cargo run -p livspeil-cli -- release bump patch   # 0.1.1 to 0.1.2: fixes
 make release                      # Eden 0.1.2, candidate 1
 livspeil update                   # then leave, and `livspeil wake`
-livspeil release approve          # it is good: tag it
+livspeil release approve --notes "$(cat notes.txt)"   # it is good: tag it
 livspeil release reject "reason"  # or it is not: go back
 ```
 
@@ -354,6 +354,11 @@ Eden 0.1.2 is current, `livspeil release bump patch` is enough.
   without building or pushing anything. A session must have started from the
   release (`livspeil wake`; a window of `livspeil try` does not count). It
   can be run again at any time.
+- The notes of `approve` say what the version changes. They are the body of the
+  tag, which GitHub shows on the tag's page; no file of them is kept in the
+  repository. A version is not tagged without them, because a tag that is
+  pushed is not changed. Their form and how to write them: "Release notes" in
+  `CONTRIBUTING.md`.
 - `reject` records why and, if the release is in use, goes back. Like
   `rollback`, it goes to the nearest earlier release that is approved or that
   a session has started from, past candidates nobody tried; if there is none,

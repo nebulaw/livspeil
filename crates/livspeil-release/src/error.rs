@@ -95,6 +95,9 @@ pub enum ReleaseError {
     /// No session has started from the release (its title), so nobody has
     /// tried what would be approved.
     NotStarted(String),
+    /// The release (its title) would be tagged without notes, and a tag is not
+    /// changed later.
+    NoNotes(String),
     /// The release (its title) was built from changes not committed, so no
     /// commit is what was tried.
     BuiltDirty(String),
@@ -349,6 +352,10 @@ impl fmt::Display for ReleaseError {
             ReleaseError::NotStarted(title) => write!(
                 f,
                 "no session has started from {title}; run it first (livspeil wake)"
+            ),
+            ReleaseError::NoNotes(title) => write!(
+                f,
+                "say what {title} changes (--notes): its tag carries it and is not changed later"
             ),
             ReleaseError::BuiltDirty(title) => write!(
                 f,

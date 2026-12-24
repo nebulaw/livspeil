@@ -116,10 +116,14 @@ DEVELOPER COMMANDS (in Livspeil's source repository):
                             and commit those two files; no tag. patch:
                             fixes within the stage; minor: the next stage
                             of the plan; major: needs a new name
-    release approve [ID]    The release in use (or ID) is good: tag the
-                            commit it was built from and record it. Only
-                            after a session has started from it; nothing
-                            is built or pushed
+    release approve [ID] --notes NOTES
+                            The release in use (or ID) is good: tag the
+                            commit it was built from, with NOTES, and
+                            record it. Only after a session has started
+                            from it; nothing is built or pushed. NOTES are
+                            headings of Keep a Changelog (Added, Changed,
+                            Deprecated, Removed, Fixed, Security), each
+                            with lines that start with \"- \"
     release reject [ID] \"reason\"
                             It is not: record why, go back to the release
                             before if it is in use, never offer it again.

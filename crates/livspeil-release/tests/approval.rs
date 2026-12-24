@@ -15,7 +15,7 @@ use std::sync::Barrier;
 use common::repo::{Repo, nobody};
 use common::{Home, NOW, eden};
 use livspeil_release::{
-    AfterRejection, Approval, Git, MANIFEST_FILE, Reason, Rejection, Release, ReleaseError,
+    AfterRejection, Approval, Git, MANIFEST_FILE, Notes, Reason, Rejection, Release, ReleaseError,
     SourceError, Standing, VERDICT_FILE,
 };
 
@@ -26,6 +26,10 @@ struct Seat {
     repo: Repo,
     old: Release,
     new: Release,
+}
+
+fn notes() -> Notes {
+    "Added\n- A menu.\n\nFixed\n- A click.".parse().unwrap()
 }
 
 impl Seat {
@@ -52,7 +56,9 @@ impl Seat {
 
     fn approve(&self, release: &Release) -> Result<Approval, ReleaseError> {
         let checkout = self.repo.checkout();
-        self.home.store.approve(release.id(), &checkout, NOW)
+        self.home
+            .store
+            .approve(release.id(), &checkout, Some(&notes()), NOW)
     }
 
     fn reject(&self, release: &Release, reason: &str) -> Result<Rejection, ReleaseError> {
@@ -92,7 +98,7 @@ fn r60_approving_tags_the_exact_commit_and_records_it() {
     assert_eq!(seat.repo.git(&["cat-file", "-t", "v0.1.2"]), "tag");
     assert_eq!(
         seat.repo.git(&["tag", "--list", "--format=%(contents)"]),
-        "Eden 0.1.2"
+        "Eden 0.1.2\n\nAdded\n- A menu.\n\nFixed\n- A click."
     );
     assert_eq!(seat.standing(&seat.new), Standing::Approved);
     assert_eq!(seat.repo.git(&["rev-parse", "HEAD"]), head);
@@ -105,6 +111,20 @@ fn r60_approving_tags_the_exact_commit_and_records_it() {
     let again = seat.approve(&seat.new).unwrap();
     assert!(!again.made_tag && !again.recorded);
     assert_eq!(seat.tags(), "v0.1.2");
+}
+
+/// R81: a tag is not changed once it is pushed, so it is not made without its
+/// notes; one that is there needs none.
+#[test]
+fn r81_a_version_is_not_tagged_without_its_notes() {
+    let seat = Seat::new();
+    let (store, id, checkout) = (&seat.home.store, seat.new.id(), seat.repo.checkout());
+    let error = store.approve(id, &checkout, None, NOW).unwrap_err();
+    assert!(matches!(error, ReleaseError::NoNotes(_)), "{error}");
+    assert_eq!(seat.tags(), "");
+    assert_eq!(seat.standing(&seat.new), Standing::Candidate);
+    seat.approve(&seat.new).unwrap();
+    assert!(store.approve(id, &checkout, None, NOW).is_ok());
 }
 
 #[test]
@@ -209,7 +229,7 @@ fn r64_git_failing_or_missing_records_nothing() {
         let error = seat
             .home
             .store
-            .approve(seat.new.id(), &checkout, NOW)
+            .approve(seat.new.id(), &checkout, Some(&notes()), NOW)
             .unwrap_err();
         assert!(matches!(error, ReleaseError::Source(_)), "{error}");
         assert_eq!(seat.standing(&seat.new), Standing::Candidate);
@@ -220,7 +240,7 @@ fn r64_git_failing_or_missing_records_nothing() {
     let error = seat
         .home
         .store
-        .approve(seat.new.id(), &other.checkout(), NOW)
+        .approve(seat.new.id(), &other.checkout(), Some(&notes()), NOW)
         .unwrap_err();
     assert!(
         matches!(
@@ -390,7 +410,11 @@ fn r69c_ids_that_are_paths_or_options_name_no_release() {
     let seat = Seat::new();
     for id in ["", "..", "../releases", "-f", "a/b", "x\u{1b}[31m", "gone"] {
         let checkout = seat.repo.checkout();
-        let error = seat.home.store.approve(id, &checkout, NOW).unwrap_err();
+        let error = seat
+            .home
+            .store
+            .approve(id, &checkout, Some(&notes()), NOW)
+            .unwrap_err();
         assert!(
             matches!(error, ReleaseError::BadId(_) | ReleaseError::Unknown(_)),
             "{error}"

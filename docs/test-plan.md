@@ -563,7 +563,7 @@ without the Xwayland binary.
 `crates/livspeil-release` (unit tests: ids, manifests, installing,
 switching, rollback, the command link) and its `tests/` (R30 to R69, on
 temporary Git repositories that read nobody's configuration),
-`crates/livspeil-cli/tests/release.rs` (R70 to R80, the commands as typed),
+`crates/livspeil-cli/tests/release.rs` (R70 to R80, R82, the commands as typed),
 `crates/livspeil-live/src/releases.rs`
 (unit tests: the monitor), `crates/livspeil-live/tests/releases.rs` (R01 to
 R05) and `tests/goldens.rs` (R10). Stores are temporary folders, never the
@@ -584,6 +584,8 @@ owner's.
 | R50 to R56 | What `make release` checks before and after the build | A numbered candidate of the commit; a dirty, moved, tagged or approved one is refused |
 | R60 to R69 | `approve` and `reject`: cut short half way, run again, both at once, a tag elsewhere, Git failing, nothing before to go back to | One verdict, the tag on the built commit or none, the manifest unchanged |
 | R70 to R80 | The commands as typed: without an id while another release runs, a mistyped id as the only word, a tag in another clone, names and standings, control characters | Nothing is guessed: a verdict needs a clear release and a reason; the output says which release is current and whether it is untried |
+| R81 | A candidate approved without notes, then with them, then again without (`crates/livspeil-release/tests/approval.rs`; the format alone: `src/notes.rs`) | No tag and no verdict; then the tag carries the notes; a tag that is there needs none |
+| R82 | `release approve` as typed: no notes, `--notes` with nothing after it, notes that are not in the format, a mistyped option | It says why; no tag, still a candidate |
 
 ## T. The session's screen (Linux)
 

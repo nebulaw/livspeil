@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use livspeil_release::{
-    AfterRejection, Checkout, Git, Manifest, Raise, Reason, ReleaseError, looks_like_release,
-    shown_path, utc_now,
+    AfterRejection, Checkout, Git, Manifest, Notes, Raise, Reason, ReleaseError,
+    looks_like_release, shown_path, utc_now,
 };
 
 use crate::{releases, usage};
@@ -77,12 +77,30 @@ fn bump(args: &[String]) -> ExitCode {
     }
 }
 
-/// `livspeil release approve [ID]`.
+/// What `approve`'s arguments ask for: a release, if one is named, and the notes
+/// its tag carries.
+fn approval(args: &[String]) -> Result<(Option<&str>, Option<Notes>), String> {
+    let (mut id, mut notes) = (None, None);
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        match arg {
+            "--notes" if notes.is_none() => {
+                let text = args.next().ok_or("--notes needs the notes, in quotes")?;
+                notes = Some(text.parse().map_err(|why| format!("the notes: {why}"))?);
+            }
+            _ if arg.starts_with('-') => return Err(format!("unexpected {arg:?}")),
+            _ if id.is_none() => id = Some(arg),
+            _ => return Err("takes at most one release id".to_owned()),
+        }
+    }
+    Ok((id, notes))
+}
+
+/// `livspeil release approve [ID] --notes NOTES`.
 fn approve(args: &[String]) -> ExitCode {
-    let id = match args {
-        [] => None,
-        [id] if !id.starts_with('-') => Some(id.as_str()),
-        _ => return usage("release approve takes at most one release id"),
+    let (id, notes) = match approval(args) {
+        Ok(asked) => asked,
+        Err(why) => return usage(&format!("release approve: {why}")),
     };
     let (store, _) = match releases::store() {
         Ok(found) => found,
@@ -90,7 +108,7 @@ fn approve(args: &[String]) -> ExitCode {
     };
     let approved = store.named_or_current(id).and_then(|release| {
         let checkout = checkout(Some(&release.manifest))?;
-        store.approve(release.id(), &checkout, &utc_now())
+        store.approve(release.id(), &checkout, notes.as_ref(), &utc_now())
     });
     match approved {
         Ok(approval) => {
@@ -105,6 +123,9 @@ fn approve(args: &[String]) -> ExitCode {
                 if approval.made_tag { "is now" } else { "was" },
                 short(&approval.release.manifest.commit)
             );
+            if notes.is_some() && !approval.made_tag {
+                println!("It keeps the notes it was made with.");
+            }
             println!("Nothing was pushed (git push origin {tag}).");
             ExitCode::SUCCESS
         }
